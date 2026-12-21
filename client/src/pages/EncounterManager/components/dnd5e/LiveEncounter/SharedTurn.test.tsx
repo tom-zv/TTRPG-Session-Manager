@@ -94,7 +94,7 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   expect(inspector().getByText("Lookout 4")).toBeVisible();
   await user.keyboard("p");
   await user.click(screen.getByRole("button", { name: "Tiles" }));
-  await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
+  await user.click(screen.getByRole("button", { name: /^Copy 7 · Lookout 7/ }));
   expect(inspector().getByText("Lookout 7")).toBeVisible();
   const reference = inspector().getByRole("button", { name: "Pinned · Lookout 4" });
   reference.focus();
@@ -103,8 +103,7 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   await user.keyboard("j");
   expect(inspector().getByText("Lookout 7")).toBeVisible();
   expect(reference).toHaveFocus();
-  const hit = () => screen.getByRole("button", { name: "Deal damage to Lookout 7" });
-  const amount = () => within(screen.getByRole("group", { name: "Quick HP actions for Lookout 7" })).getByLabelText("HP amount");
+  const hit = () => screen.getByRole("button", { name: /^Damage copy 7 · Lookout 7/ });
   await user.click(hit());
   await user.keyboard("5");
   await waitFor(() => expect(screen.getByText("Apply")).toBeEnabled());
@@ -112,13 +111,10 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
     recipients: [{ recipient: { instanceId: 7 } }], expression: "5", actionSource: { kind: "group", groupId: 1 },
   } }] });
-  expect(amount()).toHaveValue("");
   await user.click(acting());
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
-  amount().focus();
-  await user.keyboard("3");
-  expect(amount()).toHaveValue("3");
   await user.click(hit());
+  await user.keyboard("3");
   await waitFor(() => expect(screen.getByText("Apply")).toBeEnabled());
   await user.click(screen.getByText("Apply"));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
@@ -143,8 +139,13 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   snapshot.entityStates[0].hidden = true;
   snapshot.entityStates[1].hidden = true;
   const { user } = board(snapshot, false, width);
-  await screen.findByText("Current turn: Scout 1, Scout 2");
-  expect(screen.getByText("Next: Hidden combatant")).toBeVisible();
+  await screen.findByText("Your turn Scout 1 + 1");
+  await user.click(screen.getByText("Your turn Scout 1 + 1"));
+  const members = within(await screen.findByRole("dialog", { name: "Current turn" }));
+  expect(members.getAllByRole("button").map(button => button.textContent)).toEqual(["Scout 1", "Scout 2"]);
+  await user.click(members.getByRole("button", { name: "Scout 2" }));
+  expect(screen.getByRole("button", { name: "Follow turn" })).toBeVisible();
+  expect(screen.getByText("Up next Hidden combatant")).toBeVisible();
   expect(screen.queryByText(/Seren|Lookout|Scouts|Scout [4578]/)).toBeNull();
   expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
   expect(screen.getByRole("button", { name: /Scout 1/, pressed: true })).toBeVisible();
@@ -160,13 +161,13 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
     targetId: 7, amount: 5, source: { kind: "unknown" },
   } }] });
   deliver(1, { type: "nextTurn", values: {} });
-  await screen.findByText("Current turn: Hidden combatant");
-  expect(screen.getByText("Next: Scout 1, Scout 2")).toBeVisible();
+  await screen.findByText("Current turn Hidden combatant");
+  expect(screen.getByText("You're next Scout 1 + 1")).toBeVisible();
   deliver(2, { type: "setHidden", values: { targetId: 7, hidden: true } });
-  await screen.findByText("Next: Scout");
+  await screen.findByText("You're next Scout");
   expect(screen.queryByText(/Scout \d/)).toBeNull();
   deliver(3, { type: "setHidden", values: { targetId: 8, hidden: true } });
-  await screen.findByText("Next: Hidden combatant");
+  await screen.findByText("Up next Hidden combatant");
   expect(screen.queryByText(/Scout|Lookout/)).toBeNull();
 });
 
@@ -401,7 +402,7 @@ test("hiding a combatant takes the rows naming it from a player while the next p
   await screen.findByText(/Struck/);
   hidden = true;
   deliver(1, { type: "setHidden", values: { targetId: 0, hidden: true } });
-  await screen.findByText("Next: Hidden combatant");
+  await screen.findByText("Up next Hidden combatant");
   expect(document.body).not.toHaveTextContent(/Seren/);
   held.resolve();
 });
@@ -560,4 +561,39 @@ test("damage, heal and clear keys still work while the inspector shows the selec
   expect(screen.getByText(/1 selected/)).toBeVisible();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByText(/1 selected/)).not.toBeInTheDocument());
+});
+
+test.each([390, 1366])("at %i Following toggles and tracks the visible span of a shared turn", async width => {
+  const snapshot = fight();
+  snapshot.entityStates[1].hidden = true;
+  const { user } = board(snapshot, false, width);
+  const toggle = await screen.findByRole("button", { name: "Following", pressed: true });
+  const rows = document.querySelector<HTMLElement>("[data-player-rows]")!;
+  const row = (id: number) => rows.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`)!;
+  expect(row(4)).toBeNull();
+  let height = 100;
+  vi.spyOn(rows, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 300, height));
+  for (const [id, top] of [[7, 50], [8, 100]]) {
+    vi.spyOn(row(id), "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top - rows.scrollTop, 300, 50));
+  }
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await screen.findByText("Your turn Scout 1 + 1");
+  expect(rows.scrollTop).toBe(0);
+  expect(row(0)).not.toHaveClass("active");
+  expect(row(7)).toHaveClass("active");
+  expect(row(8)).toHaveClass("active");
+  await user.click(screen.getByRole("button", { name: "Follow turn", pressed: false }));
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(rows.scrollTop).toBe(50);
+  await user.click(toggle);
+  rows.scrollTop = 0;
+  height = 75;
+  await user.click(toggle);
+  expect(rows.scrollTop).toBe(25);
+  height = 100;
+  rows.scrollTop = 0;
+  deliver(1, { type: "nextTurn", values: {} });
+  deliver(2, { type: "nextTurn", values: {} });
+  await waitFor(() => expect(rows.scrollTop).toBe(50));
 });

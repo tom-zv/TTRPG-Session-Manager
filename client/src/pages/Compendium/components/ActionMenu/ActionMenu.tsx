@@ -16,6 +16,21 @@ export type ActionMenuItem = {
   disabled?: boolean;
   /** A submenu: choosing the item shows these in place of the menu, after a Back item. */
   items?: readonly ActionMenuItem[];
+  /** A destructive entry; styled only where the menu is given `look`. */
+  danger?: boolean;
+  /** A thin rule before this entry; drawn only where the menu is given `look`. */
+  ruleBefore?: boolean;
+};
+
+/** A caller's own styling of a floating menu, so other callers keep the default look. */
+export type ActionMenuLook = {
+  menu: string;
+  item: string;
+  itemIcon: string;
+  danger: string;
+  rule: string;
+  /** What the menu is about, over its entries. */
+  header?: React.ReactNode;
 };
 
 type ActionMenuProps = {
@@ -45,6 +60,8 @@ type ActionMenuProps = {
    * cancels the press, which also keeps it from starting a drag.
    */
   keepFocusOnPress?: () => boolean;
+  /** Replaces the floating menu's panel, entries, rules and heading with the caller's classes. */
+  look?: ActionMenuLook;
 };
 
 /**
@@ -54,7 +71,7 @@ type ActionMenuProps = {
  * section ▸") shows them in the same place, after a Back item; Escape or Left Arrow goes back.
  */
 export const ActionMenu: React.FC<ActionMenuProps> = ({
-  label, items, beforeOpen, icon, triggerRef: givenTriggerRef, triggerClassName, align = "end", floating = false, describedBy, onTriggerKeyDown, onTriggerPointerDown, keepFocusOnPress,
+  label, items, beforeOpen, icon, triggerRef: givenTriggerRef, triggerClassName, align = "end", floating = false, describedBy, onTriggerKeyDown, onTriggerPointerDown, keepFocusOnPress, look,
 }) => {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -173,6 +190,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
       )}
       {shown.map((item, index) => (
         <React.Fragment key={item.label}>
+          {look && item.ruleBefore && <hr className={look.rule} />}
           {item.sectionLabel && <div className={styles.sectionLabel} aria-hidden="true">{item.sectionLabel}</div>}
           <button
             ref={element => {
@@ -181,12 +199,12 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
             type="button"
             role="menuitem"
             tabIndex={-1}
-            className={styles.item}
+            className={look ? `${look.item}${item.danger ? ` ${look.danger}` : ""}` : styles.item}
             aria-disabled={item.disabled || undefined}
             aria-haspopup={item.items ? "menu" : undefined}
             onClick={() => choose(item, index)}
           >
-            {item.icon && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
+            {item.icon && <span className={look ? look.itemIcon : styles.icon} aria-hidden="true">{item.icon}</span>}
             {item.label}
           </button>
         </React.Fragment>
@@ -230,10 +248,11 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           anchorRef={triggerRef}
           portalContainer={container}
           role="menu"
-          className={styles.floatingMenu}
+          className={look ? look.menu : styles.floatingMenu}
           onClose={close}
           onKeyDown={handleMenuKeyDown}
         >
+          {look?.header}
           {menuItems}
         </Popover>
       ) : (

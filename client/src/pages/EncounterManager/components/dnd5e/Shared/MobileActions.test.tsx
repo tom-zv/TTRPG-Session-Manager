@@ -99,8 +99,7 @@ test("holding a row selects it once, suppresses the following click and leaves o
 
 test("changing recipients preserves the actor, selection and focus without showing concealed stats or granting a mixed turn", async () => {
   const user = await board();
-  expect(screen.getByText(/Next: Archer/)).toBeVisible();
-  expect(screen.getByText("You're next")).toBeVisible();
+  expect(screen.getByText(/You're next Archer/)).toBeVisible();
   await user.click(select("Seren"));
   await user.click(select("Archer"));
   const launch = button("Conditions & effects");
@@ -122,7 +121,7 @@ test("changing recipients preserves the actor, selection and focus without showi
   expect(document.body).not.toHaveTextContent(/Secret|93|105|26|27/);
   act(() => socket().serverEmit("encounter:operation", { encounterId: 7, operationId: "turn", version: 5,
     createdAt: details.createdAt, appliedEvents: [{ type: "nextTurn", values: {} }] }));
-  await screen.findByText("Current turn: Archer");
+  await screen.findByText("Your turn Archer");
   expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
 });
 

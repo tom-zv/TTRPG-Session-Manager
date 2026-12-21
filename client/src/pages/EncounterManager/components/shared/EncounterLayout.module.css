@@ -108,3 +108,16 @@
     border-radius: 18px;
   }
 }
+
+/* The GM board gives the panes the study's narrow gap and keeps a 10px drag target. */
+:global([data-gm-board]) .panelResizeHandle {
+  margin-inline: 1px;
+}
+
+/* The handle line takes the GM board's blue, the same as its focus ring. */
+:global([data-gm-board]) .panelResizeHandle:hover,
+:global([data-gm-board]) .panelResizeHandle[data-separator="hover"],
+:global([data-gm-board]) .panelResizeHandle[data-separator="active"],
+:global([data-gm-board]) .panelResizeHandle[data-separator="focus"] {
+  --handle-line: var(--enc-blue);
+}

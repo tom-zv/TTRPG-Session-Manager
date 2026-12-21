@@ -51,6 +51,19 @@
   background: var(--bg-hover);
 }
 
+/* The GM board keeps the quiet row: with a mouse the ＋ appears when the conditions area is hovered or focused.
+   Where there is no hover (touch) it stays visible. */
+@media (hover: hover) and (pointer: fine) {
+  :global([data-gm-board]) .add {
+    opacity: 0;
+  }
+
+  :global([data-gm-board]) .slots:hover .add,
+  :global([data-gm-board]) .add:focus-visible {
+    opacity: 1;
+  }
+}
+
 .more {
   inline-size: auto;
   min-inline-size: var(--slot-size);
@@ -78,6 +91,8 @@
 /* The keyboard focus hint: the lines the native title shows on hover. */
 .hint {
   position: fixed;
+  max-block-size: 40vh;
+  overflow: hidden;
   z-index: var(--z-dropdown);
   inline-size: 280px;
   max-inline-size: calc(100vw - 16px);
@@ -96,4 +111,73 @@
 
 .hint p + p {
   margin-top: 4px;
+}
+
+/* The GM board's count badge: a small amber backed chip at the icon's lower corner. */
+:global([data-gm-board]) .causes {
+  inset-block-end: 0;
+  inset-inline-end: -1px;
+  min-inline-size: 13px;
+  block-size: 14px;
+  border: 1px solid #8e774e;
+  border-radius: 5px;
+  background: #4e4231;
+  color: #ffdf9d;
+  font-size: var(--fs-3xs);
+  line-height: 13px;
+}
+
+/* A GM roster row, from the roster study: 28×33 slots one pixel apart, each icon centred in its slot and no
+   trailing margin. The tile and the other surfaces keep their own sizes. */
+:global([data-gm-board]) .slots[data-row] {
+  gap: 1px;
+}
+
+:global([data-gm-board]) .slots[data-row] .trigger {
+  gap: 1px;
+}
+
+:global([data-gm-board]) .slots[data-row] .slot {
+  inline-size: 28px;
+  block-size: 33px;
+  border-radius: 0;
+}
+
+:global([data-gm-board]) .slots[data-row] .slot > * {
+  margin: 0;
+}
+
+:global([data-gm-board]) .slots[data-row] .more {
+  min-inline-size: 28px;
+  padding: 0;
+  border: 0;
+  color: #c9d9ee;
+  font-weight: 600;
+}
+
+:global([data-gm-board]) .slots[data-row] .add {
+  inline-size: 24px;
+  block-size: 24px;
+}
+
+:global([data-gm-board]) [data-tile] .slots .trigger {
+  gap: 0;
+}
+
+:global([data-gm-board]) [data-tile] .slots .slot {
+  inline-size: 20px;
+  block-size: 30px;
+  padding: 0;
+  border: 0;
+  font-size: var(--fs-3xs);
+}
+
+/* The shared icon's trailing margin would push the tile glyph off the slot's centre. */
+:global([data-gm-board]) [data-tile] .slots .slot > * {
+  margin: 0;
+}
+
+:global([data-gm-board]) [data-tile] .slots .causes {
+  inset-block-end: -3px;
+  font-size: var(--fs-2xs);
 }

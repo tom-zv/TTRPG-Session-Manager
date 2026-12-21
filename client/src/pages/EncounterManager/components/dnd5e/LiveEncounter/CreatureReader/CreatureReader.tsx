@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { EntrySections } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
@@ -22,12 +23,18 @@ export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
   const pc = entity.role === "pc";
   return (
     <div className={styles.reference}>
-      <h3>{entity.privateLabel || entity.displayName || entity.name}</h3>
-      {!pc && <div>{formatCreatureSummary(entity)}{entity.cr && ` · CR ${entity.cr}`}</div>}
+      <header className={styles.head}>
+        <CreatureMark affiliation={entity.affiliation ?? entity.role} />
+        <div className={styles.title}>
+          <h3>{entity.privateLabel || entity.displayName || entity.name}</h3>
+          {!pc && <div>{formatCreatureSummary(entity)}{entity.cr && ` · CR ${entity.cr}`}</div>}
+        </div>
+      </header>
       <div className={styles.vitals}>
         <span>AC <b>{entity.ac}</b></span>
-        <span>HP <b>{entity.currentHp} / {entity.maxHp}</b>{entity.tempHp > 0 && ` (+${entity.tempHp} temp)`}</span>
+        <span>HP <b>{entity.currentHp} / {entity.maxHp}</b>{entity.tempHp > 0 && <em> +{entity.tempHp} temp</em>}</span>
         {!pc && <span>Speed <b>{formatSpeeds(entity.speeds)}</b></span>}
+        {!pc && <span>Initiative <b>{formatSignedNumber(calcMod(entity.abilityScores.dex))}</b></span>}
       </div>
       <InspectionConditions />
       {!pc && <StatBlock entity={entity} />}
@@ -55,7 +62,7 @@ function StatBlock({ entity }: { entity: DnD5eEntity }) {
         <thead><tr><th />{abilities.map(({ key }) => <th scope="col" key={key}>{ABILITY_LABELS[key]}</th>)}</tr></thead>
         <tbody>
           {(["score", "mod", "save"] as const).map(row => (
-            <tr key={row}><th scope="row">{row.toUpperCase()}</th>
+            <tr key={row}><th scope="row">{row[0].toUpperCase() + row.slice(1)}</th>
               {abilities.map(ability => <td key={ability.key}>{ability[row]}</td>)}
             </tr>
           ))}

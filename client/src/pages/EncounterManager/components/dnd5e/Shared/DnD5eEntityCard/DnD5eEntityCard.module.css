@@ -420,3 +420,52 @@
   white-space: nowrap;
   text-align: start;
 }
+
+.playerDetails {
+  --card-muted: var(--text-secondary);
+  --card-ink: var(--text-primary);
+  --card-accent: var(--enc-gold);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.playerDetails summary,
+.effectLine > button:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 46px;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--enc-line);
+  white-space: normal;
+}
+
+.effectLine > button:first-child {
+  color: var(--enc-gold);
+}
+
+.effectLine > button:first-child::after {
+  content: "⌄";
+}
+
+.playerDetails summary::-webkit-details-marker { display: none; }
+.playerDetails details[open] summary svg { transform: rotate(180deg); }
+
+.playerDetails .abilityGrid {
+  grid-template-columns: repeat(3, minmax(2rem, 1fr) 2rem 2rem);
+}
+
+.playerDetails .abilityGrid .gridHead {
+  white-space: nowrap;
+  text-align: center;
+  font-size: var(--fs-2xs);
+  padding: 0;
+  margin: 0;
+}

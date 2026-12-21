@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { getHpStatus, HP_STATUS_LABEL, type HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
+import { FiShield } from "react-icons/fi";
 import { EditableField } from "src/components/FormControls/index.js";
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
@@ -24,6 +25,8 @@ type EntityHpStatsProps = {
   onOpenTemp?: () => void;
   /** Preparing: the GM sets an NPC's opening temporary HP. Setup records nothing for it. */
   onPrepTempHpChange?: (value: number) => void;
+  /** The GM roster: the temporary HP sits beside the HP numbers, and a 0 HP state reads as a word after them. */
+  inline?: { vital?: string | null };
 };
 
 export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
@@ -38,6 +41,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   onTempHpChange,
   onOpenTemp,
   onPrepTempHpChange,
+  inline,
 }) => {
   if (hpDisplay === "hidden") return null;
 
@@ -54,6 +58,19 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   }
 
   const editTempHp = canControl ? onTempHpChange : undefined;
+  const word = inline?.vital ? <span className={styles.vitalWord} data-vital={inline.vital.toLowerCase()}>{inline.vital}</span> : null;
+  const tempItem = mode === "live" && (editTempHp || entity.tempHp > 0) && (
+    <div className={`${styles.statItem} ${styles.statItemTempHp}`} data-empty={entity.tempHp > 0 ? undefined : true}>
+      <span className={styles.statLabel}>Temp</span>
+      <FiShield className={styles.tempShield} aria-hidden="true" />
+      {editTempHp ? (
+        <TempHpField key={tempEditScope} value={entity.tempHp} onChange={editTempHp} />
+      ) : onOpenTemp ? (
+        <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
+          aria-label={`Temporary HP: ${entity.tempHp}. Edit`} onClick={onOpenTemp}>{entity.tempHp}</button>
+      ) : <span className={styles.statValue}>{entity.tempHp}</span>}
+    </div>
+  );
   return (
     <div className={styles.entityStatsCompact}>
       <div className={`${styles.statItem} ${styles.statItemHp}`}>
@@ -63,6 +80,8 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
             <span className={`${styles.statValue} ${styles.hpCurrent}`}>{entity.currentHp}</span>
             <span className={styles.hpSeparator}>/ </span>
             <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
+            {word}
+            {inline && tempItem}
           </div>
         ) : mode === "edit" ? (
           // Preparing: a player character may arrive below full HP, so both numbers can be set.
@@ -113,12 +132,16 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
             />
             <span className={styles.hpSeparator}>/ </span>
             <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
+            {word}
+            {inline && tempItem}
           </div>
         ) : (
           <div className={styles.hpLiveDisplay}>
             <span className={`${styles.statValue} ${styles.hpCurrent}`}>{entity.currentHp}</span>
             <span className={styles.hpSeparator}>/ </span>
             <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
+            {word}
+            {inline && tempItem}
           </div>
         )}
         {canMutate && (
@@ -128,17 +151,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
         )}
       </div>
 
-      {mode === "live" && (editTempHp || entity.tempHp > 0) && (
-        <div className={`${styles.statItem} ${styles.statItemTempHp}`} data-empty={entity.tempHp > 0 ? undefined : true}>
-          <span className={styles.statLabel}>Temp</span>
-          {editTempHp ? (
-            <TempHpField key={tempEditScope} value={entity.tempHp} onChange={editTempHp} />
-          ) : onOpenTemp ? (
-            <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
-              aria-label={`Temporary HP: ${entity.tempHp}. Edit`} onClick={onOpenTemp}>{entity.tempHp}</button>
-          ) : <span className={styles.statValue}>{entity.tempHp}</span>}
-        </div>
-      )}
+      {!inline && tempItem}
 
       {mode === "edit" && canMutate && onPrepTempHpChange && (
         <div className={`${styles.statItem} ${styles.statItemTempHp}`}>

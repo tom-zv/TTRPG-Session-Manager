@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
+import { controlsEntity, getHpStatus, HP_STATUS_LABEL } from "shared/domain/encounters/dnd5e/view.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
@@ -11,6 +11,7 @@ import { parseAmount } from "../amount.js";
 import { DamageFields } from "../DamageFields.js";
 import type { DamageEdits } from "../damageDraft.js";
 import type { Board } from "../Effects/useEffectPicker.js";
+import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { useReviewedHit } from "../useReviewedHit.js";
 import { useAnnounce, type NoticeEntry } from "./PlayerActionNotice.js";
@@ -59,9 +60,13 @@ export function PlayerActions({ controller, board, member, onAccepted, onEffect 
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="d" onClick={() => start("damage")}>Damage</button>
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="h" onClick={() => start("heal")}>Heal</button>
       <button type="button" className="btn btn-secondary" aria-keyshortcuts="e" onClick={() => onEffect(member.instanceId)}>Effect</button>
+      <div className={styles.personal}>
+        <button type="button" aria-pressed={targets.ids.includes(member.instanceId)}
+          onClick={() => targets.toggle(member.instanceId)}>{targets.ids.includes(member.instanceId) ? "Deselect" : "Select"}</button>
       {exact && <button type="button" className="btn btn-secondary"
         onClick={() => targets.begin("setCurrentHp", member.instanceId, String(member.currentHp), targets.version, onAccepted, controller.actionSource)}>
         Set HP</button>}
+      </div>
       {own && <ReactionAction controller={controller} member={member} targets={targets} />}
     </div>
   );
@@ -371,4 +376,34 @@ function PlayerVitalsForm({ controller, targets, onHealing }: {
       </div>
     </form>
   );
+}
+
+export function OpenMySheet({ controller, board, member }: Required<Pick<Props, "controller" | "board" | "member">>) {
+  if (!board.targets?.members.some(pc => pc.instanceId === member.instanceId) ||
+      !controlsEntity(controller.viewer, member) ||
+      !controller.quickSheet?.openable.some(pc => pc.instanceId === member.instanceId)) return null;
+  return <button type="button" className={styles.openSheet} disabled={!controller.sheetAdmitted}
+    onClick={event => controller.openQuickSheet(member.instanceId, event.currentTarget)}>
+    Open My Sheet <span aria-hidden="true">→</span>
+  </button>;
+}
+
+export function PublicSummary({ controller, member, phone }: Required<Pick<Props, "controller" | "member">> & { phone?: boolean }) {
+  const display = controller.hpDisplayForEntity(member);
+  const own = controlsEntity(controller.viewer, member);
+  return <div className={styles.summary} data-phone={phone || undefined}>
+    {!phone && <small>{own ? "Your combatant" : "Inspecting"}</small>}
+    <div className={styles.identity}>
+      <CreatureMark />
+      <div>
+        {!phone && <h2>{memberLabel(member, false)}</h2>}
+        <span>Initiative {member.initiative}</span>
+      </div>
+    </div>
+    {display === "exact" && <div className={styles.vitals}>
+      <div>{!phone && <span>Hit points</span>}<strong>{member.currentHp} / {member.maxHp}{member.tempHp > 0 && ` (+${member.tempHp} temp)`}</strong></div>
+      <div><span>{phone ? "AC " : "Armor class"}</span><strong>{member.ac}</strong></div>
+    </div>}
+    {display === "status" && <strong>{HP_STATUS_LABEL[getHpStatus(member)]}</strong>}
+  </div>;
 }

@@ -70,6 +70,20 @@ span.microBadge {
   font-size: var(--fs-xs);
 }
 
+.pipCounter[data-compact="true"] .pipDetail {
+  display: none;
+}
+
+.pipCounter[data-compact="true"] .pipLabel {
+  flex: 1 1 auto;
+}
+
+.pipCounter[data-compact="true"] .pipControls {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 0;
+}
+
 .pipControls {
   display: flex;
   flex-wrap: wrap;
@@ -100,6 +114,24 @@ span.microBadge {
 .pipButton[data-filled="true"] .pip {
   border-color: var(--accent-text);
   background: var(--accent-text);
+}
+
+/* The GM reader's pips: the study's blue, a hairline empty ring and a halo on hover. */
+:global([data-gm-reader="true"]) .pipButton {
+  border-radius: 5px;
+}
+
+:global([data-gm-reader="true"]) .pip {
+  border-color: #7589a3;
+}
+
+:global([data-gm-reader="true"]) .pipButton[data-filled="true"] .pip {
+  border-color: #8fbaff;
+  background: #8fbaff;
+}
+
+:global([data-gm-reader="true"]) .pipButton:enabled:hover .pip {
+  box-shadow: 0 0 0 3px #accfff33;
 }
 
 .pipValue {

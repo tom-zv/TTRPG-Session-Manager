@@ -927,8 +927,8 @@ test("the player board numbers visible copies without disclosing hidden or reser
   });
   fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState }));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11", user: player, sessionToken: "player-token" });
-  expect(await screen.findByRole("heading", { name: "Goblin 2" })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Goblin 1" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 3, name: "Goblin 2" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 3, name: "Goblin 1" })).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(/Secret scout|Goblin [34]/);
   expect(screen.queryByLabelText(/More actions for/)).toBeNull();
 });
@@ -946,8 +946,8 @@ test("after a template rename only automatic player names are renumbered on relo
   expect(board.initiativeOrder).toEqual([4, 3, 1, 0]);
   fakeSocket("/encounter").autoAck("encounter:join", () => ({ success: true, encounterState: JSON.parse(JSON.stringify(board)) }));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11", user: testUser({ id: 2, isGm: false }), sessionToken: "player-token" });
-  await screen.findAllByRole("heading", { name: /^(Scout|Goblin) \d+$/ });
-  expect(screen.getAllByRole("heading", { name: /^(Scout|Goblin) \d+$/ }).map(h => h.textContent))
+  await screen.findAllByRole("heading", { level: 3, name: /^(Scout|Goblin) \d+$/ });
+  expect(screen.getAllByRole("heading", { level: 3, name: /^(Scout|Goblin) \d+$/ }).map(h => h.textContent))
     .toEqual(["Goblin 5", "Goblin 2", "Goblin 1"]);
   expect(document.body).not.toHaveTextContent(/Secret scout|Scout [1-5]/);
 });

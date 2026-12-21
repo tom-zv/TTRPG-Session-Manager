@@ -44,7 +44,8 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
           event.stopPropagation();
         }
       }}>
-      <AmountField inline amount={amount} value={input} className={styles.hpAmountInput}
+      {/* The board's rows have no permanent amount field: − and + open the reviewed editor, which takes the amount. */}
+      {!props.onTarget && <AmountField inline amount={amount} value={input} className={styles.hpAmountInput}
         aria-label="HP amount" readOnly={pending} placeholder="HP"
         title="Enter to damage, Shift+Enter to heal. Use +, -, * or /."
         onFocus={event => event.currentTarget.select()}
@@ -57,7 +58,7 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
           event.stopPropagation();
           if (event.key === "Escape") event.currentTarget.blur();
           else void apply(event.shiftKey ? "heal" : "damage");
-        }} />
+        }} />}
       <div className={styles.hpActionButtons}>
         <button
           type="button"

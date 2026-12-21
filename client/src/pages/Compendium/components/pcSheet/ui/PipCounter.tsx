@@ -10,9 +10,11 @@ type PipCounterProps = ResourceCounterProps & {
   maxPips?: number;
   /** Name over detail on the left, pips on the right. */
   inline?: boolean;
+  /** One quiet line: the recharge detail is left out and the pips sit together at the end. */
+  compact?: boolean;
 };
 
-export function PipCounter({ maxPips = 8, inline = false, ...props }: PipCounterProps) {
+export function PipCounter({ maxPips = 8, inline = false, compact = false, ...props }: PipCounterProps) {
   const { label, detail, hideLabel, read, spend, restore } = props;
   const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
@@ -50,7 +52,7 @@ export function PipCounter({ maxPips = 8, inline = false, ...props }: PipCounter
   };
 
   return (
-    <div className={styles.pipCounter} data-inline={inline || undefined}>
+    <div className={styles.pipCounter} data-inline={inline || undefined} data-compact={compact || undefined}>
       <div ref={controls} className={styles.pipGroup} role="group" aria-label={label} tabIndex={-1}>
         {showPips ? (
           <>

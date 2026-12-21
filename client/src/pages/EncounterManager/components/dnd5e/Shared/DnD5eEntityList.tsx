@@ -11,6 +11,8 @@ import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterType
 import styles from "./DnD5eEntityList.module.css";
 
 type EntityListProps = {
+  playerActiveIds?: readonly number[];
+  playerRows?: (node: HTMLDivElement | null) => void;
   entities: DnD5eEntity[];
   targets?: CombatTargets;
   nominateSource?: (id: number) => void;
@@ -49,6 +51,8 @@ function visibleOrder(root: HTMLElement) {
 
 const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   entities,
+  playerActiveIds,
+  playerRows,
   targets: boardTargets,
   nominateSource,
   groups,
@@ -83,6 +87,10 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
 
   // A narrow pane gives the conditions two slots instead of four, so every control keeps its place.
   const rowsRef = useRef<HTMLDivElement>(null);
+  const attachRows = useCallback((node: HTMLDivElement | null) => {
+    rowsRef.current = node;
+    playerRows?.(node);
+  }, [playerRows]);
   const [slotsPerRow, setSlotsPerRow] = useState(4);
   const hasRows = orderedEntities.length > 0 || !!bottomAdornment;
   useEffect(() => {
@@ -106,7 +114,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
       {orderedEntities.length === 0 && !bottomAdornment ? (
         <p>{entities.length ? "No entities remain in initiative." : "No entities in this encounter yet."}</p>
       ) : (
-        <div className={styles.entityRows} ref={rowsRef}
+        <div className={styles.entityRows} ref={attachRows} data-player-rows={playerRows ? true : undefined}
           onClickCapture={event => {
             if (!targets || !canMutate || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
             const row = event.target.closest<HTMLElement>("[data-roster-member]");
@@ -149,7 +157,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
                 targets={targets}
                 tempEditor={targets}
                 entity={entity}
-                isActive={active}
+                isActive={playerActiveIds?.includes(entity.instanceId) ?? active}
                 roster={roster}
                 isSelected={entity.instanceId === selectedEntityId}
                 mode={mode}
@@ -171,7 +179,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
             );
             return slot.group
               ? <GroupRow key={`group:${slot.group.id}`} group={slot.group} members={slot.members}
-                  targets={targets} active={active} selectedId={selectedEntityId} pinned={isPinned}
+                  targets={targets} active={active} selectedId={selectedEntityId}
                   onSelect={onSelectEntity} renderRow={renderRow}
                   onMoveToGrave={gmView && canMutate && mode === "live" && !readOnly ? id => actions.combat.moveToGrave(id) : undefined}
                   onMarkReaction={gmView && mode === "live" && !readOnly ? (id, used) => actions.combat.setReactionUsed(id, used) : undefined}

@@ -97,7 +97,7 @@ test("a tile's ⋯ and a right-click open the same short menu about that one cop
   const { user } = board();
   await tiles(user);
   await user.keyboard("{Control>}");
-  await user.click(screen.getByRole("button", { name: /^Lookout 8 ·/ }));
+  await user.click(screen.getByRole("button", { name: /^Copy 8 · Lookout 8/ }));
   await user.keyboard("{/Control}");
   const entries = (name: string) => within(menu(name)).getAllByRole("button").map(button => button.textContent);
   await user.click(screen.getByRole("button", { name: "More actions for copy 4 · Lookout 4" }));

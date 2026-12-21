@@ -170,3 +170,34 @@
     width: 2.1rem;
   }
 }
+
+/* The GM board's − and + are the study's borderless filled 32px steps with 17px symbols. */
+:global([data-gm-board]) .hpActionButton {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+  border: 0;
+  background: #ffffff0b;
+  font-size: var(--fs-step);
+}
+
+:global([data-gm-board]) .hpActionButton:hover:not(:disabled, [aria-disabled="true"]) {
+  background: #dae8ff18;
+}
+
+/* Readable on the filled step, also on the blue active row. */
+:global([data-gm-board]) .damageButton {
+  color: var(--enc-step-minus);
+}
+
+:global([data-gm-board]) .healButton {
+  color: var(--enc-step-plus);
+}
+
+:global([data-gm-board]) .damageButton:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--enc-step-minus);
+}
+
+:global([data-gm-board]) .healButton:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--enc-step-plus);
+}

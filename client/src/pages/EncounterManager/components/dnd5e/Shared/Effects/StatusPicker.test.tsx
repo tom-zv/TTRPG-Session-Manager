@@ -781,7 +781,8 @@ test("Same creature still includes a disguised copy for the GM", async () => {
   await user.click(button("Clear"));
   screen.getByRole("button", { name: "Lookout 4" }).focus();
   await user.keyboard(" ");
-  await user.selectOptions(screen.getByLabelText("Selection shortcuts"), "Same creature");
+  await user.click(screen.getByRole("button", { name: "1 selected" }));
+  await user.click(screen.getByRole("menuitem", { name: "Select same creature" }));
   expect(screen.getByRole("group", { name: "Board selection" })).toHaveTextContent("3 selected");
 });
 

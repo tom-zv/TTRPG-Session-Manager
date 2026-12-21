@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { FiChevronDown, FiChevronUp } from "react-icons/fi";
 import type { PcAbility, PcCalculatedModifier, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { SheetPreview } from "./SheetPreview.js";
@@ -247,6 +248,7 @@ export function StickySaves({ open, onToggle, detailsId }: { open: boolean; onTo
   return (
     <>
       <div className={styles.stickySaves}>
+        <strong className={styles.stickyLabel} aria-hidden="true">Saves</strong>
         <ul className={styles.stickySaveList} aria-label="Saving throws">
           {ABILITY_ORDER.map(ability => (
             <li key={ability} className={styles.stickySave} data-proficient={saves[ability].rank !== "none" || undefined}>
@@ -256,7 +258,8 @@ export function StickySaves({ open, onToggle, detailsId }: { open: boolean; onTo
           ))}
         </ul>
         <button type="button" className={styles.stickyToggle} aria-expanded={open} aria-controls={detailsId} onClick={onToggle}>
-          {open ? "Less" : "Scores & skills"}
+          <span className="visually-hidden">{open ? "Less" : "Scores & skills"}</span>
+          {open ? <FiChevronUp aria-hidden="true" /> : <FiChevronDown aria-hidden="true" />}
         </button>
       </div>
       {open && (

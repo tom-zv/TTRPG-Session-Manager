@@ -1,9 +1,11 @@
 import { Link, Navigate } from "react-router-dom";
+import { HeaderArt, HeaderShield } from "./HeaderArt.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { GiWarlockEye } from "react-icons/gi";
+import { FiBookOpen, FiList } from "react-icons/fi";
+import { FiCrosshair, FiMaximize } from "react-icons/fi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { PrepWorkspace } from "../Shared/Prep/PrepWorkspace.js";
 import { usePartyAdditions } from "../Shared/Prep/usePartyAdditions.js";
@@ -24,13 +26,13 @@ import styles from "./LiveEncounterView.module.css";
 import linkStyles from "../Shared/SelectionLink.module.css";
 import layoutStyles from "../../shared/EncounterLayout.module.css";
 import { TargetBar } from "../Shared/TargetBar.js";
-import { PlayerActions } from "../Shared/PlayerActions/PlayerActions.js";
+import { OpenMySheet, PlayerActions, PublicSummary } from "../Shared/PlayerActions/PlayerActions.js";
 import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
 import { StatusBadges, statusEntries } from "../Shared/Effects/StatusBadges.js";
 import { EffectBoard, memberLabel, useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { CreatureReader } from "./CreatureReader/CreatureReader.js";
-import { DnD5eEntityCard } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
+import { DnD5eEntityCard, PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
@@ -134,6 +136,18 @@ const DesktopEncounter = ({ controller, visitName }: {
     if (!gmBoard || !node || selectedEntityId === undefined || quickSheetShown) return;
     node.scrollTop = places.cards.get(selectedEntityId) ?? 0;
   }, [gmBoard, places, selectedEntityId, quickSheetShown, isBootstrapping]);
+  const [accessLost, setAccessLost] = useState(false);
+  const lastReader = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!isPlayerBoard || !controller.sheetAdmitted) return;
+    const eligible = new Set(quickSheet.openable.map(pc => pc.instanceId));
+    for (const id of places.sheets.keys()) {
+      if (!eligible.has(id)) places.sheets.delete(id);
+    }
+    if (lastReader.current !== undefined && !eligible.has(lastReader.current)) setAccessLost(true);
+    else if (openQuickSheetPanel && lastReader.current === undefined) setAccessLost(false);
+    lastReader.current = openQuickSheetPanel?.entity.instanceId;
+  }, [isPlayerBoard, controller.sheetAdmitted, quickSheet.openable, openQuickSheetPanel, places]);
   const [renamed, setRenamed] = useState<{ id: number; name: string }>();
   const name = (renamed?.id === encounterId ? renamed.name : undefined) || encounter?.name || (encounterEnded ? visitName : undefined);
   // Kept here, not in setup, so a rejoin that remounts the setup board does not lose which copies the party action brought.
@@ -144,14 +158,19 @@ const DesktopEncounter = ({ controller, visitName }: {
   const statsButton = canViewStats && (
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
   );
+  const [playerToolbar, setPlayerToolbar] = useState<HTMLDivElement | null>(null);
   const turnDock = isRunning && encounter && (
     <>
       <TurnDock
+        bar={gmBoard}
+        toolbar={playerToolbar}
+        player={isPlayerBoard ? controller : undefined}
         currentRound={encounter.currentRound}
         activeEntityName={activeEntityName}
         nextEntityName={controller.nextEntityName}
         correction={gmBoard ? <button className="btn btn-ghost btn-sm" type="button" aria-keyshortcuts="0"
-          disabled={!!targets?.draft || !controller.activeEntity} onClick={controller.jumpToActive}>Jump to active</button> : undefined}
+          disabled={!!targets?.draft || !controller.activeEntity} onClick={controller.jumpToActive}
+          aria-label="Jump to active" title="Jump to active (0)"><FiCrosshair aria-hidden="true" /></button> : undefined}
         onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
         retry={controller.retryTurn}
         disabled={nextTurnDisabled}
@@ -189,7 +208,7 @@ const DesktopEncounter = ({ controller, visitName }: {
       reveal={controller.activityRequest}
       pendingCount={isRunning ? controller.saves.rows.length : 0}
       toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
-        onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}>Focus</button>}
+        onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}><FiMaximize aria-hidden="true" />Focus</button>}
       counts={{
         Reserves: encounter?.entities.filter(member => member.inReserve).length,
         Effects: (controller.board?.effects?.applications.filter(app => app.recipients.some(r => !r.dormant)).length ?? 0)
@@ -228,6 +247,8 @@ const DesktopEncounter = ({ controller, visitName }: {
     <QuickSheetPanel
       key={gmBoard ? `${places.scope}/${openQuickSheetPanel.entity.instanceId}` : undefined}
       places={gmBoard ? places.sheets : undefined}
+      onAccessLost={() => setAccessLost(true)}
+      playerPlaces={isPlayerBoard ? places.sheets : undefined}
       restored={controller.restored}
       entity={openQuickSheetPanel.entity}
       openable={openQuickSheetPanel.openable}
@@ -253,8 +274,10 @@ const DesktopEncounter = ({ controller, visitName }: {
     <div className="page-container">
       <div ref={shellRef} data-gm-board={gmBoard || undefined} data-focus={focusMode || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
+          <HeaderArt />
           <div className={layoutStyles.encounterTitle}>
-            {onExit && <button type="button" className={`btn btn-ghost ${styles.backToList}`} onClick={onExit}>← Encounters</button>}
+            {onExit && !gmBoard && <button type="button" className={`btn btn-ghost ${styles.backToList}`} onClick={onExit}>← Encounters</button>}
+            {gmBoard && <HeaderShield />}
             <h1 title={controller.unavailable ? undefined : name} ref={headingRef} tabIndex={-1}>
               {(controller.unavailable ? undefined : name) ||
                 (hasDataError
@@ -267,31 +290,14 @@ const DesktopEncounter = ({ controller, visitName }: {
             )}
           </div>
           <div className={layoutStyles.encounterHeaderActions}>
-            {!isGm && quickSheet.openable.length > 0 && (
-              <button
-                ref={mySheetRef}
-                type="button"
-                className="btn btn-secondary"
-                aria-haspopup="dialog"
-                aria-expanded={quickSheetShown}
-                aria-keyshortcuts="q"
-                title="My sheet (q)"
-                disabled={!quickSheetShown && !controller.sheetAdmitted}
-                onClick={(event) => quickSheetShown
-                  ? sheetRoute.close()
-                  : openQuickSheet(quickSheet.defaultInstanceId, event.currentTarget)}
-              >
-                My sheet
-              </button>
-            )}
             {controller.observer && <span role="status">Watching</span>}
-            {isPlayerBoard && <PlayerPreferences controller={controller} />}
-            {statsButton}
+            {isPlayerBoard && isRunning && !controller.unavailable && <span className={styles.round}>Round <b>{encounter?.currentRound}</b></span>}
             {canMutate && phase !== "ended" && encounter && actions && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
                 + Add combatants
               </button>
             )}
+            {statsButton}
             {canMutate && encounter && actions && phase === "setup" && (
               <button
                 type="button"
@@ -316,6 +322,10 @@ const DesktopEncounter = ({ controller, visitName }: {
                   readFailed: controller.readFailed, userId: currentUser.id, campaignId, settings: encounter.settings, actions, canMutate,
                 } : undefined} />
             )}
+            {gmBoard && onExit && <>
+              <i className={styles.headerBarrier} aria-hidden="true" />
+              <button type="button" className={`btn btn-ghost ${styles.backToList}`} onClick={onExit}>← Encounters</button>
+            </>}
           </div>
         </div>
 
@@ -388,6 +398,10 @@ const DesktopEncounter = ({ controller, visitName }: {
             {reconnect && !connectionLost && <button type="button" className="btn btn-secondary" onClick={reconnect}>Reconnect</button>}
           </>
         ) : encounterEnded || (isHistory && phase !== undefined && phase !== "ended") ? null : (
+          <>
+          {isPlayerBoard && accessLost && !quickSheetShown && isRunning &&
+            <div role="status">My Sheet closed because you no longer have access. <button type="button" onClick={() => setAccessLost(false)}>Dismiss</button></div>}
+          {isPlayerBoard && turnDock}
           <div ref={setBoardAreaElement} className={styles.boardArea}>
             {hasDataError ? (
               <div className={layoutStyles.encounterLoading}>
@@ -415,14 +429,16 @@ const DesktopEncounter = ({ controller, visitName }: {
                 className={`${layoutStyles.encounterPanels} ${styles.panelsLocked}`}
               >
                 <Panel
-                  defaultSize={gmBoard ? "63%" : "72%"}
-                  minSize={gmBoard ? "570px" : 20}
+                  defaultSize={gmBoard ? "63%" : "62%"}
+                  minSize={gmBoard ? "570px" : "360px"}
                   className={`${layoutStyles.panelMinHeight} ${styles.entityListPanel}`}
                 >
                   <div className={styles.initiative}>
+                    {isPlayerBoard && isRunning && <div ref={setPlayerToolbar} />}
                     {gmBoard && turnDock}
                     {targets && <TargetBar targets={targets} running={isRunning} />}
                     <DnD5eEntityList
+                      playerRows={isPlayerBoard ? controller.setPlayerRows : undefined}
                       targets={targets}
                       nominateSource={gmBoard && isRunning ? id => setSourceOverride({ scope: sourceScope, key: String(id) }) : undefined}
                       key={`${controller.boardScope}/${phase}`}
@@ -432,6 +448,7 @@ const DesktopEncounter = ({ controller, visitName }: {
                       entities={visibleEntities}
                       initiativeOrder={encounter!.initiativeOrder}
                       currentTurn={controller.activeTurnIndex}
+                      playerActiveIds={isPlayerBoard ? controller.activeIds : undefined}
                       mode={phase === "setup" && !isPlayerBoard ? "edit" : "live"}
                       actions={actions}
                       canMutate={canMutate}
@@ -445,10 +462,8 @@ const DesktopEncounter = ({ controller, visitName }: {
                       onSelectEntity={handleSelectEntity}
                       isPinned={effectiveIsPinned}
                       onTogglePin={handleTogglePin}
-                      topAdornment={!gmBoard && turnDock}
                       bottomAdornment={!gmBoard && grave}
                     />
-                    {!gmBoard && tools}
                   </div>
                 </Panel>
 
@@ -456,8 +471,8 @@ const DesktopEncounter = ({ controller, visitName }: {
 
                 <Panel
                   elementRef={setSidePanelElement}
-                  defaultSize={gmBoard ? "37%" : "28%"}
-                  minSize="300px"
+                  defaultSize={gmBoard ? "37%" : "38%"}
+                  minSize={gmBoard ? "300px" : "340px"}
                   className={
                     selectedEntity
                       ? layoutStyles.sidePanel
@@ -474,18 +489,11 @@ const DesktopEncounter = ({ controller, visitName }: {
                         }
                       }}>
                       <div className={linkStyles.sidepanelSelectionAnchor}>
-                        {!controller.references.pins.length && selectedEntity && !(gmBoard && quickSheetShown) && (
-                          <div
-                            className={`${linkStyles.selectionMarker} ${linkStyles.sidepanelSelectionMarker}`}
-                            aria-hidden="true"
-                          >
-                            <GiWarlockEye />
-                          </div>
-                        )}
-                        {isPlayerBoard && !isHistory && isRunning && (
+                        {isPlayerBoard && (
                           <div className={styles.playerActions}>
-                            <PlayerActions controller={controller} board={effectBoard} member={selectedEntity}
-                              onEffect={id => effectBoard.open(id)} />
+                            {selectedEntity && !targets?.draft && <PublicSummary controller={controller} member={selectedEntity} />}
+                            {!isHistory && isRunning && <PlayerActions controller={controller} board={effectBoard} member={selectedEntity}
+                              onEffect={id => effectBoard.open(id)} />}
                             <PlayerActionNotice visible={visibleEntities} hpDisplayFor={hpDisplayForEntity} scope={controller.boardScope} />
                           </div>
                         )}
@@ -523,7 +531,12 @@ const DesktopEncounter = ({ controller, visitName }: {
                               {quickSheetShown ? "Stat block" : "Sheet"}
                             </button>
                           )}
-                          {gmBoard && selectedEntity
+                          {isPlayerBoard && selectedEntity
+                            ? !targets?.draft && <>
+                              <PlayerDetails key={selectedEntity.instanceId} member={selectedEntity} exact={!selectedEntityIsRedacted} />
+                              {!isHistory && isRunning && <OpenMySheet board={effectBoard} controller={controller} member={selectedEntity} />}
+                            </>
+                            : gmBoard && selectedEntity
                             ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity} />
                             : <DnD5eEntityCard
                               entity={selectedEntity && (selectedEntity.privateLabel || selectedEntity.displayName)
@@ -535,7 +548,7 @@ const DesktopEncounter = ({ controller, visitName }: {
                                   : undefined
                               }
                               className={
-                                selectedEntity ? linkStyles.linkedEntityCard : undefined
+                                gmBoard && selectedEntity ? linkStyles.linkedEntityCard : undefined
                               }
                             />}
                         </div>
@@ -548,6 +561,29 @@ const DesktopEncounter = ({ controller, visitName }: {
             )}
             {gmBoard ? tools : sheet}
           </div>
+          {isPlayerBoard && <nav className={styles.playerNav} aria-label="Encounter views">
+            <button type="button" aria-pressed={!quickSheetShown} onClick={() => { if (quickSheetShown) sheetRoute.close(); }}><FiList aria-hidden="true" /> Board</button>
+            {quickSheet.openable.length > 0 && (
+              <button
+                ref={mySheetRef}
+                type="button"
+                className="btn btn-secondary"
+                aria-haspopup="dialog"
+                aria-expanded={quickSheetShown} aria-pressed={quickSheetShown}
+                aria-keyshortcuts="q"
+                title="My sheet (q)"
+                disabled={!quickSheetShown && !controller.sheetAdmitted}
+                onClick={(event) => quickSheetShown
+                  ? sheetRoute.close()
+                  : openQuickSheet(quickSheet.defaultInstanceId, event.currentTarget)}
+              >
+                <FiBookOpen aria-hidden="true" /> My sheet
+              </button>
+            )}
+            {tools}
+            <PlayerPreferences controller={controller} />
+          </nav>}
+          </>
         )}
 
         {canViewStats && statsEncounterId === encounterId && (

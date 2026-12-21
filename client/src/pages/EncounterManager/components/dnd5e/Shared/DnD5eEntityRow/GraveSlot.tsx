@@ -1,4 +1,3 @@
-import { GiTombstone } from "react-icons/gi";
 import styles from "./GraveSlot.module.css";
 
 type Props = {
@@ -17,7 +16,9 @@ export function GraveSlot({ entityName, offered, onMove, tile }: Props) {
       {offered && (
         <button type="button" className={styles.button} title="Move to Grave" aria-label={`Move ${entityName} to the grave`}
           onClick={event => { event.stopPropagation(); onMove(); }}>
-          <GiTombstone aria-hidden="true" />
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+            <path d="M5 19V9a7 7 0 0 1 14 0v10M2 20h20M9 10h6m-3-3v7" />
+          </svg>
         </button>
       )}
     </span>

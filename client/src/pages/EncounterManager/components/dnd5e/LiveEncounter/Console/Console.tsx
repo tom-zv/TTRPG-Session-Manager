@@ -4,7 +4,14 @@ import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import { useHistory, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
 import { Activity, describeEntry, type Review } from "./Activity.js";
 import { ReversalPanel } from "./ReversalPanel.js";
+import { FiActivity, FiBell, FiCalendar, FiFileText, FiStar, FiUsers } from "react-icons/fi";
+import { GiTombstone } from "react-icons/gi";
 import styles from "./Console.module.css";
+
+const TOOL_ICONS: Record<Tab, ReactNode> = {
+  Activity: <FiActivity />, Pending: <FiBell />, Effects: <FiStar />, Reserves: <FiUsers />,
+  Schedule: <FiCalendar />, Notes: <FiFileText />, Grave: <GiTombstone />,
+};
 
 type Tab = "Activity" | "Pending" | "Effects" | "Reserves" | "Schedule" | "Notes" | "Grave";
 type Slots = Partial<Record<Exclude<Tab, "Activity">, ReactNode>>;
@@ -117,22 +124,31 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
         {expanded && <button type="button" tabIndex={-1} aria-label="Dismiss encounter tool"
           className={styles.backdrop} onClick={dismiss} />}
         <div ref={bar} className={styles.bar}>
-          {available.map(name => {
-            const open = expanded && active === name;
-            const count = name === "Pending" ? pendingCount : counts?.[name];
-            return <button key={name} type="button" aria-expanded={open}
-              aria-label={toolLabel(name, count)}
-              onClick={() => open ? dismiss() : setPrefs({ ...prefs, expanded: true, tab: name })}>
-              {name}{!!count && <strong> {count}</strong>}
-              {name === "Activity" && !expanded && <span className={styles.summary} title={summary}>{summary}</span>}
-            </button>;
-          })}
-          {!expanded && [undo, redo].map(entry => entry && (
-            <button key={entry.operationId} type="button" title={describeEntry(entry)} disabled={busy}
-              onClick={() => openReview({ entry, rewind: false })}>{entry.isEffective ? "Undo" : "Redo"}</button>
-          ))}
-          {drafts?.map((action, index) => action && <span key={index}>{index ? "Held" : "Draft"} · {action}</span>)}
-          {toolbarEnd}
+          {(() => {
+            const toolButton = (name: Tab) => {
+              const open = expanded && active === name;
+              const count = name === "Pending" ? pendingCount : counts?.[name];
+              return <button key={name} type="button" aria-expanded={open}
+                aria-label={toolLabel(name, count)}
+                onClick={() => open ? dismiss() : setPrefs({ ...prefs, expanded: true, tab: name })}>
+                <span className={styles.icon} aria-hidden="true">{TOOL_ICONS[name]}</span>
+                {name}{!!count && <strong data-warn={name === "Pending" || undefined}>{count}</strong>}
+                {name === "Activity" && !expanded && <span className={styles.summary} title={summary}>{summary}</span>}
+              </button>;
+            };
+            return <>
+              <div className={styles.barStart}>{toolButton("Activity")}</div>
+              <div className={styles.toolGroup}>{available.filter(name => name !== "Activity").map(toolButton)}</div>
+            </>;
+          })()}
+          <div className={styles.barEnd}>
+            {!expanded && [undo, redo].map(entry => entry && (
+              <button key={entry.operationId} type="button" title={describeEntry(entry)} disabled={busy}
+                onClick={() => openReview({ entry, rewind: false })}>{entry.isEffective ? "Undo" : "Redo"}</button>
+            ))}
+            {drafts?.map((action, index) => action && <span key={index}>{index ? "Held" : "Draft"} · {action}</span>)}
+            {toolbarEnd}
+          </div>
         </div>
       </> : (
         <div className={styles.bar}>
@@ -152,7 +168,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
           </button>}
         </div>
       )}
-      {expanded && <div key={active} className={styles.body} role="region" aria-label={active} tabIndex={0}>
+      {expanded && <div key={active} className={styles.body} role="region" aria-label={active} data-tab={active} tabIndex={0}>
         {isGm && <h2>{active}</h2>}
         {active !== "Activity" ? slots[active] : failed ? (
           <p>Activity unavailable. <button type="button" onClick={retry}>Retry</button></p>

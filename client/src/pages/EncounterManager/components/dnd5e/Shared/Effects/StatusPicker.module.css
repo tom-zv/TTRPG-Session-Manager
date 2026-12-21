@@ -146,3 +146,34 @@
     font-size: var(--fs-xs);
   }
 }
+
+:global([data-gm-board]) .picker .grid {
+  gap: 5px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:global([data-gm-board]) .picker .grid button {
+  min-height: 37px;
+  padding: 6px 3px 6px 8px;
+  gap: 7px;
+  border: 1px solid #334355;
+  border-radius: 6px;
+  background: #243141;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+:global([data-gm-board]) .picker .grid button[aria-pressed="true"] {
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+}
+
+:global([data-gm-board]) .grid button:enabled:hover {
+  box-shadow: inset 0 0 0 100px #92b7ff17;
+}
+
+@media (pointer: coarse) {
+  :global([data-gm-board]) .picker .grid button {
+    min-height: var(--control-h-lg);
+  }
+}

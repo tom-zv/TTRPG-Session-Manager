@@ -22,9 +22,9 @@ type Props = {
 export function ReactionMark({ used, onMark, recovery, locked = false }: Props) {
   const [pending, setPending] = useState(false);
   const glyph = (
-    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" className={styles.glyph}>
-      <circle cx="8" cy="8" r="5.5" className={used ? styles.spent : styles.ready} />
-      {used && <path d="M4.5 11.5 11.5 4.5" className={styles.cross} />}
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className={styles.glyph}>
+      <circle cx="12" cy="12" r="7" className={used ? styles.spent : styles.ready} />
+      {used && <path d="M4 20 20 4" className={styles.cross} />}
     </svg>
   );
   const state = used ? "spent" : "ready";

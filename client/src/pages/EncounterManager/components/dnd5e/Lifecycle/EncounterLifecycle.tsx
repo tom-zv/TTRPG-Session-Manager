@@ -1,9 +1,20 @@
 import { useRef, useState } from "react";
+import { FiCheck, FiRotateCcw, FiSliders } from "react-icons/fi";
 import { ActionMenu } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import { EncounterSettingsPanel } from "../LiveEncounter/EncounterSettingsPanel.js";
 import type { SettingsProps } from "../LiveEncounter/useEncounterSettingsDrafts.js";
 import type { LiveEncounterController } from "../LiveEncounter/useLiveEncounterController.js";
 import { LifecycleDialog } from "./LifecycleDialog.js";
+import styles from "./EncounterMenu.module.css";
+
+/** The menu's heading: what it is about, over its name, as on the combatant and group menus. */
+const look = {
+  menu: styles.menu, item: styles.item, itemIcon: styles.itemIcon, danger: styles.danger, rule: styles.rule,
+  header: <>
+    <header className={styles.head}><small>This encounter</small><strong>Encounter</strong></header>
+    <hr className={styles.rule} />
+  </>,
+};
 
 /**
  * The Encounter menu: Settings, End combat and Reset to setup. Add combatants and Stats stay in the header.
@@ -19,11 +30,11 @@ export function EncounterLifecycle({ controller, name, settings }: {
   const [showSettings, setShowSettings] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <div data-encounter-lifecycle>
-    <ActionMenu floating label="Encounter" icon="Encounter ▾" triggerClassName="btn btn-secondary" triggerRef={trigger}
+    <ActionMenu floating label="Encounter" icon="Encounter ▾" triggerClassName="btn btn-secondary" triggerRef={trigger} look={look}
       items={[
-        ...(settings ? [{ label: "Settings…", onSelect: () => setShowSettings(true) }] : []),
-        ...(canReset && isRunning ? [{ label: "End combat…", onSelect: () => setAction("endCombat") }] : []),
-        ...(canReset ? [{ label: "Reset to setup…", onSelect: () => setAction("resetEncounter") }] : []),
+        ...(settings ? [{ label: "Settings…", icon: <FiSliders />, onSelect: () => setShowSettings(true) }] : []),
+        ...(canReset && isRunning ? [{ label: "End combat…", icon: <FiCheck />, ruleBefore: Boolean(settings), onSelect: () => setAction("endCombat") }] : []),
+        ...(canReset ? [{ label: "Reset to setup…", icon: <FiRotateCcw />, danger: true, ruleBefore: Boolean(settings) && !isRunning, onSelect: () => setAction("resetEncounter") }] : []),
       ]} />
     {settings && <EncounterSettingsPanel {...settings}
       menu={{ open: showSettings, close: () => setShowSettings(false), returnTo: trigger }} />}

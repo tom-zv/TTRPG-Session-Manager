@@ -140,7 +140,7 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
         const focus = document.activeElement;
         const inBoard = focus instanceof HTMLElement && controller.boardAreaElement?.contains(focus);
         // A player's rows are the focusable names. The chosen combatant stands in when nothing is focused.
-        const focused = inBoard ? isGm ? focus.dataset.rosterTarget : focus.closest<HTMLElement>("[data-entity-instance-id]")?.dataset.entityInstanceId : undefined;
+        const focused = inBoard ? isGm ? focus.dataset.rosterTarget ?? (focus instanceof HTMLButtonElement ? focus.dataset.entityInstanceId : undefined) : focus.closest<HTMLElement>("[data-entity-instance-id]")?.dataset.entityInstanceId : undefined;
         const id = focused !== undefined ? Number(focused) : isGm ? NaN : controller.selectedEntityId ?? NaN;
         if (!targets.selected.length && !targets.members.some(member => member.instanceId === id)) return;
         const row = targets.selected.length ? undefined : id;

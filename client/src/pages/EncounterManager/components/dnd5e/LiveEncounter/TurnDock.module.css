@@ -183,38 +183,28 @@
   background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
 }
 
-[data-gm-board] .turnDock {
-  width: 100%;
-  gap: var(--spacing-sm);
-  padding: 0 0 var(--spacing-sm);
-}
-
-[data-gm-board] .turnDock > button {
-  flex: none;
-}
-
-[data-gm-board] .turnInfoColumn {
-  flex: 1;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr);
-  align-items: center;
-  column-gap: var(--spacing-sm);
-}
-
-[data-gm-board] .roundBadge {
-  grid-row: 1 / 3;
-}
-
-[data-gm-board] .turnContext {
-  grid-column: 2;
-  max-width: 100%;
-}
-
-[data-gm-board] .sourcePill {
-  grid-column: 3;
-  grid-row: 1 / 3;
-  justify-self: start;
-}
+/* The GM's turn bar: the top of the roster frame. ROUND over its number, labels over names, Acting as over its button, one solid Next turn.
+   Shrink tiers: Up next gives up room first (1000000), then Current turn (1000), then the Acting as group (1). */
+.turnBar { box-sizing: border-box; width: 100%; min-height: 56px; flex: none; gap: clamp(6px, 1.5cqi, 12px); padding: 0 clamp(8px, 2cqi, 14px); background: var(--enc-bar); border-bottom: 1px solid var(--enc-line); }
+.turnBar > button:not(.nextTurnButton) { flex: none; }
+.turnBar .turnInfoColumn { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: clamp(6px, 1.5cqi, 12px); }
+.turnBar .roundBadge { display: grid; justify-items: center; flex: none; padding: 0 clamp(8px, 1.8cqi, 14px) 0 0; border: 0; border-right: 1px solid #394554; border-radius: 0; background: none; box-shadow: none; color: var(--text-primary); letter-spacing: 0; }
+.turnBar .roundBadge small { font-size: var(--fs-2xs); line-height: 1.3; letter-spacing: 1.1px; text-transform: uppercase; font-weight: 700; color: var(--enc-muted); }
+.turnBar .roundBadge b { font-size: var(--fs-num); line-height: 1.13; }
+.turnBar .turnContext { display: grid; gap: 2px; flex: 0 1000 auto; min-width: 74px; max-width: 100%; line-height: 1.32; white-space: nowrap; color: var(--text-primary); }
+.turnBar .nextTurn { flex: 0 1000000 auto; min-width: 48px; }
+.turnBar .turnContext small { font-size: var(--fs-xs); line-height: 1.32; white-space: nowrap; color: var(--enc-muted); }
+.turnBar .turnContext b { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--fs-lead); }
+.turnBar .currentTurn small, .turnBar .currentTurn b { color: var(--enc-blue); }
+.turnBar .turnArrow { flex: none; color: var(--enc-muted); font-size: var(--fs-xs); }
+/* Deliberate difference from 03-selection: Acting as sits above its button (the study puts it inline beside the select), echoing the two-line rhythm of Current turn and Up next. */
+.sourceGroup { display: grid; grid-template-columns: minmax(0, auto); gap: 2px; align-content: center; justify-items: start; margin-inline-start: auto; flex: 0 1 auto; min-width: 108px; max-width: 230px; }
+.actingLabel { font-size: var(--fs-xs); line-height: 1.32; white-space: nowrap; color: var(--enc-muted); }
+.sourceBar { width: 100%; max-width: 100%; min-width: 0; min-height: 28px; padding: 0 8px; border: 1px solid #3e4d61; border-radius: 5px; background: #192330; font-size: var(--fs-sm); }
+.sourceBar > span { display: flex; min-width: 0; flex: 1 1 auto; }
+.turnBar .nextTurnButton { flex: none; white-space: nowrap; min-height: 36px; padding: 0 14px; gap: 8px; border-radius: 5px; border: 1px solid var(--enc-primary-edge); background: var(--enc-primary); box-shadow: none; color: #fff; font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0; }
+.turnBar .nextTurnButton:hover:not(:disabled) { transform: none; filter: none; background: #3779eb; box-shadow: none; }
+.turnBar .nextTurnButton kbd { font-size: var(--fs-3xs); }
 
 @media (prefers-reduced-motion: reduce) {
   .nextTurnButton:hover:not(:disabled) {
@@ -301,4 +291,226 @@
   bottom: 0;
   justify-content: flex-end;
   background: var(--surface-popover);
+}
+
+/* Below 520px the arrow and Up next leave the layout; Up next stays in the accessibility tree and in the Current turn title. */
+@container (max-width: 519px) {
+  .turnBar .turnArrow { display: none; }
+  .turnBar .nextTurn { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; }
+}
+
+/* The stem takes the ellipsis; the copy number or role stays whole. */
+.nameStem {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nameTail {
+  flex: none;
+  white-space: pre;
+}
+
+.sourceBar .nameTail {
+  overflow: visible;
+  white-space: pre;
+}
+
+.turnDock[data-player] {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+  gap: 0;
+  font-size: var(--fs-sm);
+}
+
+.orientation {
+  grid-area: 2 / 1 / 3 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 0 6px 0 10px;
+  min-height: 46px;
+  color: var(--enc-blue);
+  background: #141e2a;
+}
+
+.orientation button:first-of-type:not(.nextTurnButton),
+.orientation .nextTurnButton + button {
+  margin-left: auto;
+}
+
+.orientation button:not([aria-pressed], .nextTurnButton) {
+  gap: 4px;
+  color: #c7d6e7;
+}
+
+.orientation button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.32;
+  font-weight: 400;
+  padding-inline: 8px;
+  border-radius: 6px;
+  min-height: var(--control-h-lg);
+}
+
+.turnLabel {
+  grid-row: 1;
+  text-align: start;
+  white-space: pre-line;
+  position: relative;
+  align-self: stretch;
+  min-height: 56px;
+  padding: var(--spacing-xs) var(--spacing-md);
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-md);
+  background: var(--bg-tertiary);
+  border-block: 1px solid var(--enc-line);
+  overflow-wrap: anywhere;
+}
+
+.turnLabel + .turnLabel {
+  border-left: 1px solid var(--enc-line);
+}
+
+.turnLabel::first-line {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.turnDock[data-player] .nextTurnButton {
+  grid-area: 2 / 1;
+  justify-self: start;
+  width: auto;
+  min-height: var(--control-h-lg);
+  padding: 0 9px;
+  margin-left: 10px;
+  align-self: center;
+  font-size: var(--fs-sm);
+  z-index: 1;
+}
+
+.turnDock[data-player]:has(.nextTurnButton) .orientation {
+  padding-left: 108px;
+}
+
+@media (max-width: 820px) {
+  .desktopRound {
+    display: none;
+  }
+}
+
+.turnLabel[data-own]::first-line {
+  color: #94dfc4;
+  font-weight: 600;
+}
+
+.turnLabel[aria-haspopup]::after {
+  content: " ⌄";
+}
+
+.turnDock[data-player] .turnLabel {
+  display: block;
+  text-align: left;
+  padding-inline: var(--spacing-sm);
+  border-radius: 0;
+  min-height: 59px;
+  padding: 8px 12px;
+  font-size: var(--fs-lead);
+  background: #202e40;
+  line-height: 1.32;
+  opacity: 1;
+}
+
+.turnDock[data-player] .orientation button {
+  font-size: var(--fs-sm);
+}
+
+@media (min-width: 821px) {
+  .turnDock[data-player] .turnLabel {
+    font-size: var(--fs-lg);
+    padding: 11px 22px;
+    min-height: 66px;
+  }
+
+  .turnLabel::first-line {
+    font-size: var(--fs-md);
+  }
+}
+
+@media (min-width: 821px) {
+  .orientation {
+    padding: 0 6px 0 10px;
+    border-bottom: 1px solid var(--enc-line);
+    background: #141e2a;
+    font-size: var(--fs-base);
+  }
+
+  .orientation .nextTurnButton {
+    width: auto;
+    padding: 0 9px;
+    min-height: var(--control-h-lg);
+    font-size: var(--fs-base);
+  }
+
+  .desktopRound {
+    font-size: var(--fs-base);
+    color: var(--text-primary);
+  }
+}
+
+.turnDock[data-player] > .turnLabel:first-child {
+  color: var(--enc-blue);
+}
+
+.orientation button[aria-pressed="false"] {
+  font-weight: 600;
+  background: #254a75;
+  color: #eef6ff;
+}
+
+.orientation button[aria-pressed] {
+  min-width: 105px;
+}
+
+.orientation button[aria-pressed="true"] {
+  color: #a3ccff;
+}
+
+.orientation button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.turnDock[data-player] .nextTurnButton,
+.orientation .nextTurnButton {
+  background: #306ad1;
+  color: white;
+  border: 0;
+  border-radius: 6px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: normal;
+  transform: none;
+  box-shadow: none;
+}
+
+.turnDock[data-player] .nextTurnButton:hover:not(:disabled),
+.orientation .nextTurnButton:hover:not(:disabled) {
+  transform: none;
+  filter: none;
+  box-shadow: none;
+}
+
+.turnDock[data-player] button:focus-visible,
+.orientation button:focus-visible {
+  outline: 2px solid #91c8ff;
+  outline-offset: -3px;
 }

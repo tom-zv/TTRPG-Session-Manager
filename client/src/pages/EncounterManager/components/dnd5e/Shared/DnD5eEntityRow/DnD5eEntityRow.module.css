@@ -912,25 +912,32 @@
 
 /*
  * GM roster row: 52px, one grid with fixed columns so nothing moves when HP, burial or conditions change.
- * initiative | mark + name | AC | HP + bar | temp | conditions | reaction | − amount + | Grave | menu
+ * initiative | mark + name | AC | HP + bar | temp | conditions | reaction | − + | Grave | menu
+ * A hairline under each row, no box: the roster frame is one surface (see LiveEncounterView.module.css).
  */
 @media (min-width: 901px) {
   .gmRow {
-    /* Four 19px icons, their gaps and the 19px add button. */
-    --row-cond: 106px;
-    --row-hp: 96px;
-    --row-ac: 28px;
+    /* Four 28px slots, their 1px gaps, and the 24px add button. */
+    --row-cond: minmax(140px, 1.1fr);
+    --row-hp: minmax(95px, 1fr);
+    --row-ac: 30px;
     display: grid;
-    grid-template-columns: 40px minmax(0, 1fr) var(--row-ac) var(--row-hp) auto var(--row-cond) 24px auto 30px 28px;
+    grid-template-columns: 40px minmax(0, 1.7fr) var(--row-ac) var(--row-hp) var(--row-cond) 34px 68px 30px 28px;
     align-items: center;
-    column-gap: 4px;
-    padding: 0 4px 0 6px;
+    column-gap: 7px;
+    /* The study's 16px start; the arrow sits 10px from the row's edge, in that margin. */
+    --arrow-start: 10px;
+    padding: 0 12px 0 16px;
     min-height: 52px;
     min-width: 0;
     max-width: none;
     flex: none;
-    border-radius: var(--radius-sm);
+    border: 0;
+    border-bottom: 1px solid var(--enc-line);
+    border-radius: 0;
+    background: transparent;
     box-shadow: none;
+    font-variant-numeric: tabular-nums;
   }
 
   .gmRow:hover {
@@ -943,21 +950,13 @@
     content: none;
   }
 
-  /* The current turn's blue stripe stays when the row is also selected. */
-  .gmRow.active.selected {
-    border-left: 3px solid var(--accent-primary);
-  }
-
-  .gmRow.selected {
-    border-color: var(--entity-row-edge-color);
-  }
-
   .gmRow .entityRowTop,
   .gmRow .entityRowContent,
   .gmRow .entityStatsCompact {
     display: contents;
   }
 
+  /* Initiative is a quiet number, not a box. */
   .gmRow .initiativeTab {
     grid-row: 1;
     position: static;
@@ -967,15 +966,30 @@
     width: 100%;
     height: 30px;
     padding: 0;
+    background: transparent;
     justify-content: center;
+    align-items: center;
     border-radius: var(--radius-sm);
+    color: var(--enc-muted);
+  }
+
+  .gmRow .initiativeTab .statValue,
+  .gmRow .initiativeTab .inlineNumberDisplay {
+    color: inherit;
+    font-size: var(--fs-lead);
+    font-weight: 600;
+  }
+
+  .gmRow .initiativeTab:focus-within {
+    box-shadow: 0 0 0 2px var(--focus-ring);
   }
 
   .gmRow .entityIdentity {
     grid-row: 1;
     grid-column: 2;
     flex-wrap: nowrap;
-    gap: 6px;
+    gap: 7px;
+    padding-inline-start: 1px;
   }
 
   .gmRow .entityName {
@@ -984,7 +998,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-md);
+    line-height: 1.32;
   }
 
   .gmRow .hiddenBadge,
@@ -992,6 +1007,16 @@
     padding: 2px;
     flex: none;
     letter-spacing: normal;
+  }
+
+  .gmRow .vitalBadge {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: var(--fs-3xs);
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--enc-red);
   }
 
   .gmRow .statItem {
@@ -1009,20 +1034,27 @@
     grid-row: 1;
     overflow: hidden;
     grid-column: 3;
-    color: var(--text-secondary);
+    color: var(--enc-muted);
   }
 
   .gmRow .statItemAc .statLabel {
     display: none;
   }
 
+  .gmRow .statItemAc .statValue {
+    color: inherit;
+    font-weight: 400;
+  }
+
+  /* HP reads left-aligned over a wide bar. */
   .gmRow .statItemHp {
     grid-row: 1;
     grid-column: 4;
     flex-direction: column;
+    align-items: flex-start;
     justify-content: center;
-    gap: 3px;
-    height: 34px;
+    gap: 4px;
+    height: 40px;
   }
 
   .gmRow .statItemHp .statLabel,
@@ -1030,21 +1062,39 @@
     display: none;
   }
 
-  .gmRow .statItemTempHp {
-    grid-row: 1;
-    grid-column: 5;
-    inline-size: auto;
-    min-inline-size: 28px;
-    justify-self: start;
-    color: var(--text-secondary);
+  /* Temporary HP sits right after the HP numbers, with its shield. */
+  .gmRow .statItemHp .statItemTempHp {
+    display: inline-flex;
+    width: auto;
+    height: auto;
+    min-inline-size: 0;
+    gap: 2px;
+    align-items: center;
+    color: var(--enc-cyan);
   }
 
-  /* A balance of 0 takes no room until it is focused, so the usual row keeps its HP space. */
-  .gmRow .statItemTempHp[data-empty]:not(:focus-within) {
-    inline-size: 0;
-    min-inline-size: 0;
-    overflow: hidden;
-    opacity: 0;
+  .gmRow .statItemTempHp .tempShield {
+    display: block;
+    inline-size: 11px;
+    block-size: 11px;
+  }
+
+  .gmRow .statItemTempHp .statValue,
+  .gmRow .statItemTempHp .inlineNumberDisplay {
+    color: inherit;
+    font-size: var(--fs-xs);
+    padding: 0;
+  }
+
+  /* A balance of 0 takes no room until it is focused, so the usual row keeps its HP space. Without hover
+     (touch) it keeps its place and is visible, so it can be reached. */
+  @media (hover: hover) and (pointer: fine) {
+    .gmRow .statItemTempHp[data-empty]:not(:focus-within) {
+      inline-size: 0;
+      min-inline-size: 0;
+      overflow: hidden;
+      opacity: 0;
+    }
   }
 
   .gmRow .statValue,
@@ -1055,34 +1105,60 @@
     margin: 0;
   }
 
+  .gmRow .hpLiveDisplay {
+    align-items: baseline;
+    gap: 3px;
+  }
+
+  .gmRow .hpLiveDisplay .hpCurrent,
+  .gmRow .hpLiveDisplay .hpCurrent.inlineNumberDisplay {
+    font-size: var(--fs-lead);
+    font-weight: 700;
+    justify-content: flex-start;
+    text-align: start;
+  }
+
+  .gmRow .hpLiveDisplay .hpSeparator,
+  .gmRow .hpLiveDisplay .hpMax {
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    color: var(--enc-muted);
+    margin: 0;
+  }
+
   .gmRow .hpBar {
     display: block;
     position: static;
     inline-size: 100%;
     block-size: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--border-color) 70%, transparent);
+    border-radius: 4px;
+    background: var(--enc-track);
     overflow: hidden;
   }
 
   .gmRow .hpBar span {
     display: block;
     height: 100%;
-    background: var(--success);
+    border-radius: inherit;
+    background: var(--enc-hp-ok);
   }
 
   .gmRow .hpBar span[data-level="warn"] {
-    background: var(--warning);
+    background: var(--enc-hp-warn);
   }
 
   .gmRow .hpBar span[data-level="low"] {
-    background: var(--danger);
+    background: var(--enc-hp-low);
+  }
+
+  .gmRow.down .hpCurrent {
+    color: var(--enc-red);
   }
 
   .gmRow .entityConditions {
     grid-row: 1;
-    grid-column: 6;
-    inline-size: var(--row-cond);
+    grid-column: 5;
+    inline-size: 100%;
     padding: 0;
     font-size: var(--fs-xs);
   }
@@ -1092,18 +1168,23 @@
   }
 
   .gmRow [data-reaction] {
-    inline-size: 28px;
-    block-size: 28px;
+    inline-size: 32px;
+    block-size: 32px;
     min-inline-size: 0;
     min-block-size: 0;
     grid-row: 1;
-    grid-column: 7;
+    grid-column: 6;
     justify-self: center;
+    color: #a6c8f0;
+  }
+
+  .gmRow [data-reaction="spent"] {
+    color: #adbcd2;
   }
 
   .gmRow .entityActionsPrimary {
     grid-row: 1;
-    grid-column: 8;
+    grid-column: 7;
     flex-wrap: nowrap;
     align-items: center;
     margin: 0;
@@ -1111,28 +1192,53 @@
 
   .gmRow [data-grave-slot] {
     grid-row: 1;
-    grid-column: 9;
+    grid-column: 8;
   }
 
   .gmRow .topControls {
     grid-row: 1;
-    grid-column: 10;
+    grid-column: 9;
     gap: 2px;
   }
 
   .gmRow .secondaryToggleButton {
     padding: 0;
+    min-width: 0;
+    inline-size: 100%;
+    block-size: 32px;
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    color: #d1e2fa;
+    border-radius: 5px;
+  }
+
+  .gmRow .secondaryToggleButton:hover,
+  .gmRow .secondaryToggleOpen {
+    background: #dae8ff18;
+    border-color: transparent;
+    color: var(--text-primary);
   }
 
   /* Dying: the saves take the bar's place under the HP numbers. AC, HP and temporary HP stay as they are. */
   .gmRow .saves {
     display: flex;
-    grid-column: 4 / 6;
+    grid-column: 4;
     grid-row: 1;
     align-self: center;
     justify-self: start;
-    margin-top: 22px;
+    align-self: start;
+    margin-top: 30px;
     z-index: 1;
+  }
+
+  .gmRow:has(.saves) .statItemHp {
+    justify-content: flex-start;
+    padding-top: 2px;
+  }
+
+  .gmRow.down .statItemHp {
+    border-color: transparent;
+    background: none;
   }
 
   .gmRow:has(.saves) .hpBar {
@@ -1164,11 +1270,12 @@
 /* A narrow pane keeps every control: the conditions give up slots (the row asks for two) and the gaps shrink. */
 @container (max-width: 700px) {
   .gmRow {
-    /* Two icons (or one and +N) and the add button. AC, which is not a control, leaves before a control does. */
-    --row-cond: 64px;
-    --row-hp: 84px;
+    /* Two slots (or one and +N) and the add button. AC, which is not a control, leaves before a control does. */
+    --row-cond: 82px;
+    --row-hp: 96px;
     --row-ac: 0px;
-    column-gap: 3px;
+    column-gap: 4px;
+    --arrow-start: 4px;
     padding-inline: 4px 2px;
   }
 }
@@ -1186,36 +1293,413 @@
 
 .gmRow.selected .entityName {
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: 4px;
 }
 
-.gmRow[data-checked],
-.gmRow[data-targeted] {
+/*
+ * GM row highlights, from the roster study. The legacy `.entityRow.active`, `.selected` and `.active.selected` rules
+ * (a 3px stripe, an outer ring and a drop shadow) are beaten here by the extra class, so the row shows only these:
+ *   checked or draft-targeted: Pewter fill, a 1px inset outline, 6px corners
+ *   current turn:              blue fill with an inset 4px stripe
+ *   current and checked:       the Pewter fill with the stripe and the outline, not the blue
+ * "selected" on a row means inspected: it adds no fill or outline, only the name colour and underline.
+ */
+/* Ordinary rows stay square, so their hairlines run straight; every highlight has 6px corners. */
+.entityRow.gmRow:is(.active, [data-checked], [data-targeted]) {
+  border-radius: 6px;
+}
+
+.entityRow.gmRow:hover {
+  filter: brightness(1.08);
+}
+
+.entityRow.gmRow:is([data-checked], [data-targeted]) {
   background: var(--pewter-fill);
-  border-color: var(--pewter-outline);
-  color: var(--pewter-text);
+  box-shadow: inset 0 0 0 1px var(--pewter-outline);
+}
+
+.entityRow.gmRow.active {
+  background: var(--enc-live);
+  box-shadow: inset 4px 0 var(--enc-live-stripe);
+}
+
+.entityRow.gmRow.active:is([data-checked], [data-targeted]) {
+  background: var(--pewter-fill);
+  box-shadow: inset 4px 0 var(--enc-live-stripe), inset 0 0 0 1px var(--pewter-outline);
+}
+
+/* The current turn that is not inspected reads in ordinary ink; inspected rows read pale blue and underlined. */
+.entityRow.gmRow.active .entityName {
+  color: var(--text-primary);
+}
+
+.entityRow.gmRow.selected .entityName,
+.entityRow.gmRow.active.selected .entityName {
+  color: #b8d5ff;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .gmRow:is([data-checked], [data-targeted]) .initiativeTab {
   background: transparent;
 }
 
-.gmRow.active {
-  border-inline-start: 3px solid var(--accent-primary);
+.gmRow.active .initiativeTab {
+  color: #c1ddff;
 }
 
-.gmRow.active .initiativeTab::before {
-  content: "▸";
+.gmRow.active .initiativeTab:not([inert])::before {
+  content: "";
   position: absolute;
-  inset-inline-start: 3px;
-  inset-block-start: 50%;
-  transform: translateY(-50%);
-  font-size: var(--fs-xs);
-  line-height: 1;
-  color: var(--accent-primary);
+  inset-inline-start: var(--arrow-start, 10px);
+  inset-block-start: calc(50% - 5px);
+  border-inline-start: 6px solid var(--enc-live-arrow);
+  border-block: 5px solid transparent;
 }
 
 .gmRow .initiativeTab {
   align-items: center;
   justify-content: center;
+}
+
+.tempShield {
+  display: none;
+}
+
+/* A 0 HP state reads as a word after the HP numbers: red for Down and Dead, amber for Dying, green for Stable. */
+.vitalWord {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--enc-red);
+}
+
+.vitalWord[data-vital="dying"] {
+  color: var(--accent-warning);
+}
+
+.vitalWord[data-vital="stable"] {
+  color: var(--enc-green);
+}
+
+/*
+ * The roster study's own colours, set on the GM row so everything inside it (name, HP, conditions) reads them.
+ * Other surfaces keep the shared tokens. The study is the source of these values.
+ */
+.gmRow {
+  --text-primary: #f2f5fb;
+  --enc-muted: #b8c6d9;
+  --enc-red: #ffa6a3;
+  --enc-track: #3a4758;
+  --enc-hp-ok: #45b896;
+  --enc-hp-warn: #edaf5d;
+  --enc-hp-low: #f88888;
+  color: var(--text-primary);
+}
+
+/* The creature mark: 13% of the side colour, a 24px glyph in a 30px box. */
+.gmRow .mark {
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+}
+
+.gmRow .mark svg {
+  inline-size: 24px;
+  block-size: 24px;
+}
+
+.gmRow .mark[data-tone="enemy"] { --tone: #ff9c9c; }
+.gmRow .mark[data-tone="party"] { --tone: #9dc4ff; }
+.gmRow .mark[data-tone="ally"] { --tone: #73d9ad; }
+.gmRow .mark[data-tone="neutral"] { --tone: #c4cad3; }
+
+.playerRow {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) auto auto 44px;
+  align-items: center;
+  flex: none;
+  min-height: 54px;
+  min-width: 0;
+  max-width: none;
+  gap: 0 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-bottom: 1px solid #303d4f;
+  border-radius: 0;
+  background: #18212d;
+  box-shadow: none;
+}
+
+.entityRow.playerRow.selected {
+  transform: none;
+  background: #18212d;
+  box-shadow: none;
+}
+
+.entityRow.playerRow.active {
+  background: #243e5c;
+  box-shadow: inset 3px 0 #98c8ff;
+}
+
+.entityRow.playerRow:hover {
+  background: #93b6e522;
+  transform: none;
+}
+
+.playerRow.selected::before,
+.playerRow.selected::after {
+  content: none;
+}
+
+.playerRow .initiativeTab {
+  grid-column: 1;
+  position: static;
+  transform: none;
+  clip-path: none;
+  width: 100%;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  background: none;
+}
+
+.playerRow .initiativeTabValue {
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+}
+
+.playerRow .entityRowTop {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.playerRow .topControls:empty {
+  display: none;
+}
+
+.playerRow .entityIdentity {
+  min-width: 0;
+  gap: var(--spacing-xs);
+  flex-wrap: wrap;
+}
+
+.playerRow .entityName {
+  font-size: var(--fs-md);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.you {
+  color: #a9eed5;
+  background: #24483f;
+  font-size: var(--fs-xs);
+  padding-inline: 4px;
+  border-radius: 4px;
+}
+
+.playerRow .entityRowContent {
+  display: contents;
+}
+
+.playerRow .entityConditions {
+  grid-area: 1 / 3;
+}
+
+.playerRow .entityStatsCompact {
+  grid-area: 1 / 4;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.playerRow .statItem {
+  min-width: 0;
+  flex: none;
+  flex-direction: row;
+  gap: 3px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  line-height: 1.25;
+}
+
+.playerRow .statItemHp {
+  padding-bottom: 3px;
+  background: linear-gradient(to right, var(--success) var(--hp-fill), var(--border-color) 0) left bottom / 100% 2px no-repeat;
+}
+
+.playerRow .statValue,
+.playerRow .hpSeparator {
+  font-size: var(--fs-sm);
+}
+
+.playerRow [data-reaction] {
+  grid-area: 1 / 5;
+}
+
+.playerRow > [role="checkbox"] {
+  position: absolute;
+  grid-area: 1 / 2;
+  left: -4px;
+  align-self: center;
+  width: 38px;
+  height: 42px;
+  opacity: 1;
+  z-index: 1;
+  color: var(--enc-blue);
+}
+
+.playerRow > [role="checkbox"][aria-checked="false"]:not(:focus-visible) {
+  opacity: 0;
+}
+
+.playerRow:has(> [aria-checked="true"], > [role="checkbox"]:focus-visible) .mark {
+  visibility: hidden;
+}
+
+@container (min-width: 480px) {
+  .playerRow {
+    padding-inline: 18px;
+    gap: 0 14px;
+  }
+
+  .playerRow .entityName,
+  .playerRow .statValue {
+    font-size: var(--fs-base);
+  }
+}
+
+.playerRow .saves {
+  display: block;
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.playerRow .entityConditions button {
+  min-height: var(--control-h-lg);
+  min-width: var(--control-h);
+}
+
+@container (max-width: 480px) {
+  .playerRow {
+    min-height: 54px;
+  }
+
+  .playerRow .mark {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    font-size: var(--fs-lg);
+  }
+}
+
+.playerRow .hpStatus[data-status="healthy"] {
+  color: var(--success);
+}
+
+@container (max-width: 480px) {
+  .playerRow .entityConditions button {
+    min-width: 30px;
+  }
+
+  .playerRow .entityStatsCompact {
+    max-width: 30cqi;
+  }
+}
+
+.playerRow .statItemHp .statLabel,
+.playerRow .statItemAc .statLabel {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.playerRow .statItemHp {
+  min-width: 4rem;
+  justify-content: flex-end;
+}
+
+.playerRow .statItemAc {
+  min-width: 2rem;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.playerRow .entityIdentity {
+  position: relative;
+  padding-inline-start: 44px;
+}
+
+.playerRow .mark {
+  display: flex;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  justify-content: center;
+}
+
+.playerRow[data-single-effect] .entityConditions button:has(> span) > span {
+  display: none;
+}
+
+.playerRow[data-single-effect] .entityConditions button:has(> span)::before {
+  content: var(--public-effect);
+  color: var(--enc-gold);
+  max-width: min(20cqi, 10rem);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .playerRow:not(:hover, :focus-within) .entityConditions button:not(:has(> span)) {
+    opacity: 0;
+  }
+}
+
+@container (min-width: 480px) {
+  .playerRow .entityStatsCompact {
+    flex-direction: row;
+    align-items: center;
+    min-width: 7rem;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+  }
+}
+
+@container (max-width: 480px) {
+  .playerRow .entityIdentity {
+    padding-inline-start: 38px;
+  }
+}
+
+.entityRow.playerRow:is([data-checked], [data-targeted]) {
+  box-shadow: none;
+  background: #2d3642;
+  border-color: #475467;
+}
+
+.playerRow.active:is([data-checked], [data-targeted]) {
+  box-shadow: inset 4px 0 #98c8ff;
+}
+
+.playerRow > [aria-checked="true"] {
+  color: #101821;
+  background: linear-gradient(#e1eaf5, #e1eaf5) center / 30px 30px no-repeat;
+  font-weight: 700;
+}
+
+.playerRow.selected .entityName {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* The phone navbar uses two lines on short viewports. Keep seven rows and 44px controls. */
+@media (max-height: 700px) and (max-width: 480px) {
+  .playerRow {
+    min-height: 48px;
+    padding-block: 1px;
+  }
 }

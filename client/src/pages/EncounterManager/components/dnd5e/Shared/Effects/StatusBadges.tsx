@@ -92,12 +92,14 @@ const entryTitle = (e: Entry) =>
  * Effects as separate icons. `slots` is how many fit: when there are more, the last slot becomes +N for the rest.
  * A number on an icon counts the causes of that one condition and is not the overflow count.
  */
-export function StatusBadges({ member, className, manage, slots = 4, size = 19, verb = "Inspect", add = true }: {
+export function StatusBadges({ member, className, manage, slots = 4, size = 19, verb = "Inspect", add = true, row }: {
   member: DnD5eEntity; className?: string; manage?: string; slots?: number; size?: number;
   /** Starts the accessible label. A tile says "Conditions of" so it never repeats its row's "Inspect". */
   verb?: string;
   /** The ＋ that opens the picker. A tile leaves it to its row and the menu. */
   add?: boolean;
+  /** A GM roster row: the study's 28×33 slots. */
+  row?: boolean;
 }) {
   const board = useContext(EffectBoard);
   // A late acknowledgement may close only the opening that sent the change.
@@ -113,11 +115,11 @@ export function StatusBadges({ member, className, manage, slots = 4, size = 19, 
   const entries = statusEntries(member, board);
   const name = memberLabel(member, !!board?.viewer.isGm);
   const available = add && board?.targets?.phase !== "ended" && board?.targets?.members.some(m => m.instanceId === member.instanceId);
-  if (!entries.length && !available && !manage) return null;
+  if (!entries.length && !available && !manage && !opened) return null;
   const visible = entries.length > slots ? entries.slice(0, slots - 1) : entries;
   const rest = entries.slice(visible.length);
   const summary = entries.map(entryLabel).join(", ");
-  return <div className={`${className ?? ""} ${slotStyles.slots}`} style={{ "--slot-size": `${size}px` } as CSSProperties}>
+  return <div className={`${className ?? ""} ${slotStyles.slots}`} data-row={row || undefined} style={{ "--slot-size": `${size}px` } as CSSProperties}>
     {manage ? <button type="button" className="btn btn-sm btn-secondary" onClick={open}>{manage}</button>
       : entries.length > 0 && <button type="button" className={slotStyles.trigger} aria-label={`${verb} ${name} · ${summary}`}
         title={entries.map(entryTitle).join("\n")} onClick={open}
@@ -131,13 +133,14 @@ export function StatusBadges({ member, className, manage, slots = 4, size = 19, 
         {rest.length > 0 && <span className={`${slotStyles.slot} ${slotStyles.more}`} title={rest.map(entryTitle).join("\n")}>+{rest.length}</span>}
       </button>}
     {hint && createPortal(<div role="presentation" aria-hidden="true" className={slotStyles.hint}
-      style={{ insetInlineStart: Math.max(8, hint.right - 280), insetBlockStart: hint.bottom + 4 }}>
+      style={{ insetInlineStart: Math.max(8, hint.right - 280), ...(hint.bottom > window.innerHeight * 0.6
+        ? { insetBlockEnd: window.innerHeight - hint.top + 4 } : { insetBlockStart: hint.bottom + 4 }) }}>
       {entries.map(entry => <p key={entry.key}>{entryTitle(entry)}</p>)}
     </div>, document.body)}
     {!manage && available && <button type="button" className={`${styles.open} ${slotStyles.add}`} aria-label={`Conditions and effects for ${name}`}
       title="Conditions and effects" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
       onClick={() => board?.open(member.instanceId)}>＋</button>}
-    {opened?.instanceId === member.instanceId && <Dialog isOpen title={name} onClose={close} returnFocusRef={trigger} className={details.dialog}>
+    {opened?.instanceId === member.instanceId && <Dialog isOpen title={name} onClose={close} returnFocusRef={trigger} className={board?.viewer.isGm ? `${details.dialog} ${details.causes}` : details.dialog}>
       <div className={styles.details}>{entries.map(entry => <section key={entry.key}>
         <strong>{entry.name}{entry.count > 1 && " ×" + entry.count}</strong>
         {entry.causes.length > 0 && <p>From {causeNames(entry)}</p>}

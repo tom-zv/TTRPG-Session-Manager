@@ -40,19 +40,19 @@
 .ready {
   fill: currentColor;
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: 2;
 }
 
 .spent {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: 2;
 }
 
 .cross {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: 2;
   stroke-linecap: round;
 }
 
@@ -67,4 +67,15 @@
   font-size: var(--fs-sm);
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* The study's mark: 20px in a row, 16px in a tile. */
+:global([data-gm-board]) .glyph {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+:global([data-gm-board]) :is([class*="tile"], [data-roster-tile]) .glyph {
+  inline-size: 16px;
+  block-size: 16px;
 }

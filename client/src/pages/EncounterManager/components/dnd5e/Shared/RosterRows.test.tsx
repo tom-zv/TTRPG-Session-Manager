@@ -210,12 +210,13 @@ function drive(entities: DnD5eEntity[], extra: Record<string, unknown> = {}, gro
   return { user: userEvent.setup(), targets, begin, mark, reread, transmit, ui, ...view };
 }
 
-test("a tile's − and + keep their place and their address through zero, a Dead member and healing", async () => {
+test("a tile's HP is the Damage action; the touch Heal keeps its place and address through zero, a Dead member and healing", async () => {
   const entities = guards(5);
   const { user, begin, ui, rerender } = drive(entities);
-  const damage = () => screen.getByRole("button", { name: "Damage copy 2 · Guard 2" });
-  const place = () => damage().parentElement?.outerHTML;
+  const damage = () => screen.getByRole("button", { name: /^Damage copy 2 · Guard 2/ });
+  const place = () => screen.getByRole("button", { name: "Heal copy 2 · Guard 2" }).parentElement?.outerHTML;
   const before = place();
+  expect(damage()).toHaveAccessibleName("Damage copy 2 · Guard 2 · 10 of 10 HP");
   await user.click(damage());
   expect(begin).toHaveBeenCalledWith("damage", 2, "", 4);
   const at = (hp: number, extra: Partial<DnD5eEntity> = {}) => entities.map(e => e.instanceId === 2 ? { ...e, currentHp: hp, ...extra } : e);
@@ -240,11 +241,16 @@ test("an open draft makes a tile's own controls inert; ending it gives the same 
   const entities = guards(5).map(e => e.instanceId === 3 ? { ...e, currentHp: 0 } : e);
   const { user, transmit, ui, rerender, targets } = drive(entities, { draft: { action: "damage", ids: [4], pending: false } });
   const grave = () => screen.getByRole("button", { name: "Move Guard 3 to the grave", hidden: true });
-  const own = () => [grave(), screen.getByRole("button", { name: "Damage copy 3 · Guard 3", hidden: true })];
+  const own = () => [grave(), screen.getByRole("button", { name: "Heal copy 3 · Guard 3", hidden: true })];
   for (const control of own()) expect(control.closest("[inert]")).not.toBeNull();
   // Choosing the tile as a target still works.
   await user.click(screen.getByRole("button", { name: "Copy 3 · Guard 3" }));
   expect(targets.toggle).toHaveBeenCalledWith(3);
+  // So does the HP button: with an editor open it chooses the target and opens nothing twice.
+  const hp = screen.getByRole("button", { name: /^Target copy 3 · Guard 3/ });
+  expect(hp).toHaveAttribute("aria-pressed", "false");
+  await user.click(hp);
+  expect(targets.toggle).toHaveBeenCalledTimes(2);
   expect(transmit).not.toHaveBeenCalled();
   rerender(ui(entities, { targets: { ...targets, draft: undefined } as unknown as CombatTargets }));
   for (const control of own()) expect(control.closest("[inert]")).toBeNull();
@@ -260,7 +266,7 @@ test("a mixed group never offers Tiles, also after its membership changes", () =
   rerender(ui(mixed));
   expect(screen.queryByRole("button", { name: "Tiles" })).toBeNull();
   expect(screen.queryByLabelText(/^Copy \d+ · /)).toBeNull();
-  expect(screen.getAllByLabelText("HP amount")).toHaveLength(5);
+  expect(screen.getAllByRole("button", { name: /^Deal damage to / })).toHaveLength(5);
   rerender(ui(five));
   expect(screen.getAllByLabelText(/^Copy \d+ · /)).toHaveLength(5);
 });
@@ -271,8 +277,8 @@ test("the inspected tile number is the one marked, a selected tile is filled who
   expect(tile(2)).toHaveAttribute("data-inspected");
   expect(tile(1)).not.toHaveAttribute("data-inspected");
   expect(tile(4)).toHaveAttribute("data-checked", "true");
-  expect(screen.getByRole("button", { name: /^Guard 2 ·/ })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: /^Guard 1 ·/ })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "Copy 2 · Guard 2" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Copy 1 · Guard 1" })).toHaveAttribute("aria-pressed", "false");
   // Another combatant outside the group is inspected: no tile is, though a member is still shown in detail.
   rerender(ui(guards(5), { selectedEntityId: 9 }));
   expect(document.querySelector("[data-inspected]")).toBeNull();

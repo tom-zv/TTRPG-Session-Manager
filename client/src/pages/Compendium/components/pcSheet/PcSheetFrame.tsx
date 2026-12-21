@@ -13,7 +13,7 @@ import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, isBound, PC_SHEET_TABS, usePcSheetAdapter, type PcSheetTab, type PcSheetTabChange } from "./adapter.js";
 import { CommandNote } from "./CommandNote.js";
 import { PlayTab, type PlayDisclosures } from "./play/PlayTab.js";
-import { healthBand, HpDisplay, InspirationToggle, StatusChips } from "./play/VitalsStrip.js";
+import { healthBand, InspirationToggle, StatusChips } from "./play/VitalsStrip.js";
 import { RestDialog } from "./rest/RestDialog.js";
 import { StoryTab } from "./story/StoryTab.js";
 import { PcCommandScope, PcSheetStatusContext, useCommand, usePcCommandGate, type PcSheetStatus } from "./useCommand.js";
@@ -274,6 +274,7 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
 
 function QuickHeader({ quickVitals, headerAction }: { quickVitals?: PcQuickVitals; headerAction?: ReactNode }) {
   const { sheet } = usePcSheetAdapter();
+  const gm = useContext(GmReaderContext);
   const authority = sheet.context.authority;
   const combat = authority.kind === "live" ? authority.combat : undefined;
   const vitals: PcQuickVitals = quickVitals ?? {
@@ -284,34 +285,41 @@ function QuickHeader({ quickVitals, headerAction }: { quickVitals?: PcQuickVital
     reactionUsed: combat?.reactionUsed ?? false,
     deathSaves: combat ? { successes: combat.deathSaveSuccesses, failures: combat.deathSaveFailures } : undefined,
   };
+  if (gm) {
+    // The GM reads beside the board: the title, then one line of AC, HP with temp and Speed. HP changes on the board.
+    return (
+      <header className={styles.header}>
+        <div className={styles.hero}>
+          <Portrait name={sheet.entity.name} imageUrl={sheet.entity.imageUrl} size="quick" />
+          <h2 className={styles.name} tabIndex={-1}>{sheet.entity.name}</h2>
+          <span className={styles.gmClass}>{classNames(sheet)}</span>
+          {headerAction}
+        </div>
+        <p className={styles.gmLine} data-health={healthBand(vitals.currentHp, vitals.maxHp)}>
+          <span>AC <b>{vitals.ac}</b></span>
+          <span>HP <b>{vitals.currentHp} / {vitals.maxHp}</b>{vitals.tempHp > 0 && <em> +{vitals.tempHp} temp</em>}</span>
+          <span>Speed <b>{sheet.calculated.speeds.walk ?? 0} ft.</b></span>
+        </p>
+        <div className={styles.statusRow}>
+          <InspirationToggle />
+          <StatusChips sheet={sheet} quick={vitals} />
+        </div>
+      </header>
+    );
+  }
   return (
-    <header className={styles.header}>
-      <div className={styles.hero}>
-        <Portrait name={sheet.entity.name} imageUrl={sheet.entity.imageUrl} size="quick" />
-        <h2 className={styles.name} tabIndex={-1}>{sheet.entity.name}</h2>
-        {headerAction}
+    <header className={styles.playerHeader}>
+      <div>
+        <h2 tabIndex={-1}>{sheet.entity.name}</h2>
+        <span>HP <strong>{vitals.currentHp} / {vitals.maxHp}</strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC {vitals.ac}</span>
       </div>
-      <dl className={styles.vitals}>
-        <div
-          className={`${styles.vital} ${styles.hpVital}`}
-          data-health={healthBand(vitals.currentHp, vitals.maxHp)}
-          data-temp={vitals.tempHp > 0 || undefined}
-        >
-          <dt>Hit Points</dt>
-          <dd className={styles.hpStatic}><HpDisplay current={vitals.currentHp} max={vitals.maxHp} temp={vitals.tempHp} /></dd>
-        </div>
-        <div className={styles.vital}>
-          <dt>Armor Class</dt>
-          <dd className={styles.vitalValue}>{vitals.ac}</dd>
-        </div>
-      </dl>
-      <div className={styles.statusRow}>
-        <InspirationToggle />
-        <StatusChips sheet={sheet} quick={vitals} />
-      </div>
-      <p className={styles.reason}>Change HP on the board.</p>
+      <span className={styles.boardHint}>Change HP on the board.</span>
+      <InspirationToggle short />
+      {headerAction}
+      <StatusChips sheet={sheet} quick={vitals} />
     </header>
   );
+
 }
 
 /**
@@ -432,7 +440,7 @@ export function PcSheetFrame({
       <PcCommandScope>
         <PcSheetContainerContext.Provider value={container}>
           <PcSheetFrameStateContext.Provider value={frameState}>
-            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} aria-label={`${sheet.entity.name} character sheet`}>
+            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-quick={variant === "quick" || undefined} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} aria-label={`${sheet.entity.name} character sheet`}>
               {quick ? <QuickHeader quickVitals={quickVitals} headerAction={headerAction} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
               {notice && <div className={styles.notice}>{notice}</div>}
               <ReconcileNotice />

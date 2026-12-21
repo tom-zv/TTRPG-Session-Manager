@@ -1338,9 +1338,8 @@
   font-size: var(--fs-xs);
 }
 
-@container (min-width: 34rem) {
+@container gm-sheet (min-width: 620px) {
   .gmColumns {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     align-items: start;
   }
 
@@ -1401,4 +1400,237 @@
   flex-direction: column;
   gap: var(--spacing-md);
   min-width: 0;
+}
+
+/* The GM reader's saves read as the study's labelled row: the word, six bare values, a chevron. */
+.stickyLabel {
+  flex: none;
+  color: var(--enc-blue);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+:global([data-gm-board]) .stickySave {
+  border: 0;
+  background: none;
+}
+
+:global([data-gm-board]) .stickySave[data-proficient] {
+  color: var(--enc-blue);
+}
+
+:global([data-gm-board]) .stickyToggle {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  font-size: var(--fs-md);
+}
+
+/*
+ * The GM reader's actions and limited uses follow the study (05-pc-inspector): two columns from a 620px pane at
+ * 1.14fr / 1fr and a 15px gap, raised action cards with their own timing bar, rolls as amber text, and one band for
+ * the spell slots. Everything sits under .gmHost, so the player's sheet and the Compendium sheet are not touched.
+ */
+.gmHost .actionGroup {
+  --play-timing-accent: #85baff;
+  margin-top: 9px;
+}
+
+.gmHost .actionGroup[data-timing="bonus action"] {
+  --play-timing-accent: #6cccb8;
+}
+
+.gmHost .actionGroup[data-timing="reaction"] {
+  --play-timing-accent: #c2a5fb;
+}
+
+.gmHost .timingHeading {
+  margin: 0 0 4px;
+  font-size: var(--fs-2xs);
+  letter-spacing: 1.1px;
+  font-weight: 700;
+}
+
+.gmHost .actionList {
+  padding: 0;
+  border: 0;
+  gap: 0;
+}
+
+.gmHost .actionRow {
+  gap: 6px;
+  margin-bottom: 4px;
+  padding: 7px 9px;
+  border: 0;
+  border-left: 2px solid var(--play-timing-accent);
+  border-radius: 2px 6px 6px 2px;
+  background: var(--enc-raised);
+}
+
+.gmHost .actionName {
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.gmHost .actionMeta {
+  font-size: var(--fs-xs);
+  color: var(--enc-muted);
+}
+
+.gmHost .actionHitPill,
+.gmHost .actionDmgPill {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--enc-roll);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.gmHost .actionHitPill + .actionDmgPill::before {
+  content: "\00b7";
+  margin-inline: 4px;
+}
+
+.gmHost .counterItem {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--enc-raised);
+}
+
+.gmHost .slotBand {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--enc-band-deep);
+}
+
+.gmHost .slotRow {
+  font-size: var(--fs-xs);
+}
+
+.gmHost .counterList {
+  gap: 4px;
+}
+
+.gmHost .actionName > button:hover {
+  color: #c7e2ff;
+  text-decoration: underline;
+  background-color: #88bfff12;
+}
+
+.gmHost .actionSide > button {
+  min-width: 3.25rem;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid #516986;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--enc-blue);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+/* Doubled hover outranks the reader-wide tint: the study fills Cast. */
+.gmHost .actionSide > button:enabled:hover:hover:hover {
+  background: #304e70;
+  color: #c7e2ff;
+}
+
+.gmHost .counterButton {
+  border-color: #4b617c;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--enc-blue);
+}
+
+.gmHost .counterValueButton {
+  min-height: 28px;
+  color: var(--enc-blue);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+
+.gmHost .headingLink {
+  color: var(--enc-blue);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+
+@container gm-sheet (min-width: 620px) {
+  .gmColumns {
+    grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+    gap: 15px;
+  }
+}
+
+.compact .stickySaves {
+  top: 0;
+  min-height: 49px;
+  margin-inline: -14px;
+  gap: 0;
+  background: #1b2838;
+  padding: 0 10px;
+}
+
+.compact .stickyToggle {
+  max-width: 4rem;
+  min-height: var(--control-h-lg);
+}
+
+[data-quick] .compact section > header h3 {
+  color: var(--enc-gold);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.compact .stickyLabel {
+  width: 43px;
+  color: var(--enc-blue);
+  font-size: var(--fs-xs);
+}
+
+.compact .stickySave {
+  border: 0;
+  background: none;
+  font-size: var(--fs-lead);
+}
+
+.compact .stickyToggle {
+  min-width: 2rem;
+  font-size: var(--fs-base);
+}
+
+[data-quick] .compact .actionList {
+  border: 0;
+  padding: 0;
+  gap: 0;
+}
+
+[data-quick] .compact .actionRow {
+  min-height: 47px;
+  font-size: var(--fs-md);
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--enc-line);
+  background: none;
+  border-radius: 0;
+}
+
+[data-quick] .compact :is(.actionHitPill, .actionDmgPill) {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--fs-sm);
+}
+
+[data-quick] .compact .actionHitPill + .actionDmgPill::before {
+  content: "·";
+  margin-right: var(--spacing-xs);
 }

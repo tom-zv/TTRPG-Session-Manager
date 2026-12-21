@@ -85,7 +85,7 @@ async function board(snapshot = fight()) {
 const inspector = () => within(screen.getByRole("complementary", { name: "Stat block" }));
 const acting = () => screen.getByRole("button", { name: /Acting as:/ });
 
-const button = (name: string) => screen.getByRole("button", { name: name === "Apply" ? /^Apply( as .*)?$/ : name });
+const button = (name: string | RegExp) => screen.getByRole("button", { name: name === "Apply" ? /^Apply( as .*)?$/ : name });
 const amount = () => screen.getByLabelText("Target amount");
 const requests = () => socket().emitsOf("encounter:request");
 
@@ -137,7 +137,7 @@ test("modified clicks intercept embedded actions, and typing or a tray owns its 
   await user.click(button("Heal Seren"));
   await user.keyboard("{/Control}");
   expect(screen.getByText("1 selected")).toBeVisible();
-  await user.click(screen.getAllByLabelText("HP amount")[0]);
+  await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
   await user.keyboard("dhe{Escape}");
   await user.click(button("More actions for Seren"));
   await user.keyboard("dhe{Escape}");
@@ -183,27 +183,114 @@ test("cancel and apply restore the original three picks and focus, guarding only
   expect(screen.queryByLabelText("Board selection")).toBeNull();
 });
 
+test("a tile shows hidden as a mark and keeps current HP first, with max and temporary HP in the name", async () => {
+  const snapshot = fight();
+  const lookout = snapshot.entityStates.find(m => m.instanceId === 7)!;
+  Object.assign(lookout, { hidden: true, currentHp: 18, maxHp: 18, tempHp: 5 });
+  await board(snapshot);
+  await userEvent.setup().click(button("Tiles"));
+  const hp = button(/^Damage copy 7 · Lookout 7/);
+  expect(hp).toHaveAccessibleName("Damage copy 7 · Lookout 7 · hidden, 18 of 18 HP, 5 temporary");
+  expect(hp).toHaveAttribute("title", expect.stringContaining("hidden, 18 of 18 HP, 5 temporary"));
+  expect(hp.textContent).not.toMatch(/Hidden/);
+  expect(hp.querySelector("span > b")?.textContent).toBe("18");
+});
+
 test("an outside row starts alone, and selecting recipients never changes the pin or acting member", async () => {
   const user = await board();
   await user.keyboard("p");
   await user.click(acting());
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
-  button("Seren").focus();
-  await user.keyboard(" ");
   await user.click(button("Tiles"));
-  await user.click(screen.getByRole("button", { name: /^Lookout 7 ·/ }));
-  button("Heal Lookout 7").focus();
-  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("button", { name: /^Copy 7 · Lookout 7/ }));
+  button(/^Damage copy 7 · Lookout 7/).focus();
+  await user.keyboard("h");
   await user.keyboard("5");
   expect(screen.queryByLabelText("Remove Seren from targets")).toBeNull();
-  await user.click(screen.getByRole("button", { name: /^Lookout 8 ·/ }));
+  await user.click(screen.getByRole("button", { name: /^Copy 8 · Lookout 8/ }));
   expect(inspector().getByText("Lookout 7")).toBeVisible();
   expect(button("Pinned · Lookout 4")).toBeVisible();
   await user.click(button("Apply"));
   const source = { kind: "combatant", instanceId: 8 };
   expect(request()).toMatchObject({ requestedEvents: [7, 8].map(targetId =>
     ({ type: "heal", values: { targetId, amount: 5, source } })) });
-  expect(button("Heal Lookout 7")).toHaveFocus();
+  expect(button(/^Damage copy 7 · Lookout 7/)).toHaveFocus();
+});
+
+test("with rows selected a shortcut on a focused tile's HP acts on the selection, and with none on that copy", async () => {
+  const user = await board();
+  await user.click(button("Tiles"));
+  button(/^Damage copy 7 · Lookout 7/).focus();
+  await user.keyboard("h");
+  expect(await screen.findByLabelText("Target amount")).toBeInTheDocument();
+  expect(screen.getByLabelText("Remove Lookout 7 from targets")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  button("Seren").focus();
+  await user.keyboard(" ");
+  button(/^Damage copy 8 · Lookout 8/).focus();
+  await user.keyboard("d");
+  expect(await screen.findByLabelText("Target amount")).toBeInTheDocument();
+  expect(screen.getByLabelText("Remove Seren from targets")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Remove Lookout 8 from targets")).toBeNull();
+});
+
+test.each([
+  ["a tile's HP", async (user: ReturnType<typeof userEvent.setup>) => user.click(button(/^Damage copy 7 · Lookout 7/)), "damage"],
+  ["a pinned copy's tile Heal", async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: /^Copy 7 · Lookout 7/ }));
+    await user.keyboard("p");
+    await user.click(screen.getByRole("button", { name: "Heal copy 7 · Lookout 7", hidden: true }));
+  }, "heal"],
+])("%s opens an editor for that copy alone: a cancelled amount is discarded and the reopened one sends exactly one request", async (_, open, action) => {
+  const user = await board();
+  await user.click(button("Tiles"));
+  await open(user);
+  await user.keyboard("9");
+  expect(amount()).toHaveValue("9");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
+  expect(requests()).toHaveLength(0);
+  await open(user);
+  expect(amount()).toHaveValue("");
+  await user.keyboard("4");
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(1);
+  const sent = (request() as { requestedEvents?: unknown[] } | undefined)?.requestedEvents?.[0];
+  expect(sent).toMatchObject(action === "heal" ? { type: "heal", values: { targetId: 7, amount: 4 } } : { type: "reviewDamage" });
+  expect(JSON.stringify(sent)).toContain(action === "heal" ? '"targetId":7' : '"instanceId":7');
+});
+
+test("D on a tile starts for the selection when there is one, for that copy alone when there is none, and a reaction mark or menu button supplies no copy", async () => {
+  const user = await board();
+  await user.click(button("Tiles"));
+  // Nothing selected: only the focused tile HP (or name or tile number) counts.
+  button(/^Damage copy 8 · Lookout 8/).focus();
+  await user.keyboard("d");
+  expect(screen.getByLabelText("Remove Lookout 8 from targets")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  const mark = screen.getAllByRole("button", { name: /^Reaction/, hidden: true })[0];
+  mark.focus();
+  await user.keyboard("d");
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
+  const menu = screen.getAllByRole("button", { name: /^More actions for/, hidden: true })[0];
+  menu.focus();
+  await user.keyboard("d");
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
+  // A row's own controls supply no copy either.
+  await user.click(button("Rows"));
+  const rowMark = screen.getAllByRole("button", { name: /^Reaction/, hidden: true })[0];
+  rowMark.focus();
+  await user.keyboard("d");
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
+  // Two combatants selected, a third tile's HP focused: the selection wins.
+  button("Seren").focus();
+  await user.keyboard(" {ArrowDown} ");
+  await user.click(button("Tiles"));
+  button(/^Damage copy 8 · Lookout 8/).focus();
+  await user.keyboard("d");
+  expect(screen.getByLabelText("Remove Seren from targets")).toBeInTheDocument();
+  expect(screen.getByLabelText("Remove Lookout 4 from targets")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Remove Lookout 8 from targets")).toBeNull();
 });
 
 test.each(["park", "remove"])("a live %s of the last recipient blocks the whole gesture", async change => {
@@ -233,7 +320,8 @@ test("a zero temp edit requires review after a live change and preserves the amo
   const user = await board();
   button("Seren").focus();
   await user.keyboard(" ");
-  await user.click(button("Temp HP"));
+  await user.click(button(/^\d+ selected$/));
+  await user.click(screen.getByRole("menuitem", { name: "Temp HP" }));
   await user.keyboard("0");
   deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 8 } });
   await screen.findByText(/Board changed/);
@@ -277,11 +365,15 @@ test("a summary group shortcut and Ctrl-pick produce one versioned roster gestur
   await user.keyboard("{Control>}");
   await user.click(screen.getByRole("heading", { name: "Seren" }));
   await user.keyboard("{/Control}");
-  await user.selectOptions(screen.getByLabelText("Member actions"), "Hide");
+  const fromCount = async (name: string) => {
+    await user.click(screen.getByRole("button", { name: /^\d+ selected$/ }));
+    await user.click(screen.getByRole("menuitem", { name }));
+  };
+  await fromCount("Hide");
   await user.click(button("Apply"));
   expect(request()).toMatchObject({ requestedEvents: [4, 7, 8, 0].map(instanceId =>
     ({ type: "roster", values: { expectedVersion: 0, command: { type: "edit", hidden: true, instanceId } } })) });
-  await user.selectOptions(screen.getByLabelText("Member actions"), "Create group");
+  await fromCount("Create group");
   expect(screen.getByLabelText("Group name")).toHaveFocus();
   await user.keyboard("Watch");
   await user.selectOptions(screen.getByLabelText("Initiative roller"), "Seren");
@@ -304,14 +396,13 @@ test("holding Enter through acknowledgement and row focus return sends only one 
   expect(requests()).toHaveLength(1);
   expect(request()).toMatchObject(reviewed([4], "5"));
   expect(launch).toHaveFocus();
-  const field = within(screen.getByRole("group", { name: "Quick HP actions for Lookout 4" })).getByLabelText("HP amount");
-  expect(field).toHaveValue("");
-  field.focus();
-  await user.keyboard("3");
+  // The row has no amount field: a held Enter on the − opens one editor, which takes the amount.
   await user.keyboard("{Enter>2/}");
   expect(amount()).toHaveFocus();
-  expect(amount()).toHaveValue("3");
+  expect(amount()).toHaveValue("");
   expect(requests()).toHaveLength(1);
+  await user.keyboard("3");
+  await ready();
   await user.keyboard("{Enter}");
   expect(requests()).toHaveLength(2);
 });
@@ -475,41 +566,35 @@ test("a changed phase on rejoin discards the previous selection and damage draft
   expect(requests()).toHaveLength(0);
 });
 
-test("a row opens review and sends three once, then a refused heal retains the expression", async () => {
+test("a row's − opens review and sends three once, then a refused heal retains the expression", async () => {
   const user = await board();
-  const field = screen.getAllByLabelText("HP amount")[0];
-  field.focus();
+  await user.click(button("Deal damage to Seren"));
+  expect(amount()).toHaveFocus();
+  expect(amount()).toHaveValue("");
   await user.keyboard("3");
-  expect(field).toHaveValue("3");
   expect(screen.getByText("= 3")).toBeVisible();
-  await user.keyboard("{Enter>3/}");
   expect(requests()).toHaveLength(0);
   await ready();
   await user.click(button("Apply"));
   expect(request()).toMatchObject(reviewed([0], "3"));
-  expect(field).toHaveValue("");
-  await user.click(button("Select group Scouts"));
-  await user.click(button("Clear"));
-  expect(field).toBeInTheDocument();
-  expect(field).toHaveValue("");
-  field.focus();
-  await user.keyboard("1/2{Shift>}{Enter}{/Shift}");
-  expect(field).toHaveAttribute("aria-invalid", "true");
-  expect(requests()).toHaveLength(1);
-  await user.clear(field);
+  expect(screen.queryByLabelText("Target amount")).toBeNull();
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
-  await user.keyboard("8/2{Shift>}{Enter}{/Shift}");
+  await user.click(button("Heal Seren"));
+  await user.keyboard("1/2");
+  expect(button("Apply")).toBeDisabled();
+  expect(requests()).toHaveLength(1);
+  await user.clear(amount());
+  await user.keyboard("8/2");
   await user.click(button("Apply"));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "heal", values: { amount: 4 } }] });
-  expect(field).toHaveValue("8/2");
+  expect(amount()).toHaveValue("8/2");
 });
 
-test("a row expression reaches two targets once and invalid edits cannot send", async () => {
+test("a row's expression reaches two targets once and invalid edits cannot send", async () => {
   const user = await board();
   await user.click(button("Select group Scouts"));
-  const field = within(screen.getByRole("group", { name: "Quick HP actions for Lookout 4" })).getByLabelText("HP amount");
-  field.focus();
-  await user.keyboard("(14+9)/2{Enter}");
+  await user.click(button("Deal damage to Lookout 4"));
+  await user.keyboard("(14+9)/2");
   expect(amount()).toHaveValue("(14+9)/2");
   expect(screen.queryByLabelText("Remove Lookout 8 from targets")).toBeNull();
   await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 7");
@@ -525,7 +610,6 @@ test("a row expression reaches two targets once and invalid edits cannot send", 
   await user.keyboard("{Enter}");
   expect(requests()).toHaveLength(1);
   expect(request()).toMatchObject(reviewed([4, 7], "(14+9)/2"));
-  expect(field).toHaveValue("");
 });
 
 test("a refused inline temp expression survives for versioned review", async () => {

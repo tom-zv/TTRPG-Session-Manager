@@ -1,0 +1,98 @@
+/*
+ * The Encounter menu on the study's menu surface (03-selection #pop:has(.actionList)), the same values
+ * as RowTray. It is passed to ActionMenu as its `look`, so the Compendium menus keep their own.
+ */
+.menu[role="menu"] {
+  width: min(17.25rem, calc(100vw - 1rem));
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  padding: 7px;
+  overflow: visible;
+  border: 1px solid #56687f;
+  border-radius: 9px;
+  background: #202c3a;
+  box-shadow: 0 10px 30px #0008;
+  color: #f2f5fb;
+  font-size: var(--fs-sm);
+  line-height: 1.32;
+  font-variant-numeric: tabular-nums;
+}
+
+.head {
+  display: grid;
+  gap: 4px;
+  padding: 7px 10px 10px;
+}
+
+.head small {
+  font-size: var(--fs-3xs);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #aec6e6;
+}
+
+.head strong {
+  font-size: var(--fs-lead);
+  font-weight: var(--fw-bold);
+  color: #f1f5fb;
+  overflow-wrap: anywhere;
+}
+
+.rule {
+  margin: 4px 5px;
+  border: none;
+  border-top: 1px solid #3d4d62;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #f2f5fb;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-regular);
+  line-height: 1.32;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover:not([aria-disabled="true"]) {
+  background: #ffffff10;
+}
+
+.item:active:not([aria-disabled="true"]) {
+  filter: brightness(1.24);
+}
+
+.item:focus-visible {
+  outline: 2px solid #99beff;
+  outline-offset: 1px;
+}
+
+.item[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: default;
+}
+
+.itemIcon {
+  display: flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-base);
+  color: #adc9ed;
+}
+
+.danger,
+.danger .itemIcon {
+  color: #ff9191;
+}

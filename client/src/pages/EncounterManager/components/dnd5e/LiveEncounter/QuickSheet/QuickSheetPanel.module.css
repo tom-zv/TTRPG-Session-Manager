@@ -158,7 +158,10 @@
   flex: 1;
   max-height: none;
   margin: 0;
-  border-radius: var(--radius-md);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   z-index: auto;
 }
 
@@ -180,4 +183,19 @@
   margin: 0;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* The GM sheet starts right under the pin tabs: the sheet frame carries its own padding. */
+.panel[data-placement="inspector"] .body {
+  padding: 0;
+}
+
+.boardLink {
+  color: var(--enc-blue);
+  padding-inline: var(--spacing-sm);
+  font-size: var(--fs-sm);
+}
+
+.panel:not([data-placement="inspector"]) .body {
+  padding: 0;
 }

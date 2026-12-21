@@ -107,8 +107,8 @@ test("a pinned inspector leaves removal on the picked tile, for just one source 
   apply(snapshot, { ...flash, source: 4 });
   const { user } = await board(snapshot);
   await user.click(button(/^Pin entity:/));
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button("Inspect Lookout 7 · Blinded ×2 from Flash (Seren), Flash (Lookout 4)"));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button("Conditions of Lookout 7 · Blinded ×2 from Flash (Seren), Flash (Lookout 4)"));
   const second = within(screen.getByRole("region", { name: "Flash application 4" }));
   expect(second.getByText(/Source · Lookout 4/)).toBeInTheDocument();
   expect(second.getAllByText(/2 remaining/)[0]).toBeInTheDocument();
@@ -159,8 +159,8 @@ test("a refused edit keeps the frozen draft and a later operation asks once befo
   apply(snapshot, { ...flash, origin: { id: 9, revision: 12 } });
   const { user } = await board(snapshot);
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   await user.click(button("Edit target"));
   await user.type(screen.getByLabelText("Reference"), "corrected");
   await user.click(button("Save tracking"));
@@ -257,8 +257,8 @@ test.each([true, false])("restoring a target uses the application's frozen impli
     targets: [{ instanceId: 7, overrides: { suppress: ["stunned"] } }] });
   snapshot.settings = { ...snapshot.settings, automation: { ...snapshot.settings.automation, impliedConditions: !implied } };
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/Inspect Lookout 7 · Shock/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/Conditions of Lookout 7 · Shock/));
   await user.click(button("Edit target"));
   expect(screen.queryByText(/Possible immunity/)).toBeNull();
   await user.click(button(/Restore suppressed conditions/));
@@ -270,8 +270,8 @@ test("after reload a suppressed namesake stays editable without presenting an ac
   apply(snapshot, { ...flash, preset: { ...flash.preset, name: "Blinded" } });
   apply(snapshot, { type: "suppress", applicationId: 1, recipientId: 2, revision: 1, condition: "blinded" });
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button("Inspect Lookout 7 · Blinded (suppressed)"));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button("Conditions of Lookout 7 · Blinded (suppressed)"));
   expect(screen.queryByText(/Cannot see/)).toBeNull();
   await user.click(button("Edit target"));
   await user.click(button(/Restore suppressed conditions/));
@@ -285,8 +285,8 @@ test("editing a frozen actor save never substitutes an unverified fallback DC", 
   const snapshot = fight();
   apply(snapshot, { ...flash, preset: { ...flash.preset, saves: [save] } });
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   await user.click(button("Edit target"));
   await user.click(screen.getByLabelText(/Override saves/));
   expect(screen.getByLabelText("DC")).toHaveValue(15);
@@ -316,8 +316,8 @@ test("coincident repeat saves identify the application and update only the selec
       revision: 2, instanceId: 7, reason: "repeat", status: "deferred", save: { ...repeat, dc: 15 } });
   }
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 · Pending save/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 · Pending save/));
   expect(screen.getByRole("region", { name: "Flash · #1 · check #6" })).toHaveTextContent("Flash · #1 · check #6");
   const second = within(screen.getByRole("region", { name: "Flash · #3 · check #7" }));
   expect(second.getByText("Flash · #3 · check #7")).toBeVisible();
@@ -361,7 +361,7 @@ test("the GM can end a grave member's self-link before removal without restoring
 test("a participating player can inspect but cannot edit a buried combatant's link", async () => {
   const { user } = await board(buriedSource(), false);
   await user.click(button(/in the grave/));
-  await user.click(button(/^Manage · Ward/));
+  await user.click(button(/^Ward/));
   const dialog = screen.getByRole("dialog");
   expect(dialog).toHaveTextContent("Ward · #1");
   expect(dialog).not.toHaveTextContent(/Whole application|Edit target|Remove from target|Add another/);
@@ -371,12 +371,12 @@ test("a late success cannot dismiss a new draft opened on the same badge", async
   const snapshot = fight();
   apply(snapshot, flash);
   const { user } = await board(snapshot, true, false);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   await user.click(button("Refresh target"));
   expect(button("Refresh target")).toBeDisabled();
   await user.keyboard("{Escape}");
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   await user.click(button("Edit target"));
   await user.type(screen.getByLabelText("Reference"), "new draft");
   await act(async () => socket().ack("encounter:request", { success: true }));
@@ -488,8 +488,8 @@ test("the GM's forms for hidden links are as before, with a dead source labelled
   const snapshot = linked({ source: 4, preset: { saves: [wisSave({ instanceId: 8 })] }, hide: [4] });
   snapshot.entityStates.find(m => m.instanceId === 4)!.inGrave = true;
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   expect(screen.getByText(/^Source · .*\(dead\)$/)).toBeInTheDocument();
   await user.click(button("Edit target"));
   await user.click(screen.getByLabelText(/Override saves/));
@@ -597,8 +597,8 @@ test("a change to the edited effect is announced with its current values and kee
   const snapshot = fight();
   apply(snapshot, flash);
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   await user.click(button("Edit target"));
   await user.type(screen.getByLabelText("Reference"), "corrected");
   const next = changeEffects(snapshot.effects!, snapshot, { type: "edit", applicationId: 1, revision: 1,
@@ -619,8 +619,8 @@ test("an effect that ended while it was being edited is named", async () => {
   const snapshot = fight();
   apply(snapshot, flash);
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   await user.click(button("Edit target"));
   changeBoard(4, snapshot.effects, { ...snapshot.effects!, applications: [] });
   expect(screen.getByRole("alert")).toHaveTextContent("No longer here: Flash · #1.");
@@ -759,8 +759,8 @@ test("the board-changed prompt takes focus from a control it disables, and leave
   const snapshot = fight();
   apply(snapshot, { ...flash, origin: { id: 9, revision: 12 } });
   const { user } = await board(snapshot);
-  await user.click(button(/^Lookout 7 ·/));
-  await user.click(button(/^Inspect Lookout 7 ·/));
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
   const edit = button("Edit target");
   edit.focus();
   expect(edit).toHaveFocus();

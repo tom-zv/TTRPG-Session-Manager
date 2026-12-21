@@ -21,6 +21,8 @@ import styles from "./QuickSheetPanel.module.css";
 export type SheetPlace = { tab: PcSheetTab; offsets: Partial<Record<PcSheetTab, number>> };
 
 export type QuickSheetPanelProps = {
+  onAccessLost?: () => void;
+  playerPlaces?: Map<number, SheetPlace>;
   places?: Map<number, SheetPlace>;
   restored?: boolean;
   /** The open board instance. Its vitals come from the board, never from the sheet response. */
@@ -64,7 +66,7 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, admitted, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ onAccessLost, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, admitted, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
@@ -89,18 +91,26 @@ export function QuickSheetPanel({ places, restored, entity, openable, userId, is
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [restored]);
+  useEffect(() => {
+    if (playerPlaces && binding.status === "unavailable") {
+      playerPlaces.delete(entity.instanceId);
+      onAccessLost?.();
+      onCloseRef.current();
+    }
+  }, [binding.status, playerPlaces, entity.instanceId, onAccessLost]);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<PcSheetTab>(() => places?.get(entity.instanceId)?.tab ?? "play");
+  const navigation = playerPlaces ?? places;
+  const [tab, setTab] = useState<PcSheetTab>(() => navigation?.get(entity.instanceId)?.tab ?? "play");
   const [target, setTarget] = useState<PcSheetFocus>();
   const viewer = useMemo(() => ({ userId, campaignId, isGm }), [userId, campaignId, isGm]);
   const catalog = useCompendiumPcCatalog(useMountedViewerScope(viewer));
   useLayoutEffect(() => {
     const node = bodyRef.current;
-    if (!places || !node || !showSheet) return;
-    const offsets = places.get(entity.instanceId)?.offsets ?? {};
-    places.set(entity.instanceId, { tab, offsets });
+    if (!navigation || !node || !showSheet) return;
+    const offsets = navigation.get(entity.instanceId)?.offsets ?? {};
+    navigation.set(entity.instanceId, { tab, offsets });
     node.scrollTop = offsets[tab] ?? 0;
-  }, [places, entity.instanceId, tab, binding.status, showSheet]);
+  }, [navigation, entity.instanceId, tab, binding.status, showSheet]);
 
   // Focus the heading on open; follow it from the loading heading to the sheet's own heading unless
   // the user has moved elsewhere meanwhile.
@@ -111,7 +121,7 @@ export function QuickSheetPanel({ places, restored, entity, openable, userId, is
     const heading = panel?.querySelector<HTMLElement>("h2");
     if (!panel || !heading) return;
     const active = document.activeElement;
-    if (focus.current === "initial" || !active || active === document.body || panel.contains(active)) heading.focus();
+    if (focus.current === "initial" || !active || active === document.body || panel.contains(active)) heading.focus(playerPlaces ? { preventScroll: true } : undefined);
     focus.current = binding.status === "loading" ? "follow" : "done";
   });
 
@@ -164,16 +174,17 @@ export function QuickSheetPanel({ places, restored, entity, openable, userId, is
             variant="quick"
             gmReader={!!places}
             layout="compact"
-            visibleTabs={places ? ["play", "spells", "features", "gear"] : undefined}
+            visibleTabs={navigation ? ["play", "spells", "features", "gear"] : undefined}
             tab={tab}
             onTabChange={(next, destination) => { setTab(next); setTarget(destination); }}
-            panels={places ? {
+            panels={navigation ? {
               spells: <SpellsTab layout="compact" focus={target && "spellKey" in target ? target : undefined} />,
               features: <FeaturesTab layout="compact" focus={target && "featureId" in target ? target : undefined} />,
               gear: <GearTab layout="compact" />,
             } : undefined}
             quickVitals={boardQuickVitals(entity)}
-            headerAction={places ? compendiumLink : undefined}
+            headerAction={places ? compendiumLink : openable.length === 1 ?
+              <button type="button" className={styles.boardLink} aria-label={`Close ${name} quick sheet`} onClick={onClose}>Board</button> : undefined}
             notice={notice}
             unavailable={unavailableView}
           />
@@ -217,7 +228,7 @@ export function QuickSheetPanel({ places, restored, entity, openable, userId, is
         ? { "--quick-dock-left": `${dock.left}px`, "--quick-dock-width": `${dock.width}px` } as CSSProperties
         : undefined}
     >
-      {!places && <div className={styles.toolbar}>
+      {!places && (openable.length !== 1 || !showSheet) && <div className={styles.toolbar}>
         {openable.length > 1 ? (
           <span className={styles.switcher}>
             <label htmlFor={switcherId}>Character</label>
@@ -227,17 +238,17 @@ export function QuickSheetPanel({ places, restored, entity, openable, userId, is
               ))}
             </select>
           </span>
-        ) : <span className={styles.title}>Quick sheet</span>}
+        ) : <span className={styles.title}>My Sheet</span>}
         <button type="button" className={styles.close} aria-label={`Close ${name} quick sheet`} onClick={onClose}>
           <FiX aria-hidden="true" />
         </button>
       </div>}
-      <div ref={bodyRef} className={styles.body} role={places ? "region" : undefined} aria-label={places ? "Sheet reader" : undefined}
+      <div ref={bodyRef} className={styles.body} role={navigation ? "region" : undefined} aria-label={navigation ? "Sheet reader" : undefined}
         onScroll={event => {
-          const place = places?.get(entity.instanceId);
+          const place = navigation?.get(entity.instanceId);
           if (place && showSheet) place.offsets[tab] = event.currentTarget.scrollTop;
         }}>
-        {places ? <BrowserActiveContext.Provider value={true}>
+        {navigation ? <BrowserActiveContext.Provider value={true}>
           <PcCatalogAdapterContext.Provider value={catalog}>{body}</PcCatalogAdapterContext.Provider>
         </BrowserActiveContext.Provider> : body}
       </div>

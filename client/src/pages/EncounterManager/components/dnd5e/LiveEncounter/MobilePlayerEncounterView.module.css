@@ -1,4 +1,5 @@
 .workspace {
+  line-height: 1.34;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -18,60 +19,20 @@
 }
 
 .strip {
+  gap: 0;
+  padding: 0;
   position: sticky;
   top: 0;
   z-index: var(--z-raised);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  max-height: 40dvh;
+  max-height: 45dvh;
   overflow: auto;
-  border-block: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
 }
 
 .strip > div {
   min-width: 0;
-}
-
-/* Keep the shared dock compact even on the narrowest phone. */
-.strip .identity + div {
-  width: 100%;
-  flex-direction: row;
-  align-items: center;
-}
-
-.strip .identity + div > div {
-  flex: 1;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 2px var(--spacing-sm);
-}
-
-.strip .identity + div > div > span:first-child {
-  grid-row: 1 / 3;
-  font-size: var(--fs-sm);
-  padding-inline: var(--spacing-xs);
-}
-
-.strip .identity + div > div > span {
-  text-align: start;
-}
-
-.strip .identity + div > div > button {
-  grid-column: 1 / -1;
-  justify-self: start;
-}
-
-.strip .identity + div > button {
-  width: auto;
-  padding-inline: var(--spacing-sm);
-  font-size: var(--fs-sm);
-}
-
-.next {
-  font-size: var(--fs-sm);
-  color: var(--accent-text);
-  flex: none;
 }
 
 .pending {
@@ -89,33 +50,38 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
+  height: 45px;
+  padding-inline: 13px;
+  background: #141f2c;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
 }
 
-.identity h1,
-.badge strong {
+.identity > svg {
+  inline-size: 360px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+}
+
+.identity h1 {
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: var(--fs-sm);
+  font: 600 var(--fs-lg) var(--enc-serif);
+  text-shadow: 1px 2px 4px var(--bg-deep);
 }
 
-.badge {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
+.round {
   margin-left: auto;
-  min-width: 0;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-md);
+  flex: none;
   font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
 }
 
-.badge strong {
-  color: var(--accent-text);
+.round b {
+  font-size: var(--fs-lg);
+  color: var(--enc-gold);
 }
 
 .summary {
@@ -155,65 +121,16 @@
   -webkit-touch-callout: none;
 }
 
-.rows [role="checkbox"] + div + div {
-  margin-right: 4.5rem;
-  min-height: var(--control-h-lg);
-  align-items: center;
-}
-
-.rows h3 {
-  overflow-wrap: anywhere;
-}
-
-.rows [data-entity-instance-id] > [role="checkbox"] {
-  position: absolute;
-  inset: var(--spacing-sm) 1.5rem auto auto;
-  opacity: 1;
-  height: var(--control-h-lg);
-  width: auto;
-  min-width: var(--control-h-lg);
-  font-size: var(--fs-sm);
-  color: var(--accent-text);
-}
-
-.rows [role="checkbox"]::after {
-  content: " Select";
-}
-
 .rows [data-checked] {
   border-color: var(--selected-border);
   background: var(--selected-bg);
-}
-
-/* Give the initiative tab and pin their own gutters instead of covering row controls. */
-.rows > div > div {
-  padding: var(--spacing-sm) 1.75rem var(--spacing-md) 3rem;
-}
-
-.rows [data-entity-instance-id],
-.rows section {
-  max-width: none;
-}
-
-.rows [data-entity-instance-id] {
-  --initiative-tab-overhang: calc(-1 * var(--initiative-tab-width));
-  padding-right: 1.9rem;
-}
-
-.rows [data-entity-instance-id] > div:has([role="group"]) {
-  flex-wrap: wrap;
-}
-
-/* Keep HP, temporary HP and AC together when they fit beside the initiative gutter. */
-.rows [data-entity-instance-id] > div:has([role="group"]) > div:first-child:not(:last-child) > div {
-  flex-basis: auto;
 }
 
 /* The shared Dialog owns the backdrop, Escape, focus trap and return to the row. */
 .drawer:global(.dialog-container) {
   align-self: flex-end;
   container: entity-card / inline-size;
-  width: min(100%, 40rem);
+  width: min(100%, 425px);
   max-height: 80dvh;
   padding-bottom: env(safe-area-inset-bottom);
   overflow-wrap: anywhere;
@@ -224,21 +141,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg-secondary);
-}
-
-/* The identity's desktop flex basis is a width. In the stacked quick header it would
-   reserve 14rem vertically. Let content size the rows and share one row between HP and AC. */
-.sheet article[data-layout="compact"] > header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.sheet article[data-layout="compact"] > header > dl {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.sheet article[data-layout="compact"] > header [data-health] {
-  grid-column: auto;
 }
 
 .notice {
@@ -265,39 +167,68 @@
   min-width: 0;
 }
 
-.toolbar a {
-  display: flex;
+.fullSheet {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  width: var(--control-h-lg);
+  height: var(--control-h-lg);
   align-items: center;
-  min-height: var(--control-h);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-lg);
   color: var(--accent-text);
 }
 
 .navigation {
-  border-top: 1px solid var(--border-color);
+  padding: 0;
+  gap: 0;
+  background: #171f2b;
+  border-top: 1px solid #435268;
 }
 
 .navigation button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0;
+  font-size: var(--fs-xs);
+  background: transparent;
   flex: 1;
-  min-height: var(--control-h-lg);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  color: var(--text-secondary);
-  font-weight: var(--fw-semibold);
+  min-height: 53px;
+  border: 0;
+  border-radius: 0;
+  line-height: 1.32;
+  color: #bbc9dc;
+  font-weight: 500;
 }
 
-.navigation button:hover {
-  background: var(--bg-hover);
+.navigation button:enabled:hover {
+  background: #93b6e522;
 }
 
 .navigation button[aria-pressed="true"] {
-  color: var(--accent-text);
-  background: var(--selected-bg);
-  border-color: var(--selected-border);
+  color: #a3ccff;
+  background: #223551;
+  box-shadow: inset 0 2px #a3ccff;
+}
+
+.navigation button:focus-visible {
+  outline: 2px solid #91c8ff;
+  outline-offset: -3px;
+}
+
+.navigation button svg {
+  width: 19px;
+  height: 19px;
+}
+
+.navigation button:disabled {
+  opacity: 0.7;
 }
 
 @media (pointer: coarse) {
-  .toolbar :is(select, a),
+  .toolbar select,
   .strip button,
   .strip select {
     min-width: var(--control-h-lg);
@@ -306,7 +237,7 @@
 }
 
 .drawer :global(.dialog-content) {
-  padding: var(--spacing-sm);
+  padding: 0 15px 18px;
   overscroll-behavior: contain;
 }
 
@@ -349,4 +280,63 @@ body:has(:global(.app-page.active) .workspace) :global(.dialog-overlay) button {
   padding: var(--spacing-xs) var(--spacing-sm);
   color: var(--danger);
   font-size: var(--fs-sm);
+}
+
+/* On small phones the decorative brand otherwise takes an entire third navbar line. */
+@media (max-width: 480px) {
+  :global(.app-shell):has(:global(.app-page.active) .workspace) > nav > div > span:first-child {
+    display: none;
+  }
+
+  :global(.app-shell):has(:global(.app-page.active) .workspace) > nav > div > div {
+    max-width: 100%;
+  }
+}
+
+/* Keep the single Past fights launcher in the title line. History also has a Back link. */
+nav:has(+ .workspace):has(> button:only-of-type):not(:has(> a)) {
+  position: absolute;
+  right: 0;
+  padding: 0 var(--spacing-xs);
+  min-height: var(--control-h-lg);
+}
+
+nav:has(> button:only-of-type):not(:has(> a)) + .workspace .identity {
+  padding-right: 6rem;
+}
+
+nav:has(+ .workspace) > div {
+  min-width: min(20rem, 90vw);
+}
+
+.navigation button svg {
+  font-size: var(--fs-lg);
+}
+
+.navigation button[aria-haspopup]:last-child::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentcolor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20q2 3 4 0'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.drawer :global(.dialog-header) h2 {
+  font: 600 19px var(--enc-serif);
+}
+
+.drawer:global(.dialog-container) {
+  margin: 0;
+  max-width: 100%;
+  background: #202d3e;
+  border-radius: 14px 14px 0 0;
+}
+
+:global(.dialog-overlay):has(> .drawer) {
+  padding: 0;
+}
+
+.drawer :global(.dialog-header) {
+  padding: 8px 15px 0;
+  border: 0;
 }

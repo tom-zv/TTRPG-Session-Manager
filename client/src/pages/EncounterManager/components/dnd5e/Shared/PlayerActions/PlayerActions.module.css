@@ -95,3 +95,135 @@
 .notice:empty {
   display: none;
 }
+
+.summary {
+  line-height: 1.34;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 17px;
+  overflow-wrap: anywhere;
+}
+
+.summary small {
+  color: var(--enc-gold);
+  text-transform: uppercase;
+  font-size: var(--fs-3xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 1.2px;
+}
+
+.identity,
+.vitals {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.identity > span {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  color: var(--enc-blue);
+}
+
+.identity h2 {
+  font: 600 21px var(--enc-serif);
+  margin: 0;
+}
+
+.summary span {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.vitals {
+  padding-block: 15px;
+  min-height: 82px;
+  border-block: 1px solid var(--enc-line);
+  font-variant-numeric: tabular-nums;
+  gap: 18px;
+}
+
+.vitals strong {
+  display: block;
+  font-size: var(--fs-xl);
+  line-height: 1.34;
+}
+
+.summary[data-phone] {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: 55px;
+  margin-bottom: 15px;
+}
+
+.summary[data-phone] .vitals {
+  display: block;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  text-align: right;
+}
+
+.summary[data-phone] strong {
+  display: inline;
+  font-size: var(--fs-md);
+}
+
+.choices[role="group"] {
+  gap: 0 7px;
+}
+
+.choices[role="group"] > button:nth-child(-n+3) {
+  flex: 1 1 0;
+  min-height: var(--control-h-lg);
+  background: #27384d;
+  border: 1px solid #506580;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: #dbcbff;
+}
+
+.choices[role="group"] > button:first-child { color: #ffb6a9; }
+.choices[role="group"] > button:nth-child(2) { color: #9ce2c7; }
+
+.personal,
+.choices[role="group"] > button:nth-child(n+4) {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: var(--control-h-lg);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--enc-blue);
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--enc-line);
+}
+
+.personal button {
+  flex: none;
+  min-height: var(--control-h-lg);
+  color: inherit;
+}
+
+.personal button + button {
+  margin-left: auto;
+}
+
+.openSheet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  width: 100%;
+  font-size: var(--fs-md);
+  color: var(--enc-blue);
+}

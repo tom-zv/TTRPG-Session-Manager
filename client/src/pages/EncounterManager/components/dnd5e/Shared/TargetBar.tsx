@@ -12,6 +12,8 @@ import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
 import { DraftRecovery, NOT_SENT_NOTICE } from "./DraftRecovery.js";
 import { EffectBoard } from "./Effects/useEffectPicker.js";
 import { StatusPicker } from "./Effects/StatusPicker.js";
+import { ActionMenu, type ActionMenuItem } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
+import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import styles from "./TargetBar.module.css";
 
 const label = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
@@ -110,24 +112,47 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
         targets.resume();
       }}>Resume {held.action} · {held.ids.length} targets</button>}
       {!selected.length && !draft && gm && running && <div className={styles.hint}>Ctrl / ⌘ or Space to select · Shift for range · Alt-click next source · D Damage · H Heal · E Effect</div>}
+      {draft && gm && running && <div className={styles.reserved} aria-hidden="true" />}
       {selected.length > 0 && <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection" onKeyDown={preventRepeatedEnter}>
-        <strong>{selected.length} selected</strong>
-        <Shortcuts targets={targets} />
-        {gm && running && (["damage", "heal", "setTempHp"] as const).map(action =>
-          <button type="button" key={action} onClick={() => targets.begin(action)}>{titles[action]}</button>)}
-        {board && <button type="button" onClick={() => board.open()}>Conditions &amp; effects</button>}
-        {gm && <select value="" aria-label="Member actions" onChange={event => {
-          const action = event.target.value;
-          if (action === "group" || action === "split" || action === "hide" || action === "reveal") targets.begin(action);
-        }}>
-          <option value="" disabled>Members…</option>
-          {(["group", "split", "hide", "reveal"] as const).map(action =>
-            <option value={action} key={action}>{titles[action]}</option>)}
-        </select>}
-        <button type="button" title="Clear selection (Esc)" onClick={targets.cancel}>Clear</button>
+        {gm ? <SelectionMenu targets={targets} running={running} />
+          : <><strong>{selected.length} selected</strong><Shortcuts targets={targets} /></>}
+        {gm && running && (["damage", "heal"] as const).map(action =>
+          <button type="button" key={action} onClick={() => targets.begin(action)} aria-keyshortcuts={action === "damage" ? "d" : "h"}>
+            <span aria-hidden="true">{action === "damage" ? "− " : "+ "}</span>
+            {titles[action]}
+            <KeyHint keys={[action === "damage" ? "D" : "H"]} variant="button" />
+          </button>)}
+        {board && <button type="button" onClick={() => board.open()} aria-label="Conditions & effects" aria-keyshortcuts="e">
+          Effect<KeyHint keys={["E"]} variant="button" />
+        </button>}
+        <button type="button" title="Clear selection (Esc)" className={styles.clear} onClick={targets.cancel}>Clear<KeyHint keys={["Esc"]} variant="button" /></button>
       </div>}
       {panel && draft?.source ? createPortal(overlay, panel) : form}
     </>
+  );
+}
+
+/** "3 selected ▾": the count opens everything else the selection can do, so the bar itself stays Damage, Heal, Effect and Clear. */
+function SelectionMenu({ targets, running }: { targets: CombatTargets; running: boolean }) {
+  const { ids, members } = targets;
+  const anchor = members.find(member => member.instanceId === ids.at(-1));
+  const pick = (found: DnD5eEntity[]) => () => targets.replace(found.map(member => member.instanceId));
+  const sets = [
+    { name: "Party + allies", members: members.filter(m => m.affiliation === "party" || m.affiliation === "ally") },
+    { name: "Enemies", members: members.filter(m => m.affiliation === "enemy") },
+    { name: "Same creature", members: members.filter(m => m === anchor ||
+      (m.templateId === anchor?.templateId && !m.identity?.disguised && !anchor.identity?.disguised)) },
+  ];
+  const items: ActionMenuItem[] = [
+    ...sets.map((set, index) => ({ label: `Select ${set.name.toLowerCase()}`, sectionLabel: index === 0 ? "Select" : undefined,
+      disabled: !set.members.length, onSelect: pick(set.members) })),
+    ...(running ? [{ label: titles.setTempHp, sectionLabel: "Selection", onSelect: () => targets.begin("setTempHp") }] : []),
+    ...(["group", "split", "hide", "reveal"] as const).map((action, index) => ({
+      label: titles[action], sectionLabel: index === 0 ? "Members" : undefined, onSelect: () => targets.begin(action) })),
+  ];
+  return (
+    <ActionMenu floating label={`${ids.length} selected`} items={items} triggerClassName={styles.count}
+      icon={<><span>{ids.length} selected</span> <span aria-hidden="true">▾</span></>} />
   );
 }
 
@@ -161,7 +186,7 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
     || (action === "group" && (!input.trim() || ids.length < 2));
 
   return (
-    <form className={`${styles.bar} ${styles.draft}`} aria-label="Action targets" onKeyDown={preventRepeatedEnter} onSubmit={event => {
+    <form className={hp ? styles.hp : `${styles.bar} ${styles.draft}`} aria-label="Action targets" onKeyDown={preventRepeatedEnter} onSubmit={event => {
       event.preventDefault();
       if (invalid) return;
       const amount = parsed ?? 0;
@@ -178,9 +203,11 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
         }
       });
     }}>
-      <strong aria-live="polite">{titles[action]} · {ids.length} targets</strong>
+      <strong aria-live="polite">{titles[action]} <span>· {ids.length} targets</span></strong>
       {hp && gm && !before && <>
-        <button type="button" disabled={draft.pending} onClick={() => setSearch("")}>Source · {sourceOption?.label ?? "Unavailable"}</button>
+        <button type="button" className={styles.source} disabled={draft.pending} onClick={() => setSearch("")}>
+          Source <span>· {sourceOption?.label ?? "Unavailable"}</span>
+        </button>
         {!sourceOption && <span role="alert">Source unavailable. Choose another source.</span>}
         {actionSource.kind === "unknown" && <span>Choose an attacker or leave unattributed.</span>}
         {draft.turn !== undefined && draft.turn !== targets.turn && <span>Turn changed · {gm.turnName}. Keeping {sourceOption?.label}.</span>}
@@ -192,12 +219,14 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
           }
         }}>
           <input aria-label="Search sources" placeholder="Find source…" autoFocus value={search} onChange={event => setSearch(event.target.value)} />
-          {gm.options.filter(option => option.label.toLowerCase().includes(search.toLowerCase())).map(option =>
-            <button type="button" key={option.key} onClick={() => {
-              targets.edit({ source: option.source, guard: undefined, damage: { ...draft.damage, answers: {} } });
-              setSearch(undefined);
-              field.current?.focus();
-            }}>{option.label}</button>)}
+          <div className={styles.options}>
+            {gm.options.filter(option => option.label.toLowerCase().includes(search.toLowerCase())).map(option =>
+              <button type="button" key={option.key} onClick={() => {
+                targets.edit({ source: option.source, guard: undefined, damage: { ...draft.damage, answers: {} } });
+                setSearch(undefined);
+                field.current?.focus();
+              }}>{option.label}</button>)}
+          </div>
         </div>}
       </>}
       {hp && !before && <AmountField aria-label="Target amount" ref={field} amount={parsed}
@@ -224,17 +253,19 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
         </select>
       </>}
       {(!before || !hit) && <>
-        <Shortcuts targets={targets} />
-        <select aria-label="Add recipient" value="" disabled={draft.pending}
-          onChange={event => targets.toggle(Number(event.target.value))}>
-          <option value="" disabled>Add target…</option>
-          {members.filter(m => !ids.includes(m.instanceId)).map(member =>
-            <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
-        </select>
-        <button type="submit" ref={apply} disabled={invalid} className={styles.apply}>
-          {draft.turn !== undefined && draft.turn !== targets.turn && sourceOption && hp ? `Apply as ${sourceOption.label}` : "Apply"}
-        </button>
-        <button type="button" disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
+        <div className={styles.actions}>
+          <Shortcuts targets={targets} />
+          <select aria-label="Add recipient" value="" disabled={draft.pending}
+            onChange={event => targets.toggle(Number(event.target.value))}>
+            <option value="" disabled>Add target…</option>
+            {members.filter(m => !ids.includes(m.instanceId)).map(member =>
+              <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
+          </select>
+          <button type="submit" ref={apply} disabled={invalid} className={styles.apply}>
+            {draft.turn !== undefined && draft.turn !== targets.turn && sourceOption && hp ? `Apply as ${sourceOption.label}` : "Apply"}
+          </button>
+          <button type="button" disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
+        </div>
         {ids.length > limit && <span role="alert">Choose at most {limit} targets.</span>}
         {action === "group" && ids.length < 2 && <span role="alert">Choose at least two members.</span>}
         {review && !draft.pending && <>

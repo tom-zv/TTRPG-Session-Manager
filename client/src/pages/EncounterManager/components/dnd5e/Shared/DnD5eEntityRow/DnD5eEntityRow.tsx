@@ -1,4 +1,5 @@
-import { StatusBadges } from "../Effects/StatusBadges.js";
+import { EffectBoard } from "../Effects/useEffectPicker.js";
+import { StatusBadges, statusEntries } from "../Effects/StatusBadges.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import React, { useCallback, useRef, useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -16,7 +17,7 @@ import { InlineConfirm } from "./InlineConfirm.js";
 import { RowSelectionMarker } from "./RowSelectionMarker.js";
 import { CreatureMark } from "./CreatureMark.js";
 import { GraveSlot } from "./GraveSlot.js";
-import { getVitalStatus, isAwaitingBurial } from "./vitalStatus.js";
+import { getVitalStatus, isAwaitingBurial, VITAL_STATUS_LABEL } from "./vitalStatus.js";
 import { isFromNestedControl } from "./rowEvents.js";
 import type { RosterContext } from "../GroupRow.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
@@ -145,6 +146,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const isLive = mode === "live";
   const entityName = (gmView && entity.privateLabel) || entity.displayName || entity.name;
   const affiliation = entity.affiliation ?? entity.role;
+  const board = React.useContext(EffectBoard);
+  const statuses = !gmView && isLive ? statusEntries(entity, board) : [];
   const vitalStatus = isLive && hpDisplay === "exact" ? getVitalStatus(entity) : null;
   const offerBurial = isAwaitingBurial(vitalStatus);
   const showDeathSaves = vitalStatus === "dying" || vitalStatus === "stable" || vitalStatus === "dead";
@@ -169,6 +172,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     styles.entityRow,
     targets && targetStyles.row,
     gmView && styles.gmRow,
+    !gmView && isLive && styles.playerRow,
     isActive && styles.active,
     isSelected && styles.selected,
     vitalStatus && styles.down,
@@ -183,6 +187,11 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       data-entity-instance-id={entity.instanceId}
       data-checked={!targets?.draft && checked || undefined}
       data-targeted={targets?.draft && checked || undefined}
+      style={!gmView && isLive ? {
+        "--public-effect": statuses.length === 1 ? JSON.stringify(statuses[0].name) : undefined,
+        "--hp-fill": hpDisplay !== "exact" ? undefined : `${Math.min(100, entity.currentHp * 100 / Math.max(1, entity.maxHp))}%`,
+      } as React.CSSProperties : undefined}
+      data-single-effect={statuses.length === 1 || undefined}
       data-compact-row={gmView || undefined}
       onClick={(e) => {
         if (isFromNestedControl(e)) return;
@@ -232,8 +241,9 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
               aria-keyshortcuts="ArrowUp ArrowDown Space Shift+Space Enter"
               onClick={handleSelectRow}>{entityName}</button> : entityName}
           </h3>
+          {!gmView && isLive && canControl && <strong className={styles.you}>You</strong>}
           {isSelected && !targets?.draft && gmView && selectionMarker}
-          {vitalStatus && <EntityVitalBadge status={vitalStatus} />}
+          {vitalStatus && !gmView && <EntityVitalBadge status={vitalStatus} />}
           {entity.hidden && (
             <span className={styles.hiddenBadge} title="Players do not see this entity">
               <FiEyeOff aria-hidden="true" />
@@ -288,6 +298,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           // A player corrects HP through the reviewed editor, never by editing a number in the row.
           canControl={canMutate ? canControl : false}
           onOpenTemp={openTemp}
+          inline={gmView ? { vital: vitalStatus ? VITAL_STATUS_LABEL[vitalStatus] : null } : undefined}
           hpDisplay={hpDisplay}
           onMaxHpChange={handleMaxHpChange}
           onCurrentHpChange={handleCurrentHpChange}
@@ -295,7 +306,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           onTempHpChange={canMutate && !tempEditor ? undefined : handleTempHpChange}
         />
 
-        <StatusBadges member={entity} className={styles.entityConditions} slots={conditionSlots} />
+        <StatusBadges member={entity} className={styles.entityConditions} slots={conditionSlots} row={gmView} />
 
         {showReaction && <ReactionMark used={!!entity.reactionUsed} onMark={markReaction} locked={!!marking}
           recovery={marking?.id === entity.instanceId && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />}
@@ -342,7 +353,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         />
       )}
 
-      {isSelected && !targets?.draft && !gmView && selectionMarker}
+      {isSelected && !targets?.draft && !gmView && !isLive && selectionMarker}
     </div>
   );
 };

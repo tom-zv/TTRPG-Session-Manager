@@ -1,3 +1,6 @@
+import { createPortal } from "react-dom";
+import { FiCheck, FiCrosshair, FiUser } from "react-icons/fi";
+import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import React, { useId, useRef, useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
@@ -6,6 +9,8 @@ import { Popover } from "src/components/Popover/Popover.js";
 import styles from "./TurnDock.module.css";
 
 type TurnDockProps = {
+  toolbar?: HTMLElement | null;
+  player?: LiveEncounterController;
   currentRound: number;
   activeEntityName: string;
   nextEntityName?: string;
@@ -16,9 +21,13 @@ type TurnDockProps = {
   disabled: boolean;
   canMutate: boolean;
   sourceSelector?: SourceSelectorProps & { scope: string };
+  /** The GM's turn bar: labels over names, Acting as and one solid Next turn. Players keep the compact dock. */
+  bar?: boolean;
 };
 
 export const TurnDock: React.FC<TurnDockProps> = ({
+  player,
+  toolbar,
   currentRound,
   activeEntityName,
   nextEntityName,
@@ -28,64 +37,104 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   disabled,
   canMutate,
   sourceSelector,
+  bar = false,
 }) => {
+  const nextButton = onNextTurn && (
+    <button
+      className={styles.nextTurnButton}
+      onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
+      onClick={event => {
+        // The first click may have advanced to a new grant already.
+        if (event.detail <= 1) (retry ?? onNextTurn)();
+      }}
+      disabled={disabled && !retry}
+      aria-keyshortcuts={canMutate ? "t" : undefined}
+      title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : "End your turn"}
+    >
+      <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : "End My Turn"}</span>
+      {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
+    </button>
+  );
+  if (bar) {
+    return (
+      <div className={`${styles.turnDock} ${styles.turnBar}`}>
+        <div className={styles.turnInfoColumn}>
+          <span className={styles.roundBadge}>
+            <span className="visually-hidden">Round {currentRound}</span>
+            <small aria-hidden="true">Round</small>
+            <b aria-hidden="true">{currentRound}</b>
+          </span>
+          <span className={`${styles.turnContext} ${styles.currentTurn}`} title={nextEntityName ? `${activeEntityName} · Up next: ${nextEntityName}` : activeEntityName}>
+            <span className="visually-hidden">Current turn: {activeEntityName}</span>
+            <small aria-hidden="true">Current turn</small>
+            <b aria-hidden="true"><TurnName name={activeEntityName} /></b>
+          </span>
+          {nextEntityName && <>
+            <span className={styles.turnArrow} aria-hidden="true">→</span>
+            <span className={`${styles.turnContext} ${styles.nextTurn}`} title={nextEntityName}>
+              <span className="visually-hidden">Next: {nextEntityName}</span>
+              <small aria-hidden="true">Up next</small>
+              <b aria-hidden="true"><TurnName name={nextEntityName} /></b>
+            </span>
+          </>}
+          {sourceSelector && <SourceSelector key={sourceSelector.scope} {...sourceSelector} bar />}
+        </div>
+        {correction}
+        {nextButton}
+      </div>
+    );
+  }
   return (
-    <div className={styles.turnDock}>
+    <div className={styles.turnDock} data-player={player ? true : undefined}>
+      {player ? <PlayerTurns controller={player} toolbar={toolbar} nextButton={nextButton} /> : (
       <div className={styles.turnInfoColumn}>
         <span className={styles.roundBadge}>Round {currentRound}</span>
         <span className={styles.turnContext} title={activeEntityName}>Current turn: {activeEntityName}</span>
         {nextEntityName && <span className={styles.turnContext} title={nextEntityName}>Next: {nextEntityName}</span>}
         {sourceSelector && <SourceSelector key={sourceSelector.scope} {...sourceSelector} />}
       </div>
-      {correction}
-      {onNextTurn && (
-        <button
-          className={styles.nextTurnButton}
-          onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
-          onClick={event => {
-            // The first click may have advanced to a new grant already.
-            if (event.detail <= 1) (retry ?? onNextTurn)();
-          }}
-          disabled={disabled && !retry}
-          aria-keyshortcuts={canMutate ? "t" : undefined}
-          title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : "End your turn"}
-        >
-          <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : "End My Turn"}</span>
-          {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
-        </button>
       )}
+      {correction}
+      {!toolbar && nextButton}
     </div>
   );
 };
 export type SourceOption = { key: string; label: string; source: CombatEventSource };
 
 type SourceSelectorProps = {
+  bar?: boolean;
   label: string;
   options: SourceOption[];
   selectedKey: string;
   onSelect: (key: string) => void;
 };
 
-const SourceSelector = ({ label, options, selectedKey, onSelect }: SourceSelectorProps) => {
+const SourceSelector = ({ label, options, selectedKey, onSelect, bar }: SourceSelectorProps) => {
   const id = useId();
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
 
+  const trigger = (
+    <button
+      type="button"
+      ref={anchorRef}
+      className={`${styles.sourcePill}${bar ? ` ${styles.sourceBar}` : ""}`}
+      aria-label={bar ? `Acting as: ${label}` : undefined}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-controls={open ? id : undefined}
+      title={`Acting as: ${label} until the turn changes`}
+      onClick={() => setOpen(!open)}
+    >
+      <span>{bar ? <TurnName name={label} /> : `Acting as: ${label}`}</span>
+      <FiChevronDown aria-hidden="true" />
+    </button>
+  );
   return (
     <>
-      <button
-        type="button"
-        ref={anchorRef}
-        className={styles.sourcePill}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        title={`Acting as: ${label} until the turn changes`}
-        onClick={() => setOpen(!open)}
-      >
-        <span>Acting as: {label}</span>
-        <FiChevronDown aria-hidden="true" />
-      </button>
+      {bar ? <span className={styles.sourceGroup}>
+        <span className={styles.actingLabel} aria-hidden="true">Acting as</span>{trigger}
+      </span> : trigger}
       {open && (
         <Popover id={id} label="Choose acting combatant" anchorRef={anchorRef} onClose={() => setOpen(false)}>
           <div className={styles.sourceOptions} role="group" aria-label="Action source">
@@ -111,3 +160,128 @@ const SourceSelector = ({ label, options, selectedKey, onSelect }: SourceSelecto
     </>
   );
 };
+
+/** A name whose end is a copy number or a parenthesised role: the stem shortens first and the end always shows. */
+function TurnName({ name }: { name: string }) {
+  const tail = /^(.*?)(\s+(?:\d+|\([^)]*\)|\d+\s+\([^)]*\)))$/.exec(name);
+  // Every name is a stem that can end in an ellipsis; a numeric or role tail stays whole.
+  if (!tail) return <span className={styles.nameStem}>{name}</span>;
+  return <><span className={styles.nameStem}>{tail[1]}</span><span className={styles.nameTail}>{tail[2]}</span></>;
+}
+
+function PlayerTurns({ controller, toolbar, nextButton }: { controller: LiveEncounterController; toolbar?: HTMLElement | null; nextButton: React.ReactNode }) {
+  const { playerRows: rows, activeMembers, nextMembers, sourceCombatants, quickSheetShown, sourceScope } = controller;
+  const [following, setFollowing] = useState(true);
+  const expected = useRef<number | undefined>(undefined);
+  const { activeIds } = controller;
+  const visibleTurn = activeIds.join(",");
+  const own = sourceCombatants.length === 1 ? sourceCombatants[0] : undefined;
+  const jump = React.useCallback((ids: readonly number[]) => {
+    if (!rows || !ids.length) return;
+    const bounds = ids.flatMap(id =>
+      rows.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`)?.getBoundingClientRect() ?? []);
+    if (!bounds.length) return;
+    const box = rows.getBoundingClientRect();
+    const top = Math.min(...bounds.map(row => row.top));
+    const bottom = Math.max(...bounds.map(row => row.bottom));
+    // Keep the entire visible turn in view when possible, otherwise follow its first member.
+    const item = bottom - top <= box.height ? { top, bottom } : bounds[0];
+    const delta = Math.min(0, item.top - box.top) || Math.max(0, item.bottom - box.bottom);
+    if (delta) {
+      rows.scrollTop += delta > 0 ? Math.ceil(delta) : Math.floor(delta);
+      expected.current = rows.scrollTop;
+    }
+  }, [rows]);
+  React.useLayoutEffect(() => {
+    if (!rows) return;
+    // Scroll events also fire when a resize or a shorter roster clamps scrollTop.
+    // Only a scroll following input in this list can switch off tracking.
+    const events = new AbortController();
+    const options = { signal: events.signal, passive: true };
+    let until = 0;
+    let dragging = false;
+    const arm = () => { until = performance.now() + 350; };
+    rows.addEventListener("wheel", arm, options);
+    rows.addEventListener("touchmove", arm, options);
+    rows.addEventListener("pointerdown", event => {
+      if (event.target === rows && event.pointerType !== "touch") {
+        dragging = true;
+        arm();
+      }
+    }, options);
+    const release = () => { dragging = false; };
+    window.addEventListener("pointerup", release, options);
+    window.addEventListener("pointercancel", release, options);
+    window.addEventListener("blur", release, options);
+    rows.addEventListener("keydown", event => {
+      if (!event.defaultPrevented && ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) arm();
+    }, options);
+    rows.addEventListener("scroll", () => {
+      if ((dragging || performance.now() < until) && rows.scrollTop !== expected.current) setFollowing(false);
+      expected.current = undefined;
+      until = 0;
+    }, options);
+    return () => events.abort();
+  }, [rows]);
+  // A missed advance during an inspection or sheet is not replayed on dismissal.
+  const advance = React.useEffectEvent(() => {
+    if (!following || quickSheetShown || !activeIds.length || !controller.sheetRoute.boardActive ||
+        rows?.querySelector("[data-targeted]") || document.querySelector('[role="dialog"]')) return;
+    jump(activeIds);
+  });
+  React.useLayoutEffect(() => { advance(); }, [visibleTurn, sourceScope, rows]);
+  const locate = (id: number) => {
+    setFollowing(false);
+    jump([id]);
+  };
+  const mine = (member: typeof activeMembers[number]) => sourceCombatants.some(pc => pc.instanceId === member.instanceId);
+  const controls = <div className={styles.orientation}>
+      {!nextButton && <strong className={styles.desktopRound}>Initiative</strong>}
+      {toolbar && nextButton}
+      {!quickSheetShown && own && <button type="button" onClick={() => locate(own.instanceId)}><FiUser aria-hidden="true" /> Find me</button>}
+      {!quickSheetShown && <button type="button" aria-pressed={following} onClick={() => {
+        setFollowing(!following);
+        if (!following) jump(activeIds);
+      }}>{following ? <><FiCheck aria-hidden="true" /> Following</> : <><FiCrosshair aria-hidden="true" /> Follow turn</>}</button>}
+    </div>;
+  return <>
+    {toolbar ? createPortal(controls, toolbar) : controls}
+    {!controller.hasActiveSlot ? <span className={styles.turnLabel}>{controller.activeEntityName}</span> : <TurnLabel label="Current turn" cue={activeMembers.some(mine) ? "Your turn" : undefined} members={activeMembers} locate={locate} reading={quickSheetShown} />}
+    {controller.nextEntityName && <TurnLabel label="Up next" cue={nextMembers.some(mine) ? "You're next" : undefined} members={nextMembers} locate={locate} reading={quickSheetShown} />}
+  </>;
+}
+
+function TurnLabel({ label, members, locate, reading, cue }: {
+  cue?: string;
+  label: string;
+  members: LiveEncounterController["activeMembers"];
+  locate: (id: number) => void;
+  reading: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  if (open && members.length < 2) setOpen(false);
+  if (!members.length) return <span className={styles.turnLabel}>{label}{"\n"}Hidden combatant</span>;
+  const first = members[0];
+  const name = first.displayName ?? first.name;
+  const shared = members.length > 1;
+  return <>
+    <button type="button" ref={anchor} data-own={cue ? true : undefined} className={styles.turnLabel}
+      aria-haspopup={shared ? "dialog" : undefined} aria-controls={shared && open ? id : undefined}
+      aria-expanded={shared ? open : undefined} disabled={reading && !shared}
+      onClick={() => shared ? setOpen(!open) : locate(first.instanceId)}>
+      {cue ?? label}{"\n"}{name}{shared && ` + ${members.length - 1}`}
+    </button>
+    {shared && open && <Popover id={id} label={label} anchorRef={anchor} onClose={() => setOpen(false)}>
+      <div className={styles.sourceOptions}>
+        {members.map(member => <button type="button" className={styles.sourceOption} key={member.instanceId}
+          disabled={reading} onClick={() => {
+            setOpen(false);
+            locate(member.instanceId);
+            anchor.current?.focus();
+          }}>{member.displayName ?? member.name}</button>)}
+      </div>
+    </Popover>}
+  </>;
+}

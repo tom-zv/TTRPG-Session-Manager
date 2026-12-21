@@ -108,10 +108,11 @@ function LimitedUses({ entries, variant, onTabChange }: {
   variant: "full" | "quick";
   onTabChange?: PcSheetTabChange;
 }) {
+  const gm = useContext(GmReaderContext) && variant === "quick";
   if (entries.length === 0) return <p className={styles.muted}>No limited uses shown.</p>;
   const slots = entries.flatMap(entry => entry.kind === "slots" ? entry.slots : []);
   const pools = [
-    ...(variant === "quick" ? slots : []),
+    ...(variant === "quick" && !gm ? slots : []),
     ...entries.flatMap(entry => entry.kind === "pool" ? [entry.pool] : []),
   ];
   const charged = entries.flatMap(entry => entry.kind === "item" ? [entry.item] : []);
@@ -130,8 +131,17 @@ function LimitedUses({ entries, variant, onTabChange }: {
           )}
         </div>
       )}
-      {(pools.length > 0 || charged.length > 0) && (
+      {(pools.length > 0 || charged.length > 0 || (gm && slots.length > 0)) && (
         <ul className={styles.counterList}>
+          {gm && slots.length > 0 && (
+            <li className={styles.slotBand} aria-label="Spell slots">
+              {slots.map(pool => (
+                <div key={pool.id} className={styles.slotRow}>
+                  <PipCounter inline compact label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
+                </div>
+              ))}
+            </li>
+          )}
           {pools.map(pool => (
             <li key={pool.id} className={styles.counterItem}>
               <PipCounter inline label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
@@ -364,12 +374,12 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   if (compact) {
     return (
       <div className={styles.compact}>
+        {variant === "quick" && <StickySaves open={scoresOpen} onToggle={() => setScoresOpen(!scoresOpen)} detailsId={detailsId} />}
         <RecoveryOffers />
         {variant === "full" && <PlayVitals />}
         {actionsModule()}
         {limitedModule()}
-        {abilities}
-        <ProficientSkillSummary />
+        {variant === "full" && <>{abilities}<ProficientSkillSummary /></>}
         <Disclosure title="All skills" count={SKILL_ORDER.length} open={open.skills} onToggle={() => setOpen({ ...open, skills: !open.skills })}>
           <SkillList />
           <RankLegend />

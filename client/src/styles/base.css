@@ -10,12 +10,20 @@
   /* Type scale: 0.75rem is the floor for any text. */
   /* --fs-2xs is for uppercase micro labels (kickers, captions on small graphics), never body text. */
   --fs-2xs: 0.625rem;
+  --fs-3xs: 0.6875rem;
   --fs-xs: 0.75rem;
   --fs-sm: 0.8125rem;
   --fs-md: 0.875rem;
+  --fs-lead: 0.9375rem;
+  --fs-pane: 1.0625rem;
   --fs-base: 1rem;
   --fs-lg: 1.125rem;
   --fs-xl: 1.375rem;
+  --fs-num: 1.3125rem;
+  --fs-cap: 0.71875rem;
+  --fs-step: 1.0625rem;
+  --fs-head: 1.4375rem;
+  --fs-hero: 1.875rem;
   --fs-2xl: 1.75rem;
 
   --fw-regular: 400;
@@ -84,6 +92,41 @@
   --pewter-edge: #4f5e71;
   --pewter-outline: #8495a9;
   --condition-ivory: #f2e1c2;
+
+  /* GM board: the approved studies' surfaces. Rows, bars, tiles and readers share these. */
+  --enc-panel: #19212b;
+  --enc-bar: #1c2633;
+  --enc-band: #141b24;
+  --enc-tray: #141d2a;
+  --enc-line: #2f3b49;
+  --enc-edge: #324050;
+  --enc-frame: #293543;
+  --enc-hover: #222f40;
+  --enc-tile: #202c3b;
+  --enc-tile-edge: #364458;
+  --enc-control: #202b39;
+  --enc-control-edge: #425062;
+  --enc-live: #263d5d;
+  --enc-live-stripe: #90bfff;
+  --enc-live-arrow: #a9ceff;
+  --enc-muted: #acbacc;
+  --enc-blue: #99beff;
+  --enc-gold: #e2c18b;
+  --enc-red: #ff9191;
+  --enc-green: #71d4ad;
+  --enc-primary: #306ad5;
+  --enc-primary-edge: #4381e2;
+  --enc-track: #394657;
+  --enc-cyan: #86dcf2;
+  --enc-hp-ok: #4fc79d;
+  --enc-hp-warn: #e8a94f;
+  --enc-hp-low: #ef7f7f;
+  --enc-step-minus: #ffa6a3;
+  --enc-step-plus: #81dbb8;
+  --enc-raised: #222f3e;
+  --enc-roll: #ffcf70;
+  --enc-band-deep: #111c28;
+  --enc-serif: ui-serif, Georgia, "Times New Roman", serif;
 
   /* Category colors */
   --macro: #8e44ad;

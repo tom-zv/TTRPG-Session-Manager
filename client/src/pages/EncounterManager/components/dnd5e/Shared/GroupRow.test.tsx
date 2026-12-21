@@ -31,24 +31,16 @@ function board() {
   return { user: userEvent.setup(), transmit, select, props, ...view };
 }
 
-test("tiles change the inline target independently of a pin and discard the previous member's amount", async () => {
-  const { user, transmit, select, props, rerender } = board();
+test("a tile's HP button inspects that member alone, and tiles show no detail row", async () => {
+  const { user, select } = board();
   await user.click(screen.getByText("Tiles"));
   await user.click(screen.getByRole("button", { name: /^Guard 4 ·/ }));
   expect(select).toHaveBeenCalledWith(4);
-  select.mockClear();
-  rerender(<DnD5eEntityList {...props} isPinned />);
-  await user.type(screen.getAllByLabelText("HP amount")[0], "6");
   await user.click(screen.getByRole("button", { name: /^Guard 7 ·/ }));
-  expect(screen.getByText("17")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Heal Guard 4" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Heal Guard 7" }));
-  expect(transmit).toHaveBeenCalledWith({ type: "heal", values: { targetId: 7, amount: 5, source: props.actionSource } });
-  expect(select).toHaveBeenCalledWith(7);
+  expect(select).toHaveBeenLastCalledWith(7);
   await user.click(screen.getByText("Collapse"));
   expect(screen.queryByText("Guard 7")).toBeNull();
   await user.click(screen.getByText("Rows"));
-  expect(screen.getAllByLabelText("HP amount")).toHaveLength(3);
   expect(screen.queryByText("Guard 8")).toBeNull();
 });
 

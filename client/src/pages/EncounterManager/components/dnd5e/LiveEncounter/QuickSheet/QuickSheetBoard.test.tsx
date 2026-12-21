@@ -151,7 +151,7 @@ async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`, beside?
   const rendered = renderWithProviders(<><AppRoutes /><RouterProbe />{beside}</>, { route, user: player, sessionToken: "player-token" });
   await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
   expect(await page().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
-  expect(await page().findByText("Current turn: Goblin")).toBeInTheDocument();
+  expect(await page().findByText("Current turn Goblin")).toBeInTheDocument();
   return rendered;
 }
 /** The panel's Limited uses section (Actions repeats a pinned counter). */
@@ -177,7 +177,7 @@ describe("encounter quick sheet", () => {
     expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" })).toBeInTheDocument();
     await waitFor(() => expect(sheet.getByRole("heading", { name: "Neris Voss", level: 2 })).toHaveFocus());
     // The board stays mounted underneath.
-    expect(page().getByText("Current turn: Goblin")).toBeInTheDocument();
+    expect(page().getByText("Current turn Goblin")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
@@ -828,6 +828,8 @@ describe("encounter quick sheet: review fixes", () => {
       resize({ left: 600, width: 392 });
       expect(dock()).toEqual({ placement: "dock", left: "584px", width: "392px" });
       setViewportWidth(880);
+      expect(dock().placement).toBe("dock");
+      resize({ left: 580, width: 284 });
       expect(dock().placement).toBe("sheet");
     });
   });
@@ -1009,7 +1011,7 @@ describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 re
     // A later join that commits brings the board back, and the result is not revived with it.
     socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(joinState) }));
     await user.click(await screen.findByRole("button", { name: "Reconnect" }));
-    await screen.findByText("Current turn: Goblin");
+    await screen.findByText("Current turn Goblin");
     expect(screen.queryByText(/no longer available to you/)).toBeNull();
     expect(screen.queryByText(/33 → 38/)).toBeNull();
     gate.resolve();

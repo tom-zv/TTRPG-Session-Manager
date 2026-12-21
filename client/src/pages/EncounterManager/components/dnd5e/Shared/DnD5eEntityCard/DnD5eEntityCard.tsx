@@ -1,6 +1,7 @@
 import { StatusBadges, statusEntries } from "../Effects/StatusBadges.js";
 import { EffectBoard } from "../Effects/useEffectPicker.js";
 import React from "react";
+import { FiChevronDown } from "react-icons/fi";
 import { GiPawn } from "react-icons/gi";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -90,3 +91,23 @@ const DnD5eEntityCardComponent: React.FC<DnD5eEntityCardProps> = ({
 DnD5eEntityCardComponent.displayName = "DnD5eEntityCard";
 
 export const DnD5eEntityCard = React.memo(DnD5eEntityCardComponent);
+
+/** Only the public projection enters this disclosure. Never resolve a template or PC sheet here. */
+export function PlayerDetails({ member, exact }: { member: DnD5eEntity; exact: boolean }) {
+  const board = React.useContext(EffectBoard);
+  const effects = statusEntries(member, board).map(entry => entry.name).join(", ");
+  return <div className={styles.playerDetails}>
+    {effects && <StatusBadges member={member} manage={effects} add={false} className={styles.effectLine} />}
+    {exact && !member.identity?.disguised ? (
+      <details>
+        <summary>Stat block <FiChevronDown aria-hidden="true" /></summary>
+        {member.imageUrl && <img className={styles.tokenImage} src={member.imageUrl} alt={member.displayName ?? member.name} />}
+        <StatSummary entity={member} />
+        <AbilityGrid entity={member} />
+        <EntityInfoBlock entity={member} />
+        <SpellLookupStatus />
+        <EntityEntrySections entity={member} />
+      </details>
+    ) : <p>Only the GM sees the details of this entity.</p>}
+  </div>;
+}

@@ -37,3 +37,27 @@
   outline: 2px solid var(--accent-text);
   outline-offset: 1px;
 }
+
+/* The GM board's boxed grave: the study's amber stone on a brown tint. */
+:global([data-gm-board]) .button {
+  border: 1px solid #866846;
+  border-radius: 5px;
+  background: #58452f66;
+  color: #ffdaa3;
+}
+
+:global([data-gm-board]) .button:hover:not(:disabled) {
+  background: #6e543b;
+  border-color: #866846;
+  color: #ffdaa3;
+}
+
+:global([data-gm-board]) .tile .button svg,
+:global([data-gm-board]) .tile svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+:global([data-gm-board]) .tile {
+  block-size: 28px;
+}

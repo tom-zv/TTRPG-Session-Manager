@@ -401,6 +401,28 @@
   font-style: italic;
 }
 
+/* The GM reader's Cast is the study's outlined button, visible without pointing at the row. */
+:global([data-gm-reader="true"]) .spellRow .castAction {
+  min-width: 3.25rem;
+  min-height: 28px;
+  padding: 0 11px;
+  border-color: #516986;
+  border-radius: 5px;
+  color: var(--enc-blue);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+:global([data-gm-reader="true"]) .spellRow button.castAction:enabled:hover:hover {
+  background: #304e70;
+  color: #c7e2ff;
+}
+
+:global([data-gm-reader="true"]) .spellName > button:hover {
+  color: #c7e2ff;
+  text-decoration: underline;
+}
+
 .uncastableCue {
   color: var(--text-tertiary);
   font-size: var(--fs-2xs);

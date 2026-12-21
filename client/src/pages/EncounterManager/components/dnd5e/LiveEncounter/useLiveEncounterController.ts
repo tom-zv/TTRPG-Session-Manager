@@ -383,14 +383,15 @@ export function useLiveEncounterController({
   // A reference and a temporary inspection have independent lifetimes.
   const references = useInspectorPins(boardScope, isGm ? `ttrpg.pins.${currentUser?.id}.${campaignId}.${encounterId}` : undefined,
     selectableEntities, boardResolved && phase !== "setup");
-  if (boardResolved && peek && (peek.scope !== sourceScope ||
+  const inspectionScope = isPlayerBoard ? boardScope : sourceScope;
+  if (boardResolved && peek && (peek.scope !== inspectionScope ||
     !selectableEntities.some(entity => entity.instanceId === peek.id))) setPeek(undefined);
-  const inspecting = peek?.scope === sourceScope;
+  const inspecting = peek?.scope === inspectionScope;
   const effectiveIsPinned = !!references.active && !inspecting;
   const effectiveUserSelectedId = inspecting ? peek.id : effectiveIsPinned ? references.active?.instanceId : undefined;
   const selectedEntityId = useEntitySelection(
     selectableEntities,
-    effectiveUserSelectedId,
+    effectiveUserSelectedId ?? (isPlayerBoard && sourceCombatants.length === 1 ? sourceCombatants[0].instanceId : undefined),
     active ? activeEntity?.instanceId ?? null : undefined
   );
 
@@ -500,6 +501,7 @@ export function useLiveEncounterController({
   const quickSheetShown = openQuickSheetPanel !== undefined && currentUser !== undefined && currentUser !== null;
   const [boardAreaElement, setBoardAreaElement] = useState<HTMLDivElement | null>(null);
   const quickSheetDock = useQuickSheetDock(boardAreaElement, sidePanelElement, !isGm && quickSheetShown);
+  const [playerRows, setPlayerRows] = useState<HTMLDivElement | null>(null);
   const quickSheetWasShown = useRef(false);
   // Focus returns to the opening trigger, else My sheet, else the encounter heading; only when the
   // panel took focus with it (Back, Escape, Close or a loss), never while another section shows.
@@ -533,8 +535,8 @@ export function useLiveEncounterController({
 
   const handleSelectEntity = useCallback((entityId: number) => {
     if (targeting) return;
-    setPeek({ id: entityId, scope: sourceScope });
-  }, [sourceScope, targeting]);
+    setPeek({ id: entityId, scope: inspectionScope });
+  }, [inspectionScope, targeting]);
 
   const handleTogglePin = () => {
     if (targeting || selectedEntityId === undefined) return;
@@ -903,9 +905,9 @@ export function useLiveEncounterController({
     reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
-    boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    observer, targets, saves, board, lastOperation, feedbackTurnVersion, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
-    activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
+    playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
+    observer, targets, saves, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
+    activeEntity, activeTurnIndex, activeIds: active?.members.map(member => member.instanceId) ?? [], activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     references, inspecting, followReference, jumpToActive,

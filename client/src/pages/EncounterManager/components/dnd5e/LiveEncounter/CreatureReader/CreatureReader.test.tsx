@@ -88,7 +88,7 @@ test("1613 · reading a disguised copy and jumping through attacks preserves wor
   await reader.findByText("Lookout 0");
   expect(host).toHaveTextContent("cold (while submerged)");
   expect(host).toHaveTextContent(/The scout sees even in mist\..*Hook\. Melee Attack Roll: \+7, reach 5 ft\. Hit: 2d6 \+ 4\. DC 15 Strength save\./);
-  expect(reader.getByRole("row", { name: /^SAVE/ }).children).toHaveLength(7);
+  expect(reader.getByRole("row", { name: /^Save/ }).children).toHaveLength(7);
   const actions = reader.getByRole("heading", { name: "Actions" }).closest("section")!;
   const legendary = reader.getByRole("heading", { name: "Legendary Actions" }).closest("section")!;
   vi.spyOn(actions, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 250));
@@ -120,7 +120,7 @@ test("a PC without a sheet shows board vitals and conditions without a stat bloc
   board(true, "pc");
   const host = await screen.findByRole("dialog");
   await within(host).findByText("Lookout 0");
-  expect(host).toHaveTextContent("6 / 10 (+2 temp)");
+  expect(host).toHaveTextContent("6 / 10 +2 temp");
   expect(within(host).getByRole("button", { name: /Manage.*Prone/ })).toBeVisible();
   expect(host).not.toHaveTextContent(/Watchful|Hook|SAVE/);
 });

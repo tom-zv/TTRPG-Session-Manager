@@ -1,3 +1,5 @@
+import { HeaderArt } from "./HeaderArt.js";
+import { FiActivity, FiBookOpen, FiExternalLink, FiList } from "react-icons/fi";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
@@ -18,11 +20,12 @@ import { useItemViewer } from "src/pages/Compendium/hooks/useItemViewer.js";
 import { useMountedViewerScope } from "src/pages/Compendium/hooks/useMountedViewerScope.js";
 import { useEscapeWithin } from "src/pages/EncounterManager/hooks/useEscapeWithin.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
-import { MobileActions, MobileCard, useDrawerViewport } from "../Shared/MobileActions.js";
-import { PlayerActions, isPlayerDraft } from "../Shared/PlayerActions/PlayerActions.js";
+import { MobileActions, useDrawerViewport } from "../Shared/MobileActions.js";
+import { OpenMySheet, PlayerActions, PublicSummary, isPlayerDraft } from "../Shared/PlayerActions/PlayerActions.js";
 import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
 import { useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
+import { PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Pending } from "./Console/Pending.js";
 import { SaveGrid } from "./Console/SaveGrid.js";
 import { Activity, type Review } from "./Console/Activity.js";
@@ -41,36 +44,29 @@ const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
 
 function TurnStrip({ controller }: ViewProps) {
   const {
-    encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef, openQuickSheetPanel,
-    sourceCombatants, canEndTurn, handleNextTurn, nextTurnDisabled, retryTurn, actionSource, saves, nextMembers, nextEntityName,
+    encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef,
+    canEndTurn, handleNextTurn, nextTurnDisabled, retryTurn, saves, nextEntityName,
   } = controller;
-  const actor = openQuickSheetPanel?.entity ?? (actionSource.kind === "combatant"
-    ? sourceCombatants.find(member => member.instanceId === actionSource.instanceId) : undefined);
-  const next = nextMembers.some(controller.canControlEntity);
   const check = saves.rows[0];
 
   return (
     <header className={styles.strip}>
       <div className={styles.identity}>
+        <HeaderArt />
         <h1 ref={headingRef} tabIndex={-1}>
           {(controller.unavailable ? undefined : encounter?.name)
             || (controller.unavailable && !hasDataError ? "Encounter unavailable" : encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
         </h1>
         {controller.observer && <span role="status">Watching</span>}
-        {isRunning && actor && !controller.unavailable && (
-          <div className={styles.badge}>
-            <strong>{nameOf(actor)}</strong>
-            {actor.isConcentrating && <span>Concentrating</span>}
-          </div>
-        )}
+        {isRunning && encounter && !controller.unavailable && <span className={styles.round}>Round <b>{encounter.currentRound}</b></span>}
       </div>
       {isRunning && encounter && !controller.unavailable && (
         <>
           <TurnDock
+            player={controller}
             currentRound={encounter.currentRound}
             activeEntityName={activeEntityName}
             nextEntityName={nextEntityName}
-            correction={next && <strong className={styles.next}>You&apos;re next</strong>}
             disabled={nextTurnDisabled}
             onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
             retry={retryTurn}
@@ -132,16 +128,16 @@ function MobileBoard({ controller }: ViewProps) {
     if (hpDraft) board.targets?.cancel();
     setDetailId(undefined);
   };
-  const actionable = !!detail && !!board.targets?.members.some(m => m.instanceId === detail.instanceId);
   const selection = { selectedEntityId, isPinned: effectiveIsPinned, onTogglePin: handleTogglePin, onSelectEntity: inspect };
 
   return (
     <MobileActions controller={controller} board={board} rows={rows}>
       <DnD5eEntityList
+        playerRows={controller.setPlayerRows}
         targets={board.targets}
         entities={visibleEntities}
         initiativeOrder={encounter.initiativeOrder}
-        currentTurn={controller.activeTurnIndex}
+        playerActiveIds={controller.activeIds}
         mode="live"
         actions={actions}
         canMutate={false}
@@ -171,6 +167,7 @@ function MobileBoard({ controller }: ViewProps) {
           returnFocusRef={trigger}
           onClose={closeDetail}
         >
+          {!draft && <PublicSummary phone controller={controller} member={detail} />}
           <PlayerActions controller={controller} board={board} member={detail}
             onAccepted={() => setDetailId(undefined)}
             onEffect={id => {
@@ -178,15 +175,15 @@ function MobileBoard({ controller }: ViewProps) {
               setDetailId(undefined);
               board.open(id);
             }} />
-          {actionable ? <details><summary>Stat block</summary><MobileCard controller={controller} member={detail} /></details>
-            : <MobileCard controller={controller} member={detail} />}
+          {!draft && <PlayerDetails member={detail} exact={hpDisplayForEntity(detail) === "exact"} />}
+          {!draft && <OpenMySheet board={board} controller={controller} member={detail} />}
         </Dialog>
       )}
     </MobileActions>
   );
 }
 
-type SheetPlace = { instanceId: number; tab: PcSheetTab; scroll: number };
+type SheetPlace = { instanceId: number; tab: PcSheetTab; offsets: Partial<Record<PcSheetTab, number>> };
 
 type SheetProps = ViewProps & {
   place: RefObject<SheetPlace | undefined>;
@@ -220,8 +217,12 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
     const node = root.current;
     if (!node || binding.status !== "ready") return;
     const saved = place.current;
-    if (saved?.instanceId === entity.instanceId && saved.tab === tab) node.scrollTop = saved.scroll;
-    return () => { place.current = { instanceId: entity.instanceId, tab, scroll: node.scrollTop }; };
+    const offsets = saved?.instanceId === entity.instanceId ? saved.offsets : {};
+    node.scrollTop = offsets[tab] ?? 0;
+    return () => {
+      offsets[tab] = node.scrollTop;
+      place.current = { instanceId: entity.instanceId, tab, offsets };
+    };
   }, [binding.status, entity.instanceId, tab, place]);
   useEffect(() => {
     // Back from Compendium mounts this sheet before the shell clears the page's inert state.
@@ -240,16 +241,15 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
   return (
     <section className={styles.sheet} ref={root} tabIndex={-1} aria-label="My Sheet">
       {binding.status === "ready" && notice && <div className={styles.notice}>{notice}</div>}
-      <div className={styles.toolbar}>
-        {openable.length > 1 && (
+      {openable.length > 1 && (
+        <div className={styles.toolbar}>
           <select ref={select} aria-label="Character" value={entity.instanceId} disabled={!controller.sheetAdmitted} onChange={event => sheetRoute.switchTo(Number(event.target.value))}>
             {openable.map((candidate, index) => (
               <option key={candidate.instanceId} value={candidate.instanceId}>{index + 1}. {nameOf(candidate)}</option>
             ))}
           </select>
-        )}
-        <Link to={`/compendium?entity=${entity.templateId}&tab=play&view=mine`}>Open in Compendium ↗</Link>
-      </div>
+        </div>
+      )}
       {binding.status === "unavailable" ? unavailable : binding.status === "error" ? (
         <div role="alert">
           Could not load the character sheet. {binding.error} <Button onClick={binding.retry}>Try again</Button>
@@ -260,6 +260,8 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
             <PcSheetAdapterContext.Provider value={binding.adapter}>
               <CatalogSpellPreviews>
                 <PcSheetFrame
+                  headerAction={<Link className={styles.fullSheet} aria-label="Open in Compendium" title="Open in Compendium"
+                    to={`/compendium?entity=${entity.templateId}&tab=play&view=mine`}><FiExternalLink aria-hidden="true" /></Link>}
                   variant="quick"
                   layout="compact"
                   visibleTabs={["play", "spells", "features", "gear"]}
@@ -367,7 +369,7 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
         {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen} />}
         {(showActivity || quickSheet.openable.length > 0 || panel) && (
           <nav className={styles.navigation} aria-label="Encounter views">
-            <button type="button" aria-pressed={!panel} onClick={() => { if (panel) sheetRoute.close(); }}>Board</button>
+            <button type="button" aria-pressed={!panel} onClick={() => { if (panel) sheetRoute.close(); }}><FiList aria-hidden="true" />Board</button>
             {(quickSheet.openable.length > 0 || panel) && <button
               type="button"
               ref={mySheetRef}
@@ -380,9 +382,9 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
                 openQuickSheet(remembered?.instanceId ?? quickSheet.defaultInstanceId, event.currentTarget);
               }}
             >
-              My Sheet
+              <FiBookOpen aria-hidden="true" />My Sheet
             </button>}
-            {showActivity && <button type="button" aria-haspopup="dialog" onClick={() => setActivity(true)}>Activity</button>}
+            {showActivity && <button type="button" aria-haspopup="dialog" onClick={() => setActivity(true)}><FiActivity aria-hidden="true" />Activity</button>}
             <PlayerPreferences controller={controller} />
           </nav>
         )}

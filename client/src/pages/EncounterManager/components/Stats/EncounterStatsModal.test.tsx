@@ -163,31 +163,30 @@ test("GM auto-source follows the turn, leaves automatic self-damage unattributed
       actionSource: { kind: "combatant", instanceId: 0 }, guardedDamageTargetId: 0,
     } });
   }
-  const ariaAmount = within(screen.getByRole("group", { name: "Quick HP actions for Aria" })).getByLabelText("HP amount");
-  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(screen.getByRole("button", { name: "Heal Aria" }));
+  await user.keyboard("5");
   await applyAction(user);
   expect(lastCommand()).toEqual({ type: "heal", values: { targetId: 0, amount: 5, source: { kind: "combatant", instanceId: 0 } } });
 
   await user.click(await actingAs(/Acting as: Aria/));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Aria" }));
-  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(damage("Aria"));
+  await user.keyboard("5");
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ values: { actionSource: { kind: "combatant", instanceId: 0 } } });
 
   expect(lastCommand()?.values).not.toHaveProperty("guardedDamageTargetId");
   await user.click(await actingAs(/Acting as: Aria/));
   await user.click(screen.getByRole("button", { name: "Environment / Hazard" }));
-  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(damage("Aria"));
+  await user.keyboard("5");
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ values: { actionSource: { kind: "environment" } } });
 
   broadcast(1, { type: "nextTurn", values: {} });
   await actingAs(/Acting as: Goblin \(Turn\)/);
-  fireEvent.change(ariaAmount, { target: { value: "5" } });
   await user.click(damage("Aria"));
+  await user.keyboard("5");
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ values: { actionSource: { kind: "combatant", instanceId: 1 } } });
 
@@ -218,17 +217,20 @@ test("HP controls reject fractions before sending and accept whole damage, heali
 
   broadcast(1, { type: "startCombat", values: {} });
   await actingAs(/Acting as: Aria/);
-  const quick = within(screen.getByRole("group", { name: "Quick HP actions for Goblin" }));
-  const amount = quick.getByLabelText("HP amount");
-  fireEvent.change(amount, { target: { value: "2.5" } });
-  expect(damage("Goblin")).toBeDisabled();
-  expect(quick.getByRole("button", { name: "Heal Goblin" })).toBeDisabled();
-  fireEvent.change(amount, { target: { value: "3" } });
+  // The row has no amount field: − and + open the reviewed editor, which refuses a fraction and takes a whole amount.
+  const apply = () => screen.getByRole("button", { name: "Apply" });
   await user.click(damage("Goblin"));
+  await user.keyboard("2.5");
+  expect(apply()).toBeDisabled();
+  await user.clear(screen.getByLabelText("Target amount"));
+  await user.keyboard("3");
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ type: "reviewDamage", values: { portions: [{ amount: 3 }] } });
-  fireEvent.change(amount, { target: { value: "3" } });
-  await user.click(quick.getByRole("button", { name: "Heal Goblin" }));
+  await user.click(screen.getByRole("button", { name: "Heal Goblin" }));
+  await user.keyboard("2.5");
+  expect(apply()).toBeDisabled();
+  await user.clear(screen.getByLabelText("Target amount"));
+  await user.keyboard("3");
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ type: "heal", values: { amount: 3 } });
 
@@ -320,7 +322,7 @@ test("a single-PC player attributes their self-damage even on another turn and g
     notesReads.push(request.url);
     return json({ revision: 1, text: "private" });
   }));
-  await user.click(await screen.findByRole("button", { name: /Aria/, pressed: false }));
+  await user.click(await screen.findByRole("button", { name: /Aria/, pressed: true }));
   expect(screen.queryByRole("button", { name: /Acting as:|Stats & Log/ })).not.toBeInTheDocument();
   // A hit the player receives starts uncredited. Naming themselves is their deliberate choice.
   await user.click(screen.getByRole("button", { name: "Damage" }));

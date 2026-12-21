@@ -106,3 +106,36 @@
     min-height: var(--control-h-lg);
   }
 }
+
+.dialog.causes {
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.causes .panel {
+  font-size: inherit;
+  gap: 0;
+}
+
+.causes .panel > section:not(.line),
+.causes :global(.dialog-content) > div > section {
+  display: grid;
+  gap: 6px 14px;
+  padding: 15px 0;
+  border-top: 1px solid var(--enc-line);
+}
+
+.causes section > strong {
+  font-size: var(--fs-lead);
+}
+
+.causes section > p {
+  color: #b6c7de;
+  font-size: var(--fs-sm);
+  margin: 0;
+}
+
+.causes .line button {
+  padding: 6px 8px;
+  font-size: var(--fs-sm);
+}

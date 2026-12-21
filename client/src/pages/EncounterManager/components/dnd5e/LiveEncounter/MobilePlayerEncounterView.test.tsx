@@ -85,7 +85,7 @@ test("a phone player inspects the redacted row and returns focus, with no HP con
   renderPlayer();
   await sheetButton();
   expect(screen.queryByRole("separator")).toBeNull();
-  expect(screen.getByText("Current turn: Hidden combatant")).toBeVisible();
+  expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
   expect(screen.queryByText(/Invisible foe/)).toBeNull();
   const row = goblinRow();
   expect(screen.queryByLabelText("HP amount")).toBeNull();
@@ -94,7 +94,7 @@ test("a phone player inspects the redacted row and returns focus, with no HP con
   const drawer = screen.getByRole("dialog", { name: "Goblin" });
   expect(within(drawer).getByRole("group", { name: "Actions for Goblin" })).toBeVisible();
   expect(drawer).toHaveTextContent(/Only the GM/);
-  expect(drawer).not.toHaveTextContent(/Armor Class|19/);
+  expect(drawer).not.toHaveTextContent(/Armor Class|19|Healthy|Bloodied|6 \/ 7/);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(row).toHaveFocus());
   await user.keyboard("{Enter}");
@@ -112,7 +112,7 @@ test("the phone Board shows the acting player's HP once, on the roster row, and 
   renderPlayer();
   await sheetButton();
   const strip = screen.getByRole("banner");
-  expect(within(strip).getByText(pc.name)).toBeVisible();
+  expect(within(strip).getByText("Your turn " + pc.name)).toBeVisible();
   expect(within(strip).getByRole("button", { name: /End (My )?Turn/i })).toBeVisible();
   expect(strip).not.toHaveTextContent(/HP\s*12\/24|Temp\s*4|AC\s*\d/);
   expect(document.querySelector("[data-entity-instance-id=\"3\"]")).toHaveTextContent(/HP\s*12\s*\/\s*24.*Temp\s*4.*AC\s*12/);
@@ -132,7 +132,7 @@ test("the drawer stays on the inspected combatant through a turn advance and red
     encounterId: encounter.id, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents: [event],
   }));
   operate(42, { type: "nextTurn", values: {} });
-  await waitFor(() => expect(screen.queryByText("Current turn: Hidden combatant")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Current turn Hidden combatant")).toBeNull());
   expect(drawer).toBeInTheDocument();
   operate(43, { type: "setHidden", values: { targetId: 4, hidden: true } });
   await screen.findByText(/Some targets are no longer available/);
@@ -222,7 +222,7 @@ test("on a drop and empty board, Spells stays mounted and paused until the watch
   act(() => socket().serverConnect());
   try {
     expect(await screen.findByText("27 / 40")).toBeVisible();
-    expect(screen.getByText("Current turn: Hidden combatant")).toBeVisible();
+    expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
     expect(screen.getByText(/changes are paused/)).toBeVisible();
     expect(spend()).toBeDisabled();
     expect(spells).toBeVisible();
@@ -562,7 +562,7 @@ test("a fast return to another owned turn ignores the second click but accepts f
   act(() => socket().serverEmit("encounter:operation", {
     encounterId: 7, version: 42, operationId: "turn", appliedEvents: [{ type: "nextTurn", values: {} }],
   }));
-  await screen.findByText("Current turn: Second");
+  await screen.findByText("Your turn Second");
   await waitFor(() => expect(end).toBeEnabled());
   fireEvent.click(end, { detail: 2 });
   expect(socket().emitsOf("encounter:request")).toHaveLength(1);
@@ -641,7 +641,7 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
       } : {});
       alertOperation(42, "nextTurn");
     }
-    if (type === "nextTurn") await screen.findByText("Current turn: Goblin");
+    if (type === "nextTurn") await screen.findByText("Current turn Goblin");
     else await screen.findByRole("button", { name: "End My Turn" });
     expect(vibrate).not.toHaveBeenCalledWith(100);
   } finally {
@@ -758,7 +758,7 @@ test.each([390, 1440])("at %ipx an open card and the Grave follow a disguise, it
     displayName: "Mimic", displayNameSource: "explicit" });
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
   renderPlayer();
-  await screen.findByText("Current turn: Hidden combatant");
+  await screen.findByText("Current turn Hidden combatant");
   let version = board.version;
   const send = (type: string, values: object) => act(() => socket().serverEmit("encounter:operation", {
     encounterId: encounter.id, operationId: `op-${++version}`, version, createdAt: encounter.createdAt, appliedEvents: [{ type, values }],
@@ -788,4 +788,192 @@ test.each([390, 1440])("at %ipx an open card and the Grave follow a disguise, it
   const row = await screen.findByRole("button", { name: "Chest, in the grave", hidden: true });
   expect(row).not.toHaveTextContent(/creature/i);
   expect(document.body.innerHTML).not.toMatch(/mimic/i);
+});
+
+function advance(version: number) {
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: encounter.id, operationId: `turn-${version}`, version, createdAt: encounter.createdAt,
+    appliedEvents: [{ type: "nextTurn", values: {} }],
+  }));
+}
+
+test.each([390, 1366])("at %i the roster follows only visible turns until scrolled, and Find me leaves inspection alone", async width => {
+  installMatchMedia(width);
+  const user = userEvent.setup();
+  renderPlayer();
+  await screen.findByRole("button", { name: /Find me/ });
+  const rows = document.querySelector<HTMLElement>("[data-player-rows]")!;
+  const own = rows.querySelector<HTMLElement>('[data-entity-instance-id="3"]')!;
+  const other = rows.querySelector<HTMLElement>('[data-entity-instance-id="4"]')!;
+  expect(own).toHaveTextContent("You");
+  expect(own).toHaveAttribute("aria-pressed", "true");
+  vi.spyOn(rows, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 100));
+  vi.spyOn(own, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 80 - rows.scrollTop, 300, 50));
+  vi.spyOn(other, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 200 - rows.scrollTop, 300, 50));
+  advance(42);
+  expect(rows.scrollTop).toBe(30);
+  fireEvent.scroll(rows);
+  advance(43);
+  expect(rows.scrollTop).toBe(150);
+  fireEvent.scroll(rows);
+  // The browser clamps the offset after a resize or a row leaving initiative.
+  rows.scrollTop = 120;
+  fireEvent.scroll(rows);
+  advance(44);
+  expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
+  expect(rows.scrollTop).toBe(120);
+  advance(45);
+  expect(rows.scrollTop).toBe(80);
+  fireEvent.scroll(rows);
+  fireEvent.wheel(rows, { deltaY: -20 });
+  rows.scrollTop = 60;
+  fireEvent.scroll(rows);
+  advance(46);
+  expect(rows.scrollTop).toBe(60);
+  await user.click(screen.getByRole("button", { name: "Follow turn" }));
+  expect(rows.scrollTop).toBe(150);
+  fireEvent.scroll(rows);
+  await user.click(other);
+  if (width === 390) await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Find me" }));
+  expect(rows.scrollTop).toBe(80);
+  expect(other).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Follow turn" })).toBeVisible();
+});
+
+test.each([390, 1366])("at %i inspecting a different PC stays public and one private reader remembers each tab", async width => {
+  installMatchMedia(width);
+  const user = userEvent.setup();
+  const ally = { ...goblin, role: "pc", name: "Orin" };
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, ally, hidden] })));
+  renderPlayer();
+  const other = await screen.findByRole("button", { name: /Orin/, pressed: false });
+  await user.click(other);
+  expect(await screen.findByRole("group", { name: "Actions for Orin" })).toBeVisible();
+  expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
+  if (width === 390) await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: /^My sheet$/i }));
+  await screen.findByRole("tab", { name: "Play" });
+  const sheet = screen.getByRole("region", { name: width === 390 ? "My Sheet" : "Sheet reader" });
+  expect(within(sheet).getByRole("list", { name: "Saving throws" }).children).toHaveLength(6);
+  sheet.scrollTop = 82;
+  fireEvent.scroll(sheet);
+  await user.click(tab("Features"));
+  expect(sheet.scrollTop).toBe(0);
+  sheet.scrollTop = 54;
+  fireEvent.scroll(sheet);
+  advance(42);
+  expect(tab("Features")).toHaveAttribute("aria-selected", "true");
+  await user.click(tab("Play"));
+  expect(sheet.scrollTop).toBe(82);
+  await user.click(tab("Features"));
+  expect(sheet.scrollTop).toBe(54);
+  expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Board" }));
+  expect(other).toHaveAttribute("aria-pressed", "true");
+  expect(socket().emitsOf("pc-sheet:unwatch")).toHaveLength(1);
+});
+
+test.each([390, 1366])("at %i a status-only inspection includes initiative and no numeric vitals", async width => {
+  installMatchMedia(width);
+  const board = fight();
+  board.settings = resolveEncounterSettings({ visibility: { monsterHp: "status" } });
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+  renderPlayer();
+  await screen.findByRole("button", { name: /Find me/ });
+  await userEvent.setup().click(goblinRow());
+  const panel = width === 390 ? screen.getByRole("dialog") : screen.getByRole("complementary", { name: "Stat block" });
+  expect(panel).toHaveTextContent(/Initiative/);
+  expect(panel).toHaveTextContent("Healthy");
+  expect(panel).not.toHaveTextContent(/AC\s*19|Armor Class|6\s*\/\s*7|Stat block/);
+  expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
+});
+
+test.each(["sheet", "drawer", "draft"])("an advance leaves the list alone during a %s", async mode => {
+  installMatchMedia(mode === "draft" ? 1366 : 390);
+  const user = userEvent.setup();
+  renderPlayer();
+  const open = await screen.findByRole("button", { name: /^My sheet$/i });
+  const rows = document.querySelector<HTMLElement>("[data-player-rows]")!;
+  const own = rows.querySelector<HTMLElement>('[data-entity-instance-id="3"]')!;
+  vi.spyOn(own, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 200, 300, 50));
+  if (mode === "sheet") {
+    await user.click(open);
+    await screen.findByRole("tab", { name: "Play" });
+  } else {
+    await user.click(goblinRow());
+    if (mode === "draft") await user.click(screen.getByRole("button", { name: "Heal" }));
+  }
+  advance(42);
+  expect(rows.scrollTop).toBe(0);
+  expect(screen.getByText(/^Your turn /)).toBeInTheDocument();
+});
+
+test("desktop explains lost access and forgets the previous reading position", async () => {
+  installMatchMedia(1366);
+  const user = userEvent.setup();
+  const { queryClient } = renderPlayer();
+  const open = () => screen.findByRole("button", { name: /^My sheet$/i });
+  await user.click(await open());
+  await screen.findByRole("tab", { name: "Play" });
+  await user.click(tab("Features"));
+  const list = MY_CHARACTER_KEYS.list(player.id, campaign.id);
+  act(() => queryClient.setQueryData(list, []));
+  await screen.findByText(/My Sheet closed because/);
+  await waitFor(() => expect(currentUrl()).toBe(route));
+  expect(screen.queryByRole("tab")).toBeNull();
+  act(() => queryClient.setQueryData(list, [pc]));
+  await user.click(await open());
+  expect(await screen.findByRole("tabpanel", { name: "Play" })).toBeVisible();
+  expect(screen.queryByText(/My Sheet closed because/)).toBeNull();
+});
+
+test.each([390, 1366])("at %i a grave inspection never watches the private sheet", async width => {
+  installMatchMedia(width);
+  const board = fight();
+  board.entityStates[0].inGrave = true;
+  board.initiativeOrder = [4, 5];
+  board.currentTurn = 0;
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+  renderPlayer();
+  const row = await screen.findByRole("button", { name: pc.name + ", in the grave" });
+  await userEvent.click(row);
+  expect(screen.getByRole(width === 390 ? "dialog" : "complementary")).toHaveTextContent(pc.name);
+  expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
+});
+
+test("an empty initiative has no active entity, distinct from an unseen actor", async () => {
+  const board = fight();
+  board.initiativeOrder = [];
+  board.entityStates = [];
+  board.currentTurn = 0;
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+  renderPlayer();
+  expect(await screen.findByText("No active entity")).toBeVisible();
+  expect(screen.queryByText(/Hidden combatant/)).toBeNull();
+});
+
+test("jumping to a named successor pauses following without selecting it", async () => {
+  renderPlayer();
+  const next = await screen.findByText("You're next " + pc.name);
+  const rows = document.querySelector<HTMLElement>("[data-player-rows]")!;
+  const own = rows.querySelector<HTMLElement>('[data-entity-instance-id="3"]')!;
+  vi.spyOn(own, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 200, 300, 50));
+  await userEvent.click(next);
+  expect(rows.scrollTop).toBe(250);
+  expect(screen.getByRole("button", { name: "Follow turn" })).toBeVisible();
+  expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
+});
+
+test.each([390, 1366])("the public inspector at %i opens the permitted reader only on request", async width => {
+  installMatchMedia(width);
+  const user = userEvent.setup();
+  renderPlayer();
+  const own = await screen.findByRole("heading", { level: 3, name: pc.name });
+  if (width === 390) await user.click(own);
+  const link = await screen.findByRole("button", { name: "Open My Sheet" });
+  expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
+  await user.click(link);
+  expect(await screen.findByRole("tab", { name: "Play" })).toBeVisible();
+  expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(1);
 });
