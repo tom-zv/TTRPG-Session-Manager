@@ -70,6 +70,24 @@
   background: var(--card-bg-elevated);
 }
 
+/* Stands where a portrait would, for a combatant whose art players may not see. */
+.publicToken {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 74px;
+  height: 74px;
+  border: 2px solid var(--card-accent);
+  border-radius: 50%;
+  background: var(--card-bg-elevated);
+  color: var(--card-muted);
+}
+
+.publicToken svg {
+  width: 60%;
+  height: 60%;
+}
+
 /* Small stat line (AC/HP/etc.) */
 .statline {
   display: flex;

@@ -60,7 +60,8 @@ function Check({ prompt, application, send, board }: { prompt: PendingEffect; ap
   </section>;
 }
 
-function describe(board: Board, id: number) {
+/** A combatant as this viewer may name it. One they are not shown is only "unavailable". */
+export function describe(board: Board, id: number) {
   const member = board.members.find(m => m.instanceId === id);
   return member ? memberLabel(member, board.viewer.isGm) : "Unavailable combatant";
 }

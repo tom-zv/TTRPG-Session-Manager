@@ -1243,3 +1243,162 @@
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
+
+/* The GM reader's Play: saves stay at the top of the scroll, and columns follow the pane's own width. */
+.gmHost {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.gmPlay {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.stickySaves {
+  position: sticky;
+  top: calc(-1 * var(--spacing-sm));
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-inline: calc(-1 * var(--spacing-md));
+  padding: var(--spacing-xs) var(--spacing-md);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.stickySaveList {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stickySave {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 1px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.stickySave abbr {
+  color: var(--text-tertiary);
+  font-size: var(--fs-2xs);
+  text-decoration: none;
+}
+
+.stickySave[data-proficient] {
+  border-color: var(--accent-text);
+}
+
+.stickyToggle {
+  flex: none;
+  padding: 2px var(--spacing-xs);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.stickyToggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.abilityDetails {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.gmColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.jumpLink {
+  justify-self: start;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+@container (min-width: 34rem) {
+  .gmColumns {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+
+  .jumpLink {
+    display: none;
+  }
+}
+
+/* GM reader: a typed spend or restore for a counter. */
+.counterValueButton {
+  min-width: 3.2em;
+  padding: 0 var(--spacing-xs);
+  border-radius: var(--radius-md);
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+  text-align: center;
+  text-decoration: underline dotted;
+}
+
+.counterValueButton:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.amountEntry {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.amountInput {
+  width: 4.5rem;
+  height: var(--control-h-sm);
+}
+
+.amountButton {
+  height: var(--control-h-sm);
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-xs);
+}
+
+.amountButton:disabled {
+  opacity: 0.5;
+}
+
+.amountHint {
+  flex: 1 1 100%;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.gmSide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+}

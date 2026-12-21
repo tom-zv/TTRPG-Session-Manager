@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FiMinus, FiPlus } from "react-icons/fi";
 import type { PcInventoryRowId, PcPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
+import { GmReaderContext, swallowOrphanedTyping } from "../ui/gmReader.js";
 import { useCommand } from "../useCommand.js";
 import styles from "./PlayTab.module.css";
 
@@ -54,6 +55,54 @@ export const describeCounter = (label: string, value: CounterValue | undefined) 
   value ? `${label}: ${value.current} of ${value.capacity} left.` : `${label} is no longer available.`;
 
 /**
+ * The same spend or restore for a typed amount, or nothing when the counter cannot take exactly that amount any
+ * more. Never a smaller change and never a one-unit fallback.
+ */
+function sizedCommand(command: PcSheetCommand | undefined, amount: number, value: CounterValue | undefined, direction: "spend" | "restore"): PcSheetCommand | undefined {
+  if (!command || !value || amount < 1) return undefined;
+  if (direction === "spend" ? amount > value.current : amount > value.capacity - value.current) return undefined;
+  if (command.kind === "spendPool" || command.kind === "restorePool" || command.kind === "spendCharge") return { ...command, amount };
+  if (command.kind === "setCharges") return { ...command, current: value.current + (direction === "restore" ? amount : -amount) };
+  return undefined;
+}
+
+/** The GM reader's typed amount: choose how many to spend or restore and see what is left before sending. */
+function AmountEntry({ label, value, canSpend, canRestore, notice, onSend, onClose }: {
+  label: string; value: CounterValue; canSpend: boolean; canRestore: boolean; notice?: string;
+  onSend: (which: "spend" | "restore", amount: number) => void; onClose: () => void;
+}) {
+  const [text, setText] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const leaving = useRef(false);
+  // Replaced while focused (the turn moved on): the keys typed next are not for the board.
+  useLayoutEffect(() => () => {
+    const field = input.current;
+    if (!leaving.current && field && field.ownerDocument.activeElement === field) swallowOrphanedTyping();
+  }, []);
+  const hintId = useId();
+  const amount = /^\d+$/.test(text.trim()) ? Number(text.trim()) : 0;
+  const spendOk = canSpend && amount >= 1 && amount <= value.current;
+  const restoreOk = canRestore && amount >= 1 && amount <= value.capacity - value.current;
+  const hint = notice && text.trim() === "" ? notice : text.trim() === "" ? `${value.current} / ${value.capacity} left`
+    : amount < 1 ? "Enter a whole number of 1 or more."
+    : spendOk || restoreOk
+      ? `${spendOk ? `Spend: ${value.current - amount}` : ""}${spendOk && restoreOk ? " · " : ""}${restoreOk ? `Restore: ${value.current + amount}` : ""} of ${value.capacity} left`
+      : `Only ${value.current} to spend or ${value.capacity - value.current} to restore.`;
+  return (
+    <form className={styles.amountEntry} onSubmit={event => event.preventDefault()} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); leaving.current = true; onClose(); } }}>
+      <input
+        ref={input} type="text" inputMode="numeric" autoFocus value={text} onChange={event => setText(event.target.value)}
+        aria-label={`${label} amount`} aria-describedby={hintId} aria-invalid={text.trim() !== "" && !spendOk && !restoreOk}
+        className={styles.amountInput}
+      />
+      <button type="button" className={styles.amountButton} disabled={!spendOk} onClick={() => { leaving.current = true; onSend("spend", amount); }}>Spend</button>
+      <button type="button" className={styles.amountButton} disabled={!restoreOk} onClick={() => { leaving.current = true; onSend("restore", amount); }}>Restore</button>
+      <output id={hintId} className={styles.amountHint}>{hint}</output>
+    </form>
+  );
+}
+
+/**
  * Current/capacity with −/+ (surfaces U11). The displayed value always comes from the canonical
  * sheet; buttons are disabled at bounds, while pending and without the capability.
  */
@@ -62,8 +111,11 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
   const command = useCommand();
   const spendRef = useRef<HTMLButtonElement>(null);
   const restoreRef = useRef<HTMLButtonElement>(null);
+  const amountRef = useRef<HTMLButtonElement>(null);
   const intended = useRef<{ which: "spend" | "restore"; playRevision: number } | null>(null);
   const value = read(sheet);
+  const gm = useContext(GmReaderContext);
+  const [typing, setTyping] = useState(false);
 
   const spendCommand = spend?.(sheet);
   const restoreCommand = restore?.(sheet);
@@ -94,6 +146,39 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
     void command.submit(build(sheet), { describe: summary, current: summary, rebuild: build, optimistic: true });
   };
 
+  const [refused, setRefused] = useState<string>();
+  // The form disappears with its focused control, so focus goes back to the value that opened it.
+  const closeAmount = () => {
+    amountRef.current?.focus();
+    setTyping(false);
+    setRefused(undefined);
+  };
+  const sendAmount = (which: "spend" | "restore", amount: number) => {
+    const build = which === "spend" ? spend : restore;
+    if (!build || !value) return;
+    const sized = (from: PcSheet) => sizedCommand(build(from), amount, read(from), which);
+    const first = sized(sheet);
+    if (!first) return;
+    const summary = (next: PcSheet) => describeCounter(label, read(next));
+    let dropped = false;
+    closeAmount();
+    // Queued behind another write, the amount is checked again against what that write left. If it no longer fits
+    // nothing is sent and a new amount is asked for.
+    void command.submit(first, {
+      describe: summary, current: summary, optimistic: true,
+      rebuild: from => {
+        const rebuilt = sized(from);
+        if (!rebuilt) dropped = true;
+        return rebuilt;
+      },
+    }).then(outcome => {
+      if (outcome === undefined && dropped) {
+        setRefused(`${label} changed, so ${which === "spend" ? "spending" : "restoring"} ${amount} no longer fits. Nothing was sent. Enter a new amount.`);
+        setTyping(true);
+      }
+    });
+  };
+
   return (
     <div className={styles.counterRow}>
       {!hideLabel && (
@@ -115,9 +200,16 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
             <FiMinus aria-hidden="true" />
           </button>
         )}
-        <output className={styles.counterValue} aria-label={`${label} remaining`}>
-          {value ? `${value.current} / ${value.capacity}` : "—"}
-        </output>
+        {gm && value && (spend || restore) ? (
+          <button ref={amountRef} type="button" className={styles.counterValueButton} aria-expanded={typing} aria-label={`${label} remaining: ${value.current} of ${value.capacity}. Enter an amount`}
+            disabled={command.blocked} onClick={() => setTyping(open => !open)}>
+            {value.current} / {value.capacity}
+          </button>
+        ) : (
+          <output className={styles.counterValue} aria-label={`${label} remaining`}>
+            {value ? `${value.current} / ${value.capacity}` : "—"}
+          </output>
+        )}
         {restore && (
           <button
             ref={restoreRef}
@@ -131,6 +223,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
           </button>
         )}
       </div>
+      {typing && value && <AmountEntry label={label} value={value} canSpend={!!spend && canSpend} canRestore={!!restore && canRestore} notice={refused} onSend={sendAmount} onClose={closeAmount} />}
       <CommandNote command={command} />
     </div>
   );

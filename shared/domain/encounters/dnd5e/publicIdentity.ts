@@ -2,9 +2,11 @@
  * What players may learn about who a combatant is, and how a GM edit changes it.
  *
  * A copy with a public name is disguised until the GM records a reveal. HP visibility, hiding, the
- * GM-only label, template art and matching text never decide it. PCs are never disguised.
+ * GM-only label, template art and matching text never decide it. A reused copy can be disguised under its
+ * automatic name, which then follows the numbering of its own roster. PCs are never disguised.
  */
-import type { RosterMember, RosterState } from "./combat/rosterTypes.js";
+import type { RosterChange, RosterMember, RosterState } from "./combat/rosterTypes.js";
+import type { DnD5eEncounterState } from "./encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "./entity.js";
 import { isVisibleTo } from "./view.js";
 
@@ -26,6 +28,9 @@ export interface PublicIdentity {
   art: PublicArt;
 }
 
+/** With the role the combatant had then, which also decides how much of its HP players are shown. */
+export type RecordedIdentity = PublicIdentity & { role?: IdentityProfile["role"] };
+
 /** Omitted fields keep their saved value. Send `name` only when the GM changed it: typing the text of
  * an automatic name still gives the copy a public name of its own. */
 export interface PublicIdentityEdit {
@@ -36,6 +41,10 @@ export interface PublicIdentityEdit {
   icon?: string | null;
 }
 
+/** The key of a public icon. Which keys exist is for the catalog that draws them. */
+export const isPublicIconKey = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
+
 type NamedMember = Pick<DnD5eEntityState, "displayName" | "displayNameSource" | "publicIdentity">;
 
 /** Legacy names without provenance count as public names here, whatever their text. */
@@ -45,13 +54,27 @@ function hasPublicName({ displayName, displayNameSource }: NamedMember) {
 
 function isDisguised(member: NamedMember, role: IdentityProfile["role"] | undefined) {
   if (role === undefined) return true;
-  return role !== "pc" && hasPublicName(member) && member.publicIdentity?.disguised !== false;
+  const choice = member.publicIdentity?.disguised;
+  return role !== "pc" && (hasPublicName(member) ? choice !== false : choice === true);
 }
 
 /** Numbering only, never authority to reveal. Legacy saves can only match the current template name. */
 function isNumbered({ displayName, displayNameSource, copyNumber }: DnD5eEntityState, templateName: string) {
   return displayNameSource === "automatic" ||
     (displayNameSource === undefined && displayName === `${templateName} ${copyNumber}`);
+}
+
+/** One combatant's identity without a copy number, whether or not players can see it now. */
+export function publicIdentityOf(member: DnD5eEntityState, profile: IdentityProfile | undefined): PublicIdentity {
+  const { displayName, publicIdentity } = member;
+  const templateName = profile?.name ?? "Unknown";
+  const disguised = isDisguised(member, profile?.role);
+  const icon = publicIdentity?.icon;
+  return {
+    name: isNumbered(member, templateName) || !displayName?.trim() ? templateName : displayName,
+    disguised,
+    art: !disguised ? { kind: "template" } : icon ? { kind: "icon", icon } : { kind: "token" },
+  };
 }
 
 /**
@@ -66,24 +89,65 @@ export function publicIdentities(
   const identities = new Map<number, PublicIdentity>();
   const numbered = new Map<number, PublicIdentity[]>();
   for (const member of visible) {
-    const { instanceId, templateId, displayName, publicIdentity } = member;
+    const { instanceId, templateId } = member;
     const profile = profiles.get(templateId);
-    const templateName = profile?.name ?? "Unknown";
-    const automatic = isNumbered(member, templateName);
-    const disguised = isDisguised(member, profile?.role);
-    const icon = publicIdentity?.icon;
-    const identity: PublicIdentity = {
-      name: automatic || !displayName?.trim() ? templateName : displayName,
-      disguised,
-      art: !disguised ? { kind: "template" } : icon ? { kind: "icon", icon } : { kind: "token" },
-    };
+    const identity = publicIdentityOf(member, profile);
     identities.set(instanceId, identity);
-    if (automatic) numbered.set(templateId, [...numbered.get(templateId) ?? [], identity]);
+    if (isNumbered(member, profile?.name ?? "Unknown")) numbered.set(templateId, [...numbered.get(templateId) ?? [], identity]);
   }
   for (const copies of numbered.values()) {
     if (copies.length > 1) copies.forEach((identity, index) => { identity.name += ` ${index + 1}`; });
   }
   return identities;
+}
+
+/**
+ * A profile for a fight that ended before its identities were kept. The role the fight recorded decides, so a
+ * PC is never masked. Without one the template may have become a PC since, which must not lift a disguise.
+ */
+export function legacyProfile<T extends IdentityProfile>(
+  member: DnD5eEntityState, profile: T | undefined, roleThen?: IdentityProfile["role"] | null,
+): T | undefined {
+  if (!profile) return undefined;
+  const role = roleThen ?? (profile.role === "pc" && hasPublicName(member) && member.pcCarryRevision === undefined
+    ? "npc" : profile.role);
+  return { ...profile, role };
+}
+
+/** Whether a player's board of an ended fight cannot tell by itself if someone's public name is a PC's nickname
+ * or a disguise. The records of the fight may. */
+export function needsRecordedRoles({ phase, finalIdentities, entityStates }: Pick<DnD5eEncounterState, "phase" | "finalIdentities" | "entityStates">,
+  profiles: ReadonlyMap<number, IdentityProfile>) {
+  return phase === "ended" && !finalIdentities && entityStates.some(member => hasPublicName(member) &&
+    !(profiles.get(member.templateId)?.role === "pc" && member.pcCarryRevision !== undefined));
+}
+
+/**
+ * The identity of everyone on a player's board, in sight or not. Someone out of sight goes without a number,
+ * so it never betrays how many there are. An ended fight keeps the identities recorded with its End.
+ */
+export function playerIdentities(
+  { phase, finalIdentities, entityStates }: Pick<DnD5eEncounterState, "phase" | "finalIdentities" | "entityStates">,
+  profiles: ReadonlyMap<number, IdentityProfile>, roleThen?: (instanceId: number) => IdentityProfile["role"] | null | undefined,
+): Map<number, RecordedIdentity> {
+  const ended = phase === "ended";
+  const shown = publicIdentities(entityStates, profiles);
+  return new Map(entityStates.map(member => {
+    const { instanceId, templateId } = member;
+    const recorded = ended && finalIdentities?.[instanceId];
+    if (recorded) return [instanceId, recorded];
+    const profile = ended ? legacyProfile(member, profiles.get(templateId), roleThen?.(instanceId)) : profiles.get(templateId);
+    const { disguised, art } = publicIdentityOf(member, profile);
+    const name = shown.get(instanceId)?.name ?? publicIdentityOf(member, profile).name;
+    return [instanceId, { name, disguised, art, role: profile?.role }];
+  }));
+}
+
+/** What End records: everyone players could see, under the names they had for them. */
+export function finalIdentities(members: readonly DnD5eEntityState[], profiles: ReadonlyMap<number, IdentityProfile>) {
+  const templates = new Map(members.map(member => [member.instanceId, member.templateId]));
+  return Object.fromEntries([...publicIdentities(members, profiles)].map(([id, identity]): [number, RecordedIdentity] =>
+    [id, { ...identity, role: profiles.get(templates.get(id)!)?.role }]));
 }
 
 /**
@@ -119,7 +183,8 @@ export function editPublicIdentity(
   }
   if (isPc) return next;
 
-  if (!hasPublicName(next)) {
+  const staysDisguised = name === undefined && disguised !== false && isDisguised(member, profile.role);
+  if (!hasPublicName(next) && !staysDisguised) {
     if (disguised || icon) return null;
     // An old reveal must not apply to a later public name.
     delete next.publicIdentity;
@@ -133,4 +198,29 @@ export function editPublicIdentity(
     ...(nextIcon && { icon: nextIcon }),
   };
   return next;
+}
+
+/** The edit as every replay applies it: all three saved fields, so no later template name can change it. */
+export function resolvePublicIdentity(...args: Parameters<typeof editPublicIdentity>): Extract<RosterChange, { type: "identity" }> | null {
+  const member = editPublicIdentity(...args);
+  if (!member) return null;
+  const { instanceId, displayName, displayNameSource, publicIdentity } = member;
+  return {
+    type: "identity", instanceId, displayName: displayName ?? null, displayNameSource: displayNameSource ?? null,
+    publicIdentity: publicIdentity ?? null,
+  };
+}
+
+/** What a player's board may hold of a disguised creature: the public name, its vitals and what the table
+ * rules need. HP visibility still decides whether the vitals are shown. */
+export function disguisedDetails(details: DnD5eEntityDetails, name: string): DnD5eEntityDetails {
+  const { templateId, createdAt, role, ac, settings, controllerUserIds, controllerRevision } = details;
+  return {
+    templateId, createdAt, role, ac, settings, controllerUserIds, controllerRevision, name,
+    // The combatant has its own HP. The rest are placeholders that no player view draws. An unknown score is not
+    // a number, so nothing can work out a modifier from it.
+    hp: 0,
+    speeds: {}, size: "", alignment: "", source: "", imported: false, locallyEdited: false,
+    abilityScores: { str: NaN, dex: NaN, con: NaN, int: NaN, wis: NaN, cha: NaN },
+  };
 }

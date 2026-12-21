@@ -73,6 +73,17 @@
   --encounter-selected-bg: rgba(var(--accent-text-rgb), 0.12);
   --encounter-surface-strong: rgba(26, 31, 38, 0.92);
   --encounter-border: var(--border-color);
+  /* Roster: creature affiliation (on the mark only), Pewter selection and the condition ivory. */
+  --affiliation-party: #5b9bf0;
+  --affiliation-ally: #5fbf7a;
+  --affiliation-enemy: #e0605a;
+  --affiliation-neutral: #9aa3ae;
+  --pewter-fill: #2d3642;
+  --pewter-bar: #222a35;
+  --pewter-text: #d6e2ef;
+  --pewter-edge: #4f5e71;
+  --pewter-outline: #8495a9;
+  --condition-ivory: #f2e1c2;
 
   /* Category colors */
   --macro: #8e44ad;

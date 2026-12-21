@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import type { PcAttack, PcFeature, PcFeatureId, PcSpellId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { createContext, useContext, useRef, useState } from "react";
+import type { PcAttack, PcFeature, PcFeatureId, PcPoolId, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { AttackForm } from "../features/AttackForm.js";
@@ -112,7 +112,7 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
   );
 }
 
-function AttackRow({ onCast, ...parts }: AttackParts & { onCast: OnCast }) {
+function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast; rowKey: string }) {
   const { attack, feature } = parts;
   const { sheet, context } = usePcSheetAdapter();
   const roll = attack.roll;
@@ -151,7 +151,7 @@ function AttackRow({ onCast, ...parts }: AttackParts & { onCast: OnCast }) {
             {damage && <span className={styles.actionDmgPill}>{damage}</span>}
           </div>
         )}
-        {feature && !spell?.binding && <FeaturePools feature={feature} />}
+        {feature && !spell?.binding && <FeaturePools feature={feature} rowKey={rowKey} />}
         {castable && <SpellSlotState spell={spell} name={attack.name} />}
         {castable && (
           <Button
@@ -207,15 +207,38 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
   );
 }
 
+/**
+ * Which action row (by entry key) counts each shared pool, when the list draws one counter per pool (the GM reader):
+ * the first drawn row, in the order the list draws them. Spell-bound attacks draw none.
+ */
+export function renderedPoolOwners(sheet: PcSheet, entries: ActionEntry[]): Map<PcPoolId, string> {
+  const owners = new Map<PcPoolId, string>();
+  for (const { timing } of TIMINGS) {
+    for (const entry of entries) {
+      if (entry.timing !== timing || entry.kind === "spell" || !entry.feature) continue;
+      if (entry.kind === "attack" && entry.attack.roll.kind === "spell") {
+        const roll = entry.attack.roll;
+        if (sheet.calculated.spells.find(spell => spell.sourceId === roll.sourceId && spell.id === roll.spellId)?.binding) continue;
+      }
+      for (const id of entry.feature.poolIds ?? []) if (!owners.has(id)) owners.set(id, entry.key);
+    }
+  }
+  return owners;
+}
+
+const PoolOwnersContext = createContext<ReadonlyMap<PcPoolId, string> | undefined>(undefined);
+
 /** A feature's uses, counted on its action row. */
-function FeaturePools({ feature }: { feature: PcFeature }) {
+function FeaturePools({ feature, rowKey }: { feature: PcFeature; rowKey: string }) {
   const { sheet } = usePcSheetAdapter();
+  const owners = useContext(PoolOwnersContext);
   return (feature.poolIds ?? [])
+    .filter(id => !owners || owners.get(id) === rowKey)
     .flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id))
     .map(pool => <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />);
 }
 
-function FeatureActionRow({ feature, onOpenInFeatures }: { feature: PcFeature; onOpenInFeatures?: (id: PcFeatureId) => void }) {
+function FeatureActionRow({ feature, rowKey, onOpenInFeatures }: { feature: PcFeature; rowKey: string; onOpenInFeatures?: (id: PcFeatureId) => void }) {
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
@@ -230,7 +253,7 @@ function FeatureActionRow({ feature, onOpenInFeatures }: { feature: PcFeature; o
         </span>
         {feature.actionLabel && feature.actionLabel !== feature.timing && <span className={styles.actionMeta}>{feature.actionLabel}</span>}
       </div>
-      {(feature.poolIds ?? []).length > 0 && <div className={styles.actionSide}><FeaturePools feature={feature} /></div>}
+      {(feature.poolIds ?? []).length > 0 && <div className={styles.actionSide}><FeaturePools feature={feature} rowKey={rowKey} /></div>}
     </li>
   );
 }
@@ -260,10 +283,12 @@ type ActionListProps = {
   /** The rows to draw; the caller has already applied the player's choices. */
   entries: ActionEntry[];
   onOpenInFeatures?: (featureId: PcFeatureId) => void;
+  /** One counter per shared pool: the owning row draws it, other rows leave it out. */
+  poolOwners?: ReadonlyMap<PcPoolId, string>;
 };
 
 /** Attacks, spells and timed features grouped by timing (surfaces U4 item 3). */
-export function ActionList({ entries, onOpenInFeatures }: ActionListProps) {
+export function ActionList({ entries, onOpenInFeatures, poolOwners }: ActionListProps) {
   const { sheet } = usePcSheetAdapter();
   const [casting, setCasting] = useState<(CastTarget & { anchor: HTMLElement }) | null>(null);
   const [editing, setEditing] = useState<PcAttack | null>(null);
@@ -277,6 +302,7 @@ export function ActionList({ entries, onOpenInFeatures }: ActionListProps) {
         return (
           <AttackRow
             key={entry.key}
+            rowKey={entry.key}
             attack={entry.attack}
             feature={entry.feature}
             onOpenInFeatures={onOpenInFeatures}
@@ -287,11 +313,12 @@ export function ActionList({ entries, onOpenInFeatures }: ActionListProps) {
       case "spell":
         return <SpellRow key={entry.key} spell={entry.spell} onCast={onCast} />;
       case "feature":
-        return <FeatureActionRow key={entry.key} feature={entry.feature} onOpenInFeatures={onOpenInFeatures} />;
+        return <FeatureActionRow key={entry.key} rowKey={entry.key} feature={entry.feature} onOpenInFeatures={onOpenInFeatures} />;
     }
   };
 
   return (
+    <PoolOwnersContext.Provider value={poolOwners}>
     <div ref={listRef} tabIndex={-1} className={styles.actionGroups}>
       {entries.length === 0 && <p className={styles.muted}>No actions shown.</p>}
       {TIMINGS.map(({ timing, label }) => {
@@ -317,5 +344,6 @@ export function ActionList({ entries, onOpenInFeatures }: ActionListProps) {
         {editing && <AttackForm attack={editing} onDone={() => setEditing(null)} />}
       </Dialog>
     </div>
+    </PoolOwnersContext.Provider>
   );
 }

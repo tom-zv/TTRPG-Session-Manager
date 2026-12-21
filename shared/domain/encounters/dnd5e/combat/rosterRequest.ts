@@ -1,4 +1,5 @@
 import type { CompositionDefinition } from "shared/DTO/encounterLibrary.js";
+import type { PublicIdentityEdit } from "../publicIdentity.js";
 import type { Affiliation, RosterChange } from "./rosterTypes.js";
 
 /** POST to the GM library. Only authored starting effects use these local keys.
@@ -20,6 +21,10 @@ export interface PrepPick {
   hidden?: boolean;
   inReserve?: boolean;
   displayName?: string;
+  /** Public icon of a copy with a public name, which always starts disguised. */
+  icon?: string;
+  /** Also disguise a copy without a public name. It keeps its automatic name, numbered on its new roster. */
+  disguised?: true;
   privateLabel?: string;
   affiliation?: Affiliation;
   hp?: "average" | "roll" | number;
@@ -37,10 +42,14 @@ export type PrepCommand =
   | ({ type: "add" } & PrepPick)
   | { type: "initiative"; instanceId: number; initiative: null; roll: "missing" | "reroll" };
 
+/** What players may know of one copy. Omitted fields stay as saved, so send `name` only when the GM changed it. */
+export type IdentityCommand = { type: "identity"; instanceId: number } & PublicIdentityEdit;
+
 /** The server fills in template, party and carry facts. Removal and grave commands
  * keep their existing event shapes and authority hooks. */
 export type RosterRequest =
   | PrepCommand
+  | IdentityCommand
   | Extract<RosterChange, { type: "edit" | "initiative" | "group" | "join" | "split" | "editGroup" | "order" | "park" | "deploy" }>;
 
 /** A fresh copy may enter an existing group directly. Only resolved events

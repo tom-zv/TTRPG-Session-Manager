@@ -70,3 +70,72 @@
 .entry small {
   color: var(--text-secondary);
 }
+
+.console[data-tools] {
+  position: relative;
+  background: var(--bg-secondary);
+  border-radius: var(--radius-md);
+}
+
+[data-tools] .bar {
+  position: relative;
+  z-index: var(--z-dropdown);
+  gap: var(--spacing-xs);
+  background: var(--bg-secondary);
+}
+
+[data-tools] .bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-height: var(--control-h);
+  padding: var(--spacing-xs) 6px;
+  border-radius: var(--radius-sm);
+}
+
+[data-tools] .bar button:first-child {
+  flex: 1;
+  min-width: 6em;
+}
+
+[data-tools] .bar button[aria-expanded="true"] {
+  color: var(--accent-text);
+  background: var(--selected-bg);
+}
+
+[data-tools] .bar strong {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-tools] .bar > span {
+  padding-inline: var(--spacing-sm);
+  color: var(--warning);
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sticky);
+  background: color-mix(in srgb, var(--overlay-backdrop) 38%, transparent);
+}
+
+[data-tools] .body {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(64rem, 92%);
+  max-height: 60dvh;
+  padding: var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+}
+
+[data-tools] .body > h2 {
+  margin-bottom: var(--spacing-sm);
+  font-size: var(--fs-lg);
+}

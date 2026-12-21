@@ -1,5 +1,6 @@
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { PublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { PreparedDamage } from "../damageRequest.js";
@@ -14,6 +15,10 @@ export interface ActionParticipant {
   instanceId: number;
   templateId: number;
   publicName: string;
+  /** What players knew them as just before the action, also for someone they could not see (`hidden`). Every
+   * combat event's target and named source is a participant of the action with its version. Absent on older
+   * records, where nobody may be taken as revealed. */
+  identity?: PublicIdentity;
   role: DnD5eEntityDetails["role"] | null;
   hidden: boolean;
 }

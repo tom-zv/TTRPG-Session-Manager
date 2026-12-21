@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { publicIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import { localEffectCandidate, type LibraryEffect } from "shared/DTO/effects/library.js";
@@ -177,25 +178,64 @@ test("A versioned selection saves only authored setup, and a renamed template le
   expect(list.encounters).toHaveLength(2);
 });
 
-test("Reusing a legacy selection renumbers hidden and visible copies but keeps explicit numbered names", async () => {
+test("A copy made from a revealed creature keeps its nickname and icon but starts disguised in the new fight", async () => {
+  const { scout: { templateId }, create, join, save } = await table();
+  const host = await join(await create());
+  await host.prep.add(0, [{ templateId, displayName: "Chest" }, { templateId }]);
+  await host.send({ type: "roster", values: { expectedVersion: 1,
+    command: { type: "identity", instanceId: 0, disguised: false, icon: "chest" } } });
+  expect((await host.stored()).entityStates[0].publicIdentity).toEqual({ disguised: false, icon: "chest" });
+  const saved = await save({ kind: "squad", name: "Vault", selection: { encounterId: host.id, expectedVersion: 2,
+    members: [{ key: "a", instanceId: 0 }, { key: "b", instanceId: 1 }] } });
+  expect(saved.members.map(member => member.icon)).toEqual(["chest", undefined]);
+  const next = await join(await create());
+  expect(await next.prep.applyComposition(0, saved)).toBe(true);
+  const [chest, scout] = (await next.stored()).entityStates;
+  expect(chest).toMatchObject({ displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true, icon: "chest" } });
+  expect(scout.publicIdentity).toBeUndefined();
+});
+
+test("Reusing a legacy selection keeps its copies disguised, counted again without telling of a hidden one", async () => {
   const { scout: { templateId }, create, join, save } = await table();
   const id = await create();
   await snapshots.saveSnapshot(id, encounterState([
     encounterEntity(0, { templateId, displayName: "Scout 1", hidden: true }),
-    encounterEntity(1, { templateId, displayName: "Scout 2" }),
+    encounterEntity(1, { templateId, displayName: "Scout 2", publicIdentity: { disguised: false, icon: "tent" } }),
     encounterEntity(2, { templateId, displayName: "Scout 3", displayNameSource: "explicit" }),
   ], { id, phase: "setup" }));
   const saved = await save({ kind: "squad", name: "Scouts", selection: {
     encounterId: id, expectedVersion: 0,
     members: [{ key: "a", instanceId: 0 }, { key: "b", instanceId: 1 }, { key: "c", instanceId: 2 }],
   } });
-  expect(saved.members.map(member => member.displayName)).toEqual([undefined, undefined, "Scout 3"]);
+  expect(saved.members.map(({ displayName, icon, disguised }) => [displayName, icon, disguised]))
+    .toEqual([[undefined, undefined, true], [undefined, "tent", true], ["Scout 3", undefined, undefined]]);
   const host = await join(await create());
   expect(await host.prep.applyComposition(0, saved)).toBe(true);
-  expect(await host.prep.applyComposition(1, saved)).toBe(true);
-  const copies = (await host.stored()).entityStates;
-  expect(copies.filter(member => !member.hidden).map(member => [member.displayName, member.displayNameSource]))
-    .toEqual([["Scout 2", "automatic"], ["Scout 3", "explicit"], ["Scout 5", "automatic"], ["Scout 3", "explicit"]]);
+  const profiles = new Map([[templateId, { name: "Scout", role: "creature" as const }]]);
+  const seen = async () => [...publicIdentities((await host.stored()).entityStates, profiles)].map(([id, { name, disguised, art }]) =>
+    [id, name, disguised, art.kind]);
+  const show = async (instanceId: number, value: boolean) =>
+    host.send({ type: "setHidden", values: { targetId: instanceId, hidden: value } });
+  expect(await seen()).toEqual([[1, "Scout", true, "icon"], [2, "Scout 3", true, "token"]]);
+  // Showing the hidden copy or hiding the shown one closes the gap. The typed "Scout 3" stays as typed.
+  await show(0, false);
+  expect(await seen()).toEqual([[0, "Scout 1", true, "token"], [1, "Scout 2", true, "icon"], [2, "Scout 3", true, "token"]]);
+  await show(1, true);
+  expect(await seen()).toEqual([[0, "Scout", true, "token"], [2, "Scout 3", true, "token"]]);
+  // A second squad counts on with the first.
+  const { version } = await host.stored();
+  expect(await host.prep.applyComposition(version, saved)).toBe(true);
+  expect(await seen()).toEqual([[0, "Scout 1", true, "token"], [2, "Scout 3", true, "token"],
+    [4, "Scout 2", true, "icon"], [5, "Scout 3", true, "token"]]);
+  // Waiting copies count only once deployed, and saving the reused squad again keeps it so.
+  await host.send(roster(version + 1, { type: "park", memberIds: [4] }));
+  expect((await seen())[0]).toEqual([0, "Scout", true, "token"]);
+  await host.send(roster(version + 2, { type: "deploy", memberIds: [4], hidden: false, timing: "normal" }));
+  expect((await seen()).map(row => row[1])).toEqual(["Scout 1", "Scout 3", "Scout 2", "Scout 3"]);
+  const again = await save({ kind: "squad", name: "Scouts again", selection: { encounterId: host.id, expectedVersion: version + 3,
+    members: [{ key: "a", instanceId: 4 }] } });
+  expect(again.members[0]).toMatchObject({ icon: "tent", disguised: true });
+  expect(again.members[0].displayName).toBeUndefined();
 });
 
 const alarm: StartingEffect = { type: "manual", name: "Alarm", source: "environment", targets: [{ key: "a" }],

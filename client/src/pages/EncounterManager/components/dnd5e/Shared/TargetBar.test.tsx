@@ -174,7 +174,7 @@ test("cancel and apply restore the original three picks and focus, guarding only
   expect(request()).toMatchObject({ requestedEvents: [{ values: { guardedDamageTargetId: 0 } }] });
   expect(open).toHaveFocus();
   expect(button("Select group Scouts")).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText("3 selected")).toBeVisible();
+  expect(within(screen.getByRole("group", { name: "Board selection" })).getByText("3 selected")).toBeVisible();
   await user.click(open);
   expect(amount()).toHaveValue("");
   expect(screen.getByRole("checkbox", { name: "Target tile Lookout 8" })).toHaveAttribute("aria-checked", "true");
@@ -208,7 +208,7 @@ test("an outside row starts alone, and selecting recipients never changes the pi
 
 test.each(["park", "remove"])("a live %s of the last recipient blocks the whole gesture", async change => {
   const user = await board();
-  await user.click(button("Individuals"));
+  await user.click(button("Rows"));
   button("Lookout 4").focus();
   await user.keyboard(" ");
   await user.keyboard("{Shift>}");

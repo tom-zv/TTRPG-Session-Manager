@@ -3,6 +3,7 @@ import type { PcCondition } from "shared/DTO/pcSheets/types.js";
 import type { CompendiumGmState } from "../../compendiumScope.js";
 import { CoreEntity } from "../coreEntity.js";
 import type { EntitySettings } from "./settings.js";
+import type { PublicIdentity } from "./publicIdentity.js";
 
 export interface DamageModifier {
   damageType: string;
@@ -229,7 +230,10 @@ export interface DnD5eEntityState {
 }
 
 // Full entity type - combines details + state 
-export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {}
+export interface DnD5eEntity extends DnD5eEntityDetails, DnD5eEntityState {
+  /** Set on a player's board only. While it is disguised the details above hold no trace of the creature. */
+  identity?: PublicIdentity;
+}
 
 /** Damage consumes temporary HP before it reduces current HP. */
 export function applyDamage({ currentHp, tempHp }: { currentHp: number; tempHp: number }, amount: number) {

@@ -7,10 +7,12 @@ import type { Affiliation, RosterState, TurnGroup } from "shared/domain/encounte
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { InlineConfirm } from "../DnD5eEntityRow/InlineConfirm.js";
-import { EntityRowSecondaryActions } from "../DnD5eEntityRow/EntityRowSecondaryActions.js";
+import { CombatantMenu } from "../Menus/CombatantMenu.js";
 import { EntityHpStats } from "../DnD5eEntityRow/EntityHpStats.js";
 import rowStyles from "../DnD5eEntityRow/DnD5eEntityRow.module.css";
 import { rosterSlots } from "../GroupRow.js";
+import groupStyles from "../GroupRow.module.css";
+import { GroupSettingsButton } from "../Menus/MenuButtons.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { ScoreInput } from "./ScoreInput.js";
 import type { useInitiativeEntry } from "./useInitiativeEntry.js";
@@ -58,6 +60,8 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, en
           ? <div key={`group:${slot.group.id}`} className={styles.turn} role="group" aria-label={`Shared turn · ${slot.group.name}`}>
             <div className={styles.turnHeader}>
               <span>Shared turn · {slot.group.name}</span>
+              <PrepGroupSettings group={slot.group} members={slot.members} encounter={encounter} slots={slots}
+                index={slots.indexOf(slot)} actions={actions} disabled={disabled} />
               <Score label={`Initiative for ${slot.group.name}`} value={slot.group.initiativeEntered ? slot.group.initiative : null}
                 instanceId={slot.group.memberIds[0]} fieldId={`group:${slot.group.id}`} entry={entry} disabled={disabled} next={goNext}
                 roll={rollerOf(encounter, facts, slot.group.memberIds, slot.group)} entered={slot.group.initiativeEntered} />
@@ -70,6 +74,19 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, en
       </section>;
     })}
   </div>;
+}
+
+/** The group's name, roller and members, as on the live board. */
+function PrepGroupSettings({ group, members, encounter, slots, index, actions, disabled }: {
+  group: TurnGroup; members: DnD5eEntity[]; encounter: DnD5eEncounter; slots: ReturnType<typeof rosterSlots>; index: number;
+  actions: DnD5eEncounterActions; disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  return <span ref={anchor} className={groupStyles.groupMenuAnchor}>
+    <GroupSettingsButton group={group} members={members} roster={{ version: encounter.version, slots, index }} actions={actions}
+      open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)} anchorRef={anchor} disabled={disabled} />
+  </span>;
 }
 
 /** The member whose Dexterity rolls this turn, when an NPC may roll it: no PC in the turn and a known Dexterity. */
@@ -151,7 +168,8 @@ function Row({ member, board, slots, encounter, facts, actions, inspect, entry, 
       <button ref={moreRef} type="button" className={rowStyles.secondaryToggleButton} aria-haspopup="dialog" aria-expanded={tray}
         aria-label={`More actions for ${name}`} title="More actions" disabled={disabled} onClick={() => setTray(open => !open)}>⋯</button>
     </div>
-    {tray && <EntityRowSecondaryActions id={`prep-actions-${member.instanceId}`} entity={member} actions={actions} showMoveToGrave={false}
+    {tray && <CombatantMenu id={`prep-actions-${member.instanceId}`} entity={member} actions={actions} showMoveToGrave={false}
+      basis={{ entities: encounter.entities, lastCopyNumber: board.roster.lastCopyNumber }}
       roster={{ version: encounter.version, slots, index: slotIndex }} anchorRef={rowRef} triggerRef={moreRef}
       onClose={() => setTray(false)} />}
   </div>;

@@ -129,3 +129,17 @@
     min-height: 0;
   }
 }
+
+/* In a GM roster row the marker sits after the name, in the identity cell, instead of floating over the initiative. */
+@media (min-width: 901px) {
+  [data-compact-row] :is(h3 ~ .rowSelectionMarker, h3 ~ .selectionMarkerButton) {
+    --selection-marker-size: 20px;
+    --selection-marker-font-size: 14px;
+    position: static;
+    transform: none;
+    flex: none;
+    min-height: 0;
+    padding: 0;
+    pointer-events: auto;
+  }
+}

@@ -9,6 +9,8 @@ type DeathSaveTrackerProps = {
   failures: number;
   /** Omit for a read-only display. */
   onChange?: (successes: number, failures: number) => void;
+  /** One line of small pips, for the GM roster's HP space. */
+  compact?: boolean;
 };
 
 type PipGroupProps = {
@@ -50,8 +52,8 @@ const PipGroup: React.FC<PipGroupProps> = ({ kind, entityName, count, onSet }) =
 };
 
 /** Three success and three failure pips. Clicking sets the count directly. */
-export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, successes, failures, onChange }) => (
-  <div className={styles.tracker}>
+export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, successes, failures, onChange, compact }) => (
+  <div className={`${styles.tracker}${compact ? ` ${styles.compact}` : ""}`}>
     <span className={styles.trackerLabel}>Death saves</span>
     <PipGroup
       kind="success"

@@ -3,6 +3,7 @@ import type { RowDataPacket } from "mysql2";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { publicIdentities, type PublicIdentityEdit } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -234,4 +235,42 @@ test("The GM is told who already acted when a merge would cost a waiting group i
   expect(ack).toEqual({ success: false, error: "Already acted this round: Scout. Group them after the round ends." });
   expect(await stored()).toEqual(before);
   expect(await journal()).toHaveLength(actions);
+});
+
+test("The player's board follows each disguise edit, its undo and redo, and a rejoin, and only the GM may send one", async () => {
+  const { gm, member, archer, roster, refuse, stored, correct } = await table();
+  await gm.send([roster({ type: "add", templateId: archer }), roster({ type: "add", templateId: archer })]);
+  const profiles = new Map([[archer, { name: "Archer", role: "creature" as const }]]);
+  const shown = async () => {
+    const saved = await stored();
+    await member.waitForVersion(saved.version);
+    expect(member.state).toEqual(saved);
+    return publicIdentities(member.state.entityStates, profiles).get(1);
+  };
+  const edit = (identity: PublicIdentityEdit) => roster({ type: "identity", instanceId: 1, ...identity });
+  const send = async (identity: PublicIdentityEdit) => { await gm.send(edit(identity)); return (await stored()).version; };
+  const automatic = { name: "Archer 1", disguised: false, art: { kind: "template" } };
+  const statue = { name: "Statue", disguised: true, art: { kind: "icon", icon: "statue" } };
+  expect(await shown()).toEqual(automatic);
+  await send({ name: "Statue", icon: "statue" });
+  expect(await shown()).toEqual(statue);
+  const reveal = await send({ disguised: false });
+  expect(await shown()).toEqual({ ...statue, disguised: false, art: { kind: "template" } });
+  await correct(reveal);
+  expect(await shown()).toEqual(statue);
+  member.socket.disconnect();
+  await member.reconnect();
+  expect(await shown()).toEqual(statue);
+  await correct(reveal);
+  expect(await shown()).toMatchObject({ disguised: false });
+  await send({ name: "Archer", disguised: true, icon: null });
+  expect(await shown()).toEqual({ name: "Archer", disguised: true, art: { kind: "token" } });
+
+  const before = await stored();
+  await refuse(member, edit({ disguised: false }));
+  await refuse(gm, edit({ icon: "../archer.png" }));
+  await refuse(gm, edit({ name: null, disguised: true }));
+  expect(await stored()).toEqual(before);
+  await send({ name: null });
+  expect(await shown()).toEqual(automatic);
 });

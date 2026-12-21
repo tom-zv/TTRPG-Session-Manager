@@ -14,6 +14,7 @@ import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/Event
 import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { UserDB } from "src/api/users/types.js";
 import { readPrepTemplates } from "src/api/encounters/dnd5e/prepModel.js";
@@ -45,9 +46,10 @@ export function isPrepCommand(value: unknown): value is PrepCommand {
     return only(value, "type", "instanceId", "initiative", "roll") && index(value.instanceId) &&
       value.initiative === null && (value.roll === "missing" || value.roll === "reroll");
   }
-  const { templateId, quantity, hidden, inReserve, displayName, privateLabel, affiliation, hp, initiative, group } = value;
+  const { templateId, quantity, hidden, inReserve, displayName, icon, disguised, privateLabel, affiliation, hp, initiative, group } = value;
   return value.type === "add" && only(value, "type", "templateId", "quantity", "hidden", "inReserve",
-    "displayName", "privateLabel", "affiliation", "hp", "initiative", "group") &&
+    "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative", "group") &&
+    (icon === undefined || isPublicIconKey(icon)) && (disguised === undefined || disguised === true) &&
     index(templateId) && templateId > 0 && (quantity === undefined || (index(quantity) && quantity > 0 && quantity <= 100)) &&
     (hidden === undefined || typeof hidden === "boolean") && (inReserve === undefined || typeof inReserve === "boolean") &&
     (displayName === undefined || label(displayName)) && (privateLabel === undefined || label(privateLabel)) &&
@@ -145,6 +147,9 @@ async function planPrep(
       if (hp === null) throw new Error("Unsupported HP formula. Choose average or enter HP manually");
       const instanceId = draft.nextInstanceId + copies.length;
       const member = makeEntityStateful(templateId, instanceId, hp, pick.displayName?.trim(), pick.hidden);
+      if (template.role !== "pc" && (pick.disguised || (pick.icon && pick.displayName))) {
+        member.publicIdentity = { disguised: true, ...(pick.icon && { icon: pick.icon }) };
+      }
       const copy = { pick, member, entered: false };
       members.push(copy);
       copies.push(copy);

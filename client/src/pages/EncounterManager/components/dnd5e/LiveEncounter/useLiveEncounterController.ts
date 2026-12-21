@@ -39,6 +39,7 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useCampaignParty } from "src/api/query/useCampaignQueries.js";
 import { useOrderedEntities } from "src/pages/EncounterManager/hooks/dnd5e/useOrderedEntities.js";
+import { useInspectorPins } from "./useInspectorPins.js";
 import { useEntitySelection } from "src/pages/EncounterManager/hooks/dnd5e/useEntitySelection.js";
 import type { SourceOption } from "./TurnDock.js";
 import { parseEncounterPath } from "src/app/campaignSelection.js";
@@ -239,7 +240,6 @@ export function useLiveEncounterController({
     [encounter?.entities, viewer]
   );
 
-  const [pin, setPin] = useState<{ id: number; following: boolean }>();
   const [peek, setPeek] = useState<{ id: number; scope: string }>();
 
   const orderedEntities = useOrderedEntities(
@@ -380,8 +380,57 @@ export function useLiveEncounterController({
   // A connected socket or a watch that answered does not admit anyone to this board: its own join does, with
   // the eligibility read after it. Until then no sheet opens or switches, and an open one only stays readable.
   const sheetAdmitted = !boardClosed && isLifecycleReady && !!encounter && eligibilityResolved;
+  // A reference and a temporary inspection have independent lifetimes.
+  const references = useInspectorPins(boardScope, isGm ? `ttrpg.pins.${currentUser?.id}.${campaignId}.${encounterId}` : undefined,
+    selectableEntities, boardResolved && phase !== "setup");
+  if (boardResolved && peek && (peek.scope !== sourceScope ||
+    !selectableEntities.some(entity => entity.instanceId === peek.id))) setPeek(undefined);
+  const inspecting = peek?.scope === sourceScope;
+  const effectiveIsPinned = !!references.active && !inspecting;
+  const effectiveUserSelectedId = inspecting ? peek.id : effectiveIsPinned ? references.active?.instanceId : undefined;
+  const selectedEntityId = useEntitySelection(
+    selectableEntities,
+    effectiveUserSelectedId,
+    active ? activeEntity?.instanceId ?? null : undefined
+  );
+
+  const selectedEntity = selectableEntities.find((entity) => entity.instanceId === selectedEntityId);
+  const selectedSheetable = isGm && selectedEntity !== undefined && quickSheet.openable.includes(selectedEntity);
+  // The GM's inspector shows an eligible PC's sheet by itself, so the Stat block / Sheet toggle never applies.
+  const sideCardSheetable = false;
+  const activeEntityName = active?.label ?? "No active entity";
+  const selectedEntityIsRedacted = selectedEntity !== undefined && hpDisplayForEntity(selectedEntity) !== "exact";
+
+  // Explicit links and Forward choose an instance once. Leaving that instance releases
+  // its watch, but returning to it restores the reader without pushing a history entry.
+  const [reading, setReading] = useState<{ scope: string; route?: number; peeked?: number }>({ scope: boardScope });
+  const requested = rawSheetRoute.requestedId;
+  if (reading.scope !== boardScope) setReading({ scope: boardScope });
+  else if (isGm && sheetAdmitted && requested !== reading.route) {
+    // An explicit inspection (Q, ?sheet=) is tracked apart from the peek it made, so Back or close returns to
+    // the previous pin or Current instead of leaving that PC inspected.
+    let peeked = reading.peeked;
+    if (requested !== undefined && quickSheet.openable.some(member => member.instanceId === requested) && requested !== selectedEntityId) {
+      setPeek({ scope: sourceScope, id: requested });
+      peeked = requested;
+    } else if (requested === undefined && peeked !== undefined) {
+      if (peek?.id === peeked) setPeek(undefined);
+      peeked = undefined;
+    }
+    setReading({ ...reading, route: requested, peeked });
+  }
+  const departing = isGm && sheetAdmitted && requested !== undefined && requested === reading.route &&
+    selectedEntityId !== requested && quickSheet.openable.some(member => member.instanceId === requested);
+  const closeRoute = rawSheetRoute.close;
+  useEffect(() => {
+    if (departing) closeRoute();
+  }, [departing, closeRoute]);
+  // An eligible PC the GM inspects, pins or follows opens its sheet with no history entry and no focus move.
+  const restored = rawSheetRoute.boardActive && requested === undefined && selectedEntityId !== undefined && selectedSheetable;
   const sheetRoute = {
     ...rawSheetRoute,
+    requestedId: departing ? undefined : restored ? selectedEntityId : requested,
+    close: restored ? () => {} : closeRoute,
     open: (instanceId: number) => { if (sheetAdmitted) rawSheetRoute.open(instanceId); },
     switchTo: (instanceId: number) => { if (sheetAdmitted) rawSheetRoute.switchTo(instanceId); },
   };
@@ -450,7 +499,7 @@ export function useLiveEncounterController({
   }
   const quickSheetShown = openQuickSheetPanel !== undefined && currentUser !== undefined && currentUser !== null;
   const [boardAreaElement, setBoardAreaElement] = useState<HTMLDivElement | null>(null);
-  const quickSheetDock = useQuickSheetDock(boardAreaElement, sidePanelElement, quickSheetShown);
+  const quickSheetDock = useQuickSheetDock(boardAreaElement, sidePanelElement, !isGm && quickSheetShown);
   const quickSheetWasShown = useRef(false);
   // Focus returns to the opening trigger, else My sheet, else the encounter heading; only when the
   // panel took focus with it (Back, Escape, Close or a loss), never while another section shows.
@@ -459,7 +508,7 @@ export function useLiveEncounterController({
     quickSheetWasShown.current = quickSheetShown;
     if (!wasShown || quickSheetShown || !sheetRoute.boardActive) return;
     const active = document.activeElement;
-    if (active && active !== document.body) return;
+    if (active && active !== document.body && !(isGm && active.matches("[data-separator]"))) return;
     [sheetTriggerRef.current, mySheetRef.current, headingRef.current].find((element) => element?.isConnected)?.focus();
   });
   const openQuickSheet = (instanceId: number | undefined, trigger: HTMLElement) => {
@@ -476,41 +525,29 @@ export function useLiveEncounterController({
   }
   const openStats = () => setStatsEncounterId(encounterId);
 
-  // A reference and a temporary inspection have independent lifetimes.
-  const pinnedEntity = selectableEntities.find(entity => entity.instanceId === pin?.id);
-  if (boardResolved && pin && !pinnedEntity) setPin(undefined);
-  if (boardResolved && peek && (peek.scope !== sourceScope ||
-    !selectableEntities.some(entity => entity.instanceId === peek.id))) setPeek(undefined);
-  const inspecting = peek?.scope === sourceScope;
-  const effectiveIsPinned = !!pinnedEntity && !!pin?.following && !inspecting;
-  const effectiveUserSelectedId = inspecting ? peek.id : effectiveIsPinned ? pin?.id : undefined;
-  const followReference = (following: boolean) => {
+  const followReference = (id?: number) => {
     if (targeting) return;
     setPeek(undefined);
-    setPin(current => current && { ...current, following });
+    references.select(id);
   };
-
-  const selectedEntityId = useEntitySelection(
-    selectableEntities,
-    effectiveUserSelectedId,
-    active ? activeEntity?.instanceId ?? null : undefined
-  );
-
-  const selectedEntity = selectableEntities.find((entity) => entity.instanceId === selectedEntityId);
-  const sideCardSheetable = isGm && selectedEntity !== undefined && quickSheet.openable.includes(selectedEntity);
-  const activeEntityName = active?.label ?? "No active entity";
-  const selectedEntityIsRedacted = selectedEntity !== undefined && hpDisplayForEntity(selectedEntity) !== "exact";
 
   const handleSelectEntity = useCallback((entityId: number) => {
     if (targeting) return;
     setPeek({ id: entityId, scope: sourceScope });
   }, [sourceScope, targeting]);
 
-  const handleTogglePin = useCallback(() => {
+  const handleTogglePin = () => {
     if (targeting || selectedEntityId === undefined) return;
     setPeek(undefined);
-    setPin(effectiveIsPinned ? undefined : { id: selectedEntityId, following: true });
-  }, [effectiveIsPinned, selectedEntityId, targeting]);
+    if (effectiveIsPinned) references.remove(selectedEntityId);
+    else references.pin(selectedEntityId);
+  };
+  const jumpToActive = () => {
+    if (targeting || !activeEntity) return;
+    followReference();
+    boardAreaElement?.querySelector<HTMLElement>(`[data-entity-instance-id="${activeEntity.instanceId}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  };
   const turn = useMemo(() => {
     if (!isWritable || !encounter || !board) return null;
     const profiles = new Map(encounter.entities.map(entity => [entity.templateId, entity]));
@@ -723,7 +760,9 @@ export function useLiveEncounterController({
 
   const toggleQuickSheetByKey = () => {
     if (quickSheetShown) {
-      sheetRoute.close();
+      // The GM's automatic sheet has nothing to close: Q brings the reader's heading into focus instead.
+      if (restored) sidePanelElement?.querySelector<HTMLElement>('[role="dialog"][data-placement="inspector"] h2')?.focus();
+      else sheetRoute.close();
       return;
     }
     // Use the player button, including the phone's remembered place.
@@ -731,7 +770,7 @@ export function useLiveEncounterController({
       mySheetRef.current.click();
       return;
     }
-    const targetId = isGm && sideCardSheetable ? selectedEntity.instanceId : quickSheet.defaultInstanceId;
+    const targetId = isGm && selectedSheetable ? selectedEntity.instanceId : quickSheet.defaultInstanceId;
     if (targetId === undefined) return false;
     const trigger = headingRef.current;
     if (trigger) openQuickSheet(targetId, trigger);
@@ -751,7 +790,8 @@ export function useLiveEncounterController({
             label: targeting ? "Cancel targeting" : "Clear selection",
             section: "view" as const,
             action: (event: KeyboardEvent) => {
-              if (!event.repeat && !quickSheetShown && !(event.target instanceof Element && event.target.closest('[role="dialog"]'))) targets.dismiss();
+              if (!event.repeat && (!quickSheetShown || restored) && !(event.target instanceof Element &&
+                event.target.closest(restored ? '[role="dialog"]:not([data-placement="inspector"])' : '[role="dialog"]'))) targets.dismiss();
             },
           }]
         : []),
@@ -795,6 +835,17 @@ export function useLiveEncounterController({
             },
           ]
         : []),
+      ...(isGm && !targeting && references.pins.length ? [-1, 1].map(step => ({
+        id: step < 0 ? "enc-prev-reference" : "enc-next-reference",
+        bindings: [{ key: step < 0 ? "[" : "]" }],
+        label: step < 0 ? "Previous inspector reference" : "Next inspector reference",
+        section: "view" as const,
+        action: () => {
+          const tabs = [undefined, ...references.pins.map(member => member.instanceId)];
+          const index = tabs.indexOf(references.active?.instanceId);
+          followReference(tabs[(index + step + tabs.length) % tabs.length]);
+        },
+      })) : []),
       ...(!targeting && isRunning && activeEntity
         ? [
             {
@@ -802,12 +853,7 @@ export function useLiveEncounterController({
               bindings: [{ key: "0" }],
               label: "Jump to active turn combatant",
               section: "view" as const,
-              action: () => {
-                followReference(false);
-                boardAreaElement
-                  ?.querySelector<HTMLElement>(`[data-entity-instance-id="${activeEntity.instanceId}"]`)
-                  ?.scrollIntoView({ block: "nearest" });
-              },
+              action: jumpToActive,
             },
           ]
         : []),
@@ -862,12 +908,12 @@ export function useLiveEncounterController({
     activeEntity, activeTurnIndex, activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
-    pinnedEntity, inspecting, followReference,
+    references, inspecting, followReference, jumpToActive,
     handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
     refreshRun: history.retry,
     retryTurn: retryRun || (history.failed && turn && !token) ? history.retry : undefined,
     actionSource, autoCombatant, sourceCombatants, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,
-    quickSheet, authorizedTemplateIds, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
+    restored, quickSheet, authorizedTemplateIds, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
     pickerBoard: picker?.board, openPicker, closePicker,

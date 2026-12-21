@@ -1,0 +1,120 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
+import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
+import { EntrySections } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import {
+  ABILITY_KEYS, ABILITY_LABELS, buildEntityInfoLines, buildEntitySections, calcMod,
+  formatCreatureSummary, formatSignedNumber, formatSignedValue, formatSpeeds,
+} from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
+import styles from "./CreatureReader.module.css";
+import cardStyles from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.module.css";
+
+function emphasize(text: string) {
+  return text.split(/(\bDC\s*\d+\b|[+−-]\d+(?=\s+to hit\b)|(?<=Spell Attack |Attack(?: Roll)?: )[+−-]\d+|\b\d*d\d+(?:\s*[+−-]\s*\d+)?\b)/gi)
+    .map((part, index) => index % 2 ? <strong key={index} className={styles.value}>{part}</strong> : part);
+}
+
+const primary = ["trait", "action", "bonus action", "reaction"];
+const details = new Set(["Skills", "Senses", "Languages"]);
+
+export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
+  const pc = entity.role === "pc";
+  return (
+    <div className={styles.reference}>
+      <h3>{entity.privateLabel || entity.displayName || entity.name}</h3>
+      {!pc && <div>{formatCreatureSummary(entity)}{entity.cr && ` · CR ${entity.cr}`}</div>}
+      <div className={styles.vitals}>
+        <span>AC <b>{entity.ac}</b></span>
+        <span>HP <b>{entity.currentHp} / {entity.maxHp}</b>{entity.tempHp > 0 && ` (+${entity.tempHp} temp)`}</span>
+        {!pc && <span>Speed <b>{formatSpeeds(entity.speeds)}</b></span>}
+      </div>
+      <InspectionConditions />
+      {!pc && <StatBlock entity={entity} />}
+    </div>
+  );
+}
+
+function StatBlock({ entity }: { entity: DnD5eEntity }) {
+  const sections = buildEntitySections(entity);
+  const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
+    ...sections.filter(section => !primary.includes(section.key))];
+  const lines = buildEntityInfoLines(entity);
+  const info = (lower: boolean) => lines.filter(line => details.has(line.label) === lower)
+    .map(line => <div key={line.label}><b>{line.label}:</b> {line.items.join(", ")}</div>);
+  const abilities = ABILITY_KEYS.map(key => {
+    const score = entity.abilityScores[key];
+    const mod = calcMod(score);
+    return { key, score, mod: formatSignedNumber(mod), save: formatSignedValue(entity.saves?.[key] ?? mod) };
+  });
+
+  return (
+    <>
+      <Jumps sections={[...ordered, { key: "details", title: "Details" }]} />
+      <table aria-label="Abilities and saves">
+        <thead><tr><th />{abilities.map(({ key }) => <th scope="col" key={key}>{ABILITY_LABELS[key]}</th>)}</tr></thead>
+        <tbody>
+          {(["score", "mod", "save"] as const).map(row => (
+            <tr key={row}><th scope="row">{row.toUpperCase()}</th>
+              {abilities.map(ability => <td key={ability.key}>{ability[row]}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {info(false)}
+      <SpellLookupStatus />
+      <EntrySections entity={entity} sections={ordered} decorate={emphasize} />
+      <section data-entry="details">
+        <h4 className={cardStyles.sectionTitle}>Details</h4>
+        {info(true)}
+        <div><b>Initiative:</b> {formatSignedNumber(calcMod(entity.abilityScores.dex))}</div>
+      </section>
+    </>
+  );
+}
+
+function Jumps({ sections }: { sections: { key: string; title: string }[] }) {
+  const nav = useRef<HTMLElement>(null);
+  // Reserve the bar before the parent restores a position near the end of a long reference.
+  const [width, setWidth] = useState(300);
+  useLayoutEffect(() => {
+    const bar = nav.current!;
+    const content = bar.parentElement!;
+    const host = bar.closest<HTMLElement>('[role="region"]')!;
+    const measure = () => {
+      // Measure without the jump bar so it cannot keep itself visible as the pane grows.
+      setWidth(host.scrollHeight - bar.offsetHeight > host.clientHeight + 1 ? content.clientWidth : 0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+
+  function jump(key: string) {
+    const bar = nav.current!;
+    const host = bar.closest<HTMLElement>('[role="region"]')!;
+    if (!key) {
+      host.scrollTop = 0;
+      return;
+    }
+    const target = Array.from(host.querySelectorAll<HTMLElement>("[data-entry]")).find(node => node.dataset.entry === key);
+    if (target) host.scrollTop += target.getBoundingClientRect().top - host.getBoundingClientRect().top - bar.offsetHeight;
+  }
+
+  const direct = width >= 420 ? primary : ["trait", "action"];
+  const more = sections.filter(section => !direct.includes(section.key));
+  return (
+    <nav ref={nav} hidden={!width} className={styles.jumps} aria-label="Jump to section">
+      <button type="button" onClick={() => jump("")}>Stats</button>
+      {sections.filter(section => direct.includes(section.key)).map(({ key, title }) => (
+        <button type="button" key={key} onClick={() => jump(key)}>{key === "bonus action" ? "Bonus" : title}</button>
+      ))}
+      <select aria-label="More sections" value="" onChange={event => jump(event.target.value)}>
+        <option value="" disabled>More</option>
+        {more.map(({ key, title }) => <option key={key} value={key}>{title}</option>)}
+      </select>
+    </nav>
+  );
+}

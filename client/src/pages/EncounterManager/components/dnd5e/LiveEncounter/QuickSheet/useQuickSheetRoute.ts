@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 export const QUICK_SHEET_PARAM = "sheet";
@@ -60,6 +60,10 @@ export function useQuickSheetRoute(encounterId: number, isBoardPath: (pathname: 
   const ownsEntry = raw !== null && marker?.encounterId === encounterId;
   // One Back per history entry: a repeated close (Escape then a loss) must not go further back.
   const closing = useRef<string | null>(null);
+  // A closed panel has no close pending: Forward may revisit the entry whose key the last close used.
+  useEffect(() => {
+    if (raw === null) closing.current = null;
+  }, [raw, location.key]);
 
   const searchWith = useCallback((instanceId: number | undefined) => {
     const next = new URLSearchParams(location.search);

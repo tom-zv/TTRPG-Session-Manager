@@ -134,6 +134,16 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
         timing: step.pick2 % 2 ? "actNext" : "normal" });
     }
     case "editName":
+      if (target && step.variant > 1) {
+        // Prefer someone already named, so reveals, icons and returns to automatic meet a saved choice.
+        const named = pick(inPlay.filter(member => member.displayNameSource === "explicit"), step.pick) ?? target;
+        const { instanceId } = step.variant === 2 ? target : named;
+        const edit = step.variant === 2 ? { name: `Public ${step.amount}`, ...(step.flag && { icon: "chest" }) }
+          : step.variant === 3 ? { name: null }
+          : step.variant === 4 ? { disguised: step.flag }
+          : { disguised: !step.flag, icon: step.flag ? "banner" : null };
+        return roster(state, { type: "identity", instanceId, ...edit });
+      }
       return target && roster(state, { type: "edit", instanceId: target.instanceId, displayName: `Renamed ${step.amount}`, hidden: step.flag });
     case "addCreature": return roster(state, { type: "add", templateId: nextTemplateId, hidden: step.flag, inReserve: step.pick2 % 4 === 0 });
     case "removeCreature": return target && single({ type: "removeEntity", values: { instanceId: target.instanceId } });

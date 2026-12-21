@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { GiCrocSword, GiHealthIncrease } from "react-icons/gi";
 import { parseAmount } from "../amount.js";
 import { AmountField } from "../AmountField.js";
 import styles from "./LiveHpActionControl.module.css";
@@ -68,7 +67,7 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
           title={`Deal damage to ${entityName}`}
           aria-label={`Deal damage to ${entityName}`}
         >
-          <GiCrocSword />
+          −
         </button>
         <button
           type="button"
@@ -78,7 +77,7 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
           title={`Heal ${entityName}`}
           aria-label={`Heal ${entityName}`}
         >
-          <GiHealthIncrease />
+          +
         </button>
       </div>
     </div>

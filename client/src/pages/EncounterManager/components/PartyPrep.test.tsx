@@ -900,6 +900,8 @@ test("a rejected mixed group in prep leaves both members independent", async () 
   const user = userEvent.setup();
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
   await user.click(await screen.findByLabelText("More actions for Goblin"));
+  await user.click(screen.getByRole("button", { name: "Edit combatant" }));
+  await user.click(screen.getByRole("button", { name: "Group membership" }));
   await user.type(screen.getByLabelText("Group name"), "Vanguard");
   await user.selectOptions(screen.getByLabelText("Group with"), "0");
   await user.click(screen.getByRole("button", { name: "Create group" }));

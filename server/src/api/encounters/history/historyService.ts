@@ -18,7 +18,7 @@ import { previewReversal, type ReversalContext } from "src/services/encounters/d
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterModel from "../encounterModel.js";
 import { ENCOUNTER_NOT_FOUND } from "../encounterService.js";
-import { eventsForPlayer, toCombatEventRecord } from "../stats/combatEventRecords.js";
+import { eventsForPlayer, recordedRoles, toCombatEventRecord } from "../stats/combatEventRecords.js";
 import combatEventsModel from "../stats/combatEventsModel.js";
 import actionModel from "./actionModel.js";
 import { type HistoryAccess, readAccess, readBindings } from "./actionReadModel.js";
@@ -130,8 +130,8 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean): string | n
 
 /** The name this viewer's board shows now, or showed last for a combatant that has left. */
 function viewerNames({ viewer, profilesByTemplateId }: ReversalContext, run: ReturnType<typeof runMembers>) {
-  return ({ instanceId, templateId, publicName }: ActionRecord["participants"][number]) => {
-    const shown = run.publicName(instanceId) ?? publicName;
+  return ({ instanceId, templateId, publicName, identity }: ActionRecord["participants"][number]) => {
+    const shown = run.identity(instanceId)?.name ?? identity?.name ?? publicName;
     if (!viewer.isGm) return shown;
     const member = run.members.get(instanceId);
     return member?.privateLabel || member?.displayName || profilesByTemplateId.get(templateId)?.name || shown;
@@ -141,22 +141,12 @@ function viewerNames({ viewer, profilesByTemplateId }: ReversalContext, run: Ret
 function summaries(context: ReversalContext, events: readonly CombatEventRecord[]) {
   const { state, history, viewer, profilesByTemplateId } = context;
   const visible = new Map<string, HistorySummary>();
-  const hidden = new Set(state.entityStates.filter(row => !isVisibleTo(viewer, row)).map(row => row.instanceId));
+  const run = runMembers(state, history, profilesByTemplateId, recordedRoles(events));
   // Removal must not reveal earlier activity of a combatant who last left the board out of view.
-  if (!viewer.isGm) {
-    const present = new Set(state.entityStates.map(row => row.instanceId));
-    for (const action of history) {
-      for (const change of action.changes) {
-        if (change.scope !== "entity" || change.after || present.has(change.instanceId)) continue;
-        if (isVisibleTo(viewer, change.before)) hidden.delete(change.instanceId);
-        else hidden.add(change.instanceId);
-      }
-    }
-  }
-  const run = runMembers(state, history, profilesByTemplateId);
+  const hidden = viewer.isGm ? new Set<number>() : run.outOfSight;
   const nameOf = viewerNames(context, run);
   const permitted = viewer.isGm ? events
-    : eventsForPlayer(events, hidden, run.publicName).filter(event => !event.isVoided);
+    : eventsForPlayer(events, hidden, run.identity).filter(event => !event.isVoided);
   const eventsByVersion = new Map<number, CombatEventRecord[]>();
   for (const event of permitted) {
     eventsByVersion.set(event.operationVersion, [...eventsByVersion.get(event.operationVersion) ?? [], event]);

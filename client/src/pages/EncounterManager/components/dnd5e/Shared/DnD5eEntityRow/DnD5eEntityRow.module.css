@@ -874,24 +874,59 @@
   display: none;
 }
 
-.affiliation,
 .hpBar {
   display: none;
+}
+
+.mark {
+  --tone: var(--affiliation-neutral);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 7px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 16%, var(--bg-deep));
+  font-size: var(--fs-xl);
+}
+
+.mark:not([data-tone]) {
+  --tone: var(--text-tertiary);
+}
+
+.mark[data-tone="party"] { --tone: var(--affiliation-party); }
+.mark[data-tone="ally"] { --tone: var(--affiliation-ally); }
+.mark[data-tone="enemy"] { --tone: var(--affiliation-enemy); }
+.mark[data-tone="neutral"] { --tone: var(--affiliation-neutral); }
+
+
+@media (max-width: 900px) {
+  .mark { display: none; }
 }
 
 .saves {
   display: contents;
 }
 
+/*
+ * GM roster row: 52px, one grid with fixed columns so nothing moves when HP, burial or conditions change.
+ * initiative | mark + name | AC | HP + bar | temp | conditions | reaction | − amount + | Grave | menu
+ */
 @media (min-width: 901px) {
   .gmRow {
+    /* Four 19px icons, their gaps and the 19px add button. */
+    --row-cond: 106px;
+    --row-hp: 96px;
+    --row-ac: 28px;
     display: grid;
-    grid-template-columns: 36px minmax(65px, 1fr) 206px minmax(54px, 0.5fr) auto auto;
+    grid-template-columns: 40px minmax(0, 1fr) var(--row-ac) var(--row-hp) auto var(--row-cond) 24px auto 30px 28px;
     align-items: center;
-    gap: 4px;
-    padding: 4px 5px 4px 31px;
-    min-height: 42px;
-    min-width: 550px;
+    column-gap: 4px;
+    padding: 0 4px 0 6px;
+    min-height: 52px;
+    min-width: 0;
     max-width: none;
     flex: none;
     border-radius: var(--radius-sm);
@@ -908,8 +943,9 @@
     content: none;
   }
 
+  /* The current turn's blue stripe stays when the row is also selected. */
   .gmRow.active.selected {
-    border-left: 1px solid var(--entity-row-edge-color);
+    border-left: 3px solid var(--accent-primary);
   }
 
   .gmRow.selected {
@@ -917,14 +953,17 @@
   }
 
   .gmRow .entityRowTop,
-  .gmRow .entityRowContent {
+  .gmRow .entityRowContent,
+  .gmRow .entityStatsCompact {
     display: contents;
   }
 
   .gmRow .initiativeTab {
+    grid-row: 1;
     position: static;
     transform: none;
     clip-path: none;
+    grid-column: 1;
     width: 100%;
     height: 30px;
     padding: 0;
@@ -933,20 +972,15 @@
   }
 
   .gmRow .entityIdentity {
+    grid-row: 1;
+    grid-column: 2;
     flex-wrap: nowrap;
-    gap: 4px;
-  }
-
-  .gmRow .affiliation {
-    display: inline-block;
-    flex: 0 0 28px;
-    text-align: center;
-    font-size: var(--fs-xs);
-    color: var(--text-tertiary);
-    text-transform: uppercase;
+    gap: 6px;
   }
 
   .gmRow .entityName {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -960,12 +994,6 @@
     letter-spacing: normal;
   }
 
-  .gmRow .entityStatsCompact {
-    display: grid;
-    grid-template-columns: 42px 100px 58px;
-    gap: 3px;
-  }
-
   .gmRow .statItem {
     min-width: 0;
     width: 100%;
@@ -973,29 +1001,50 @@
     flex-direction: row;
     justify-content: center;
     border: none;
+    background: transparent;
     height: 30px;
   }
 
   .gmRow .statItemAc {
-    grid-area: 1 / 1;
+    grid-row: 1;
+    overflow: hidden;
+    grid-column: 3;
+    color: var(--text-secondary);
+  }
+
+  .gmRow .statItemAc .statLabel {
+    display: none;
   }
 
   .gmRow .statItemHp {
-    position: relative;
-    grid-area: 1 / 2;
+    grid-row: 1;
+    grid-column: 4;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    height: 34px;
   }
 
-  .gmRow .statItemHp .statLabel {
+  .gmRow .statItemHp .statLabel,
+  .gmRow .statItemTempHp .statLabel {
     display: none;
   }
 
   .gmRow .statItemTempHp {
-    grid-area: 1 / 3;
+    grid-row: 1;
+    grid-column: 5;
+    inline-size: auto;
+    min-inline-size: 28px;
+    justify-self: start;
+    color: var(--text-secondary);
   }
 
-  .gmRow .statLabel {
-    letter-spacing: normal;
-    text-transform: none;
+  /* A balance of 0 takes no room until it is focused, so the usual row keeps its HP space. */
+  .gmRow .statItemTempHp[data-empty]:not(:focus-within) {
+    inline-size: 0;
+    min-inline-size: 0;
+    overflow: hidden;
+    opacity: 0;
   }
 
   .gmRow .statValue,
@@ -1008,10 +1057,12 @@
 
   .gmRow .hpBar {
     display: block;
-    position: absolute;
-    inset: auto 0 0;
-    height: 3px;
-    background: var(--border-color);
+    position: static;
+    inline-size: 100%;
+    block-size: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--border-color) 70%, transparent);
+    overflow: hidden;
   }
 
   .gmRow .hpBar span {
@@ -1020,9 +1071,19 @@
     background: var(--success);
   }
 
+  .gmRow .hpBar span[data-level="warn"] {
+    background: var(--warning);
+  }
+
+  .gmRow .hpBar span[data-level="low"] {
+    background: var(--danger);
+  }
+
   .gmRow .entityConditions {
-    grid-area: 1 / 4;
-    padding: 2px;
+    grid-row: 1;
+    grid-column: 6;
+    inline-size: var(--row-cond);
+    padding: 0;
     font-size: var(--fs-xs);
   }
 
@@ -1030,14 +1091,32 @@
     display: none;
   }
 
+  .gmRow [data-reaction] {
+    inline-size: 28px;
+    block-size: 28px;
+    min-inline-size: 0;
+    min-block-size: 0;
+    grid-row: 1;
+    grid-column: 7;
+    justify-self: center;
+  }
+
   .gmRow .entityActionsPrimary {
-    grid-area: 1 / 5;
+    grid-row: 1;
+    grid-column: 8;
     flex-wrap: nowrap;
     align-items: center;
+    margin: 0;
+  }
+
+  .gmRow [data-grave-slot] {
+    grid-row: 1;
+    grid-column: 9;
   }
 
   .gmRow .topControls {
-    grid-area: 1 / 6;
+    grid-row: 1;
+    grid-column: 10;
     gap: 2px;
   }
 
@@ -1045,40 +1124,31 @@
     padding: 0;
   }
 
+  /* Dying: the saves take the bar's place under the HP numbers. AC, HP and temporary HP stay as they are. */
   .gmRow .saves {
     display: flex;
-    grid-column: 2 / -1;
-  }
-}
-
-/* Leave the full tracker on its own line when the pane is narrow or conditions need the slot. */
-@media (min-width: 901px) {
-  @container (min-width: 800px) {
-    .gmRow {
-      grid-template-columns: 36px minmax(0, 1fr) 206px 194px auto auto;
-    }
-
-    .gmRow:not(:has(.entityConditions)) .saves {
-      grid-area: 1 / 4;
-      justify-content: center;
-    }
-
-    .gmRow .saves > div {
-      padding: 2px;
-      gap: 6px;
-    }
-
-    /* The two groups already announce the entity, death save type and count. */
-    .gmRow .saves > div > span:first-child {
-      display: none;
-    }
+    grid-column: 4 / 6;
+    grid-row: 1;
+    align-self: center;
+    justify-self: start;
+    margin-top: 22px;
+    z-index: 1;
   }
 
-  .gmRow .buryButton {
-    min-width: 30px;
+  .gmRow:has(.saves) .hpBar {
+    display: none;
+  }
+
+  .gmRow .saves > div {
     padding: 0;
-    font-size: 0;
-    gap: 0;
+    gap: 6px;
+    border: none;
+    background: transparent;
+    flex-wrap: nowrap;
+  }
+
+  .gmRow .saves > div > span:first-child {
+    display: none;
   }
 
   .gmRow .hiddenBadge {
@@ -1089,11 +1159,17 @@
   .gmRow .hiddenBadge svg {
     font-size: var(--fs-base);
   }
+}
 
-  .gmRow .statItemTempHp:focus-within {
-    z-index: 1;
-    width: max-content;
-    justify-self: end;
+/* A narrow pane keeps every control: the conditions give up slots (the row asks for two) and the gaps shrink. */
+@container (max-width: 700px) {
+  .gmRow {
+    /* Two icons (or one and +N) and the add button. AC, which is not a control, leaves before a control does. */
+    --row-cond: 64px;
+    --row-hp: 84px;
+    --row-ac: 0px;
+    column-gap: 3px;
+    padding-inline: 4px 2px;
   }
 }
 
@@ -1115,9 +1191,9 @@
 
 .gmRow[data-checked],
 .gmRow[data-targeted] {
-  background: #2d3642;
-  border-color: #8495a9;
-  color: #d6e2ef;
+  background: var(--pewter-fill);
+  border-color: var(--pewter-outline);
+  color: var(--pewter-text);
 }
 
 .gmRow:is([data-checked], [data-targeted]) .initiativeTab {
@@ -1125,10 +1201,21 @@
 }
 
 .gmRow.active {
-  border-inline-start: 3px solid var(--accent-secondary);
+  border-inline-start: 3px solid var(--accent-primary);
 }
 
 .gmRow.active .initiativeTab::before {
   content: "▸";
-  color: var(--accent-secondary);
+  position: absolute;
+  inset-inline-start: 3px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  color: var(--accent-primary);
+}
+
+.gmRow .initiativeTab {
+  align-items: center;
+  justify-content: center;
 }

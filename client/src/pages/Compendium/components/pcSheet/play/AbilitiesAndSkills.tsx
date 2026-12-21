@@ -236,3 +236,38 @@ export function ProficientSkillSummary() {
     </p>
   );
 }
+
+/**
+ * The GM reader's saves: one row of the six saving throws that stays at the top of the scroll, and a
+ * toggle that expands scores, modifiers, passive Perception and the proficient skills beneath it.
+ */
+export function StickySaves({ open, onToggle, detailsId }: { open: boolean; onToggle: () => void; detailsId: string }) {
+  const { sheet } = usePcSheetAdapter();
+  const { saves, passivePerception } = sheet.calculated;
+  return (
+    <>
+      <div className={styles.stickySaves}>
+        <ul className={styles.stickySaveList} aria-label="Saving throws">
+          {ABILITY_ORDER.map(ability => (
+            <li key={ability} className={styles.stickySave} data-proficient={saves[ability].rank !== "none" || undefined}>
+              <abbr title={`${ABILITY_NAMES[ability]} save`}>{ability.toUpperCase()}</abbr>
+              <span>{formatModifier(saves[ability].total)}</span>
+            </li>
+          ))}
+        </ul>
+        <button type="button" className={styles.stickyToggle} aria-expanded={open} aria-controls={detailsId} onClick={onToggle}>
+          {open ? "Less" : "Scores & skills"}
+        </button>
+      </div>
+      {open && (
+        <div id={detailsId} className={styles.abilityDetails}>
+          <AbilitiesAndSaves />
+          <p className={styles.summaryLine}>
+            <span className={styles.muted}>Passive Perception </span>{passivePerception.total}
+          </p>
+          <ProficientSkillSummary />
+        </div>
+      )}
+    </>
+  );
+}

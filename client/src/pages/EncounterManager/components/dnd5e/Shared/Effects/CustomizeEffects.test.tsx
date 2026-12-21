@@ -39,6 +39,8 @@ async function board(firstRead?: () => Promise<Response>) {
   const snapshot = state(9, { id: 7, currentTurn: 0, initiativeOrder: [0, 4],
     entityStates: [entity({ instanceId: 0, templateId: 101 }), entity({ instanceId: 4, templateId: 100 })] });
   server.use(
+    // The GM inspector opens the selected PC's sheet by itself; these tests do not read it.
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => HttpResponse.json({ error: "No sheet" }, { status: 404 })),
     http.get("/api/dnd5e/effects", () => json([effect])),
     http.get("/api/dnd5e/effects/suggestions/:id", ({ params }) =>
       json([{ effect, matchedSources: [], snapshot: { saves: [{ ...save, dc: params.id === "101" ? 17 : 12 }] } }])),

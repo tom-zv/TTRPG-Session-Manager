@@ -2,9 +2,9 @@ import { expect, test } from "vitest";
 import { applyRosterChange } from "./combat/roster.js";
 import type { RosterEdit } from "./combat/rosterRequest.js";
 import type { RosterState } from "./combat/rosterTypes.js";
-import type { DnD5eEntityState } from "./entity.js";
+import type { DnD5eEntityDetails, DnD5eEntityState } from "./entity.js";
 import { normalizeDnD5eEncounterState } from "./normalizeEncounterState.js";
-import { editPublicIdentity, publicIdentities, type IdentityProfile, type PublicIdentityEdit } from "./publicIdentity.js";
+import { disguisedDetails, editPublicIdentity, finalIdentities, playerIdentities, publicIdentities, resolvePublicIdentity, type IdentityProfile, type PublicIdentityEdit } from "./publicIdentity.js";
 import { entity, state } from "./testSupport.js";
 import { hpDisplayFor } from "./view.js";
 import { mergeSettings } from "../settings.js";
@@ -174,4 +174,57 @@ test("A copy whose template cannot be read is protected, and edits that do not f
   for (const edit of refused) expect(editPublicIdentity(board, 0, edit, profiles)).toBeNull();
   expect(editPublicIdentity(board, 99, { name: "Chest" }, profiles)).toBeNull();
   expect(editPublicIdentity(board, 0, { name: "Chest" }, new Map())).toBeNull();
+});
+
+test("The replayed edit always carries all three saved fields, so clearing a disguise is recorded as clearing it", () => {
+  const board = roster(MIMIC);
+  expect(resolvePublicIdentity(board, 0, { name: "Chest", icon: "chest" }, profiles)).toEqual({ type: "identity", instanceId: 0,
+    displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true, icon: "chest" } });
+  expect(resolvePublicIdentity(save(board, 0, { name: "Chest" }), 0, { name: null }, profiles)).toEqual({ type: "identity", instanceId: 0,
+    displayName: null, displayNameSource: null, publicIdentity: null });
+  expect(resolvePublicIdentity(board, 0, { name: " " }, profiles)).toBeNull();
+});
+
+test("A disguised creature's details keep only what the table rules need", () => {
+  const details: DnD5eEntityDetails = {
+    templateId: MIMIC, name: "Mimic", role: "creature", createdAt: "2026-01-01", ac: 12, hp: 58, hpFormula: "9d8 + 18", cr: "2",
+    creatureType: "monstrosity", typeTags: ["shapechanger"], imageUrl: "/images/mimic.png", speeds: { walk: 15 },
+    size: "Medium", alignment: "Neutral", source: "XMM", page: 217, imported: true, locallyEdited: false, controllerUserIds: [2],
+    abilityScores: { str: 17, dex: 12, con: 15, int: 5, wis: 13, cha: 8 }, senses: ["Darkvision 60 ft."],
+    traits: [{ name: "Adhesive", description: "The Mimic adheres" }], actions: [{ name: "Bite", description: "Mimic bite", actionType: "action" }],
+  };
+  const shown = disguisedDetails(details, "Chest");
+  expect(shown).toMatchObject({ templateId: MIMIC, name: "Chest", ac: 12, controllerUserIds: [2] });
+  expect(JSON.stringify(shown)).not.toMatch(/mimic|monstrosity|shapechanger|darkvision|adhesive|bite|XMM|217|58|9d8/i);
+});
+
+test("An ended fight reads what End recorded, and an older one never lets a later PC role lift a disguise", () => {
+  const board = save(roster(MIMIC, MIMIC, SEREN), 0, { name: "Chest" });
+  const now = new Map(profiles).set(MIMIC, { name: "Greater Mimic", role: "pc" });
+  const ended = { ...board, phase: "ended" as const, finalIdentities: finalIdentities(board.entityStates, profiles) };
+  expect(playerIdentities(ended, now)).toEqual(new Map(Object.entries(ended.finalIdentities).map(([id, identity]) => [Number(id), identity])));
+  expect(ended.finalIdentities).toMatchObject({ 0: { name: "Chest", disguised: true, role: "creature" },
+    1: { name: "Mimic", disguised: false, role: "creature" }, 2: { role: "pc" } });
+
+  const older = { ...ended, finalIdentities: undefined };
+  expect(playerIdentities(older, now).get(0)).toMatchObject({ name: "Chest", disguised: true, role: "npc" });
+  expect(playerIdentities(older, now, () => "pc").get(0)).toMatchObject({ disguised: false, role: "pc" });
+  const seated = { ...older, entityStates: older.entityStates.map(member => ({ ...member, pcCarryRevision: 1 })) };
+  expect(playerIdentities(seated, now).get(0)).toMatchObject({ disguised: false, role: "pc" });
+  // While the fight runs the template of the moment decides.
+  expect(playerIdentities({ ...ended, phase: "running" }, now).get(0)).toMatchObject({ disguised: false, role: "pc" });
+});
+
+test("A copy disguised under its automatic name counts with the others in sight and keeps the disguise until revealed or renamed", () => {
+  let board = add(add(add(roster(), MIMIC, { publicIdentity: { disguised: true, icon: "chest" }, hidden: true }), MIMIC,
+    { publicIdentity: { disguised: true } }), MIMIC);
+  expect(shown(board, 1)).toEqual({ name: "Mimic 1", disguised: true, art: token });
+  expect(shown(board, 2)).toEqual({ name: "Mimic 2", disguised: false, art: template });
+  board = change(board, { type: "edit", instanceId: 0, hidden: false });
+  expect([0, 1, 2].map(id => shown(board, id)?.name)).toEqual(["Mimic 1", "Mimic 2", "Mimic 3"]);
+  board = save(board, 1, { icon: "tent" });
+  expect(shown(board, 1)).toEqual({ name: "Mimic 2", disguised: true, art: { kind: "icon", icon: "tent" } });
+  expect(shown(save(board, 1, { name: "Crate" }), 1)).toMatchObject({ name: "Crate", disguised: true });
+  expect(shown(save(board, 1, { disguised: false }), 1)).toEqual({ name: "Mimic 2", disguised: false, art: template });
+  expect(shown(save(save(board, 1, { disguised: false }), 1, { name: "Crate" }), 1)).toMatchObject({ disguised: true });
 });

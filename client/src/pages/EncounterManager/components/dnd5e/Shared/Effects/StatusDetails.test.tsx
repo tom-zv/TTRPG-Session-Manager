@@ -108,7 +108,7 @@ test("a pinned inspector leaves removal on the picked tile, for just one source 
   const { user } = await board(snapshot);
   await user.click(button(/^Pin entity:/));
   await user.click(button(/^Lookout 7 ·/));
-  await user.click(button("Inspect Lookout 7 · Blinded ×2, Flash ×2"));
+  await user.click(button("Inspect Lookout 7 · Blinded ×2 from Flash (Seren), Flash (Lookout 4)"));
   const second = within(screen.getByRole("region", { name: "Flash application 4" }));
   expect(second.getByText(/Source · Lookout 4/)).toBeInTheDocument();
   expect(second.getAllByText(/2 remaining/)[0]).toBeInTheDocument();
@@ -209,7 +209,7 @@ test("a controller can adjust only the pending occurrence and loses the open con
   await user.click(screen.getByText("Override this check only"));
   act(() => { queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
     { 100: { ...scout, controllerUserIds: [], controllerRevision: 4 }, 101: seren }); });
-  await screen.findByLabelText("Inspect Scout 2 · Blinded, Flash");
+  await screen.findByLabelText("Inspect Scout 2 · Blinded from Flash (Seren)");
   expect(screen.queryByText(/Flash · #1 · check/)).toBeNull();
   expect(screen.queryByLabelText("Check DC")).toBeNull();
 });
@@ -743,9 +743,14 @@ describe("a publicly renamed source's preset name", () => {
       preset: { name: "Behir \u2014 Constrict", conditions: [{ name: "grappled" }] } } as EffectChange);
     snapshot.entityStates.find(m => m.instanceId === 8)!.hidden = true;
     board.effects = snapshot.effects;
+    // The live board gives a player only the combatants they are shown.
+    board.members = board.members.filter(m => m.instanceId !== 8);
     render(<EffectBoard.Provider value={board}><StatusBadges member={member} /></EffectBoard.Provider>);
-    const lines = (screen.getByRole("button", { name: /^Inspect/ }).getAttribute("title") ?? "").split("\n");
-    expect(lines.filter(line => line.startsWith("Constrict"))).toHaveLength(2);
+    const trigger = screen.getByRole("button", { name: /^Inspect/ });
+    // Each application is the named cause of its own condition icon, as this viewer may know it.
+    const causes = (trigger.getAttribute("title") ?? "").split("\n").map(line => /From ([^·]+)/.exec(line)?.[1].trim());
+    expect(causes).toHaveLength(2);
+    expect(causes).toEqual(["Constrict (Coiling Thing)", "Constrict (Unavailable combatant)"]);
     expect(document.body.innerHTML).not.toMatch(/Snake|Behir/);
   });
 });

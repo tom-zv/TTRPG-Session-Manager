@@ -21,6 +21,11 @@ const row = { id: 5, revision: 1, name: "Patrol", kind: "squad", campaignId: 1, 
 const socket = () => fakeSocket("/encounter");
 const view = (isGm = true) => <LiveEncounter system="dnd5e" campaignId={1} encounterId={12} isGm={isGm} />;
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
+/** Settings live under the Encounter menu. */
+const openSettings = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await button("Encounter"));
+  await user.click(await screen.findByRole("menuitem", { name: /^Settings/ }));
+};
 
 beforeEach(() => {
   server.use(...prepReads);
@@ -100,12 +105,11 @@ test("a losing edit survives a disconnect, pauses writes and clears when GM acce
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("one GM gear follows confirmed settings through setup updates and combat", async () => {
+test("one Settings entry follows confirmed settings through setup updates and combat", async () => {
   server.use(http.get("/api/dnd5e/encounters/12/history", () => json({
     encounterId: 12, version: 7, phase: "running", runId: "fight", entries: [], nextCursor: null,
   })));
   const { user, rerender } = await openLibrary();
-  const gear = () => screen.getByRole("button", { name: "Encounter settings" });
   const expiry = () => screen.getByRole("switch", { name: /Expiry/ });
   const confirmExpiry = (version: number, enabled: boolean) => {
     act(() => socket().serverEmit("encounter:operation", {
@@ -118,11 +122,10 @@ test("one GM gear follows confirmed settings through setup updates and combat", 
   confirmExpiry(4, false);
   expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
   await user.keyboard("{Escape}");
-  const trigger = gear();
-  await user.click(trigger);
+  await openSettings(user);
   expect(expiry()).not.toBeChecked();
   confirmExpiry(5, true);
-  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("dialog", { name: "Encounter settings" })).toBeVisible();
   expect(expiry()).toBeChecked();
   confirmExpiry(6, false);
   expect(expiry()).not.toBeChecked();
@@ -131,10 +134,10 @@ test("one GM gear follows confirmed settings through setup updates and combat", 
     encounterId: 12, version: 7, operationId: "start", appliedEvents: [{ type: "startCombat", values: {} }],
   }));
   expect(screen.queryByRole("button", { name: "Encounter library" })).toBeNull();
-  await user.click(gear());
+  await openSettings(user);
   expect(expiry()).not.toBeChecked();
   rerender(view(false));
-  expect(screen.queryByRole("button", { name: "Encounter settings" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Encounter" })).toBeNull();
   expect(screen.queryByRole("dialog", { name: "Encounter settings" })).toBeNull();
 });
 
@@ -143,7 +146,7 @@ test("Apply sends all eight edits to the open board and a late ack cannot reopen
   const { rerender } = renderWithProviders(view(), {
     user: testUser(), campaigns: [testCampaign()], route: "/encounter-manager/1/12",
   });
-  await user.click(await button("Encounter settings"));
+  await openSettings(user);
   for (const toggle of screen.getAllByRole("switch")) await user.click(toggle);
   await user.click(await button("Hidden"));
   expect(socket().emitsOf("encounter:request")).toHaveLength(0);
@@ -160,7 +163,7 @@ test("Apply sends all eight edits to the open board and a late ack cannot reopen
   await act(async () => { socket().ack("encounter:request", { success: true }); });
   expect(screen.queryByRole("dialog", { name: "Encounter settings" })).toBeNull();
   rerender(view());
-  await user.click(await button("Encounter settings"));
+  await openSettings(user);
   expect(await button("Status")).toHaveAttribute("aria-pressed", "true");
   expect(await button("Apply to encounter")).toBeDisabled();
 });

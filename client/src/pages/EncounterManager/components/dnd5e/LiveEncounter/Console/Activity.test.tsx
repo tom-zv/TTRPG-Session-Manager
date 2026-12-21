@@ -20,7 +20,7 @@ const page = (summary: string, version = 5, runId = "first"): EncounterHistory =
   nextCursor: { runId, beforeVersion: version },
 });
 
-test("the viewer's expanded tab survives reopening and falls back when its content disappears", async () => {
+test("the GM reopens with tools closed and a disappearing tool falls back to Activity", async () => {
   server.use(http.get(url, () => json(page("Healing 4"))));
   const user = userEvent.setup();
   const board = <Console {...scope} slots={{ Pending: <p>Check save</p> }} />;
@@ -29,7 +29,9 @@ test("the viewer's expanded tab survives reopening and falls back when its conte
   await user.click(screen.getByRole("button", { name: "Pending" }));
   first.unmount();
   const second = renderWithProviders(board);
-  expect(screen.getByText("Check save")).toBeInTheDocument();
+  expect(screen.queryByText("Check save")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Pending" }));
+  expect(screen.getByText("Check save")).toBeVisible();
   second.rerender(<Console {...scope} />);
   expect(await screen.findByRole("heading", { name: "Round 2" })).toBeInTheDocument();
   second.unmount();

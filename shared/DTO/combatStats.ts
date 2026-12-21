@@ -68,7 +68,8 @@ export interface CombatEventRecord {
   targetInstanceId: number;
   targetEntityId: number | null;
   targetName: string;
-  targetRole: CombatantRole;
+  /** Null for players when the target is disguised, like `targetEntityId`. Always recorded for the GM. */
+  targetRole: CombatantRole | null;
   /** Null on records from before sides were kept, and for a PC the board calls an enemy only by default. */
   targetSide: Affiliation | null;
   targetGroup: CombatEventGroup | null;
@@ -152,6 +153,8 @@ export interface EncounterCombatStats {
   combatants: CombatantStatsRow[];
   attribution: AttributionSummary;
   events: CombatEventRecord[];
+  /** For a player's board of a fight that ended before identities were kept: who in sight its records say was a PC. */
+  recordedPcs?: number[];
 }
 
 export interface CampaignCombatStats {

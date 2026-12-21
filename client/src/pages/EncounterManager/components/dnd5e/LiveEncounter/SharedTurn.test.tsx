@@ -10,6 +10,7 @@ import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsCon
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
+import { notesRead } from "src/test/msw/prepReads.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { ENCOUNTER_KEYS } from "../../../api/dnd5e/encounters/query/keys.js";
@@ -53,30 +54,30 @@ function deliver(version: number, event: DnD5eEncounterEvent) {
 }
 afterEach(() => resetFakeSockets());
 
-function board(snapshot = fight(), isGm = true, width = 1440) {
+function board(snapshot = fight(), isGm = true, width = 1440, userId = isGm ? 1 : 2) {
   installLayoutApis();
   installMatchMedia(width);
   server.use(
     previewHandler(() => snapshot.version),
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
-    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...encounter, id: snapshot.id }] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
-    http.get("/api/dnd5e/encounters/7/history", () => json({
-      encounterId: 7, version: snapshot.version, phase: "running", runId: fightId, entries: [], nextCursor: null,
+    http.get(`/api/dnd5e/encounters/${snapshot.id}/history`, () => json({
+      encounterId: snapshot.id, version: snapshot.version, phase: "running", runId: fightId, entries: [], nextCursor: null,
     })),
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(snapshot) }));
   socket().autoAck("encounter:leave", () => ({ success: true }));
   socket().autoAck("encounter:request", () => ({ success: true }));
-  const { queryClient } = renderWithProviders(
+  const { queryClient, unmount } = renderWithProviders(
     <KeyboardShortcutsProvider>
-      <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm={isGm}
+      <LiveEncounter system="dnd5e" campaignId={1} encounterId={snapshot.id} isGm={isGm}
         playerBoard={isGm ? undefined : { details: encounter }} />
     </KeyboardShortcutsProvider>,
-    { route: isGm ? "/encounter-manager/1/7" : "/encounter-manager/1", campaigns: [campaign],
-      user: testUser({ id: isGm ? 1 : 2, isGm }) },
+    { route: isGm ? `/encounter-manager/1/${snapshot.id}` : "/encounter-manager/1", campaigns: [campaign],
+      user: testUser({ id: userId, isGm }) },
   );
-  return { user: userEvent.setup(), queryClient };
+  return { user: userEvent.setup(), queryClient, unmount };
 }
 
 const inspector = () => within(screen.getByRole("complementary", { name: "Stat block" }));
@@ -175,6 +176,8 @@ test("the desktop player loses and regains the whole grant independently of sour
   await waitFor(() => expect(button()).toBeEnabled());
   await user.keyboard("jp");
   expect(inspector().getByText("Scout 2")).toBeVisible();
+  expect(inspector().queryByRole("navigation", { name: "Inspector references" })).toBeNull();
+  expect(inspector().getByRole("button", { name: /^Unpin entity:/ })).toBeVisible();
   function control(controllerUserIds: number[], controllerRevision: number) {
     act(() => queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
       { 100: { ...scout, controllerRevision, controllerUserIds }, 101: seren }));
@@ -401,4 +404,160 @@ test("hiding a combatant takes the rows naming it from a player while the next p
   await screen.findByText("Next: Hidden combatant");
   expect(document.body).not.toHaveTextContent(/Seren/);
   held.resolve();
+});
+
+test("the GM starts at 63 percent and can move the divider with the keyboard", async () => {
+  // Give both panels a measurable width, with DOM order resolving their positions in jsdom.
+  using width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get");
+  width.mockReturnValue(674);
+  const { user } = board();
+  await screen.findByText("Next: Seren");
+  const divider = screen.getByRole("separator");
+  expect(divider).toHaveAttribute("aria-valuenow", "63");
+  divider.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(Number(divider.getAttribute("aria-valuenow"))).toBeGreaterThan(63);
+});
+
+test("returning from a short card restores the long card's last scroll before layout clamped it", async () => {
+  const { user } = board();
+  await screen.findByText("Next: Seren");
+  const reader = inspector().getByRole("region", { name: "Combatant reader" });
+  // jsdom has no layout. Only the long card can report a nonzero position.
+  let offset = 0;
+  Object.defineProperty(reader, "scrollTop", {
+    configurable: true,
+    get: () => reader.textContent?.includes("Lookout 4") ? offset : 0,
+    set: (value: number) => { offset = value; },
+  });
+  reader.scrollTop = 400;
+  fireEvent.scroll(reader);
+  await user.keyboard("j");
+  expect(within(reader).getByText("Lookout 7")).toBeVisible();
+  expect(reader.scrollTop).toBe(0);
+  fireEvent.scroll(reader);
+  await user.keyboard("k");
+  expect(reader.scrollTop).toBe(400);
+});
+
+test("burial keeps a reference while removal and parking retire only the affected copies", async () => {
+  const { user } = board();
+  await screen.findByText("Next: Seren");
+  await user.keyboard("pjpjp");
+  const pinNames = () => inspector().getAllByRole("button", { name: /^Pinned ·/ }).map(button => button.textContent);
+  expect(pinNames()).toEqual(["Pinned · Lookout 4", "Pinned · Lookout 7", "Pinned · Lookout 8"]);
+  deliver(1, { type: "moveToGrave", values: { targetId: 8 } });
+  await screen.findByText(/Lookout 8 moved to the grave/);
+  expect(inspector().getByRole("button", { name: "Pinned · Lookout 8", pressed: true })).toBeVisible();
+  deliver(2, { type: "removeEntity", values: { instanceId: 7 } });
+  await waitFor(() => expect(pinNames()).toEqual(["Pinned · Lookout 4", "Pinned · Lookout 8"]));
+  deliver(3, { type: "rosterChange", values: { type: "park", memberIds: [4] } });
+  await waitFor(() => expect(pinNames()).toEqual(["Pinned · Lookout 8"]));
+  expect(inspector().getByText("Lookout 8")).toBeVisible();
+});
+
+test("1589 · advance ends a peek and selection, preserving the chosen copy, reading position and action source", async () => {
+  const { user } = board();
+  await screen.findByText("Next: Seren");
+  const reader = inspector().getByRole("region", { name: "Combatant reader" });
+  await user.keyboard("p");
+  reader.scrollTop = 137;
+  fireEvent.scroll(reader);
+  await user.keyboard("jp");
+  expect(reader.scrollTop).toBe(0);
+  const first = inspector().getByRole("button", { name: "Pinned · Lookout 4" });
+  fireEvent.keyDown(window, { key: "[" });
+  expect(first).toHaveAttribute("aria-pressed", "true");
+  expect(reader.scrollTop).toBe(137);
+  await user.keyboard("k");
+  expect(inspector().getByText("Seren")).toBeVisible();
+  await user.click(screen.getByLabelText("Select group Scouts"));
+  await user.keyboard("h5");
+  deliver(1, { type: "nextTurn", values: {} });
+  await screen.findByText("Current turn: Seren");
+  expect(first).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("Target amount")).toHaveValue("5");
+  expect(screen.getByText(/Turn changed/)).toHaveTextContent(/Scouts/);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("group", { name: "Board selection" })).toBeNull();
+  await user.click(inspector().getByLabelText("Unpin Lookout 7"));
+  await user.click(inspector().getByLabelText("Unpin Lookout 4"));
+  expect(inspector().queryByRole("navigation")).toBeNull();
+  expect(inspector().getByText("Seren")).toBeVisible();
+});
+
+test("pins reopen only for the same GM and encounter, while Focus requires a fresh choice", async () => {
+  const first = board();
+  await screen.findByText("Next: Seren");
+  await first.user.keyboard("pjp");
+  await first.user.click(screen.getByRole("button", { name: "Focus" }));
+  expect(screen.getByRole("button", { name: "Focus", pressed: true })).toBeVisible();
+  first.unmount();
+  for (const [id, userId] of [[8, 1], [7, 3], [7, 1]]) {
+    resetFakeSockets();
+    const visit = board({ ...fight(), id }, true, 1440, userId);
+    await screen.findByText("Next: Seren");
+    expect(screen.getByRole("button", { name: "Focus", pressed: false })).toBeVisible();
+    expect(inspector().queryAllByRole("button", { name: /^Pinned ·/ })).toHaveLength(id === 7 && userId === 1 ? 2 : 0);
+    visit.unmount();
+  }
+});
+
+test("one tool switches over two drafts and consumes dismissal without saving notes or clearing work", async () => {
+  server.use(notesRead);
+  const snapshot = fight();
+  for (let id = 9; id < 20; id++) snapshot.entityStates.push({ ...copy(id), inReserve: true });
+  snapshot.nextInstanceId = 20;
+  const { user } = board(snapshot);
+  await screen.findByText("Next: Seren");
+  await user.click(screen.getByLabelText("Select group Scouts"));
+  await user.keyboard("h5");
+  await user.click(screen.getByRole("button", { name: "Set aside" }));
+  await user.click(screen.getByRole("button", { name: "Damage" }));
+  await user.keyboard("6");
+  const tools = within(screen.getByRole("region", { name: "Encounter console" }));
+  const notes = tools.getByRole("button", { name: "Notes" });
+  expect(tools.getByText("Draft · damage")).toBeVisible();
+  expect(tools.getByText("Held · heal")).toBeVisible();
+  await user.click(notes);
+  await user.type(await tools.findByLabelText("Private GM notes"), "Watch the bridge");
+  const reserves = tools.getByRole("button", { name: "Reserves 12" });
+  await user.click(reserves);
+  expect(tools.queryByLabelText("Private GM notes")).toBeNull();
+  expect(tools.getByRole("region", { name: "Reserves" })).toBeVisible();
+  await user.click(tools.getByLabelText("Dismiss encounter tool"));
+  expect(reserves).toHaveFocus();
+  expect(screen.getByLabelText("Target amount")).toHaveValue("6");
+  await user.click(notes);
+  expect(await tools.findByLabelText("Private GM notes")).toHaveValue("Watch the bridge");
+  await user.keyboard("{Escape}");
+  expect(notes).toHaveFocus();
+  expect(screen.getByLabelText("Target amount")).toHaveValue("6");
+  await user.click(notes);
+  await user.click(notes);
+  expect(tools.queryByRole("region")).toBeNull();
+  expect(request()).toBeUndefined();
+});
+
+test("damage, heal and clear keys still work while the inspector shows the selected PC's own sheet", async () => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates.find(member => member.instanceId === 0)!, { role: "pc" });
+  const { user } = board(snapshot);
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, { ...seren, role: "pc" }] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => apiError(404, "Not found")),
+  );
+  await user.click(await screen.findByRole("button", { name: "Seren" }));
+  const sheet = await screen.findByRole("dialog", { name: "Seren" });
+  await user.keyboard("{Control>}");
+  await user.click(screen.getByRole("button", { name: "Seren" }));
+  await user.keyboard("{/Control}");
+  await user.keyboard("d");
+  expect(await screen.findByRole("button", { name: "Cancel" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument());
+  expect(sheet).toBeInTheDocument();
+  expect(screen.getByText(/1 selected/)).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByText(/1 selected/)).not.toBeInTheDocument());
 });

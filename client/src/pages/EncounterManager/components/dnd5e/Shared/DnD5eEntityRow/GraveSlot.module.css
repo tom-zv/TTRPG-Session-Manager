@@ -1,0 +1,39 @@
+.slot {
+  --grave-size: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--grave-size);
+  block-size: var(--grave-size);
+}
+
+.tile {
+  --grave-size: 24px;
+}
+
+.button {
+  inline-size: 100%;
+  block-size: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border-color) 65%);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: color-mix(in srgb, var(--text-secondary) 70%, var(--danger) 30%);
+}
+
+.button:hover:not(:disabled) {
+  background: rgba(var(--danger-rgb), 0.16);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
+}

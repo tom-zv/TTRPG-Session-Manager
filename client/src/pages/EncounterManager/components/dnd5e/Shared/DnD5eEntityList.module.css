@@ -59,7 +59,7 @@
 
   .entityRows:has(> :is([data-compact-row], [data-turn-group])) {
     container-type: inline-size;
-    gap: 3px;
+    gap: 1px;
     padding-block: 3px;
   }
 

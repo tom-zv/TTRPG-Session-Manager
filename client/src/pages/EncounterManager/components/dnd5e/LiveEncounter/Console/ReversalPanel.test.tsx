@@ -32,10 +32,10 @@ test("the GM can undo one older hit or the turn while leaving a newer heal alone
   server.use(http.get(url, () => json(page(heal, turn, hit))));
   const confirm = vi.fn(async () => true);
   const user = userEvent.setup();
-  renderWithProviders(<Console {...scope} confirm={confirm} turnSlot={document.body} />);
-  await user.click(await button("Undo turn"));
-  await user.click(await button("Confirm undo"));
+  renderWithProviders(<Console {...scope} confirm={confirm} />);
   await expand(user);
+  await user.click(await button(/Undo #6/));
+  await user.click(await button("Confirm undo"));
   await user.click(await button(/Undo #5/));
   const dialog = screen.getByRole("dialog");
   expect(dialog).toHaveTextContent("Damage 8 · Wolf");
@@ -127,7 +127,7 @@ test("player options follow the filtered entries and disappear on loss of contro
   expect(confirm).not.toHaveBeenCalled();
 });
 
-test("collapsed redo lists all original targets and ended activity has no corrections", async () => {
+test("Activity redo lists all original targets and ended activity has no corrections", async () => {
   const redo = preview("redo", "turn", "hit");
   const undone = (entry: HistoryEntry): HistoryEntry => ({
     ...entry, isEffective: false, correction: { ok: true, preview: redo },
@@ -137,13 +137,13 @@ test("collapsed redo lists all original targets and ended activity has no correc
   const user = userEvent.setup();
   const confirm = vi.fn(async () => true);
   const { queryClient } = renderWithProviders(<Console {...scope} confirm={confirm} />);
-  await user.click(await button("Redo"));
+  await expand(user);
+  await user.click(await button(/Redo #6/));
   expect(within(screen.getByRole("dialog")).getAllByRole("listitem")).toHaveLength(2);
   await user.click(await button("Confirm redo"));
   expect(confirm.mock.calls).toEqual([[redo]]);
   ended = true;
   await act(async () => { await queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.stats(3) }); });
-  await expand(user);
   expect(await screen.findByText(/Wolf/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Undo|Redo|rewind/i })).toBeNull();
 });

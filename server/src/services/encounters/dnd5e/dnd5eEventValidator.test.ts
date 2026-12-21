@@ -125,6 +125,15 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["no change at all", roster({ type: "edit", instanceId: 1 })],
     ["an unknown affiliation", roster({ type: "edit", instanceId: 1, affiliation: "boss" })],
   ] },
+  { type: "roster identity", valid: roster({ type: "identity", instanceId: 1, name: "Chest", disguised: true, icon: "game-icons:chest" }), invalid: [
+    ["no change at all", roster({ type: "identity", instanceId: 1 })],
+    ["a blank name", roster({ type: "identity", instanceId: 1, name: " " })],
+    ["a disguise that is not a choice", roster({ type: "identity", instanceId: 1, disguised: null })],
+    ["an icon that is markup", roster({ type: "identity", instanceId: 1, icon: "<svg>" })],
+    ["an icon key past the limit", roster({ type: "identity", instanceId: 1, icon: "a".repeat(65) })],
+    ["fields only the server writes", roster({ type: "identity", instanceId: 1, displayName: "Chest", displayNameSource: "automatic" })],
+  ] },
+  { type: "roster identity reset", valid: roster({ type: "identity", instanceId: 1, name: null, icon: null }), invalid: [["another member's edit fields", roster({ type: "identity", instanceId: 1, name: null, hidden: false })]] },
   { type: "roster initiative", valid: roster({ type: "initiative", instanceId: 1, initiative: null }), invalid: [["NaN", roster({ type: "initiative", instanceId: 1, initiative: Number.NaN })]] },
   { type: "roster group", valid: roster({ type: "group", memberIds: [1, 2], name: "Pack", rollerId: 1 }), invalid: [
     ["a repeated member", roster({ type: "group", memberIds: [1, 1], name: "Pack", rollerId: 1 })],

@@ -38,6 +38,14 @@ function answerTo(url: URL, overrides: Partial<DamagePreview> = {}): DamagePrevi
   };
 }
 
+/**
+ * Lets everything already under way finish. It counts turns of the event loop, not milliseconds: on a busy machine
+ * a short timer can be due before the answer has been read.
+ */
+const turns = async (count = 40) => {
+  for (let turn = 0; turn < count; turn++) await new Promise(done => setTimeout(done, 0));
+};
+
 type Asked = { url: URL; token: string | null; respond: (response?: Response) => Promise<void> };
 let asked: Asked[];
 /** Answers at once when set. Otherwise each request waits for its own `respond`. */
@@ -53,7 +61,7 @@ beforeEach(() => {
       url, token: request.headers.get("Authorization"),
       respond: (response = json({ ...answerTo(url) })) => act(async () => {
         resolve(response);
-        await new Promise(done => setTimeout(done, 5));
+        await turns();
       }),
     });
     if (respondNow) resolve(respondNow(url, asked.length));
@@ -61,7 +69,7 @@ beforeEach(() => {
   }));
 });
 
-const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+const settle = () => act(() => turns());
 const requests = (count: number) => waitFor(() => expect(asked).toHaveLength(count));
 
 function renderPreview(input: DamagePreviewInput | null = hit(), user = player) {

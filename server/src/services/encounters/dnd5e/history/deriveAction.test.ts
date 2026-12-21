@@ -51,7 +51,8 @@ test("A player hit retains the in-play authorizing PC even without combat credit
   const { action } = record([damage(0, 2)], false);
   expect(action).toMatchObject({ source: "player", actorUserId: 7 });
   expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:1", "grave:1", "entity:1", "settings:automation"]));
-  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Old Merchant", role: "pc", hidden: false });
+  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Old Merchant", role: "pc", hidden: false,
+    identity: { name: "Old Merchant", disguised: false, art: { kind: "template" } } });
 });
 
 test("A hidden source remains protected after reveal and removal in the same batch", () => {
@@ -63,7 +64,8 @@ test("A hidden source remains protected after reveal and removal in the same bat
     { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "exact" } } } },
     removeEntity(1),
   ]);
-  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Old Merchant", role: "pc", hidden: true });
+  expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Old Merchant", role: "pc", hidden: true,
+    identity: { name: "Old Merchant", disguised: false, art: { kind: "template" } } });
   expect(action.visibility.monsterHp).toBe("hidden");
   expect(action.changes).toContainEqual({
     scope: "entity", instanceId: 1, before: expect.objectContaining(encounterEntity(1, { displayName: "Old Merchant" })), after: null, index: 1,
@@ -223,4 +225,17 @@ test("A player's fully prevented hit is one damage action with its authorizing P
   expect(action.participants.map(row => row.instanceId)).toEqual([0, 1]);
   expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:0", "hidden:1", "grave:1"]));
   expect(combatEvents).toEqual([]);
+});
+
+test("An action keeps the identity its participants had before it", () => {
+  const board = normalize(encounterState([encounterEntity(0, { displayName: undefined }),
+    encounterEntity(1, { displayName: "Lurker", hidden: true })]));
+  const disguise: DnD5eEncounterEvent = { type: "rosterChange", values: { type: "identity", instanceId: 0,
+    displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true, icon: "chest" } } };
+  const chest = { name: "Chest", disguised: true, art: { kind: "icon", icon: "chest" } };
+  const named = record([disguise], true, board).action;
+  expect(named.participants).toMatchObject([{ instanceId: 0, identity: { name: "Template 100", disguised: false } }]);
+  expect(named.writeKeys).toContain("entity:0");
+  if (disguise.type === "rosterChange") replayRosterChange(board, disguise.values);
+  expect(record([damage(0, 1)], true, board).action.participants).toMatchObject([{ publicName: "Chest", identity: chest }]);
 });

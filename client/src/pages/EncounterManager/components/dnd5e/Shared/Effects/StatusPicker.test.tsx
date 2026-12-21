@@ -285,17 +285,16 @@ test.each([true, false])("pending save inspection follows current control (GM %s
     act(() => { queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
       { 100: scout, 101: { ...seren, controllerUserIds, controllerRevision } }); });
   expect(button(gm ? "Inspect Seren · Pending save, Prone" : "Inspect Seren · Prone"))
-    .toHaveTextContent(gm ? "+1" : "Prone");
+    .toHaveAttribute("title", expect.stringContaining("Prone"));
   control([2], 4);
   const inspect = await screen.findByLabelText("Inspect Seren · Pending save, Prone");
   expect(inspect.title).toContain("Pending save");
-  expect(inspect).toHaveTextContent("+1");
   await user.click(inspect);
   expect(within(screen.getByRole("dialog")).getByText("Pending save")).toBeInTheDocument();
   control([], 5);
   await screen.findByLabelText(gm ? "Inspect Seren · Pending save, Prone" : "Inspect Seren · Prone");
   expect(inspect.title.includes("Pending save")).toBe(gm);
-  expect(inspect).toHaveTextContent(gm ? "+1" : "Prone");
+  expect(inspect).toHaveAttribute("title", expect.stringContaining("Prone"));
   expect(!!screen.queryByText("Pending save")).toBe(gm);
 });
 
@@ -755,4 +754,87 @@ test("a refusal that follows a board that really moved still needs the review be
   expect(requests()).toHaveLength(1);
   await user.click(button("Use current board"));
   expect(button("Apply")).toBeEnabled();
+});
+
+const chestFight = (disguised: boolean) => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates[1], { displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised } });
+  return snapshot;
+};
+
+test("Same creature never pairs a disguised copy with its siblings for a player, from either side", async () => {
+  const { user } = await board(false, chestFight(true));
+  const picked = () => screen.getAllByRole("checkbox", { checked: true }).map(box => box.getAttribute("aria-label"));
+  const same = () => user.selectOptions(screen.getByLabelText("Selection shortcuts"), "Same creature");
+  await user.click(screen.getByLabelText("Select Scout 1"));
+  await same();
+  expect(picked()).toEqual(["Select Scout 1", "Select Scout 2"]);
+  await user.click(button("Clear"));
+  await user.click(screen.getByLabelText("Select Chest"));
+  await same();
+  expect(picked()).toEqual(["Select Chest"]);
+});
+
+test("Same creature still includes a disguised copy for the GM", async () => {
+  const { user } = await board(true, chestFight(true));
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Clear"));
+  screen.getByRole("button", { name: "Lookout 4" }).focus();
+  await user.keyboard(" ");
+  await user.selectOptions(screen.getByLabelText("Selection shortcuts"), "Same creature");
+  expect(screen.getByRole("group", { name: "Board selection" })).toHaveTextContent("3 selected");
+});
+
+test("a disguise withholds the source's suggestions and drops one already chosen, keeping the library", async () => {
+  const { user } = await board(false, chestFight(false));
+  let asked = 0;
+  server.use(http.get("/api/dnd5e/effects/suggestions/100", () => {
+    asked++;
+    return json([{ effect: { ...bless, id: 43, preset: { name: "Scout \u2014 Net" } }, matchedSources: [], snapshot: { saves: [] } }]);
+  }));
+  await openEffects(user);
+  await user.selectOptions(screen.getByLabelText("Effect source"), "4");
+  await user.click(await screen.findByText("Scout \u2014 Net"));
+  expect(button("Apply")).toBeVisible();
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: 7, operationId: "op-1", version: 1, createdAt: encounter.createdAt, appliedEvents: [{ type: "rosterChange", values: {
+      type: "identity", instanceId: 4, displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true } } }],
+  }));
+  await screen.findByText("Bless");
+  expect(screen.queryByText(/Net|Suggested/)).toBeNull();
+  const before = asked;
+  await user.click(button("Refresh"));
+  await screen.findByText("Bless");
+  expect(asked).toBe(before);
+  expect(requests()).toHaveLength(0);
+});
+
+test.each([
+  ["a disguised source", false, true, false],
+  ["a disguised source since switched to manual tracking", false, true, true],
+  ["a source the player knows", false, false, false],
+  ["a disguised source, for the GM", true, true, false],
+] as const)("Active on tells of a creature's preset only as far as its public name does: %s", async (_case, gm, disguised, manual) => {
+  const known = gm || !disguised;
+  const snapshot = chestFight(disguised);
+  const normalized = normalizeDnD5eEncounterState(snapshot);
+  const swallow = { ...bless, id: 43, preset: { name: "Kraken \u2014 Swallow" } };
+  let effects = changeEffects(normalized.effects!, normalized, { type: "apply", source: 4, origin: { id: 43, revision: 3 },
+    targets: [{ instanceId: 7 }], preset: swallow.preset })!;
+  if (manual) {
+    const [{ id: applicationId, revision }] = effects.applications;
+    effects = changeEffects(effects, normalized, { type: "edit", applicationId, revision, source: "manual" })!;
+  }
+  const { user } = await board(gm, { ...snapshot, effects });
+  server.use(http.get("/api/dnd5e/effects", () => json([swallow, { ...bless, id: 44, preset: { name: "Worm \u2014 Swallow" } }])));
+  await user.click(button(`Conditions and effects for ${gm ? "Lookout 7" : "Scout 1"}`));
+  await user.click(button("Effects"));
+  await user.click(button("Refresh"));
+  const activeOn = async (name: string) => {
+    await user.click(await within(screen.getByLabelText("Effect targets")).findByRole("button", { name }));
+    const shown = !!screen.queryByText(/^Active on/);
+    await user.click(button("Back to library"));
+    return shown;
+  };
+  expect([await activeOn("Kraken \u2014 Swallow"), await activeOn("Worm \u2014 Swallow")]).toEqual([known, false]);
 });

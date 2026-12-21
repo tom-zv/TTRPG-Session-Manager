@@ -78,9 +78,12 @@ export const globalHandler = {
       }));
     },
 
-    endCombat(state) {
+    endCombat(state, event) {
       if (state.phase !== "running") return;
       state.phase = "ended";
+      const { identities } = event.values;
+      if (identities) state.finalIdentities = identities;
+      else delete state.finalIdentities;
     },
 
     advanceTurn() {
@@ -120,6 +123,7 @@ export const globalHandler = {
         roster: { ...board.roster, blanksLast: undefined, groups }, entityStates,
       }));
       delete state.secondaryPcIds;
+      delete state.finalIdentities;
     },
     updateEncounterSettings(state, event) {
       state.settings = mergeSettings(state.settings, event.values.patch);

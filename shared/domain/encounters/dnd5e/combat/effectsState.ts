@@ -20,6 +20,8 @@ export interface EffectApplication {
   revision: number;
   readonly preset?: { id: number; revision: number };
   source: ApplicationSource;
+  /** Combatants that were the source before an edit. Its text can still name them, whatever tracks it now. */
+  formerSources?: number[];
   /** Selected variant and resolved values only. No library ownership or sharing data. */
   snapshot: EffectSnapshot;
   /** Frozen on application. Older entries always included the standard implications. */

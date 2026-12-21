@@ -8,12 +8,14 @@ import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { EditableField } from "src/components/FormControls/index.js";
 import { EntityHpStats } from "./EntityHpStats.js";
 import { EntityRowLiveActions } from "./EntityRowLiveActions.js";
-import { EntityRowSecondaryActions } from "./EntityRowSecondaryActions.js";
+import { CombatantMenu } from "../Menus/CombatantMenu.js";
 import { DeathSaveTracker } from "./DeathSaveTracker.js";
 import { EntityVitalBadge } from "./EntityVitalBadge.js";
 import { ReactionMark } from "./ReactionMark.js";
 import { InlineConfirm } from "./InlineConfirm.js";
 import { RowSelectionMarker } from "./RowSelectionMarker.js";
+import { CreatureMark } from "./CreatureMark.js";
+import { GraveSlot } from "./GraveSlot.js";
 import { getVitalStatus, isAwaitingBurial } from "./vitalStatus.js";
 import { isFromNestedControl } from "./rowEvents.js";
 import type { RosterContext } from "../GroupRow.js";
@@ -48,6 +50,8 @@ type DnD5eEntityRowProps = {
   onSelect?: (entityId: number) => void;
   isPinned?: boolean;
   onTogglePin?: () => void;
+  /** How many condition icons fit (the last becomes +N). */
+  conditionSlots?: number;
 };
 
 const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
@@ -71,6 +75,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   onSelect,
   isPinned,
   onTogglePin,
+  conditionSlots,
 }) => {
   const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
   const [showSecondaryActions, setShowSecondaryActions] = useState(false);
@@ -158,6 +163,8 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const secondaryActionsId = `entity-secondary-actions-${entity.instanceId}`;
 
 
+  const selectionMarker = <RowSelectionMarker isActive={isActive} isPinned={isPinned} onTogglePin={onTogglePin} />;
+
   const rowClassName = [
     styles.entityRow,
     targets && targetStyles.row,
@@ -219,16 +226,13 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
       <div className={styles.entityRowTop}>
         <div className={styles.entityIdentity}>
-          {gmView && (
-            <span className={styles.affiliation} title={affiliation} aria-hidden="true">
-              {affiliation[0].toUpperCase()}
-            </span>
-          )}
+          <CreatureMark affiliation={gmView ? affiliation : undefined} />
           <h3 className={styles.entityName} title={entityName}>
             {canMutate && targets ? <button type="button" data-roster-target={entity.instanceId}
               aria-keyshortcuts="ArrowUp ArrowDown Space Shift+Space Enter"
               onClick={handleSelectRow}>{entityName}</button> : entityName}
           </h3>
+          {isSelected && !targets?.draft && gmView && selectionMarker}
           {vitalStatus && <EntityVitalBadge status={vitalStatus} />}
           {entity.hidden && (
             <span className={styles.hiddenBadge} title="Players do not see this entity">
@@ -291,7 +295,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           onTempHpChange={canMutate && !tempEditor ? undefined : handleTempHpChange}
         />
 
-        <StatusBadges member={entity} className={styles.entityConditions} />
+        <StatusBadges member={entity} className={styles.entityConditions} slots={conditionSlots} />
 
         {showReaction && <ReactionMark used={!!entity.reactionUsed} onMark={markReaction} locked={!!marking}
           recovery={marking?.id === entity.instanceId && marking.reading ? { reading: true, failed: marking.failed, retry: () => targets?.reread() } : undefined} />}
@@ -300,14 +304,16 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           <EntityRowLiveActions
             targets={canMutate ? targets : undefined}
             entity={canMutate && entity.privateLabel ? { ...entity, displayName: entity.privateLabel } : entity}
-            canMutate={canMutate}
             canAdjustHp={canAdjustHp}
             hpDisplay={hpDisplay}
             actionSource={actionSource}
             guardSelfDamage={guardSelfDamage}
             actions={actions}
-            offerBurial={offerBurial}
           />
+        )}
+
+        {isLive && !readOnly && gmView && canMutate && (
+          <GraveSlot entityName={entityName} offered={offerBurial} onMove={() => actions.combat.moveToGrave(entity.instanceId)} />
         )}
       </div>
 
@@ -318,12 +324,13 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             successes={entity.deathSaveSuccesses}
             failures={entity.deathSaveFailures}
             onChange={canControl ? handleDeathSavesChange : undefined}
+            compact={gmView}
           />
         </div>
       )}
 
       {canMutate && showSecondaryActions && (
-        <EntityRowSecondaryActions
+        <CombatantMenu
           roster={roster}
           id={secondaryActionsId}
           entity={entity}
@@ -335,9 +342,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         />
       )}
 
-      {isSelected && !targets?.draft && (
-        <RowSelectionMarker isActive={isActive} isPinned={isPinned} onTogglePin={onTogglePin} />
-      )}
+      {isSelected && !targets?.draft && !gmView && selectionMarker}
     </div>
   );
 };

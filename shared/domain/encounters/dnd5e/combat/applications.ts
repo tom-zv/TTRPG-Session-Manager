@@ -435,6 +435,10 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       app.snapshot = updated;
       if (change.source !== undefined) {
         if (typeof change.source === "number" && !available(change.source)) return null;
+        const { source, formerSources = [] } = app;
+        if (typeof source === "number" && source !== change.source && !formerSources.includes(source)) {
+          app.formerSources = [...formerSources, source];
+        }
         app.source = change.source;
       }
       if (!configureClocks(app, board, !!(change.refresh || change.overrides?.duration))) return null;

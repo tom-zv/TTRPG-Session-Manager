@@ -1,6 +1,6 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { useOrderedEntities } from "../../../hooks/dnd5e/useOrderedEntities.js";
-import React, { useCallback } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { DnD5eEntityRow } from "./DnD5eEntityRow/DnD5eEntityRow.js";
@@ -81,6 +81,21 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
 
   const orderedEntities = useOrderedEntities(entities, initiativeOrder);
 
+  // A narrow pane gives the conditions two slots instead of four, so every control keeps its place.
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const [slotsPerRow, setSlotsPerRow] = useState(4);
+  const hasRows = orderedEntities.length > 0 || !!bottomAdornment;
+  useEffect(() => {
+    const element = rowsRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width ?? Infinity;
+      setSlotsPerRow(width > 0 && width <= 700 ? 2 : 4);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasRows]);
+
   const targets = readOnly ? undefined : boardTargets;
   const slots = React.useMemo(() => rosterSlots(orderedEntities, gmView ? groups : undefined),
     [orderedEntities, gmView, groups]);
@@ -91,7 +106,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
       {orderedEntities.length === 0 && !bottomAdornment ? (
         <p>{entities.length ? "No entities remain in initiative." : "No entities in this encounter yet."}</p>
       ) : (
-        <div className={styles.entityRows}
+        <div className={styles.entityRows} ref={rowsRef}
           onClickCapture={event => {
             if (!targets || !canMutate || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
             const row = event.target.closest<HTMLElement>("[data-roster-member]");
@@ -148,6 +163,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
                 readOnly={readOnly}
                 actionSource={actionSource}
                 guardSelfDamage={entity.instanceId === guardedDamageTargetId}
+                conditionSlots={slotsPerRow}
                 onSelect={select}
                 isPinned={entity.instanceId === selectedEntityId ? isPinned : undefined}
                 onTogglePin={entity.instanceId === selectedEntityId ? onTogglePin : undefined}
@@ -156,7 +172,11 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
             return slot.group
               ? <GroupRow key={`group:${slot.group.id}`} group={slot.group} members={slot.members}
                   targets={targets} active={active} selectedId={selectedEntityId} pinned={isPinned}
-                  onSelect={onSelectEntity} renderRow={renderRow} />
+                  onSelect={onSelectEntity} renderRow={renderRow}
+                  onMoveToGrave={gmView && canMutate && mode === "live" && !readOnly ? id => actions.combat.moveToGrave(id) : undefined}
+                  onMarkReaction={gmView && mode === "live" && !readOnly ? (id, used) => actions.combat.setReactionUsed(id, used) : undefined}
+                  hpControls={gmView && canMutate && mode === "live" && !readOnly}
+                  menus={gmView && canMutate && roster ? { actions, roster } : undefined} />
               : renderRow(slot.members[0]);
           })}
           {bottomAdornment}

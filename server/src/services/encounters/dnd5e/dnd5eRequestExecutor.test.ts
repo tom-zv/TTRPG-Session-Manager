@@ -457,15 +457,19 @@ test("An operation recorded after End by an older server still replays.", () => 
 });
 
 test("Only a GM can change membership, phase, settings, graves, hidden state or maximum HP even when a player controls the target.", async () => {
+  const { displayName: name = "", templateId } = encounterEntity(0);
+  const { role } = combatProfile(templateId);
+  const identities = { 0: { name, role, disguised: role !== "pc", art: { kind: role === "pc" ? "template" as const : "token" as const } } };
   const cases: {
     event: DnD5eEncounterEvent;
     initial?: ReturnType<typeof encounterState>;
+    applied?: DnD5eEncounterEvent;
     expected: object;
   }[] = [
     { event: addEntity(102), expected: { entityStates: [{ templateId: 100 }, { templateId: 102 }] } },
     { event: removeEntity(0), expected: { entityStates: [] } },
     { event: startCombat, initial: encounterState([encounterEntity(0)], { phase: "setup" }), expected: { phase: "running" } },
-    { event: endCombat, expected: { phase: "ended" } },
+    { event: endCombat, applied: { type: "endCombat", values: { identities } }, expected: { phase: "ended", finalIdentities: identities } },
     { event: reset, expected: { phase: "setup" } },
     { event: enableAuto, expected: { settings: auto } },
     { event: bury(0), expected: { entityStates: [{ inGrave: true }] } },
@@ -477,7 +481,7 @@ test("Only a GM can change membership, phase, settings, graves, hidden state or 
     { event: { type: "setHidden", values: { targetId: 0, hidden: true } }, expected: { entityStates: [{ hidden: true }] } },
     { event: { type: "setHp", values: { targetId: 0, hp: 14 } }, expected: { entityStates: [{ maxHp: 14, currentHp: 14 }] } },
   ];
-  for (const { event, initial = encounterState([encounterEntity(0)]), expected } of cases) {
+  for (const { event, initial = encounterState([encounterEntity(0)]), applied, expected } of cases) {
     const engine = new RecordingEncounterEngine(initial, async (ids) =>
       ids.map((id) => combatProfile(id, { controllerUserIds: [player.id] })));
     const before = engine.snapshot();
@@ -486,7 +490,7 @@ test("Only a GM can change membership, phase, settings, graves, hidden state or 
     await expect(engine.dispatch(request, player)).rejects.toThrow(EncounterAuthorizationError);
     expectNoWrites(engine, before);
     expect((await engine.dispatch(request, gm)).appliedEvents)
-      .toEqual([event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } } : event]);
+      .toEqual([event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } } : applied ?? event]);
     expect(engine.snapshot()).toMatchObject(expected);
   }
 });
@@ -850,4 +854,39 @@ test("Grouping a combatant that has acted with members still waiting is refused 
   expect(engine.snapshot().currentRound).toBe(2);
   await send(join);
   expect(engine.snapshot().roster!.groups[0].memberIds).toEqual([2, 3, 0]);
+});
+
+test("An identity edit records the saved name, provenance and choice together, so a later template name cannot change its replay", async () => {
+  const engine = new RecordingEncounterEngine(encounterState([
+    encounterEntity(0, { displayName: undefined }), encounterEntity(1, { templateId: 100, displayName: undefined }),
+  ]));
+  const start = engine.snapshot();
+  const send = async (...commands: RosterRequest[]) => (await engine.dispatch(encounterRequest(commands.map(command =>
+    ({ type: "roster", values: { expectedVersion: engine.snapshot().version, command } }))), gm)).appliedEvents;
+  const operations = [
+    await send({ type: "identity", instanceId: 0, name: " Chest ", icon: "chest" }),
+    await send({ type: "identity", instanceId: 0, disguised: false }),
+    await send({ type: "identity", instanceId: 0, disguised: true, icon: null }, { type: "edit", instanceId: 0, privateLabel: "West alcove" }),
+    await send({ type: "identity", instanceId: 0, name: null }),
+  ];
+  expect(operations.map(events => events[0])).toEqual([
+    { displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true, icon: "chest" } },
+    { displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: false, icon: "chest" } },
+    { displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true } },
+    { displayName: "Template 100 1", displayNameSource: "automatic", publicIdentity: null },
+  ].map(saved => ({ type: "rosterChange", values: { type: "identity", instanceId: 0, ...saved } })));
+  for (const event of operations.flat()) DnD5eEventProcessor.applyEvent(start, event);
+  expect(start.entityStates).toEqual(engine.snapshot().entityStates);
+});
+
+test("An identity edit that does not fit its combatant, comes from a player or is stale changes nothing", async () => {
+  const engine = new RecordingEncounterEngine(encounterState([encounterEntity(0, { displayName: undefined }), encounterEntity(1)]));
+  const before = engine.snapshot();
+  const attempt = (command: RosterRequest, user = gm, expectedVersion = before.version) =>
+    engine.dispatch(encounterRequest([{ type: "roster", values: { expectedVersion, command } }]), user);
+  await expect(attempt({ type: "identity", instanceId: 0, disguised: true })).rejects.toThrow("does not fit");
+  await expect(attempt({ type: "identity", instanceId: 9, name: "Chest" })).rejects.toThrow("does not fit");
+  await expect(attempt({ type: "identity", instanceId: 0, name: "Chest" }, player)).rejects.toThrow();
+  await expect(attempt({ type: "identity", instanceId: 0, name: "Chest" }, gm, before.version + 1)).rejects.toThrow("Refresh the roster");
+  expect(engine.snapshot()).toEqual(before);
 });

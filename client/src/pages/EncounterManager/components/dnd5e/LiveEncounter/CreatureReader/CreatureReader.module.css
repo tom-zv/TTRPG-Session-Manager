@@ -1,0 +1,86 @@
+.reference {
+  --card-accent: var(--accent-text);
+  --card-muted: var(--text-secondary);
+
+  padding: 0 var(--spacing-sm) var(--spacing-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+
+.reference h3 {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.vitals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin-block: var(--spacing-xs);
+}
+
+.reference b,
+.reference td {
+  color: var(--text-primary);
+}
+
+.reference table {
+  width: 100%;
+  margin-block: var(--spacing-sm);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.reference th,
+.reference td {
+  padding: 2px 0;
+}
+
+.reference th:first-child {
+  width: 3rem;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.reference tbody tr:last-child {
+  background: var(--selected-bg);
+  font-weight: 700;
+}
+
+.value {
+  color: var(--accent-warning);
+  font-weight: 700;
+}
+
+.jumps:not([hidden]) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.jumps button,
+.jumps select {
+  padding: 0.45rem 0.35rem;
+  border: 0;
+  background: var(--bg-secondary);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.jumps select {
+  width: 4.5rem;
+}
+
+.jumps button:hover,
+.jumps select:hover {
+  background: var(--selected-bg);
+}

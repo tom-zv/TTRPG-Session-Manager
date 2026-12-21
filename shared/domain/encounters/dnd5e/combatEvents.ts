@@ -20,7 +20,8 @@ interface CombatEventContext {
   actorId?: number;
 }
 
-export type DerivedCombatEvent = Omit<CombatEventRecord, "id" | "isVoided" | "createdAt">;
+export type DerivedCombatEvent = Omit<CombatEventRecord, "id" | "isVoided" | "createdAt" | "targetRole"> &
+  { targetRole: NonNullable<CombatEventRecord["targetRole"]> };
 
 type CombatEffect = Pick<DerivedCombatEvent, "eventType"> & Partial<Pick<DerivedCombatEvent,
   "rawAmount" | "effectiveAmount" | "tempHpAbsorbed" | "overkillAmount" | "causedDown" | "causedKill" | "deathSaveOutcome"

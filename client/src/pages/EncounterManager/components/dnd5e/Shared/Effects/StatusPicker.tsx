@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectRules } from "shared/DTO/effects/types.js";
 import { activeConditions, sameConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectApplication } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { hasUnknownSource } from "shared/domain/encounters/dnd5e/view.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -16,7 +18,7 @@ import { DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { CustomizeEffects } from "./CustomizeEffects.js";
 import { StatusBadges, titleCase } from "./StatusBadges.js";
-import { memberLabel, replacedHold, warnings, usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
+import { memberLabel, replacedHold, shownEffectName, warnings, usePickerLibrary, type EffectPick, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 
 /** The value of the disabled source option, so the DOM keeps no ID of a source that left. */
@@ -281,9 +283,13 @@ function Review({ board, targets, pick, choose, actor, recipients, disabled, wri
   const invalid = missingSource || !snapshot || manualDC || invalidDefaults || missingDC || (needsChoice && !concentration)
     || snapshot.conditions.some(c => c.name === "exhaustion");
   const change = (patch: EffectRules) => choose({ ...pick, concentration: undefined, overrides: { ...overrides, ...patch } });
+  // A player learns no more of an effect from a creature they cannot know than the name shown for it: matching
+  // its preset would confirm the creature.
+  const isPicked = (app: EffectApplication) => hasUnknownSource(viewer, app, id => board.members.find(m => m.instanceId === id))
+    ? shownEffectName(viewer, board.members, app) === preset.name
+    : installed ? app.preset?.id === installed.id : app.snapshot.name === preset.name;
   const active = recipients.filter(m => m.conditions?.some(c => c.name.toLowerCase() === preset.name.toLowerCase())
-    || board.effects?.applications.some(a => (installed ? a.preset?.id === installed.id : a.snapshot.name === preset.name)
-      && a.recipients.some(r => r.instanceId === m.instanceId)));
+    || board.effects?.applications.some(a => isPicked(a) && a.recipients.some(r => r.instanceId === m.instanceId)));
   return <div className={styles.details}>
     {custom ? <label>Effect name <input value={custom.name}
       onChange={event => choose({ ...pick, custom: { ...custom, name: event.target.value } })} /></label>

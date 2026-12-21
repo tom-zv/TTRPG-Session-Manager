@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useMemo } from "react";
 import type {
+  DnD5eEntity,
   DnD5eEntityDetails,
   EntitySpellcasting,
   SpellEntry,
@@ -80,6 +81,16 @@ export const StatSummary: React.FC<EntitySectionProps> = ({ entity }) => {
   );
 };
 
+/** What a player reads of a disguised combatant whose HP the table shows exactly. */
+export const PublicVitals: React.FC<{ entity: DnD5eEntity }> = ({ entity: { ac, currentHp, maxHp, tempHp } }) => (
+  <div className={styles.statline}>
+    <div className={styles.statlineRow}>
+      <StatItem label="AC" value={String(ac)} />
+      <StatItem label="HP" value={`${currentHp} / ${maxHp}${tempHp > 0 ? ` (+${tempHp} temp)` : ""}`} />
+    </div>
+  </div>
+);
+
 export const AbilityGrid: React.FC<EntitySectionProps> = ({ entity }) => (
   <div className={styles.abilityGrid}>
     <div className={`${styles.gridHead} ${styles.empty}`} />
@@ -119,6 +130,16 @@ export const EntityEntrySections: React.FC<EntityEntrySectionsProps> = ({ entity
       .map(section => ({ ...section, entries: section.entries.filter(entry => kinds.includes(entry.kind)) }))
       .filter(section => section.entries.length > 0);
   }, [entity, kinds]);
+  return <EntrySections entity={entity} sections={sections} />;
+};
+
+type TextDecorator = (text: string) => React.ReactNode;
+const DecorateText = createContext<TextDecorator | undefined>(undefined);
+
+export function EntrySections({ entity, sections, decorate }: EntitySectionProps & {
+  sections: EntityCardSection[];
+  decorate?: TextDecorator;
+}) {
   const texts = sectionTexts(entity, sections);
   const renderItem = useItemLinks(texts);
   const renderReference = useReferenceLinks(texts);
@@ -126,13 +147,15 @@ export const EntityEntrySections: React.FC<EntityEntrySectionsProps> = ({ entity
   return (
     <ItemLinks.Provider value={renderItem}>
       <ReferenceLinks.Provider value={renderReference}>
-        {sections.map((section) => (
-          <EntrySection key={section.key} section={section} entity={entity} />
-        ))}
+        <DecorateText.Provider value={decorate}>
+          {sections.map((section) => (
+            <EntrySection key={section.key} section={section} entity={entity} />
+          ))}
+        </DecorateText.Provider>
       </ReferenceLinks.Provider>
     </ItemLinks.Provider>
   );
-};
+}
 
 // Every text the sections render through MonsterText.
 const sectionTexts = (entity: DnD5eEntityDetails, sections: EntityCardSection[]): string[] => [
@@ -196,7 +219,7 @@ type EntrySectionProps = {
 };
 
 const EntrySection: React.FC<EntrySectionProps> = ({ entity, section }) => (
-  <section className={styles.entrySection}>
+  <section className={styles.entrySection} data-entry={section.key}>
     <h4 className={styles.sectionTitle}>{section.title}</h4>
     <div className={styles.section}>
       {section.key === "legendary" && <LegendaryIntro entity={entity} />}
@@ -263,6 +286,7 @@ type SpellcastingEntryProps = {
 };
 
 const SpellcastingEntry: React.FC<SpellcastingEntryProps> = ({ spellcasting, renderName }) => {
+  const decorate = useContext(DecorateText);
   const meta = formatSpellcastingMeta(spellcasting);
   const descriptions = spellcasting.descriptions ?? [];
   // A hidden list is already named in the descriptions ("The mage casts Misty Step...").
@@ -289,7 +313,7 @@ const SpellcastingEntry: React.FC<SpellcastingEntryProps> = ({ spellcasting, ren
           <MonsterText text={description} />
         </p>
       ))}
-      {meta && <p className={styles.spellcastingMeta}>{meta}</p>}
+      {meta && <p className={styles.spellcastingMeta}>{decorate ? decorate(meta) : meta}</p>}
       {(levels.length > 0 || frequencyGroups.length > 0) && (
         <div className={styles.spellList}>
           {levels.map((level) => (
@@ -341,6 +365,15 @@ const MonsterText: React.FC<{ text: string; className?: string }> = ({ text, cla
   const renderItem = useContext(ItemLinks);
   const renderReference = useContext(ReferenceLinks);
   const renderSpell = useContext(SpellLinks);
+  const decorate = useContext(DecorateText);
+  // Leave tagged references whole for RichText, including numbers in names or display text.
+  if (decorate) return (
+    <span className={className}>
+      {text.split(/(\{@[^{}]*\})/g).map((part, index) => index % 2
+        ? <RichText key={index} inline text={part} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} />
+        : <React.Fragment key={index}>{decorate(part)}</React.Fragment>)}
+    </span>
+  );
   return <RichText inline text={text} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} className={className} />;
 };
 

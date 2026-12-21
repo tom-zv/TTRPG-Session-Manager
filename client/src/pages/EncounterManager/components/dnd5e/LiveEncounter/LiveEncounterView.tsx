@@ -2,12 +2,13 @@ import { Link, Navigate } from "react-router-dom";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GiWarlockEye } from "react-icons/gi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { PrepWorkspace } from "../Shared/Prep/PrepWorkspace.js";
 import { usePartyAdditions } from "../Shared/Prep/usePartyAdditions.js";
 import { Reserves } from "./Console/Reserves.js";
+import { InspectorReferences } from "./InspectorReferences.js";
 import { TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
 import { SaveGrid } from "./Console/SaveGrid.js";
@@ -16,7 +17,6 @@ import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Console } from "./Console/Console.js";
 import { EncounterNotes } from "./Console/EncounterNotes.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
-import { EncounterSettingsPanel } from "./EncounterSettingsPanel.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
 import { EncounterLifecycle } from "../Lifecycle/EncounterLifecycle.js";
 import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.js";
@@ -26,8 +26,10 @@ import layoutStyles from "../../shared/EncounterLayout.module.css";
 import { TargetBar } from "../Shared/TargetBar.js";
 import { PlayerActions } from "../Shared/PlayerActions/PlayerActions.js";
 import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
-import { EffectBoard, useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
+import { StatusBadges, statusEntries } from "../Shared/Effects/StatusBadges.js";
+import { EffectBoard, memberLabel, useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
+import { CreatureReader } from "./CreatureReader/CreatureReader.js";
 import { DnD5eEntityCard } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
@@ -36,7 +38,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import { Builder } from "../Shared/Prep/Builder.js";
 import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
-import { QuickSheetPanel } from "./QuickSheet/QuickSheetPanel.js";
+import { QuickSheetPanel, type SheetPlace } from "./QuickSheet/QuickSheetPanel.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 
 export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
@@ -118,14 +120,27 @@ const DesktopEncounter = ({ controller, visitName }: {
   const saveReview = handleNextTurn.review ?? controller.saves.review;
   const gmBoard = isGm && !isPlayerBoard;
   const players = gmBoard && controller.selection?.status === "selected" ? controller.selection.encounter : undefined;
-  const pin = controller.pinnedEntity;
+  const [focused, setFocused] = useState<string>();
+  const focusMode = focused === controller.boardScope && isRunning && gmBoard && sheetRoute.boardActive;
+  if (focused && !focusMode) setFocused(undefined);
+  const reader = useRef<HTMLDivElement>(null);
+  const places = useMemo(() => ({
+    scope: controller.boardScope,
+    cards: new Map<number, number>(),
+    sheets: new Map<number, SheetPlace>(),
+  }), [controller.boardScope]);
+  useLayoutEffect(() => {
+    const node = reader.current;
+    if (!gmBoard || !node || selectedEntityId === undefined || quickSheetShown) return;
+    node.scrollTop = places.cards.get(selectedEntityId) ?? 0;
+  }, [gmBoard, places, selectedEntityId, quickSheetShown, isBootstrapping]);
   const [renamed, setRenamed] = useState<{ id: number; name: string }>();
   const name = (renamed?.id === encounterId ? renamed.name : undefined) || encounter?.name || (encounterEnded ? visitName : undefined);
   // Kept here, not in setup, so a rejoin that remounts the setup board does not lose which copies the party action brought.
   const additions = usePartyAdditions(encounter, controller.partyRecord);
   const effectBoard = useEffectPicker(controller);
   const { targets } = effectBoard;
-  const [turnSlot, setTurnSlot] = useState<HTMLSpanElement | null>(null);
+
   const statsButton = canViewStats && (
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
   );
@@ -135,7 +150,8 @@ const DesktopEncounter = ({ controller, visitName }: {
         currentRound={encounter.currentRound}
         activeEntityName={activeEntityName}
         nextEntityName={controller.nextEntityName}
-        correction={gmBoard ? <><span ref={setTurnSlot} style={{ display: "contents" }} />{statsButton}</> : undefined}
+        correction={gmBoard ? <button className="btn btn-ghost btn-sm" type="button" aria-keyshortcuts="0"
+          disabled={!!targets?.draft || !controller.activeEntity} onClick={controller.jumpToActive}>Jump to active</button> : undefined}
         onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
         retry={controller.retryTurn}
         disabled={nextTurnDisabled}
@@ -154,6 +170,78 @@ const DesktopEncounter = ({ controller, visitName }: {
     </>
   );
 
+  const grave = actions && (
+    <GraveSection
+      encounterId={encounterId}
+      entities={graveEntities}
+      actions={actions}
+      canMutate={canMutate}
+      hpDisplayFor={hpDisplayForEntity}
+      selectedEntityId={selectedEntityId}
+      isPinned={effectiveIsPinned}
+      onTogglePin={handleTogglePin}
+      onSelectEntity={handleSelectEntity}
+    />
+  );
+  const tools = currentUser && !encounterEnded && !hasDataError && (isRunning || phase === "ended") && (
+    <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
+      campaignId={campaignId} encounterId={encounterId} isGm={gmBoard}
+      reveal={controller.activityRequest}
+      pendingCount={isRunning ? controller.saves.rows.length : 0}
+      toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
+        onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}>Focus</button>}
+      counts={{
+        Reserves: encounter?.entities.filter(member => member.inReserve).length,
+        Effects: (controller.board?.effects?.applications.filter(app => app.recipients.some(r => !r.dormant)).length ?? 0)
+          + (controller.board?.effects?.legacy.length ?? 0),
+        Grave: graveEntities.length,
+      }}
+      drafts={[targets?.draft?.action, targets?.held?.action]}
+      slots={{
+        Grave: gmBoard && (graveEntities.length ? <>
+          {grave}
+          {/* A linked effect can block removal. The inspector is behind this popup. */}
+          {graveEntities.map(member => {
+            const status = statusEntries(member, effectBoard).map(entry => entry.name).join(", ");
+            // The same deliberate inspection as a grave row click admits link repairs.
+            return status && <div key={member.instanceId} onClickCapture={event => {
+              if (event.currentTarget.contains(event.target as Node)) handleSelectEntity(member.instanceId);
+            }}>
+              <StatusBadges member={member} manage={`Manage · ${status} · ${memberLabel(member, true)}`} />
+            </div>;
+          })}
+        </> : <p>No combatants in the grave.</p>),
+        Notes: gmBoard && (isWritable || canReset) && <EncounterNotes
+          userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
+        ...(isRunning && isWritable ? {
+          Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
+          Effects: gmBoard && <Overview controller={controller} />,
+          Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
+            apply={(version, command) => actions.roster.apply(version, command)}
+            unanswered={lastSendUnconfirmed} />,
+        } : {}),
+      }}
+      version={encounter?.version} confirm={isRunning && isWritable && actions
+        ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />
+  );
+  const sheet = openQuickSheetPanel && currentUser && (
+    <QuickSheetPanel
+      key={gmBoard ? `${places.scope}/${openQuickSheetPanel.entity.instanceId}` : undefined}
+      places={gmBoard ? places.sheets : undefined}
+      restored={controller.restored}
+      entity={openQuickSheetPanel.entity}
+      openable={openQuickSheetPanel.openable}
+      userId={currentUser.id}
+      isGm={isGm}
+      campaignId={campaignId}
+      encounterId={encounterId}
+      dock={quickSheetDock}
+      onSwitch={sheetRoute.switchTo}
+      admitted={controller.sheetAdmitted}
+      onClose={sheetRoute.close}
+    />
+  );
+
   const shellRef = useRef<HTMLDivElement>(null);
   useBoardFocus(gmBoard && sheetRoute.boardActive, encounterEnded, shellRef, headingRef);
 
@@ -163,7 +251,7 @@ const DesktopEncounter = ({ controller, visitName }: {
     <PlayerActionNoticeProvider epoch={controller.syncs}>
     {phase !== "ended" && !encounterEnded && saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">
-      <div ref={shellRef} data-gm-board={gmBoard || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
+      <div ref={shellRef} data-gm-board={gmBoard || undefined} data-focus={focusMode || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
           <div className={layoutStyles.encounterTitle}>
             {onExit && <button type="button" className={`btn btn-ghost ${styles.backToList}`} onClick={onExit}>← Encounters</button>}
@@ -198,12 +286,7 @@ const DesktopEncounter = ({ controller, visitName }: {
             )}
             {controller.observer && <span role="status">Watching</span>}
             {isPlayerBoard && <PlayerPreferences controller={controller} />}
-            {(!gmBoard || !isRunning) && statsButton}
-            {gmBoard && currentUser && encounter && actions && !encounterEnded && phase !== "ended" && (
-              <EncounterSettingsPanel key={`settings/${controller.boardScope}/${phase}`}
-                unanswered={lastSendUnconfirmed} unsent={controller.lastSendUnsent} syncs={controller.syncs} recheck={controller.refreshBoard} readFailed={controller.readFailed}
-                userId={currentUser.id} campaignId={campaignId} settings={encounter.settings} actions={actions} canMutate={canMutate} />
-            )}
+            {statsButton}
             {canMutate && phase !== "ended" && encounter && actions && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
                 + Add combatants
@@ -226,8 +309,12 @@ const DesktopEncounter = ({ controller, visitName }: {
                 campaignId={campaignId} userId={currentUser.id} encounter={encounter}
                 prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping} />
             )}
-            {gmBoard && canReset && actions && encounter && (
-              <EncounterLifecycle key={`${controller.boardScope}/${phase}`} controller={controller} name={name ?? encounter.name} />
+            {gmBoard && actions && encounter && (canReset || (currentUser && !encounterEnded && phase !== "ended")) && (
+              <EncounterLifecycle key={`${controller.boardScope}/${phase}`} controller={controller} name={name ?? encounter.name}
+                settings={currentUser && !encounterEnded && phase !== "ended" ? {
+                  unanswered: lastSendUnconfirmed, unsent: controller.lastSendUnsent, syncs: controller.syncs, recheck: controller.refreshBoard,
+                  readFailed: controller.readFailed, userId: currentUser.id, campaignId, settings: encounter.settings, actions, canMutate,
+                } : undefined} />
             )}
           </div>
         </div>
@@ -328,7 +415,7 @@ const DesktopEncounter = ({ controller, visitName }: {
                 className={`${layoutStyles.encounterPanels} ${styles.panelsLocked}`}
               >
                 <Panel
-                  defaultSize={gmBoard ? "60%" : 72}
+                  defaultSize={gmBoard ? "63%" : "72%"}
                   minSize={gmBoard ? "570px" : 20}
                   className={`${layoutStyles.panelMinHeight} ${styles.entityListPanel}`}
                 >
@@ -359,39 +446,9 @@ const DesktopEncounter = ({ controller, visitName }: {
                       isPinned={effectiveIsPinned}
                       onTogglePin={handleTogglePin}
                       topAdornment={!gmBoard && turnDock}
-                      bottomAdornment={
-                        <GraveSection
-                          encounterId={encounterId}
-                          entities={graveEntities}
-                          actions={actions}
-                          canMutate={canMutate}
-                          hpDisplayFor={hpDisplayForEntity}
-                          selectedEntityId={selectedEntityId}
-                          isPinned={effectiveIsPinned}
-                          onTogglePin={handleTogglePin}
-                          onSelectEntity={handleSelectEntity}
-                        />
-                      }
+                      bottomAdornment={!gmBoard && grave}
                     />
-                    {currentUser && !encounterEnded && (isRunning || phase === "ended") && (
-                      <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
-                        campaignId={campaignId} encounterId={encounterId} isGm={gmBoard} turnSlot={turnSlot}
-                        reveal={controller.activityRequest}
-                        pendingCount={isRunning ? controller.saves.rows.length : 0}
-                        slots={{
-                          Notes: gmBoard && (isWritable || canReset) && <EncounterNotes
-                            userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
-                          ...(isRunning && isWritable ? {
-                            Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
-                            Overview: gmBoard && <Overview controller={controller} />,
-                            Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
-                              apply={(version, command) => actions.roster.apply(version, command)}
-                              unanswered={lastSendUnconfirmed} />,
-                          } : {}),
-                        }}
-                        version={encounter?.version} confirm={isRunning && isWritable && actions
-                          ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />
-                    )}
+                    {!gmBoard && tools}
                   </div>
                 </Panel>
 
@@ -399,8 +456,8 @@ const DesktopEncounter = ({ controller, visitName }: {
 
                 <Panel
                   elementRef={setSidePanelElement}
-                  defaultSize={gmBoard ? "40%" : 28}
-                  minSize={gmBoard ? "300px" : 28}
+                  defaultSize={gmBoard ? "37%" : "28%"}
+                  minSize="300px"
                   className={
                     selectedEntity
                       ? layoutStyles.sidePanel
@@ -408,99 +465,88 @@ const DesktopEncounter = ({ controller, visitName }: {
                   }
                 >
                   <aside aria-label="Stat block" className={`${layoutStyles.sidePanelContent} ${styles.inspector}`}>
-                    <div className={linkStyles.sidepanelSelectionAnchor}>
-                      {pin && (
-                        <nav className={styles.references} aria-label="Inspector references">
-                          <button type="button" disabled={!!targets?.draft} aria-pressed={!effectiveIsPinned && !controller.inspecting}
-                            onClick={() => controller.followReference(false)}>Current</button>
-                          <button type="button" disabled={!!targets?.draft} aria-pressed={effectiveIsPinned}
-                            onClick={() => controller.followReference(true)}>
-                            Pinned · {pin.privateLabel || pin.displayName || pin.name}
-                          </button>
-                        </nav>
-                      )}
-                      {!pin && selectedEntity && (
-                        <div
-                          className={`${linkStyles.selectionMarker} ${linkStyles.sidepanelSelectionMarker}`}
-                          aria-hidden="true"
-                        >
-                          <GiWarlockEye />
-                        </div>
-                      )}
-                      {isPlayerBoard && !isHistory && isRunning && (
-                        <div className={styles.playerActions}>
-                          <PlayerActions controller={controller} board={effectBoard} member={selectedEntity}
-                            onEffect={id => effectBoard.open(id)} />
-                          <PlayerActionNotice visible={visibleEntities} hpDisplayFor={hpDisplayForEntity} scope={controller.boardScope} />
-                        </div>
-                      )}
-                      <div className={styles.sidePanelCardContainer}>
-                        {selectedEntity && (
-                          <button
-                            className={`${styles.pinButton}${effectiveIsPinned ? " " + styles.pinButtonActive : ""}`}
-                            disabled={!!targets?.draft}
-                            onClick={handleTogglePin}
-                            aria-keyshortcuts="p"
-                            title={
-                              effectiveIsPinned
-                                ? "Pinned — click to follow active turn (p)"
-                                : "Following active turn — click to pin (p)"
-                            }
-                            aria-label={
-                              effectiveIsPinned
-                                ? "Unpin entity: return to following active turn"
-                                : "Pin entity: keep in sidebar across turns"
-                            }
+                    {gmBoard && <InspectorReferences controller={controller} />}
+                    <div ref={reader} className={styles.reader} data-sheet={gmBoard && quickSheetShown || undefined}
+                      role={gmBoard ? "region" : undefined} aria-label={gmBoard ? "Combatant reader" : undefined}
+                      onScroll={event => {
+                        if (gmBoard && selectedEntityId !== undefined && !quickSheetShown) {
+                          places.cards.set(selectedEntityId, event.currentTarget.scrollTop);
+                        }
+                      }}>
+                      <div className={linkStyles.sidepanelSelectionAnchor}>
+                        {!controller.references.pins.length && selectedEntity && !(gmBoard && quickSheetShown) && (
+                          <div
+                            className={`${linkStyles.selectionMarker} ${linkStyles.sidepanelSelectionMarker}`}
+                            aria-hidden="true"
                           >
-                            {effectiveIsPinned ? <BsPinAngleFill /> : <BsPinAngle />}
-                          </button>
+                            <GiWarlockEye />
+                          </div>
                         )}
-                        {sideCardSheetable && (
-                          <button
-                            type="button"
-                            className={styles.sheetButton}
-                            aria-haspopup="dialog"
-                            aria-keyshortcuts="q"
-                            title="Open quick sheet (q)"
-                            aria-label={`Open ${selectedEntity.displayName ?? selectedEntity.name}'s quick sheet`}
-                            onClick={(event) => openQuickSheet(selectedEntity.instanceId, event.currentTarget)}
-                          >
-                            Sheet
-                          </button>
+                        {isPlayerBoard && !isHistory && isRunning && (
+                          <div className={styles.playerActions}>
+                            <PlayerActions controller={controller} board={effectBoard} member={selectedEntity}
+                              onEffect={id => effectBoard.open(id)} />
+                            <PlayerActionNotice visible={visibleEntities} hpDisplayFor={hpDisplayForEntity} scope={controller.boardScope} />
+                          </div>
                         )}
-                        <DnD5eEntityCard
-                          entity={selectedEntity && (selectedEntity.privateLabel || selectedEntity.displayName)
-                            ? { ...selectedEntity, name: selectedEntity.privateLabel || selectedEntity.displayName || selectedEntity.name }
-                            : selectedEntity}
-                          redactedName={
-                            selectedEntity && selectedEntityIsRedacted
-                              ? selectedEntity.displayName ?? selectedEntity.name
-                              : undefined
-                          }
-                          className={
-                            selectedEntity ? linkStyles.linkedEntityCard : undefined
-                          }
-                        />
+                        <div className={styles.sidePanelCardContainer}>
+                          {selectedEntity && (
+                            <button
+                              className={`${styles.pinButton}${effectiveIsPinned ? " " + styles.pinButtonActive : ""}`}
+                              disabled={!!targets?.draft}
+                              onClick={handleTogglePin}
+                              aria-keyshortcuts="p"
+                              title={
+                                effectiveIsPinned
+                                  ? "Pinned — click to follow active turn (p)"
+                                  : "Following active turn — click to pin (p)"
+                              }
+                              aria-label={
+                                effectiveIsPinned
+                                  ? "Unpin entity: return to following active turn"
+                                  : "Pin entity: keep in sidebar across turns"
+                              }
+                            >
+                              {effectiveIsPinned ? <BsPinAngleFill /> : <BsPinAngle />}
+                            </button>
+                          )}
+                          {sideCardSheetable && (
+                            <button
+                              type="button"
+                              className={styles.sheetButton}
+                              aria-haspopup="dialog"
+                              aria-keyshortcuts="q"
+                              title={quickSheetShown ? "Show stat block (q)" : "Open quick sheet (q)"}
+                              aria-label={quickSheetShown ? "Show stat block" : `Open ${selectedEntity.displayName ?? selectedEntity.name}'s quick sheet`}
+                              onClick={(event) => quickSheetShown ? sheetRoute.close() : openQuickSheet(selectedEntity.instanceId, event.currentTarget)}
+                            >
+                              {quickSheetShown ? "Stat block" : "Sheet"}
+                            </button>
+                          )}
+                          {gmBoard && selectedEntity
+                            ? !quickSheetShown && <CreatureReader key={selectedEntity.instanceId} entity={selectedEntity} />
+                            : <DnD5eEntityCard
+                              entity={selectedEntity && (selectedEntity.privateLabel || selectedEntity.displayName)
+                                ? { ...selectedEntity, name: selectedEntity.privateLabel || selectedEntity.displayName || selectedEntity.name }
+                                : selectedEntity}
+                              redactedName={
+                                selectedEntity && selectedEntityIsRedacted
+                                  ? selectedEntity.displayName ?? selectedEntity.name
+                                  : undefined
+                              }
+                              className={
+                                selectedEntity ? linkStyles.linkedEntityCard : undefined
+                              }
+                            />}
+                        </div>
                       </div>
                     </div>
+                    {gmBoard && sheet}
                   </aside>
                 </Panel>
               </Group>
             )}
-            {openQuickSheetPanel && currentUser && (
-              <QuickSheetPanel
-                entity={openQuickSheetPanel.entity}
-                openable={openQuickSheetPanel.openable}
-                userId={currentUser.id}
-                isGm={isGm}
-                campaignId={campaignId}
-                encounterId={encounterId}
-                dock={quickSheetDock}
-                onSwitch={sheetRoute.switchTo}
-                admitted={controller.sheetAdmitted}
-                onClose={sheetRoute.close}
-              />
-            )}
+            {gmBoard ? tools : sheet}
           </div>
         )}
 

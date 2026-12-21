@@ -1,14 +1,20 @@
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { 
   DnD5eEncounter, 
   DnD5eEncounterDetails,
 } from "shared/domain/encounters/dnd5e/encounter.js";
-import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { disguisedDetails, needsRecordedRoles, playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
+import { effectsForPlayer } from "shared/domain/encounters/dnd5e/view.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
+import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { 
   useDnD5eEncounterSummaries,
   useDnD5eEncounterState,
   useEncounterEntityTemplates 
 } from "../../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
+import { getEncounterStats } from "../../api/dnd5e/stats/encounterStatsApi.js";
 
 /**
  * Compose DnD5e encounter from caches
@@ -46,11 +52,29 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     enabled: !!encounterState && entityIds.length > 0
   });
   
+  // An older fight kept no identities at End. Only its records can tell a player that a nickname belongs to a PC.
+  const profiles = useMemo(() => new Map(entityIds.flatMap(id => {
+    const template = entityTemplatesById?.[id];
+    return template ? [[id, template] as const] : [];
+  })), [entityIds, entityTemplatesById]);
+  const userId = useAuth().currentUser?.id;
+  const wantsRecords = !isGm && userId !== undefined && !!encounterState && profiles.size === entityIds.length &&
+    needsRecordedRoles(encounterState, profiles);
+  const { data: records, isLoading, errorUpdateCount } = useQuery({
+    queryKey: ENCOUNTER_KEYS.statsForUser(encounterId, userId ?? 0, "dnd5e"),
+    queryFn: ({ signal }) => getEncounterStats("dnd5e", encounterId, signal),
+    enabled: wantsRecords,
+    // Without them the board opens with everyone uncertain protected.
+    retry: false,
+  });
+  // The statistics summary shares this query. Reading it again must not take the open board away.
+  const recordsLoading = wantsRecords && isLoading && errorUpdateCount === 0;
+
   const encounterDetails = details ?? encounterSummaries?.find(row => row.id === encounterId);
   
   // Compose full encounter from caches 
   const encounter = useMemo(() => {
-    if (!encounterDetails || !encounterState || entitiesLoading) {
+    if (!encounterDetails || !encounterState || entitiesLoading || recordsLoading) {
       return null;
     }
 
@@ -70,51 +94,47 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       return null;
     }
 
-    const entities = encounterState.entityStates.map((entityState) => {
+    const shown = isGm ? undefined
+      : playerIdentities(encounterState, profiles,
+        id => records?.recordedPcs?.includes(id) ? "pc" : undefined);
+    const entities = encounterState.entityStates.map((entityState): DnD5eEntity => {
       const entityDetails = entityTemplatesById![entityState.templateId]!;
+      if (!shown) return { ...entityDetails, ...entityState };
 
+      const { privateLabel, ...publicState } = entityState;
+      void privateLabel; // The GM's own note about this copy.
+      const { role = "npc", ...identity } = shown.get(entityState.instanceId)!;
       return {
-        ...entityDetails,
-        ...entityState,
-      } as DnD5eEntity;
+        ...(identity.disguised ? disguisedDetails(entityDetails, identity.name) : entityDetails),
+        // The role of a past fight stays too: HP visibility follows it.
+        role,
+        ...publicState,
+        displayName: identity.name,
+        identity,
+      };
     });
-
-    // Allocate public ordinals on player boards in instance order,
-    // independent of initiative, without counting hidden or waiting copies.
-    if (!isGm) {
-      const copies = new Map<number, DnD5eEntity[]>();
-      for (const entity of entities) {
-        delete entity.privateLabel;
-        // Legacy saves can only identify an exact match to the current template.
-        const automatic = entity.displayNameSource === "automatic" ||
-          (entity.displayNameSource === undefined && entity.displayName === `${entity.name} ${entity.copyNumber}`);
-        if (entity.hidden || entity.inReserve || !automatic) continue;
-        const visible = copies.get(entity.templateId) ?? [];
-        visible.push(entity);
-        copies.set(entity.templateId, visible);
-      }
-      for (const visible of copies.values()) {
-        visible.sort((a, b) => a.instanceId - b.instanceId).forEach((entity, index) => {
-          entity.displayName = visible.length === 1 ? entity.name : `${entity.name} ${index + 1}`;
-        });
-      }
-    }
 
     // Compose full encounter object
     const { entityStates, ...stateWithoutEntityStates } = encounterState;
-    void entityStates; // Acknowledge unused var
     
     return {
       ...encounterDetails,
       ...stateWithoutEntityStates,
+      ...(!isGm && encounterState.effects && {
+        effects: effectsForPlayer(encounterState.effects, id => entities.find(entity => entity.instanceId === id),
+          id => {
+            const source = entityStates.find(entity => entity.instanceId === id);
+            return source && entityTemplatesById![source.templateId]?.name;
+          }),
+      }),
       entities,
     } as DnD5eEncounter;
-  }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds.length, entityTemplatesById]);
+  }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds, entityTemplatesById, profiles, records, recordsLoading]);
   
   return {
     encounter,
     isLoading: (!encounterDetails && (summariesLoading || (!encounterSummaries && !summariesError))) ||
-      entitiesLoading ||
+      entitiesLoading || recordsLoading ||
       (entityIds.length > 0 && !entityTemplatesById && !entityTemplatesError),
   };
 }

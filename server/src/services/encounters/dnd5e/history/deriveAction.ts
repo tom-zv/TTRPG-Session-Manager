@@ -11,13 +11,13 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { isEntityEvent, type DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PreparedDamage } from "../damageRequest.js";
 import { effectDelta, isCombatRecordingEvent, isPlacement, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
-import { publicNames } from "./publicNames.js";
 
 interface ActionContext {
   campaignId: number;
@@ -354,6 +354,10 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         if (change.affiliation !== undefined || change.privateLabel !== undefined) write.add(`metadata:${id}`);
         break;
       }
+      if (change.type === "identity") {
+        write.add(`entity:${change.instanceId}`);
+        break;
+      }
       if (change.type === "add") {
         write.add(`entity:${state.nextInstanceId}`);
         write.add(`copies:${change.member.templateId}`);
@@ -427,7 +431,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   const { recordedBy, profilesByTemplateId, damage } = context;
   let visibility = previous.settings.visibility;
   // An operation reaches the table at once. Name its members as they stood before it.
-  const namesBefore = publicNames(previous.entityStates, profilesByTemplateId);
+  const identitiesBefore = playerIdentities(previous, profilesByTemplateId);
 
   function observe(entity: DnD5eEntityState | undefined) {
     if (!entity) return;
@@ -442,10 +446,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   function involve(entity: DnD5eEntityState) {
     const { instanceId, templateId } = entity;
     const profile = profilesByTemplateId.get(templateId);
-    const publicName = namesBefore.get(instanceId) ??
-      publicNames(state.entityStates, profilesByTemplateId).get(instanceId) ?? "Unknown";
+    const { name, disguised, art } = identitiesBefore.get(instanceId) ??
+      playerIdentities(state, profilesByTemplateId).get(instanceId)!;
     participants.set(instanceId, {
-      instanceId, templateId, publicName, role: profile?.role ?? null,
+      instanceId, templateId, publicName: name, identity: { name, disguised, art }, role: profile?.role ?? null,
       hidden: entity.hidden || !!entity.inReserve || Boolean(participants.get(instanceId)?.hidden),
     });
   }
@@ -471,7 +475,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     let groupId: number | undefined;
     if (event.type === "rosterChange") {
       const change = event.values;
-      if (change.type === "edit") return observe(find(change.instanceId));
+      if (change.type === "edit" || change.type === "identity") return observe(find(change.instanceId));
       if (change.type === "add" && change.groupId === undefined) return;
       if ("groupId" in change) groupId = change.groupId;
       if ("instanceId" in change) ids.add(change.instanceId);

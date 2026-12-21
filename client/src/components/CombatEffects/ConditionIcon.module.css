@@ -9,3 +9,10 @@
 .icon[aria-hidden] {
   margin-inline-end: var(--spacing-xs);
 }
+
+/* The roster's agreed warm ivory, one tone for all fifteen. */
+.icon.ivory {
+  background: transparent;
+  color: var(--condition-ivory);
+  border-radius: 0;
+}

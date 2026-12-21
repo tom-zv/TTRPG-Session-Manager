@@ -9,7 +9,7 @@ import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { DnD5eEntityList } from "./DnD5eEntityList.js";
 
 const member = (instanceId: number): DnD5eEntity => ({
-  ...entity({ instanceId, templateId: instanceId, displayName: `Guard ${instanceId}` }),
+  ...entity({ instanceId, templateId: 1, displayName: `Guard ${instanceId}` }),
   name: "Guard", role: "creature", createdAt: "", ac: 10 + instanceId, hp: 10,
   speeds: { walk: 30 }, size: "medium", alignment: "neutral", controllerUserIds: [],
   abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
@@ -47,7 +47,7 @@ test("tiles change the inline target independently of a pin and discard the prev
   expect(select).toHaveBeenCalledWith(7);
   await user.click(screen.getByText("Collapse"));
   expect(screen.queryByText("Guard 7")).toBeNull();
-  await user.click(screen.getByText("Individuals"));
+  await user.click(screen.getByText("Rows"));
   expect(screen.getAllByLabelText("HP amount")).toHaveLength(3);
   expect(screen.queryByText("Guard 8")).toBeNull();
 });
@@ -55,6 +55,8 @@ test("tiles change the inline target independently of a pin and discard the prev
 test("moving a group past an equal initiative sends the complete instance order and preserves the opened version", async () => {
   const { user, transmit, props, rerender } = board();
   await user.click(screen.getByLabelText("More actions for Guard 4"));
+  await user.click(screen.getByRole("button", { name: "Edit combatant" }));
+  await user.click(screen.getByRole("button", { name: "Group membership" }));
   rerender(<DnD5eEntityList {...props} rosterVersion={13} />);
   await user.click(screen.getByText("Move group later in tie"));
   expect(transmit).toHaveBeenCalledWith({ type: "roster", values: {

@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { useContext, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { FiChevronRight, FiPlus } from "react-icons/fi";
 import type { PcFeatureId, PcPoolView, PcRecoveryRule, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DamageModifier } from "shared/domain/encounters/dnd5e/entity.js";
@@ -7,14 +7,15 @@ import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
 import { AddMenu } from "../features/AddMenu.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { PipCounter } from "../ui/PipCounter.js";
+import { GmReaderContext } from "../ui/gmReader.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
 import { StoryText } from "../story/StoryTab.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import {
-  AbilitiesAndSaves, ProficientSkillSummary, RankLegend, SKILL_ORDER, SkillList, formatModifier, type SkillView,
+  AbilitiesAndSaves, ProficientSkillSummary, RankLegend, SKILL_ORDER, SkillList, StickySaves, formatModifier, type SkillView,
 } from "./AbilitiesAndSkills.js";
 import { acquiredFeatures } from "./AcquiredNames.js";
-import { ActionList, ChooseActions } from "./ActionList.js";
+import { ActionList, ChooseActions, renderedPoolOwners } from "./ActionList.js";
 import { ConditionsModule } from "./Conditions.js";
 import { RecoveryOffers } from "./RecoveryOffers.js";
 import { PlayChooser } from "./PlayChooser.js";
@@ -253,16 +254,26 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
 
   const features = acquiredFeatures(sheet.build.features, sheet.legacyFeatures);
   const shownFeatures = usePlayFeatures(features);
-  const openInFeatures = variant === "full" && onTabChange
+  const gm = useContext(GmReaderContext) && variant === "quick";
+  const openInFeatures = (variant === "full" || gm) && onTabChange
     ? (featureId: PcFeatureId) => onTabChange("features", { featureId })
     : undefined;
   const compact = variant === "quick" || layout === "compact";
   const canEdit = context.capabilities.editBuild;
 
   const actionChoices = actionEntries(sheet, features, useCatalogCastingTime());
-  const limitedChoices = limitedEntries(sheet, variant === "quick" ? undefined : poolsInActions(actionChoices));
   const shownActions = useHiddenEntries(actionChoices, "actions");
-  const shownLimited = useHiddenEntries(limitedChoices, "limited uses");
+  // The GM reader counts a shared pool once: on the first drawn action row that carries it, else under Limited uses.
+  const poolOwners = gm ? renderedPoolOwners(sheet, shownActions.visible) : undefined;
+  const limitedChoices = limitedEntries(sheet, variant === "quick" && !gm ? undefined : poolsInActions(actionChoices));
+  const drawnLimited = poolOwners
+    ? limitedChoices.filter(entry => entry.kind !== "pool" || !poolOwners.has(entry.pool.id))
+    : limitedChoices;
+  const shownLimited = useHiddenEntries(drawnLimited, "limited uses");
+  const [scoresOpen, setScoresOpen] = usePcSheetFrameState("play.scores", false);
+  const detailsId = useId();
+  const limitedRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
 
   const add = (label: string, offer: ComponentProps<typeof AddMenu>["offer"]) => canEdit && (
     <AddMenu label={label} icon={<FiPlus aria-hidden="true" />} triggerClassName={styles.headingIconButton} offer={offer} />
@@ -278,13 +289,13 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       <AbilitiesAndSaves />
     </SheetSection>
   );
-  const actionsModule = (className?: string) => (
+  const actionsModule = (className?: string, jump?: ReactNode) => (
     <SheetSection
       title="Actions"
       className={className}
-      aside={<span className={styles.headingTools}>{shownActions.toggle}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} /></span>}
+      aside={<span className={styles.headingTools}>{jump}{shownActions.toggle}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} /></span>}
     >
-      {body(<ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} />)}
+      {body(<ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} />)}
     </SheetSection>
   );
   const limitedModule = (className?: string) => (
@@ -301,6 +312,54 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   const notesModule = (className?: string) => (
     <StoryText module field="playNotes" label="Notes" rows={4} canEdit={canEdit} className={`${styles.notesModule} ${className ?? ""}`} />
   );
+
+  const featuresModule = (className?: string) => (
+    <SheetSection
+      title="Features"
+      className={className}
+      aside={
+        <span className={styles.headingTools}>
+          {add("Add a feature", ["catalog", "custom"])}
+          <ChooseFeatures />
+          {openInFeatures && onTabChange && (
+            <Button size="sm" variant="ghost" className={styles.headingLink} onClick={() => onTabChange("features")}>All →</Button>
+          )}
+        </span>
+      }
+    >
+      {body(<PlayFeatureChips features={features} onOpenInFeatures={openInFeatures} />)}
+    </SheetSection>
+  );
+  if (gm) {
+    return (
+      <div className={styles.gmHost}>
+        <div className={styles.gmPlay}>
+          <StickySaves open={scoresOpen} onToggle={() => setScoresOpen(!scoresOpen)} detailsId={detailsId} />
+          <RecoveryOffers />
+          <div className={styles.gmColumns}>
+            <div ref={actionsRef}>
+              {actionsModule(undefined, (
+                <Button size="sm" variant="ghost" className={`${styles.headingLink} ${styles.jumpLink}`}
+                  aria-label="Jump to Limited uses" onClick={() => limitedRef.current?.scrollIntoView?.({ block: "start" })}>Limited uses ↓</Button>
+              ))}
+            </div>
+            <div ref={limitedRef} className={styles.gmSide}>
+              {limitedModule()}
+              {featuresModule()}
+            </div>
+          </div>
+          <Disclosure title="All skills" count={SKILL_ORDER.length} open={open.skills} onToggle={() => setOpen({ ...open, skills: !open.skills })}>
+            <SkillList />
+            <RankLegend />
+          </Disclosure>
+          <SheetSection title="Senses & defenses">
+            <Facts rows={defenseRows(sheet)} />
+          </SheetSection>
+          {notesModule()}
+        </div>
+      </div>
+    );
+  }
 
   if (compact) {
     return (
@@ -348,23 +407,6 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
       }
     >
       <SkillList view={skillView} />
-    </SheetSection>
-  );
-  const featuresModule = (className?: string) => (
-    <SheetSection
-      title="Features"
-      className={className}
-      aside={
-        <span className={styles.headingTools}>
-          {add("Add a feature", ["catalog", "custom"])}
-          <ChooseFeatures />
-          {openInFeatures && onTabChange && (
-            <Button size="sm" variant="ghost" className={styles.headingLink} onClick={() => onTabChange("features")}>All →</Button>
-          )}
-        </span>
-      }
-    >
-      {body(<PlayFeatureChips features={features} onOpenInFeatures={openInFeatures} />)}
     </SheetSection>
   );
   // Who the character is: the same column at both widths.

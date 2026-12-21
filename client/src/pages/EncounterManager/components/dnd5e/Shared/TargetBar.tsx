@@ -36,7 +36,9 @@ function Shortcuts({ targets }: { targets: CombatTargets }) {
   const sets = [
     { name: "Party + allies", members: members.filter(m => m.affiliation === "party" || m.affiliation === "ally") },
     { name: "Enemies", members: members.filter(m => m.affiliation === "enemy") },
-    { name: "Same creature", members: members.filter(m => m.templateId === anchor?.templateId) },
+    { name: "Same creature", members: members.filter(m => m === anchor ||
+      // For a player a disguised copy matches only itself, from either side.
+      (m.templateId === anchor?.templateId && !m.identity?.disguised && !anchor.identity?.disguised)) },
 
   ];
   return (
@@ -71,6 +73,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
     function capture(event: MouseEvent) {
       if (!(event.target instanceof Element)) return;
       if (!panel?.closest("[data-gm-board]")?.contains(event.target)) return;
+      if (event.target.closest("[data-tools]")) return;
       const row = event.target.closest<HTMLElement>("[data-roster-member]");
       if (!draft && event.altKey && row) {
         event.preventDefault();

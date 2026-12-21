@@ -1,3 +1,4 @@
+import type { RecordedIdentity } from "../publicIdentity.js";
 import type { ApplicationIntent, ApplicationReplay, SaveResolution } from "../combat/applicationEvents.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
@@ -78,7 +79,9 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'startCombat', { openingHp?: OpeningHp;
     /** Set by the server on the recorded Start. Older records sort a blank like a zero. */
     blanksLast?: true }>
-  | GlobalEventBase<'endCombat', { review?: string }>
+  | GlobalEventBase<'endCombat', { review?: string;
+    /** Set by the server on the recorded End. Older records have none. */
+    identities?: Record<number, RecordedIdentity> }>
   | GlobalEventBase<'advanceTurn', TurnAdvance>
   // Replay only, including operations recorded before turn guards.
   | GlobalEventBase<'nextTurn', Record<string, never>>

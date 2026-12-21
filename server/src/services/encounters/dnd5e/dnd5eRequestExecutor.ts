@@ -15,6 +15,7 @@ import { isDeepStrictEqual } from "node:util";
 import { advanceTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { mergedAfterActing } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
@@ -528,11 +529,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (event.type === "removeEntity" && this.state.effects) checkRemoval(this.state.effects, event.values.instanceId);
         const before = isPlacement(event) ? { ...rosterState(this.state) } : undefined;
         this.pcAuthority?.before(this.state, event);
-        this.applyEvent(event.type === "startCombat" ? { type: "startCombat", values: { ...event.values, blanksLast: true } } : event);
+        // A client can only send its review, so the recorded End is resolved here from the locked templates.
+        const end = event.type === "endCombat" &&
+            { type: event.type, values: { identities: finalIdentities(this.state.entityStates, this.profiles) } };
+        this.applyEvent(event.type === "startCombat" ? { type: "startCombat", values: { ...event.values, blanksLast: true } } : end || event);
         const generated = this.applyAuthorityEvents(event);
         // Starting HP is resolved into the seeds, so the recorded Start stays the plain one.
         const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } }
-            : event.type === "endCombat" || event.type === "resetEncounter" ? { type: event.type, values: {} } : event;
+            : end || (event.type === "resetEncounter" ? { type: event.type, values: {} } : event);
         const applied = [recorded, ...generated];
         if (before) this.reconcilePlacement(before, event, applied);
         if (event.type === "startCombat") {
@@ -639,6 +643,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const acted = mergedAfterActing(rosterState(this.state), command).map(member =>
                 member.privateLabel || member.displayName || this.profiles.get(member.templateId)?.name);
             if (acted.length) throw new Error(`Already acted this round: ${acted.join(", ")}. Group them after the round ends.`);
+        }
+        if (command.type === "identity") {
+            const { type, instanceId, ...edit } = command;
+            void type;
+            const change = resolvePublicIdentity(rosterState(this.state), instanceId, edit, this.profiles);
+            if (!change) throw new Error("This name or disguise does not fit the combatant. Refresh the encounter and try again.");
+            return change;
         }
         if (command.type !== "add") return command;
         const { templateId, hidden, inReserve } = command;

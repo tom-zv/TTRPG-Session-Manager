@@ -123,13 +123,13 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
         )}
         {canMutate && (
           <span className={styles.hpBar} aria-hidden="true">
-            <span style={{ width: `${Math.min(100, 100 * entity.currentHp / Math.max(1, entity.maxHp))}%` }} />
+            <span data-level={hpLevel(entity)} style={{ width: `${Math.min(100, 100 * entity.currentHp / Math.max(1, entity.maxHp))}%` }} />
           </span>
         )}
       </div>
 
       {mode === "live" && (editTempHp || entity.tempHp > 0) && (
-        <div className={`${styles.statItem} ${styles.statItemTempHp}`}>
+        <div className={`${styles.statItem} ${styles.statItemTempHp}`} data-empty={entity.tempHp > 0 ? undefined : true}>
           <span className={styles.statLabel}>Temp</span>
           {editTempHp ? (
             <TempHpField key={tempEditScope} value={entity.tempHp} onChange={editTempHp} />
@@ -153,6 +153,11 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
       </div>
     </div>
   );
+};
+
+const hpLevel = (entity: DnD5eEntity) => {
+  const ratio = entity.currentHp / Math.max(1, entity.maxHp);
+  return ratio <= 0.25 ? "low" : ratio <= 0.5 ? "warn" : "ok";
 };
 
 function TempHpField({ value, onChange }: { value: number; onChange: NonNullable<EntityHpStatsProps["onTempHpChange"]> }) {

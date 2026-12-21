@@ -744,3 +744,48 @@ test("a selection survives a visit to My Sheet; cancelling on revoked control is
   await user.click(screen.getByRole("button", { name: "Board" }));
   expect(screen.getByRole("checkbox", { name: /Goblin/ })).toBeChecked();
 });
+
+test.each([390, 1440])("at %ipx an open card and the Grave follow a disguise, its reveal and a new disguise", async width => {
+  installMatchMedia(width);
+  const user = userEvent.setup();
+  const mimic = { ...goblin, name: "Mimic", creatureType: "monstrosity", imageUrl: "/images/mimic.png",
+    traits: [{ name: "Adhesive", description: "The Mimic adheres to anything." }] };
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, mimic, hidden] })));
+  const board = fight();
+  board.settings = resolveEncounterSettings({ visibility: { monsterHp: "exact" } });
+  // The public name repeats the creature's own, so only the saved choice can tell them apart.
+  board.entityStates[1] = entity({ instanceId: 4, templateId: mimic.templateId, maxHp: 58, currentHp: 41, tempHp: 5,
+    displayName: "Mimic", displayNameSource: "explicit" });
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+  renderPlayer();
+  await screen.findByText("Current turn: Hidden combatant");
+  let version = board.version;
+  const send = (type: string, values: object) => act(() => socket().serverEmit("encounter:operation", {
+    encounterId: encounter.id, operationId: `op-${++version}`, version, createdAt: encounter.createdAt, appliedEvents: [{ type, values }],
+  }));
+  const identity = (displayName: string, disguised: boolean) => send("rosterChange", {
+    type: "identity", instanceId: 4, displayName, displayNameSource: "explicit", publicIdentity: { disguised, icon: "not-in-any-catalog" },
+  });
+  await user.click(screen.getByRole("button", { name: /Mimic/, pressed: false }));
+  const text = () => document.body.textContent;
+  const secret = /Adhesive|monstrosity|Challenge|STR/i;
+  await waitFor(() => expect(text()).toMatch(/Only the GM sees the details/));
+  expect(text()).toMatch(/41 \/ 58 \(\+5 temp\)/);
+  expect(text()).not.toMatch(secret);
+  expect(screen.queryByRole("img", { name: /token/ })).toBeNull();
+
+  identity("Mimic", false);
+  await waitFor(() => expect(text()).toMatch(/Adhesive/));
+  expect(document.querySelector('img[src="/images/mimic.png"]')).not.toBeNull();
+  expect(text()).not.toMatch(/Only the GM sees the details/);
+
+  identity("Chest", true);
+  await waitFor(() => expect(text()).not.toMatch(secret));
+  expect(document.body.innerHTML).not.toMatch(/mimic/i);
+  expect(text()).toMatch(/Only the GM sees the details/);
+
+  send("moveToGrave", { targetId: 4 });
+  const row = await screen.findByRole("button", { name: "Chest, in the grave", hidden: true });
+  expect(row).not.toHaveTextContent(/creature/i);
+  expect(document.body.innerHTML).not.toMatch(/mimic/i);
+});

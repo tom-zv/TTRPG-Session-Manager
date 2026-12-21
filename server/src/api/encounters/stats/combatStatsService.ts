@@ -11,7 +11,6 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import { aggregateCombatEvents, computeAttributionSummary, creditOf, sumBySide } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import { creditAt, type CreditBoard, uncredited } from "shared/domain/encounters/dnd5e/combat/credit.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { publicIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
 import campaignModel from "src/api/campaigns/campaignModel.js";
 import campaignService from "src/api/campaigns/campaignService.js";
@@ -27,7 +26,7 @@ import { boardAt } from "src/services/encounters/dnd5e/history/boardAt.js";
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
 import { templatesAt } from "src/services/encounters/dnd5e/history/templatesAt.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
-import { eventsForPlayer, toCombatEventRecord } from "./combatEventRecords.js";
+import { eventsForPlayer, recordedRoles, toCombatEventRecord } from "./combatEventRecords.js";
 import combatEventsModel, { type CombatEventSourceColumns } from "./combatEventsModel.js";
 
 type StatsUser = Pick<UserDB, "id" | "is_gm">;
@@ -64,30 +63,30 @@ function byEncounter(events: readonly CombatEventRecord[]) {
   return lists;
 }
 
-/** One encounter's events as a player may read them, named as on their board. Pass all of them. */
-async function forPlayer(state: DnD5eEncounterState, events: readonly CombatEventRecord[], db: SqlExecutor) {
+/** One encounter's events as a player may read them, named as on their board. Pass all of them, and any voided
+ * ones in `evidence`: those still tell who was a PC. */
+async function forPlayer(state: DnD5eEncounterState, events: readonly CombatEventRecord[], db: SqlExecutor, evidence = events) {
   const ids = new Set(state.entityStates.map((row) => row.templateId));
   for (const { targetEntityId, sourceEntityId } of events) {
     for (const id of [targetEntityId, sourceEntityId]) if (id !== null) ids.add(id);
   }
   const profiles = new Map((await getCombatProfiles([...ids], db)).map((profile) => [profile.id, profile]));
-  let { publicName, members } = runMembers(state, [], profiles);
-  // Only the fight's history still knows someone who has left.
-  if (events.some((event) => [event.targetInstanceId, event.sourceInstanceId].some((id) => id !== null && publicName(id) === undefined))) {
+  const roleInEvents = recordedRoles(evidence);
+  let known = runMembers(state, [], profiles, roleInEvents);
+  // Only the fight's history still knows someone who has left, whether they are named or only part of a group,
+  // and who was a PC in a fight that ended before its identities were kept.
+  const mentioned = events.flatMap(({ targetInstanceId, sourceInstanceId, targetGroup, sourceGroup }) =>
+    [targetInstanceId, sourceInstanceId, ...targetGroup?.memberIds ?? [], ...sourceGroup?.memberIds ?? []]);
+  const legacy = state.phase === "ended" && !state.finalIdentities;
+  if (legacy || mentioned.some((id) => id !== null && known.identity(id) === undefined)) {
     const run = await actionModel.currentRun(state.id, db);
-    if (run) ({ publicName, members } = runMembers(state, await actionModel.listAfter(run, 0, db), profiles));
+    if (run) known = runMembers(state, await actionModel.listAfter(run, 0, db), profiles, roleInEvents);
   }
-  // A disguise must not link this copy to its template in a campaign comparison.
-  const identities = publicIdentities([...members.values()], profiles);
-  const disguised = new Set([...identities].filter(([, identity]) => identity.disguised).map(([id]) => id));
-  const visible = events.map(event => ({
-    ...event,
-    targetEntityId: disguised.has(event.targetInstanceId) ? null : event.targetEntityId,
-    sourceEntityId: event.sourceInstanceId !== null && disguised.has(event.sourceInstanceId) ? null : event.sourceEntityId,
-    targetGroup: event.targetGroup?.memberIds.some(id => disguised.has(id)) ? null : event.targetGroup,
-    sourceGroup: event.sourceGroup?.memberIds.some(id => disguised.has(id)) ? null : event.sourceGroup,
-  }));
-  return eventsForPlayer(visible, new Set(state.entityStates.filter((row) => row.hidden).map((row) => row.instanceId)), publicName);
+  return {
+    events: eventsForPlayer(events, known.outOfSight, known.identity),
+    ...(legacy && { recordedPcs: state.entityStates.map((row) => row.instanceId)
+      .filter((id) => !known.outOfSight.has(id) && known.roleThen(id) === "pc") }),
+  };
 }
 
 /** The same across encounters, keeping their order. */
@@ -95,7 +94,7 @@ async function allForPlayer(events: readonly CombatEventRecord[], db: SqlExecuto
   const permitted: CombatEventRecord[] = [];
   for (const [encounterId, own] of byEncounter(events)) {
     const state = await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId, db);
-    if (state) permitted.push(...await forPlayer(state, own, db));
+    if (state) permitted.push(...(await forPlayer(state, own, db)).events);
   }
   return permitted;
 }
@@ -114,9 +113,10 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
     if (!snapshot) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
     if (!user.is_gm && snapshot.phase !== "ended") throw new HttpError(403, STATS_AFTER_COMBAT);
 
-    const recorded = (await combatEventsModel.listByEncounterId(encounterId, { includeVoided: Boolean(user.is_gm) }))
+    const recorded = (await combatEventsModel.listByEncounterId(encounterId, { includeVoided: true }))
       .map(toCombatEventRecord);
-    const events = user.is_gm ? recorded : await forPlayer(snapshot, recorded, dnd5ePool);
+    const { events, ...evidence } = user.is_gm ? { events: recorded }
+      : await forPlayer(snapshot, recorded.filter((event) => !event.isVoided), dnd5ePool, recorded);
     const combatants = aggregateCombatEvents(events, "encounter");
 
     return {
@@ -130,6 +130,7 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
       combatants,
       attribution: computeAttributionSummary(events),
       events,
+      ...evidence,
     };
   });
 }

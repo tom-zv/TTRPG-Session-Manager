@@ -8,13 +8,22 @@ import { EncounterSettingsForm } from "./EncounterSettingsForm.js";
 import { useEncounterSettingsDrafts, type SettingsProps } from "./useEncounterSettingsDrafts.js";
 import styles from "./EncounterSettingsPanel.module.css";
 
-export function EncounterSettingsPanel(props: SettingsProps) {
+/** With `menu`, the Encounter menu opens the dialog and gets focus back; there is no gear of its own. */
+export type SettingsMenu = { open: boolean; close: () => void; returnTo: React.RefObject<HTMLButtonElement | null> };
+
+export function EncounterSettingsPanel({ menu, ...props }: SettingsProps & { menu?: SettingsMenu }) {
   const { currentUser, sessionToken } = useAuth();
   const [opening, setOpening] = useState<string>();
   const gear = useRef<HTMLButtonElement>(null);
   const authorized = currentUser?.isGm && currentUser.id === props.userId && sessionToken;
   if (opening && (!authorized || opening !== sessionToken)) setOpening(undefined);
+  if (menu && authorized) {
+    if (menu.open && !opening) setOpening(sessionToken);
+    else if (!menu.open && opening) setOpening(undefined);
+  }
   if (!authorized) return null;
+  if (menu) return opening && opening === sessionToken
+    ? <SettingsDialog {...props} token={opening} gear={menu.returnTo} close={menu.close} /> : null;
   return <>
     <button ref={gear} type="button" className={styles.gearButton} aria-expanded={opening === sessionToken}
       aria-haspopup="dialog" aria-label="Encounter settings" title="Encounter settings"

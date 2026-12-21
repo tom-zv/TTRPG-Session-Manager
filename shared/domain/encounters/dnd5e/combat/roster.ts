@@ -217,6 +217,12 @@ function edit(state: RosterState, change: RosterEdit): boolean {
       target.initiativeEntered = change.initiative !== null;
       return true;
     }
+    case "identity":
+      for (const key of ["displayName", "displayNameSource", "publicIdentity"] as const) delete member[key];
+      if (change.displayName !== null) member.displayName = change.displayName;
+      if (change.displayNameSource !== null) member.displayNameSource = change.displayNameSource;
+      if (change.publicIdentity) member.publicIdentity = structuredClone(change.publicIdentity);
+      return true;
     case "edit":
       if (change.displayName?.trim() === "") return false;
       if (change.displayName !== undefined) {

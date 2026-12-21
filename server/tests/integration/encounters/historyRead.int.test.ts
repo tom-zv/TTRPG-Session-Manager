@@ -1,9 +1,11 @@
 import { confirmation } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
+import type { CampaignCombatStats, EncounterCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { playerIdentities, type PublicIdentityEdit } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
@@ -439,7 +441,8 @@ test("A record from before public names were stored still shows the explicit nam
   const hit = await apply(id, player.user, damage(1, 2));
   await act(removeEntity(1));
   await corePool.execute(`UPDATE dnd5e.encounter_actions
-    SET payload = JSON_REPLACE(payload, '$.participants[0].publicName', 'Guard', '$.participants[1].publicName', 'Guard')
+    SET payload = JSON_REMOVE(JSON_REPLACE(payload, '$.participants[0].publicName', 'Guard', '$.participants[1].publicName', 'Guard'),
+      '$.participants[0].identity', '$.participants[1].identity')
     WHERE encounter_id = ?`, [id]);
   const entry = (await page(player.token)).entries.find(row => row.operationId === hit.operationId);
   expect(entry?.affected).toEqual([{ instanceId: 1, name: "Old Merchant" }]);
@@ -479,4 +482,210 @@ test("A combatant removed from reserve leaves a player's Activity on every page,
   await roster({ type: "deploy", memberIds: [1], hidden: false, timing: "normal" });
   await act(removeEntity(1));
   expect(await named(player.token, hit)).toEqual(["Vampire Lord"]);
+});
+
+/** Two Mimics (1 and 2), one of them a Chest at the table, beside Tess (0). */
+async function disguisedBoard() {
+  const table = await setup();
+  const { agent, id, campaign, gm, player, act, combatant, page } = table;
+  const mimic = await combatant("Mimic", "creature");
+  await act(removeEntity(1), addEntity(mimic), addEntity(mimic), visibility("exact"));
+  const { entityStates } = (await snapshots.getSnapshot(id))!;
+  const [chest, known] = entityStates.slice(1).map(row => row.instanceId);
+  const identity = async (edit: PublicIdentityEdit, instanceId = chest) => act({ type: "roster", values: {
+    expectedVersion: (await snapshots.getSnapshot(id))!.version, command: { type: "identity", instanceId, ...edit } } });
+  const correct = async (operation: { operationId: string }) => {
+    const found = (await page(gm.token)).entries.find(row => row.operationId === operation.operationId)?.correction;
+    if (!found?.ok) throw new Error("This correction was refused");
+    return act({ type: "history", values: found.preview });
+  };
+  const hitBy = (instanceId: number, amount: number) => act({ type: "damage",
+    values: { targetId: 0, amount, source: { kind: "combatant", instanceId } } });
+  const end = async () => act({ type: "endCombat", values: { review: (await confirmation(id, "endCombat")).review } });
+  const read = async <T>(path: string, token: string) => (await asToken(agent.get(path), token).expect(200)).body as T;
+  const encounterStats = (token: string) => read<EncounterCombatStats>(`/api/dnd5e/encounters/${id}/stats`, token);
+  const campaignStats = (token: string) => read<CampaignCombatStats>(`/api/campaigns/${campaign.id}/stats`, token);
+  /** Everything a player can read about the fight. */
+  const playerText = async (ended: boolean) => JSON.stringify([await page(player.token),
+    ...(ended ? [await encounterStats(player.token), await campaignStats(player.token)] : [])]);
+  return { ...table, mimic, chest, known, identity, correct, hitBy, end, encounterStats, campaignStats, playerText };
+}
+
+test("A disguised copy never shows its creature in Activity or either statistics read, while the GM keeps both together", async () => {
+  const { id, gm, player, act, page, mimic, chest, known, identity, hitBy, end, encounterStats, campaignStats, playerText } = await disguisedBoard();
+  await identity({ name: "Chest", icon: "chest" });
+  await act(start);
+  await hitBy(chest, 6);
+  await hitBy(known, 12);
+  await act(damage(chest, 3));
+  const text = await playerText(false);
+  expect(text).toMatch(/Chest/);
+  expect(text).not.toMatch(/Mimic \d/);
+  const results = (await page(player.token)).entries.flatMap(entry => entry.results);
+  expect(results.map(({ name, event }) => [name, event?.sourceName ?? null, event?.sourceEntityId ?? null, event?.targetEntityId ?? null]))
+    .toEqual([["Chest", null, null, null], ["Tess", "Mimic", mimic, expect.any(Number)], ["Tess", "Chest", null, expect.any(Number)]]);
+
+  await end();
+  const board = await encounterStats(player.token);
+  const row = (stats: EncounterCombatStats | CampaignCombatStats, name: string) => stats.combatants.find(item => item.name === name);
+  for (const stats of [board, await campaignStats(player.token)]) {
+    expect(row(stats, "Chest")).toMatchObject({ entityId: null, role: null, damageDealt: 6, damageTaken: 3 });
+    expect(row(stats, "Mimic")).toMatchObject({ entityId: mimic, damageDealt: 12, damageTaken: 0 });
+  }
+  const [master] = (await campaignStats(gm.token)).enemySummary.topThreats;
+  expect(master).toMatchObject({ entityId: mimic, role: "creature", damageDealt: 18, damageTaken: 3 });
+  // The snapshot and record of the GM's own attribution are untouched.
+  expect((await encounterStats(gm.token)).events.map(event => event.sourceEntityId)).toEqual([mimic, mimic, null]);
+  // Nothing edited in the Compendium afterwards may lift the disguise.
+  await corePool.execute("UPDATE dnd5e.entities SET role = 'pc' WHERE id = ?", [mimic]);
+  expect(row(await campaignStats(player.token), "Chest")).toMatchObject({ entityId: null, role: null, damageDealt: 6 });
+  expect((await snapshots.getSnapshot(id))!.entityStates.find(item => item.instanceId === chest)?.publicIdentity)
+    .toEqual({ disguised: true, icon: "chest" });
+});
+
+test("Only a deliberate reveal joins the copy to its creature, and undo, redo and a new disguise each hold until the next edit", async () => {
+  const { id, player, act, page, mimic, chest, known, identity, correct, hitBy, end, campaignStats } = await disguisedBoard();
+  await identity({ name: "Chest", icon: "chest" });
+  await act(start);
+  const hit = await hitBy(chest, 6);
+  await hitBy(known, 12);
+  const credited = async () => {
+    const entry = (await page(player.token)).entries.find(row => row.operationId === hit.operationId)!;
+    const { sourceName, sourceEntityId } = entry.results[0].event!;
+    return [sourceName, sourceEntityId];
+  };
+  const saved = async () => (await snapshots.getSnapshot(id))!.entityStates.find(row => row.instanceId === chest)!.publicIdentity;
+  expect(await credited()).toEqual(["Chest", null]);
+  await act(visibility("exact"), hidden(chest, true), hidden(chest, false));
+  expect(await credited()).toEqual(["Chest", null]);
+
+  const reveal = await identity({ disguised: false });
+  expect(await credited()).toEqual(["Chest", mimic]);
+  await correct(reveal);
+  expect(await saved()).toEqual({ disguised: true, icon: "chest" });
+  expect(await credited()).toEqual(["Chest", null]);
+  await correct(reveal);
+  expect(await saved()).toEqual({ disguised: false, icon: "chest" });
+  expect(await credited()).toEqual(["Chest", mimic]);
+  await identity({ disguised: true, icon: null });
+  expect(await credited()).toEqual(["Chest", null]);
+  await identity({ name: null });
+  expect(await saved()).toBeUndefined();
+  expect(await credited()).toEqual(["Mimic 1", mimic]);
+  await end();
+  expect((await campaignStats(player.token)).enemySummary.topThreats)
+    .toMatchObject([{ entityId: mimic, role: "creature", damageDealt: 18 }]);
+});
+
+test("A buried copy and one that left keep the disguise they last had, also when the name matches the creature's", async () => {
+  const { act, player, mimic, chest, known, identity, hitBy, end, encounterStats, campaignStats } = await disguisedBoard();
+  await identity({ name: "Chest" });
+  await identity({ name: "Mimic" }, known);
+  await act(start);
+  await hitBy(chest, 6);
+  await hitBy(known, 12);
+  await act({ type: "moveToGrave", values: { targetId: chest } });
+  await act(removeEntity(known));
+  await corePool.execute("UPDATE core.entities SET name = 'Greater Mimic' WHERE id = ?", [mimic]);
+  await end();
+  for (const stats of [await encounterStats(player.token), await campaignStats(player.token)]) {
+    expect(stats.combatants.filter(row => row.side === "enemy").map(({ name, entityId, role, damageDealt }) => [name, entityId, role, damageDealt]))
+      .toEqual([["Chest", null, null, 6], ["Mimic", null, null, 12]]);
+    expect(JSON.stringify(stats)).not.toMatch(/Greater/);
+  }
+});
+
+test("End keeps the names, disguise and role players knew, so the past board survives a rename and a change to a PC", async () => {
+  const { id, player, act, mimic, chest, known, identity, end, encounterStats, hitBy } = await disguisedBoard();
+  await identity({ name: "Chest" });
+  await act(start);
+  await hitBy(known, 12);
+  await end();
+  await corePool.execute("UPDATE core.entities SET name = 'Greater Mimic' WHERE id = ?", [mimic]);
+  await corePool.execute("UPDATE dnd5e.entities SET role = 'pc' WHERE id = ?", [mimic]);
+  const past = (await snapshots.getSnapshot(id))!;
+  const today = new Map(past.entityStates.map(row => [row.templateId, { name: "Greater Mimic", role: "pc" as const }]));
+  const board = playerIdentities(past, today);
+  expect(board.get(chest)).toEqual({ name: "Chest", disguised: true, art: { kind: "token" }, role: "creature" });
+  expect(board.get(known)).toEqual({ name: "Mimic", disguised: false, art: { kind: "template" }, role: "creature" });
+  expect((await encounterStats(player.token)).combatants.map(row => row.name).sort()).toEqual(["Mimic", "Tess"]);
+
+  // A fight that ended before this was kept trusts only the role its own records give.
+  delete past.finalIdentities;
+  await snapshots.saveSnapshot(id, past);
+  expect(playerIdentities(past, today).get(chest)).toMatchObject({ name: "Chest", disguised: true, role: "npc" });
+  expect(JSON.stringify(await encounterStats(player.token))).not.toMatch(/"Chest".*"pc"/);
+});
+
+test("An older fight still shows a nicknamed PC in Activity, on the board and in the party's totals, with or without a role in its actions", async () => {
+  const { id, pc, gm, player, act, page, chest, identity, end, encounterStats, campaignStats } = await disguisedBoard();
+  await act({ type: "roster", values: { expectedVersion: (await snapshots.getSnapshot(id))!.version,
+    command: { type: "edit", instanceId: 0, displayName: "Stormcaller" } } });
+  await identity({ name: "Chest" });
+  await act(start);
+  await act({ type: "damage", values: { targetId: chest, amount: 7, source: { kind: "combatant", instanceId: 0 } } });
+  await end();
+  const past = (await snapshots.getSnapshot(id))!;
+  delete past.finalIdentities;
+  for (const member of past.entityStates) delete member.pcCarryRevision;
+  await snapshots.saveSnapshot(id, past);
+  for (const roleInActions of [true, false]) {
+    if (!roleInActions) {
+      const paths = [0, 1, 2, 3, 4].flatMap(i => [`$.participants[${i}].role`, `$.participants[${i}].identity`]);
+      await corePool.execute(`UPDATE dnd5e.encounter_actions
+        SET payload = JSON_REMOVE(payload, ${paths.map(path => `'${path}'`).join(", ")}) WHERE encounter_id = ?`, [id]);
+    }
+    const stats = await encounterStats(player.token);
+    expect(stats.recordedPcs).toEqual([0]);
+    expect(stats.combatants.find(row => row.name === "Stormcaller")).toMatchObject({ side: "party", role: "pc", entityId: pc, damageDealt: 7 });
+    expect(stats.combatants.find(row => row.name === "Chest")).toMatchObject({ role: null, entityId: null });
+    expect(stats.sideTotals.party).toEqual((await encounterStats(gm.token)).sideTotals.party);
+    expect((await campaignStats(player.token)).partyStats).toMatchObject([{ entityId: pc, damageDealt: 7 }]);
+    const activity = JSON.stringify(await page(player.token));
+    expect(activity).toMatch(/Chest/);
+    expect(activity).not.toMatch(/Unknown combatant|Mimic/);
+  }
+});
+
+test("A pooled hit keeps its credit after a member leaves, and loses it when that member was disguised", async () => {
+  for (const disguised of [false, true]) {
+    const { id, gm, player, act, page, chest, known, identity, end, encounterStats, campaignStats } = await disguisedBoard();
+    await act({ type: "roster", values: { expectedVersion: (await snapshots.getSnapshot(id))!.version,
+      command: { type: "group", name: "Vault guards", memberIds: [chest, known], rollerId: chest } } });
+    const groupId = (await snapshots.getSnapshot(id))!.roster!.groups[0].id;
+    await act(start);
+    await act({ type: "damage", values: { targetId: 0, amount: 9, source: { kind: "group", groupId } } });
+    if (disguised) await identity({ name: "Chest" }, known);
+    await act(removeEntity(known));
+    await end();
+    const credit = disguised ? ["unknown", null] : ["group", "Mimic"];
+    expect((await page(player.token)).entries.flatMap(entry => entry.results).map(({ event }) => [event?.sourceKind, event?.sourceName ?? null]))
+      .toEqual([credit]);
+    for (const stats of [await encounterStats(player.token), await campaignStats(player.token)]) {
+      expect(stats.combatants.filter(row => row.damageDealt).map(row => [row.name, row.damageDealt])).toEqual(disguised ? [] : [["Mimic", 9]]);
+      expect(stats.combatants.find(row => row.name === "Tess")).toMatchObject({ damageTaken: 9 });
+      expect(JSON.stringify(stats)).not.toMatch(/Vault guards|Chest/);
+    }
+    expect((await encounterStats(gm.token)).combatants.filter(row => row.damageDealt).map(row => row.damageDealt)).toEqual([9]);
+  }
+});
+
+test("A combatant parked or removed out of sight is named by no read, and what it dealt stays unattributed", async () => {
+  const { id, player, act, page, chest, known, identity, hitBy, end, encounterStats, campaignStats } = await disguisedBoard();
+  await identity({ name: "Chest" });
+  await act(start);
+  await hitBy(chest, 6);
+  await hitBy(known, 12);
+  await act(damage(chest, 3));
+  await act({ type: "roster", values: { expectedVersion: (await snapshots.getSnapshot(id))!.version, command: { type: "park", memberIds: [chest] } } });
+  await identity({ name: "Coffin" });
+  await act(hidden(known, true));
+  await act(removeEntity(known));
+  await end();
+  for (const read of [await page(player.token), await encounterStats(player.token), await campaignStats(player.token)]) {
+    expect(JSON.stringify(read)).not.toMatch(/Chest|Coffin|Mimic/);
+  }
+  for (const stats of [await encounterStats(player.token), await campaignStats(player.token)]) {
+    expect(stats.combatants).toMatchObject([{ name: "Tess", damageTaken: 18 }]);
+  }
 });

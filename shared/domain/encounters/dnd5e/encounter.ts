@@ -2,6 +2,7 @@ import type { EffectsState } from "./combat/effectsState.js";
 import type { Roster } from "./combat/rosterTypes.js";
 import type { BaseEncounterState, CoreEncounter, EncounterPhase } from "../coreEncounter.js";
 import type { EncounterSettings } from "./settings.js";
+import type { RecordedIdentity } from "./publicIdentity.js";
 import { DnD5eEntitySummary, DnD5eEntity, DnD5eEntityState } from "./entity.js";
 
 /**
@@ -39,6 +40,9 @@ export interface DnD5eEncounterState extends BaseEncounterState {
   entityStates: DnD5eEntityState[];
   /** PCs that started this fight with authority in another encounter. */
   secondaryPcIds?: number[];
+  /** What players knew everyone in sight as when combat ended, so later template edits cannot change a past
+   * fight. Read only while `phase` is ended. Absent on fights that ended before it was kept. */
+  finalIdentities?: Record<number, RecordedIdentity>;
 }
 
 /**

@@ -1,8 +1,9 @@
+import { changeEffects } from './combat/applications.js';
 import { expect, test } from 'vitest';
 import { normalizeDnD5eEncounterState } from './normalizeEncounterState.js';
 import { applyRosterChange } from './combat/roster.js';
 import { state } from './testSupport.js';
-import { effectNameFor, turnAccess, controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
+import { type NamedCombatant, effectNameFor, effectsForPlayer, withoutCreature, turnAccess, controlsEntity, isVisibleTo, hpDisplayFor, getHpStatus, hasControlledCombatant, mayAdjustHp, mayRunEntity, maySetHpValues } from './view.js';
 import { resolveEncounterSettings } from './settings.js';
 
 test("A GM controls every entity and a player controls only entities explicitly assigned to their user ID.", () => {
@@ -138,4 +139,52 @@ test("A player sees only the ability of a preset whose source creature's name is
   expect(effectNameFor(player, app("environment"), of)).toBe("Carrion Crawler \u2014 Paralyzing Tentacles");
   expect(effectNameFor(player, app(2, "Bless"), of)).toBe("Bless");
   expect(effectNameFor(player, app(2, "Beholder \u2014 Eye Rays \u2014 8: Petrification Ray"), of)).toBe("Eye Rays \u2014 8: Petrification Ray");
+});
+
+test("A disguise hides a preset's creature even when the public name repeats it, and only a reveal or the automatic name shows it", () => {
+  const app = { source: 1, snapshot: { name: "Mimic \u2014 Adhesive" } };
+  const shown = (source: Partial<NamedCombatant>) =>
+    effectNameFor({ userId: 2, isGm: false }, app, () => ({ hidden: false, name: "Mimic", ...source }));
+  expect(shown({ displayName: "Mimic", displayNameSource: "explicit" })).toBe("Adhesive");
+  expect(shown({ displayName: "Mimic", identity: { disguised: true } })).toBe("Adhesive");
+  expect(shown({ displayName: "Mimic 2", displayNameSource: "automatic", identity: { disguised: false } })).toBe("Mimic \u2014 Adhesive");
+  expect(shown({ displayName: "Chest", displayNameSource: "explicit", identity: { disguised: false } })).toBe("Mimic \u2014 Adhesive");
+  expect(shown({ hidden: true, displayName: "Chest", identity: { disguised: false } })).toBe("Adhesive");
+});
+
+test("A creature's full name, its parts and plurals become neutral while damage types and other rules stay", () => {
+  const text = "Purple Worm grips. 17 acid at each worm turn start. On a Purple Worm's death, other worms flee.";
+  expect(withoutCreature(text, ["Purple Worm"])).toBe("Creature grips. 17 acid at each creature turn start. On a creature's death, other creatures flee.");
+  expect(withoutCreature("An Erinyes dies. An erinyes too.", ["Erinyes"])).toBe("A creature dies. A creature too.");
+  expect(withoutCreature("Resistance to acid. Swallowed (whole).", ["Draconic Spirit (Acid)", "What?"])).toBe("Resistance to acid. Swallowed (whole).");
+  expect(withoutCreature("Wormwood", ["Worm"])).toBe("Wormwood");
+});
+
+test("Reminders, reference and variant of an effect name its creature only while players know the source", () => {
+  const snapshot = normalizeDnD5eEncounterState(state(2));
+  const effects = changeEffects(snapshot.effects!, snapshot, { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: {
+    name: "Kraken \u2014 Swallow", reference: "Kraken \u2014 Swallow",
+    reminders: [{ context: "active", text: "At turn end the Kraken rolls CON DC 25. The leviathan sinks." }],
+  } })!;
+  const read = (source: Partial<NamedCombatant> | undefined) => effectsForPlayer(effects,
+    () => source && { hidden: false, name: "Chest", ...source }, () => "Leviathan").applications[0].snapshot;
+  const neutral = { name: "Kraken \u2014 Swallow", reference: "Swallow",
+    reminders: [{ context: "active", text: "At turn end the creature rolls CON DC 25. The creature sinks." }] };
+  for (const source of [{ identity: { disguised: true } }, { hidden: true, identity: { disguised: false } }, undefined]) {
+    expect(read(source)).toMatchObject(neutral);
+  }
+  expect(read({ identity: { disguised: false } })).toEqual(effects.applications[0].snapshot);
+});
+
+test("Every source an effect ever had protects its text, whatever tracks it now, until each of them is known", () => {
+  const board = normalizeDnD5eEncounterState(state(3));
+  let effects = changeEffects(board.effects!, board, { type: "apply", source: 0, targets: [{ instanceId: 2 }], preset: { name: "Kraken \u2014 Swallow" } })!;
+  const shown = (...disguised: number[]) => effectNameFor({ userId: 2, isGm: false }, effects.applications[0],
+    id => ({ hidden: false, name: "Someone", identity: { disguised: disguised.includes(id) } }));
+  for (const source of [1, "manual", 0, "environment"] as const) {
+    const [{ id: applicationId, revision }] = effects.applications;
+    effects = changeEffects(effects, board, { type: "edit", applicationId, revision, source })!;
+    expect([shown(), shown(0), shown(1)]).toEqual(["Kraken \u2014 Swallow", "Swallow", "Swallow"]);
+  }
+  expect(effectNameFor({ userId: 1, isGm: true }, effects.applications[0], () => undefined)).toBe("Kraken \u2014 Swallow");
 });

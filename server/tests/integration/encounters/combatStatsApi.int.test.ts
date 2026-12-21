@@ -6,7 +6,7 @@ import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import type { RowDataPacket } from "mysql2";
-import { dnd5ePool } from "src/db.js";
+import { corePool, dnd5ePool } from "src/db.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import dnd5eEncounterSnapshotsModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import combatEventsModel, { type InsertCombatEventRow } from "src/api/encounters/stats/combatEventsModel.js";
@@ -347,7 +347,8 @@ describe("campaign statistics", () => {
       fight.combatants.find(row => row.key === stats.partyStats[0].key)?.damageDealt]))
       .toEqual([["ended", null, null, 6], ["ended", null, null, 9], ["ended", null, null, undefined]]);
     expect(stats.enemySummary).toMatchObject({ totalDamageDealt: 3, totalDamageTaken: 15, totalKilled: 1 });
-    expect(stats.enemySummary.topThreats.map((row) => row.name)).toEqual(["Goblin"]);
+    // Only the combat rows know this goblin, and their names are the GM's.
+    expect(stats.enemySummary.topThreats.map((row) => row.name)).toEqual(["Unknown combatant"]);
     expect(stats.encounterTimeline.map((row) => [row.encounterId, row.partyDamageDealt, row.partyDamageTaken, row.partyDowns]))
       .toEqual([[first, 6, 3, 1], [second, 9, 0, 0], [quiet, 0, 0, 0]]);
 
@@ -414,8 +415,9 @@ describe("campaign statistics", () => {
       hit(asNpc, campaignId, { ...asAria, source_role: "npc", source_side: "enemy" }),
       hit(asPc, campaignId, { ...asAria }),
     ]);
-    await setPhase(asNpc, "ended");
-    await setPhase(asPc, "ended");
+    const board = [encounterEntity(0, { templateId: aria.templateId, displayName: undefined })];
+    await setPhase(asNpc, "ended", 3, board);
+    await setPhase(asPc, "ended", 3, board);
 
     const stats = (await campaignStatsOf(agent, player, campaignId).expect(200)).body as CampaignCombatStats;
     expect(stats.partyStats).toMatchObject([{ key: `party:ent:${aria.templateId}`, role: "pc", damageDealt: 7, encountersParticipated: 1 }]);
@@ -424,6 +426,64 @@ describe("campaign statistics", () => {
     expect(partyDamage).toBe(stats.encounterTimeline.reduce((sum, row) => sum + row.partyDamageDealt, 0));
     expect(stats.enemySummary).toMatchObject({ totalDamageDealt: 7, totalDamageTaken: 14 });
     expect(stats.enemySummary.topThreats).toMatchObject([{ key: `enemy:ent:${aria.templateId}`, role: "npc", damageDealt: 7 }]);
+  });
+
+  test("a combatant nothing but its rows remembers has no name for players, whatever those rows say", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const mimic = await createEntity(agent, gm, "Mimic", "creature");
+    const known = await createEncounter(gm, campaignId, "Known");
+    const lost = await createEncounter(gm, campaignId, "Lost");
+    await setPhase(known, "ended", 1, [encounterEntity(1, { templateId: mimic.templateId, displayName: undefined })]);
+    await setPhase(lost, "ended", 1, []);
+    const from = { source_entity_id: mimic.templateId };
+    await combatEventsModel.insertEvents([
+      goblinHit(known, campaignId, 12, { ...from, source_name: "Mimic" }), goblinHit(lost, campaignId, 4, { ...from, source_name: "Mimic 2" }),
+      goblinHit(lost, campaignId, 2, { ...from, source_name: "Chest" }),
+      hit(lost, campaignId, { target_instance_id: 1, target_entity_id: mimic.templateId, target_name: "Mimic 2", target_role: "creature",
+        source_instance_id: 0, source_name: "Aria", source_role: "pc", source_side: "party" }),
+    ]);
+    const read = async (account: Account) => ((await campaignStatsOf(agent, account, campaignId).expect(200)).body as CampaignCombatStats)
+      .enemySummary.topThreats.map(({ name, damageDealt, entityId, role }) => ({ name, damageDealt, entityId, role }));
+    expect(await read(player)).toEqual([
+      { name: "Mimic", damageDealt: 12, entityId: mimic.templateId, role: "creature" },
+      { name: "Unknown combatant", damageDealt: 6, entityId: null, role: null },
+    ]);
+    const log = (await statsOf(agent, player, lost).expect(200)).body as EncounterCombatStats;
+    expect(log.events.map(event => [event.sourceName, event.targetName]))
+      .toEqual([["Unknown combatant", "Aria"], ["Unknown combatant", "Aria"], ["Aria", "Unknown combatant"]]);
+    expect(JSON.stringify(log)).not.toMatch(/Mimic|Chest/);
+    expect(await read(gm)).toMatchObject([{ damageDealt: 18, entityId: mimic.templateId }]);
+  });
+
+  test("a nicknamed PC in an older fight stays with the party by the role its rows record, and a creature made a PC since does not", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const aria = await createEntity(agent, gm, "Aria", "pc");
+    const mimic = await createEntity(agent, gm, "Mimic", "creature");
+    const id = await createEncounter(gm, campaignId, "Old fight");
+    await setPhase(id, "ended", 1, [
+      encounterEntity(0, { templateId: aria.templateId, displayName: "Stormcaller" }),
+      encounterEntity(1, { templateId: mimic.templateId, displayName: "Chest" }),
+      encounterEntity(2, { templateId: mimic.templateId, displayName: "Crate" }),
+    ]);
+    const pc = { source_entity_id: aria.templateId, source_name: "Stormcaller", source_side: null } as const;
+    const chest = { target_entity_id: mimic.templateId, target_name: "Chest", target_side: null } as const;
+    await combatEventsModel.insertEvents([
+      hit(id, campaignId, { ...pc, ...chest, effective_amount: 9 }),
+      // The second copy was recorded as both, which proves nothing.
+      hit(id, campaignId, { ...pc, ...chest, target_instance_id: 2, effective_amount: 2 }),
+      hit(id, campaignId, { ...pc, ...chest, target_instance_id: 2, target_role: "pc", effective_amount: 3 }),
+    ]);
+    await corePool.execute("UPDATE dnd5e.entities SET role = 'pc' WHERE id = ?", [mimic.templateId]);
+    const log = (await statsOf(agent, player, id).expect(200)).body as EncounterCombatStats;
+    expect(log.recordedPcs).toEqual([0]);
+    expect(combatant(log, "Stormcaller")).toMatchObject({ side: "party", role: "pc", entityId: aria.templateId, damageDealt: 14 });
+    for (const name of ["Chest", "Crate"]) expect(combatant(log, name)).toMatchObject({ role: null, entityId: null });
+    const master = (await statsOf(agent, gm, id).expect(200)).body as EncounterCombatStats;
+    expect(log.sideTotals.party.damageDealt).toBe(14);
+    expect(master.sideTotals.party.damageDealt).toBe(14);
+    expect(master.recordedPcs).toBeUndefined();
+    const campaign = (await campaignStatsOf(agent, player, campaignId).expect(200)).body as CampaignCombatStats;
+    expect(campaign.partyStats).toMatchObject([{ entityId: aria.templateId, damageDealt: 14 }]);
   });
 
   test("a snapshot from before phases existed counts as running when a round was played", async () => {

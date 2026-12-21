@@ -9,6 +9,7 @@ import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/s
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validPcConditions } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { isPrepCommand } from "./prepExpansion.js";
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -72,7 +73,7 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const command = value as Record<string, unknown>;
   const { templateId, instanceId, hidden, inReserve, initiative, displayName, affiliation, privateLabel,
-    memberIds, groupId, name, rollerId, timing, credit } = command;
+    memberIds, groupId, name, rollerId, timing, credit, disguised, icon } = command;
   const keys = Object.keys(command);
   const only = (...allowed: string[]) => keys.every(key => key === "type" || allowed.includes(key));
   switch (command.type) {
@@ -85,6 +86,11 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
         (displayName === undefined || rosterLabel(displayName)) &&
         (privateLabel == null || rosterLabel(privateLabel)) && (hidden === undefined || typeof hidden === "boolean") &&
         (affiliation === undefined || affiliation === "party" || affiliation === "ally" || affiliation === "neutral" || affiliation === "enemy");
+    case "identity":
+      return only("instanceId", "name", "disguised", "icon") && rosterId(instanceId) &&
+        [name, disguised, icon].some(field => field !== undefined) &&
+        (name == null || rosterLabel(name)) && (disguised === undefined || typeof disguised === "boolean") &&
+        (icon == null || isPublicIconKey(icon));
     case "initiative":
       return only("instanceId", "initiative") && rosterId(instanceId) && (initiative === null || finite(initiative));
     case "group":

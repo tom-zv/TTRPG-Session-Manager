@@ -89,7 +89,8 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
       <div className={styles.entityRowTop}>
         <div className={styles.entityIdentity}>
           <h3 className={styles.entityName}>{entityName}</h3>
-          <span className={styles.entityType}>{entity.role}</span>
+          {/* A player's board says it only of PCs, so its absence never marks a disguise. */}
+          {(!entity.identity || entity.role === "pc") && <span className={styles.entityType}>{entity.role}</span>}
         </div>
         <div className={styles.topControls}>
           {canMutate && panel === "remove" ? (

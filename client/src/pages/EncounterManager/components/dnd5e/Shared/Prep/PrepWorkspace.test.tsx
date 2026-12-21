@@ -8,6 +8,7 @@ import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { PrepWorkspace } from "./PrepWorkspace.js";
 import { usePartyAdditions } from "./usePartyAdditions.js";
 
@@ -193,4 +194,24 @@ test("removing one of two shared additions names the other as a dependency until
   expect(dialog.queryByText(/Shares a turn with/)).toBeNull();
   await user.click(dialog.getByRole("checkbox", { name: /Orin/ }));
   expect(dialog.getByText(/Shares a turn with Orin/)).toBeInTheDocument();
+});
+
+test("a shared turn in prep keeps renaming its group and choosing its roller", async () => {
+  templates([{ templateId: 2, role: "creature", cr: "1/4" }]);
+  const user = userEvent.setup();
+  installLayoutApis();
+  const sent = actions();
+  const roster = { version: 1 as const, nextGroupId: 2, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] },
+    groups: [{ id: 1, name: "Pack", memberIds: [0, 1], rollerId: 0, initiative: 0, initiativeEntered: false }] };
+  render(board([
+    { templateId: 2, name: "Wolf", role: "creature", affiliation: "enemy", copy: 1 },
+    { templateId: 2, name: "Wolf", role: "creature", affiliation: "enemy", copy: 2 },
+  ], { roster }), { actions: sent });
+  await user.click(screen.getByRole("button", { name: "Group settings for Pack" }));
+  const dialog = screen.getByRole("dialog", { name: "Group settings for Pack" });
+  await user.clear(within(dialog).getByLabelText("Name"));
+  await user.type(within(dialog).getByLabelText("Name"), "Vanguard");
+  await user.selectOptions(within(dialog).getByLabelText("Roller"), "1");
+  await user.click(within(dialog).getByRole("button", { name: "Save group" }));
+  expect(sent.roster.apply).toHaveBeenCalledWith(expect.any(Number), { type: "editGroup", groupId: 1, name: "Vanguard", rollerId: 1 });
 });

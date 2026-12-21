@@ -101,3 +101,26 @@ button.pip:focus-visible,
     transition: none;
   }
 }
+
+.tracker.compact {
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.compact .trackerLabel {
+  display: none;
+}
+
+.compact .pip {
+  inline-size: 9px;
+  block-size: 9px;
+}
+
+.compact .clearButton {
+  padding: 0 4px;
+  min-height: 0;
+  font-size: var(--fs-xs);
+}

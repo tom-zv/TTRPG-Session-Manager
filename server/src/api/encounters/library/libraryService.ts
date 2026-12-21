@@ -69,7 +69,7 @@ function definition(input: unknown): CompositionDefinition {
   }
   for (const member of members) {
     if (!fields(member, "key", "templateName", "role", "groupKey", "templateId", "hidden", "inReserve",
-      "displayName", "privateLabel", "affiliation", "hp", "initiative")) throw invalid();
+      "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative")) throw invalid();
     const { key, templateName, role, groupKey, ...pick } = member;
     if (!label(key) || keys.has(key) || !label(templateName) || !isCompendiumId(pick.templateId) ||
       (role !== "pc" && role !== "npc" && role !== "creature") || !isPrepCommand({ type: "add", ...pick }) ||
@@ -263,12 +263,17 @@ async function saveSelection(db: PoolConnection, user: User, campaignId: number 
       const template = templates.get(member.templateId);
       if (!template) throw missing();
       const { templateId, templateName, role } = template;
-      const { displayName, displayNameSource, hidden, inReserve, affiliation, privateLabel } = member;
-      // Match player numbering on legacy boards that predate name provenance.
-      const automatic = displayNameSource === "automatic" ||
-        (displayNameSource === undefined && displayName === `${templateName} ${member.copyNumber}`);
+      const { displayName, displayNameSource, publicIdentity, hidden, inReserve, affiliation, privateLabel } = member;
+      // A number without provenance may be the GM's or the app's. It is never saved, as it would tell of hidden
+      // siblings: the copy stays disguised and is numbered again on its next roster.
+      const legacyNumber = displayNameSource === undefined && displayName === `${templateName} ${member.copyNumber}`;
+      const publicName = legacyNumber || displayNameSource === "automatic" ? undefined : displayName;
+      const disguised = role !== "pc" && !publicName && (legacyNumber || !!publicIdentity?.disguised);
       members.push({ key: keys.get(id)!, templateId, templateName, role, groupKey, hidden, inReserve, affiliation,
-        privateLabel, displayName: automatic ? undefined : displayName,
+        privateLabel, displayName: publicName,
+        // A copy starts disguised in its next fight, so a reveal in this one stays behind.
+        icon: role !== "pc" && (publicName || disguised) ? publicIdentity?.icon : undefined,
+        disguised: disguised || undefined,
         initiative: !group && includeInitiative && member.initiativeEntered ? member.initiative : undefined });
     }
   }

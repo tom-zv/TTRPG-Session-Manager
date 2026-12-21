@@ -1,3 +1,4 @@
+import { GmReaderContext } from "./ui/gmReader.js";
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { GiCampfire } from "react-icons/gi";
 import { LuCoffee } from "react-icons/lu";
@@ -47,6 +48,8 @@ export type PcSheetFrameProps = {
   /** Host notice under the header, e.g. a load error or stale warning. */
   notice?: ReactNode;
   variant?: "full" | "quick";
+  /** The GM's encounter reader: compact Play with sticky saves and typed pool amounts. */
+  gmReader?: boolean;
   /**
    * The tabs offered, in this order; all of them when omitted or empty. A `tab` outside the list shows
    * the first one. A quick sheet has tabs only when this is given, and is Play alone without it.
@@ -269,7 +272,7 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
   );
 }
 
-function QuickHeader({ quickVitals }: { quickVitals?: PcQuickVitals }) {
+function QuickHeader({ quickVitals, headerAction }: { quickVitals?: PcQuickVitals; headerAction?: ReactNode }) {
   const { sheet } = usePcSheetAdapter();
   const authority = sheet.context.authority;
   const combat = authority.kind === "live" ? authority.combat : undefined;
@@ -286,6 +289,7 @@ function QuickHeader({ quickVitals }: { quickVitals?: PcQuickVitals }) {
       <div className={styles.hero}>
         <Portrait name={sheet.entity.name} imageUrl={sheet.entity.imageUrl} size="quick" />
         <h2 className={styles.name} tabIndex={-1}>{sheet.entity.name}</h2>
+        {headerAction}
       </div>
       <dl className={styles.vitals}>
         <div
@@ -334,7 +338,7 @@ function ReconcileNotice() {
 
 /** Header, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
-  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", visibleTabs, quickVitals, liveEncounterName, unavailable,
+  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, liveEncounterName, unavailable,
 }: PcSheetFrameProps) {
   const rootRef = useRef<HTMLElement>(null);
   const layout = usePcSheetLayout(rootRef, variant === "quick" ? layoutOverride ?? "compact" : layoutOverride);
@@ -423,12 +427,13 @@ export function PcSheetFrame({
   };
 
   return (
+    <GmReaderContext.Provider value={gmReader}>
     <PcSheetStatusContext.Provider value={status}>
       <PcCommandScope>
         <PcSheetContainerContext.Provider value={container}>
           <PcSheetFrameStateContext.Provider value={frameState}>
-            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-flush={flush || undefined} aria-label={`${sheet.entity.name} character sheet`}>
-              {quick ? <QuickHeader quickVitals={quickVitals} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
+            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} aria-label={`${sheet.entity.name} character sheet`}>
+              {quick ? <QuickHeader quickVitals={quickVitals} headerAction={headerAction} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
               {notice && <div className={styles.notice}>{notice}</div>}
               <ReconcileNotice />
               {!tabbed ? (
@@ -472,5 +477,6 @@ export function PcSheetFrame({
         </PcSheetContainerContext.Provider>
       </PcCommandScope>
     </PcSheetStatusContext.Provider>
+    </GmReaderContext.Provider>
   );
 }

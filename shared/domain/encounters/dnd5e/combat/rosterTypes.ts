@@ -1,5 +1,5 @@
 import type { DnD5eEncounterState } from "../encounter.js";
-import type { DnD5eEntityState } from "../entity.js";
+import type { DnD5eEntityState, PublicIdentityChoice } from "../entity.js";
 
 export type Affiliation = "party" | "ally" | "neutral" | "enemy";
 
@@ -71,6 +71,9 @@ export type RosterChange =
   | { type: "remove" | "bury" | "restore"; instanceId: number }
   | { type: "edit"; instanceId: number; displayName?: string; privateLabel?: string | null;
       affiliation?: Affiliation; hidden?: boolean }
+  /** Resolved by `resolvePublicIdentity`. Null clears the saved field. */
+  | { type: "identity"; instanceId: number; displayName: string | null;
+      displayNameSource: "automatic" | "explicit" | null; publicIdentity: PublicIdentityChoice | null }
   | { type: "initiative"; instanceId: number; initiative: number | null }
   | { type: "group"; memberIds: number[]; name: string; rollerId: number }
   | { type: "join"; memberIds: number[]; groupId: number }

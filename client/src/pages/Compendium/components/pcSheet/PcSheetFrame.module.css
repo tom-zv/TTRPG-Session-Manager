@@ -15,6 +15,13 @@
   transition: opacity 0s linear 300ms;
 }
 
+/* The GM reader scrolls in the inspector, so a clipped frame would capture the sticky saves row. */
+.sheet[data-gm-reader="true"] {
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+
 .sheet[data-flush="true"] {
   flex: 1;
   height: 100%;
@@ -482,6 +489,11 @@
   min-width: 0;
 }
 
+/* The hero's 14rem basis is a width; directly in the quick header's column it would become height. */
+.header > .hero {
+  flex: none;
+}
+
 /* The quick header shows only HP and AC. */
 .sheet[data-layout="compact"] .vitals {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -489,6 +501,19 @@
 
 .sheet[data-layout="compact"] .hpVital {
   grid-column: 1 / -1;
+}
+
+/* The GM reads beside the board, where HP changes: one line of vitals leaves the pane to the actions. */
+.sheet[data-gm-reader="true"] .vitals {
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
+
+.sheet[data-gm-reader="true"] .hpVital {
+  grid-column: auto;
+}
+
+.sheet[data-gm-reader="true"] .header > .reason {
+  display: none;
 }
 
 .sheet[data-layout="compact"] .header,

@@ -218,15 +218,28 @@ export const RowTraySection: React.FC<RowTraySectionProps> = ({ title, children 
   </section>
 );
 
+/** What the tray is about, over its name: "One combatant", "Whole group". */
+export const RowTrayHeader: React.FC<{ context: React.ReactNode; title: React.ReactNode }> = ({ context, title }) => (
+  <header className={styles.head}>
+    <small>{context}</small>
+    <strong>{title}</strong>
+  </header>
+);
+
+/** A thin line between kinds of entries. */
+export const RowTrayRule: React.FC = () => <hr className={styles.rule} />;
+
 type RowTrayItemProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: React.ReactNode;
   /** Short note at the end of the item, for example "Soon". */
   badge?: React.ReactNode;
+  /** Quiet shortcut or explanation at the end of the item, for example "Ctrl-click". */
+  hint?: React.ReactNode;
   tone?: "default" | "danger";
 };
 
 /** A full-width action in a tray. */
-export const RowTrayItem: React.FC<RowTrayItemProps> = ({ icon, badge, tone = "default", children, className, ...props }) => (
+export const RowTrayItem: React.FC<RowTrayItemProps> = ({ icon, badge, tone = "default", hint, children, className, ...props }) => (
   <button
     type="button"
     {...props}
@@ -234,6 +247,7 @@ export const RowTrayItem: React.FC<RowTrayItemProps> = ({ icon, badge, tone = "d
   >
     <span className={styles.itemIcon} aria-hidden="true">{icon}</span>
     <span className={styles.itemLabel}>{children}</span>
+    {hint && <small className={styles.itemHint}>{hint}</small>}
     {badge && <span className={styles.itemBadge}>{badge}</span>}
   </button>
 );

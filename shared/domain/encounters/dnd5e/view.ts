@@ -9,6 +9,8 @@
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { currentSlot } from "./combat/turnSlots.js";
 import type { RosterState } from "./combat/rosterTypes.js";
+import type { EffectApplication, EffectsState } from "./combat/effectsState.js";
+import type { EffectOverrides } from "shared/DTO/effects/types.js";
 import type { EncounterSettings } from "./settings.js";
 
 /** The person looking at or acting on an encounter. */
@@ -58,27 +60,96 @@ export function isVisibleTo(viewer: EncounterViewer, entity: { hidden: boolean; 
 }
 
 /** What the viewer's roster says about one combatant. Absent means it is not in the roster they can read. */
-export type NamedCombatant = { hidden: boolean; inReserve?: boolean; name: string; displayName?: string };
+export type NamedCombatant = {
+  hidden: boolean; inReserve?: boolean; name: string; displayName?: string; displayNameSource?: "automatic" | "explicit";
+  /** Decides alone when present, as it is on a player's composed board. */
+  identity?: { disguised: boolean };
+};
 
 const PRESET_SEPARATOR = " \u2014 ";
 
 /**
  * The name of an effect application as this viewer is shown it. Built-in presets are named
  * "<creature> \u2014 <ability>". A player who cannot know the source creature's real name (it is hidden, in
- * reserve, gone from the roster, or shown under a public name) sees only the text after the first
- * separator. The GM, and any other name, are unchanged. Display only: matching keeps the stored name.
+ * reserve, gone from the roster, or disguised) sees only the text after the first
+ * separator. A public name that repeats the creature's still hides it, and so does a source the effect had
+ * before its tracking changed. The GM, and any other name, are
+ * unchanged. Display only: matching keeps the stored name.
  */
 export function effectNameFor(
   viewer: EncounterViewer,
-  application: { source: number | string; snapshot: { name: string } },
+  application: Sourced & { snapshot: { name: string } },
   combatantOf: (instanceId: number) => NamedCombatant | undefined,
 ): string {
   const { name } = application.snapshot;
-  if (viewer.isGm || typeof application.source !== "number") return name;
-  const source = combatantOf(application.source);
-  const unknown = !source || !isVisibleTo(viewer, source) || (!!source.displayName && source.displayName !== source.name);
   const cut = name.indexOf(PRESET_SEPARATOR);
-  return unknown && cut >= 0 ? name.slice(cut + PRESET_SEPARATOR.length) : name;
+  if (cut < 0 || !hasUnknownSource(viewer, application, combatantOf)) return name;
+  const ability = name.slice(cut + PRESET_SEPARATOR.length);
+  return sourcesOf(application).some(id => combatantOf(id)?.identity?.disguised) ? withoutCreature(ability, [name.slice(0, cut)]) : ability;
+}
+
+type Sourced = { source: number | string; formerSources?: number[] };
+
+/** Every combatant this effect came from. Tracking it by hand does not change whose effect it is. */
+const sourcesOf = ({ source, formerSources = [] }: Sourced) => [...(typeof source === "number" ? [source] : []), ...formerSources];
+
+/** Whether the effect came from a creature this viewer cannot know, so nothing may confirm which one. Never for the GM. */
+export function hasUnknownSource(viewer: EncounterViewer, application: Sourced,
+  combatantOf: (instanceId: number) => NamedCombatant | undefined) {
+  return !viewer.isGm && sourcesOf(application).some(id => isUnknown(viewer, combatantOf(id)));
+}
+
+function isUnknown(viewer: EncounterViewer, source: NamedCombatant | undefined) {
+  return !source || !isVisibleTo(viewer, source) || (source.identity?.disguised ??
+    (source.displayNameSource === "explicit" || (!!source.displayName && source.displayName !== source.name)));
+}
+
+// Words a creature's name can share with the rules of its effect.
+const RULE_WORDS = new Set(["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison",
+  "psychic", "radiant", "slashing", "thunder", "death", "magic", "shield", "spell", "turn", "with"]);
+const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+/** The text with every full or partial mention of these creatures made neutral: "the worm" as well as "the Purple Worm". */
+export function withoutCreature(text: string, creatures: readonly string[]): string {
+  const names = creatures.flatMap(name => [name, ...name.split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 3 && !RULE_WORDS.has(word.toLowerCase()))])
+    .filter(name => name.trim()).sort((a, b) => b.length - a.length);
+  if (!names.length) return text;
+  const mention = new RegExp(String.raw`(?<![\p{L}\p{N}])(an? )?(?:${names.map(escaped).join("|")})(s?)(?![\p{L}\p{N}])`, "giu");
+  return text.replaceAll(mention, (match: string, article: string | undefined, plural: string, at: number) => {
+    const neutral = (article ? "a " : "") + "creature" + (plural && "s");
+    const opens = at === 0 || /[.!?]\s$/.test(text.slice(0, at));
+    return opens && /^\p{Lu}/u.test(match) ? neutral[0].toUpperCase() + neutral.slice(1) : neutral;
+  });
+}
+
+/**
+ * The effects as a player reads them. An effect whose source creature is not theirs to know keeps its rules, but
+ * its reminders, reference and variant no longer name that creature. The stored name stays for matching
+ * (`effectNameFor`). `templateNameOf` gives the source's real name, which the effect's own name may not.
+ */
+export function effectsForPlayer(effects: EffectsState, combatantOf: (instanceId: number) => NamedCombatant | undefined,
+  templateNameOf: (instanceId: number) => string | undefined): EffectsState {
+  const applications = effects.applications.map((app): EffectApplication => {
+    const { snapshot } = app;
+    if (!hasUnknownSource({ userId: undefined, isGm: false }, app, combatantOf)) return app;
+    const cut = snapshot.name.indexOf(PRESET_SEPARATOR);
+    const creatures = [cut >= 0 ? snapshot.name.slice(0, cut) : undefined, ...sourcesOf(app).map(templateNameOf)].filter(name => name !== undefined);
+    const neutral = (text: string) => withoutCreature(cut >= 0 && text.startsWith(snapshot.name.slice(0, cut + PRESET_SEPARATOR.length))
+      ? text.slice(cut + PRESET_SEPARATOR.length) : text, creatures);
+    const project = <T extends Pick<EffectOverrides, "reminders" | "reference">>(rules: T): T => ({
+      ...rules,
+      ...(rules.reminders && { reminders: rules.reminders.map(reminder => ({ ...reminder, text: neutral(reminder.text) })) }),
+      ...(rules.reference && { reference: neutral(rules.reference) }),
+    });
+    return {
+      ...app,
+      snapshot: { ...project(snapshot),
+        ...(snapshot.description && { description: neutral(snapshot.description) }),
+        ...(snapshot.variant && { variant: { ...snapshot.variant, name: neutral(snapshot.variant.name) } }) },
+      recipients: app.recipients.map(recipient => ({ ...recipient, overrides: project(recipient.overrides) })),
+    };
+  });
+  return { ...effects, applications };
 }
 
 /**

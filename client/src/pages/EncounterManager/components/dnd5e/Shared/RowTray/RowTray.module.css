@@ -9,12 +9,12 @@
 
   position: fixed;
   z-index: var(--z-dropdown);
-  width: min(17.5rem, calc(100vw - 1rem));
+  width: min(17.25rem, calc(100vw - 1rem));
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  padding: 0.4rem;
-  border-radius: 12px;
+  padding: 7px;
+  border-radius: 9px;
   border: 1px solid var(--tray-border);
   background: var(--tray-surface);
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.38);
@@ -33,7 +33,7 @@
 }
 
 .tray[data-size="wide"] {
-  width: min(22rem, calc(100vw - 1rem));
+  width: min(23rem, calc(100vw - 1rem));
 }
 
 .arrow {
@@ -186,4 +186,37 @@
   .item {
     transition: none;
   }
+}
+
+/* The study's menu: a small context line over the name, thin rules between kinds of entries. */
+.head {
+  display: grid;
+  gap: 4px;
+  padding: 7px 10px 8px;
+}
+
+.head small {
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.head strong {
+  font-size: var(--fs-md);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rule {
+  margin: 4px 5px;
+  border: none;
+  border-top: 1px solid var(--border-color);
+}
+
+.itemHint {
+  margin-inline-start: auto;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-secondary);
 }

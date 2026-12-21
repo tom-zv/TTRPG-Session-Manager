@@ -1,7 +1,7 @@
 /*
  * Non-modal: no backdrop, no inert, no scroll lock. The bottom sheet sits in the board's own column,
  * so the board shrinks and keeps scrolling above it. On a wide board with a side panel of at least
- * 320px it shares the measured column on GM boards and overlays it on player boards (surfaces U7, A11-3; useQuickSheetDock).
+ * 320px it overlays the player side card. GM sheets fill the inspector below the references.
  */
 .panel {
   display: flex;
@@ -154,7 +154,30 @@
   text-decoration: underline;
 }
 
-[data-gm-board] .panel[data-placement="dock"] {
-  top: auto;
-  height: var(--sheet-height);
+.panel[data-placement="inspector"] {
+  flex: 1;
+  max-height: none;
+  margin: 0;
+  border-radius: var(--radius-md);
+  z-index: auto;
+}
+
+.compendiumLink {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.compendiumLink:hover,
+.compendiumLink:focus-visible {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.boardVitals {
+  margin: 0;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }

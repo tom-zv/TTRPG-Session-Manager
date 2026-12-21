@@ -54,3 +54,17 @@ test("a bound PC can inspect live reminders alongside a custom curse without edi
   await user.click(status.getByRole("button", { name: "Prone" }));
   expect(screen.getByRole("article", { name: "Prone" })).toHaveTextContent(/crawl/i);
 });
+
+test("the ivory set draws all fifteen silhouettes in one tone with their own mask references", () => {
+  const codes = BUILT_IN_VOCABULARY.condition.filter(code => code !== "disease");
+  render(<>{codes.map(code => <ConditionIcon key={code} code={code} size={19} tone="ivory" />)}</>);
+  const icons = screen.getAllByRole("img");
+  expect(icons).toHaveLength(15);
+  const masks = icons.flatMap(icon => [...icon.querySelectorAll("mask")].map(mask => mask.id));
+  expect(new Set(masks).size).toBe(masks.length);
+  for (const icon of icons) {
+    expect(icon.querySelector("path")).toBeInTheDocument();
+    for (const use of icon.querySelectorAll("[mask]")) expect(masks).toContain(use.getAttribute("mask")?.slice(5, -1));
+    expect(icon.querySelector('[fill^="#"]:not([fill="#000"])')).toBeNull();
+  }
+});

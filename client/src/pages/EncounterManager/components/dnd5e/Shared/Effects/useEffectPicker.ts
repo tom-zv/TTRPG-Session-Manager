@@ -42,8 +42,8 @@ export const memberLabel = (member: DnD5eEntity, gm: boolean) =>
 
 /** The name of an effect application as the viewer is shown it. Display only: matching keeps the stored name. */
 export function shownEffectName(viewer: EncounterViewer, members: DnD5eEntity[],
-  app: { source: ApplicationSource; snapshot: { name: string } }, name = app.snapshot.name) {
-  return effectNameFor(viewer, { source: app.source, snapshot: { name } }, id => members.find(m => m.instanceId === id));
+  app: { source: ApplicationSource; formerSources?: number[]; snapshot: { name: string } }, name = app.snapshot.name) {
+  return effectNameFor(viewer, { ...app, snapshot: { name } }, id => members.find(m => m.instanceId === id));
 }
 
 export function warnings(members: DnD5eEntity[], conditions: string[], gm: boolean) {
@@ -52,6 +52,9 @@ export function warnings(members: DnD5eEntity[], conditions: string[], gm: boole
     .filter(rule => conditions.includes(rule.conditionName.toLowerCase()))
     .map(rule => [memberLabel(member, gm), rule.conditionName, rule.conditionNote].filter(Boolean).join(" · ")));
 }
+
+/** A disguised combatant as a player has it: nothing may be read or offered from its template. */
+const isMasked = (member: DnD5eEntity | undefined, gm: boolean) => !gm && !!member?.identity?.disguised;
 
 /** What replacing a source's concentration would end, for the GM's choice to show and name. A player's
  * choice names nothing and holds for one exact board version, so it cannot tell them about a creature they do not see. */
@@ -109,6 +112,10 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
     ? { ...selection, members: selection.members.map(member => ({ ...member, conditionImmunities: undefined })) }
     : selection;
   const [editor, setEditor] = useState<Editor>({ tab: "Conditions", source: "manual", search: "" });
+  // Suggestions come from the source's real template, so one chosen before a disguise goes with it.
+  if (editor.pick?.suggestion && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
+    setEditor({ ...editor, pick: undefined });
+  }
   const open = (row?: number) => {
     if (!targets || targets.draft) return;
     const actor = targets.nomination?.source ?? actionSource;
@@ -120,14 +127,16 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
   useKeyboardShortcuts({
     id: "gm-roster-actions", title: isGm ? "GM roster" : "Roster actions", priority: 11,
     enabled: (isGm || player) && controller.isRunning && controller.sheetRoute.boardActive &&
-      !controller.quickSheetShown && !!targets && !targets.draft,
+      // The sheet a selected PC opens by itself in the GM's inspector is part of the board, not a panel over it.
+      (!controller.quickSheetShown || controller.restored) && !!targets && !targets.draft,
     shortcuts: (["damage", "heal", "effect"] as const).map(action => ({
       id: `enc-${action}`,
       bindings: [{ key: action[0] }],
       label: `${action === "damage" ? "Damage" : action === "heal" ? "Heal" : "Effect"} · selection or focused name / tile number`,
       section: "view",
       action: (event: KeyboardEvent) => {
-        if (!targets || event.repeat || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
+        if (!targets || event.repeat || (event.target instanceof Element && event.target.closest(
+          controller.restored ? '[role="dialog"]:not([data-placement="inspector"])' : '[role="dialog"]'))) return;
         const focus = document.activeElement;
         const inBoard = focus instanceof HTMLElement && controller.boardAreaElement?.contains(focus);
         // A player's rows are the focusable names. The chosen combatant stands in when nothing is focused.
@@ -157,6 +166,16 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
     actors: sourceCombatants, effects: encounter?.effects,
     impliedConditions: encounter?.settings.automation.impliedConditions !== false,
     viewer: { userId, isGm, campaignId },
+    // Every copy and the copy numbers, for a preview of what players will be shown.
+    basis: encounter?.entities ? { entities: encounter.entities, lastCopyNumber: encounter.roster?.lastCopyNumber ?? {} } : undefined,
+    // The GM's inspector references: a menu pins or unpins any copy, whatever is inspected.
+    pins: isGm ? {
+      has: (instanceId: number) => controller.references.pins.some(pin => pin.instanceId === instanceId),
+      toggle: (instanceId: number) => {
+        if (controller.references.pins.some(pin => pin.instanceId === instanceId)) controller.references.remove(instanceId);
+        else controller.references.pin(instanceId);
+      },
+    } : undefined,
   };
 }
 
@@ -168,7 +187,7 @@ export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, acto
   const [watch, setWatch] = useState(0);
   const [read, setRead] = useState<number | "denied">();
   const { campaignId } = viewer;
-  const entityId = actor?.templateId;
+  const entityId = isMasked(actor, viewer.isGm) ? undefined : actor?.templateId;
   const pc = actor?.role === "pc";
   // Each admitted read must be independent of any GET still in flight before the signal.
   const ready = !pc || typeof read === "number";
@@ -212,7 +231,7 @@ export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, acto
     refresh: () => {
       void list.refetch();
       if (pc && !ready) setWatch(previous => previous + 1);
-      else if (actor) void suggestions.refetch();
+      else if (entityId !== undefined) void suggestions.refetch();
     },
   };
 }
