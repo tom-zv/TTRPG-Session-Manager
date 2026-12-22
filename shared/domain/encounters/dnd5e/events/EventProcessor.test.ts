@@ -1,5 +1,6 @@
 import { normalizeDnD5eEncounterState as normalize } from "../normalizeEncounterState.js";
-import { nextActorId } from "../initiative.js";
+import { rosterState } from "../combat/rosterReplay.js";
+import { scheduledSuccessor } from "../combat/turnSlots.js";
 import { replayRosterChange } from "../combat/rosterReplay.js";
 import { advanceTurn, currentSlot, turnToken } from "../combat/turnSlots.js";
 import { hasControlledCombatant, isVisibleTo, mayAdjustHp, mayRunEntity } from "../view.js";
@@ -411,7 +412,7 @@ test("Old tied singles take separate turns in saved order through replay and rel
     entity({ instanceId, group: 5, initiative: 0 })) });
   for (const board of [structuredClone(snapshot), normalize(snapshot)]) {
     for (const expected of [0, 1, 2]) {
-      expect(nextActorId(board)).toBe(expected);
+      expect(scheduledSuccessor(rosterState(board))?.memberIds[0]).toBe(expected);
       apply(board, nextTurn);
       expect(actor(board)).toBe(expected);
       expect(normalize(board)).toEqual(board);
@@ -431,10 +432,10 @@ test("Defeating the leader keeps the shared turn. Removing its survivor gives th
     apply(board, bury(2));
     expect(currentSlot(board)).toMatchObject({ id: token.slotId, memberIds: [3] });
     expect(advanceTurn(board, "run", token)).toBeNull();
-    expect(nextActorId(board)).toBe(1);
+    expect(scheduledSuccessor(rosterState(board))?.memberIds[0]).toBe(1);
     apply(board, { type: "removeEntity", values: { instanceId: 3 } });
     expect([board.currentRound, actor(board)]).toEqual([1, 1]);
-    expect(nextActorId(board)).toBe(0);
+    expect(scheduledSuccessor(rosterState(board))?.memberIds[0]).toBe(0);
     apply(board, nextTurn);
     expect([board.currentRound, actor(board)]).toEqual([2, 0]);
   }
@@ -456,7 +457,7 @@ test("A reserve cannot grant player actions, be targeted or enter initiative on 
   expect(board.entityStates.map(member => member.initiativeEntered)).toEqual([true, false, true, false]);
   apply(board, { type: "startCombat", values: {} });
   expect(board.initiativeOrder).toEqual([0, 2, 3]);
-  expect(nextActorId(board)).toBe(3);
+  expect(scheduledSuccessor(rosterState(board))?.memberIds[0]).toBe(3);
   apply(board, nextTurn);
   expect(actor(board)).toBe(3);
 });

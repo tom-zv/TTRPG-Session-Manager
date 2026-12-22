@@ -8,7 +8,7 @@ import { SOURCE_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/
 import { defaultPlacement, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type { PcCatalogSpellList, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIST_LINEAGE_CHOICE, type PcSpellListOwner, type PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
-import { pcOffersLineage } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcOffersLineage } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
   SPELL_LIMITS, buildSpellLookup, resolveSpell, spellKey, type SpellCampaignsInput, type SpellDuplicateInput, type SpellInput, type SpellLists,
   type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,

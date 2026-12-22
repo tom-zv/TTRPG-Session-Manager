@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSpellId,
+  PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -13,10 +13,13 @@ import type { WriteIssue } from "shared/domain/writeValidation.js";
 import {
   calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, reconcilePcPlayState, validatePcBuild, PC_LIMITS,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import {
-  pcReconcileSpellGrants, detachRemovedClasses, pcWithoutLostArmorFormula, isPcBuildOriginRef, parsePcOriginRef, pcAcquireEntity as acquireEntity, pcOriginAt, pcPicksNowGranted, pcReconcileTraits, pcReleaseAbilityAnswers, type PcScoreDecrease,
-} from "shared/domain/encounters/dnd5e/pcAcquire.js";
-import { answersThroughLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { isPcBuildOriginRef, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { pcAcquireEntity as acquireEntity, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
+import { pcReleaseAbilityAnswers, type PcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
+import { answersThroughLevel, pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -106,7 +109,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const background = save.build.background;
     // What the request lowers each score by, from the locked scores: each point counts once, first for the background's
     // increases, then for the feature answers and features the save drops (14-R1, Q51).
-    const decrease = scoreDecrease(patch.abilityScores, currentDomain.abilityScores);
+    const decrease = pcScoreDecrease(locked.row.build, save.build, patch.abilityScores, currentDomain.abilityScores);
     // A background increase the request lowered only in part is released whole: the rest is taken before the features' (14b-R10).
     const owed: PcScoreDecrease = new Map();
     let previous = locked.row.build;
@@ -157,7 +160,10 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const drafted = resolved.background?.catalogId === undefined ? []
       : (save.acquire ?? []).filter(request => request.optionId === resolved.background?.catalogId).flatMap(request => request.selections ?? []);
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered }, drafted);
-    state = await resolver.releasedIncreases(state, decrease);
+    const lost = await resolver.lostIncreaseOptions(locked.row.build, state.build);
+    if (previous) state = pcReleaseSavedIncreases(previous, state, lost, decrease);
+    const heldCon = currentDomain.abilityScores.con;
+    const constitution = pcCountedScore(locked.row.build, state.build, "con", heldCon, patch.abilityScores?.con ?? heldCon, lost);
     state = pcReconcileTraits(locked.row.build, state);
     picks.see(state.build);
     for (const [index, request] of (save.acquire ?? []).entries()) {
@@ -178,7 +184,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
-      { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum },
+      { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution },
       async final => {
         resolver.refuseLostKnownPicks(final);
         await resolver.refuseLostExpandedPicks(final);
@@ -199,11 +205,6 @@ function owedLowered(sent: PcAcquireEntity, owed: PcScoreDecrease, base: PcAcqui
   return { ...sent, abilityScores };
 }
 
-/** How far a save lowers each score below the held one (`held − sent`), for the releases to consume. */
-function scoreDecrease(sent: PcAcquireEntity["abilityScores"] | undefined, held: PcAcquireEntity["abilityScores"]): PcScoreDecrease {
-  return new Map(sent ? (Object.keys(held) as PcAbility[]).flatMap(ability => sent[ability] < held[ability] ? [[ability, held[ability] - sent[ability]] as const] : []) : []);
-}
-
 /**
  * A player's save may not take the total level above what the stored build and play make
  * available (the stored advancement counts). A GM's save is never refused here.
@@ -218,12 +219,14 @@ function refuseUnavailableLevel(viewer: PcSheetViewer, locked: LockedSheet, requ
 
 /**
  * What a confirmed change showed: preparations it unprepares (19-R3), the resulting maximum HP and credit, and whether its
- * maximum is a typed whole total (catalog-vitals).
+ * maximum is a typed whole total (catalog-vitals). `constitution` is the score the maximum it starts from counts, absent
+ * when the write takes and gives up no increase.
  */
 interface ConfirmedChange {
   unprepared?: readonly PcSpellId[];
   maximum?: PcBuildSave["confirmedMaximum"];
   typedMaximum?: boolean;
+  constitution?: number;
 }
 
 /** `build` with `credit` as its catalog HP credit; undefined leaves the field out. */
@@ -231,6 +234,19 @@ function withHpCredit(build: PcBuild, credit: number | undefined): PcBuild {
   const credited: PcBuild = { ...build, hpCredit: credit };
   if (credit === undefined) delete credited.hpCredit;
   return credited;
+}
+
+/**
+ * The maximum moved by the increases a write takes or gives up, once, over the final build: from the request's base (the
+ * stored maximum with the levels it adds or takes, at the Constitution held before), else the stored maximum. A typed whole
+ * total (`typed`) and a maximum an encounter holds stay.
+ */
+function settleConstitution(locked: LockedSheet, build: PcBuild, patch: NonNullable<PcBuildSave["entity"]>, counted: number | undefined, typed: boolean) {
+  if (counted === undefined || locked.context.authority.kind !== "persistent" || (typed && patch.hp !== undefined)) return patch;
+  const held = dnd5eEntityDbToDomain(locked.entity);
+  const base = patch.hp ?? held.hp;
+  const hp = pcConstitutionHitPoints(base, locked.row.build ?? initialPcBuild(held), build, counted, patch.abilityScores?.con ?? held.abilityScores.con);
+  return hp === base ? patch : { ...patch, hp };
 }
 
 /**
@@ -278,7 +294,8 @@ async function storeBuild(
   // final build grants it again (catalog-vitals 02-R2).
   const settledArmor = pcWithoutLostArmorFormula(locked.row.build, resolved);
   const normalized = normalizePcBuildOverrides(pcReconcileSpellGrants(locked.row.build, settledArmor), { ...currentDomain, ...requested }, locked.row.build);
-  const { build, patch, raised } = settleHpCredit(locked, normalized, requested, confirmed.typedMaximum === true);
+  const typed = confirmed.typedMaximum === true;
+  const { build, patch, raised } = settleHpCredit(locked, normalized, settleConstitution(locked, normalized, requested, confirmed.constitution, typed), typed);
   const issues = validatePcBuild(build);
   if (issues.length > 0) {
     throw new ValidationError("Invalid character build.", issues.map((issue): WriteIssue => ({ path: `build.${issue.field}`, message: issue.message })));
@@ -465,7 +482,8 @@ async function refreshOrigin(
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
     await new FreePickTracker(build).refuse(resolver, state.build);
-    const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {});
+    const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {},
+      { constitution: original.abilityScores.con });
     const issues = [...fitted?.issues ?? [], ...granted];
     // A withdrawn suggestion or a raised gate can remove a spell without dropping a
     // choice. Report the held copy once, alongside the answers already reported above.

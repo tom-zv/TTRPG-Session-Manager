@@ -1,9 +1,12 @@
 import { ABILITY_NAMES } from "./constants.js";
-import { asArray, asString, isRecord } from "./primitives.js";
+import { asArray, asNumber, asString, isRecord } from "./primitives.js";
+import { formatTableRow } from "shared/domain/dnd5e/richText.js";
 
 export interface RenderOptions {
   // Tags written back in canonical form instead of rendered, e.g. ["spell"] -> "{@spell Fireball|XPHB}".
   keepTags?: readonly string[];
+  // Tags around other tags resolve too. Only option text asks for it: stored spell and item text stays as it is.
+  nested?: boolean;
 }
 
 // Descriptive text: spell and item references stay tags so the app can link them.
@@ -18,22 +21,40 @@ const DISPLAY_PARTS: Readonly<Record<string, number>> = {
   card: 3, // name|set|source|display
   deity: 3, // name|pantheon|source|display
   quickref: 4, // name|source|chapter|section|display
+  subclass: 4, // name|class|classSource|source|display
   classfeature: 5, // name|class|classSource|level|source|display
   subclassfeature: 7, // name|class|classSource|subclass|subclassSource|level|source|display
 };
 
 const ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"];
 
+const TAG = /\{@([a-zA-Z0-9]+)(?: ([^{}]*?))?\}/g;
+// Holds a kept tag while the tags around it resolve, as a tag cannot be matched with braces inside it.
+const HELD = /\uE000(\d+)\uE000/g;
+
+// Innermost first, until none is left: "{@note see {@spell Light}}" reads "see {@spell Light}".
+function resolveTags(value: string, keepTags: readonly string[], nested: boolean): string {
+  const held: string[] = [];
+  const restore = (text: string): string => text.replace(HELD, (_match, index: string) => restore(held[Number(index)] ?? ""));
+  let text = value;
+  let previous: string;
+  do {
+    previous = text;
+    text = text.replace(TAG, (_match, tag: string, body = "") => keepTags.includes(tag.toLowerCase())
+      ? `\uE000${held.push(keepTag(tag, body)) - 1}\uE000`
+      : renderTag(tag, body));
+  } while (nested && text !== previous);
+  return restore(text);
+}
+
 export function render5eToolsText(value: string, options: RenderOptions = {}): string {
-  return value
+  const text = value
     .replace(/\{@h\}/gi, "Hit: ")
     .replace(/\{@recharge(?: ([^}]+))?\}/gi, (_match, recharge: string | undefined) => {
       const min = recharge?.trim();
       return `(Recharge ${min ? `${min}-6` : "6"})`;
-    })
-    .replace(/\{@([a-zA-Z0-9]+)(?: ([^{}]*?))?\}/g, (_match, tag: string, body = "") => {
-      return options.keepTags?.includes(tag.toLowerCase()) ? keepTag(tag, body) : renderTag(tag, body);
-    })
+    });
+  return resolveTags(text, options.keepTags ?? [], options.nested === true)
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:)])/g, "$1")
     .replace(/\(\s+/g, "(")
@@ -62,6 +83,167 @@ export function renderEntry(value: unknown, options: RenderOptions = {}): string
   if (value.caption !== undefined) return render5eToolsText(String(value.caption), options);
 
   return "";
+}
+
+export interface BlockOptions {
+  // Tags kept in running text, and in the bold lead-ins, which the reader prints as plain strings.
+  text: RenderOptions;
+  label: RenderOptions;
+  warnings: string[];
+  // Option text only, as above: a table's footnotes, lead-ins without a doubled "Name:.", and lists
+  // or tables inside a list item kept as blocks.
+  complete?: boolean;
+  // The text standing for an embedded stat block; without one its name is kept and a warning raised.
+  statblock?: (entry: Record<string, unknown>) => string | undefined;
+}
+
+// Entry types that only group what they hold.
+const GROUP_TYPES = new Set(["entries", "section", "inset", "options"]);
+
+// 5etools entries -> rich text blocks (shared/domain/dnd5e/richText.ts), separated by a blank line.
+export function renderEntryBlocks(value: unknown, options: BlockOptions): string {
+  return (Array.isArray(value) ? value : [value]).flatMap(entry => entryBlocks(entry, options)).filter(Boolean).join("\n\n");
+}
+
+function entryBlocks(entry: unknown, options: BlockOptions): string[] {
+  if (typeof entry === "string") return [render5eToolsText(entry, options.text)];
+  if (typeof entry === "number") return [String(entry)];
+  if (Array.isArray(entry)) return entry.flatMap(child => entryBlocks(child, options));
+  if (!isRecord(entry)) return [];
+
+  const type = asString(entry.type);
+  if (type === undefined ? entry.entries !== undefined : GROUP_TYPES.has(type)) return namedBlocks(entry, options);
+  switch (type) {
+    case "list":
+      return listBlocks(entry, options);
+    case "item":
+      return options.complete && isStructuredItem(entry) ? namedBlocks(entry, options) : [listItemText(entry, options)];
+    case "table":
+      return [renderTable(entry, options), ...(options.complete ? asArray(entry.footnotes).flatMap(note => entryBlocks(note, options)) : [])];
+    case "abilityDc":
+      return [`${asString(entry.name) ?? "Spell"} save DC = 8 + your proficiency bonus + ${abilityModifier(entry)}`];
+    case "abilityAttackMod":
+      return [`${asString(entry.name) ?? "Spell"} attack modifier = your proficiency bonus + ${abilityModifier(entry)}`];
+    case "quote":
+      if (options.complete) {
+        const by = asString(entry.by);
+        return [...namedBlocks(entry, options), ...(by ? [`— ${render5eToolsText(by, options.text)}`] : [])];
+      }
+      return looseBlocks(entry, type, options);
+    case "statblock": {
+      const text = options.statblock?.(entry);
+      if (text) return [text];
+      options.warnings.push(`Stat block "${asString(entry.name) ?? "unknown"}" kept as its name.`);
+      return [`Stat block: ${render5eToolsText(asString(entry.name) ?? "unknown")}`];
+    }
+    default:
+      return looseBlocks(entry, type, options);
+  }
+}
+
+function looseBlocks(entry: Record<string, unknown>, type: string | undefined, options: BlockOptions): string[] {
+  const text = (renderEntry(entry, options.text) || looseWords(entry, options.text)).replace(/\s*\n\s*/g, " ");
+  if (type !== undefined) options.warnings.push(`Unhandled entry type "${type}" rendered as plain text.`);
+  return text ? [text] : [];
+}
+
+// A named group leads with its name, in the first paragraph when that is one.
+function namedBlocks(entry: Record<string, unknown>, options: BlockOptions): string[] {
+  const children = asArray(entry.entries ?? entry.entry).flatMap(child => entryBlocks(child, options)).filter(Boolean);
+  const name = asString(entry.name);
+  if (!name) return children;
+  const lead = `**${leadName(name, options)}.**`;
+  const [first, ...rest] = children;
+  return first !== undefined && !isStructuredBlock(first) ? [`${lead} ${first}`, ...rest] : [lead, ...children];
+}
+
+const leadName = (name: string, options: BlockOptions) => {
+  const text = render5eToolsText(name, options.label);
+  return options.complete ? text.replace(/[.:]$/, "") : text;
+};
+
+// A list, a table (with or without its caption line) or a paragraph that already has a lead-in.
+const isStructuredBlock = (block: string) => block.startsWith("- ") || block.startsWith("|") || block.startsWith("**") || block.includes("\n");
+
+const isStructuredItem = (item: unknown): boolean => isRecord(item)
+  && asArray(item.entries ?? item.entry).some(child => isRecord(child) && (child.type === "list" || child.type === "table"));
+
+// The text format has no nested blocks: nested lists join their parent, and an item holding a list or
+// table stands between the list's halves.
+function listBlocks(list: Record<string, unknown>, options: BlockOptions): string[] {
+  const blocks: string[] = [];
+  let lines: string[] = [];
+  const flush = () => {
+    if (lines.length) blocks.push(lines.join("\n"));
+    lines = [];
+  };
+  const add = (item: unknown) => {
+    if (isRecord(item) && item.type === "list") {
+      asArray(item.items).forEach(add);
+    } else if (isRecord(item) && (item.type === "table" || (options.complete && isStructuredItem(item)))) {
+      flush();
+      blocks.push(...entryBlocks(item, options));
+    } else {
+      const text = listItemText(item, options);
+      if (text) lines.push(`- ${text}`);
+    }
+  };
+  asArray(list.items).forEach(add);
+  flush();
+  return blocks;
+}
+
+function listItemText(item: unknown, options: BlockOptions): string {
+  if (typeof item === "string") return render5eToolsText(item, options.text);
+  if (!isRecord(item)) return "";
+  const name = asString(item.name);
+  const body = asArray(item.entries ?? item.entry)
+    .map(child => typeof child === "string" ? render5eToolsText(child, options.text) : renderEntry(child, options.text))
+    .join(" ")
+    .replace(/\s*\n\s*/g, " ");
+  return name ? `**${render5eToolsText(name, options.label).replace(/[.:]$/, "")}.** ${body}`.trim() : body;
+}
+
+function renderTable(table: Record<string, unknown>, options: BlockOptions): string {
+  const rows = asArray(table.rows)
+    .map(row => asArray(isRecord(row) ? row.row : row).map(cell => renderCell(cell, options)));
+  const columnCount = Math.max(asArray(table.colLabels).length, ...rows.map(row => row.length));
+  const labels = asArray(table.colLabels).map(label => render5eToolsText(asString(label) ?? "", options.text));
+  const header = labels.length > 0 ? labels : Array.from({ length: columnCount }, () => "");
+  const caption = asString(table.caption);
+
+  return [
+    ...(caption ? [render5eToolsText(caption, options.text)] : []),
+    formatTableRow(header),
+    ...rows.map(formatTableRow),
+  ].join("\n");
+}
+
+// Cells are strings, or {type: "cell", roll: {exact} | {min, max}} for dice tables.
+function renderCell(cell: unknown, options: BlockOptions): string {
+  const flat = (text: string) => text.replace(/\s*\n\s*/g, " ");
+  if (isRecord(cell) && cell.entry !== undefined) return flat(renderEntry(cell.entry, options.text));
+  if (isRecord(cell) && isRecord(cell.roll)) {
+    const exact = asNumber(cell.roll.exact);
+    if (exact !== undefined) return String(exact);
+    return `${asNumber(cell.roll.min) ?? ""}-${asNumber(cell.roll.max) ?? ""}`;
+  }
+  return flat(typeof cell === "string" ? render5eToolsText(cell, options.text) : renderEntry(cell, options.text));
+}
+
+function abilityModifier(entry: Record<string, unknown>): string {
+  const names = asArray(entry.attributes).flatMap(value => {
+    const code = asString(value);
+    return code ? [code === "spellcasting" ? "spellcasting ability" : ABILITY_NAMES[code] ?? code] : [];
+  });
+  return `your ${names.join(" or ") || "spellcasting ability"} modifier`;
+}
+
+// The words of a record no case knows, so an unknown shape never reads as nothing.
+function looseWords(value: unknown, options: RenderOptions): string {
+  if (typeof value === "string") return render5eToolsText(value, options);
+  const children = Array.isArray(value) ? value : isRecord(value) ? Object.entries(value).flatMap(([key, child]) => key === "type" ? [] : [child]) : [];
+  return children.map(child => looseWords(child, options)).filter(Boolean).join(" ");
 }
 
 export function combineNotes(...notes: Array<string | undefined>): string | undefined {

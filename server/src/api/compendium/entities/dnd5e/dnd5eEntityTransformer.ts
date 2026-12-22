@@ -1,3 +1,4 @@
+import { catalogFields } from "./catalogTransformer.js";
 import { DnD5eEntityUpdateDB, DnD5eEntityWriteDB, DnD5eEntitySummaryDB, DnD5eEntityDB, EntitySpellcastingDB } from "./types.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary, EntityOrigin, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
@@ -82,6 +83,15 @@ export function dnd5eEntityWriteDbToOfficial(db: DnD5eEntityWriteDB): UpdateEnti
 
 const originOf = (db: DnD5eEntityDB | DnD5eEntitySummaryDB): EntityOrigin =>
   !db.imported ? "homebrew" : db.locally_edited ? "edited" : "imported";
+
+export function gmEntity(db: DnD5eEntityDB): DnD5eEntityDetails {
+  return { ...dnd5eEntityDbToDomain(db), ...catalogFields(db) };
+}
+
+/** Encounter templates carry public art inputs. Player composition still decides which copies may draw them. */
+export function playerTemplate(db: DnD5eEntityDB): DnD5eEntityDetails {
+  return { ...dnd5eEntityDbToDomain(db), iconKey: catalogFields(db).iconKey };
+}
 
 export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
   return {

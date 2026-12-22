@@ -1,7 +1,9 @@
 import type { PcCatalogBranch } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcFeatureChoice, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import type { SpellListQuery } from "shared/domain/dnd5e/spell.js";
-import { PC_BRANCH_CHOICE, isPcBranchChoice, pcCastingListIds, pcSelectedLineages } from "./pcAcquire.js";
+import { PC_BRANCH_CHOICE, isPcBranchChoice } from "./pcAcquire/branches.js";
+import { pcSelectedLineages } from "./pcAcquire/lineage.js";
+import { pcCastingListIds } from "./pcAcquire/casting.js";
 
 type OwnerLink = { kind: "class" | "subclass" | "background" | "feat" } | { kind: "lineage"; speciesId: number };
 

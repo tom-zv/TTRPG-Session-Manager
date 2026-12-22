@@ -55,8 +55,20 @@ export function withRestoredFeats(build: PcBuild, lines: AcquireLineView[]): PcB
   return feats.length ? { ...build, features: [...build.features, ...feats] } : build;
 }
 
-/** The selection belongs to this draft. Validate the raw build before attaching an ID granted by its acquire requests. */
-export function previewVitals(sheet: PcSheet, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers, base?: number, typed = false) {
+/** Whether `next` drops a feature whose Compendium entry this viewer cannot see: only the save knows what it had given. */
+function dropsHiddenFeature(sheet: PcSheet, next: PcBuild) {
+  const kept = new Set(next.features.map(feature => feature.id));
+  return sheet.build.features.some(({ id, source }) => source.catalogId === undefined && sheet.catalogStates?.[`feature:${id}`] !== undefined && !kept.has(id));
+}
+
+/**
+ * The selection belongs to this draft. Validate the raw build before attaching an ID granted by its acquire requests.
+ * `unread`: the change gives up something that could not be read. Its maximum is then `uncertain`: the save settles it,
+ * so the number shown is not confirmed.
+ */
+export function previewVitals(
+  sheet: PcSheet, preview: Pick<AcquirePreview, "build" | "entity">, answers: AcquireAnswers, base?: number, typed = false, unread = false,
+) {
   const { build } = preview;
   const { owed, confirmedMaximum } = previewMaximum(sheet, build, base, typed);
   const { maximum } = confirmedMaximum;
@@ -69,18 +81,19 @@ export function previewVitals(sheet: PcSheet, preview: Pick<AcquirePreview, "bui
   const key = offers.map(entry => entry.id).sort().join();
   const selected = answers.armor?.offers === key ? answers.armor.selected : offers.find(entry => entry.classGranted)?.id;
   const chosen = ac.manual === undefined ? offers.find(entry => entry.id === selected) : undefined;
+  const uncertain = !typed && !isBound(sheet.context) && (unread || dropsHiddenFeature(sheet, build));
   const confirm = (save: PcBuildSave): PcBuildSave => ({
-    ...save, confirmedMaximum,
+    ...save, ...(!uncertain && { confirmedMaximum }),
     ...(chosen && { build: { ...save.build, armor: { ...save.build.armor, selectedId: chosen.id } } }),
   });
-  return { maximum, owed, confirm, hpSources, acSources, ac, size, species: build.species?.name, offers, key, chosen };
+  return { maximum, owed, confirm, hpSources, acSources, ac, size, species: build.species?.name, offers, key, chosen, held: false, uncertain };
 }
 
 export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, showHp = true }: {
   sheet: PcSheet; vitals: ReturnType<typeof previewVitals>; answers: AcquireAnswers;
   onAnswers: (next: AcquireAnswers) => void; disabled: boolean; showHp?: boolean;
 }) {
-  const { maximum, owed, hpSources, acSources, ac, size, offers, key, chosen } = vitals;
+  const { maximum, owed, hpSources, acSources, ac, size, offers, key, chosen, held, uncertain } = vitals;
   const old = sheet.calculated;
   const sources = hpSources.length ? ` (${hpSources.join(", ")})` : "";
   const hp = isBound(sheet.context)
@@ -90,11 +103,13 @@ export function VitalsPreview({ sheet, vitals, answers, onAnswers, disabled, sho
   const changedAc = acSources.length > 0 || (!chosen && total !== old.ac.total);
   const changedSize = size !== old.size;
   const pending = sheet.calculated.hp.owed !== 0;
-  if (!pending && !hp && !changedAc && !changedSize && !offers.length) return null;
+  if (!pending && !hp && !held && !uncertain && !changedAc && !changedSize && !offers.length) return null;
   return (
     <div className={styles.effects}>
       {pending && <p>{pendingBenefits(sheet)}</p>}
       {hp && <p>{hp}</p>}
+      {uncertain && <p>Maximum HP may change when this is saved.</p>}
+      {held && <p>The encounter controls hit points: maximum HP stays {sheet.entity.hp}.</p>}
       {changedSize && <p>Size {old.size} → {size} ({vitals.species ?? "species"})</p>}
       {changedAc && (ac.manual === undefined
         ? <p>Armor Class {old.ac.total} → {total}{acSources.length > 0 && ` (${acSources.join(", ")})`}</p>

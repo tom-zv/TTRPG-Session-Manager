@@ -1,3 +1,4 @@
+import { IconPicker } from "src/pages/Compendium/components/entities/art/IconPicker.js";
 import React from "react";
 import { FiArrowLeft, FiUsers } from "react-icons/fi";
 import type { Affiliation } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
@@ -11,6 +12,7 @@ import { PcControllerSelect } from "../DnD5eEntityRow/PcControllerSelect.js";
 import type { RosterContext } from "../GroupRow.js";
 import { RowTrayItem, RowTrayRule } from "../RowTray/RowTray.js";
 import { hasPublicName, planIdentity, previewIdentity, startingName, type IdentityBasis } from "./identityEdit.js";
+import type { SharedTurnRequest } from "./sharedTurns.js";
 import { SendFailure, useRosterSend } from "./useRosterSend.js";
 import styles from "./Menus.module.css";
 
@@ -45,7 +47,7 @@ function Title({ children, back }: { children: React.ReactNode; back: () => void
 }
 
 /** What the GM has changed so far. A field left out is untouched and follows the latest board. */
-export type EditDraft = { name?: string; keepName?: false; disguised?: boolean; label?: string; affiliation?: Affiliation };
+export type EditDraft = { name?: string; keepName?: false; disguised?: boolean; icon?: string | null; label?: string; affiliation?: Affiliation };
 
 /**
  * The draft without choices that no longer apply: a field that says what the board says, a public name given up
@@ -58,6 +60,7 @@ export function settleDraft(draft: EditDraft, entity: DnD5eEntity): EditDraft {
   const { showDisguise, after } = planIdentity(entity, { name, keepName: keepName ?? true });
   return {
     name, keepName,
+    icon: showDisguise && (draft.disguised ?? after) && draft.icon !== (entity.publicIdentity?.icon ?? null) ? draft.icon : undefined,
     disguised: showDisguise && draft.disguised !== after ? draft.disguised : undefined,
     label: draft.label === (entity.privateLabel ?? "") ? undefined : draft.label,
     affiliation: draft.affiliation === (entity.affiliation ?? "enemy") ? undefined : draft.affiliation,
@@ -71,6 +74,7 @@ export function withoutReverted(draft: EditDraft, opened: DnD5eEntity): EditDraf
   return {
     ...draft,
     name,
+    icon: draft.icon === (opened.publicIdentity?.icon ?? null) ? undefined : draft.icon,
     disguised: draft.disguised === after ? undefined : draft.disguised,
     label: draft.label?.trim() === (opened.privateLabel ?? "") ? undefined : draft.label,
     affiliation: draft.affiliation === (opened.affiliation ?? "enemy") ? undefined : draft.affiliation,
@@ -89,7 +93,7 @@ export function EditPage({ entity, roster, actions, openedVersion, done, back, o
   const send = useRosterSend(actions, openedVersion, roster?.version, done);
   // Another session may already have returned the copy to its creature name. Then there is nothing to give up.
   const keepName = draft.keepName !== false || !hasPublicName(entity);
-  const plan = planIdentity(entity, { name: draft.name, keepName, disguised: draft.disguised });
+  const plan = planIdentity(entity, { name: draft.name, keepName, icon: draft.icon, disguised: draft.disguised });
   const gmLabel = draft.label ?? entity.privateLabel ?? "";
   const affiliation = draft.affiliation ?? entity.affiliation ?? "enemy";
   // Only what was touched and differs from the latest board is sent, so another session's edit is not undone.
@@ -131,8 +135,13 @@ export function EditPage({ entity, roster, actions, openedVersion, done, back, o
       {plan.showDisguise && <label className={styles.check}>
         <input type="checkbox" checked={plan.after} onChange={event => setDraft({ disguised: event.target.checked })} />
         <span><b>Disguise creature</b>
-          <small>Players see a plain token and no stat block, at any HP setting.</small></span>
+          <small>Hide the catalog icon and stat block at any HP setting.</small></span>
       </label>}
+      {plan.after && <div className={styles.field}>
+        <b>Player icon</b>
+        <IconPicker compact value={draft.icon === undefined ? entity.publicIdentity?.icon : draft.icon ?? undefined}
+          onChange={icon => setDraft({ icon })} />
+      </div>}
       {plan.startsDisguised && <p className={styles.quiet} role="status">
         A custom public name starts this copy disguised. Players will see “{plan.publicName}”, not the creature.
         Switch the disguise off to show the creature under this name.
@@ -200,15 +209,25 @@ export function MembershipPage({ entity, roster, actions, openedVersion, done, b
     ordered.splice(destination, 0, slots[index]);
     void send.send([{ type: "order", initiativeOrder: ordered.flatMap(slot => slot.members.map(member => member.instanceId)) }]);
   };
+  const { prep } = roster;
+  // Preparation reviews the whole change first. A turn of one is no group to leave.
+  const open = (request: SharedTurnRequest) => { done(); prep?.share(request); };
   const tied = [-1, 1].filter(delta => slots[index + delta]?.members[0].initiative === entity.initiative);
 
   return <Page>
     <Title back={back}>Group membership</Title>
-    <p className={styles.note}>{group
+    <p className={styles.note}>{prep ? "Review the change before it is saved. This affects the named combatant only." : group
       ? "Split this member or move just this combatant to another group."
       : "Create or join a group. This affects the named combatant only."}</p>
     <div className={styles.form}>
-      {group ? <p className={styles.quiet}>In {group.name} with {members.length - 1} other {members.length === 2 ? "member" : "members"}.</p> : <>
+      {prep ? <>
+        <p className={styles.quiet}>{group && members.length > 1 ? `In ${group.name} with ${members.length - 1} other ${members.length === 2 ? "member" : "members"}.` : "Takes its own turn."}</p>
+        <div className={styles.actions}>
+          {group && members.length > 1
+            ? <button type="button" onClick={() => open({ kind: "move", groupId: group.id, memberIds: [instanceId] })}>Move to another turn</button>
+            : <button type="button" onClick={() => open({ kind: "share", memberIds: [instanceId], pick: true })}>Share a turn</button>}
+        </div>
+      </> : group ? <p className={styles.quiet}>In {group.name} with {members.length - 1} other {members.length === 2 ? "member" : "members"}.</p> : <>
         <div className={styles.field}>
           <label className={styles.label} htmlFor="group-name-new">Group name</label>
           <input id="group-name-new" maxLength={PC_LIMITS.label} value={groupName} onChange={event => setGroupName(event.target.value)} />
@@ -222,7 +241,7 @@ export function MembershipPage({ entity, roster, actions, openedVersion, done, b
           </select>
         </div>
       </>}
-      <div className={styles.actions}>
+      {!prep && <div className={styles.actions}>
         {!group && <button type="button" disabled={!groupName.trim() || !partner || send.busy} onClick={() => void send.send([{
           type: "group", name: groupName.trim(), memberIds: [instanceId, Number(partner)], rollerId: instanceId,
         }])}>Create group</button>}
@@ -237,7 +256,7 @@ export function MembershipPage({ entity, roster, actions, openedVersion, done, b
             type: "join", groupId: other.id, memberIds: members.map(member => member.instanceId),
           }])}>Merge active group into {other.name}</button>}
         </React.Fragment>)}
-      </div>
+      </div>}
       {tied.length > 0 && <>
         <small className={styles.quiet}>Equal initiative</small>
         <div className={styles.actions}>

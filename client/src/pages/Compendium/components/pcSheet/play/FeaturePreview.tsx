@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -32,7 +33,7 @@ const MINOR_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", 
  * before the first full stop is shown as a run-in heading; any other paragraph is left as written.
  */
 export function splitRunIn(text: string): { title: string; body: string } | null {
-  const match = /^([^.!?:]{2,40})\. (\S[\s\S]*)$/.exec(text);
+  const match = /^([^.!?:\n]{2,40})\.(?: |\n[ \t]*\n)(\S[\s\S]*)$/.exec(text);
   if (!match) return null;
   const words = match[1].trim().split(/\s+/);
   if (words.length > 6) return null;
@@ -40,10 +41,11 @@ export function splitRunIn(text: string): { title: string; body: string } | null
   return titled ? { title: match[1].trim(), body: match[2] } : null;
 }
 
-function Paragraph({ text, linked }: { text: string; linked: boolean }) {
+/** One kept paragraph of rules text, which may hold lists and tables. */
+export function FeatureParagraph({ text, linked }: { text: string; linked: boolean }) {
   const runIn = splitRunIn(text);
-  if (!runIn) return <p><LinkedText text={text} linked={linked} /></p>;
-  return <p><strong className={styles.runIn}>{runIn.title}.</strong> <LinkedText text={runIn.body} linked={linked} /></p>;
+  const source = runIn ? pcSectionText({ title: runIn.title, text: runIn.body }, true) : text;
+  return <LinkedText block text={source} linked={linked} />;
 }
 
 /**
@@ -66,12 +68,12 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
       {choice.selections.map(selection => (
         <li key={selection.key}>
           {selection.label}
-          {selection.paragraphs?.map((text, index) => <Paragraph key={index} text={text} linked={linked} />)}
+          {selection.paragraphs?.map((text, index) => <FeatureParagraph key={index} text={text} linked={linked} />)}
         </li>
       ))}
     </ul>
   ));
-  const rules = feature.paragraphs.map((text, index) => <Paragraph key={index} text={text} linked={linked} />);
+  const rules = feature.paragraphs.map((text, index) => <FeatureParagraph key={index} text={text} linked={linked} />);
 
   return (
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>

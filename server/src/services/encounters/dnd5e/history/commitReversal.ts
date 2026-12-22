@@ -1,3 +1,5 @@
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
@@ -73,6 +75,7 @@ export async function prepareReversal(
   const participants = participantsOf(originals);
   const involved = new Set(participants.map(participant => participant.instanceId));
   const { currentRound: round, currentTurn: turnIndex } = state;
+  const turn = turnOccurrence(rosterState(state));
   let visibility = state.settings.visibility;
   for (const action of originals) {
     if (action.visibility.monsterHp === "hidden" || visibility.monsterHp === "exact") visibility = action.visibility;
@@ -83,7 +86,7 @@ export async function prepareReversal(
     // Reversal links identify the original slices. Never derive another hit or heal.
     await actionModel.append({
       ...operation, runId, schemaVersion: 1, actorUserId: user.id, source: isGm ? "gm" : "player",
-      kind, round, turnIndex, visibility, participants, reversal: { kind, targets },
+      kind, round, turnIndex, ...(turn?.id != null && { occurrence: { id: turn.id, slotId: turn.slot.id } }), visibility, participants, reversal: { kind, targets },
       pcAuthority: bindings.filter(binding => involved.has(binding.instanceId)),
       changes: [], readKeys: [], writeKeys: [],
     }, transaction);

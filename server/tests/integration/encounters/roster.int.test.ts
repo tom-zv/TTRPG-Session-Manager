@@ -16,7 +16,7 @@ import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
-async function table() {
+async function table({ start = true } = {}) {
   const http = createHttpAgent();
   const host = await createGm();
   const player = await createPlayer();
@@ -24,9 +24,9 @@ async function table() {
   const id = await encounterService.insertEncounter("dnd5e", {
     system_id: await encounterService.getSystemId("dnd5e"), campaign_id: campaign.id, name: "Pass", gm_notes: [],
   }, host.user);
-  async function template(name: string, campaignId = campaign.id, role: "creature" | "pc" = "creature") {
+  async function template(name: string, campaignId = campaign.id, role: "creature" | "pc" = "creature", dex?: number) {
     const response = await asToken(http.post(`/api/dnd5e/entities?campaignId=${campaignId}`), host.token)
-      .send({ data: { name, role, hp: 10 }, placement: { campaignIds: [campaignId], hidden: false } }).expect(201);
+      .send({ data: { name, role, hp: 10, ...(dex !== undefined && { abilityScores: { str: 10, dex, con: 10, int: 10, wis: 10, cha: 10 } }) }, placement: { campaignIds: [campaignId], hidden: false } }).expect(201);
     return (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
   }
   async function foreignPc() {
@@ -47,8 +47,9 @@ async function table() {
   const gm = await scriptedEncounterClient(await server.connect("/encounter", host.token), id, "GM");
   await gm.send([addEntity(scout), { type: "setInitiative", values: { targetId: 0, initiative: 10 } },
     { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } },
-    { type: "startCombat", values: {} }]);
-  const member = await scriptedEncounterClient(await server.connect("/encounter", player.token), id, "Player");
+    ...(start ? [{ type: "startCombat", values: {} } as const] : [])]);
+  // Players cannot open a board in preparation, so the second client is then another session of the GM.
+  const member = await scriptedEncounterClient(await server.connect("/encounter", (start ? player : host).token), id, "Player");
   const stored = async () => (await snapshots.getSnapshot(id))!;
   const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
   const membership = async () => (await dnd5ePool.execute<RowDataPacket[]>(
@@ -71,6 +72,41 @@ async function table() {
   return { gm, member, player, archer, scout, roster, refuse, stored, journal, membership, correct, stats, host, template, foreignPc };
 }
 
+test("Two players with different totals join only on a chosen one, over the socket and in either direction", async () => {
+  const { gm, roster, refuse, stored, foreignPc, archer } = await table({ start: false });
+  const [first, second] = [await foreignPc(), await foreignPc()];
+  await first.enroll();
+  await second.enroll();
+  // 0 is a scout, 1 and 2 are the players, 3 is a companion.
+  await gm.send([addEntity(first.templateId), addEntity(second.templateId), addEntity(archer)]);
+  await gm.send([roster({ type: "initiative", instanceId: 1, initiative: 0 }), roster({ type: "initiative", instanceId: 2, initiative: 12 })]);
+  await gm.send([roster({ type: "group", memberIds: [2, 3], name: "Escort", rollerId: 3 })]);
+  await gm.send([roster({ type: "group", memberIds: [1, 0], name: "Vanguard", rollerId: 0 })]);
+  const scores = async () => (await stored()).entityStates.map(row => row.initiativeEntered ? row.initiative : null);
+  expect(await scores()).toEqual([0, 0, 12, 12]);
+  await refuse(gm, roster({ type: "join", groupId: 1, memberIds: [1, 0] }));
+  await refuse(gm, roster({ type: "join", groupId: 2, memberIds: [2, 3] }));
+  expect(await scores()).toEqual([0, 0, 12, 12]);
+  await gm.send([roster({ type: "join", groupId: 1, memberIds: [1, 0], initiative: 0 })]);
+  expect(await scores()).toEqual([0, 0, 0, 0]);
+});
+
+test.each(["split", "removal"] as const)("After the %s of the creature that rolled, one with a known Dexterity rolls next", async how => {
+  const { gm, roster, stored, template } = await table({ start: false });
+  const captain = await template("Captain", undefined, "creature", 14);
+  const scout = await template("Fast scout", undefined, "creature", 16);
+  const statue = await template("Statue");
+  // As an import without scores leaves it. The sheet itself always saves one.
+  await dnd5ePool.execute("UPDATE dnd5e.entities SET ability_scores = JSON_REMOVE(ability_scores, '$.dex') WHERE id = ?", [statue]);
+  await gm.send([addEntity(captain), addEntity(statue), addEntity(scout)]);
+  await gm.send([roster({ type: "group", memberIds: [1, 2, 3], name: "Gate", rollerId: 1 })]);
+  await gm.send(how === "split" ? [roster({ type: "split", memberIds: [1] })] : [{ type: "removeEntity", values: { instanceId: 1 } }]);
+  expect((await stored()).roster!.groups).toMatchObject([{ memberIds: [2, 3], rollerId: 3 }]);
+  await gm.send([roster({ type: "initiative", instanceId: 2, initiative: null, roll: "missing" })]);
+  const rolled = (await stored()).entityStates.filter(row => row.templateId !== captain && row.instanceId !== 0);
+  expect(rolled.every(row => row.initiativeEntered && row.initiative >= 4 && row.initiative <= 23)).toBe(true);
+});
+
 test("Twelve reserves deploy as one inserted turn, survive two automatic burials and reconnect in the same order", async () => {
   const { gm, member, player, archer, scout, roster, stored, journal, membership, correct } = await table();
   const ids = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -89,7 +125,7 @@ test("Twelve reserves deploy as one inserted turn, survive two automatic burials
   await gm.send(roster({ type: "deploy", memberIds: ids, hidden: false, timing: "actNext" }));
   const deployed = await stored();
   expect(deployed.initiativeOrder[deployed.currentTurn]).toBe(0);
-  expect(deployed.roster?.schedule).toEqual({ remaining: [], actNext: ["group:1"] });
+  expect(deployed.roster?.schedule).toMatchObject({ remaining: [], actNext: ["group:1"] });
   await correct(deployed.version);
   expect((await stored()).roster).toEqual(staged.roster);
   expect((await stored()).entityStates).toEqual(staged.entityStates);
@@ -273,4 +309,46 @@ test("The player's board follows each disguise edit, its undo and redo, and a re
   expect(await stored()).toEqual(before);
   await send({ name: null });
   expect(await shown()).toEqual(automatic);
+});
+
+test("Turns shared, split and joined in preparation resolve once on the server, refuse a stale or unanswered choice and reopen as saved", async () => {
+  const { gm, member, archer, scout, roster, refuse, stored, foreignPc } = await table({ start: false });
+  const pc = await foreignPc();
+  await pc.enroll();
+  // 0 to 3 are three scouts and an archer. 4 is the player character.
+  await gm.send([addEntity(scout), addEntity(scout), addEntity(archer), addEntity(pc.templateId)]);
+  const ids = [3, 0, 1, 2];
+  const total = (instanceId: number, initiative: number) => roster({ type: "initiative", instanceId, initiative });
+  await gm.send([total(3, 0), total(0, 7), total(1, 11), roster({ type: "edit", instanceId: 4, affiliation: "party" })]);
+  const share = { type: "group", memberIds: ids, name: "Group 1", rollerId: 0 } as const;
+  await refuse(gm, roster(share));
+  await refuse(gm, roster({ ...share, initiative: 9 }));
+  const late = roster({ ...share, initiative: 7 });
+  await gm.send([roster({ ...share, initiative: 0 })]);
+  await refuse(gm, late);
+  const read = async () => {
+    const at = await stored();
+    return { scores: at.entityStates.map(row => row.initiativeEntered ? row.initiative : null), groups: at.roster!.groups };
+  };
+  expect(await read()).toMatchObject({ scores: [0, 0, 0, 0, null], groups: [{ rollerId: 0, memberIds: ids }] });
+
+  await gm.send([roster({ type: "split", memberIds: [0] })]);
+  expect(await read()).toMatchObject({ scores: [null, 0, 0, 0, null], groups: [{ rollerId: 1, memberIds: [3, 1, 2] }] });
+
+  // The companion's 16 gives way to the player's missing result, no NPC rolls for it, and the table's 0 stays.
+  await gm.send([total(0, 16)]);
+  await gm.send([roster({ type: "group", memberIds: [4, 0], name: "Escort", rollerId: 0 })]);
+  expect((await read()).scores).toEqual([null, 0, 0, 0, null]);
+  await refuse(gm, roster({ type: "initiative", instanceId: 4, initiative: null, roll: "reroll" }));
+  await gm.send([total(4, 0)]);
+  expect((await read()).scores).toEqual([0, 0, 0, 0, 0]);
+  const saved = await stored();
+  expect(saved.entityStates.map(row => row.affiliation)).toEqual(["enemy", "enemy", "enemy", "enemy", "party"]);
+
+  // The other client replayed every recorded change. A fresh join reads the saved board.
+  await member.waitForVersion(saved.version);
+  expect(member.state).toEqual(saved);
+  gm.socket.disconnect();
+  await gm.reconnect();
+  expect(gm.state).toEqual(saved);
 });

@@ -1,9 +1,14 @@
+import { IconPicker } from "src/pages/Compendium/components/entities/art/IconPicker.js";
+import { RoleFilter, matchesRole } from "./BuilderRoles.js";
 import type { PrepActions } from "src/pages/EncounterManager/services/dnd5e/Actions/PrepActions.js";
 import { BoardLibrary } from "./CompositionLibrary.js";
 import { useRef, useState } from "react";
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { PrepPick } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { defaultGroupName, modifierOptions, modifiersDiffer } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { modifierName, readBoard, reviewAddition } from "../Menus/sharedTurns.js";
 import { rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
 import { EntityPicker } from "../EntityPicker/EntityPicker.js";
@@ -18,7 +23,7 @@ interface Line {
   hidden: boolean;
   hp: "average" | "roll" | "fixed";
   fixed: string;
-  labels: { publicName?: string; privateLabel?: string }[];
+  labels: { publicName?: string; privateLabel?: string; icon?: string }[];
 }
 
 interface Props {
@@ -45,6 +50,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
   const { data, error, refetch } = usePrepTemplates(campaignId, userId);
   const historyKey = `encounter.recent.${userId}.${campaignId}`;
   const [recent] = useState(() => recentIds(historyKey));
+  const [role, setRole] = useState("");
   // Keep the search and picks, but bind them only once the opening roster is settled.
   const [version, setVersion] = useState(settlingParty ? null : encounter.version);
   if (version === null && !settlingParty && !disabled) setVersion(encounter.version);
@@ -57,7 +63,7 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
   const next = useRef(0);
   const [destination, setDestination] = useState("");
   const [name, setName] = useState("");
-  const [roller, setRoller] = useState("");
+  const [modifier, setModifier] = useState<number>();
   const [reserve, setReserve] = useState(false);
   const [initiative, setInitiative] = useState("");
   const [total, setTotal] = useState("");
@@ -69,14 +75,20 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
   const target = groups.find(group => String(group.id) === destination);
   const copies = lines.flatMap(line => Array.from({ length: Math.min(100, Number(line.quantity)) },
     (_, index) => ({ line, index, key: `${line.id}-${index}` })));
-  const rollerIndex = roller ? copies.findIndex(copy => copy.key === roller) : 0;
-  const canRoll = (destination === "new" ? copies.slice(rollerIndex, rollerIndex + 1) : copies)
-    .every(({ line }) => line.template.role !== "pc" && line.template.dexterity !== null);
+  // A new shared turn follows the roster's rules: one bonus per creature, and no roll beside a player character.
+  const facts = new Map(lines.map(({ template }) => [template.templateId, template]));
+  const planned = copies.map((copy, instanceId) => ({ instanceId, templateId: copy.line.template.templateId }));
+  const options = modifierOptions({ entityStates: planned }, planned.map(copy => copy.instanceId), facts);
+  const rollerIndex = (options.find(option => option.templateId === modifier) ?? options[0])?.rollerId ?? 0;
+  const fallback = defaultGroupName(encounter.roster?.groups ?? [], planned.map(copy => copy.templateId), facts);
+  const canRoll = destination === "new" ? options.length > 0
+    : copies.every(({ line }) => line.template.role !== "pc" && line.template.dexterity !== null);
+  const joined = target && encounter.phase === "setup" && data ? readBoard(encounter, new Map(data.map(template => [template.templateId, template]))) : undefined;
+  const arrival = joined && target && reviewAddition({ ...joined, facts: new Map([...facts, ...joined.facts]) }, target, [...facts.values()]);
   const stale = version !== null && version !== encounter.version;
   // A roll chosen earlier stays chosen after its template lost the formula.
   const unrollable = lines.some(line => line.hp === "roll" && rollPrepHp(line.template, () => 1) === null);
-  const invalid = unrollable || !copies.length || copies.length > 100 || (joining && !target) ||
-    (destination === "new" && (!name.trim() || rollerIndex < 0)) || (!joining && initiative === "roll" && !canRoll);
+  const invalid = unrollable || !copies.length || copies.length > 100 || (joining && !target) || (!joining && initiative === "roll" && !canRoll);
   const update = (line: Line, patch: Partial<Line>) =>
     setLines(picked.map(entry => entry.id === line.id ? { ...entry, ...patch } : entry));
 
@@ -87,12 +99,13 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
       const pick: PrepPick = {
         templateId: line.template.templateId, hidden: line.hidden, inReserve: reserve,
         affiliation: line.affiliation, hp: line.hp === "fixed" ? Number(line.fixed) : line.hp,
+        ...(line.template.role !== "pc" && labels?.publicName?.trim() && labels.icon && { icon: labels.icon }),
         displayName: labels?.publicName?.trim() || undefined, privateLabel: labels?.privateLabel?.trim() || undefined,
       };
       if (target) pick.group = { kind: "existing", groupId: target.id };
       else if (destination === "new" && i) pick.group = { kind: "same", pickIndex: 0 };
       else {
-        if (destination === "new") pick.group = { kind: "new", name: name.trim(), rollerIndex };
+        if (destination === "new") pick.group = { kind: "new", name: name.trim() || fallback, rollerIndex };
         if (initiative) pick.initiative = initiative === "roll" ? "roll" : Number(total);
       }
       return pick;
@@ -114,10 +127,13 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
     {!data ? (error ? null : <p>Loading templates…</p>) :
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset className={styles.builder} disabled={busy || disabled}>
-      <EntityPicker templates={data} recent={recent} onSelect={template => setLines([...picked, {
-        id: next.current++, template, quantity: "1", hidden: false, hp: "average", fixed: "", labels: [],
-        affiliation: template.partyMember ? "party" : "enemy",
-      }])} />
+      <div>
+        <RoleFilter value={role} onChange={setRole} />
+        <EntityPicker templates={data.filter(template => matchesRole(template, role))} roleFilter={role} recent={recent} onSelect={template => setLines([...picked, {
+          id: next.current++, template, quantity: "1", hidden: false, hp: "average", fixed: "", labels: [],
+          affiliation: template.partyMember ? "party" : "enemy",
+        }])} />
+      </div>
       <div className={styles.stack}>
         {!lines.length && <p>Choose one or more entries. Each copy gets its own turn unless you choose a group.</p>}
         {lines.map(line => {
@@ -156,9 +172,18 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
                     onChange={e => {
                       const labels = [...line.labels];
                       labels[index] = { ...labels[index], [field]: e.target.value };
+                      if (!labels[index].publicName?.trim()) delete labels[index].icon;
                       update(line, { labels });
                     }} />
                 </label>)}
+                {template.role !== "pc" && line.labels[index]?.publicName?.trim() && <div>
+                  <small>Disguised for players · choose a public icon for this copy</small>
+                  <IconPicker compact value={line.labels[index].icon} onChange={icon => {
+                    const labels = [...line.labels];
+                    labels[index] = { ...labels[index], icon: icon ?? undefined };
+                    update(line, { labels });
+                  }} />
+                </div>}
               </div>)}
             </details>
           </fieldset>;
@@ -173,20 +198,23 @@ export function Builder({ prep, campaignId, userId, encounter, add, unanswered, 
             <label><input type="checkbox" checked={reserve} onChange={e => setReserve(e.target.checked)} /> Reserve</label>
           </div>
           {destination === "new" && <div className={styles.row}>
-            <label>Group name<input required value={name} onChange={e => setName(e.target.value)} /></label>
-            <label>Roller<select value={roller || copies[0]?.key || ""} onChange={e => setRoller(e.target.value)}>
-              {rollerIndex < 0 && <option value={roller}>Choose again</option>}
-              {copies.map(({ key, line }, i) => <option key={key} value={key}>{i + 1} · {line.template.name}</option>)}
-            </select></label>
+            <label>Group name · GM only<input maxLength={PC_LIMITS.label} placeholder={fallback} value={name} onChange={e => setName(e.target.value)} /></label>
+            {modifiersDiffer(options) && <label>Initiative modifier<select value={copies[rollerIndex]?.line.template.templateId}
+              onChange={e => setModifier(Number(e.target.value))}>
+              {options.map(option => <option key={option.templateId} value={option.templateId}>{modifierName(option)}</option>)}
+            </select></label>}
           </div>}
-          {joining ? <p>Inherit the group’s initiative and turn.</p> : <div className={styles.row}>
+          {joining && target && arrival ? <div role="status" aria-label={`Result of joining ${target.name}`}>
+            {arrival.notices.map(text => <p key={text}>{text}</p>)}
+          </div> : joining ? <p>Inherit the group’s initiative and turn.</p> : <div className={styles.row}>
             <label>Initiative<select value={initiative} onChange={e => setInitiative(e.target.value)}>
               <option value="">Unentered</option><option value="manual">Manual</option>
               <option value="roll" disabled={!canRoll}>Roll</option>
             </select></label>
             {initiative === "manual" && <label>Total<input type="number" step="any" required value={total}
               onChange={e => setTotal(e.target.value)} /></label>}
-            {!canRoll && <small>Enter manually or choose an NPC with Dexterity.</small>}
+            {!canRoll && <small>{destination === "new" && lines.some(line => line.template.role === "pc")
+              ? "No creature rolls for a turn with a player character. Enter its total at the table." : "Enter manually or choose an NPC with Dexterity."}</small>}
           </div>}
         </>}
         {copies.length > 100 && <p role="alert">Choose up to 100 copies.</p>}

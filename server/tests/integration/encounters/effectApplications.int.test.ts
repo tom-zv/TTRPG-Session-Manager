@@ -5,7 +5,7 @@ import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { heldConcentration, projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";

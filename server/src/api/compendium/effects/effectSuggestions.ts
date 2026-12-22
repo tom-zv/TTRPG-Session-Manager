@@ -5,7 +5,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import {
   monsterEffectSources, pcEffectSources, type ActorSources, type Casting, type MatchedSource,
 } from "shared/domain/dnd5e/effects/suggestions.js";
-import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { canRead, contextFor, inventoryViewer, type PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
 import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";

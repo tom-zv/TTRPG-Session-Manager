@@ -1,3 +1,8 @@
+import { inCampaign, requestJson } from "src/api/request.js";
+import { bearerHeaders } from "src/api/requestHeaders.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { CatalogPatch } from "shared/domain/encounters/dnd5e/catalog.js";
+import { PREP_KEYS } from "../../encounters/prepApi.js";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import DnD5eEntityApi from '../dnd5eEntityApi.js';
 import type { CreateEntityRequest, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
@@ -147,4 +152,26 @@ export function useSetEntityVisibility() {
 export function useSetEntityCampaigns() {
   return useScopeWrite(({ id, campaignIds, viewer }: ScopeWrite & { campaignIds: CompendiumCampaigns }) =>
     DnD5eEntityApi.setCampaigns(id, campaignIds, viewer.campaignId));
+}
+
+export function useSaveCreatureCatalog() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, campaignId, patch, upload }: {
+      id: number; campaignId: number | null; patch: CatalogPatch; upload?: File;
+    }) => requestJson<{ entity: DnD5eEntityDetails }>(
+      inCampaign(`/api/dnd5e/entities/${id}/catalog` + (upload ? "?revision=" + patch.expectedRevision : ""), campaignId),
+      "Could not save this choice",
+      upload ? { method: "PATCH", headers: { ...bearerHeaders(), "Content-Type": "image/png" }, body: upload }
+        : { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+    onSuccess: ({ entity }) => {
+      const current = client.getQueryData<DnD5eEntityDetails>(ENTITY_KEYS.template(entity.templateId));
+      if ((current?.catalog?.revision ?? 0) <= (entity.catalog?.revision ?? 0)) {
+        updateTemplateCache(client, current ? { ...current, catalog: entity.catalog, iconKey: entity.iconKey } : entity);
+      }
+      void client.invalidateQueries({ queryKey: PREP_KEYS.all });
+    },
+    onError: (_error, { id }) => void client.invalidateQueries({ queryKey: ENTITY_KEYS.template(id) }),
+  });
 }

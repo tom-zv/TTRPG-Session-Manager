@@ -28,10 +28,11 @@ vi.mock("src/api/campaigns/campaignModel.js", async original => ({
 
 const FORWARD = STEP_KINDS.filter(kind => kind !== "undo" && kind !== "redo" && kind !== "rewind");
 
-test("Undoing every accepted action, newest first, returns the starting board", async () => {
+test.each([["one turn each", undefined], ["a second turn", fc.integer({ min: -2, max: 22 })]])(
+  "Undoing every accepted action, newest first, returns the starting board, with %s", async (_, extra) => {
   const tally = newTally();
-  await fc.assert(fc.asyncProperty(stepsArbitrary(14), async steps => {
-    const { start, accepted, actions } = await play(steps, { tally });
+  await fc.assert(fc.asyncProperty(stepsArbitrary(14), extra ?? fc.constant(undefined), async (steps, extraTurn) => {
+    const { start, accepted, actions } = await play(steps, { tally, extraTurn });
     const history: ActionRecord[] = actions;
     const originals = [...actions];
     const templates = new Map(Array.from({ length: 40 }, (_, i) => [100 + i, combatProfile(100 + i)]));

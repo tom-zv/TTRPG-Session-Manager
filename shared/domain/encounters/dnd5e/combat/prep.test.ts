@@ -56,7 +56,7 @@ test("Missing initiative never assumes a default modifier or rolls for a PC", ()
   }
 });
 
-test("A PC sharing an NPC's turn keeps the group out of automatic missing rolls", () => {
+test("A PC sharing an NPC's turn keeps the group out of missing rolls and deliberate rerolls", () => {
   const templates = new Map([
     [100, { role: "npc", dexterity: 12 }],
     [101, { role: "pc", dexterity: 18 }],
@@ -65,5 +65,5 @@ test("A PC sharing an NPC's turn keeps the group out of automatic missing rolls"
   board = applyRosterChange(board, { type: "group", name: "Escort", rollerId: 0, memberIds: [0, 1] })!;
   board = applyRosterChange(board, { type: "initiative", instanceId: 0, initiative: null })!;
   expect(rollPrepInitiative(board, 0, templates, "missing", noRoll)).toBeNull();
-  expect(rollPrepInitiative(board, 1, templates, "reroll", () => 10)).toBe(11);
+  expect(rollPrepInitiative(board, 1, templates, "reroll", noRoll)).toBeNull();
 });

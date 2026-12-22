@@ -9,18 +9,42 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
 import {
-  PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, applyAcquireLines, applyPcBackgroundCustom, isPcBuildOriginRef, isPcOriginKind, isPcOwnershipMark, NO_OTHER_GRANTS,
-  pcAcquireOwner, pcBackgroundCustomTakes, pcCastingListIds, pcClaimedTraining, pcClassSpellSources, pcCustomPartIssue, pcPriorTraining, pcTrainingClaims, pcTrainingMark, pcTrainingOwnerIds, pcTrainingOwners,
-  pcOriginAt, pcOtherGrantIds, pcOtherGrants, pcGrantMarks, pcProgressionGrantIds, pcSiblingNamedSpells, pcStandardIncreaseMarks, pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcUnownedLines,
-  pcAbilityAward, pcAbilityIssue, pcDragonmarkSources, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease, pcLineMark, pcWithOriginAnswers, pcWithOwnershipMarks, pcWithReleasedLines, pcWithoutLostPicks, resolveAcquirePlan,
-  pcDefenseValue, pcReconcileTraits, type PcAcquireContext, type PcOtherGrants, type PcTrainingOwner,
-  PC_ASIDE_MARK, pcAsideMark, pcAsideOf, pcObsoleteGrantMarks, pcOwningClassId, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithFeatureMarks, pcWithCarriedRanks, pcWithoutOwnerMarks, PC_RANK_MARK,
-  isPcBranchChoice, pcChoiceBranch, pcChoiceDefinition, pcDisplacedFeatures, pcReplacedByCustom, pcWithoutOriginAnswers, pcLineageChain, pcSelectedBranches, pcSpeciesLineageIds, pcWithLineageReplacement, pcWithoutDisplacedBranches,
-} from "shared/domain/encounters/dnd5e/pcAcquire.js";
+  isPcBuildOriginRef, isPcOriginKind, pcAcquireOwner, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
+  pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, type PcAcquireContext, type PcTrainingOwner,
+  pcOwningClassId, pcWithoutOriginAnswers,
+} from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import {
+  PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, isPcOwnershipMark, pcClaimedTraining, pcPriorTraining, pcTrainingMark,
+  pcGrantMarks, pcUnownedLines, pcLineMark, pcWithOwnershipMarks, pcWithReleasedLines, PC_ASIDE_MARK, pcAsideMark,
+  pcAsideOf, pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithCarriedRanks,
+  pcWithoutOwnerMarks, PC_RANK_MARK,
+} from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
+import {
+  pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcReplacedByCustom, pcSelectedBranches,
+} from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcLineageChain, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
+import {
+  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcDragonmarkSources, pcChoiceBranch,
+} from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcProgressionGrantIds, pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { pcDefenseValue, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import {
+  pcAbilityAward, pcAppliedIncreases, pcAbilityIssue, pcReleaseAbilityAnswers, type PcScoreDecrease,
+} from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { pcLostIncreaseIds } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
+import { pcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import {
+  pcDisplacedFeatures, pcWithLineageReplacement, pcWithoutDisplacedBranches,
+} from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import {
+  applyPcBackgroundCustom, NO_OTHER_GRANTS, pcBackgroundCustomTakes, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
+} from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
+import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcSpellListOwners } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
-import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcSpellMark, pcSpellMarks, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { PC_SPELL_POOL, isPcBookChoice, pcBookChoiceOwns, pcBookRankFits, pcSpellMark, pcSpellMarks, pcSpellPlaces, pcSpellPool, pcWithSpellPool, type PcGrantSpell } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import {
@@ -899,6 +923,9 @@ export class BuildResolver {
       const added = new Map<string, PcSpell>();
       const marks: string[] = [];
       const heldSpells = [...held?.spells ?? []];
+      const place = pcSpellPlaces(input, entry);
+      // What a known caster's class choices put on the source in this save: it takes its places at the award's level.
+      const awards = classCasting(entry).knowsSpells ? pcSpellMarks(entry.origin).filter(mark => mark.choice) : [];
       for (const [index, record] of records.entries()) {
         const path = `build.levels.${record.level - 1}.spells`;
         const earlier = old.find(row => row.level === record.level);
@@ -922,10 +949,12 @@ export class BuildResolver {
         const picks: { spellId: number; path: string }[] = [];
         const casting = classCasting({ ...entry, level });
         const fixed = new Map(casting.fixed?.unlocks.filter(row => row.level === level).map(row => [row.spellLevel, row.count]));
-        let cantrips = (casting.cantripLimit ?? 0) - heldSpells.filter(spell => spell.level === 0).length;
+        const taken = [...heldSpells, ...source.spells.filter(spell => !heldSpells.some(other => other.id === spell.id)
+          && awards.some(mark => mark.id === spell.id && mark.level <= level))];
+        let cantrips = (casting.cantripLimit ?? 0) - taken.filter(spell => place(spell) === "cantrip").length;
         const modifiers = Object.fromEntries(Object.entries(entity.abilityScores).map(([key, score]) => [key, Math.floor((score - 10) / 2)])) as Record<PcAbility, number>;
         let ordinary = casting.book?.additions ?? (casting.preparedLimit(modifiers) ?? 0)
-          - heldSpells.filter(spell => spell.level > 0 && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length;
+          - taken.filter(spell => place(spell) === "spell" && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length;
         for (const [at, spellId] of record.spells.entries()) {
           const invalid = () => buildIssue(`${path}.${at}`, "This spell is not available for this class level.");
           const [pick, ...duplicates] = source.spells.filter(spell => spell.spellId === spellId);
@@ -1556,7 +1585,7 @@ export class BuildResolver {
     const applied = new Set(held.applied ?? []);
     // The request's lowering of an ability stands for the increase, and each point of it for one increase only (14-R1).
     // A lowering short of the increase releases it whole: the rest is `owed`, for the caller to take (14b-R10).
-    for (const { mark, ability, amount } of option ? pcStandardIncreaseMarks(held, option) : []) {
+    for (const { mark, ability, amount } of option ? pcAppliedIncreases(held, held.choices ?? [], option) : []) {
       const lowered = decrease.get(ability) ?? 0;
       if (!gives(lowered > 0)) continue;
       marks.add(mark);
@@ -1595,26 +1624,12 @@ export class BuildResolver {
   }
 
   /**
-   * The points a save gives back for the feature answers it dropped and the features it removed outright (design §1,
-   * 14b): every kind of ability answer and fixed increase, by its applied marks. `decrease` is the save's own lowering per
-   * ability (`held − sent`), already consumed by the background's release: a change plan lowered the scores it removes
-   * itself, so only the points beyond that are taken, and an unrelated lowering of the same ability takes none (14-R1).
-   * The removed owner is read as the campaign holds it, hidden or not (server-only evidence, 14b-R13).
+   * The options that say what `after` lost of the increases of `before`, for the shared release (`pcReleaseSavedIncreases`): each
+   * owner is read as the campaign holds it, hidden or not (server-only evidence, 14b-R13).
    */
-  async releasedIncreases(state: { build: PcBuild; entity: PcAcquireEntity }, decrease?: PcScoreDecrease) {
-    for (const feature of this.stored?.features ?? []) {
-      const { source, id } = feature;
-      if (!source.catalogId || !source.applied?.some(mark => mark.startsWith("choice.") || mark.startsWith("fixed."))) continue;
-      const held = state.build.features.find(entry => entry.id === id && entry.source.catalogId === source.catalogId);
-      const dropped = feature.choices.filter(answer => !held?.choices.some(entry => entry.key === answer.key));
-      if (held && !dropped.length) continue;
-      const option = await this.ownedDetail(source.catalogId);
-      if (!option) continue;
-      state = held
-        ? pcReleaseAbilityAnswers(state, `feature:${id}`, source, option, dropped, decrease, true)
-        : pcReleaseIncreaseMarks(state, `feature:${id}`, source, option, feature.choices, decrease);
-    }
-    return state;
+  async lostIncreaseOptions(before: PcBuild | null, after: PcBuild): Promise<ReadonlyMap<number, PcCatalogOptionDetail>> {
+    const read = await Promise.all((before ? pcLostIncreaseIds(before, after) : []).map(id => this.ownedDetail(id)));
+    return new Map(read.flatMap(option => option ? [[option.id, option] as const] : []));
   }
 
   /**

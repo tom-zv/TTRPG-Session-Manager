@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { itemAliasKey, type ItemDetails, type ItemInput, type ItemKind, type ItemRelation, type StoredItemDetails } from "shared/domain/dnd5e/item.js";
 import type { ItemImportRecord } from "src/imports/5etools/convert/item-converter.js";
@@ -34,6 +35,38 @@ export async function findImportedItem(
     [importKey]
   );
   return rows[0] ? toImportedItem(rows[0]) : undefined;
+}
+
+/** What an imported row stores that decides whether an import would change it. */
+export interface StoredImportedItem extends ImportedItemRow {
+  name: string;
+  source: string;
+  /** Untyped: an older import may have written another shape. */
+  official: unknown;
+  familyId: number | null;
+  baseItemId: number | null;
+  revision: string | null;
+}
+
+/** The row an import decides on, with the content that decision compares. */
+export async function readStoredItem(
+  db: PoolConnection, importKey: string, { lock }: { lock: boolean },
+): Promise<StoredImportedItem | undefined> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT id, import_key, kind, name, source, locally_edited, deleted_at, official, family_id, base_item_id, import_revision
+     FROM dnd5e.items WHERE import_key = ?${lock ? " FOR UPDATE" : ""}`,
+    [importKey]
+  );
+  const row = rows[0];
+  return row && {
+    ...toImportedItem(row),
+    name: row.name as string,
+    source: row.source as string,
+    official: row.official as unknown,
+    familyId: row.family_id as number | null,
+    baseItemId: row.base_item_id as number | null,
+    revision: row.import_revision as string | null,
+  };
 }
 
 export async function findImportedItems(db: Queryable, importKeys: string[]): Promise<Map<string, ImportedItemRow>> {
@@ -81,6 +114,19 @@ function officialItem({ record, baseItemId, relations }: Pick<ItemImportWrite, "
     details,
   };
   return { input, ...(upstream ? { upstream } : {}), relations };
+}
+
+/**
+ * Whether the row already holds what this write would store. Compares the official version as its JSON
+ * column holds it (no undefined fields, any key order), with the links kept outside it. Aliases and
+ * relations are part of the official version. Live text is not compared: repaired references differ
+ * without an edit, and an unchanged official version leaves them alone.
+ */
+export function isStoredItemCurrent(stored: StoredImportedItem, write: ItemImportWrite): boolean {
+  return stored.kind === write.record.kind
+    && stored.familyId === write.familyId
+    && stored.baseItemId === write.baseItemId
+    && isDeepStrictEqual(stored.official, JSON.parse(JSON.stringify(officialItem(write))));
 }
 
 const WRITE_COLUMNS = [
@@ -147,6 +193,11 @@ export async function refreshItemOfficial(
   );
 }
 
+/** Records the revision that confirmed an unchanged row. Its content did not change, so updated_at stays. */
+export async function setItemRevision(db: Queryable, id: number, revision: string): Promise<void> {
+  await db.execute("UPDATE dnd5e.items SET import_revision = ?, updated_at = updated_at WHERE id = ?", [revision, id]);
+}
+
 export async function replaceItemAliases(db: Queryable, itemId: number, aliases: string[]): Promise<void> {
   await db.execute("DELETE FROM dnd5e.item_aliases WHERE item_id = ?", [itemId]);
   if (aliases.length === 0) return;
@@ -193,9 +244,10 @@ export async function listImportedItemReferences(db: Queryable) {
   }));
 }
 
-export async function refreshImportedFamilyCategory(db: PoolConnection, familyKey: string): Promise<void> {
+/** Gives a family the category its specifics share. Returns whether that changed the row. */
+export async function refreshImportedFamilyCategory(db: PoolConnection, familyKey: string): Promise<boolean> {
   const family = await findImportedItem(db, familyKey, { lock: "update" });
-  if (!family || family.deleted || family.locallyEdited) return;
+  if (!family || family.deleted || family.locallyEdited) return false;
 
   // Specific writers share-lock the family. Read the committed specifics without locking their rows.
   const [rows] = await db.execute<RowDataPacket[]>(`
@@ -205,5 +257,9 @@ export async function refreshImportedFamilyCategory(db: PoolConnection, familyKe
     END AS category
     FROM dnd5e.items WHERE family_id = ? AND deleted_at IS NULL
   `, [family.id]);
-  await db.execute("UPDATE dnd5e.items SET category = ? WHERE id = ?", [rows[0].category, family.id]);
+  const [result] = await db.execute<ResultSetHeader>(
+    "UPDATE dnd5e.items SET category = ? WHERE id = ? AND NOT (category <=> ?)",
+    [rows[0].category, family.id, rows[0].category]
+  );
+  return result.affectedRows > 0;
 }

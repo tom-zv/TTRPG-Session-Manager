@@ -4,6 +4,8 @@ CREATE TABLE
         id INT PRIMARY KEY,
         role ENUM ('pc', 'npc', 'creature') NOT NULL DEFAULT 'creature',
         settings JSON NULL,
+        catalog JSON NULL,                           -- independent art and tactical choices, revisioned together
+        icon_png MEDIUMBLOB NULL,                    -- current manual upload only, never selected with templates
         creature_type VARCHAR(64) NULL,              -- 'beast', 'humanoid', 'fiend', etc.
         type_tags JSON NULL,                         -- type.tags or swarmSize: ["elf"], ["shapechanger"]
         cr VARCHAR(8),

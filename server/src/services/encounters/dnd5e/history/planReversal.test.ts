@@ -1,10 +1,11 @@
 import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
-import type { EffectPreset } from "shared/DTO/effects/types.js";
+import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { afterDamage, finishBoundary, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { advanceTurn, currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { expect, test } from "vitest";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
@@ -13,7 +14,7 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import { addEntity, combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
 import type { ActionRecord, ActionReversal, PcAuthorityFact } from "./actionRecord.js";
 import { prepareDamageRequest, type PreparedDamage } from "../damageRequest.js";
-import { effectDelta, effectReplay, isPlacement } from "../dnd5eRequestExecutor.js";
+import { effectDelta, effectReplay, isPlacement, opensTurn } from "../dnd5eRequestExecutor.js";
 import { deriveAction } from "./deriveAction.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
 
@@ -739,10 +740,9 @@ function fight(count = 4, initiatives: number[] = []) {
       const due = pendingForTurn(before);
       const [end, start] = scheduledBoundaries(before, { type: "advance" });
       result = triggerBoundary(finishBoundary(effects, end, due.map(p => String(p.id)), [], due.length > 0)!.state, start, start.board);
-    } else if (isPlacement(event)) {
+    } else if (isPlacement(event) || opensTurn(event, before, after)) {
       result = reconcileEffects(effects, before, after);
-      const type = event.type === "restoreFromGrave" ? "restore" : "roster";
-      for (const boundary of scheduledBoundaries(before, { type, after })) result = triggerBoundary(result, boundary, after);
+      for (const boundary of scheduledBoundaries(before, { type: "roster", after })) result = triggerBoundary(result, boundary, after);
     } else if (event.type === "damage") {
       const { targetId, amount } = event.values;
       result = afterDamage(effects, targetId, amount, after.entityStates[targetId].currentHp === 0);
@@ -930,8 +930,9 @@ test.each(moves)("a dead turn spent after %s cannot be given back to a removed e
   const reversed = buried(ward, order);
   const first = reversed.remove("Ward");
   const edit = reversed.play(rolled(id, initiative));
-  reversed.turns(1);
-  expect(blockerOf(reversed, "undo", first)).toBe(edit.operationId);
+  const crossed = reversed.turns(1);
+  // The acting member's new score moves nobody past the dead turn. The source's own does.
+  expect(blockerOf(reversed, "undo", first)).toBe((id === 1 ? edit : crossed).operationId);
 });
 
 test.each(moves)("an effect retimed to a dead source cannot be redone past its turn after %s", (_, id, initiative) => {
@@ -945,8 +946,8 @@ test.each(moves)("an effect retimed to a dead source cannot be redone past its t
       overrides: { duration: { kind: "rounds", count: 3, anchor: { instanceId: 1 }, boundary: "start" } } });
     commit(preview("undo", retimed));
     const later = editFirst ? remove("Ward") : play(rolled(id, initiative));
-    turns(1);
-    expect(blockerOf(game, "redo", retimed)).toBe(later.operationId);
+    const crossing = turns(1);
+    expect(blockerOf(game, "redo", retimed)).toBe((editFirst || id === 1 ? later : crossing).operationId);
   }
 });
 
@@ -979,7 +980,7 @@ test("a turn left over when its source returns is protected at the end of the ro
     game.bury(2);
     game.turns(5);
     expect(game.context.state).toMatchObject({ currentRound: 2, currentTurn: 1 });
-    game.play(rolled(1, 14));
+    game.play(rolled(2, 22));
     game.play({ type: "restoreFromGrave", values: { targetId: 2, hp: 10 } });
     return game;
   }
@@ -998,12 +999,367 @@ test("a turn left over when its source returns is protected at the end of the ro
   expect(blockerOf(game, "undo", removed)).toBe(wrap.operationId);
 });
 
-test("undoing a removal is refused once the acting member's initiative drops past the dead source, even before the turn advances", () => {
+test("an acting member rolled past the dead source passes no turn, so a removal stays independent until the turn advances", () => {
   const game = buried(ward, order);
+  const removed = game.remove("Ward");
+  game.play(rolled(0, 14));
+  game.commit(game.preview("undo", removed));
+  expect(left(game)).toEqual([3]);
+  const again = game.remove("Ward");
+  expect(undoInOrder(game, again, game.turns(1))).toEqual(["Ward"]);
+});
+
+test("in a turn from before occurrences were stored, that roll still counts as passing the dead source", () => {
+  const game = fight(4, order);
+  game.apply(ward, 1, 3);
+  game.bury(1);
+  expect(game.context.state.roster!.schedule.occurrence).toBeUndefined();
   const removed = game.remove("Ward");
   const edit = game.play(rolled(0, 14));
   expect(undoInOrder(game, removed, edit)).toEqual(["Ward"]);
+});
+
+/** Combatant 0 acts at its own count and at `extra`, if given, in a fight that began under the current rules. */
+function twoTurns(initiatives: number[], extra?: number) {
+  const game = fight(initiatives.length, initiatives);
+  const setup = rosterState({ ...structuredClone(game.context.state), phase: "setup" });
+  game.context.state = extra === undefined ? setup : withExtraTurn(setup, 0, extra);
+  DnD5eEventProcessor.applyEvent(game.context.state, { type: "startCombat", values: { blanksLast: true } });
+  return game;
+}
+const daze: EffectPreset = { name: "Daze", duration: { kind: "nextTurn", anchor: "source", boundary: "start" } };
+const trance: EffectPreset = { ...curse, name: "Trance", saves: [{ ...curse.saves![0], boundary: "start" }] };
+
+test.each<[string, EffectPreset, boolean]>([["round clock", ward, false], ["next-turn clock", daze, true], ["repeat save", trance, true]])(
+  "an extra turn blocks bringing back a removed %s only when it would have counted it", (_, preset, counts) => {
+  for (const handoff of ["advance", "burial"]) {
+    const game = twoTurns([22, 17, 8], 12);
+    game.turns(1);
+    game.apply(preset, 0, 2);
+    const removed = game.remove(preset.name);
+    const extra = handoff === "advance" ? game.turns(1) : game.bury(1);
+    expect(currentSlot(rosterState(game.context.state))!.id).toBe("extra:0");
+    expect(blockerOf(game, "undo", removed)).toBe(counts ? extra.operationId : undefined);
+    // The main turn of the next round counts every kind.
+    const main = game.turns(2);
+    expect(blockerOf(game, "undo", removed)).toBe((counts ? extra : main).operationId);
+  }
+});
+
+test("a dead source's second turn blocks bringing back a removed save but not a round clock", () => {
+  for (const [preset, counts] of [[ward, false], [trance, true]] as const) {
+    const game = twoTurns([22, 17, 8], 12);
+    game.turns(1);
+    game.apply(preset, 0, 2);
+    game.bury(0);
+    const removed = game.remove(preset.name);
+    const passed = game.turns(1);
+    expect(blockerOf(game, "undo", removed)).toBe(counts ? passed.operationId : undefined);
+    if (counts) continue;
+    game.commit(game.preview("undo", removed));
+    expect(left(game)).toEqual([3]);
+    game.turns(1);
+    expect(left(game)).toEqual([2]);
+  }
+});
+
+test("an older row that did not say which turns its effect counted is protected at every turn", () => {
+  const game = twoTurns([22, 17, 8], 12);
+  game.turns(1);
+  game.apply(ward, 0, 2);
+  const removed = game.remove("Ward");
+  // As that release wrote them.
+  removed.writeKeys = [...removed.writeKeys.filter(key => !/round:|anchorKnown/.test(key)), "linkEdit:timing:0:start"];
+  const extra = game.turns(1);
+  expect(blockerOf(game, "undo", removed)).toBe(extra.operationId);
+});
+
+test("a dead source without a score is protected where its own record counts it, at zero or behind everyone", () => {
+  function unscored(marked: boolean, older = false) {
+    const game = fight(4, [5, -1, -2, 0]);
+    const { state } = game.context;
+    game.context.state = normalize({ ...state, phase: "setup",
+      entityStates: state.entityStates.map(row => ({ ...row, initiativeEntered: row.instanceId !== 3 })) });
+    DnD5eEventProcessor.applyEvent(game.context.state, { type: "startCombat", values: { blanksLast: true } });
+    game.apply({ ...ward, duration: { kind: "nextTurn", anchor: "source", boundary: "start" } }, 3, 1);
+    game.bury(3);
+    const turn = game.context.state.effects!.applications[0].buried![0];
+    expect(turn.blank).toBe(true);
+    if (!marked) delete turn.blank;
+    const kept = structuredClone(game.context.state);
+    const removed = game.remove("Ward");
+    if (older) removed.writeKeys = removed.writeKeys.filter(key => !/anchor(Known|Numeric)/.test(key));
+    return { game, removed, kept };
+  }
+  for (const older of [false, true]) {
+    const { game, removed } = unscored(false, older);
+    const passed = game.turns(1);
+    expect(undoInOrder(game, removed, passed)).toEqual(["Ward"]);
+    game.turns(1);
+    expect(game.names()).toEqual([]);
+  }
+  const { game, removed } = unscored(true);
+  game.turns(1);
+  game.commit(game.preview("undo", removed));
+  game.turns(1);
+  expect(game.names()).toEqual(["Ward"]);
+  const again = game.remove("Ward");
+  expect(undoInOrder(game, again, game.turns(1))).toEqual(["Ward"]);
+  game.turns(1);
+  expect(game.names()).toEqual([]);
+});
+
+test("undoing a burial gives back the acting turn and the successor's spent reaction, and redo refreshes it again", () => {
+  const game = twoTurns([22, 17, 8], 12);
+  game.play({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+  game.turns(1);
+  const reaction = () => game.context.state.entityStates[0].reactionUsed;
+  const burial = game.bury(1);
+  expect(reaction()).toBe(false);
+  game.commit(game.preview("undo", burial));
+  expect([reaction(), currentSlot(rosterState(game.context.state))!.id]).toEqual([true, "actor:1"]);
+  game.commit(game.preview("redo", burial));
+  expect([reaction(), currentSlot(rosterState(game.context.state))!.id]).toEqual([false, "extra:0"]);
+});
+
+const useReaction = (targetId: number, used: boolean) =>
+  ({ type: "setReactionUsed", values: { targetId, used } }) satisfies DnD5eEncounterEvent;
+const reload = ({ context }: Fight) => { context.state = normalize(JSON.parse(JSON.stringify(context.state))); };
+const acting = ({ context }: Fight) => [context.state.currentRound, currentSlot(rosterState(context.state))?.id];
+
+test.each(["advance", "burial"])("a turn begun by %s keeps its free reaction from an older correction", handoff => {
+  const begin = (game: Fight) => {
+    const turn = handoff === "advance" ? game.turns(1) : game.bury(1);
+    expect(acting(game)).toEqual([1, "extra:0"]);
+    return turn.operationId;
+  };
+  const cleared = twoTurns([22, 17, 8], 12);
+  cleared.play(useReaction(0, true));
+  cleared.turns(1);
+  const clear = cleared.play(useReaction(0, false));
+  const other = cleared.play(useReaction(2, true));
+  expect(blockerOf(cleared, "undo", clear)).toBeUndefined();
+  const started = begin(cleared);
+  expect(blockerOf(cleared, "undo", clear)).toBe(started);
+  expect(cleared.context.state.entityStates[0].reactionUsed).toBe(false);
+  // Someone whose turn did not begin stays correctable.
+  cleared.commit(cleared.preview("undo", other));
+
+  const marked = twoTurns([22, 17, 8], 12);
+  const mark = marked.play(useReaction(0, true));
+  marked.turns(1);
+  marked.commit(marked.preview("undo", mark));
+  const began = begin(marked);
+  expect(blockerOf(marked, "redo", mark)).toBe(began);
+});
+
+test("a turn a group keeps, a dead position passed over and a correction depend on nobody's reaction", () => {
+  const game = twoTurns([22, 17, 17, 8], 12);
+  game.play({ type: "rosterChange", values: { type: "group", name: "Pair", memberIds: [1, 2], rollerId: 1 } });
+  game.turns(1);
+  const clears = [0, 2].map(id => {
+    game.play(useReaction(id, true));
+    return game.play(useReaction(id, false));
+  });
+  // The pair goes on without 1, and the dead 0 is passed at 12.
+  const burial = game.bury(1);
+  expect(acting(game)).toEqual([1, "group:1"]);
+  game.bury(0);
+  game.turns(1);
+  expect(acting(game)).toEqual([1, "actor:3"]);
+  const rewound = game.preview("rewind", burial);
+  for (const clear of clears) expect(blockerOf(game, "undo", clear)).toBeUndefined();
+  game.commit(rewound);
+  expect(acting(game)).toEqual([1, "group:1"]);
+  for (const clear of clears) expect(blockerOf(game, "undo", clear)).toBeUndefined();
+});
+
+const brief: EffectPreset = { name: "Brief", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } };
+const ordeal: EffectPreset = { name: "Ordeal", saves: [{ ...curse.saves![0], anchor: "target", boundary: "start" }] };
+const revive = (targetId: number) => ({ type: "restoreFromGrave", values: { targetId, hp: 5 } }) satisfies DnD5eEncounterEvent;
+
+test.each([true, false])("a return to an empty fight begins one actual turn, and its corrections keep it (effects: %s)", effects => {
+  const game = twoTurns([22], 12);
+  if (effects) for (const preset of [brief, ordeal]) game.apply(preset, 0, 0);
+  const asked = () => game.context.state.effects!.pending.map(row => row.turn?.slotId);
+  const board = () => ({ turn: acting(game), names: game.names(), asked: asked() });
+  const names = effects ? ["Brief", "Ordeal"] : [];
+  const burial = game.bury(0);
+  reload(game);
+  expect(board()).toEqual({ turn: [1, undefined], names, asked: [] });
+  const back = game.play(revive(0));
+  // The turn at 12 starts: Brief ends and Ordeal asks once.
+  const returned = { turn: [1, "extra:0"], names: names.slice(1), asked: effects ? ["extra:0"] : [] };
+  expect(board()).toEqual(returned);
+  for (const [kind, action, expected] of [
+    ["undo", back, { turn: [1, undefined], names, asked: [] }],
+    ["undo", burial, { turn: [1, "actor:0"], names, asked: [] }],
+    ["redo", burial, { turn: [1, undefined], names, asked: [] }],
+    ["redo", back, returned],
+  ] as const) {
+    reload(game);
+    game.commit(game.preview(kind, action));
+    expect(board()).toEqual(expected);
+  }
+  // Both turns of round 1 are taken, so the next return opens round 2.
+  game.bury(0);
+  reload(game);
+  game.play(revive(0));
+  expect(acting(game)).toEqual([2, "actor:0"]);
+  game.turns(1);
+  expect(acting(game)).toEqual([2, "extra:0"]);
+});
+
+test("a return beside someone who is acting begins no turn", () => {
+  const game = twoTurns([22, 17], 12);
+  for (const preset of [brief, ordeal]) game.apply(preset, 0, 0);
+  game.turns(1);
+  game.bury(0);
+  game.play(revive(0));
+  expect([acting(game), game.names(), game.context.state.effects!.pending]).toEqual([[1, "actor:1"], ["Brief", "Ordeal"], []]);
+  game.turns(1);
+  expect([acting(game), game.names(), game.context.state.effects!.pending.length]).toEqual([[1, "extra:0"], ["Ordeal"], 1]);
+});
+
+test.each(["advance", "burial"])("a removed round clock comes back and is removed again after an %s to an extra turn", handoff => {
+  const game = twoTurns([22, 17, 8], 12);
+  game.turns(1);
+  game.apply(ward, 0, 2);
+  const removed = game.remove("Ward");
+  if (handoff === "advance") game.turns(1);
+  else game.bury(1);
+  expect(acting(game)).toEqual([1, "extra:0"]);
+  game.commit(game.preview("undo", removed));
   expect(left(game)).toEqual([3]);
+  game.commit(game.preview("redo", removed));
+  expect(game.names()).toEqual([]);
+  // Its own main turn is still protected.
+  game.commit(game.preview("undo", removed));
+  const main = game.turns(2);
+  expect(left(game)).toEqual([2]);
+  expect(blockerOf(game, "redo", removed)).toBe(main.operationId);
+});
+
+test("a clock switched off comes back and is switched off again after another turn", () => {
+  const game = fight(3, [22, 17, 8]);
+  game.turns(1);
+  game.apply(ward, 0, 2);
+  const [app] = game.context.state.effects!.applications;
+  const manual = game.change({ type: "edit", applicationId: app.id, revision: app.revision, overrides: { duration: { kind: "manual" } } });
+  expect(left(game)).toEqual([undefined]);
+  game.turns(1);
+  game.commit(game.preview("undo", manual));
+  expect(left(game)).toEqual([3]);
+  game.commit(game.preview("redo", manual));
+  expect(left(game)).toEqual([undefined]);
+});
+
+test("a new effect waits for a turn only when it has a clock or a save", () => {
+  const bless: EffectPreset = { name: "Bless" };
+  for (const [preset, waits] of [[bless, false], [ward, true], [curse, true]] as const) {
+    const game = fight(3, [22, 17, 8]);
+    const advance = game.turns(1);
+    const applied = game.apply(preset, 0, 2);
+    expect(blockerOf(game, "undo", advance)).toBe(waits ? applied.operationId : undefined);
+  }
+});
+
+test("switching a clock on, retiming it or adding a save still depends on the turn", () => {
+  for (const overrides of [
+    { duration: { kind: "rounds", count: 5, anchor: "source", boundary: "start" } },
+    { duration: { kind: "rounds", count: 3, anchor: "source", boundary: "end" } },
+    { saves: curse.saves },
+  ] satisfies EffectOverrides[]) {
+    for (const preset of [ward, { name: "Bless" }]) {
+      const game = fight(3, [22, 17, 8]);
+      game.apply(preset, 0, 2);
+      const advance = game.turns(1);
+      const [app] = game.context.state.effects!.applications;
+      const edit = game.change({ type: "edit", applicationId: app.id, revision: app.revision, overrides });
+      expect(blockerOf(game, "undo", advance)).toBe(edit.operationId);
+    }
+  }
+});
+
+/** 0, 1 and 2 at 22, 17 and 8. Until 1's next turn, 2 is marked. The fight empties before 17 comes. */
+function emptied(remove: boolean) {
+  const game = twoTurns([22, 17, 8]);
+  game.apply(daze, 1, 2);
+  game.bury(1);
+  const removed = remove ? game.remove("Daze") : undefined;
+  game.bury(2);
+  game.bury(0);
+  reload(game);
+  expect(acting(game)).toEqual([1, undefined]);
+  return { game, removed };
+}
+const blankMember = encounterEntity(3, { templateId: 101, initiative: 0 });
+const additions: [string, DnD5eEncounterEvent][] = [
+  ["addEntity", addEntity(101)],
+  ["rosterChange", { type: "rosterChange", values: { type: "add", member: blankMember, name: "Wolf", partyMember: false } }],
+];
+
+test.each([["a return", revive(2), "actor:2"], ...additions.map(([name, event]) => [name, event, "actor:3"] as const)] as const)(
+  "%s to an emptied fight passes the dead turns it skips, with or without an effect to show it", (_, event, slot) => {
+  const { game, removed } = emptied(true);
+  const back = game.play(event);
+  expect(acting(game)).toEqual([1, slot]);
+  expect(blockerOf(game, "undo", removed!)).toBe(back.operationId);
+  const kept = emptied(false).game;
+  const passed = kept.play(event);
+  expect(kept.names()).toEqual([]);
+  kept.commit(kept.preview("undo", passed));
+  expect([acting(kept), kept.names()]).toEqual([[1, undefined], ["Daze"]]);
+  kept.commit(kept.preview("redo", passed));
+  expect([acting(kept), kept.names()]).toEqual([[1, slot], []]);
+});
+
+test("a return beside someone acting passes no dead turn", () => {
+  const game = twoTurns([22, 17, 8]);
+  game.apply(daze, 1, 2);
+  game.bury(1);
+  const removed = game.remove("Daze");
+  game.bury(2);
+  game.play(revive(2));
+  expect(blockerOf(game, "undo", removed)).toBeUndefined();
+});
+
+test.each(additions)("%s beside someone acting records only the new member and the order", (_, event) => {
+  const game = twoTurns([22, 17, 8]);
+  game.apply(daze, 1, 2);
+  game.bury(1);
+  const added = game.play(event);
+  expect(added.appliedEvents).toEqual([event]);
+  expect([added.readKeys.sort(), added.writeKeys.sort()]).toMatchInlineSnapshot(`
+    [
+      [
+        "entity:3",
+        "grave:3",
+        "hidden:3",
+        "initiativeOrder",
+        "reserve:3",
+        "turn",
+      ],
+      [
+        "copies:101",
+        "entity:3",
+        "initiativeOrder",
+        "reaction:3",
+      ],
+    ]
+  `);
+});
+
+test("an effect undone before a turn passed cannot start its clock or save again", () => {
+  for (const preset of [ward, daze, trance]) {
+    const game = twoTurns([22, 17, 8], 12);
+    game.turns(1);
+    const applied = game.apply(preset, 0, 2);
+    game.commit(game.preview("undo", applied));
+    expect(blockerOf(game, "redo", applied)).toBeUndefined();
+    const passed = game.turns(1);
+    expect(blockerOf(game, "redo", applied)).toBe(passed.operationId);
+  }
 });
 
 test("an initiative edit while its source lives leaves a removed effect independent", () => {

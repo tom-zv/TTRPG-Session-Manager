@@ -1,7 +1,7 @@
 import { useId, useMemo, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import type { PcCatalogAdapter } from "../catalogAdapter.js";
 import type { AcquireAnswers, AcquireLineView, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";

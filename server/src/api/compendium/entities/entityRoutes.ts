@@ -1,3 +1,5 @@
+import { iconByteLimit } from "shared/domain/encounters/dnd5e/catalog.js";
+import { HttpError } from "src/api/HttpErrors.js";
 import express from "express";
 import entityController from "./entityController.js";
 import pcSheetRoutes from "src/api/pcSheets/pcSheetRoutes.js";
@@ -50,6 +52,11 @@ router.post("/:id/reset", requireGm, entityController.resetEntity);
 // create input saved as a copy of it. Body: DuplicateEntityRequest
 router.post("/:id/duplicate", requireGm, trimBodyStrings, entityController.duplicateEntity);
 router.patch("/:id/settings", requireGm, patchEntitySettings);
+router.get("/icons/:key", entityController.getIcon);
+const parsePng = express.raw({ type: "image/png", limit: iconByteLimit });
+router.patch("/:id/catalog", requireGm, trimBodyStrings, (req, res, next) => {
+  parsePng(req, res, error => next(error ? new HttpError(413, "Choose a PNG up to 512 KiB.") : undefined));
+}, entityController.patchCatalog);
 
 // PUT /entities/:id/visibility?campaignId= - Hide or show to players (body: CompendiumVisibilityInput)
 router.put("/:id/visibility", requireGm, entityController.setEntityVisibility);

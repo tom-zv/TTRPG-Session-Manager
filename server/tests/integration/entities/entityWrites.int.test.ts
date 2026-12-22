@@ -210,3 +210,36 @@ test('a sense with an unpaired surrogate is rejected at its path before it reach
   expect(entity.senses).toEqual(expect.arrayContaining(['Ténèbres 😀 60 ft.', '�']));
   expect(entity.senses).toHaveLength(2);
 });
+
+test('catalog saves reject malformed choices and stale edits, keeping a valid upload through refusals', async () => {
+  const { create, get } = await setup();
+  const pc = await create({ name: 'Bram', role: 'pc' });
+  const http = createHttpAgent();
+  const { token } = await createGm();
+  const url = `${entitiesUrl}/${pc.templateId}/catalog`;
+  const patch = (changes: object) => asToken(http.patch(url), token).send({ expectedRevision: 0, ...changes });
+  const role = { role: 'Support', evidence: 'Healing word' };
+  for (const value of [[], [role, role], [{ ...role, evidence: ' ' }], [{ ...role, role: 'Boss' }], [role, role, role]]) {
+    await patch({ roles: { kind: 'manual', value } }).expect(400);
+  }
+  for (const value of ['GiNotARealIcon', 'https://invalid.test/foo', 'upload:1234']) {
+    await patch({ icon: { kind: 'manual', value } }).expect(400);
+  }
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const upload = (revision: number, bytes: Buffer) => asToken(http.patch(url + '?revision=' + revision), token)
+    .set('Content-Type', 'image/png').send(bytes);
+  const saved = (await upload(0, png).expect(200)).body as { entity: DnD5eEntityDetails };
+  expect(saved.entity.iconKey).toMatch(/^upload:/);
+  await patch({ icon: { kind: 'clear' } }).expect(409);
+  await upload(0, png).expect(409);
+  await upload(1, Buffer.from('<svg/>')).expect(400);
+  await upload(1, png.subarray(0, 36)).expect(400);
+  await upload(1, Buffer.alloc(512 * 1024 + 1)).expect(413);
+  await patch({ expectedRevision: 1, roles: { kind: 'manual', value: [role] } }).expect(200);
+  expect((await get(pc.templateId)).body).toMatchObject({ entity: { role: 'pc', iconKey: saved.entity.iconKey } });
+  const image = () => asToken(http.get(entitiesUrl + '/icons/' + saved.entity.iconKey), token).set('Accept-Encoding', 'br, gzip');
+  const result = await image().expect(200).expect('Content-Type', /image\/png/);
+  expect(result.body).toEqual(png);
+  await patch({ expectedRevision: 2, icon: { kind: 'clear' } }).expect(200);
+  await image().expect(404);
+});

@@ -45,12 +45,17 @@ export type PrepCommand =
 /** What players may know of one copy. Omitted fields stay as saved, so send `name` only when the GM changed it. */
 export type IdentityCommand = { type: "identity"; instanceId: number } & PublicIdentityEdit;
 
+/** `initiative` answers members whose entered totals disagree, in preparation only: the total the shared
+ * turn keeps, or null to leave it blank. The server resolves everything else itself. */
+export type ShareRequest = Extract<RosterChange, { type: "group" | "join" }> & { initiative?: number | null };
+
 /** The server fills in template, party and carry facts. Removal and grave commands
  * keep their existing event shapes and authority hooks. */
 export type RosterRequest =
   | PrepCommand
   | IdentityCommand
-  | Extract<RosterChange, { type: "edit" | "initiative" | "group" | "join" | "split" | "editGroup" | "order" | "park" | "deploy" }>;
+  | ShareRequest
+  | Extract<RosterChange, { type: "edit" | "initiative" | "split" | "editGroup" | "order" | "park" | "deploy" }>;
 
 /** A fresh copy may enter an existing group directly. Only resolved events
  * carry this destination, never an ordinary add request. */

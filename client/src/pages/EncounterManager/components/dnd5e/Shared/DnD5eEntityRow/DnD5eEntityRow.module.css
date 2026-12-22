@@ -878,34 +878,6 @@
   display: none;
 }
 
-.mark {
-  --tone: var(--affiliation-neutral);
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 30px;
-  block-size: 30px;
-  border-radius: 7px;
-  color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 16%, var(--bg-deep));
-  font-size: var(--fs-xl);
-}
-
-.mark:not([data-tone]) {
-  --tone: var(--text-tertiary);
-}
-
-.mark[data-tone="party"] { --tone: var(--affiliation-party); }
-.mark[data-tone="ally"] { --tone: var(--affiliation-ally); }
-.mark[data-tone="enemy"] { --tone: var(--affiliation-enemy); }
-.mark[data-tone="neutral"] { --tone: var(--affiliation-neutral); }
-
-
-@media (max-width: 900px) {
-  .mark { display: none; }
-}
-
 .saves {
   display: contents;
 }
@@ -1397,19 +1369,19 @@
 }
 
 /* The creature mark: 13% of the side colour, a 24px glyph in a 30px box. */
-.gmRow .mark {
+.gmRow [data-creature-mark] {
   background: color-mix(in srgb, var(--tone) 13%, transparent);
 }
 
-.gmRow .mark svg {
+.gmRow [data-creature-mark] svg {
   inline-size: 24px;
   block-size: 24px;
 }
 
-.gmRow .mark[data-tone="enemy"] { --tone: #ff9c9c; }
-.gmRow .mark[data-tone="party"] { --tone: #9dc4ff; }
-.gmRow .mark[data-tone="ally"] { --tone: #73d9ad; }
-.gmRow .mark[data-tone="neutral"] { --tone: #c4cad3; }
+.gmRow [data-creature-mark][data-tone="enemy"] { --tone: #ff9c9c; }
+.gmRow [data-creature-mark][data-tone="party"] { --tone: #9dc4ff; }
+.gmRow [data-creature-mark][data-tone="ally"] { --tone: #73d9ad; }
+.gmRow [data-creature-mark][data-tone="neutral"] { --tone: #c4cad3; }
 
 .playerRow {
   display: grid;
@@ -1557,7 +1529,7 @@
   opacity: 0;
 }
 
-.playerRow:has(> [aria-checked="true"], > [role="checkbox"]:focus-visible) .mark {
+.playerRow:has(> [aria-checked="true"], > [role="checkbox"]:focus-visible) [data-creature-mark] {
   visibility: hidden;
 }
 
@@ -1588,7 +1560,7 @@
     min-height: 54px;
   }
 
-  .playerRow .mark {
+  .playerRow [data-creature-mark] {
     display: grid;
     width: 30px;
     height: 30px;
@@ -1635,7 +1607,7 @@
   padding-inline-start: 44px;
 }
 
-.playerRow .mark {
+.playerRow [data-creature-mark] {
   display: flex;
   position: absolute;
   left: 0;
@@ -1665,6 +1637,10 @@
 }
 
 @container (min-width: 480px) {
+  .playerRow .statItemHp:has(.hpStatus) {
+    min-width: 4.5rem;
+  }
+
   .playerRow .entityStatsCompact {
     flex-direction: row;
     align-items: center;
@@ -1715,3 +1691,7 @@
     padding-inline-end: 13px;
   }
 }
+
+/* The player's Grave keeps its compact 25px leading column. */
+.graveTab [data-creature-mark] { display: grid; place-items: center; width: 24px; height: 24px; }
+.graveTab [data-creature-mark] :is(svg, img) { width: 18px; height: 18px; }

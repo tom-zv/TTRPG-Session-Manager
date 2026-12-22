@@ -2,7 +2,8 @@ import { localEffectCandidate, type EffectSourceKind } from "../../../DTO/effect
 import type { EffectContext, EffectSource } from "../../../DTO/effects/types.js";
 import type { PcClass, PcClassId, PcSheet, PcSpellId } from "../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
-import { PC_AWARD_MARK, pcTrainingOwners, type PcTrainingOwner } from "../../encounters/dnd5e/pcAcquire.js";
+import { pcTrainingOwners, type PcTrainingOwner } from "../../encounters/dnd5e/pcAcquire/origins.js";
+import { PC_AWARD_MARK } from "../../encounters/dnd5e/pcAcquire/marks.js";
 import { classCasting } from "../../encounters/dnd5e/pcClassRules.js";
 import { itemBonuses, itemBonusTotal } from "../../encounters/dnd5e/pcItemEffects.js";
 import { pcSlotRank, pcSpellMarks, pcSpellRights } from "../../encounters/dnd5e/pcSpellGrants.js";

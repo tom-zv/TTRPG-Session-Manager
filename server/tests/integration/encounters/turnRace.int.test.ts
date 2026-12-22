@@ -7,11 +7,14 @@ import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { addEntity, damage, encounterRequest, turnRequest } from "../../fixtures/encounters.js";
+import { twoTurnTable } from "../../fixtures/twoTurnTable.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
-import { emitWithAck, startSocketServer } from "../../support/socket.js";
+import { closeSocketServers, emitWithAck, startSocketServer } from "../../support/socket.js";
 
 async function sharedTurn() {
   const host = await createGm();
@@ -63,8 +66,8 @@ async function sharedTurn() {
     });
     return turnRequest(gm.state, run, controllers);
   }
-  const submit = (client: typeof gm, ...events: DnD5eEncounterEvent[]) =>
-    emitWithAck(client.socket, "encounter:request", encounterRequest(events, { encounterId, baseVersion: 3 }));
+  const submit = (client: typeof gm, event: DnD5eEncounterEvent | DnD5eEncounterEvent[], baseVersion = 3) =>
+    emitWithAck(client.socket, "encounter:request", encounterRequest([event].flat(), { encounterId, baseVersion }));
   return { gm, member, spectator, submit, grant, roster, history, stats, rewind, stored, player, other, run,
     changeControl: (ids: number[]) => control(second, ids) };
 }
@@ -137,7 +140,7 @@ test("A hidden member, a park and a restart each protect the shared turn from ol
   const { gm, member, player, submit, grant, run, roster, stored, history } = await sharedTurn();
   const stale = await grant();
   const hide = roster({ type: "edit", instanceId: 1, hidden: true });
-  await expect(submit(gm, hide, stale)).resolves.toMatchObject({ success: false });
+  await expect(submit(gm, [hide, stale])).resolves.toMatchObject({ success: false });
   await gm.send(hide);
   await expect(submit(member, await grant())).resolves.toMatchObject({ success: false });
   await gm.send(roster({ type: "edit", instanceId: 1, hidden: false }));
@@ -152,7 +155,7 @@ test("A hidden member, a park and a restart each protect the shared turn from ol
   const current = (await history()).runId;
   expect(current).not.toEqual(run);
   for (const previous of [run, null]) {
-    await expect(submit(gm, turnRequest(restarted, previous, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]))).resolves.toMatchObject({ success: false });
+    await expect(submit(gm, turnRequest(restarted, previous, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]), restarted.version)).resolves.toMatchObject({ success: false });
   }
   expect(await stored()).toEqual(restarted);
   await gm.send(turnRequest(restarted, current, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
@@ -184,4 +187,193 @@ test("An insertion invalidates a delayed advance even when both controllers and 
   await member.send(turnRequest(member.state, run, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
   const wrapped = await stored();
   expect([wrapped.currentRound, wrapped.initiativeOrder[wrapped.currentTurn]]).toEqual([2, 0]);
+});
+
+test("Two clients ending the first of back-to-back turns of one actor leave the second still to be taken", async () => {
+  const { gm, member, advance, request, submit, acting, stored, occurrence } = await twoTurnTable([22, 8], 22);
+  expect(acting()).toEqual([1, "actor:0"]);
+  const first = advance();
+  const began = occurrence();
+  const results = await Promise.all([submit(gm, request(first)), submit(member, request(first))]);
+  expect(results).toEqual(expect.arrayContaining([{ success: true }, expect.objectContaining({ success: false })]));
+  await Promise.all([gm.waitForVersion(3), member.waitForVersion(3)]);
+  expect(acting(member.state)).toEqual([1, "extra:0"]);
+  expect(occurrence()).toBeGreaterThan(began);
+  expect(await stored()).toEqual(gm.state);
+  const wrongPosition = advance();
+  wrongPosition.values.token.slotId = "actor:0";
+  await expect(submit(gm, request(wrongPosition))).resolves.toMatchObject({ success: false });
+  await member.send(advance());
+  await gm.waitForVersion(4);
+  expect(acting()).toEqual([1, "actor:1"]);
+});
+
+test.each(["success", "failure"] as const)("Venom and Frost Mark run through both turns of one naga when the extra save is a %s", async outcome => {
+  const { gm, member, host, connect, advance, request, submit, acting, stored, occurrence, journal } = await twoTurnTable([22, 17, 8], 12);
+  const reaction = () => gm.state.entityStates[0].reactionUsed;
+  const effect = (name: string) => gm.state.effects!.applications.find(app => app.snapshot.name === name);
+  const venom = () => effect("Venom")?.recipients[0].clock?.remaining;
+  // 22: spend the reaction, then fail Venom. Two rounds are left.
+  await gm.send({ type: "effect", values: { type: "apply", source: 2, targets: [{ instanceId: 0 }], preset: {
+    name: "Venom", conditions: [{ name: "poisoned" }], duration: { kind: "rounds", count: 2, anchor: "target", boundary: "end" },
+    saves: [{ ability: "con", dc: { kind: "fixed", value: 15 }, anchor: "target", boundary: "end",
+      onSuccess: "endRecipient", onFailure: "continue" }] } } });
+  await gm.send({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+  const asked = pendingForTurn(rosterState(gm.state));
+  expect(asked).toMatchObject([{ turn: { occurrence: occurrence(), slotId: "actor:0", round: 1 } }]);
+  await gm.send(advance(gm.state, "failure"));
+  expect([acting(), venom(), reaction()]).toEqual([[1, "actor:1"], 2, true]);
+
+  // 17: Frost Mark until the end of the naga's next turn.
+  await gm.send({ type: "effect", values: { type: "apply", source: 1, targets: [{ instanceId: 0 }],
+    preset: { name: "Frost Mark", duration: { kind: "nextTurn", anchor: "target", boundary: "end" } } } });
+  await gm.send(advance());
+  // 12: the reaction is back and the same save is asked afresh.
+  expect([acting(), venom(), reaction(), !!effect("Frost Mark")]).toEqual([[1, "extra:0"], 2, false, true]);
+  const again = pendingForTurn(rosterState(gm.state));
+  expect(again).toMatchObject([{ turn: { occurrence: occurrence(), slotId: "extra:0", round: 1 } }]);
+  expect(again[0].turn!.occurrence).not.toBe(asked[0].turn!.occurrence);
+
+  // The reply is lost with the connection. The same request later answers without another turn.
+  await member.waitForVersion(gm.state.version);
+  const version = gm.state.version + 1;
+  const sent = request(advance(gm.state, outcome));
+  gm.socket.emit("encounter:request", sent, () => undefined);
+  await member.waitForVersion(version);
+  gm.socket.disconnect();
+  await gm.reconnect();
+  expect(await submit(gm, sent)).toEqual({ success: true });
+  expect(gm.state.version).toBe(version);
+  expect((await stored()).version).toBe(version);
+  // 8: Frost Mark is gone. Venom is gone or still has two rounds.
+  expect([acting(), !!effect("Frost Mark"), venom()]).toEqual([[1, "actor:2"], false, outcome === "success" ? undefined : 2]);
+
+  const ended = (await journal()).filter(action => action.appliedEvents[0].type === "nextTurn");
+  expect(ended.map(action => action.occurrence!.slotId)).toEqual(["actor:0", "actor:1", "extra:0"]);
+  expect(new Set(ended.map(action => action.occurrence!.id)).size).toBe(3);
+
+  // A restarted server continues from storage. Only the main turn of round 2 spends a round.
+  await closeSocketServers();
+  const fresh = await (await connect())(host);
+  expect(fresh.state).toEqual(member.state);
+  const remaining = () => fresh.state.effects!.applications[0]?.recipients[0].clock?.remaining;
+  await fresh.send(advance(fresh.state));
+  expect([acting(fresh.state), remaining()]).toEqual([[2, "actor:0"], outcome === "success" ? undefined : 2]);
+  await fresh.send(advance(fresh.state, "failure"));
+  expect(remaining()).toBe(outcome === "success" ? undefined : 1);
+  await fresh.send(advance(fresh.state));
+  await fresh.send(advance(fresh.state, "failure"));
+  expect([acting(fresh.state), remaining()]).toEqual([[2, "actor:2"], outcome === "success" ? undefined : 1]);
+});
+
+test("A delayed advance is refused when a score edit put someone else next, but not when the next turn is the same", async () => {
+  const { gm, member, advance, request, submit, acting } = await twoTurnTable([22, 17, 8], 12);
+  const delayed = request(advance());
+  await gm.send({ type: "setInitiative", values: { targetId: 2, initiative: 9 } });
+  expect(await submit(member, delayed)).toEqual({ success: true });
+  await gm.waitForVersion(4);
+  expect(acting()).toEqual([1, "actor:1"]);
+  const moved = request(advance());
+  await gm.send({ type: "setInitiative", values: { targetId: 2, initiative: 14 } });
+  expect(await submit(member, moved)).toMatchObject({ success: false });
+  expect(acting()).toEqual([1, "actor:1"]);
+  await gm.send(advance());
+  expect(acting()).toEqual([1, "actor:2"]);
+});
+
+test("A delayed advance into the next round is refused when the same naga's other turn now opens it", async () => {
+  const { gm, member, advance, request, submit, acting } = await twoTurnTable([17, 8], 22);
+  expect(acting()).toEqual([1, "extra:0"]);
+  await gm.send(advance());
+  await gm.send(advance());
+  const delayed = request(advance());
+  await gm.send({ type: "setInitiative", values: { targetId: 0, initiative: 25 } });
+  expect(await submit(member, delayed)).toMatchObject({ success: false });
+  await gm.send(advance());
+  expect(acting()).toEqual([2, "actor:0"]);
+});
+
+test("A delayed advance compares who is really next: an unchanged extra turn passes, a buried successor does not", async () => {
+  const opening = await twoTurnTable([17, 15, 8], 22);
+  while (opening.acting()[1] !== "actor:2") await opening.gm.send(opening.advance());
+  const wrap = opening.request(opening.advance());
+  await opening.gm.send({ type: "setInitiative", values: { targetId: 1, initiative: 19 } });
+  let version = opening.gm.state.version + 1;
+  expect(await opening.submit(opening.member, wrap)).toEqual({ success: true });
+  await opening.gm.waitForVersion(version);
+  expect(opening.acting()).toEqual([2, "extra:0"]);
+
+  const { gm, member, advance, request, submit, acting, correct } = await twoTurnTable([22, 17, 8], 12);
+  // A hit that was undone again and the burial of someone later leave the same turn next.
+  const allowed = request(advance());
+  await gm.send(damage(1, 3));
+  await correct(gm.state.version);
+  await gm.send({ type: "moveToGrave", values: { targetId: 2 } });
+  version = gm.state.version + 1;
+  expect(await submit(member, allowed)).toEqual({ success: true });
+  await gm.waitForVersion(version);
+  expect(acting()).toEqual([1, "actor:1"]);
+
+  await gm.send(advance());
+  await gm.send(advance());
+  expect(acting()).toEqual([2, "actor:0"]);
+  const redirected = request(advance());
+  await gm.send({ type: "moveToGrave", values: { targetId: 1 } });
+  version = gm.state.version;
+  expect(await submit(member, redirected)).toMatchObject({ success: false });
+  expect([gm.state.version, acting()]).toEqual([version, [2, "actor:0"]]);
+  await gm.send(advance());
+  expect(acting()).toEqual([2, "extra:0"]);
+});
+
+test("A delayed advance sees through arrivals, effects and corrections to who is really next, and must name its version", async () => {
+  const { gm, member, advance, request, submit, acting, correct } = await twoTurnTable([22, 17, 8], 12);
+  const unversioned = { ...request(advance()), baseVersion: undefined };
+  for (const client of [gm, member]) {
+    expect(await submit(client, unversioned)).toMatchObject({ success: false, error: expect.stringMatching(/Turn changed/) });
+  }
+  const delayed = request(advance());
+  await gm.send(addEntity(gm.state.entityStates[0].templateId));
+  await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 3 }],
+    preset: { name: "Grapple", conditions: [{ name: "grappled" }] } } });
+  await correct(gm.state.version);
+  await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 2 }],
+    preset: { name: "Hold", conditions: [{ name: "grappled" }] } } });
+  const version = gm.state.version + 1;
+  expect(await submit(member, delayed)).toEqual({ success: true });
+  await gm.waitForVersion(version);
+  expect(acting()).toEqual([1, "actor:1"]);
+
+  // From 17 the board showed 12 next. The same edits do not hide that 8 moved ahead of it.
+  const moved = request(advance());
+  await gm.send(addEntity(gm.state.entityStates[0].templateId));
+  await gm.send({ type: "setInitiative", values: { targetId: 2, initiative: 14 } });
+  await gm.send({ type: "moveToGrave", values: { targetId: 3 } });
+  expect(await submit(member, moved)).toMatchObject({ success: false, error: expect.stringMatching(/next turn changed/) });
+  expect(acting()).toEqual([1, "actor:1"]);
+});
+
+test("Bringing the last combatant back starts the turn it is still owed, once and for good", async () => {
+  const { gm, host, connect, submit, request, acting, stored } = await twoTurnTable([22], 12);
+  await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 0 }], preset: {
+    name: "Brief", duration: { kind: "nextTurn", anchor: "target", boundary: "start" } } } });
+  await gm.send({ type: "effect", values: { type: "apply", source: 0, targets: [{ instanceId: 0 }], preset: {
+    name: "Ordeal", saves: [{ ability: "con", dc: { kind: "fixed", value: 15 }, anchor: "target", boundary: "start",
+      onSuccess: "endRecipient", onFailure: "continue" }] } } });
+  await gm.send({ type: "moveToGrave", values: { targetId: 0 } });
+  expect(acting()).toEqual([1, undefined]);
+  await closeSocketServers();
+  const fresh = await (await connect())(host);
+  const back = request({ type: "restoreFromGrave", values: { targetId: 0, hp: 5 } }, fresh.state.version);
+  const version = fresh.state.version + 1;
+  expect(await submit(fresh, back)).toEqual({ success: true });
+  await fresh.waitForVersion(version);
+  const board = (state = fresh.state) => [acting(state), state.effects!.applications.map(app => app.snapshot.name),
+    state.effects!.pending.map(row => row.turn?.slotId)];
+  const returned = [[1, "extra:0"], ["Ordeal"], ["extra:0"]];
+  expect(board()).toEqual(returned);
+  expect(await stored()).toEqual(fresh.state);
+  // The retry answers without another turn.
+  expect(await submit(fresh, back)).toEqual({ success: true });
+  expect((await stored()).version).toBe(version);
 });

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSectionInput } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -14,6 +15,9 @@ import {
 import { usePickRefusal } from "./useAcquirePreview.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import { useHeldChoices } from "./useHeldChoices.js";
+import { useHeldVitals } from "./useHeldVitals.js";
+import { NO_ANSWERS } from "./acquireDraft.js";
+import { VitalsPreview } from "../build/VitalsPreview.js";
 import { FeatureEditor, filledSections, useDiscard } from "./FeatureEditor.js";
 import { applyUses, featureManualPools, poolScaling, poolSharers } from "./featureUses.js";
 import { draftFromConfig, ResourceConfigFields, resourceFromDraft, type ResourceDraft } from "./ResourceConfigFields.js";
@@ -38,7 +42,7 @@ const rulesParagraphs = ({ sections, stored }: RulesDraft): string[] => sections
   if (original !== undefined) return [original];
   const title = section.title?.trim().replace(/\.$/, "");
   const text = section.text.trim();
-  return title || text ? [title ? `${title}. ${text}` : text] : [];
+  return title || text ? [pcSectionText({ title, text })] : [];
 });
 
 /** Custom text over a catalog feature keeps the acquired text beside it. The catalog entry is never written. */
@@ -97,6 +101,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
   // The questions are the shared acquisition flow's: the held package's, at the levels reached, so a changed answer is acquired in this save.
   const held = useHeldChoices(feature, owner);
   const [choosing, setChoosing] = useState(false);
+  const hitPoints = useHeldVitals(feature, owner, held);
   const [choiceErrors, setChoiceErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const refusal = usePickRefusal(held);
@@ -165,7 +170,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
         if (!entry.changed || (entry.config && "error" in entry.config)) return next;
         return applyUses(next, feature.id, entry.poolId, entry.config, entry.opening);
       }, edited);
-    }, { describe: () => `Feature details saved for ${name}.` }, raised);
+    }, { describe: () => `Feature details saved for ${name}.` }, raised, answers ? hitPoints?.confirm : undefined);
     if (outcome?.kind === "ok") onClose();
     else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) {
       if (!refusal.record(outcome.issues, answers?.requests ?? [], answers?.choices)) setUnavailable(true);
@@ -244,6 +249,9 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
                 </span>
                 <Button size="sm" onClick={() => setChoosing(true)}>Edit choices</Button>
               </div>
+            )}
+            {choosing && hitPoints && (
+              <VitalsPreview sheet={sheet} vitals={hitPoints.vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />
             )}
           </fieldset>
         )}

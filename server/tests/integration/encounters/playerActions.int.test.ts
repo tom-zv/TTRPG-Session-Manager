@@ -358,7 +358,7 @@ test("a request sent from a board that another start has replaced changes nothin
     .toEqual({ success: false, error: "This encounter is no longer the campaign's current encounter" });
   expect(await hpOf(ambush)).toEqual(hpBefore);
 
-  expect(await send(playerSocket, ambush, turn)).toMatchObject({ success: false, error: expect.stringMatching(/current encounter/) });
+  expect(await send(playerSocket, ambush, turn, previous.version)).toMatchObject({ success: false, error: expect.stringMatching(/current encounter/) });
   expect(await stored(ambush)).toEqual(previous);
 
   // Bridge ends and stays the selected board, read-only for players and the GM.
@@ -558,7 +558,7 @@ test("a manual reaction mark follows the board's authority, persists for a joine
       const details = batch.entities.find(entity => entity.templateId === id)!;
       return { controllerUserIds: [...details.controllerUserIds ?? []].sort((a, b) => a - b), controllerRevision: details.controllerRevision ?? 0 };
     });
-    return send(gmSocket, ambush, turnRequest(board, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, controllers));
+    return send(gmSocket, ambush, turnRequest(board, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, controllers), board.version);
   };
   for (const expected of [[true, false, true, true], [true, false, false, true], [true, false, false, false], [false, false, false, false]]) {
     expect(await endTurn()).toEqual({ success: true });

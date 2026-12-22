@@ -196,8 +196,8 @@ test("removing one of two shared additions names the other as a dependency until
   expect(dialog.getByText(/Shares a turn with Orin/)).toBeInTheDocument();
 });
 
-test("a shared turn in prep keeps renaming its group and choosing its roller", async () => {
-  templates([{ templateId: 2, role: "creature", cr: "1/4" }]);
+test("a shared turn in prep renames its group and picks whose bonus rolls, only while the bonuses differ", async () => {
+  templates([{ templateId: 2, role: "creature", cr: "1/4", dexterity: 14 }, { templateId: 3, role: "creature", cr: "1", dexterity: 16 }]);
   const user = userEvent.setup();
   installLayoutApis();
   const sent = actions();
@@ -205,13 +205,360 @@ test("a shared turn in prep keeps renaming its group and choosing its roller", a
     groups: [{ id: 1, name: "Pack", memberIds: [0, 1], rollerId: 0, initiative: 0, initiativeEntered: false }] };
   render(board([
     { templateId: 2, name: "Wolf", role: "creature", affiliation: "enemy", copy: 1 },
-    { templateId: 2, name: "Wolf", role: "creature", affiliation: "enemy", copy: 2 },
+    { templateId: 3, name: "Worg", role: "creature", affiliation: "enemy", copy: 1 },
   ], { roster }), { actions: sent });
+  await screen.findByText("CR 1");
   await user.click(screen.getByRole("button", { name: "Group settings for Pack" }));
   const dialog = screen.getByRole("dialog", { name: "Group settings for Pack" });
   await user.clear(within(dialog).getByLabelText("Name"));
   await user.type(within(dialog).getByLabelText("Name"), "Vanguard");
-  await user.selectOptions(within(dialog).getByLabelText("Roller"), "1");
+  await user.selectOptions(within(dialog).getByLabelText("Initiative modifier"), "Worg +3");
   await user.click(within(dialog).getByRole("button", { name: "Save group" }));
   expect(sent.roster.apply).toHaveBeenCalledWith(expect.any(Number), { type: "editGroup", groupId: 1, name: "Vanguard", rollerId: 1 });
+});
+
+const CAPTAIN = 20, SCOUT = 21, HOUND = 22, MIRA = 23;
+const patrolTemplates = () => {
+  installLayoutApis();
+  templates([
+    { templateId: CAPTAIN, role: "creature", cr: "4", dexterity: 14 }, { templateId: SCOUT, role: "creature", cr: "1/2", dexterity: 16 },
+    { templateId: HOUND, role: "creature", cr: "1/4", dexterity: 15 }, { templateId: MIRA, role: "pc", pcLevel: 4, dexterity: 12 },
+  ]);
+};
+const scout = (copy: number, score?: number): Row => ({ templateId: SCOUT, name: "Scout", role: "creature", affiliation: "enemy", copy, score });
+const captain = (score?: number): Row => ({ templateId: CAPTAIN, name: "Captain", role: "creature", affiliation: "enemy", score });
+const shared = (...groups: { name: string; memberIds: number[]; score?: number; rollerId?: number; credit?: "individual" }[]) => ({ roster: {
+  version: 1 as const, nextGroupId: groups.length + 1, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] },
+  groups: groups.map(({ score, ...group }, index) => ({ rollerId: group.memberIds[0], ...group, id: index + 1,
+    initiative: score ?? 0, initiativeEntered: score !== undefined })),
+} });
+const memberRow = (id: number) => document.querySelector<HTMLElement>(`[data-roster-member="${id}"] button[aria-pressed]`)!;
+
+test("a captain and three scouts are gathered with Ctrl and Shift and share a turn on the 0 and the bonus the GM picks", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  render(board([captain(0), scout(1, 7), scout(2, 11), scout(3)]), { actions: sent });
+  await screen.findByText("CR 4");
+  await user.keyboard("{Control>}");
+  await user.click(memberRow(0));
+  await user.keyboard("{/Control}{Shift>}");
+  await user.click(memberRow(3));
+  await user.keyboard("{/Shift}");
+  expect(screen.getByRole("group", { name: "Selected combatants" })).toHaveTextContent(/4 selected · Captain, Scout #1, #2, #3/);
+  await user.click(screen.getByRole("button", { name: "Share a turn" }));
+  const review = within(screen.getByRole("dialog", { name: "Share a turn" }));
+  const create = review.getByRole("button", { name: "Create group" });
+  expect(create).toBeDisabled();
+  expect(review.getByLabelText("Captain +2")).toBeChecked();
+  await user.click(review.getByLabelText("Scout +3"));
+  await user.click(review.getByLabelText("0"));
+  expect(sent.roster.apply).not.toHaveBeenCalled();
+  await user.click(create);
+  expect(sent.roster.apply).toHaveBeenCalledExactlyOnceWith(expect.any(Number),
+    { type: "group", memberIds: [0, 1, 2, 3], name: "Group 1", rollerId: 1, initiative: 0 });
+  expect(screen.queryByRole("group", { name: "Selected combatants" })).toBeNull();
+});
+
+test("the keyboard gathers combatants, Escape drops them and Cancel sends nothing and returns focus", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  const encounter = board([scout(1), scout(2)]);
+  Object.assign(encounter.entities[1], { displayName: "Chest", displayNameSource: "explicit" });
+  render(encounter, { actions: sent });
+  memberRow(0).focus();
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  memberRow(1).focus();
+  await user.keyboard("{Shift>}[Space]{/Shift}");
+  expect(screen.getByRole("group", { name: "Selected combatants" })).toHaveTextContent(/2 selected · Scout #1, Chest #2/);
+  const share = screen.getByRole("button", { name: "Share a turn" });
+  await user.click(share);
+  const review = within(screen.getByRole("dialog", { name: "Share a turn" }));
+  // One creature has one bonus, so there is nothing to choose.
+  expect(review.queryByRole("group", { name: "Initiative modifier" })).toBeNull();
+  expect(review.getByLabelText(/^Group name/)).toHaveAttribute("placeholder", "Scout");
+  expect(review.getByText("Chest")).toBeInTheDocument();
+  await user.click(review.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(share).toHaveFocus());
+  memberRow(1).focus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("group", { name: "Selected combatants" })).toBeNull();
+  expect(sent.roster.apply).not.toHaveBeenCalled();
+});
+
+test("Manage members previews the resulting turns, moves two scouts to a blank turn, and leaves the last one an ordinary row with its score", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  const rows = [scout(1, 14), scout(2, 14), scout(3, 14), scout(4, 7), scout(5, 7)];
+  const encounter = board(rows, shared({ name: "Scout", memberIds: [0, 1, 2], score: 14 }, { name: "Scout B", memberIds: [3, 4], score: 7 }));
+  encounter.entities[1].privateLabel = "Lookout";
+  encounter.entities[2].displayName = "Chest";
+  encounter.entities[2].displayNameSource = "explicit";
+  const { rerender } = render(encounter, { actions: sent });
+  await user.click(screen.getByRole("button", { name: "Group settings for Scout" }));
+  await user.click(screen.getByRole("button", { name: "Manage members" }));
+  const review = within(screen.getByRole("dialog", { name: "Manage members" }));
+  expect(review.getByRole("button", { name: "Move" })).toBeDisabled();
+  await user.click(review.getByRole("button", { name: /Scout #2, GM label Lookout/ }));
+  await user.keyboard("{Shift>}");
+  await user.click(review.getByRole("button", { name: /Scout #3, shown as Chest/ }));
+  await user.keyboard("{/Shift}");
+  const result = () => within(review.getByRole("table", { name: "Resulting turns" })).getAllByRole("row").slice(1)
+    .map(row => within(row).getAllByRole("cell").map(cell => cell.textContent));
+  expect(result()).toEqual([["Scout #1", "#1", "14"], ["Scout C", "#2#3", "—"], ["Scout B", "#4#5", "7"]]);
+  await user.selectOptions(review.getByLabelText("Move to"), "Scout B · Initiative 7");
+  expect(result()).toEqual([["Scout #1", "#1", "14"], ["Scout B", "#2#3#4#5", "7"]]);
+  await user.selectOptions(review.getByLabelText("Move to"), "One new group");
+  await user.click(review.getByRole("button", { name: "Move 2 members" }));
+  expect(sent.roster.apply).toHaveBeenCalledExactlyOnceWith(expect.any(Number),
+    { type: "group", memberIds: [1, 2], name: "Scout C", rollerId: 1 });
+
+  const after = board([scout(1, 14), scout(2), scout(3)], shared({ name: "Scout", memberIds: [0], score: 14 }, { name: "Scout C", memberIds: [1, 2] }));
+  rerender(<PrepWorkspace encounter={after} name="Ford" actions={sent} userId={1} campaignId={1} editable addingParty={false}
+    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />);
+  expect(screen.queryByRole("group", { name: "Shared turn · Scout" })).toBeNull();
+  expect(memberRow(0).parentElement).toHaveTextContent(/14.*Scout/);
+});
+
+test("merging a blank turn into a scored one shows no notice, because no total is replaced", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  render(board([scout(1), scout(2), scout(3, 7), scout(4, 7)], shared({ name: "Scout C", memberIds: [0, 1] }, { name: "Scout B", memberIds: [2, 3], score: 7 })));
+  await user.click(screen.getByRole("button", { name: "Group settings for Scout C" }));
+  await user.click(screen.getByRole("button", { name: "Merge group" }));
+  const review = within(screen.getByRole("dialog"));
+  await user.selectOptions(review.getByLabelText("Share with"), "Scout B ×2 · Initiative 7");
+  expect(review.getByRole("button", { name: "Join group" })).toBeEnabled();
+  expect(review.queryByRole("status")).toBeNull();
+});
+
+test("a companion with 16 joining a blank party PC explains the cleared roll, and the turn sits under Party with no creature roll", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  const mira: Row = { templateId: MIRA, name: "Mira", role: "pc", affiliation: "party" };
+  const hound: Row = { templateId: HOUND, name: "Hound", role: "creature", affiliation: "enemy", score: 16 };
+  const { rerender } = render(board([mira, hound]), { actions: sent });
+  await user.click(screen.getByRole("button", { name: "More actions for Hound" }));
+  await user.click(screen.getByRole("button", { name: "Edit combatant" }));
+  await user.click(screen.getByRole("button", { name: "Group membership" }));
+  await user.click(screen.getByRole("button", { name: "Share a turn" }));
+  const review = within(screen.getByRole("dialog", { name: "Share a turn" }));
+  await user.selectOptions(review.getByLabelText("Share with"), "Mira · No initiative");
+  expect(review.getByRole("status")).toHaveTextContent(/Mira has no initiative yet.*Hound’s 16 is cleared/);
+  await user.click(review.getByRole("button", { name: "Create group" }));
+  expect(sent.roster.apply).toHaveBeenCalledExactlyOnceWith(expect.any(Number),
+    { type: "group", memberIds: [0, 1], name: "Group 1", rollerId: 1 });
+
+  const joined = board([mira, { ...hound, score: undefined }], shared({ name: "Group 1", memberIds: [0, 1], rollerId: 1 }));
+  rerender(<PrepWorkspace encounter={joined} name="Ford" actions={sent} userId={1} campaignId={1} editable addingParty={false}
+    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />);
+  const party = within(screen.getByRole("region", { name: "Party" }));
+  expect(party.getByText("Hound")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Enemies" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open initiative" }));
+  expect(screen.queryByRole("button", { name: /^(Roll|Reroll) initiative for/ })).toBeNull();
+});
+
+const pc = (templateId: number, name: string, score?: number): Row => ({ templateId, name, role: "pc", affiliation: "party", score });
+
+test.each(["Mira joins Escort", "Escort is merged with Mira"])("two players' totals wait for a choice when %s", async direction => {
+  patrolTemplates();
+  server.use(http.get("/api/users", () => json([])));
+  const user = userEvent.setup();
+  const sent = actions();
+  render(board([pc(MIRA, "Mira", 0), pc(24, "Elara", 12), { ...captain(12), templateId: HOUND, name: "Hound" }],
+    shared({ name: "Escort", memberIds: [1, 2], score: 12 })), { actions: sent });
+  if (direction.startsWith("Mira")) {
+    await user.click(screen.getByRole("button", { name: "More actions for Mira" }));
+    await user.click(screen.getByRole("button", { name: "Edit combatant" }));
+    await user.click(screen.getByRole("button", { name: "Group membership" }));
+    await user.click(screen.getByRole("button", { name: "Share a turn" }));
+  } else {
+    await user.click(screen.getByRole("button", { name: "Group settings for Escort" }));
+    await user.click(screen.getByRole("button", { name: "Merge group" }));
+  }
+  const review = within(screen.getByRole("dialog"));
+  await user.selectOptions(review.getByLabelText("Share with"), direction.startsWith("Mira") ? "Escort ×2 · Initiative 12" : "Mira · Initiative 0");
+  expect(review.getByRole("button", { name: "Join group" })).toBeDisabled();
+  expect(review.getByLabelText("Leave blank")).toBeInTheDocument();
+  await user.click(review.getByLabelText("0"));
+  await user.click(review.getByRole("button", { name: "Join group" }));
+  expect(sent.roster.apply).toHaveBeenCalledExactlyOnceWith(expect.any(Number), { type: "join", groupId: 1, memberIds: [0], initiative: 0 });
+});
+
+/** Captain and two scouts on 14, rolled by the captain, and two scouts on 7. */
+const patrols = () => board([captain(14), scout(1, 14), scout(2, 14), scout(3, 7), scout(4, 7), scout(5)],
+  shared({ name: "Vanguard", memberIds: [0, 1, 2], score: 14, rollerId: 0 }, { name: "Scout", memberIds: [3, 4], score: 7 }));
+const pickRows = async (user: ReturnType<typeof userEvent.setup>, ...ids: number[]) => {
+  await user.keyboard("{Control>}");
+  for (const id of ids) await user.click(memberRow(id));
+  await user.keyboard("{/Control}");
+  await user.click(screen.getByRole("button", { name: "Share a turn" }));
+  return within(screen.getByRole("dialog"));
+};
+const outcome = (review: ReturnType<typeof within>) => within(review.getByRole("table", { name: "Resulting turns" })).getAllByRole("row").slice(1)
+  .map(row => within(row).getAllByRole("cell").map(cell => cell.textContent));
+
+test("taking one member of a turn along shows what is left of it, with its own score, new bonus and credit", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  render(patrols());
+  await screen.findByText("CR 4");
+  const joined = await pickRows(user, 0, 3, 4);
+  expect(outcome(joined)).toEqual([["Vanguard", "#1#2", "14"], ["Scout", "CaptainScout #3Scout #4", "7"]]);
+  const notices = joined.getByRole("status");
+  expect(notices).toHaveTextContent(/Captain’s 14 is replaced/);
+  expect(notices).not.toHaveTextContent(/Vanguard’s 14/);
+  expect(notices).toHaveTextContent(/Future rolls for Vanguard use Scout \+3 instead of Captain \+2/);
+  expect(notices).toHaveTextContent(/credit for Vanguard will change from individual to group/);
+  expect(notices).toHaveTextContent(/credit for Scout will change from group to individual/);
+  await user.click(joined.getByRole("button", { name: "Cancel" }));
+
+  // The same captain into a turn that does not exist yet.
+  memberRow(3).focus();
+  await user.keyboard("{Escape}");
+  const formed = await pickRows(user, 0, 5);
+  expect(outcome(formed)).toEqual([["Vanguard", "#1#2", "14"], ["Group 1", "CaptainScout #5", "14"]]);
+  expect(formed.getByRole("status")).toHaveTextContent(/credit for Vanguard will change from individual to group/);
+});
+
+test("members moved to a new turn are asked whose bonus rolls, first in roster order by default, and shown their credit", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  const encounter = board([captain(9), scout(1, 9), scout(2, 9), scout(3, 9)], shared({ name: "Patrol", memberIds: [0, 1, 2, 3], score: 9, rollerId: 1 }));
+  render(encounter, { actions: sent });
+  await screen.findByText("CR 4");
+  await user.click(screen.getByRole("button", { name: "Group settings for Patrol" }));
+  await user.click(screen.getByRole("button", { name: "Manage members" }));
+  const review = within(screen.getByRole("dialog", { name: "Manage members" }));
+  await user.click(review.getByRole("button", { name: /^Scout #1/ }));
+  await user.click(review.getByRole("button", { name: /^Scout #2/ }));
+  expect(review.queryByRole("group", { name: "Initiative modifier" })).toBeNull();
+  expect(review.getByText(/^Group credit/)).toBeInTheDocument();
+  await user.click(review.getByRole("button", { name: /^Scout #2/ }));
+  await user.click(review.getByRole("button", { name: /^Captain,/ }));
+  expect(review.getByText(/^Individual credit/)).toBeInTheDocument();
+  expect(review.getByLabelText("Captain +2")).toBeChecked();
+  await user.click(review.getByLabelText("Scout +3"));
+  await user.click(review.getByRole("button", { name: "Move 2 members" }));
+  expect(sent.roster.apply).toHaveBeenCalledExactlyOnceWith(expect.any(Number), { type: "group", memberIds: [0, 1], name: "Group 1", rollerId: 1 });
+});
+
+const manage = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(screen.getByRole("button", { name: `Group settings for ${name}` }));
+  await user.click(screen.getByRole("button", { name: "Manage members" }));
+  return within(screen.getByRole("dialog", { name: "Manage members" }));
+};
+
+test.each([[undefined, true], ["individual", false]] as const)("a turn left with one member says how its rolls and credit change, with credit %s", async (credit, pools) => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  render(board([captain(14), scout(1, 14), scout(2, 7), scout(3, 7)],
+    shared({ name: "Vanguard", memberIds: [0, 1], score: 14, credit }, { name: "Rear", memberIds: [2, 3], score: 7 })));
+  await screen.findByText("CR 4");
+  const check = (review: ReturnType<typeof within>) => {
+    const notices = review.getByRole("status");
+    expect(notices).toHaveTextContent(/Future rolls for Scout #1, the last in Vanguard, use Scout \+3 instead of Captain \+2/);
+    expect(notices.textContent?.includes("credit for Scout #1, the last in Vanguard, will change from individual to group")).toBe(pools);
+  };
+  const joined = await pickRows(user, 0, 2, 3);
+  check(joined);
+  expect(joined.getByRole("status")).toHaveTextContent(/credit for Rear will change from group to individual/);
+  await user.click(joined.getByRole("button", { name: "Cancel" }));
+  const moved = await manage(user, "Vanguard");
+  await user.click(moved.getByRole("button", { name: /^Captain,/ }));
+  check(moved);
+});
+
+test("members who join a turn of one are told how its credit changes", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  render(board([scout(1, 14), captain(7), scout(2, 7), scout(3, 7)],
+    shared({ name: "Vanguard", memberIds: [0], score: 14 }, { name: "Patrol", memberIds: [1, 2, 3], score: 7, rollerId: 2 })));
+  await screen.findByText("CR 4");
+  const review = await manage(user, "Patrol");
+  await user.click(review.getByRole("button", { name: /^Captain,/ }));
+  await user.selectOptions(review.getByLabelText("Move to"), "Vanguard · Scout · Initiative 14");
+  expect(review.getByRole("status")).toHaveTextContent(/credit for Vanguard will change from group to individual/);
+  expect(review.getByRole("status")).toHaveTextContent(/credit for Patrol will change from individual to group/);
+});
+
+test("a member who arrived during the review is named too when a later refresh finds them gone", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  sent.roster.apply = vi.fn(async () => false);
+  const at = (version: number, copies: number) => ({ ...board([1, 2, 3, 4].slice(0, copies).map(copy => scout(copy, 9)),
+    shared({ name: "Patrol", memberIds: [0, 1, 2, 3].slice(0, copies), score: 9 })), version });
+  const host = (encounter: DnD5eEncounter) => <PrepWorkspace encounter={encounter} name="Ford" actions={sent} userId={1} campaignId={1} editable
+    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />;
+  const { rerender } = render(at(1, 3), { actions: sent });
+  const review = await manage(user, "Patrol");
+  await user.click(review.getByRole("button", { name: /^Scout #1/ }));
+  rerender(host(at(2, 4)));
+  await user.click(review.getByRole("button", { name: "Move 1 member" }));
+  await user.click(await review.findByRole("button", { name: "Use the latest board" }));
+  await user.click(review.getByRole("button", { name: /^Scout #4/ }));
+  rerender(host(at(3, 3)));
+  await user.click(review.getByRole("button", { name: "Move 2 members" }));
+  await user.click(await review.findByRole("button", { name: "Use the latest board" }));
+  expect(review.getByText("Scout #4 was removed.")).toBeInTheDocument();
+  expect(review.getByRole("button", { name: "Move 1 member" })).toBeEnabled();
+});
+
+test("a review outlives an emptied roster with its text and version, and names who left once the board is refreshed", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  const apply = vi.fn(async () => false);
+  sent.roster.apply = apply;
+  const encounter = board([scout(1), scout(2)]);
+  const host = (at: DnD5eEncounter) => <PrepWorkspace encounter={at} name="Ford" actions={sent} userId={1} campaignId={1} editable
+    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />;
+  const { rerender } = render(encounter, { actions: sent });
+  const review = await pickRows(user, 0, 1);
+  await user.type(review.getByLabelText(/^Group name/), "Night watch");
+  const { version } = encounter;
+  rerender(host({ ...encounter, version: version + 1, entities: [] }));
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  // One of the two comes back to the opening board, the other stays in reserve.
+  const later = { ...encounter, version: version + 2, entities: [encounter.entities[0], { ...encounter.entities[1], inReserve: true }] };
+  rerender(host(later));
+  expect(review.getByLabelText(/^Group name/)).toHaveValue("Night watch");
+  await user.click(review.getByRole("button", { name: "Create group" }));
+  expect(apply).toHaveBeenCalledExactlyOnceWith(version, expect.objectContaining({ name: "Night watch" }));
+  await user.click(await review.findByRole("button", { name: "Use the latest board" }));
+  expect(review.getByText(/Scout #2 is in reserve now/)).toBeInTheDocument();
+  expect(review.getByLabelText(/^Group name/)).toHaveValue("Night watch");
+  expect(review.getByRole("button", { name: "Create group" })).toBeDisabled();
+});
+
+test("a review opened on an older board is refused with its entries kept, and goes on from the latest board only when asked", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  const apply = vi.fn(async () => false);
+  sent.roster.apply = apply;
+  const encounter = board([scout(1), scout(2)]);
+  const host = (at: DnD5eEncounter) => <PrepWorkspace encounter={at} name="Ford" actions={sent} userId={1} campaignId={1} editable
+    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />;
+  const { rerender } = render(encounter, { actions: sent });
+  for (const id of [0, 1]) {
+    memberRow(id).focus();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+  }
+  await user.click(screen.getByRole("button", { name: "Share a turn" }));
+  const review = within(screen.getByRole("dialog", { name: "Share a turn" }));
+  await user.type(review.getByLabelText(/^Group name/), "Night watch");
+  rerender(host({ ...encounter, version: encounter.version + 1 }));
+  await user.click(review.getByRole("button", { name: "Create group" }));
+  expect(await review.findByRole("alert")).toHaveTextContent(/nothing was saved/);
+  await user.click(review.getByRole("button", { name: "Use the latest board" }));
+  expect(review.getByLabelText(/^Group name/)).toHaveValue("Night watch");
+  await user.click(review.getByRole("button", { name: "Create group" }));
+  expect(apply.mock.calls.map(([version]: unknown[]) => version)).toEqual([encounter.version, encounter.version + 1]);
 });

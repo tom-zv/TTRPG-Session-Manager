@@ -1,6 +1,7 @@
 import type { PcBuild, PcClass, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcSpellListOwners, type PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
-import { pcBuildOrigins, pcCastingListIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcCastingListIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import type { PcEligibilityRequest, PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
 import { createContext, useContext } from "react";
 import type {

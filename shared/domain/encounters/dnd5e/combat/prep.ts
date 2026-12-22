@@ -1,4 +1,5 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
+import { abilityModifier } from "./rosterSharing.js";
 import type { RosterState } from "./rosterTypes.js";
 
 type RollDie = (sides: number) => number;
@@ -38,8 +39,8 @@ export function rollPrepInitiative(
   if (!roller || roller.inGrave) return null;
   const slot = group ?? roller;
   if (mode === "missing" && slot.initiativeEntered) return slot.initiative;
-  // Filling missing NPCs must not also set a PC's shared initiative.
-  if (mode === "missing" && group) {
+  // The table enters the total of a turn a PC shares, so no NPC rolls for it.
+  if (group) {
     const ids = new Set(group.memberIds);
     for (const member of state.entityStates) {
       if (!ids.has(member.instanceId)) continue;
@@ -55,5 +56,5 @@ export function rollNpcInitiative(
   rollDie: RollDie,
 ): number | null {
   if (!template || template.role === "pc" || template.dexterity === null) return null;
-  return die(20, rollDie) + Math.floor((template.dexterity - 10) / 2);
+  return die(20, rollDie) + abilityModifier(template.dexterity);
 }

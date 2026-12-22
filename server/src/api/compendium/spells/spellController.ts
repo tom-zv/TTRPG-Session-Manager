@@ -9,7 +9,7 @@ import {
   type SpellCampaignsResult, type SpellInput, type SpellOrigin, type SpellWriteResult,
 } from "shared/domain/dnd5e/spell.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { PC_LINEAGE_DEPTH } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { PC_LINEAGE_DEPTH } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import type { PcSpellListOwner, PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import {
   spellDbToDomain,

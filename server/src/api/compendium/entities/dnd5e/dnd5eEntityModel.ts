@@ -65,6 +65,8 @@ const PROVENANCE_SELECT = `e.source, e.page, e.import_key IS NOT NULL AS importe
 const ENTITY_SELECT = `
   SELECT
     c.id, c.name, c.image_url, c.created_at,
+    e.catalog, e.import_key,
+    IF(e.role = 'pc', (SELECT ps.build FROM dnd5e.pc_sheets ps WHERE ps.entity_id = e.id), NULL) AS class_build,
     e.role, e.settings, e.creature_type, e.type_tags, e.cr,
     e.ac, e.hp, e.hp_formula, e.speeds, e.size, e.alignment,
     e.ability_scores, e.saves, e.skills,
@@ -727,12 +729,18 @@ export type EntityCombatProfile = EntityControllers & {
   currentHp: number | null;
   role: DnD5eEntityDB["role"];
   settings: EntitySettings;
+  /** Null or absent when no score is known. Decides which creature may roll for a shared turn. */
+  dexterity?: number | null;
 };
+
+/** A stored ability score, or null where the JSON holds none. */
+export const knownScore = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 
 export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePool): Promise<EntityCombatProfile[]> {
   if (!ids.length) return [];
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT e.id, c.name, e.hp, e.current_hp, e.role, e.settings, c.controller_revision, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
+    `SELECT e.id, c.name, e.hp, e.current_hp, e.role, e.settings, e.ability_scores, c.controller_revision, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
      FROM dnd5e.entities e
      JOIN core.entities c ON c.id = e.id
      WHERE e.id IN (${ids.map(() => "?").join(",")})`, ids,
@@ -744,6 +752,7 @@ export async function getCombatProfiles(ids: number[], db: SqlExecutor = dnd5ePo
     currentHp: row.current_hp ?? null,
     role: row.role,
     settings: readJsonObjectColumn(row.settings),
+    dexterity: knownScore(readJsonObjectColumn(row.ability_scores).dex),
     controllerRevision: row.controller_revision,
     controllerUserIds: readJsonNumberArrayColumn(row.controller_user_ids),
   }));

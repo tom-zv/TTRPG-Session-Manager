@@ -645,6 +645,7 @@ test("A sole controller advances once, with a guarded request distinct from the 
   const before = engine.snapshot();
 
   const request = turnRequest(before, null, [{ controllerUserIds: [player.id], controllerRevision: 0 }]);
+  const displayed = { baseVersion: before.version };
   for (const actor of [player, gm]) {
     await expect(engine.dispatch(encounterRequest([nextTurn]), actor)).rejects.toThrow();
     for (const values of [
@@ -654,14 +655,17 @@ test("A sole controller advances once, with a guarded request distinct from the 
       { ...request.values, pendingIds: ["forged"], defer: true },
       { ...request.values, defer: true },
     ]) {
-      await expect(engine.dispatch(encounterRequest([{ type: "advanceTurn", values }]), actor)).rejects.toThrow();
+      await expect(engine.dispatch(encounterRequest([{ type: "advanceTurn", values }], displayed), actor)).rejects.toThrow();
     }
   }
-  await expect(engine.dispatch(encounterRequest([request]), otherPlayer)).rejects.toThrow(EncounterAuthorizationError);
-  await expect(engine.dispatch(encounterRequest([damage(0, 1), request]), gm)).rejects.toThrow();
+  await expect(engine.dispatch(encounterRequest([request], displayed), otherPlayer)).rejects.toThrow(EncounterAuthorizationError);
+  await expect(engine.dispatch(encounterRequest([damage(0, 1), request], displayed), gm)).rejects.toThrow();
+  for (const baseVersion of [undefined, -1, 0.5, before.version + 1]) {
+    await expect(engine.dispatch(encounterRequest([request], { baseVersion }), gm)).rejects.toThrow();
+  }
   expectNoWrites(engine, before);
-  expect((await engine.dispatch(encounterRequest([request]), player)).appliedEvents).toEqual([nextTurn]);
-  await expect(engine.dispatch(encounterRequest([request]), gm)).rejects.toThrow();
+  expect((await engine.dispatch(encounterRequest([request], displayed), player)).appliedEvents).toEqual([nextTurn]);
+  await expect(engine.dispatch(encounterRequest([request], { baseVersion: engine.snapshot().version }), gm)).rejects.toThrow();
   const after = engine.snapshot();
   expect(after.initiativeOrder[after.currentTurn]).toBe(1);
 });
@@ -836,7 +840,7 @@ test("Grouping a combatant that has acted with members still waiting is refused 
   ]));
   const send = (...commands: RosterRequest[]) => engine.dispatch(encounterRequest(commands.map(command =>
     ({ type: "roster", values: { expectedVersion: engine.snapshot().version, command } }))), gm);
-  const advance = () => engine.dispatch(encounterRequest([turnRequest(engine.snapshot())]), gm);
+  const advance = () => engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
   await send({ type: "group", name: "Pack", memberIds: [2, 3], rollerId: 2 });
   await advance();
   const before = engine.snapshot();
@@ -850,7 +854,7 @@ test("Grouping a combatant that has acted with members still waiting is refused 
   }
   await advance();
   const pair = turnRequest(engine.snapshot(), null, [2, 3].map(() => ({ controllerUserIds: [], controllerRevision: 0 })));
-  await engine.dispatch(encounterRequest([pair]), gm);
+  await engine.dispatch(encounterRequest([pair], { baseVersion: engine.snapshot().version }), gm);
   expect(engine.snapshot().currentRound).toBe(2);
   await send(join);
   expect(engine.snapshot().roster!.groups[0].memberIds).toEqual([2, 3, 0]);

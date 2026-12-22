@@ -1,10 +1,12 @@
 import React from "react";
-import { FiArrowLeft, FiUsers } from "react-icons/fi";
+import { FiArrowLeft, FiGitMerge, FiUsers } from "react-icons/fi";
 import type { GroupCredit, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { modifierOptions, modifiersDiffer } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import type { RosterContext } from "../GroupRow.js";
+import { dexterityOf, modifierName, type SharedTurnRequest } from "./sharedTurns.js";
 import { RowTray, RowTrayHeader, RowTrayItem, RowTrayRule } from "../RowTray/RowTray.js";
 import { SendFailure, useRosterSend } from "./useRosterSend.js";
 import styles from "./Menus.module.css";
@@ -58,6 +60,15 @@ export const GroupMenu: React.FC<GroupMenuProps> = ({ id, group, members, roster
   const rollerChanged = draft.roller !== undefined && draft.roller !== group.rollerId;
   const creditChanged = creditable && draft.credit !== undefined && (draft.credit || null) !== (group.credit ?? null);
   const changed = nameChanged || rollerChanged || creditChanged;
+  // In preparation the GM picks whose bonus rolls, and only where the bonuses differ. A copy stands in for its creature.
+  const { prep } = roster;
+  const options = React.useMemo(() => prep ? modifierOptions({ entityStates: members }, group.memberIds,
+    new Map(members.map(member => [member.templateId, { role: member.role, name: member.name, source: member.source, dexterity: dexterityOf(member, prep.facts) }]))) : [],
+  [prep, members, group.memberIds]);
+  const rollerTemplate = members.find(member => member.instanceId === roller)?.templateId;
+  // Also asked while the turn stands on a creature that cannot roll, so one that can may take over.
+  const asksModifier = modifiersDiffer(options) || (options.length > 0 && !options.some(option => option.templateId === rollerTemplate));
+  const openPrep = (request: SharedTurnRequest) => { onClose(false); triggerRef.current?.focus(); prep?.share(request); };
   const slots = roster.slots;
   const free = slots.filter(slot => !slot.group).map(slot => slot.members[0]);
   const others = slots.filter(slot => slot.group && slot.group !== group);
@@ -80,19 +91,30 @@ export const GroupMenu: React.FC<GroupMenuProps> = ({ id, group, members, roster
       <RowTrayRule />
       {page === "settings" ? <>
         <div className={styles.title}><strong>Group settings</strong></div>
-        <p className={styles.note}>Group name, who rolls its initiative and how statistics credit its members.</p>
+        <p className={styles.note}>{prep ? "Group name, future initiative rolls and how statistics credit its members."
+          : "Group name, who rolls its initiative and how statistics credit its members."}</p>
         <form ref={formRef} className={styles.form} onSubmit={save}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={`group-name-${group.id}`}>Name</label>
             <input id={`group-name-${group.id}`} maxLength={PC_LIMITS.label} value={name} onChange={event => setDraft(previous => ({ ...previous, name: event.target.value === group.name ? undefined : event.target.value }))} />
           </div>
-          <div className={styles.field}>
+          {prep ? asksModifier && <div className={styles.field}>
+            <label className={styles.label} htmlFor={`group-roller-${group.id}`}>Initiative modifier</label>
+            <select id={`group-roller-${group.id}`} value={rollerTemplate} onChange={event => {
+              const option = options.find(item => item.templateId === Number(event.target.value));
+              const kept = members.some(member => member.instanceId === group.rollerId && member.templateId === option?.templateId);
+              setDraft(previous => ({ ...previous, roller: kept ? undefined : option?.rollerId }));
+            }}>
+              {!options.some(option => option.templateId === rollerTemplate) && <option value={rollerTemplate}>Entered at the table</option>}
+              {options.map(option => <option key={option.templateId} value={option.templateId}>{modifierName(option)}</option>)}
+            </select>
+          </div> : <div className={styles.field}>
             <label className={styles.label} htmlFor={`group-roller-${group.id}`}>Roller</label>
             <select id={`group-roller-${group.id}`} value={roller} onChange={event => setDraft(previous => ({ ...previous, roller: Number(event.target.value) === group.rollerId ? undefined : Number(event.target.value) }))}>
               {!members.some(member => member.instanceId === roller) && <option value={roller}>Absent</option>}
               {members.map(member => <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
             </select>
-          </div>
+          </div>}
           {creditable && <div className={styles.field}>
             <label className={styles.label} htmlFor={`group-credit-${group.id}`}>Statistics credit</label>
             <select id={`group-credit-${group.id}`} value={credit} onChange={event => setDraft(previous => ({ ...previous, credit: event.target.value === (group.credit ?? "") ? undefined : event.target.value as GroupCredit | "" }))}>
@@ -108,7 +130,9 @@ export const GroupMenu: React.FC<GroupMenuProps> = ({ id, group, members, roster
           </div>
         </form>
         <RowTrayRule />
-        <RowTrayItem icon={<FiUsers />} onClick={() => setPage("members")}>Manage members</RowTrayItem>
+        <RowTrayItem icon={<FiUsers />} onClick={() => prep ? openPrep({ kind: "move", groupId: group.id, memberIds: [] }) : setPage("members")}>Manage members</RowTrayItem>
+        {prep && <RowTrayItem icon={<FiGitMerge />}
+          onClick={() => openPrep({ kind: "share", memberIds: members.map(member => member.instanceId), pick: true })}>Merge group</RowTrayItem>}
       </> : <>
         <div className={styles.title}>
           <strong>Manage members</strong>

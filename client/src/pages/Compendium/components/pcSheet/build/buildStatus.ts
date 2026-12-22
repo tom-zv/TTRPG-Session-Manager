@@ -1,7 +1,10 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { isPcOriginKind, pcAcquireOwner, pcChoiceDefinition, pcFeatureChoiceAnswered, pcManualClassPool, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
+import { pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { asiFeatId, pcAvailableLevel, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";

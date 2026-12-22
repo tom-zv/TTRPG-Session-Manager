@@ -1,3 +1,4 @@
+import type { CreatureCatalog } from "shared/domain/encounters/dnd5e/catalog.js";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { EntityTagDB } from "src/imports/5etools/convert/monster-converter.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
@@ -17,6 +18,7 @@ export const entityImportKey = (name: string, source: string): string =>
 
 export interface ImportedEntityRow {
   id: number;
+  catalog: CreatureCatalog | null;
   locallyEdited: boolean;
   /** Deleted in the app: an import keeps it deleted. */
   deleted: boolean;
@@ -46,10 +48,10 @@ export async function findImportedEntity(
   if (!core[0]) return undefined;
 
   const [rows] = await connection.execute<RowDataPacket[]>(
-    "SELECT id, locally_edited, deleted_at FROM dnd5e.entities WHERE id = ? AND import_key = ? FOR UPDATE",
+    "SELECT id, catalog, locally_edited, deleted_at FROM dnd5e.entities WHERE id = ? AND import_key = ? FOR UPDATE",
     [id, importKey]
   );
-  return rows[0] ? { id, locallyEdited: Boolean(rows[0].locally_edited), deleted: rows[0].deleted_at !== null } : undefined;
+  return rows[0] ? { id, catalog: rows[0].catalog, locallyEdited: Boolean(rows[0].locally_edited), deleted: rows[0].deleted_at !== null } : undefined;
 }
 
 export interface EntityProvenanceWrite {

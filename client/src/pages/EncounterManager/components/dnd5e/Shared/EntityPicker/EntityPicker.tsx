@@ -1,3 +1,5 @@
+import { PrepIdentity } from '../Prep/BuilderRoles.js';
+import roleStyles from '../Prep/BuilderRoles.module.css';
 import React, { useState, useMemo } from 'react';
 
 import type { EncounterPrepTemplate } from 'shared/DTO/encounterPrep.js';
@@ -9,10 +11,11 @@ const ROLE_TONE: Record<EncounterPrepTemplate['role'], BadgeTone> = { pc: 'accen
 interface EntityPickerProps {
   templates: EncounterPrepTemplate[];
   recent: number[];
+  roleFilter?: string;
   onSelect: (template: EncounterPrepTemplate) => void;
 }
 
-export const EntityPicker: React.FC<EntityPickerProps> = ({ templates, recent, onSelect }) => {
+export const EntityPicker: React.FC<EntityPickerProps> = ({ templates, recent, onSelect, roleFilter }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'pc' | 'npc' | 'creature'>('all');
 
@@ -73,11 +76,11 @@ export const EntityPicker: React.FC<EntityPickerProps> = ({ templates, recent, o
           filteredEntities.map(entity => (
             <button
               key={entity.templateId}
-              className={styles.entityPickerItem}
+              className={`${styles.entityPickerItem} ${roleStyles.record}`}
               onClick={() => onSelect(entity)}
               type="button"
             >
-              <div className={styles.entityItemName}>{entity.name}</div>
+              <PrepIdentity template={entity} filter={roleFilter} />
               <div className={styles.entityItemDetails}>
                 <Badge tone={ROLE_TONE[entity.role]}>{entity.role.toUpperCase()}</Badge>
                 {entity.cr && (

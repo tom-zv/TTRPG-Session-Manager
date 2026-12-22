@@ -1,8 +1,29 @@
+import { restoreCombat, type CombatRestore } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { CreditBoard } from "shared/domain/encounters/dnd5e/combat/credit.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import type { RosterMember, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { RosterMember, RosterState, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { ActionChange, ActionRecord } from "./actionRecord.js";
+
+/**
+ * The board as it stood before these latest operations, given oldest first, apart from IDs and grants
+ * already allocated. Null when the board does not match what the operations recorded.
+ */
+export function rosterBefore(state: RosterState, latest: readonly ActionRecord[]): RosterState | null {
+  let board: DnD5eEncounterState | null = state;
+  const undo = (steps: CombatRestore["steps"], direction: CombatRestore["direction"]) => {
+    board = board && restoreCombat(board, { direction, steps, advanceTurn: false });
+  };
+  for (const { appliedEvents, changes } of [...latest].reverse()) {
+    // A reversal has no changes of its own. Its event holds the steps it took.
+    const [event] = appliedEvents;
+    if (event?.type === "restoreCombat") {
+      const { steps, direction } = event.values;
+      undo([...steps].reverse(), direction === "before" ? "after" : "before");
+    } else undo([changes], "before");
+  }
+  return board && rosterState(board);
+}
 
 interface Board {
   members: Map<number, RosterMember>;

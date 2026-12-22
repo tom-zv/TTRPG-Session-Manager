@@ -16,6 +16,7 @@ export interface IdentityForm {
   keepName: boolean;
   /** The GM's choice for the disguise, once they have touched it. */
   disguised?: boolean;
+  icon?: string | null;
 }
 
 export interface IdentityPlan {
@@ -67,6 +68,7 @@ export function planIdentity(entity: DnD5eEntity, form: IdentityForm): IdentityP
   const choice = showDisguise ? form.disguised : undefined;
   if (choice !== undefined && choice !== implied) edit.disguised = choice;
   const after = isPc ? false : choice ?? implied;
+  if (after && form.icon !== undefined && form.icon !== (entity.publicIdentity?.icon ?? null)) edit.icon = form.icon;
   return {
     edit: Object.keys(edit).length ? edit : null,
     hasPublicName: had, before, after, showDisguise,

@@ -18,7 +18,8 @@ import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
 import { consolidateOptionalProgressions, progressionSteps, requiredByLevel, type OptionList } from "./optionalProgression.js";
 import { editionOf as poolEditionOf, poolFor as pooledValues, toolPools, type ToolPools } from "./pcChoicePools.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
-import { render5eToolsText, renderEntry } from "./text-renderer.js";
+import { embeddedStatblocks, type EmbeddedStatblock } from "./embeddedStatblocks.js";
+import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntry, renderEntryBlocks, type RenderOptions } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
@@ -142,6 +143,8 @@ const compact = (value: string): string => value.trim().replace(/\s+/g, " ").toL
 const keyOf = (kind: PcCatalogKind, ...parts: Array<string | number>): string =>
   `${kind}:${parts.map(part => compact(String(part)).replace(/%/g, "%25").replace(/\|/g, "%7C")).join("|")}`;
 const displayName = (value: string): string => value.replace(/;\s*/g, " – ");
+/** The words a title leaves in lower case ("Strike of the Giants"), which `titleCase` capitalises. */
+const SMALL_WORDS = /(?<= )(?:A|An|And|For|In|Of|On|Or|The|To)(?= )/g;
 const titleLabel = (value: string): string => titleCase(value).replace(/(['’])S\b/g, "$1s");
 const editionOf = (record: UpstreamRecord, source: string): PcCatalogEdition | undefined => {
   const edition = text(record.edition)?.toLowerCase();
@@ -431,6 +434,7 @@ function expandVersions(row: InputRow, plan: PcCatalogImportPlan, filter: Source
 interface TrainingPools {
   tools: ToolPools;
   weapons: WeaponPools;
+  statblock: EmbeddedStatblock;
 }
 
 type FeatureList = OptionList & { grantsAll: boolean };
@@ -439,6 +443,7 @@ type NormalizeContext = {
   row: PcCatalogImportRow;
   pools: ToolPools;
   weapons: WeaponPools;
+  statblock: EmbeddedStatblock;
   /** The edition whose tool, language and weapon lists the option's choices use (pcChoicePools.editionOf). */
   poolEdition?: PcCatalogEdition;
   /** The option's rendered rules text, which names a literal "other" language. */
@@ -1509,6 +1514,16 @@ function hasCustomLineageTraits(input: InputRow, variants: InputRow[]): boolean 
   });
 }
 
+// WoW p. 18 offers both Ranger's alternative and Void Warrior. Upstream labels
+// both FS:R, which would also offer Void Warrior to Rangers and Hunters.
+const DEMON_HUNTER_STYLE = "FS:DH";
+const VOID_WARRIOR = "feat:void warrior|wow";
+const STYLE_ALTERNATIVES: Record<string, string[]> = {
+  "classFeature:fighting style|paladin|xphb|2|xphb": ["feat:blessed warrior|xphb"],
+  "classFeature:fighting style|ranger|xphb|2|xphb": ["feat:druidic warrior|xphb"],
+  "classFeature:fighting style|demon hunter|wow|2|wow": ["feat:druidic warrior|xphb", VOID_WARRIOR],
+};
+
 function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?: InputRow): void {
   const { row } = context;
   for (const [kind, field, familyField] of [
@@ -1516,6 +1531,9 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?
   ] as const) {
     records(raw[field]).forEach((group, index) => {
       const families = strings(group[familyField]);
+      if (row.key === "class:demon hunter|wow" && kind === "feat" && families.includes("FS:R") && families.includes("FS")) {
+        families.push(DEMON_HUNTER_STYLE);
+      }
       const label = text(group.name) ?? (kind === "feat" ? "Choose feats" : "Choose optional features");
       // A required optional feature is granted at its level and counts towards that level's total.
       const required = kind === "optionalFeature" ? requiredByLevel(group) : new Map<number, string[]>();
@@ -1655,6 +1673,11 @@ const ENTRY_REFERENCE_FIELDS = [
   ["refOptionalfeature", "optionalFeature", "optionalfeature"], ["refFeat", "feat", "feat"],
 ] as const;
 
+// Section text keeps its spell and item links; a lead-in is printed as plain words.
+const SECTION_TEXT_OPTIONS: RenderOptions = { ...DESCRIPTION_TEXT_OPTIONS, nested: true };
+const SECTION_LABEL_OPTIONS: RenderOptions = { nested: true };
+const NAMED_TEXT_TYPES = new Set(["statblock", "abilityDc", "abilityAttackMod"]);
+
 function normalizeSections(entries: unknown, context: NormalizeContext): PcCatalogStoredSection[] {
   const visit = (entry: unknown, requires: number[], key: string): unknown => {
     if (typeof entry === "string") {
@@ -1699,14 +1722,19 @@ function normalizeSections(entries: unknown, context: NormalizeContext): PcCatal
   return parts.flatMap((entry, index) => {
     const requires: number[] = [];
     const processed = visit(entry, requires, String(index + 1));
-    const name = isRecord(processed) ? text(processed.name) : undefined;
-    const title = name ? render5eToolsText(name).replace(/:$/, "") : undefined;
+    // The name of a stat block or a formula is part of what it says, not a heading.
+    const name = isRecord(processed) && !NAMED_TEXT_TYPES.has(String(processed.type)) ? text(processed.name) : undefined;
+    const title = name ? render5eToolsText(name, SECTION_LABEL_OPTIONS).replace(/:$/, "") : undefined;
     if (title === "Feat") {
       context.row.references.forEach((reference, position) => {
         if (reference.relation === "grant") requires.push(position);
       });
     }
-    const rendered = renderEntry(name && isRecord(processed) ? { ...processed, name: undefined } : processed);
+    const warnings: string[] = [];
+    const rendered = renderEntryBlocks(name && isRecord(processed) ? { ...processed, name: undefined } : processed, {
+      text: SECTION_TEXT_OPTIONS, label: SECTION_LABEL_OPTIONS, complete: true, statblock: context.statblock, warnings,
+    });
+    warnings.forEach(context.unsupported);
     return rendered ? [{ title, text: rendered, requires: requires.length ? [...new Set(requires)] : undefined }] : [];
   });
 }
@@ -1796,7 +1824,7 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): { sect
           const target = decodeUid(kind, uid);
           const position = context.reference("mention", kind, uid);
           if (target && position !== undefined) requires.push(position);
-          return target ? [displayName(titleCase(target.name))] : [];
+          return target ? [displayName(titleCase(target.name)).replace(SMALL_WORDS, word => word.toLowerCase())] : [];
         });
         if (names.length) parts.push(names.join(" or "));
       } else if (key === "spell") {
@@ -1817,7 +1845,8 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): { sect
         });
         if (labels.length) {
           guidance(key, value);
-          parts.push(labels.join(" or "));
+          // The books say what a named class feature is: "Fighting Style Feature".
+          parts.push(`${labels.join(" or ")}${key === "feature" ? " Feature" : ""}`);
         } else if (value) {
           clauses.push({ kind: "unsupported" });
           parts.push(titleCase(key));
@@ -2071,7 +2100,8 @@ function normalizeRow(
   const row: PcCatalogImportRow = {
     key: identity.key, kind: identity.kind, name: displayName(identity.name), source: identity.source,
     edition: editionOf(raw, identity.source), page: integer(raw.page, 1, 65535), level: identity.level,
-    families: strings(raw.category ?? raw.featureType),
+    families: identity.key === VOID_WARRIOR && raw.category === "FS:R"
+      ? [DEMON_HUNTER_STYLE] : strings(raw.category ?? raw.featureType),
     content: { sections: [], metadata: {}, choices: [] }, references: [], upstream: input.raw,
   };
   if (row.level === undefined && prerequisiteLevels.length && prerequisiteLevels.every(level => level !== undefined)) {
@@ -2080,7 +2110,7 @@ function normalizeRow(
   const unsupportedMessages = new Set<string>();
   let renderedParagraphs: string[] | undefined;
   const context: NormalizeContext = {
-    row, pools: pools.tools, weapons: pools.weapons, optionLists: [], supersededChoice: awards.superseded.get(identity.key),
+    row, pools: pools.tools, weapons: pools.weapons, statblock: pools.statblock, optionLists: [], supersededChoice: awards.superseded.get(identity.key),
     poolEdition: poolEditionOf(raw, identity.source),
     paragraphs: () => (renderedParagraphs ??= paragraphs(raw.entries)),
     itemLines: () => itemLines(raw.entries),
@@ -2093,6 +2123,9 @@ function normalizeRow(
         context.invalid(`Malformed ${kind} reference.`);
         return undefined;
       }
+      // These inline feats describe the class progression's alternatives.
+      // Keep text mentions so hidden targets still gate the whole paragraph.
+      if (relation === "feature" && kind === "feat" && STYLE_ALTERNATIVES[row.key]?.includes(target.key)) return undefined;
       if (relation === "mention") {
         const existing = row.references.findIndex(reference => reference.target.key === target.key);
         if (existing >= 0) return existing;
@@ -2520,7 +2553,7 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   }
   const firstInvalid = new Set(plan.invalid.map(issue => issue.label));
   const itemFiles = resolvedItemFiles([inputs.itemsBase, inputs.items]);
-  const pools: TrainingPools = { tools: toolPools(itemFiles, filter), weapons: weaponPools(itemFiles, filter) };
+  const pools: TrainingPools = { tools: toolPools(itemFiles, filter), weapons: weaponPools(itemFiles, filter), statblock: embeddedStatblocks(itemFiles) };
 
   // When a 2014 base class is excluded (e.g. PHB) and 5etools provides a 2024-compatible twin
   // subclass on a kept class (same shortName, className, source), drop the orphaned 2014 copy.
@@ -2615,6 +2648,15 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   // Keep the fallback if a reviewed target failed validation or was filtered out.
   const planned = new Map(plan.rows.map(row => [row.key, row]));
   for (const row of plan.rows) {
+    // A pending mention has no target ID, so the player visibility check
+    // cannot redact it. Omit paragraphs naming a filtered style alternative.
+    const alternatives = STYLE_ALTERNATIVES[row.key];
+    if (alternatives) {
+      row.content.sections = row.content.sections.filter(section => !section.requires?.some(position => {
+        const key = row.references[position].target.key;
+        return alternatives.includes(key) && !planned.has(key);
+      }));
+    }
     for (const list of optionLists.get(row.key) ?? []) {
       if (list.grantsAll && list.positions.every(position => planned.has(row.references[position].target.key))) {
         row.content.choices = row.content.choices.filter(choice => choice.key !== list.key);

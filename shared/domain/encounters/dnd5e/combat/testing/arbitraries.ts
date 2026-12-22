@@ -159,7 +159,7 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
       const resolutions = step.pick2 % 2 === 0 && due.length
         ? due.map(({ id, revision }) => ({ pendingId: id, revision, outcome: step.flag ? "success" as const : "failure" as const }))
         : undefined;
-      return { needsTurn: true, ...(due.length ? { baseVersion: state.version } : {}), events: [{ type: "advanceTurn",
+      return { needsTurn: true, baseVersion: state.version, events: [{ type: "advanceTurn",
         values: { token, controllers, pendingIds: due.map(row => String(row.id)), defer: due.length > 0 && !resolutions,
           ...(resolutions ? { resolutions } : {}) } }] };
     }

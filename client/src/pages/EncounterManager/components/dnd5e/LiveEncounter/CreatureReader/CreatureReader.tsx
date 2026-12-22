@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalog.js";
+import { useOutsidePress } from "src/hooks/useOutsidePress.js";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
@@ -21,13 +23,15 @@ const details = new Set(["Skills", "Senses", "Languages"]);
 
 export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
   const pc = entity.role === "pc";
+  const roles = chosen(entity.catalog?.roles);
   return (
     <div className={styles.reference}>
       <header className={styles.head}>
-        <CreatureMark affiliation={entity.affiliation ?? entity.role} />
+        <CreatureMark iconKey={entity.iconKey} affiliation={entity.affiliation ?? entity.role} />
         <div className={styles.title}>
           <h3>{entity.privateLabel || entity.displayName || entity.name}</h3>
-          {!pc && <div>{formatCreatureSummary(entity)}{entity.cr && ` · CR ${entity.cr}`}</div>}
+          {!pc && <div>{formatCreatureSummary(entity)}{entity.cr && ` · CR ${entity.cr}`}
+            {!!roles?.length && <Tactics key={entity.instanceId} roles={roles} />}</div>}
         </div>
       </header>
       <div className={styles.vitals}>
@@ -124,4 +128,28 @@ function Jumps({ sections }: { sections: { key: string; title: string }[] }) {
       </select>
     </nav>
   );
+}
+
+function Tactics({ roles }: { roles: RoleEvidence[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const id = useId();
+  useOutsidePress([ref], () => setOpen(false), open);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => window.removeEventListener("keydown", dismiss, true);
+  }, [open]);
+  return <span ref={ref}> · <button type="button" className={styles.tactic} aria-expanded={open}
+    aria-controls={id} onClick={() => setOpen(!open)}>
+    {roles.map(entry => entry.role).join(" / ")}
+  </button>
+    <span id={id} hidden={!open} className={styles.rationale}>{roles.map(({ role, evidence }, i) =>
+      <span key={role}><b>{i ? "Secondary" : "Primary"} · {role}</b>{evidence}</span>)}</span>
+  </span>;
 }

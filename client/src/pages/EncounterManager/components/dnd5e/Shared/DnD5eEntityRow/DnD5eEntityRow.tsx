@@ -1,3 +1,4 @@
+import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { EffectBoard } from "../Effects/useEffectPicker.js";
 import { StatusBadges, statusEntries } from "../Effects/StatusBadges.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
@@ -239,7 +240,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
 
       <div className={styles.entityRowTop}>
         <div className={styles.entityIdentity}>
-          <CreatureMark affiliation={gmView ? affiliation : undefined} />
+          <CreatureMark iconKey={gmView ? entity.iconKey : playerIconKey(entity)} affiliation={gmView ? affiliation : undefined} />
           <h3 className={styles.entityName} title={entityName}>
             {canMutate && targets ? <button type="button" data-roster-target={entity.instanceId}
               aria-keyshortcuts="ArrowUp ArrowDown Space Shift+Space Enter"

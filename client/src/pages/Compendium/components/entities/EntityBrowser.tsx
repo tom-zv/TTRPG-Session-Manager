@@ -1,3 +1,4 @@
+import { CatalogEditor } from "./art/CatalogEditor.js";
 import React, { useDeferredValue, useMemo, useRef, useState } from "react";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -633,6 +634,10 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   summary: listedSummary, selectedId, listed, scope, onEdit, partyIds, visibilityActions, visibilityNotice, campaignName, onProvenance, canAuthor, isActive,
   sheetNavigation, onBuildOpen, onBuildSetup, onBuildClose, flush,
 }) => {
+  const [editingCatalog, setEditingCatalog] = useState<string>();
+  const catalogId = selectedId + ":" + scope.viewer.campaignId;
+  const trigger = useRef<HTMLButtonElement>(null);
+  if (editingCatalog && (editingCatalog !== catalogId || !canAuthor || !isActive)) setEditingCatalog(undefined);
   // With the list, only a template in it is loaded; an unknown ID shows a message instead of a failed request.
   const { data: entity, error, isLoading } = useDnD5eEntity(listedSummary?.templateId ?? (listed ? 0 : selectedId ?? 0));
 
@@ -650,19 +655,24 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   });
   // Authoring waits for the list, as after a campaign switch: its edit mode starts from a listed template.
   const headerAction = canAuthor && listedSummary !== undefined && (
-    <ActionMenu
-      label={`Actions for ${entity.name}`}
-      items={[
-        // A PC sheet edits its build. Without a campaign there is no PC sheet, so a PC keeps the stat-block editor.
-        ...(isPc && scope.viewer.campaignId !== null
-          ? (onBuildOpen ? [{ label: "Build", icon: <MdEdit />, onSelect: onBuildOpen }] : [])
-          : [{ label: "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) }]),
-        { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
-        ...shared.reset,
-        ...visibilityActions(summary),
-        ...shared.remove,
-      ]}
-    />
+    <>
+      {editingCatalog === catalogId && <CatalogEditor entity={entity} campaignId={scope.viewer.campaignId}
+        trigger={trigger} close={() => setEditingCatalog(undefined)} />}
+      <ActionMenu triggerRef={trigger}
+        label={`Actions for ${entity.name}`}
+        items={[
+          // A PC sheet edits its build. Without a campaign there is no PC sheet, so a PC keeps the stat-block editor.
+          ...(isPc && scope.viewer.campaignId !== null
+            ? (onBuildOpen ? [{ label: "Build", icon: <MdEdit />, onSelect: onBuildOpen }] : [])
+            : [{ label: "Edit", icon: <MdEdit />, onSelect: () => onEdit({ target: entity.templateId, from: null }) }]),
+          { label: "Icon and roles", onSelect: () => setEditingCatalog(catalogId) },
+          { label: "Duplicate", icon: <MdContentCopy />, onSelect: () => onEdit({ target: "new", from: entity.templateId }) },
+          ...shared.reset,
+          ...visibilityActions(summary),
+          ...shared.remove,
+        ]}
+      />
+    </>
   );
   // The GM's campaigns and visibility line, worded as for items and spells.
   const scopeLine = summary.gm ? itemScopeLine({ ...summary.gm, hiddenByFamily: false }, campaignName) : null;

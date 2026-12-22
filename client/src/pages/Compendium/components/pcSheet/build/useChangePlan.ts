@@ -1,7 +1,10 @@
-import { previewVitals } from "./VitalsPreview.js";
+import { useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
 import { useMemo } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { pcPriorRanks, pcTrainingClaims, pcTrainingOwners, pcWithoutLostArmorFormula, withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcTrainingOwners } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcPriorRanks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { pcTrainingClaims } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { pcWithoutLostArmorFormula, withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcSkillOf } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcBuild, PcBuildSave, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -48,31 +51,38 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
   const details = (catalog?.useDetails ?? noDetails)(ids);
   const planned = useMemo(() => change ? resolveChangePlan(sheet, change, details.options) : undefined, [change, sheet, details.options]);
   const items = change && planned ? additions(sheet, planned, change) : [];
+  // What the save releases of the plan's build before it acquires anything, a stored answer the option no longer asks included.
+  const released = useReleasedIncreases(sheet, { build: planned?.build ?? sheet.build, sent: planned?.entity.abilityScores });
   const base = {
-    build: planned?.build ?? sheet.build, entity: { ...sheet.entity, ...planned?.entity },
+    build: released.build, entity: { ...sheet.entity, ...planned?.entity, abilityScores: released.scores },
     stored: sheet.build, previous: change?.kind === "class" ? sheet.build : undefined,
   };
   const { preview, refresh } = useAcquirePreview(catalog, base, items, NO_ANSWERS, { takeIncreases: true });
-  const loading = details.loading || preview.loading;
+  const saved = useSavedVitals(sheet, { ...released, unread: released.unread || !!planned?.pending.some(row => row.what === "feature") }, preview, answers, { hp: planned?.entity.hp });
+  const loading = details.loading || preview.loading || saved.loading;
   const undo = change?.kind === "removeLevels";
   // A level change shows and confirms the trim of the build its save stores, after the acquisitions it sends (19-R3).
   const levels = undo || change?.kind === "class";
-  const settled = levels && !loading;
   const { build: acquiredBuild, entity: acquiredEntity } = preview;
+  const settled = levels && !loading;
   const plan = useMemo(() => planned && settled ? pcAcquiredTrim(sheet, planned, { build: acquiredBuild, entity: acquiredEntity }) : planned,
     [sheet, planned, settled, acquiredBuild, acquiredEntity]);
-  const vitals = previewVitals(sheet, preview, answers, plan?.entity.hp);
   const bound = isBound(context);
+  // An encounter holds the hit points: a level change that takes recorded ones waits, any other leaves the maximum as it is.
+  // Its own hit points decide, before Constitution: an increase taken with it cannot stand in for a roll it erases (B-R9).
+  const lowers = plan !== undefined && plan.entity.hp < sheet.entity.hp;
+  const vitals = levels ? { ...saved.vitals, held: false } : saved.vitals;
   const refusal = plan?.keeps.find(row => row.what === "level")?.label;
   const unavailable = preview.unavailable.length > 0 || preview.nodes.some(node => node.lines.some(view => view.unavailable));
   const problem = refusal ?? (undo && change.fromLevel !== sheet.build.levels?.at(-1)?.level ? "The last level changed. Cancel and choose again."
-    : bound && (undo || (plan && plan.entity.hp < sheet.entity.hp)) ? "The encounter controls hit points. Change this level after the encounter."
+    : bound && levels && (undo || lowers) ? "The encounter controls hit points. Change this level after the encounter."
     : unavailable ? "An option is no longer available in this campaign. Choose another." : undefined);
   let save: PcBuildSave | undefined;
   let error = problem;
   if (plan && !loading && !problem) {
     const entity: NonNullable<PcBuildSave["entity"]> = { ...plan.entity };
-    if (bound) delete entity.hp;
+    // Only a level change has hit points of its own to send. The save moves the maximum for Constitution.
+    if (bound || !levels) delete entity.hp;
     // A level change names what it unprepares, so the save refuses a trim this preview did not show (19-R3).
     const decoded = validatePcBuildSave({
       expectedRevision: sheet.revisions.build, build: plan.build, entity,
@@ -138,13 +148,15 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
     && sheet.catalogStates?.[`feature:${old.id}`] !== undefined
     && preview.build.features.some(feature => feature.id === old.id && !feature.from);
   const projected = displacedHidden ? pcWithoutLostArmorFormula(build, withoutFeature(preview.build, old.id)) : preview.build;
-  const vitals = previewVitals(sheet, { build: projected, entity: preview.entity }, answers);
+  // The build is sent unchanged: only the acquisition releases the feature this answer displaces, and the preview has done so.
+  const released = useReleasedIncreases(sheet, { build });
+  const { vitals, loading: vitalsLoading } = useSavedVitals(sheet, released, { build: projected, entity: preview.entity }, answers);
 
   // The acquire preview releases displaced features and senses. The server settles their training
   // separately against the other owners, so only show a skill loss when those claims are known.
   const lostAnswers = old && !projected.features.some(feature => feature.id === old.id) && old.choices.length > 0;
   const details = (catalog?.useDetails ?? noDetails)(lostAnswers ? heldItems(build).map(item => item.optionId) : []);
-  const loading = preview.loading || details.loading;
+  const loading = preview.loading || details.loading || vitalsLoading;
   const adds = preview.nodes.flatMap(node => node.lines.filter(line => line.state === "add" && line.ticked));
   const removes: string[] = [];
   const keeps: string[] = [];

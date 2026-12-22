@@ -1,7 +1,8 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcClassId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
@@ -161,5 +162,68 @@ describe("loose ends: starting gear", () => {
     expect(looseEnds.getByText("a: lucky charm; or b: past trophy")).toBeInTheDocument();
     expect(looseEnds.getByText("Traveler's clothes, Pouch, 10 GP")).toBeInTheDocument();
     expect(sheet.inventory.items).toEqual([]);
+  });
+});
+
+test("a cantrip another option granted leaves the class's cantrip still to pick", async () => {
+  const spell = (id: string) => ({ id: id as PcSpellId, name: id, source: "TST", level: 0, availability: "learned" as const });
+  const sheet = reprojectSheet(emptyCaster, { build: { ...emptyCaster.build, background: undefined, classes: [{
+    id: CLASS_ID, level: 1, hitDie: 8,
+    rules: { spellcasting: { ability: "wis", progression: "full", preparation: "prepared", cantripsByLevel: [2], countByLevel: [0] } },
+    origin: { name: "Caster" },
+    subclass: { name: "Path", applied: [pcSpellMark("granted" as PcSpellId, "a", 1, "classLevel", "extra")] },
+  }], spellSources: [{
+    id: "source" as PcSpellSourceId, classId: CLASS_ID, origin: { name: "Caster" }, spells: [spell("own"), spell("granted")],
+  }] } });
+  renderSheet(<LooseEnds />, { sheet });
+  expect(await screen.findByText(/1 cantrip to pick/)).toBeInTheDocument();
+});
+
+describe("loose ends: a known caster's unanswered class choices keep their places (C3-R1)", () => {
+  const BARD = 746;
+  const BARD_ID = "class-2" as PcClassId;
+  const secrets = [1, 2].map(n => ({
+    kind: "spell" as const, key: `magical-secrets-10-${n}`, label: "Magical Secrets", count: 1, level: 10, mode: "known" as const, filter: {},
+  }));
+  const bard: PcCatalogOptionDetail = {
+    id: BARD, kind: "class", name: "Bard", source: "PHB", origin: "imported", revision: 1, sections: [], choices: secrets, references: [], metadata: {},
+  };
+  const spell = (id: string, level: number) => ({ id: id as PcSpellId, name: id, source: "TST", level, availability: "learned" as const });
+  const spells = (count: number, level: number, prefix: string) => Array.from({ length: count }, (_, index) => spell(`${prefix}-${index}`, level));
+
+  /** A Fighter who took Bard afterwards, with 4 cantrips, `ordinary` picked spells and `answered` Magical Secrets. */
+  function bardSheet(level: number, ordinary: number, answered: number) {
+    const picks = spells(answered, 3, "secret");
+    return reprojectSheet(emptyCaster, { build: { ...emptyCaster.build, background: undefined, startingClassId: CLASS_ID, classes: [
+      { id: CLASS_ID, level: 1, hitDie: 10, origin: { name: "Fighter" } },
+      { id: BARD_ID, level, hitDie: 8, rules: { spellcasting: {
+        ability: "cha", progression: "full", preparation: "known",
+        cantripsByLevel: [2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4], countByLevel: [4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15],
+      } }, origin: {
+        name: "Bard", catalogId: BARD, catalogRevision: 1,
+        applied: picks.map((row, index) => pcSpellMark(row.id, `line-${index}`, 10, "classLevel", secrets[index].key)),
+        choices: picks.map((row, index) => ({ key: secrets[index].key, selections: [{ key: row.id, label: row.name }] })),
+      } },
+    ], spellSources: [{
+      id: "source" as PcSpellSourceId, classId: BARD_ID, origin: { name: "Bard", catalogId: BARD },
+      spells: [...spells(4, 0, "trick"), ...spells(ordinary, 1, "own"), ...picks],
+    }] } });
+  }
+
+  test.each([
+    { state: "open at 10", level: 10, ordinary: 12, answered: 0, options: [bard], known: undefined },
+    { state: "partly answered at 10", level: 10, ordinary: 12, answered: 1, options: [bard], known: undefined },
+    { state: "answered at 10", level: 10, ordinary: 12, answered: 2, options: [bard], known: undefined },
+    { state: "open at 11, one ordinary spell short", level: 11, ordinary: 12, answered: 0, options: [bard], known: "1 known to pick" },
+    { state: "open with the class option unavailable", level: 10, ordinary: 12, answered: 0, options: [], known: "2 known to pick" },
+  ])("$state", ({ level, ordinary, answered, options, known }) => {
+    const sheet = bardSheet(level, ordinary, answered);
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options }).adapter}><LooseEnds /></PcCatalogAdapterContext.Provider>,
+      { sheet },
+    );
+    expect(screen.queryByText(/known to pick/)?.textContent).toBe(known === undefined ? undefined : `Spells · ${known}`);
+    // The sheet's own count stays the spells actually learned.
+    expect(sheet.calculated.spellPreparation[0].count).toBe(ordinary + answered);
   });
 });

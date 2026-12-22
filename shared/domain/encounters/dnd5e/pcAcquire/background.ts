@@ -11,7 +11,7 @@ import { withoutFeature } from "./refresh.js";
 // ─── A background's custom parts ──────────────────────────────────────────────
 
 /** The background an origin is again: the same Compendium entry, or the same typed name. */
-const sameBackground = (a: PcOrigin | undefined, b: PcOrigin | undefined) => a !== undefined && b !== undefined
+export const sameBackground = (a: PcOrigin | undefined, b: PcOrigin | undefined) => a !== undefined && b !== undefined
   && (a.catalogId !== undefined || b.catalogId !== undefined ? a.catalogId === b.catalogId : same(a.name, b.name));
 
 /**

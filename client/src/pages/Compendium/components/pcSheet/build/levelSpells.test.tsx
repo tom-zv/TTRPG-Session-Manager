@@ -4,7 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureChoice, PcLevelRecord, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
-import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";

@@ -1,6 +1,7 @@
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { PublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
+import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { PreparedDamage } from "../damageRequest.js";
@@ -68,6 +69,9 @@ export interface NewAction extends ActionRun, EncounterOperation {
   kind: string;
   round: number;
   turnIndex: number;
+  /** The turn it was taken in, apart from the member's other one and from a turn taken again after an
+   * undo. An advance names the turn it ended. Absent on older records and between turns. */
+  occurrence?: { id: number; slotId: SlotId };
   visibility: DnD5eEncounterState["settings"]["visibility"];
   participants: ActionParticipant[];
   changes: ActionChange[];

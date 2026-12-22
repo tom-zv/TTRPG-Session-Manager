@@ -40,8 +40,10 @@ async function setup() {
       .expect(201);
     return (response.body as { entity: DnD5eEntityDetails }).entity.templateId;
   }
-  const apply = async (...events: DnD5eEncounterEvent[]) =>
-    (await loadEncounterEngine(id)).dispatch(encounterRequest(events, { encounterId: id }), gm.user);
+  async function apply(...events: DnD5eEncounterEvent[]) {
+    const engine = await loadEncounterEngine(id);
+    return engine.dispatch(encounterRequest(events, { encounterId: id, baseVersion: engine.snapshot().version }), gm.user);
+  }
   const stored = async () => (await snapshots.getSnapshot(id))!;
   const history = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
 

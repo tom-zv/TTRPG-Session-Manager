@@ -1,3 +1,4 @@
+import type { CreatureCatalog } from "./catalog.js";
 import type { Affiliation } from "./combat/rosterTypes.js";
 import type { PcCondition } from "shared/DTO/pcSheets/types.js";
 import type { CompendiumGmState } from "../../compendiumScope.js";
@@ -104,6 +105,10 @@ export type DnD5eEntitySize = string;
 export type EntityOrigin = "imported" | "edited" | "homebrew";
 
 export interface DnD5eEntityDetails extends CoreEntity {
+  /** Effective encounter glyph. Never a portrait URL. */
+  iconKey?: string;
+  /** GM only, independent of the stat block and classification. */
+  catalog?: CreatureCatalog;
   settings?: EntitySettings;
   role: 'pc' | 'npc' | 'creature';
   creatureType?: string;   // 5etools type: 'beast', 'humanoid', 'fiend', etc.

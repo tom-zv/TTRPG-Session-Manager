@@ -205,6 +205,18 @@ const CASES: Case[] = [
     expected: undefined,
   },
   {
+    label: "A sourced link does not make its line a table row",
+    name: "Tinker's Magic",
+    sections: [{ text: "As a Magic action while holding {@item Tinker's Tools|XPHB}, you can create one item." }],
+    expected: "action",
+  },
+  {
+    label: "A list item's marker and lead-in do not hide its action",
+    name: "Listed",
+    sections: [{ text: "- **Sting.** As a Bonus Action, you sting a creature.\n\n| d4 | Effect |\n| 1 | As a Reaction, you flee. |" }],
+    expected: "bonus action",
+  },
+  {
     label: "No action required conversion",
     name: "Wild Resurgence",
     sections: [{ text: "You can expend one use of Wild Shape (no action required) to give yourself a level 1 spell slot." }],

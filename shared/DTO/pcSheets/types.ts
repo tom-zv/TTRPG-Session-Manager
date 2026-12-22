@@ -773,7 +773,8 @@ export interface PcBuildSave {
   /**
    * `entity.hp` is the whole maximum the player typed (Details, the Level stop's "Type a total"): it is stored as sent and
    * the catalog HP bonus still owed counts as inside it, so nothing is added. Absent, `entity.hp` is a base (a level's
-   * gain, an Undo) and the server adds the owed bonus. Only with `entity.hp`.
+   * gain, an Undo) counted at the Constitution held before the save. The server moves it for the Constitution increases
+   * the save takes or gives up, and adds the owed bonus. Only with `entity.hp`.
    */
   typedMaximum?: true;
   build: PcBuild;

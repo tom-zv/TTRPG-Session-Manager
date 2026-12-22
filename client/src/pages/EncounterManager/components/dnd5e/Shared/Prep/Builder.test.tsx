@@ -3,7 +3,7 @@ import { PREP_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/prepA
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { expect, test, vi } from "vitest";
-import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -19,7 +19,7 @@ test("a refused mixed group retains zero and the nominated later copy without na
   const user = userEvent.setup();
   server.use(http.get("/api/dnd5e/encounters/prep", () => json({
     campaignId: 1, templates: ["Scout", "Archer"].map((name, index) => ({
-      templateId: index + 1, name, role: "creature", hp: 8, hpFormula: "2d6", dexterity: 12,
+      templateId: index + 1, name, role: "creature", hp: 8, hpFormula: "2d6", dexterity: 12 + 2 * index,
     })),
   })));
   const add = vi.fn(async () => false);
@@ -31,9 +31,10 @@ test("a refused mixed group retains zero and the nominated later copy without na
   await user.click(screen.getByRole("button", { name: /Archer/ }));
   await user.click(screen.getAllByText("Member labels")[1]);
   await user.type(screen.getAllByLabelText("Public name").at(-1)!, "Archer 1");
+  await user.click(screen.getByRole("button", { name: "Chest" }));
   await user.selectOptions(screen.getByLabelText("Turns"), "new");
-  await user.type(screen.getByLabelText("Group name"), "Patrol");
-  await user.selectOptions(screen.getByLabelText("Roller"), "13 · Archer");
+  await user.type(screen.getByLabelText(/^Group name/), "Patrol");
+  await user.selectOptions(screen.getByLabelText("Initiative modifier"), "Archer +2");
   await user.selectOptions(screen.getByLabelText("Initiative"), "manual");
   await user.type(screen.getByLabelText("Total"), "0");
   const submit = screen.getByRole("button", { name: "Add 13 to encounter" });
@@ -43,7 +44,7 @@ test("a refused mixed group retains zero and the nominated later copy without na
     expect.objectContaining({ initiative: 0, displayName: undefined, group: { kind: "new", name: "Patrol", rollerIndex: 12 } }),
     ...Array.from({ length: 11 }, () => expect.objectContaining({ templateId: 1,
       displayName: undefined, group: { kind: "same", pickIndex: 0 } })),
-    expect.objectContaining({ templateId: 2, displayName: "Archer 1", group: { kind: "same", pickIndex: 0 } }),
+    expect.objectContaining({ templateId: 2, displayName: "Archer 1", icon: "GiChest", group: { kind: "same", pickIndex: 0 } }),
   ]);
   expect(screen.getByLabelText("Total")).toHaveValue(0);
   rerender(view(8));
@@ -156,3 +157,68 @@ test.each([[true, /^No answer\. It may have applied\. Check the board before rep
     await user.click(screen.getByRole("button", { name: "Add 1 to encounter" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
   });
+
+test("the role filter matches the secondary role and keeps the search and unclassified templates on clear", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: 1, templates: [
+    { templateId: 1, name: "Mimic", role: "creature", hp: 40, tacticalRoles: ["Ambusher", "Controller"] },
+    { templateId: 2, name: "Wolf", role: "creature", hp: 11 },
+    { templateId: 3, name: "Medusa", role: "creature", hp: 90, tacticalRoles: ["Controller"] },
+  ] })));
+  renderWithProviders(<Builder campaignId={1} userId={1} disabled={false} encounter={board}
+    add={async () => false} close={() => {}} />);
+  const filter = await screen.findByLabelText(/Filter by primary/);
+  await user.selectOptions(filter, "Controller");
+  expect(screen.queryByText("Wolf")).toBeNull();
+  expect(screen.getByRole("button", { name: /Mimic.*Ambusher.*Controller/ })).toBeVisible();
+  expect(screen.getByText("Medusa")).toBeVisible();
+  await user.type(screen.getByLabelText("Search entities"), "wolf");
+  expect(screen.queryByText("Mimic")).toBeNull();
+  await user.selectOptions(filter, "");
+  expect(screen.getByText("Wolf")).toBeVisible();
+  expect(screen.queryByText("Medusa")).toBeNull();
+});
+
+/** Two scouts sharing a turn on 16. */
+const pairBoard = (phase: "setup" | "running"): DnD5eEncounter => ({
+  ...board, phase, version: 3, nextInstanceId: 2,
+  entities: [0, 1].map(instanceId => ({ ...entity({ instanceId, templateId: 1, initiative: 16, initiativeEntered: true, copyNumber: instanceId + 1 }),
+    name: "Scout", role: "creature", source: "MM", abilityScores: { dex: 14 } })) as unknown as DnD5eEncounter["entities"],
+  roster: { version: 1, nextGroupId: 2, lastCopyNumber: { 1: 2 }, schedule: { actNext: [], remaining: [] },
+    groups: [{ id: 1, name: "Scouts", memberIds: [0, 1], rollerId: 0, initiative: 16, initiativeEntered: true }] },
+});
+
+test("joining a scored turn in preparation says what the blank player clears and how credit changes, and a live join keeps its own text", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: 1, templates: [
+    { templateId: 2, name: "Mira", role: "pc", hp: 20, dexterity: 12, partyMember: true },
+    { templateId: 3, name: "Captain", role: "creature", hp: 50, hpFormula: "2d6", dexterity: 14 },
+  ] })));
+  const open = (phase: "setup" | "running") => <Builder campaignId={1} userId={1} disabled={false} encounter={pairBoard(phase)}
+    add={async () => true} close={() => {}} />;
+  const { rerender } = renderWithProviders(open("setup"));
+  await user.click(await screen.findByRole("button", { name: /Mira/ }));
+  await user.selectOptions(screen.getByLabelText("Turns"), "Join Scouts (#1)");
+  const preview = () => screen.getByRole("status", { name: "Result of joining Scouts" });
+  expect(preview()).toHaveTextContent(/Mira has no initiative yet.*Scouts’ 16 is cleared/);
+  await user.click(screen.getByRole("button", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: /Captain/ }));
+  await user.selectOptions(screen.getByLabelText("Turns"), "Join Scouts (#1)");
+  expect(preview()).toHaveTextContent(/Initiative 16/);
+  expect(preview()).toHaveTextContent(/credit for Scouts will change from group to individual/);
+  rerender(open("running"));
+  expect(screen.getByText("Inherit the group’s initiative and turn.")).toBeInTheDocument();
+});
+
+test("joining a turn left with one member in preparation says how its credit changes", async () => {
+  const user = userEvent.setup();
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: 1, templates: [
+    { templateId: 3, name: "Captain", role: "creature", hp: 50, hpFormula: "2d6", dexterity: 14 },
+  ] })));
+  const pair = pairBoard("setup"), roster = pair.roster!;
+  const one = { ...pair, entities: pair.entities.slice(0, 1), roster: { ...roster, groups: [{ ...roster.groups[0], memberIds: [0] }] } };
+  renderWithProviders(<Builder campaignId={1} userId={1} disabled={false} encounter={one} add={async () => true} close={() => {}} />);
+  await user.click(await screen.findByRole("button", { name: /Captain/ }));
+  await user.selectOptions(screen.getByLabelText("Turns"), "Join Scouts (#1)");
+  expect(screen.getByRole("status", { name: "Result of joining Scouts" })).toHaveTextContent(/credit for Scouts will change from group to individual/);
+});

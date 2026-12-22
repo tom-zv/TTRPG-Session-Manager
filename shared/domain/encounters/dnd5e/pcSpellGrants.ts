@@ -1,4 +1,4 @@
-import type { PcCatalogBranch, PcCatalogChoice, PcCatalogSpellGrant, PcCatalogSuggestion, PcSpellAllowance } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogChoice, PcCatalogOptionDetail, PcCatalogSpellGrant, PcCatalogSuggestion, PcSpellAllowance } from "shared/DTO/pcCatalog/types.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type {
   PcBuild, PcBuildPatch, PcCalculatedSheet, PcClass, PcClassId, PcFeatureChoice, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolDefinition,
@@ -73,6 +73,45 @@ export function pcBookChoiceOwns(
 export function pcFixedSpell(entry: PcClass, spell: PcSpell): boolean {
   return pcSpellMarks(entry.origin).some(mark => mark.id === spell.id && mark.line === "fixed"
     && classCasting(entry).fixed?.unlocks.some(row => row.level === mark.level && row.spellLevel === spell.level));
+}
+
+/**
+ * Which of a class's allowances a spell on its own source takes: a cantrip, a known or prepared spell, or neither.
+ * A cantrip or learned spell that another option granted, or the class itself without a choice (Mending), is extra.
+ * What a known caster picks through its class's own choice (the 2014 Bard's Magical Secrets) is one of its spells
+ * known, even as a cantrip. A spell without a mark, as in a view whose owner is hidden, counts. Callers still leave
+ * out the always prepared and slotless spells that take no known or prepared place.
+ */
+export function pcSpellPlaces(build: PcBuild, entry: PcClass): (spell: PcSpell) => "cantrip" | "spell" | undefined {
+  const knows = classCasting(entry).knowsSpells === true;
+  const own = pcSpellMarks(entry.origin);
+  const awards = new Set(knows ? own.filter(mark => mark.choice).map(mark => mark.id) : []);
+  const others = [
+    ...build.classes.flatMap(other => [other.id === entry.id ? undefined : other.origin, other.subclass]),
+    build.species, build.background, ...build.features.map(feature => feature.source),
+  ];
+  const extra = new Set([...own.filter(mark => !mark.choice), ...others.flatMap(pcSpellMarks)]
+    .filter(mark => mark.mark.startsWith(PC_SPELL_MARK)).map(mark => mark.id));
+  return spell => {
+    if (awards.has(spell.id)) return "spell";
+    if (extra.has(spell.id) && (spell.level === 0 || spell.availability === "learned")) return undefined;
+    return spell.level === 0 ? "cantrip" : "spell";
+  };
+}
+
+/**
+ * The places a known caster's reached class choices still hold while unanswered: the class table counts those
+ * picks among its spells known, so they are not offered as ordinary ones, now or at a later level.
+ */
+export function pcOpenSpellAwards(entry: PcClass, option: Pick<PcCatalogOptionDetail, "choices"> | undefined): number {
+  if (!option || !classCasting(entry).knowsSpells) return 0;
+  return option.choices.reduce((open, choice) => {
+    if (choice.kind !== "spell" || choice.filter.known || choice.branch || isPcBookChoice(choice) || (choice.level ?? 1) > entry.level) return open;
+    const mode = choice.mode ?? /-(innate|prepared)-/.exec(choice.key)?.[1];
+    if (mode === "innate" || mode === "prepared" || choice.key.includes("-expanded-")) return open;
+    const answered = entry.origin.choices?.find(answer => answer.key === choice.key)?.selections.length ?? 0;
+    return open + Math.max(0, choice.count - answered);
+  }, 0);
 }
 
 /** A retained row keeps its allowance across refreshes. A shared bucket outlives any one row. */

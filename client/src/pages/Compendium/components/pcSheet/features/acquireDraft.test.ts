@@ -6,7 +6,8 @@ import { pcFeatureDice, pcFeatureDiceMark } from "shared/domain/encounters/dnd5e
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
 import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
-import { pcWithReleasedLines, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcWithReleasedLines } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { openDecisions } from "../build/buildStatus.js";
 import { acquireItemId, keepRules, lostRules, previewAcquire, withTypedAnswers, type AcquireAnswers } from "./acquireDraft.js";
 import { removeFeature } from "./buildChanges.js";

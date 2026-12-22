@@ -3,8 +3,7 @@ import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { openingTurns, slotDexterity, tieRuns } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { Button } from "src/components/Button/Button.js";
-import { memberLabel } from "../Effects/useEffectPicker.js";
-import type { Facts } from "./PrepRoster.js";
+import { turnLabel, type Facts } from "./PrepRoster.js";
 import type { useInitiativeEntry } from "./useInitiativeEntry.js";
 import styles from "./PrepWorkspace.module.css";
 
@@ -21,18 +20,13 @@ export function RoundOrder({ encounter, facts, entry, disabled }: Props) {
   const turns = openingTurns(board);
   const runs = tieRuns(turns);
   const [dragged, setDragged] = useState<string>();
-  const label = (slotId: string, memberIds: number[]) => {
-    const group = board.roster.groups.find(entry => `group:${entry.id}` === slotId);
-    const member = encounter.entities.find(item => item.instanceId === memberIds[0]);
-    return group?.name ?? (member ? memberLabel(member, true) : slotId);
-  };
   if (!turns.length) return <p className={styles.empty}>No opening turns yet.</p>;
   return <ol className={styles.order} aria-label="Round 1 order">
     {turns.map(({ slot, entered }, position) => {
       const run = runs.find(items => items.some(turn => turn.slot.id === slot.id));
       const at = run?.findIndex(turn => turn.slot.id === slot.id) ?? -1;
       const dex = facts ? slotDexterity(board, slot, facts) : null;
-      const name = label(slot.id, slot.memberIds);
+      const name = turnLabel(board.roster.groups, encounter.entities, slot.id, slot.memberIds);
       return <li key={slot.id} data-tied={run ? true : undefined}
         onDragOver={event => { if (dragged && run?.some(turn => turn.slot.id === dragged)) event.preventDefault(); }}
         onDrop={event => {

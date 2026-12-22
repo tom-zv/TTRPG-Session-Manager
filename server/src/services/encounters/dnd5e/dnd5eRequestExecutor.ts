@@ -12,8 +12,9 @@ import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyCo
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { isDeepStrictEqual } from "node:util";
-import { advanceTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { advanceTurn, currentSlot, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { mergedAfterActing } from "shared/domain/encounters/dnd5e/combat/roster.js";
+import { replaceRepresentatives, resolveMembership, type MembershipRefusal } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { SqlExecutor } from "src/db.js";
@@ -24,6 +25,7 @@ import type { PreparedDamage } from "./damageRequest.js";
 import { prepareReviewedDamage } from "./prepareReviewedDamage.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
+import { rosterBefore } from "./history/boardAt.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent, isEntityEvent, type TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { RosterRequest, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
@@ -39,6 +41,11 @@ import { EntityCombatProfile, getCombatProfiles } from "src/api/compendium/entit
 import { getEncounterPartyIds } from "src/api/campaigns/campaignModel.js";
 
 export type CombatProfileLoader = (ids: number[], transaction?: SqlExecutor) => Promise<EntityCombatProfile[]>;
+const membershipRefusals: Record<MembershipRefusal, string> = {
+    unavailable: "These combatants cannot share a turn. Refresh the encounter and try again.",
+    chooseScore: "Their initiative totals differ. Choose the one to keep or leave it blank.",
+    score: "That initiative no longer fits these combatants. Refresh the encounter and try again.",
+};
 const hpEvents = new Set<DnD5eEncounterEvent["type"]>(["damage", "heal", "setHp", "setCurrentHp"]);
 
 export function isCombatRecordingEvent(event: DnD5eEncounterEvent) {
@@ -136,6 +143,15 @@ export function isPlacement(event: DnD5eEncounterEvent) {
     return event.type === "startCombat" || event.type === "removeEntity" || event.type === "moveToGrave" ||
         event.type === "restoreFromGrave" || (event.type === "rosterChange" &&
             (event.values.type === "park" || event.values.type === "deploy"));
+}
+
+function isAddition(event: DnD5eEncounterEvent) {
+    return event.type === "addEntity" || (event.type === "rosterChange" && event.values.type === "add");
+}
+
+/** An addition begins a turn only in a running fight where nobody was left to act. It is then a placement too. */
+export function opensTurn(event: DnD5eEncounterEvent, before: RosterState, after: RosterState) {
+    return isAddition(event) && before.phase === "running" && !currentSlot(before) && !!currentSlot(after);
 }
 
 function checkRemoval(effects: EffectsState, id: number) {
@@ -388,17 +404,23 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const board = rosterState(this.state);
             const next = advanceTurn(board, turnRunId(this.state.id, run?.runId ?? null), token);
             if (!next || !isDeepStrictEqual(controllers, access.controllers) ||
-                (baseVersion !== undefined && (!Number.isSafeInteger(baseVersion) || baseVersion < 0 || baseVersion > board.version)) ||
+                baseVersion === undefined || !Number.isSafeInteger(baseVersion) || baseVersion < 0 || baseVersion > board.version ||
                 (pendingIds.length && baseVersion !== board.version)) {
                 throw new Error("Turn changed. Refresh the encounter and try again.");
             }
-            // Deployment can replace the scheduled successor without changing the
-            // acting slot's token. Unrelated intervening hits still permit advance.
-            if (run && this.transaction && baseVersion !== board.version) {
-                const intervening = await actionModel.listAfter(run, baseVersion ?? 0, this.transaction);
-                if (intervening.some(action => action.appliedEvents.some(event =>
+            // Deployment, a burial or a new score can replace the scheduled successor without changing
+            // the acting position's token. Unrelated intervening hits still permit advance.
+            if (baseVersion !== board.version) {
+                // A fight without a journal cannot show what was next at that version.
+                const intervening = run && this.transaction ? await actionModel.listAfter(run, baseVersion, this.transaction) : null;
+                if (intervening?.some(action => action.appliedEvents.some(event =>
                     event.type === "rosterChange" && (event.values.type === "deploy" || event.values.type === "park")))) {
                     throw new Error("Deployment changed. Refresh the encounter and try again.");
+                }
+                // Compare who is really next then and now, whatever moved them.
+                const shown = intervening && rosterBefore(board, intervening);
+                if (!shown || scheduledSuccessor(shown)?.id !== scheduledSuccessor(board)?.id) {
+                    throw new Error("The next turn changed. Refresh the encounter and try again.");
                 }
             }
             this.turn = { eligible: access.eligible, state: next.state,
@@ -494,8 +516,26 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             // The base executor visits every intention. Consume the whole ordered
             // expansion once, including the seeds already issued by this authority.
             const applied = this.prep.splice(0);
+            const before = { ...rosterState(this.state) };
             for (const event of applied) this.applyEvent(event);
+            // Only the finished slot can start a turn. A composition with effects has already counted it.
+            const added = applied.find(isAddition);
+            if (added && opensTurn(added, before, rosterState(this.state)) && !applied.some(event => event.type === "effectChange")) {
+                this.reconcilePlacement(before, added, applied);
+            }
             return applied;
+        }
+        if (requested.type === "roster" && this.state.phase === "setup") {
+            const { command } = requested.values;
+            if (command.type === "group" || command.type === "join" || command.type === "split") {
+                const resolved = resolveMembership(rosterState(this.state), command, this.profiles);
+                if ("refusal" in resolved) throw new Error(membershipRefusals[resolved.refusal]);
+                return resolved.changes.map(values => {
+                    const change: DnD5eEncounterEvent = { type: "rosterChange", values };
+                    this.applyEvent(change);
+                    return change;
+                });
+            }
         }
         const event: DnD5eEncounterEvent = requested.type === "roster"
             ? { type: "rosterChange", values: this.resolveRoster(requested.values.command) }
@@ -527,7 +567,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
         }
         if (event.type === "removeEntity" && this.state.effects) checkRemoval(this.state.effects, event.values.instanceId);
-        const before = isPlacement(event) ? { ...rosterState(this.state) } : undefined;
+        const before = isPlacement(event) || isAddition(event) ? { ...rosterState(this.state) } : undefined;
+        const prepared = this.state.phase === "setup" && isPlacement(event) ? before : undefined;
         this.pcAuthority?.before(this.state, event);
         // A client can only send its review, so the recorded End is resolved here from the locked templates.
         const end = event.type === "endCombat" &&
@@ -538,7 +579,15 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } }
             : end || (event.type === "resetEncounter" ? { type: event.type, values: {} } : event);
         const applied = [recorded, ...generated];
-        if (before) this.reconcilePlacement(before, event, applied);
+        if (before && (isPlacement(event) || opensTurn(event, before, rosterState(this.state)))) {
+            this.reconcilePlacement(before, event, applied);
+        }
+        // A group in preparation whose representative left still rolls as the creature the GM chose.
+        for (const values of prepared ? replaceRepresentatives(prepared, rosterState(this.state), this.profiles) : []) {
+            const change: DnD5eEncounterEvent = { type: "rosterChange", values };
+            this.applyEvent(change);
+            applied.push(change);
+        }
         if (event.type === "startCombat") {
             // Choosing 0 crosses it, which ends concentration as any other drop to 0 does.
             for (const { instanceId, hp, reviewed } of event.values.openingHp?.choices ?? []) {
@@ -613,7 +662,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             ? removeStagedRecipient(effects, event.values.instanceId)
             : reconcileEffects(effects, before, board);
         for (const boundary of scheduledBoundaries(before, {
-            type: event.type === "startCombat" ? "start" : event.type === "restoreFromGrave" ? "restore" : "roster",
+            type: event.type === "startCombat" ? "start" : "roster",
             after: board,
         })) next = triggerBoundary(next, boundary, board);
         this.applyEffects(effectReplay(effects, next), applied);
@@ -640,6 +689,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             throw new Error("Only grouped members can split");
         }
         if (command.type === "join" || command.type === "group") {
+            if (command.initiative !== undefined) throw new Error("Choose a shared initiative during preparation");
             const acted = mergedAfterActing(rosterState(this.state), command).map(member =>
                 member.privateLabel || member.displayName || this.profiles.get(member.templateId)?.name);
             if (acted.length) throw new Error(`Already acted this round: ${acted.join(", ")}. Group them after the round ends.`);

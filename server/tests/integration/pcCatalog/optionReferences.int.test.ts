@@ -166,3 +166,26 @@ test('an unchanged GM edit keeps pending prose searchable and hidden mentions pr
   expect(scoped.references).toEqual([]);
   expect(JSON.stringify(scoped)).not.toMatch(/Beacon|frostbound|authoring|requires|pendingKey/i);
 });
+
+test('search reads the words of linked text, not its tags, also after a rename', async () => {
+  const { send, player, campaign, createOption } = await createCompendium();
+  const guard = await createOption('Runeguard', runeguard);
+  const shown = await createOption('Rune Adept', {
+    description: 'Cast {@spell Mage Hand|XPHB} freely beside a {@option Runeguard|HB|class}, then rest.',
+  });
+  const guarded = await createOption('Rune Warden', { sections: [
+    { text: 'Read {@item Spell Scroll|XDMG| an old scroll } aloud near the {@option Runeguard|HB|class|stone guard} or {@option Runeguard |HB|class} now.', requiresOptionIds: [guard.id] },
+  ] });
+  const search = async (q: string) =>
+    ((await send('get', `/pc-options?campaignId=${campaign.id}&q=${encodeURIComponent(q)}`, undefined, player.token).expect(200)).body as PcCatalogPage)
+      .rows.map(row => row.id);
+
+  expect(await search('cast mage hand freely beside a runeguard, then')).toEqual([shown.id]);
+  expect(await search('read an old scroll aloud near the stone guard or runeguard now')).toEqual([guarded.id]);
+  for (const syntax of ['XPHB', 'XDMG', '@spell', '|HB']) expect(await search(syntax)).toEqual([]);
+
+  await send('put', `/pc-options/${guard.id}`, { ...guard.authoring, name: 'Glyphguard' }).expect(200);
+  expect(await search('beside a glyphguard, then')).toEqual([shown.id]);
+  expect(await search('stone guard or glyphguard now')).toEqual([guarded.id]);
+  expect(await search('|HB')).toEqual([]);
+});

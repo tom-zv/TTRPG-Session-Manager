@@ -1,6 +1,7 @@
 import React, { useContext } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
+import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { PcCatalogApi } from "../../api/pcCatalogApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { PC_CATALOG_KEYS } from "../../api/query/pcSheetKeys.js";
@@ -55,7 +56,7 @@ const OptionPreview: React.FC<{ viewer: ItemViewer; visit: ReferenceVisitKey; op
       {query.data && query.data.sections.length > 0 && (
         <div className={styles.description}>
           {query.data.sections.map((section, index) => (
-            <p key={index}>{section.title && <strong>{section.title}. </strong>}<RichText inline text={section.text} /></p>
+            <RichText key={index} text={pcSectionText(section, true)} />
           ))}
         </div>
       )}

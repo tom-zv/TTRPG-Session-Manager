@@ -5,7 +5,9 @@ import type {
   PcAcquireRequest, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeatureChoice, PcSheet, PcSpellId, PcSpellSourceId,
 } from 'shared/DTO/pcSheets/types.js';
 import type { Spell, SpellCreateRequest } from 'shared/domain/dnd5e/spell.js';
-import { pcBuildOrigin, pcCastingListIds, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { pcCastingListIds } from 'shared/domain/encounters/dnd5e/pcAcquire/casting.js';
+import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcSpellListOwners } from 'shared/domain/encounters/dnd5e/pcSpellLists.js';
 import { pcSpellMarks } from 'shared/domain/encounters/dnd5e/pcSpellGrants.js';
@@ -530,4 +532,48 @@ test.each([
   const saved = await save(pick(first, shield));
   const source = saved.build.spellSources.find(row => row.classId === entry.id);
   expect(source?.spells).toMatchObject([{ spellId: shield, availability: 'preparable' }]);
+});
+
+test('granted spells and open class awards leave the class its own picks through save, reload, Undo and re-level', async () => {
+  const { caster, option, spell, onList, read, save, refuse, detail } = await setup();
+  const known = { ability: 'cha', progression: 'full', preparation: 'known', cantripsByLevel: [1, 1, 1, 2], countByLevel: [1, 2, 3, 4] } satisfies PcCatalogMetadata['spellcasting'];
+  const secret = { kind: 'spell' as const, key: 'spells-named-secrets-known-4-1', label: 'Secrets', count: 1, level: 4, mode: 'known' as const, filter: {} };
+  const bard = await detail((await caster('Bard', { spellcasting: known })).id);
+  const singer = await option({ kind: 'class', name: 'Singer', description: 'Magic.', metadata: { spellcasting: known, hitDie: { count: 1, faces: 8 } }, choices: [secret] });
+  const grant = { id: 'gift', label: 'Gift' };
+  const lore = await option({ kind: 'subclass', parentId: singer.id, name: 'Lore', description: 'Gifts.', metadata: {
+    spellGroups: [grant],
+    spellSuggestions: ['Gift Light', 'Gift Ward'].map(name => ({ name, source: 'TST', mode: 'known', spellGrant: { groupId: grant.id } })),
+  } });
+  await spell('Gift Light', 0);
+  await spell('Gift Ward');
+  const cantrips = [await spell('Own One', 0), await spell('Own Two', 0)];
+  const spells: number[] = [];
+  for (const name of ['First', 'Second', 'Third', 'Fourth', 'Fifth']) spells.push(await spell(name));
+  for (const id of [...cantrips, ...spells]) await onList(id, singer.id, bard.id);
+
+  const one = await save(pick(pick(level(await read(), singer, 1), cantrips[0], 0), spells[0]));
+  const two = await save(pick(level(one, singer, 2, lore), spells[1]));
+  const three = await save(pick(level(two, singer, 3), spells[2]));
+  // Level 4: a second cantrip beside the granted one, and no ordinary spell while the award takes the table's new place.
+  const four = (spellId: number) => {
+    const request = level(three, singer, 4);
+    request.acquire = [take(singer, request.build, request.build.classes[0].id, [
+      { key: secret.key, selections: [{ key: 'secret', label: 'Fifth', spellId }] },
+    ])];
+    return pick(request, cantrips[1], 0);
+  };
+  await refuse(pick(four(spells[4]), spells[3]));
+  const saved = await save(four(spells[4]));
+  const held = (sheet: PcSheet) => sheet.build.spellSources.find(source => !source.featureId)!.spells.map(row => row.spellId).sort();
+  expect(held(await read())).toEqual(held(saved));
+  expect(held(saved)).toEqual(expect.arrayContaining([...cantrips, spells[4]]));
+  expect(saved.calculated.spellPreparation[0]).toMatchObject({ count: 4, limit: 4 });
+
+  const undo = resolveChangePlan(saved, { kind: 'removeLevels', fromLevel: 4 }, new Map([[singer.id, singer], [lore.id, lore]]));
+  const lowered = await save({ expectedRevision: saved.revisions.build, build: undo.build, entity: undo.entity });
+  expect(held(lowered)).toEqual(held(three));
+  // Left open, the award's place may still be filled: the table is not exceeded.
+  const open = await save(pick(pick(level(lowered, singer, 4), cantrips[1], 0), spells[3]));
+  expect(open.calculated.spellPreparation[0]).toMatchObject({ count: 4, limit: 4 });
 });

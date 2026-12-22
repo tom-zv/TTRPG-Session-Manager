@@ -1,5 +1,6 @@
 import type { PcCatalogKind, PcCatalogMetadata, PcCatalogOptionSummary, PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
+import { familyName } from "./familyNames.js";
 
 type OptionFilter = keyof Pick<PcCatalogQuery, "q" | "edition" | "source" | "kind" | "level" | "family" | "parentId">;
 
@@ -48,7 +49,7 @@ export function formatOptionMeta(
       break;
     }
     case "feat":
-      if (families?.length) fields.push(families.join(", "));
+      if (families?.length) fields.push(families.map(familyName).join(", "));
       break;
     case "classFeature":
     case "subclassFeature":

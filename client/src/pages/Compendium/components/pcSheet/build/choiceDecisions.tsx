@@ -1,14 +1,16 @@
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import { pcAcquireOwner, PC_AWARD_MARK } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcAcquireOwner } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { PC_AWARD_MARK } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { eligibilityDraft } from "../catalogAdapter.js";
 import type { PcAbility, PcBuild, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import type { AcquireAnswers, AcquireNode, AcquirePreview } from "../features/acquireDraft.js";
+import { acquireItemId, type AcquireAnswers, type AcquireNode, type AcquirePreview } from "../features/acquireDraft.js";
 import type { ChoiceDraft, Pick } from "../features/choosers/draft.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { proficiencyKindOf } from "../features/choosers/valueLabels.js";
 import type { StopDecision } from "./BuildShell.js";
+import type { OpenDecision } from "./buildStatus.js";
 
 type ChoiceDecisionsOptions = {
   preview: AcquirePreview;
@@ -150,6 +152,21 @@ export function describeAnswer(choice: PcCatalogChoice, draft: ChoiceDraft | und
     text: choice.count > 1 ? `${labels} · ${draft.picks.length} of ${choice.count}` : labels,
     done: draft.picks.length >= choice.count,
   };
+}
+
+/**
+ * The reopened decisions ("Reset to standard" of an outside pick) that hold a full standard answer: the save drops their
+ * note and outside feature (`withStandardAnswers`). Read from the answers alone, so a stop takes them off its build before
+ * it previews anything; one left open keeps both.
+ */
+export function answeredResets(decisions: readonly OpenDecision[], reopened: ReadonlySet<string> | undefined, answers: AcquireAnswers): ReadonlySet<string> {
+  return new Set(decisions.flatMap(decision => {
+    if (!reopened?.has(decision.key) || (decision.kind !== "line" && decision.kind !== "manual") || !decision.choice) return [];
+    const { choice, item } = decision;
+    const partial = item.partial?.[choice.key];
+    const draft = answers.choices[acquireItemId(item)]?.[choice.key] ?? (partial && { picks: partial });
+    return describeAnswer(choice, draft).done ? [decision.key] : [];
+  }));
 }
 
 /** Resolve the same local copy as previewAcquire, including a nested feature's actual award. */

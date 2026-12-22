@@ -7,7 +7,7 @@
  */
 import type { RosterChange, RosterMember, RosterState } from "./combat/rosterTypes.js";
 import type { DnD5eEncounterState } from "./encounter.js";
-import type { DnD5eEntityDetails, DnD5eEntityState } from "./entity.js";
+import type { DnD5eEntity, DnD5eEntityDetails, DnD5eEntityState } from "./entity.js";
 import { isVisibleTo } from "./view.js";
 
 export type IdentityProfile = Pick<DnD5eEntityDetails, "name" | "role">;
@@ -223,4 +223,12 @@ export function disguisedDetails(details: DnD5eEntityDetails, name: string): DnD
     speeds: {}, size: "", alignment: "", source: "", imported: false, locallyEdited: false,
     abilityScores: { str: NaN, dex: NaN, con: NaN, int: NaN, wis: NaN, cha: NaN },
   };
+}
+
+/** Copy art is a library key only. Missing identity or an unresolved override never consults template art. */
+export function playerIconKey(member: Pick<DnD5eEntity, "identity" | "iconKey">) {
+  const identity = member.identity;
+  if (!identity) return;
+  if (identity.art.kind === "template" && !identity.disguised) return member.iconKey;
+  if (identity.art.kind === "icon" && identity.disguised && !identity.art.icon.startsWith("upload:")) return identity.art.icon;
 }

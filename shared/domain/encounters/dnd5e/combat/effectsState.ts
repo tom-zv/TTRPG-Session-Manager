@@ -1,5 +1,6 @@
 import type { EffectOverrides, EffectSnapshot } from "shared/DTO/effects/types.js";
 import type { DnD5eCombatCondition } from "../entity.js";
+import type { SlotId } from "./rosterTypes.js";
 import type { BuriedTurn, EffectClock } from "./timing.js";
 
 export type ApplicationSource = number | "manual" | "environment";
@@ -34,6 +35,15 @@ export interface EffectApplication {
   recipients: EffectRecipient[];
 }
 
+/** With the application, recipient, boundary and rule this identifies a save across a new forecast,
+ * whose allocated IDs can move. */
+export interface SaveTurn {
+  /** Null for the passed turn of a buried combatant, or one that began before occurrences were stored. */
+  occurrence: number | null;
+  slotId: SlotId;
+  round: number;
+}
+
 export interface PendingEffect {
   id: number;
   occurrenceId: number;
@@ -43,6 +53,8 @@ export interface PendingEffect {
   instanceId: number;
   reason: "repeat" | "concentration";
   save: EffectSnapshot["saves"][number];
+  /** Repeat saves name the turn that asked. The same rule asks again at the member's other turn. */
+  turn?: SaveTurn;
   status: "due" | "deferred";
 }
 

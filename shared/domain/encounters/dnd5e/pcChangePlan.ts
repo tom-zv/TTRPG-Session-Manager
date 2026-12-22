@@ -4,9 +4,20 @@ import type {
   PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  PC_AWARD_MARK, detachRemovedClasses, isPcOriginKind, isPcPriorMarkOf, pcClaimedTraining, pcGrantClassId, pcLineMark, pcNewBuildOrigin, pcOtherGrants, pcPriorTraining, pcTrainingMark, resolveAcquirePlan,
-  pcReconcileSpellGrants, pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcPriorRanks, pcReconcileTraits, pcTraitLabel, pcTrainingOwners, sensePattern, withoutFeature, withoutLostPoolLinks, withoutPcBackgroundCustom, withoutPoolLinks, type PcAcquireContext,
-} from "./pcAcquire.js";
+  isPcOriginKind, pcGrantClassId, pcNewBuildOrigin, pcTrainingOwners, type PcAcquireContext,
+} from "./pcAcquire/origins.js";
+import {
+  PC_AWARD_MARK, isPcPriorMarkOf, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark, pcPriorRanks,
+} from "./pcAcquire/marks.js";
+import { withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
+import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
+import { pcAnsweredIncreases } from "./pcAcquire/scores.js";
+import {
+  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, sensePattern,
+} from "./pcAcquire/traits.js";
+import { resolveAcquirePlan } from "./pcAcquire/plan.js";
+import { detachRemovedClasses, withoutFeature } from "./pcAcquire/refresh.js";
+import { pcOtherGrants, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
@@ -68,6 +79,7 @@ interface Draft {
   classes: PcClass[];
   build: PcBuild;
   scores: Record<PcAbility, number>;
+  /** The maximum at the Constitution held before the change: only the levels it takes come off here. */
   hp: number;
   goneOrigins: Set<PcOrigin>;
   goneFeatures: Set<string>;
@@ -231,9 +243,30 @@ const refused = ({ build, entity }: PcChangeInput, reason?: string): ChangePlan 
 
 // ─── Levels ───────────────────────────────────────────────────────────────────
 
-/** A recorded gain of hit points, with Constitution and at least 1, comes off the maximum. A level without one takes nothing. */
+/** A recorded gain of hit points, with the Constitution held and at least 1, comes off the maximum. A level without one takes nothing. */
 function loseHitPoints(draft: Draft, hp: { value: number } | undefined) {
   if (hp) draft.hp = Math.max(PLAYER_CHARACTER_LIMITS.hp[0], draft.hp - Math.max(1, hp.value + modifier(draft.input.entity.abilityScores.con)));
+}
+
+/**
+ * `hp`, a maximum that counts the levels of `after` at the Constitution score `from`, once that score is `to`. A level with
+ * recorded hit points follows its die and gives at least 1. One `before` already held without them moves by the whole
+ * difference of the modifiers. One that arrives without them, or gives them up to be asked again, is not in `hp`, so it
+ * moves nothing. The rest of the maximum stays as it was.
+ */
+export function pcConstitutionHitPoints(hp: number, before: PcBuild, after: PcBuild, from: number, to: number): number {
+  const [held, next] = [modifier(from), modifier(to)];
+  if (held === next) return hp;
+  const dice = (build: PcBuild) => new Map(build.levels?.flatMap(({ level, hp: gain }) => gain ? [[level, gain.value] as const] : []));
+  const [was, now] = [dice(before), dice(after)];
+  const heldLevels = pcTotalLevel(before);
+  let moved = hp;
+  for (let level = 1; level <= pcTotalLevel(after); level++) {
+    const die = now.get(level);
+    if (die !== undefined) moved += Math.max(1, die + next) - Math.max(1, die + held);
+    else if (level <= heldLevels && !was.has(level)) moved += next - held;
+  }
+  return Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], moved));
 }
 
 /** The class level at which a class option's subclass arrives. */
@@ -312,14 +345,14 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   }
 
   let lowered: PcClass = { ...entry, level };
-  const left = subtractMarks(draft, entry.origin, option, contextOf(draft, classId), level);
+  const left = subtractMarks(draft, entry.origin, option, contextOf(draft, classId), { aboveLevel: level });
   lowered.origin = answersThroughLevel(left ? withApplied(entry.origin, left) : entry.origin, option, level);
   const arrives = subclassLevel(option);
   if (entry.subclass && arrives !== undefined && level < arrives) {
     dropSubclass(draft, entry);
     lowered = withoutSubclass(lowered);
   } else if (entry.subclass) {
-    const kept = subtractMarks(draft, entry.subclass, subclass, contextOf(draft, classId), level);
+    const kept = subtractMarks(draft, entry.subclass, subclass, contextOf(draft, classId), { aboveLevel: level });
     lowered.subclass = answersThroughLevel(kept ? withApplied(entry.subclass, kept) : entry.subclass, subclass, level);
   }
   draft.classes = draft.classes.map(candidate => candidate.id === classId ? lowered : candidate);
@@ -788,7 +821,7 @@ function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   touchFeatureLevel(draft, feature);
   draft.goneOptions.push({ id: feature.source.catalogId, scope: feature.classId, heldAsFeature: true });
   const option = draft.options.get(feature.source.catalogId);
-  subtractMarks(draft, feature.source, option, contextOf(draft, feature.classId, feature.id), undefined, feature.name);
+  subtractMarks(draft, feature.source, option, contextOf(draft, feature.classId, feature.id), { name: feature.name, answers: feature.choices });
   if (!option) return;
   draft.goneDetails.push(option);
   if (depth < DEPTH) dropCopies(draft, option, grantedCopies(draft, option, feature.classId), feature.classId, depth + 1);
@@ -1164,17 +1197,21 @@ function weightsOf(draft: Draft, choice: Extract<PcCatalogChoice, { kind: "weigh
 /**
  * Subtracts the increases an origin's marks stand for, never below the base score (or the score
  * itself when it is already lower). With `aboveLevel`, only those arriving above that class level, and
- * the marks left are returned. Otherwise a mark the plan cannot name is kept and listed.
+ * the marks left are returned. Otherwise a mark that neither a stored answer nor the plan names is kept and listed.
  */
 function subtractMarks(
-  draft: Draft, origin: PcOrigin, option: PcCatalogOptionDetail | undefined, context: PcAcquireContext, aboveLevel?: number, name = origin.name,
+  draft: Draft, origin: PcOrigin, option: PcCatalogOptionDetail | undefined, context: PcAcquireContext,
+  { aboveLevel, name = origin.name, answers = (origin as PcBuildOrigin).choices ?? [] }: { aboveLevel?: number; name?: string; answers?: readonly PcFeatureChoice[] } = {},
 ): string[] | undefined {
   const marks = origin.applied ?? [];
   if (marks.length === 0) return undefined;
   const named = option ? namedIncreases(draft, origin, option, context, true) : new Map<string, Increase>();
+  // A stored answer names its own points, as the save releases them, though the option no longer asks it (B-R8).
+  const answered = new Map(option && aboveLevel === undefined ? pcAnsweredIncreases(origin, answers, option).map(entry => [entry.mark, entry] as const) : []);
   const left: string[] = [];
   for (const mark of marks) {
-    const increase = named.get(mark);
+    const stored = answered.get(mark);
+    const increase = stored ? { label: `${stored.ability.toUpperCase()} ${stored.amount < 0 ? "" : "+"}${stored.amount}`, ...named.get(mark), ...stored } : named.get(mark);
     if (aboveLevel !== undefined && (increase?.level === undefined || increase.level <= aboveLevel)) {
       left.push(mark);
       continue;

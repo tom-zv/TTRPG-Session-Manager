@@ -3,6 +3,7 @@ import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damage
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
+import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { expect, test } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { combatProfile, damage, encounterEntity, encounterState, removeEntity } from "../../../../../tests/fixtures/encounters.js";
@@ -53,6 +54,17 @@ test("A player hit retains the in-play authorizing PC even without combat credit
   expect(action.readKeys).toEqual(expect.arrayContaining(["hidden:1", "grave:1", "entity:1", "settings:automation"]));
   expect(action.participants).toContainEqual({ instanceId: 1, templateId: 101, publicName: "Old Merchant", role: "pc", hidden: false,
     identity: { name: "Old Merchant", disguised: false, art: { kind: "template" } } });
+});
+
+test("An action names the turn it was taken in, and an advance names the turn it ended", () => {
+  const running = normalize(encounterState([encounterEntity(0), encounterEntity(1)], { phase: "setup" }));
+  DnD5eEventProcessor.applyEvent(running, { type: "startCombat", values: {} });
+  const { occurrence } = running.roster!.schedule;
+  expect(record([damage(1, 2)], true, running).action.occurrence).toEqual({ id: occurrence!.id, slotId: "actor:0" });
+  expect(record([{ type: "nextTurn", values: {} }], true, running).action.occurrence).toEqual({ id: occurrence!.id, slotId: "actor:0" });
+  // A turn already under way when occurrences were introduced has no ID to record.
+  const legacy = { ...running, roster: { ...running.roster!, schedule: { ...running.roster!.schedule, occurrence: undefined } } };
+  expect(record([damage(1, 2)], true, legacy).action).not.toHaveProperty("occurrence");
 });
 
 test("A hidden source remains protected after reveal and removal in the same batch", () => {

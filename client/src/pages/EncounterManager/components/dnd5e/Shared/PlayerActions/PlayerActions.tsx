@@ -1,3 +1,4 @@
+import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { useEffect, useRef, useState } from "react";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -394,7 +395,7 @@ export function PublicSummary({ controller, member, phone }: Required<Pick<Props
   return <div className={styles.summary} data-phone={phone || undefined}>
     {!phone && <small>{own ? "Your combatant" : "Inspecting"}</small>}
     <div className={styles.identity}>
-      <CreatureMark />
+      <CreatureMark iconKey={playerIconKey(member)} />
       <div>
         {!phone && <h2>{memberLabel(member, false)}</h2>}
         <span>Initiative {member.initiative}</span>

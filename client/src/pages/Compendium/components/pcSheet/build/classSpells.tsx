@@ -1,6 +1,8 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { PcAbility, PcBuild, PcClass, PcClassId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { PcSpellListOwner } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
+import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
+import { pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PickList } from "../features/choosers/PickList.js";
 import type { PcSheetAdapter } from "../adapter.js";
@@ -58,13 +60,22 @@ function classSpellSource(build: PcBuild, entry: PcClass): PcSpellSource | undef
         ? origin.catalogId === link.catalogId : same(origin.name, link.name))));
 }
 
-/** The owning class after levelling, against its source and preparations before this stop. */
-export function classSpellAsk(entry: PcClass, preview: PcBuild, before: PcBuild, modifiers: Record<PcAbility, number>, prepared: readonly PcSpellId[]): ClassSpellAsk | undefined {
+/**
+ * The owning class after levelling, against its source and preparations before this stop. What the stop already
+ * grants (`preview`) takes no ordinary pick, and `option`'s open awards keep their places.
+ */
+export function classSpellAsk(
+  entry: PcClass, preview: PcBuild, before: PcBuild, modifiers: Record<PcAbility, number>, prepared: readonly PcSpellId[],
+  option?: { choices: PcCatalogChoice[] },
+): ClassSpellAsk | undefined {
   const list = classSpellList(preview, entry);
   if (!list) return undefined;
   const casting = classCasting(entry);
   const held = classSpellSource(before, entry)?.spells ?? [];
-  const cantrips = Math.max(0, (casting.cantripLimit ?? 0) - held.filter(spell => spell.level === 0).length);
+  // The source with what this stop grants and what its answered choices picked.
+  const granted = classSpellSource(preview, entry)?.spells ?? held;
+  const place = pcSpellPlaces(preview, entry);
+  const cantrips = Math.max(0, (casting.cantripLimit ?? 0) - granted.filter(spell => place(spell) === "cantrip").length);
   const limit = casting.maxSpellLevel >= 1 ? casting.preparedLimit(modifiers) ?? 0 : 0;
   const preparable = held.filter(spell => spell.availability === "preparable" && spell.level <= casting.maxSpellLevel);
   const book = casting.book && {
@@ -75,14 +86,15 @@ export function classSpellAsk(entry: PcClass, preview: PcBuild, before: PcBuild,
   };
   // Copied entries never spend this level's additions. Earlier awards stay on their own records.
   const spells = casting.book ? casting.book.additions
-    : Math.max(0, limit - held.filter(spell => spell.level > 0 && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length);
+    : Math.max(0, limit - pcOpenSpellAwards(entry, option)
+      - granted.filter(spell => place(spell) === "spell" && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length);
   const fixed = casting.fixed?.unlocks.filter(row => row.level === entry.level);
   if (!cantrips && !spells && !book?.prepare && !casting.fixed?.additions) return undefined;
   return {
     classId: entry.id, className: entry.origin.name, ...list, cantrips, spells, book, fixed,
     maxLevel: casting.maxSpellLevel, knows: casting.knowsSpells === true,
-    held: before.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId ?? [])),
-    classHeld: held.flatMap(spell => spell.spellId ?? []),
+    held: [before, preview].flatMap(build => build.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId ?? []))),
+    classHeld: [...held, ...granted].flatMap(spell => spell.spellId ?? []),
   };
 }
 

@@ -127,6 +127,19 @@
   }
 }
 
+/* A mixed group's numbers repeat between creatures, so each tile says whose copy it is. */
+.tileName {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  min-width: 0;
+  padding: 0 6px 3px;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tileToggle {
   display: contents;
 }
@@ -420,7 +433,7 @@
   background: color-mix(in srgb, currentColor 13%, transparent);
 }
 
-:global([data-gm-board]) .header [data-tone] svg {
+:global([data-gm-board]) .header [data-tone] :is(svg, img) {
   inline-size: 18px;
   block-size: 18px;
 }

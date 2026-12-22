@@ -90,3 +90,15 @@ test("Prep requires a session and an explicit active campaign", async () => {
   const archived = await get().expect(404);
   expect(archived.body).toEqual(missing.body);
 });
+
+test("GM prep shows both roles in order and only accepts changes in the template's campaign", async () => {
+  const { http, gm, here, other, read, create } = await setup();
+  const id = await create("Guide", here.id, "npc");
+  const update = (campaign: number) => asToken(http.patch(`/api/dnd5e/entities/${id}/catalog?campaignId=${campaign}`), gm.token)
+    .send({ expectedRevision: 0, icon: { kind: "manual", value: "GiChest" }, roles: { kind: "manual", value: [
+      { role: "Ambusher", evidence: "Surprise" }, { role: "Controller", evidence: "Adhesive" },
+    ] } });
+  await update(other.id).expect(404);
+  await update(here.id).expect(200);
+  expect((await read()).templates).toMatchObject([{ role: "npc", iconKey: "GiChest", tacticalRoles: ["Ambusher", "Controller"] }]);
+});

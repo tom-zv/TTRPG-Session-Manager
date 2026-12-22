@@ -35,7 +35,7 @@ async function setup() {
   // Reload every time, including after releases and replacements by another board.
   async function apply(encounterId: number, ...events: DnD5eEncounterEvent[]) {
     const engine = await loadEncounterEngine(encounterId);
-    return engine.dispatch(encounterRequest(events, { encounterId }), gm.user);
+    return engine.dispatch(encounterRequest(events, { encounterId, baseVersion: engine.snapshot().version }), gm.user);
   }
   return { board, combatant, apply, gm, campaign };
 }
@@ -51,6 +51,11 @@ test("Legacy first touch starts at the saved version and End freezes activity un
   const legacy = encounterState([encounterEntity(0, { templateId: await combatant("creature") })], { id, version: 41 });
   await snapshots.saveSnapshot(id, legacy);
   expect(await actionModel.currentRun(id, dnd5ePool)).toBeNull();
+  // Without a journal nothing shows who was next on an older board.
+  const saved = await loadEncounterEngine(id);
+  await expect(saved.dispatch(encounterRequest([turnRequest(legacy)], { encounterId: id, baseVersion: 40 }), gm.user))
+    .rejects.toThrow(/next turn changed/);
+  expect(await snapshots.getSnapshot(id)).toMatchObject({ version: 41 });
   const turn = await apply(id, turnRequest(legacy));
   await expect(apply(id, turnRequest((await snapshots.getSnapshot(id))!))).rejects.toThrow(/Turn changed/);
   // The first recorded turn was not a Start. A delta from the saved board is still in this fight.

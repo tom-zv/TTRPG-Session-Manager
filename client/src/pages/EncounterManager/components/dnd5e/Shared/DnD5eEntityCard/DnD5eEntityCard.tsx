@@ -2,7 +2,8 @@ import { StatusBadges, statusEntries } from "../Effects/StatusBadges.js";
 import { EffectBoard } from "../Effects/useEffectPicker.js";
 import React from "react";
 import { FiChevronDown } from "react-icons/fi";
-import { GiPawn } from "react-icons/gi";
+import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
+import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
@@ -55,13 +56,13 @@ const DnD5eEntityCardComponent: React.FC<DnD5eEntityCardProps> = ({
     return <div className={cardClassName}>No entity selected.</div>;
   }
 
-  // A disguise holds at every HP setting. No catalog resolves icon keys yet, so each one draws the plain token.
+  // A disguise holds at every HP setting.
   if ("identity" in entity && entity.identity?.disguised) {
     return (
       <div className={cardClassName}>
         <div className={styles.header}>
-          <div className={styles.headerText}><h3>{entity.name}</h3></div>
-          <span className={styles.publicToken} aria-hidden="true"><GiPawn /></span>
+          <div className={styles.headerText}><h3>{entity.identity.name}</h3></div>
+          <CreatureMark iconKey={playerIconKey(entity)} />
         </div>
         <InspectionConditions />
         <PublicVitals entity={entity} />

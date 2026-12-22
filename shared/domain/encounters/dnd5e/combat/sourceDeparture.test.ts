@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { EffectEnding, EffectPreset, EffectSave } from "shared/DTO/effects/types.js";
 import type { CampaignAutomation } from "shared/DTO/campaigns/types.js";
-import { state } from "../testSupport.js";
+import { state, withExtraTurn } from "../testSupport.js";
 import { changeEffects, projectEffects, reconcileEffects, type EffectChange } from "./applications.js";
 import type { EffectsState } from "./effectsState.js";
 import { normalizeEffects } from "./legacyConditions.js";
@@ -45,10 +45,10 @@ function table(count = 3, automation: Partial<CampaignAutomation> = {}) {
       const next = applyRosterChange(board, change);
       if (!next) throw new Error("Refused roster edit");
       effects = reconcileEffects(effects, board, next);
-      const type = change.type === "restore" ? "restore" : "roster";
-      for (const event of scheduledBoundaries(board, { type, after: next })) effects = triggerBoundary(effects, event, next);
+      for (const event of scheduledBoundaries(board, { type: "roster", after: next })) effects = triggerBoundary(effects, event, next);
       live(next);
     },
+    extraTurn(id: number, initiative: number) { live(withExtraTurn(board, id, initiative)); },
     /** Returns the prompts of the ending turn. They must match what the writer allocates. */
     advance() {
       const due = pendingForTurn(board);
@@ -188,10 +188,12 @@ test("parking and redeploying a returned source keeps the round it already count
     fight.until(2 + away, 2);
     fight.reload();
     fight.roster({ type: "deploy", memberIds: [1], hidden: false, timing });
-    // The tie now puts it after 2, so it acts in the round of its deployment.
+    // It came back behind 2, so it acts in the round of a later deployment. In the round of its return its
+    // turn had passed before 2 began, and only an insert acts again.
+    const acts = away > 0 || timing === "actNext";
     fight.advance();
-    expect(currentSlot(fight.board)?.memberIds).toEqual([1]);
-    fight.advance();
+    expect(currentSlot(fight.board)?.memberIds).toEqual([acts ? 1 : 3]);
+    if (acts) fight.advance();
     const spent = Number(away > 0);
     expect(counts(fight)).toEqual(counted.map(item => ({ ...item, left: 8 - spent, saves: 2 + spent })));
     fight.until(3 + away, 3);
@@ -646,4 +648,105 @@ test("a standard grapple ends with its grappler, while presets and sourceless gr
     fight.roster({ type: "bury", instanceId: 0 });
     expect(names(fight.effects)).toEqual(["Grappled", "Stun"]);
   }
+});
+
+const nextTurnOf = { kind: "nextTurn", anchor: "source", boundary: "end" } as const;
+
+test("a buried source with two turns keeps timing at both positions and rounds at the main one only", () => {
+  // 20 source, 19 target, 18 other, then the source again at 5.
+  const fight = table();
+  fight.extraTurn(0, 5);
+  fight.until(1, 1);
+  fight.apply({ name: "Ward", duration: { kind: "rounds", count: 2, anchor: "source", boundary: "start" } }, 0, 1);
+  fight.apply({ name: "Curse", saves: [{ ...save, anchor: "source" }] }, 0, 1);
+  fight.roster({ type: "bury", instanceId: 0 });
+  expect(fight.board.roster.schedule.remaining).toEqual(["actor:2"]);
+  const due = () => fight.effects.pending.filter(p => p.reason === "repeat").length;
+  const ward = () => projectEffects(fight.effects, 1).effects.find(e => e.snapshot.name === "Ward")?.remaining;
+  expect([due(), ward()]).toEqual([0, 2]);
+  fight.reload();
+  // Wrapping past 5 and 20 asks at both, with one round gone.
+  fight.until(2, 1);
+  expect([due(), ward()]).toEqual([2, 1]);
+  expect(new Set(fight.effects.pending.map(p => p.turn?.slotId))).toEqual(new Set(["extra:0", "actor:0"]));
+  fight.until(3, 1);
+  expect([due(), ward()]).toEqual([4, undefined]);
+});
+
+test("burying an actor on the extra turn ends that turn once and hands over once", () => {
+  const fight = table();
+  fight.extraTurn(0, 18);
+  fight.apply({ name: "Mark", duration: nextTurnOf }, 0, 1);
+  for (let i = 0; i < 3; i++) fight.advance();
+  expect(currentSlot(fight.board)?.id).toBe("extra:0");
+  expect(fight.remaining(1)).toBe(1);
+  fight.roster({ type: "bury", instanceId: 0 });
+  // The extra turn was the last of round 1, so its end expired the mark and the round wrapped.
+  expect([fight.board.currentRound, currentSlot(fight.board)?.id]).toEqual([2, "actor:1"]);
+  expect(fight.remaining(1)).toBeUndefined();
+});
+
+test("a source that dies between its turns still expires a next-turn effect at the later one", () => {
+  const fight = table();
+  fight.extraTurn(0, 18);
+  fight.until(1, 1);
+  fight.apply({ name: "Mark", duration: nextTurnOf }, 0, 1);
+  fight.roster({ type: "bury", instanceId: 0 });
+  fight.advance();
+  expect(fight.remaining(1)).toBe(1);
+  fight.advance();
+  expect(fight.board.currentRound).toBe(2);
+  expect(fight.remaining(1)).toBeUndefined();
+});
+
+test("a dead source without a score is passed after a negative total, not at it", () => {
+  const initial = state(4, { entityStates: [10, -1, 0, 0].map((initiative, instanceId) =>
+    ({ ...state(1).entityStates[0], instanceId, templateId: 100 + instanceId, initiative, initiativeEntered: instanceId < 2 })) });
+  const board = normalizeRoster(initial);
+  board.roster.blanksLast = true;
+  let effects = changeEffects(normalizeEffects(board), board, { type: "apply", source: 2, targets: [{ instanceId: 0 }],
+    preset: { name: "Mark", duration: { kind: "nextTurn", anchor: "source", boundary: "start" } } })!;
+  const buried = applyRosterChange(board, { type: "bury", instanceId: 2 })!;
+  effects = reconcileEffects(effects, board, buried);
+  let current = buried;
+  const live = [];
+  for (let i = 0; i < 2; i++) {
+    const [, start] = scheduledBoundaries(current, { type: "advance" });
+    effects = triggerBoundary(effects, start, start.board);
+    current = start.board;
+    live.push([currentSlot(current)?.id, effects.applications.length]);
+  }
+  expect(live).toEqual([["actor:1", 1], ["actor:3", 0]]);
+});
+
+test("an insert after the acting turn drops in initiative does not pass a dead source it never reached", () => {
+  const fight = table(4);
+  fight.roster({ type: "park", memberIds: [3] });
+  fight.until(2, 0);
+  fight.apply({ name: "Ward", duration: { kind: "nextTurn", anchor: "source", boundary: "start" } }, 1, 2);
+  fight.roster({ type: "bury", instanceId: 1 });
+  fight.roster({ type: "initiative", instanceId: 0, initiative: 10 });
+  fight.roster({ type: "deploy", memberIds: [3], timing: "actNext", hidden: false });
+  fight.advance();
+  expect(currentSlot(fight.board)?.id).toBe("actor:3");
+  expect(fight.effects.applications).toHaveLength(1);
+  fight.advance();
+  expect(currentSlot(fight.board)?.id).toBe("actor:2");
+  expect(fight.effects.applications).toEqual([]);
+});
+
+test("a turn owed from above does not pass a dead source tied behind someone still waiting", () => {
+  const fight = table(5);
+  fight.roster({ type: "initiative", instanceId: 4, initiative: 5 });
+  for (const instanceId of [3, 2, 1]) fight.roster({ type: "initiative", instanceId, initiative: 15 });
+  fight.until(2, 1);
+  fight.apply({ name: "Ward", duration: { kind: "nextTurn", anchor: "source", boundary: "start" } }, 3, 0);
+  fight.roster({ type: "bury", instanceId: 3 });
+  fight.roster({ type: "initiative", instanceId: 4, initiative: 18 });
+  const left = [];
+  for (let turn = 0; turn < 3; turn++) {
+    fight.advance();
+    left.push([currentSlot(fight.board)?.id, fight.effects.applications.length]);
+  }
+  expect(left).toEqual([["actor:4", 1], ["actor:2", 1], ["actor:0", 0]]);
 });

@@ -1,3 +1,5 @@
+import { catalogIcons } from '../shared/domain/encounters/dnd5e/catalogIcons.js';
+import { gameIconChunks } from './src/pages/Compendium/components/entities/art/gameIconChunks.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
@@ -11,6 +13,7 @@ const compressGzip = promisify(gzip);
 export default defineConfig({
   plugins: [
     react(),
+    gameIconChunks(catalogIcons),
     {
       name: 'precompress-client',
       apply: 'build',

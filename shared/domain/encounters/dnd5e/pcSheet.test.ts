@@ -610,3 +610,33 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     for (const wrong of [[], [-5], [1000], Array<number>(21).fill(10), ["10"]]) expect(save(wrong)).toMatchObject({ ok: false });
   });
 });
+
+test("spells another option granted take none of a class's allowance, and a known caster's own award takes a spell known", () => {
+  const rules: NonNullable<PcClass["rules"]> = { spellcasting: {
+    ability: "cha", progression: "full", preparation: "known", cantripsByLevel: [2], countByLevel: [4],
+  } };
+  const spell = (id: string, level: number) => ({ id: id as PcSpellId, name: id, source: "TST", level, availability: "learned" as const });
+  const classId = "Bard" as PcClass["id"];
+  const bard: PcClass = {
+    id: classId, level: 1, hitDie: 8, rules,
+    origin: { name: "Bard", catalogId: 1, choices: [], applied: [pcSpellMark("secret" as PcSpellId, "a", 1, "classLevel", "secrets")] },
+    subclass: { name: "Lore", catalogId: 2, choices: [], applied: ["granted", "also"].map(id => pcSpellMark(id as PcSpellId, id, 1, "classLevel", "extra")) },
+  };
+  const sheet = project({ ...initialPcBuild(entity), classes: [bard], spellSources: [{
+    id: "songs" as PcSpellSourceId, classId, origin: { name: "Bard", catalogId: 1 },
+    spells: [spell("own", 1), spell("granted", 1), spell("also", 1), spell("secret", 0)],
+  }] });
+  expect(sheet.calculated.spellPreparation[0].count).toBe(2);
+});
+
+test("nothing is prepared before the class has slots or cantrips, and at least one from then on", () => {
+  const rules: NonNullable<PcClass["rules"]> = { spellcasting: {
+    ability: "cha", progression: "half", preparation: "prepared", countFormula: { ability: "cha", levelFactor: 0.5 },
+  } };
+  const classId = "Paladin" as PcClass["id"];
+  const origin = { name: "Paladin", catalogId: 1, choices: [] };
+  const limit = (level: number) => project({ ...initialPcBuild(entity), classes: [{ id: classId, level, hitDie: 10, rules, origin }],
+    spellSources: [{ id: "oaths" as PcSpellSourceId, classId, origin, spells: [] }] }, { ...entity, abilityScores: { ...entity.abilityScores, cha: 6 } })
+    .calculated.spellPreparation[0].limit;
+  expect([limit(1), limit(2)]).toEqual([0, 1]);
+});

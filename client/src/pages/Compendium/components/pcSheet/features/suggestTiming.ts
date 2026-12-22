@@ -1,4 +1,5 @@
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import type { PcTiming } from "shared/DTO/pcSheets/types.js";
 
 const CONTAINER_KINDS = new Set<PcCatalogKind>(["class", "subclass", "species", "lineage", "background"]);
@@ -117,9 +118,10 @@ export function suggestTiming(
   const found = new Set<Exclude<PcTiming, "other">>();
 
   for (const section of option.sections) {
-    const paragraphs = section.text.split(/\n+/);
-    for (const paragraph of paragraphs) {
-      if (paragraph.includes("|")) continue;
+    // A tag's source qualifier holds "|" too, so tags go first: what "|" is left is a table row.
+    for (const line of stripInlineTags(section.text).split(/\n+/)) {
+      if (line.includes("|")) continue;
+      const paragraph = line.replace(/^\s*- /, "").replace(/\*\*/g, "");
       const cleaned = paragraph.replace(/\(\s*no action required\s*\)/gi, "");
       const sentences = cleaned.split(/(?<=[.!?])\s+/);
       for (const sentence of sentences) {

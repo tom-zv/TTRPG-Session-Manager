@@ -5,7 +5,7 @@ import {
   DnD5eEncounterDetails,
 } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { disguisedDetails, needsRecordedRoles, playerIdentities } from "shared/domain/encounters/dnd5e/publicIdentity.js";
+import { disguisedDetails, needsRecordedRoles, playerIdentities, playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { effectsForPlayer } from "shared/domain/encounters/dnd5e/view.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
@@ -104,8 +104,11 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
       const { privateLabel, ...publicState } = entityState;
       void privateLabel; // The GM's own note about this copy.
       const { role = "npc", ...identity } = shown.get(entityState.instanceId)!;
+      const { catalog, ...details } = entityDetails;
+      void catalog; // GM evidence must not reach either player layout.
       return {
-        ...(identity.disguised ? disguisedDetails(entityDetails, identity.name) : entityDetails),
+        ...(identity.disguised ? disguisedDetails(details, identity.name) : details),
+        iconKey: playerIconKey({ identity, iconKey: details.iconKey }),
         // The role of a past fight stays too: HP visibility follows it.
         role,
         ...publicState,

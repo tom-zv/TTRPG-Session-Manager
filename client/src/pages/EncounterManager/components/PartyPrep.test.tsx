@@ -904,11 +904,13 @@ test("a rejected mixed group in prep leaves both members independent", async () 
   await user.click(await screen.findByLabelText("More actions for Goblin"));
   await user.click(screen.getByRole("button", { name: "Edit combatant" }));
   await user.click(screen.getByRole("button", { name: "Group membership" }));
-  await user.type(screen.getByLabelText("Group name"), "Vanguard");
-  await user.selectOptions(screen.getByLabelText("Group with"), "0");
-  await user.click(screen.getByRole("button", { name: "Create group" }));
+  await user.click(screen.getByRole("button", { name: "Share a turn" }));
+  const review = within(screen.getByRole("dialog", { name: "Share a turn" }));
+  await user.selectOptions(review.getByLabelText("Share with"), review.getByRole("option", { name: /^Bram/ }));
+  await user.type(review.getByLabelText(/^Group name/), "Vanguard");
+  await user.click(review.getByRole("button", { name: "Create group" }));
   expect(requests().at(-1)?.requestedEvents).toEqual([{ type: "roster", values: {
-    expectedVersion: 3, command: { type: "group", name: "Vanguard", memberIds: [1, 0], rollerId: 1 },
+    expectedVersion: 3, command: { type: "group", name: "Vanguard", memberIds: [0, 1], rollerId: 1 },
   } }]);
   await act(async () => fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Roster changed" }));
   expect(screen.queryByRole("region", { name: "Vanguard" })).toBeNull();

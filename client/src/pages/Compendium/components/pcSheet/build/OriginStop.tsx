@@ -1,12 +1,18 @@
-import { previewVitals, VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
+import { useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
+import { VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
+import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureChoice, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { applyPcBackgroundCustom, isPcBranchChoice, PC_KIND_CATEGORY, pcBackgroundGrantCounts, pcBuildOrigin, pcChoiceReplacedByCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { PC_KIND_CATEGORY, pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import {
+  isPcBranchChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom,
+} from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { applyPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
-import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
 import { capitalize } from "src/utils/text.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
@@ -31,7 +37,7 @@ import { ChangePreview, LineageChangePreview } from "./ChangePreview.js";
 import { lineageTarget, type LineageTarget } from "./useChangePlan.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
 import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
-import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
+import { answeredResets, choiceDecisions, choiceRowLabel, describeAnswer } from "./choiceDecisions.js";
 import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
 import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";
@@ -108,7 +114,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const [changing, setChanging] = useState<"background" | "species" | LineageTarget>();
   const [picker, setPicker] = useState<"background" | "species" | "lineage" | null>(null);
   /** The choice whose "Pick outside this list" chooser is open. */
-  const [outsidePick, setOutsidePick] = useState<{ decision: string; label: string } | null>(null);
+  const [outsidePick, setOutsidePick] = useState<{ decision: string; label: string; node: string; key: string } | null>(null);
   // At the wide layout a chooser is drawn in the workspace of its decision; otherwise it is the modal.
   const inPlace = useContext(BuildLayoutContext) === "wide";
   const focus = useDecisionFocus();
@@ -201,7 +207,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // A lineage is held once: a species whose choice asks it holds the feature picked there, never a name beside it (10cut-R1).
   // Only the species' known lineage choice drops the name (10cut-A5).
   const { lineage: _named, ...withoutNamed } = previous;
-  const next: PcBuild = {
+  const own: PcBuild = {
     ...(lineageChoice ? withoutNamed : previous),
     ...(backgroundOut ? { background: backgroundOut } : {}),
     ...(newSpecies ? { species: newSpecies } : {}),
@@ -209,6 +215,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     ...(languagesChanged ? { training: { ...previous.training, languages } } : {}),
     ...(scoresTouched && placed ? { originScores: { method: draft.method, base: placed } } : {}),
   };
+  // A reopened decision answered with a standard answer here loses its note, and its outside feature, in the same save: the
+  // preview and the request both start without them.
+  const resets = answeredResets(open, reopened, state.answers);
+  const next = withStandardAnswers(own, resets);
   // The feat chosen in place of the background's own is held as a feature of its own; one replaced here goes.
   const storedFeat = previous.background?.custom?.feat;
   const customFeat = customDraft.feat ?? undefined;
@@ -253,8 +263,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const answers = useMemo<AcquireAnswers>(() => originIncreases.length > 0
     ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
     : state.answers, [originIncreases, state.answers]);
+  // A feature given up here takes its points with it before anything is acquired. The scores typed here pay for none of them.
+  const released = useReleasedIncreases(sheet, { build: prepared.build, scores: prepared.entity.abilityScores, sent: before });
   const { preview, refresh } = useAcquirePreview(
-    catalog, { build: prepared.build, entity: { ...sheet.entity, abilityScores: prepared.entity.abilityScores }, previous }, items, answers,
+    catalog, { build: released.build, entity: { ...sheet.entity, abilityScores: released.scores }, previous }, items, answers,
   );
   // A stored part whose switch is turned off here is Reset to standard, in this same save (p4e-R5): its standard lines come back.
   const resetParts = (["abilities", "feat", "proficiencies"] as const).filter(part => hasCustomPart(previous.background?.custom, part) && !draftHas(customDraft, part));
@@ -266,7 +278,12 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const standardKeys = standard.request?.keys.filter(key => !sent.has(key)) ?? [];
   const requests = standard.request && standardKeys.length > 0 ? [...preview.requests, { ...standard.request, keys: standardKeys }] : preview.requests;
   const restoredFeats = standard.lines.filter(({ line }) => line.kind === "feature" && standardKeys.includes(line.key));
-  const loading = preview.loading || standard.loading;
+  // Maximum HP follows a changed Constitution modifier at every level, as a level-up does. The scores set here are this
+  // stop's to send. The save moves the maximum itself for the increases it takes and gives up.
+  const baseHp = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, current.con, before.con);
+  const { vitals, hp, loading: vitalsLoading } = useSavedVitals(sheet, released,
+    { build: withRestoredFeats(preview.build, restoredFeats), entity: preview.entity }, state.answers, { hp: baseHp });
+  const loading = preview.loading || standard.loading || vitalsLoading;
   // A choice made here needs its increase keys with the answer, even before the base is set.
   // Fixed increases may already be in manual scores, and a held origin's fixed lines have their own checkboxes.
   const takeFixed = stored !== undefined || (scoresTouched && placed !== undefined) || previous.classes.length === 0;
@@ -283,11 +300,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const languagesTold = languagesAnswer(languages, givenLanguages, languageRules);
   const increases = mapScores(ability => held[ability] + after[ability] - before[ability]);
 
-  // Maximum HP follows a changed Constitution modifier at every level, as a level-up does.
   const level = pcTotalLevel(previous);
   const conChange = scoreModifier(after.con) - scoreModifier(current.con);
   const bound = isBound(context);
-  const hp = Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], sheet.entity.hp + conChange * level));
   // A score typed before the held increases are read would be taken with them in its base.
   const scoresWaiting = heldWaiting && (!heldFailed || scoresTouched);
   const given = (answer: { picks: unknown[]; distribution?: unknown; text?: string } | undefined) =>
@@ -301,19 +316,13 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     preview.nodes.flatMap(node => [...node.choices, ...node.earlierChoices].map(choice => [`${node.id}:${choice.key}`, { node, choice }] as const)));
   // A species' or background's feat choice can hold an answer from outside its list (its decision names the choice's line).
   // Only a species' offers a new one; a background's stored one can still be reset with a standard answer (p4e-R6).
-  const noteDecision = (node: AcquireNode, choice: PcCatalogChoice) => (node.option.kind === "species" || node.option.kind === "background")
+  const outsideDecision = (node: AcquireNode, choice: PcCatalogChoice) => node.option.kind === "species"
     && choice.kind === "feat" && node.depth === 0 ? `origin:line:${node.option.id}:feature:choice.${choice.key}` : undefined;
-  const outsideDecision = (node: AcquireNode, choice: PcCatalogChoice) => node.option.kind === "species" ? noteDecision(node, choice) : undefined;
   const notes: PcCustomNote[] = [...choiceOf.values()].flatMap(({ node, choice }): PcCustomNote[] => {
     const decision = outsideDecision(node, choice);
     const outside = decision ? state.outside?.[decision] : undefined;
     return decision && outside ? [{ decision, kind: "outsideList", label: `${choice.label}: ${outside.name} (outside the list)` }] : [];
   });
-  // A reopened decision answered with a standard answer here loses its note, and its outside feature, in the same save.
-  const answeredReopened = new Set([...choiceOf.values()].flatMap(({ node, choice }) => {
-    const decision = noteDecision(node, choice);
-    return decision && reopened?.has(decision) && given(node.drafts[choice.key]) ? [decision] : [];
-  }));
   // A typed answer kept from before the choice was a real one ("Typed earlier: lute") goes once the real choice is answered (R1).
   const typedEarlier = (origin: PcOrigin, choice: PcCatalogChoice) => choice.kind === "manual" || isAbilityChoice(choice) ? []
     : (origin.applied ?? []).filter(mark => mark.startsWith(`choice.${choice.key}.`)).map(mark => mark.slice(`choice.${choice.key}.`.length));
@@ -328,17 +337,14 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     if (applied.length === 0) delete kept.applied;
     return { ...result, [kind]: kept };
   }, build);
-  const typedAnswers = withoutTypedEarlier(withStandardAnswers(notes.length > 0
+  const typedAnswers = withoutTypedEarlier(notes.length > 0
     ? withNotes(withTypedAnswers(withOutside, preview), [
-      ...(previous.customNotes ?? []).filter(note => !notes.some(added => added.decision === note.decision)), ...notes,
+      ...(withOutside.customNotes ?? []).filter(note => !notes.some(added => added.decision === note.decision)), ...notes,
     ])
-    : withTypedAnswers(withOutside, preview), answeredReopened));
+    : withTypedAnswers(withOutside, preview));
   // Common held by default is saved with the stop's answers; on its own it is nothing to confirm.
   const changed = Boolean(newBackground || newSpecies || newLineage) || (languagesChanged && state.languages !== undefined) || scoresTouched || requests.length > 0
-    || customChanged || !sameJson(typedAnswers, withOutside) || notes.length > 0;
-  const vitals = previewVitals(sheet, {
-    build: withRestoredFeats(preview.build, restoredFeats), entity: preview.entity,
-  }, state.answers, hp);
+    || customChanged || resets.size > 0 || !sameJson(typedAnswers, withOutside) || notes.length > 0;
   useStopEffects([
     ...(previous.classes.length > 0 ? [{ label: "Level", now: String(level) }] : []),
     !loading && vitals.maximum !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(vitals.maximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
@@ -358,7 +364,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     const entity: NonNullable<PcBuildSave["entity"]> = {
       ...(scoresTouched && placed ? { abilityScores: before } : {}),
       ...(newSpecies && size ? { size } : {}),
-      ...(!bound && level > 0 && hp !== sheet.entity.hp ? { hp } : {}),
+      ...(!bound && level > 0 && baseHp !== sheet.entity.hp ? { hp: baseHp } : {}),
     };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
@@ -383,6 +389,12 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     }
   };
 
+  // A choice's row holds one answer, the last one completed: a standard answer given in full drops the outside pick, as
+  // an outside pick clears the standard one.
+  const stillOutside = (answers: AcquireAnswers) => state.outside && Object.fromEntries(Object.entries(state.outside).filter(([decision]) =>
+    ![...choiceOf.values()].some(({ node, choice }) => outsideDecision(node, choice) === decision
+      && describeAnswer(choice, answers.choices[node.id]?.[choice.key]).done)));
+
   /**
    * One row per choice of an option (O9): a new option's choices, or a held option's open ones. Its panel holds
    * the chooser; a species' feat choice also offers a feat from outside its list.
@@ -390,7 +402,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const choiceRows = (id: string, origin?: PcOrigin): StopDecision[] => {
     const part: AcquirePreview = { ...shown, nodes: nodesOf(shown, id) };
     return choiceDecisions({
-      preview: part, answers: state.answers, onAnswers: answers => update({ answers }), scores: before, disabled: command.locked,
+      preview: part, answers: state.answers, onAnswers: answers => update({ answers, outside: stillOutside(answers) }), scores: before, disabled: command.locked,
       // A background's choice its switched-on part stands in for is not asked, even before that part is complete.
       keep: (choice, node, earlier) => !(standsIn(node) && pcChoiceReplacedByCustom(node.option, choice, drafted))
         && (isHeld(node) ? asks(node, choice.key) : !earlier),
@@ -422,7 +434,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
               </p>
             ) : (
               <Button size="sm" variant="ghost" aria-label={`Pick outside this list for ${choice.label}`} disabled={command.locked}
-                onClick={() => setOutsidePick({ decision, label: choice.label })}>Pick outside this list…</Button>
+                onClick={() => setOutsidePick({ decision, label: choice.label, node: node.id, key: choice.key })}>Pick outside this list…</Button>
             ))}
           </>
         ),
@@ -814,8 +826,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           assignment={eligibilityDraft(preview.build)}
           onClose={() => setOutsidePick(null)}
           onPick={option => {
-            const { decision, label } = outsidePick;
+            const { decision, label, node, key } = outsidePick;
+            const drafts = preview.nodes.find(entry => entry.id === node)?.drafts;
             update({
+              answers: { ...state.answers, choices: { ...state.answers.choices, [node]: { ...drafts, [key]: { picks: [], dirty: true } } } },
               outside: { ...state.outside, [decision]: {
                 optionId: option.id, label, name: option.name,
                 feature: {

@@ -1,19 +1,21 @@
 import { classRecords } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogReference } from "shared/DTO/pcCatalog/types.js";
-import type { PcChange, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
+import type { PcChange, PcChangeInput, PcChangePlan } from "shared/DTO/pcSheets/changePlan.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcManualPoolId, PcPlayState, PcPoolDefinition,
   PcInventoryRow, PcPoolId, PcSpellId, PcSpellSource, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { pcBuildOrigin, pcCatalogOrigin, pcWithOriginAnswers, type PcAcquireContext } from "./pcAcquire/origins.js";
+import { pcUnownedLines } from "./pcAcquire/marks.js";
+import { pcReconcileTraits } from "./pcAcquire/traits.js";
+import { pcTrainingClaims, resolveAcquirePlan } from "./pcAcquire/plan.js";
+import { applyAcquireLines } from "./pcAcquire/apply.js";
 import {
-  applyAcquireLines, pcBuildOrigin, pcCatalogOrigin, pcReconcileTraits, pcTrainingClaims, pcUnownedLines, pcWithOriginAnswers, resolveAcquirePlan, type PcAcquireContext,
-} from "./pcAcquire.js";
-import {
-  answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, resolveChangePlan,
+  answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, pcConstitutionHitPoints, resolveChangePlan,
 } from "./pcChangePlan.js";
-import { pcTotalLevel } from "./pcLevels.js";
+import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { pcTrainingKey } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellMark } from "./pcSpellGrants.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState, validatePcBuild } from "./pcSheet.js";
@@ -2676,5 +2678,129 @@ describe("weapon mastery answers through Undo and a lost feat (catalog-effects-g
     // A class lowered below an award loses its answer's mastery mark with it.
     const marked = { ...fighter.origin, choices: [...fighter.origin.choices ?? [], answer("weapon-mastery-4", "Longbow")], applied: ["mastery.weapon-mastery-1", "mastery.weapon-mastery-4"] };
     expect(answersThroughLevel(marked, fighterClass, 3).applied).toEqual(["mastery.weapon-mastery-1"]);
+  });
+});
+
+// ─── Constitution on the levels that stay ─────────────────────────────────────
+
+/** The maximum the save of a plan without acquisitions leaves, before catalog bonuses. */
+const settledMaximum = (input: PcChangeInput, { build, entity }: PcChangePlan) =>
+  pcConstitutionHitPoints(entity.hp, input.build, build, input.entity.abilityScores.con, entity.abilityScores.con);
+
+describe("a lowered Constitution modifier on the levels that stay", () => {
+  const FIGHTING = "fighter" as PcClassId;
+  const WIZARDRY = "wizard" as PcClassId;
+  const hardy = (amount: number) => option(940 + amount, "feat", `Hardy Improvement ${amount}`, { metadata: { abilityIncreases: [{ ability: "con", amount }] } });
+  const catalog = new Map([1, 2].map(hardy).map(row => [row.id, row]));
+  /** An improvement taken at `level`, its increase already in the scores. */
+  const improvement = (level: number, amount: number): PcFeature => ({
+    id: asiFeatId(level) as PcFeatureId, name: hardy(amount).name, category: "feat", choices: [], paragraphs: [], acquiredAtLevel: level,
+    source: { name: hardy(amount).name, catalogId: hardy(amount).id, applied: ["fixed.con"] },
+  });
+
+  interface Case {
+    name: string;
+    /** The maximum and Constitution held, with the increases in them. */
+    hp: number; con: number;
+    /** Each level's recorded die, from level 1. `null` is a level without a record of hit points. */
+    dice: (number | null)[];
+    /** `level: amount` of each held improvement. */
+    increases: Record<number, number>;
+    from: number;
+    expected: { hp: number; con: number };
+  }
+  const cases: Case[] = [
+    // Cleric 4 with a Dwarf's 4 in the 39: the save then releases 1 of them, leaving 27.
+    { name: "one level and its +1", hp: 39, con: 16, dice: [8, 5, 5, 5], increases: { 4: 1 }, from: 4, expected: { hp: 28, con: 15 } },
+    { name: "fifteen levels stay", hp: 148, con: 16, dice: [10, ...Array<number>(15).fill(6)], increases: { 16: 2 }, from: 16, expected: { hp: 124, con: 14 } },
+    // Fighter 8 with a Dwarf's 8 and Tough's 16 in the 100: the save then releases 3 of them, leaving 81.
+    { name: "a +2 that moves the modifier by one", hp: 100, con: 17, dice: [10, ...Array<number>(7).fill(6)], increases: { 8: 2 }, from: 8, expected: { hp: 84, con: 15 } },
+    { name: "the modifier stays", hp: 31, con: 15, dice: [8, 5, 5, 5], increases: { 4: 1 }, from: 4, expected: { hp: 24, con: 14 } },
+    // +0 to -1: the 6 gives 1 less; the 1 already gave the minimum of 1 and still does.
+    { name: "a negative modifier keeps each level's minimum of 1", hp: 11, con: 10, dice: [6, 1, 4], increases: { 3: 2 }, from: 3, expected: { hp: 6, con: 8 } },
+    { name: "several levels go", hp: 50, con: 16, dice: [10, 6, 6, 6, 6], increases: { 4: 2 }, from: 3, expected: { hp: 21, con: 14 } },
+    { name: "an earlier increase stays", hp: 40, con: 16, dice: [10, 6, 6, 6], increases: { 2: 2, 4: 2 }, from: 4, expected: { hp: 28, con: 14 } },
+    { name: "a deeper penalty takes a point from each level above the minimum", hp: 16, con: 8, dice: [8, 3, 9], increases: { 3: 2 }, from: 3, expected: { hp: 6, con: 6 } },
+    // 9 typed above the 39 the records give stays above the result.
+    { name: "a maximum typed above the records", hp: 48, con: 16, dice: [8, 5, 5, 5], increases: { 4: 1 }, from: 4, expected: { hp: 37, con: 15 } },
+    // Levels 1 to 3 stay, each 1 lower: level 2 has no record of its die, and level 4 none to take back.
+    { name: "a level without a record gives the difference back where it stays, and nothing where it goes", hp: 40, con: 16, dice: [10, null, 6, null], increases: { 4: 2 }, from: 4, expected: { hp: 37, con: 14 } },
+  ];
+
+  test.each(cases)("$name", ({ hp, con, dice, increases, from, expected }) => {
+    const build = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: dice.length, hitDie: 10 }], {
+      levels: dice.map((value, index) => ({ level: index + 1, classId: FIGHTING, spells: [], ...(value === null ? {} : { hp: { method: "roll" as const, value } }) })),
+      features: Object.entries(increases).map(([level, amount]) => improvement(Number(level), amount)),
+    });
+    const entity = { ...ENTITY, hp, abilityScores: { ...ENTITY.abilityScores, con } };
+    const input = { build, entity, play: initialPcPlayState() };
+    const undo = plan(input, { kind: "removeLevels", fromLevel: from }, catalog);
+    expect({ hp: settledMaximum(input, undo), con: undo.entity.abilityScores.con }).toEqual(expected);
+  });
+
+  // 15 to 16 and 16 to 15 cross a modifier boundary; 16 to 17 and 17 to 16 do not.
+  test.each([
+    { from: 15, to: 16, hp: 34 }, { from: 16, to: 15, hp: 26 }, { from: 16, to: 17, hp: 30 }, { from: 17, to: 16, hp: 30 }, { from: 14, to: 18, hp: 38 },
+  ])("Constitution $from to $to moves four levels, two without a record", ({ from, to, hp }) => {
+    const levels = [8, null, 5, null].map((value, index) =>
+      ({ level: index + 1, classId: FIGHTING, spells: [], ...(value === null ? {} : { hp: { method: "roll" as const, value } }) }));
+    const build = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 4, hitDie: 10 }], { levels });
+    expect(pcConstitutionHitPoints(30, build, build, from, to)).toBe(hp);
+  });
+
+  // A die of 1 gives the minimum of 1 at -1, and at -2; the level without a record gives the whole point back and forth.
+  test.each([{ from: 8, to: 6, hp: 9 }, { from: 6, to: 8, hp: 11 }])("Constitution $from to $to keeps the minimum of a recorded level", ({ from, to, hp }) => {
+    const build = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 2, hitDie: 10 }], {
+      levels: [{ level: 1, classId: FIGHTING, spells: [], hp: { method: "roll", value: 1 } }, { level: 2, classId: FIGHTING, spells: [] }],
+    });
+    expect(pcConstitutionHitPoints(10, build, build, from, to)).toBe(hp);
+  });
+
+  // CON 9: 8 / 1 / 5 give 7 + 1 + 4 = 12. A fourth 5 is a base of 16, and CON 10 then gives 19: the 1 gave 1 already.
+  test("a level taken with an increase follows each die, the new one included, and Undo returns the start", () => {
+    const fighter = (dice: number[]) => withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: dice.length, hitDie: 10 }], {
+      levels: dice.map((value, index) => ({ level: index + 1, classId: FIGHTING, spells: [], hp: { method: "roll" as const, value } })),
+    });
+    const [three, four] = [fighter([8, 1, 5]), fighter([8, 1, 5, 5])];
+    expect(pcConstitutionHitPoints(16, three, four, 9, 10)).toBe(19);
+    expect(pcConstitutionHitPoints(12, three, three, 9, 10)).toBe(14);
+    expect(pcConstitutionHitPoints(19 - 5, four, three, 10, 9)).toBe(12);
+  });
+
+  test("a level that arrives without hit points, or whose roll is asked again, moves nothing", () => {
+    const levels = [8, 5, null].map((value, index) => ({ level: index + 1, classId: FIGHTING, spells: [], ...(value === null ? {} : { hp: { method: "roll" as const, value } }) }));
+    const three = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 3, hitDie: 10 }], { levels });
+    const two = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 2, hitDie: 10 }], { levels: levels.slice(0, 2) });
+    const rolled = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 3, hitDie: 10 }],
+      { levels: [...levels.slice(0, 2), { ...levels[2], hp: { method: "roll", value: 6 } }] });
+    expect(pcConstitutionHitPoints(20, two, three, 15, 16)).toBe(22);
+    expect(pcConstitutionHitPoints(20, rolled, three, 15, 16)).toBe(22);
+  });
+
+  test("another class's level going takes the modifier from the levels of both that stay", () => {
+    const levels = [FIGHTING, FIGHTING, WIZARDRY, WIZARDRY].map((classId, index) =>
+      ({ level: index + 1, classId, spells: [], hp: { method: "average" as const, value: classId === FIGHTING ? 6 : 4 } }));
+    const build = withClasses([
+      { id: FIGHTING, origin: { name: "Fighter" }, level: 2, hitDie: 10 }, { id: WIZARDRY, origin: { name: "Wizard" }, level: 2, hitDie: 6 },
+    ], { levels, features: [improvement(4, 2)] });
+    const entity = { ...ENTITY, hp: 32, abilityScores: { ...ENTITY.abilityScores, con: 16 } };
+    const input = { build, entity, play: initialPcPlayState() };
+    const undo = plan(input, { kind: "removeLevels", fromLevel: 4 }, catalog);
+    // Level 4 takes 4 + 3: the base the request sends. The three that stay then each lose 1.
+    expect(undo.entity.hp).toBe(25);
+    expect(settledMaximum(input, undo)).toBe(22);
+  });
+
+  test("replacing a species takes its Constitution from every recorded level", () => {
+    const stout = option(950, "species", "Stout", { metadata: { abilityIncreases: [{ ability: "con", amount: 2 }] } });
+    const species = { ...pcBuildOrigin(stout), applied: ["fixed.con"] };
+    const build = withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 3, hitDie: 10 }], {
+      species, levels: [10, 6, 6].map((value, index) => ({ level: index + 1, classId: FIGHTING, spells: [], hp: { method: "average" as const, value } })),
+    });
+    const entity = { ...ENTITY, hp: 31, abilityScores: { ...ENTITY.abilityScores, con: 16 } };
+    const input = { build, entity, play: initialPcPlayState() };
+    const result = plan(input, { kind: "species", to: { name: "Elf" } }, new Map([[stout.id, stout]]));
+    expect(result.entity).toMatchObject({ hp: 31, abilityScores: { con: 14 } });
+    expect(settledMaximum(input, result)).toBe(28);
   });
 });

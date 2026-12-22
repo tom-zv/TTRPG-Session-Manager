@@ -1,3 +1,8 @@
+import { randomUUID } from "node:crypto";
+import type { CatalogPatch } from "shared/domain/encounters/dnd5e/catalog.js";
+import { readEntity } from "./dnd5e/dnd5eEntityModel.js";
+import { readUpload, saveCatalog } from "./dnd5e/catalogModel.js";
+import { isIconPng } from "./dnd5e/iconPng.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
@@ -410,7 +415,32 @@ async function deleteEntity(id: number, viewer: EntityViewer): Promise<boolean> 
   return result;
 }
 
+async function patchCatalog(id: number, viewer: EntityViewer, patch: CatalogPatch, png?: Buffer) {
+  if (png && !isIconPng(png)) throw new ValidationError("Choose a static, non-interlaced PNG up to 1024 × 1024 and 512 KiB.");
+  return withTransaction(corePool, async connection => {
+    await lockInScope(connection, id, viewer);
+    const entity = await readEntity(connection, id);
+    if (!entity) throw notFound();
+    const catalog = { ...entity.catalog, revision: (entity.catalog?.revision ?? 0) + 1 };
+    if (catalog.revision !== patch.expectedRevision + 1) {
+      throw new ConflictError("The icon or roles changed. Reopen the editor to review them.");
+    }
+    if (png) catalog.icon = { kind: "manual", value: "upload:" + randomUUID() };
+    else if ("icon" in patch) catalog.icon = patch.icon ?? undefined;
+    if ("roles" in patch) catalog.roles = patch.roles ?? undefined;
+    await saveCatalog(connection, id, catalog, png ?? ("icon" in patch ? null : undefined));
+    return { ...entity, catalog };
+  });
+}
+
+async function getIcon(key: string) {
+  const png = /^upload:[0-9a-f-]{36}$/.test(key) && await readUpload(corePool, key);
+  if (!png) throw notFound();
+  return png;
+}
+
 export default {
+  patchCatalog, getIcon,
   entityVocabulary,
   getBrowsableEntity,
   setEntityVisibility,

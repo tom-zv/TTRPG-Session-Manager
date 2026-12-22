@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
-import { withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCatalogParagraphs } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -52,10 +53,8 @@ export const OPTIONAL_TIMING_OPTIONS: readonly { value: PcTiming | ""; label: st
   ...TIMING_OPTIONS,
 ];
 
-/** Readable paragraphs of a catalog option: "Title. text" per titled section. */
-export function catalogParagraphs(detail: Pick<PcCatalogOptionDetail, "sections">): string[] {
-  return detail.sections.map(section => (section.title ? `${section.title}. ${section.text}` : section.text));
-}
+/** Readable paragraphs of a catalog option, the same as the server writes. */
+export const catalogParagraphs = pcCatalogParagraphs;
 
 /** The origin a catalog feature records: the server re-resolves it from `catalogId` on save. */
 export function catalogOrigin(detail: PcCatalogOptionDetail): PcOrigin {

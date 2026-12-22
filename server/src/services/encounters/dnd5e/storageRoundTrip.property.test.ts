@@ -13,14 +13,32 @@ vi.mock("./history/commitReversal.js", async () => ({
 
 // Snapshots are stored as JSON. A board reloaded after any accepted operation must be the board
 // that was saved, including a queued save. A key held as `undefined` in memory is absent after JSON, and every reader treats the two alike.
-test("A board serialized to JSON, reloaded and normalized equals the board that was saved", async () => {
+// The occurrence ID is new exactly when a turn begins, and only a correction can bring one back.
+test.each([["one turn each", undefined], ["a second turn", fc.integer({ min: -2, max: 22 })]])(
+  "A board serialized to JSON, reloaded and normalized equals the board that was saved, with %s", async (_, extra) => {
   const tally = newTally();
-  await fc.assert(fc.asyncProperty(stepsArbitrary(16), async steps => {
-    const { start, accepted } = await play(steps, { corrections: true, tally });
+  await fc.assert(fc.asyncProperty(stepsArbitrary(16), extra ?? fc.constant(undefined), async (steps, extraTurn) => {
+    const { start, accepted } = await play(steps, { corrections: true, tally, extraTurn });
+    let previous = start;
+    for (const { operation, after } of accepted) {
+      const [was, now] = [previous, after].map(board => board.roster?.schedule.occurrence?.id);
+      const type = operation.appliedEvents[0]?.type;
+      const allowed = type === "nextTurn" ? [previous.turnGeneration! + 1]
+        : type === "restoreCombat" ? [now] : [was, undefined, after.turnGeneration];
+      expect(allowed, `occurrence after ${type} v${operation.version}`).toContain(now);
+      // Within a round the count only goes down, unless a correction goes back.
+      const counts = [previous, after].map(board => board.roster?.schedule.occurrence?.reached);
+      const [from, to] = counts.map(count => count === null ? Number.NEGATIVE_INFINITY : count);
+      const rises = after.currentRound === previous.currentRound && type !== "restoreCombat" &&
+        from !== undefined && to !== undefined && to > from;
+      expect(rises, `count after ${type} v${operation.version}`).toBe(false);
+      previous = after;
+    }
     for (const { operation, after } of [{ operation: { version: start.version }, after: start }, ...accepted]) {
       const reloaded = normalize(JSON.parse(JSON.stringify(after)));
       expect(reloaded, `reload at v${operation.version}`).toEqual(after);
     }
   }), { seed: 20261219, numRuns: 150 });
   expect(reachFailures(tally)).toEqual([]);
+  expect(tally.extraTurns > 0).toBe(!!extra);
 });

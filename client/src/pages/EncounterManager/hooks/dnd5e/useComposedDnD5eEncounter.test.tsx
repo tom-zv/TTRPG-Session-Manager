@@ -16,6 +16,7 @@ import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { useComposedDnD5eEncounter } from "./useComposedDnD5eEncounter.js";
 
 const mimic: DnD5eEntityDetails = {
+  iconKey: "GiMimicChest", catalog: { revision: 1, roles: { kind: "manual", value: [{ role: "Controller", evidence: "Glue" }] } },
   templateId: 7, name: "Mimic", role: "creature", createdAt: "2026-01-01", ac: 12, hp: 58, speeds: { walk: 15 },
   size: "Medium", alignment: "Neutral", source: "XMM", imported: true, locallyEdited: false, creatureType: "monstrosity",
   imageUrl: "/images/mimic.png", abilityScores: { str: 17, dex: 12, con: 15, int: 5, wis: 13, cha: 8 },
@@ -44,6 +45,9 @@ test("a player's board holds nothing of a disguised creature or the GM's own lab
   expect(JSON.stringify(chest)).not.toMatch(/mimic|adhesive|monstrosity|XMM/i);
   expect(chest).toMatchObject({ name: "Chest", displayName: "Chest", ac: 12, templateId: 7, identity: { disguised: true, art: { kind: "token" } } });
   expect(known).toMatchObject({ name: "Mimic", displayName: "Mimic", traits: mimic.traits, identity: { disguised: false } });
+  expect(known.iconKey).toBe("GiMimicChest");
+  expect(known.catalog).toBeUndefined();
+  expect(chest.catalog).toBeUndefined();
 });
 
 test("the GM's board keeps the creature, the label and the saved copy numbers", async () => {
@@ -117,4 +121,11 @@ test("an older past board shows a nicknamed PC once the fight's records say so, 
     expect(first).toMatchObject({ name: "Chest", role: "npc", identity: { disguised: true } });
     expect(third).toMatchObject({ role: "pc", identity: { disguised: false } });
   }
+});
+
+test("a copy override is independent of template art and cannot point to an uploaded template image", async () => {
+  const encounter = await compose(false, { entityStates: ["GiChest", "upload:00000000-0000-0000-0000-000000000000"].map((icon, instanceId) =>
+    entity({ instanceId, templateId: 7, displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true, icon } })) });
+  expect(encounter.entities.map(copy => copy.iconKey)).toEqual(["GiChest", undefined]);
+  expect(JSON.stringify(encounter.entities)).not.toMatch(/Mimic|Controller|Glue/);
 });

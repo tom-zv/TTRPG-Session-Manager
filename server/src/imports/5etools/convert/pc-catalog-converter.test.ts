@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vitest";
 import type { PcClass, PcClassId, PcFeature, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE, poolCapacity, spellcastingSlots } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { applyAcquireLines, pcCostPools, pcWithFeatureMarks, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCostPools, pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
+import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
 import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiativeRecovery.js";
 import { initialPcBuild, initialPcPlayState, pcActiveRecovery, pcCapacityContext, reconcilePcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
@@ -3809,5 +3812,45 @@ describe("features learned together and Custom Lineage's single feat", () => {
     expect(row.content.choices).toMatchObject([{ kind: "manual", key: "feats-1-any" }]);
     expect(row.references).toMatchObject([{ relation: "grant", target: { key: "feat:lucky|phb" } }]);
     expect(unsupported.some(issue => issue.label === row.key && issue.message.includes("unsupported feat"))).toBe(true);
+  });
+});
+
+describe("level two Fighting Style alternatives", () => {
+  const classes = [
+    ["Paladin", "XPHB", "FS:P", "Blessed Warrior"],
+    ["Ranger", "XPHB", "FS:R", "Druidic Warrior"],
+    ["Demon Hunter", "WoW", "FS:R", "Druidic Warrior", "Void Warrior"],
+  ] as const;
+  const feat = (name: string) => ({ type: "refFeat", feat: name + (name === "Void Warrior" ? "|WoW" : "|XPHB") });
+  const inputs = {
+    ...pcCatalogFixtureInputs(),
+    feats: { feat: [
+      { name: "Defense", source: "XPHB", category: "FS" },
+      { name: "Blessed Warrior", source: "XPHB", category: "FS:P" },
+      { name: "Druidic Warrior", source: "XPHB", category: "FS:R" },
+      { name: "Void Warrior", source: "WoW", category: "FS:R" },
+      { name: "Gift", source: "XPHB" },
+    ] },
+    classFiles: [{ file: "class/styles.json", data: {
+      class: classes.map(([name, source, family]) => ({
+        name, source, classFeatures: [`Fighting Style|${name}|${source}|2`],
+        featProgression: [{ name: "Fighting Style", category: ["FS", family], progression: { 2: 1 } }],
+      })),
+      classFeature: classes.map(([className, source, , ...alternatives]) => ({
+        name: "Fighting Style", source, className, classSource: source, level: 2,
+        entries: [{ type: "entries", entries: [...alternatives.map(feat), feat("Gift")] }],
+      })),
+    } }],
+  };
+  test.each(classes)("only the chosen style applies for %s, alongside unrelated fixed grants", (name, source, _, ...alternatives) => {
+    const { rows } = buildPcCatalogImportPlan(inputs, createSourceFilter({ only: ["XPHB", "WoW"] }));
+    const feature = rows.find(row => row.key === `classFeature:fighting style|${name.toLowerCase()}|${source.toLowerCase()}|2|${source.toLowerCase()}`)!;
+    expect(feature.references.filter(ref => ref.relation === "feature").map(ref => ref.target.key)).toEqual(["feat:gift|xphb"]);
+    const choices = byName(rows, name, "class").content.choices;
+    expect(choices).toMatchObject([{ kind: "feat", count: 1, level: 2 }]);
+    const choice = choices[0];
+    if (choice.kind !== "feat") throw new Error("Missing style choice");
+    expect(rows.filter(row => row.kind === "feat" && row.families.some(code => choice.filter.families.includes(code))).map(row => row.name).sort())
+      .toEqual(["Defense", ...alternatives].sort());
   });
 });

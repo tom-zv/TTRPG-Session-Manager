@@ -4,8 +4,9 @@ import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState } from "./effectsState.js";
 import type { RosterState } from "./rosterTypes.js";
+import { isExtraTurn } from "./turnSlots.js";
 import {
-  burialTurn, buriedTurn, countedBoundary, effectClock, outlastsReserve, spendBuried, tickClock,
+  burialTurn, buriedKey, buriedTurn, countedBoundary, countsEveryTurn, countsOn, effectClock, outlastsReserve, spendBuried, tickClock, turnsOf,
   type BuriedTurn, type TurnBoundary,
 } from "./timing.js";
 
@@ -310,15 +311,22 @@ function configureClocks(app: EffectApplication, board: RosterState, refresh: bo
 }
 
 /** The combatants whose turns this application counts, apart from each target's own. */
-export function timingAnchors(app: EffectApplication) {
+export function timingAnchors(app: EffectApplication, everyTurn = false) {
   const ids = new Set<number>();
   for (const { duration, saves = [] } of [app.snapshot, ...app.recipients.map(r => r.overrides)]) {
-    for (const { anchor } of duration && duration.kind !== "manual" ? [...saves, duration] : saves) {
+    const timed = duration && duration.kind !== "manual" && (!everyTurn || countsEveryTurn(duration));
+    for (const { anchor } of timed ? [...saves, duration] : saves) {
       const id = anchor === "source" ? app.source : anchor === "target" ? undefined : anchor.instanceId;
       if (typeof id === "number") ids.add(id);
     }
   }
   return ids;
+}
+
+/** The turns of each anchor that this effect can count. A second one never moves a round clock. */
+function countedTurns(app: EffectApplication, board: RosterState) {
+  const every = timingAnchors(app, true);
+  return new Map([...timingAnchors(app)].map(id => [id, every.has(id) ? turnsOf(board, id) : [id]]));
 }
 
 function setBuried(app: EffectApplication, turns: BuriedTurn[]) {
@@ -335,11 +343,13 @@ function allBuried(state: EffectsState) {
  * snapshot has none, so start one from the current position. */
 function trackBuried(app: EffectApplication, board: RosterState, state: EffectsState) {
   const turns = [];
-  for (const id of timingAnchors(app)) {
+  for (const [id, keys] of countedTurns(app, board)) {
     const member = board.entityStates.find(row => row.instanceId === id);
-    const turn = app.buried?.find(item => item.instanceId === id) ?? (member?.inGrave
-      ? allBuried(state).find(item => item.instanceId === id) ?? buriedTurn(board, id) : null);
-    if (turn && member) turns.push(turn);
+    for (const key of keys) {
+      const turn = app.buried?.find(item => buriedKey(item) === key) ?? (member?.inGrave
+        ? allBuried(state).find(item => buriedKey(item) === key) ?? buriedTurn(board, key) : null);
+      if (turn && member) turns.push(turn);
+    }
   }
   if (turns.length !== (app.buried?.length ?? 0) || turns.some(turn => !app.buried?.includes(turn))) setBuried(app, turns);
 }
@@ -488,11 +498,13 @@ export function reconcileEffects(state: EffectsState, before: RosterState, after
         releaseFrom(draft, id, "sourceDead");
         if (row.currentHp === 0) releaseFrom(draft, id, "sourceIncapacitated");
         for (const app of draft.applications) {
-          const turn = timingAnchors(app).has(id) && burialTurn(board, id, allBuried(state));
-          if (!turn) continue;
-          // After a brief return, keep what was already counted and only move the position.
-          const { round, boundary } = app.buried?.find(item => item.instanceId === id) ?? turn;
-          app.buried = [...(app.buried ?? []).filter(item => item.instanceId !== id), { ...turn, round, boundary }];
+          for (const key of countedTurns(app, board).get(id) ?? []) {
+            const turn = burialTurn(board, key, allBuried(state));
+            if (!turn) continue;
+            // After a brief return, keep what was already counted and only move the position.
+            const { round, boundary } = app.buried?.find(item => buriedKey(item) === key) ?? turn;
+            app.buried = [...(app.buried ?? []).filter(item => buriedKey(item) !== key), { ...turn, round, boundary }];
+          }
         }
       }
       continue;
@@ -526,7 +538,7 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
     const turn = countedBoundary(event, app.buried);
     const shared = app.clock;
     const running = app.recipients.some(r => !r.dormant && r.clock === undefined && !parked.has(r.instanceId));
-    const next = shared && running ? tickClock(shared, turn) : shared;
+    const next = shared && running && countsOn(app.snapshot.duration, turn.slot) ? tickClock(shared, turn) : shared;
     let changed = false;
     app.recipients = app.recipients.filter(r => {
       if (r.dormant || parked.has(r.instanceId)) {
@@ -535,7 +547,8 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
       }
       if (r.clock === null) return true;
       const clock = r.clock ?? shared;
-      const updated = r.clock ? tickClock(r.clock, turn) : next;
+      const counts = countsOn(r.overrides.duration ?? app.snapshot.duration, turn.slot);
+      const updated = r.clock && counts ? tickClock(r.clock, turn) : r.clock ?? next;
       if (updated === clock || !updated) return true;
       changed = true;
       if (r.clock) r.clock = updated;
@@ -545,7 +558,7 @@ export function expireEffects(state: EffectsState, event: TurnBoundary): Effects
     if (changed) app.revision++;
   }
   draft.legacy = draft.legacy.filter(fact => {
-    if (!fact.clock || event.buried) return true;
+    if (!fact.clock || event.buried || isExtraTurn(event.slot.id)) return true;
     fact.clock = tickClock(fact.clock, event);
     return fact.clock.remaining > 0;
   });

@@ -1,10 +1,13 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import type { PcAcquireRequest, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId } from "shared/DTO/pcSheets/types.js";
-import { applyPcBackgroundCustom, pcBuildOrigin, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { clampScore } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { applyPcBackgroundCustom, withoutPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcAdjustedMaximum, pcHitPointBonus } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { previewVitals, VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
+import { useConstitutionVitals, useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
+import { VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { isBound, usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
@@ -220,8 +223,11 @@ function AcquireAgain({ mark, follow, onClose }: { mark: CustomMark; follow: boo
   const level = /^level:(\d+):/.exec(mark.decision);
   const label = found.line?.line.label ?? mark.label;
   const [answers, setAnswers] = useState(NO_ANSWERS);
-  const vitals = previewVitals(sheet, {
-    build: withRestoredFeats(sheet.build, found.line ? [found.line] : []), entity: sheet.entity,
+  const increase = found.line?.line.apply?.kind === "abilityIncrease" ? found.line.line.apply : undefined;
+  const { con } = sheet.entity.abilityScores;
+  const { vitals } = useSavedVitals(sheet, { counted: con, loading: false, unread: false }, {
+    build: withRestoredFeats(sheet.build, found.line ? [found.line] : []),
+    entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, con: increase?.ability === "con" ? clampScore(con + increase.amount) : con } },
   }, answers);
   const gone = found.request === undefined && !found.loading;
   return (
@@ -268,8 +274,8 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
   const standard = useStandardParts({ build: prepared.build, entity: { ...sheet.entity, ...prepared.entity } }, optionId, [part]);
   const { lines } = standard;
   const [answers, setAnswers] = useState(NO_ANSWERS);
-  const vitals = previewVitals(sheet, {
-    build: withRestoredFeats(prepared.build, lines), entity: { ...sheet.entity, ...prepared.entity },
+  const { vitals, loading: vitalsLoading } = useConstitutionVitals(sheet, {
+    build: withRestoredFeats(prepared.build, lines), scores: prepared.entity.abilityScores,
   }, answers);
   const custom = background?.custom;
   const gone = part === "abilities" ? (custom?.abilities ?? []).map(({ ability, amount }) => `${ability.toUpperCase()} +${amount}`)
@@ -290,7 +296,7 @@ function StandardPart({ part, onClose }: { part: BackgroundPart; onClose: () => 
       )}
       confirmLabel="Confirm"
       onConfirm={() => {
-        if (standard.loading || loading || optionId === undefined) return;
+        if (standard.loading || loading || vitalsLoading || optionId === undefined) return;
         void save({ expectedRevision: sheet.revisions.build, build: next, ...(standard.request ? { acquire: [standard.request] } : {}) }, adapter, vitals.confirm);
       }}
       onCancel={onClose}
@@ -322,8 +328,6 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
   const { others, loading: othersLoading } = useOtherGrants(sheet.build);
   const cleared = part === "background" ? withoutPcBackgroundCustom(sheet.build, sheet.entity, others) : { build: sheet.build, entity: sheet.entity };
   const previous = cleared.build;
-  const scores = cleared.entity.abilityScores;
-  const scoresMoved = !sameJson(scores, sheet.entity.abilityScores);
   const owner = previous.classes.find(entry => entry.id === classId);
   const next: PcBuild = !picked ? previous : part === "class"
     ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, origin: picked } : entry) }
@@ -331,8 +335,12 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
       ? { ...previous, classes: previous.classes.map(entry => entry.id === classId ? { ...entry, subclass: picked } : entry) }
       : { ...(part === "species" && asksLineage ? withoutLineage(previous) : previous), [part]: picked };
   const items = picked ? changedAcquisitions(previous, next) : [];
-  const { preview, refresh } = useAcquirePreview(catalog, { build: next, entity: { ...sheet.entity, abilityScores: scores }, previous }, items, answers);
-  const vitals = previewVitals(sheet, preview, answers);
+  // The scores sent have everything that goes taken off once: the background's own split, then the points of its feat (B-R7).
+  const released = useReleasedIncreases(sheet, { build: next, sent: cleared.entity.abilityScores });
+  const { scores } = released;
+  const scoresMoved = !sameJson(scores, sheet.entity.abilityScores);
+  const { preview, refresh } = useAcquirePreview(catalog, { build: released.build, entity: { ...sheet.entity, abilityScores: scores }, previous }, items, answers);
+  const { vitals, loading: vitalsLoading } = useSavedVitals(sheet, released, preview, answers);
   const refusal = usePickRefusal(preview);
   const title = `Link ${part === "subclass" ? "subclass" : part} to the Compendium`;
   if (!picked) {
@@ -363,7 +371,7 @@ function LinkToCompendium({ part, classId, onClose }: { part: CustomPart; classI
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={!!refusal.message || preview.loading || othersLoading || preview.invalid || command.locked}
+            disabled={!!refusal.message || preview.loading || vitalsLoading || othersLoading || preview.invalid || command.locked}
             loading={command.pending}
             onClick={() => void save({
               expectedRevision: sheet.revisions.build, build: next, ...(scoresMoved ? { entity: { abilityScores: scores } } : {}),

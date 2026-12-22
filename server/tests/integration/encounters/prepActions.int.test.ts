@@ -15,7 +15,7 @@ import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool } from "src/db.js";
 import { import5eToolsEntities } from "src/imports/5etools/5eToolsEntityImportService.js";
 import { PrepActions } from "../../../../client/src/pages/EncounterManager/services/dnd5e/Actions/PrepActions.js";
-import { damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
+import { addEntity, damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -423,4 +423,29 @@ test("after a blank-last Start a live insertion or tie swap keeps the blank last
   const live = await stored();
   expect(live.initiativeOrder).toEqual([3, 2, 1, 0, 4]);
   expect(gm.state).toEqual(live);
+});
+
+test.each(["addEntity", "roster", "prep"] as const)("someone new in an emptied fight starts a turn that passes the dead, added through %s", async path => {
+  const { gm, guard, archer, prep, roster, start, stored, journal, correct } = await table();
+  await prep.add(gm.state.version, [22, 17, 8].map(initiative => ({ templateId: guard, initiative })));
+  await start();
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 2 }],
+    preset: { name: "Mark", duration: { kind: "nextTurn", anchor: "source", boundary: "start" } } }));
+  for (const targetId of [1, 2, 0]) await gm.send({ type: "moveToGrave", values: { targetId } });
+  const board = async () => {
+    const state = await stored();
+    return [state.currentRound, currentSlot(state)?.id, state.effects!.applications.map(app => app.snapshot.name)];
+  };
+  expect(await board()).toEqual([1, undefined, ["Mark"]]);
+  if (path === "prep") await prep.add(gm.state.version, [{ templateId: archer, quantity: 2 }]);
+  else await gm.send(path === "roster" ? roster({ type: "add", templateId: archer }) : addEntity(archer));
+  expect(await board()).toEqual([1, "actor:3", []]);
+  expect(gm.state).toEqual(await stored());
+  const added = (await journal()).at(-1)!;
+  expect(added.appliedEvents.map(event => event.type)).toEqual(
+    [...Array(path === "prep" ? 2 : 1).fill(path === "addEntity" ? "addEntity" : "rosterChange"), "effectChange"]);
+  await correct(added.version);
+  expect(await board()).toEqual([1, undefined, ["Mark"]]);
+  await correct(added.version);
+  expect(await board()).toEqual([1, "actor:3", []]);
 });

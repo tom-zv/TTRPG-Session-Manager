@@ -52,7 +52,7 @@ async function setup() {
   await controllers([player.user.id]);
   async function apply(encounterId: number, user: typeof gm.user, ...events: DnD5eEncounterEvent[]) {
     const engine = await loadEncounterEngine(encounterId);
-    return engine.dispatch(encounterRequest(events, { encounterId }), user);
+    return engine.dispatch(encounterRequest(events, { encounterId, baseVersion: engine.snapshot().version }), user);
   }
   const act = (...events: DnD5eEncounterEvent[]) => apply(id, gm.user, ...events);
   await act(addEntity(pc), addEntity(goblin));

@@ -1,3 +1,5 @@
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { reviewed } from "../../fixtures/lifecycle.js";
 import type { RowDataPacket } from "mysql2";
 import { expect, test, vi } from "vitest";
@@ -198,7 +200,7 @@ const seed = Number(process.env.LIVE_SYNC_SEED ?? 20261214);
 
 test(`all boards converge after 240 GM and player actions in concurrent batches (seed ${seed})`, async () => {
   expect(Number.isSafeInteger(seed), "LIVE_SYNC_SEED must be an integer").toBe(true);
-  const { gm, players, guard, converged, turn } = await runningTable();
+  const { gm, players, guard, encounterId, converged, turn } = await runningTable();
   let random = seed;
   function roll(sides: number) {
     random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
@@ -216,6 +218,18 @@ test(`all boards converge after 240 GM and player actions in concurrent batches 
     }
   }
 
+  // A player's roll can land first and put someone else next. Only then is the GM's advance refused.
+  async function advance() {
+    const upNext = () => scheduledSuccessor(rosterState(gm.state))?.id;
+    const shown = upNext();
+    const request = encounterRequest([turn()], { encounterId, baseVersion: gm.state.version });
+    const ack = await emitWithAck(gm.socket, "encounter:request", request) as { success: boolean };
+    if (ack.success) return;
+    expect(ack).toEqual({ success: false, error: "The next turn changed. Refresh the encounter and try again." });
+    await vi.waitFor(() => expect(upNext()).not.toBe(shown));
+    await gm.send(turn());
+  }
+
   // Move only the wall clock between bursts to respect the 20 requests/user/second limit.
   // Socket deadlines and the operation queue's gap timer run in real time.
   const now = vi.spyOn(Date, "now");
@@ -223,17 +237,17 @@ test(`all boards converge after 240 GM and player actions in concurrent batches 
     for (let round = 0; round < 10; round++) {
       now.mockReturnValue(Date.now() + 1000);
       const targetId = gm.state.nextInstanceId;
-      const moves: DnD5eEncounterEvent[] = [
+      const moves: (DnD5eEncounterEvent | null)[] = [
         guard,
         { type: "setInitiative", values: { targetId, initiative: roll(20) } },
-        turn(),
+        null,
         { type: "setHidden", values: { targetId, hidden: true } },
         { type: "setCurrentHp", values: { targetId, hp: roll(90) } },
         removeEntity(targetId),
       ];
       for (const [i, move] of moves.entries()) {
         const step = round * moves.length + i;
-        await Promise.all([gm.send(move), ...players.map((player, id) => player.send(playerMove(id, step)))]);
+        await Promise.all([move ? gm.send(move) : advance(), ...players.map((player, id) => player.send(playerMove(id, step)))]);
       }
     }
   } finally {

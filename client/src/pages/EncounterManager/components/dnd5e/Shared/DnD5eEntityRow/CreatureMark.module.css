@@ -1,0 +1,32 @@
+.mark {
+  --tone: var(--affiliation-neutral);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 7px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 16%, var(--bg-deep));
+  font-size: var(--fs-xl);
+}
+
+.mark :is(svg, img) {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.mark:not([data-tone]) {
+  --tone: var(--text-tertiary);
+}
+
+.mark[data-tone="party"] { --tone: var(--affiliation-party); }
+.mark[data-tone="ally"] { --tone: var(--affiliation-ally); }
+.mark[data-tone="enemy"] { --tone: var(--affiliation-enemy); }
+.mark[data-tone="neutral"] { --tone: var(--affiliation-neutral); }
+
+@media (max-width: 900px) {
+  .mark { display: none; }
+}

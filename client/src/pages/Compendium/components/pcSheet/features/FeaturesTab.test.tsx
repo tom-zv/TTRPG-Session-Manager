@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
-import { detachRemovedClasses, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { detachRemovedClasses } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcBuildChange, PcCommandOutcome } from "../adapter.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
@@ -973,8 +974,39 @@ describe("Compendium drift (design §2 step 8)", () => {
     await user.click(screen.getByRole("button", { name: "Review update" }));
     const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
     await user.click(review.getByText("changed"));
-    expect(review.getByText(/^Before:/).closest("p")).toHaveTextContent("Rune Ward: a Runeguard feature.");
-    expect(review.getByText(/^Now:/).closest("p")).toHaveTextContent("Rune Ward: carved deeper.");
+    expect(review.getByRole("group", { name: "Before" })).toHaveTextContent("Rune Ward: a Runeguard feature.");
+    expect(review.getByRole("group", { name: "Now" })).toHaveTextContent("Rune Ward: carved deeper.");
+  });
+
+  test("the review and the search read linked and tabled rules text as the reader shows it", async () => {
+    const user = userEvent.setup();
+    const [runeguardRow, sight, ward, surge] = runeguardCatalog();
+    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, sections: [
+      { title: "Runes", text: "Ward Runes\n| d4 | Rune |\n| 1 | {@item Vial|XPHB} |" }, { title: "Tools", text: "- {@item Bell|XPHB}" }, { text: "The ward then fades." },
+    ] }, surge] });
+    const build = { ...runeguardTamsin.build, features: runeguardTamsin.build.features.map(entry => entry.id === RUNE_IDS.wardFeature
+      ? { ...entry, paragraphs: ["You know the {@spell Mending|XPHB} cantrip and read {@item Spell Scroll|XDMG|old scrolls} aloud."] } : entry) };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...reprojectSheet(runeguardTamsin, { build }), catalogStates: { [`feature:${RUNE_IDS.wardFeature}`]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
+    await user.click(review.getByText("changed"));
+    expect(review.getByRole("group", { name: "Before" })).toHaveTextContent("You know the Mending cantrip and read old scrolls aloud.");
+    const now = review.getByRole("group", { name: "Now" });
+    expect(within(now).getByRole("cell", { name: "Vial" })).toBeInTheDocument();
+    expect(within(now).getByRole("listitem")).toHaveTextContent("Bell");
+    expect(within(now).getByText("The ward then fades.").tagName).toBe("P");
+    expect(now.textContent).not.toMatch(/[|]|[*]{2}|[{]@/);
+
+    const search = screen.getByRole("searchbox", { name: "Search features" });
+    const listed = () => screen.queryAllByRole("button", { name: "Rune Ward" }).length;
+    await user.type(search, "know the mending cantrip and read old scrolls");
+    expect(listed()).toBeGreaterThan(0);
+    await user.clear(search);
+    await user.type(search, "XPHB");
+    expect(listed()).toBe(0);
   });
 
   test("08-R7: a feature whose initiative rule changed lists the initiative change, though its text is the same", async () => {

@@ -1,5 +1,5 @@
 import type { PcClassId, PcLevelRecord, PcOriginRef } from "shared/DTO/pcSheets/types.js";
-import { parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { WriteValidation } from "shared/domain/writeValidation.js";
 import { PC_CATALOG_KINDS, PC_CATALOG_ORIGINS, type PcCatalogPage, type PcCatalogQuery } from "./types.js";

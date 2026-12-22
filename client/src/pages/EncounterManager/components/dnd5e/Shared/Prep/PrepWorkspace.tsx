@@ -11,7 +11,7 @@ import { Reserves } from "../../LiveEncounter/Console/Reserves.js";
 import { EncounterNotes } from "../../LiveEncounter/Console/EncounterNotes.js";
 import { PrepOverview } from "./PrepOverview.js";
 import { PrepEstimate } from "./PrepEstimate.js";
-import { PrepRoster } from "./PrepRoster.js";
+import { PrepRoster, turnLabel } from "./PrepRoster.js";
 import { RoundOrder } from "./RoundOrder.js";
 import { StartingHp } from "./StartingHp.js";
 import { StartPanel } from "./StartPanel.js";
@@ -53,9 +53,7 @@ export function PrepWorkspace(props: Props) {
   const entry = useInitiativeEntry({ encounter, actions, facts: prep.facts, unanswered });
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
   const turns = openingTurns(board);
-  const label = (ids: number[], slotId: string) => board.roster.groups.find(group => `group:${group.id}` === slotId)?.name
-    ?? memberLabel(encounter.entities.find(member => member.instanceId === ids[0])!, true);
-  const blanks = turns.filter(turn => !turn.entered).map(turn => label(turn.slot.memberIds, turn.slot.id));
+  const blanks = turns.filter(turn => !turn.entered).map(turn => turnLabel(board.roster.groups, encounter.entities, turn.slot.id, turn.slot.memberIds));
   const names = useMemo(() => new Map(encounter.entities.map(member => [member.instanceId, memberLabel(member, true)])), [encounter.entities]);
   // Who Starting HP covers: a PC arriving, leaving or moving sides or placement changes it.
   const partyKey = encounter.entities.filter(member => member.role === "pc").map(member =>

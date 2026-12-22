@@ -163,7 +163,7 @@ test("HP, turn, grave and visibility changes leave membership untouched, as does
   const engine = new RecordingEncounterEngine();
 
   await engine.dispatch(encounterRequest([damage(0, 3)]), gm);
-  await engine.dispatch(encounterRequest([turnRequest(engine.snapshot())]), gm);
+  await engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
   expect(engine.snapshot().currentTurn).toBe(1);
   await engine.dispatch(encounterRequest([bury(0)]), gm);
   await engine.dispatch(encounterRequest([setHidden(0, true)]), gm);
@@ -200,7 +200,7 @@ test("A membership-save rejection leaves memory and version unchanged and the re
 
 test("Phase changes mirror active, completed and planned status, while ordinary combat changes do not rewrite status.", async () => {
   const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "setup" }));
-  const send = (event: DnD5eEncounterEvent) => engine.dispatch(encounterRequest([event]), gm);
+  const send = (event: DnD5eEncounterEvent) => engine.dispatch(encounterRequest([event], { baseVersion: engine.snapshot().version }), gm);
 
   await send(phaseEvent("startCombat"));
   expect(engine.snapshot().phase).toBe("running");
@@ -223,7 +223,7 @@ test("Phase changes mirror active, completed and planned status, while ordinary 
 
 test("Only starting combat selects the campaign's current encounter and only a reset after a start clears it; ending keeps it and a repeated start reports nothing.", async () => {
   const engine = new RecordingEncounterEngine(encounterState(undefined, { phase: "setup" }));
-  const commit = (event: DnD5eEncounterEvent) => engine.commit(encounterRequest([event]), gm);
+  const commit = (event: DnD5eEncounterEvent) => engine.commit(encounterRequest([event], { baseVersion: engine.snapshot().version }), gm);
 
   expect((await commit(damage(0, 1))).currentEncounterChangedIn).toBeNull();
   const start = encounterRequest([phaseEvent("startCombat")]);

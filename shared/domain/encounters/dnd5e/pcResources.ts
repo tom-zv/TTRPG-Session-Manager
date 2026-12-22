@@ -7,7 +7,7 @@ import type {
 import { applyDamage } from "./entity.js";
 import { INVENTORY_LIMITS } from "./inventory.js";
 import { PC_SPELL_POOL } from "./pcSpellGrants.js";
-import { refreshPcOrigin } from "./pcAcquire.js";
+import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
 import { restRecovery } from "./pcRecoveryOffers.js";
 import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";

@@ -1,7 +1,10 @@
 import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { parsePcOriginRef, pcBuildOrigins, pcPicksNowGranted, refreshPcOrigin, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { parsePcOriginRef, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { calculatePcSheet, pcJackOfAllTrades } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
@@ -9,6 +12,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import { FeatureParagraph } from "../play/FeaturePreview.js";
 import { useCommand } from "../useCommand.js";
 import { useSheetReread } from "../useSheetReread.js";
 import { characterLevelOf, keepRules, lostRules, type LostRule } from "./acquireDraft.js";
@@ -101,7 +105,7 @@ function DriftRow({ drift, catalog, settled, onHold }: {
 }
 
 /** `long`: whole texts, shown on request rather than inline. */
-type Difference = { label: string; before: string; after: string; long?: boolean };
+type Difference = { label: string } & ({ before: string; after: string } | { before: string[]; after: string[] });
 
 const JACK_TEXT = { skills: "on skills", skillsAndInitiative: "on skills and initiative" } as const;
 
@@ -128,11 +132,11 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   if (kind === "feature") {
     const text = (build: PcBuild) => {
       const feature = build.features.find(entry => entry.id === id);
-      return (feature?.sourceParagraphs ?? feature?.paragraphs)?.join("\n");
+      return (feature?.sourceParagraphs ?? feature?.paragraphs) ?? [];
     };
-    const was = text(before) ?? "";
-    const now = text(after) ?? "";
-    if (was !== now) changes.push({ label: "Rules text", before: was || "none", after: now || "none", long: true });
+    const was = text(before);
+    const now = text(after);
+    if (was.join("\n") !== now.join("\n")) changes.push({ label: "Rules text", before: was, after: now });
   }
   for (const pool of after.pools) {
     const was = before.pools.find(entry => entry.id === pool.id);
@@ -162,6 +166,16 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   add("Jack of All Trades", was.jack, now.jack);
   add("Speed", was.speeds, now.speeds);
   return changes;
+}
+
+/** One version of a feature's kept paragraphs, laid out as the reader shows them but without links. */
+function RulesText({ label, paragraphs }: { label: string; paragraphs: string[] }) {
+  return (
+    <div className={styles.longText} role="group" aria-label={label}>
+      <span className={styles.changeLabel}>{label}:</span>
+      {paragraphs.length > 0 ? paragraphs.map((text, index) => <FeatureParagraph key={index} text={text} linked={false} />) : <p>none</p>}
+    </div>
+  );
 }
 
 function DriftReview({ id, drift, catalog, onHold, onClose }: {
@@ -262,11 +276,11 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
         <ul className={styles.changes}>
           {changes.map(change => (
             <li key={change.label}>
-              {change.long ? (
+              {typeof change.before !== "string" && typeof change.after !== "string" ? (
                 <details>
                   <summary><span className={styles.changeLabel}>{change.label}</span> changed</summary>
-                  <p className={styles.longText}><span className={styles.changeLabel}>Before:</span> {change.before}</p>
-                  <p className={styles.longText}><span className={styles.changeLabel}>Now:</span> {change.after}</p>
+                  <RulesText label="Before" paragraphs={change.before} />
+                  <RulesText label="Now" paragraphs={change.after} />
                 </details>
               ) : <><span className={styles.changeLabel}>{change.label}</span> {change.before} → <strong>{change.after}</strong></>}
             </li>

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcBuildOrigin, pcWithoutLostPicks, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import type { AcquireCatalog } from "../features/acquireDraft.js";
 import { removeFeature } from "../features/buildChanges.js";
 import { gmContext } from "../testSupport/fixtures.js";

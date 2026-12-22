@@ -1,8 +1,9 @@
-import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
+import { useReleasedIncreases, useSavedVitals } from "../build/useConstitutionVitals.js";
+import { VitalsPreview } from "../build/VitalsPreview.js";
 import { useId, useMemo, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcClassId, PcFeature, PcFeatureId, PcTiming } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { choiceEligibility } from "../build/choiceDecisions.js";
@@ -71,7 +72,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- `featureKey` stands for `feature`
   const base = useMemo(() => ({ build: addFeature(sheet.build, feature), entity: sheet.entity, stored: sheet.build }), [sheet.build, sheet.entity, featureKey]);
   const { preview, refresh } = useAcquirePreview(catalog, base, items, answers);
-  const vitals = previewVitals(sheet, preview, answers);
+  const { vitals, loading: vitalsLoading } = useSavedVitals(sheet, useReleasedIncreases(sheet, { build: base.build }), preview, answers);
   const refusal = usePickRefusal(preview);
   const root = preview.nodes.find(node => node.id === acquireItemId(item));
   const choices = root?.given ?? [];
@@ -84,7 +85,7 @@ function PlannedAcquireForm({ detail, onDone, onCancel, catalog }: AcquireOption
   const asksClass = sheet.build.classes.length > 0
     && (CLASS_FEATURE_KINDS.includes(detail.kind) || lines.some(line => line.line.unticked === "class"));
 
-  const blocked = !!refusal.message || unavailable || preview.unavailable.includes(detail.id) || preview.invalid || preview.loading;
+  const blocked = !!refusal.message || unavailable || preview.unavailable.includes(detail.id) || preview.invalid || preview.loading || vitalsLoading;
   const submit = async () => {
     const trackedUses = planHasPool ? undefined : uses;
     setResourceError(trackedUses && "error" in trackedUses ? trackedUses.error : undefined);

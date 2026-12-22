@@ -989,11 +989,6 @@
   color: var(--accent-text);
 }
 
-.runIn {
-  color: var(--text-primary);
-  font-weight: var(--fw-semibold);
-}
-
 .featurePool {
   padding: 0 var(--spacing-sm);
   border: 1px solid var(--border-subtle);

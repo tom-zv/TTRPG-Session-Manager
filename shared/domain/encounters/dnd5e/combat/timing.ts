@@ -1,6 +1,8 @@
 import type { EffectDuration, EffectTiming } from "shared/DTO/effects/types.js";
-import type { RosterState, TurnSlot } from "./rosterTypes.js";
-import { currentSlot, replayTurn, turnSlots } from "./turnSlots.js";
+import type { RosterState, TurnKey, TurnSlot } from "./rosterTypes.js";
+import {
+  currentSlot, extraSlotId, isExtraTurn, rankOfCount, replayTurn, slotEntered, slotRank, storedCursor, turnCursor, turnKeys, turnSlots, turnStatus,
+} from "./turnSlots.js";
 
 export interface EffectClock {
   instanceId: number;
@@ -25,7 +27,8 @@ type Transition =
   | { type: "advance"; turn?: NonNullable<ReturnType<typeof replayTurn>> }
   | { type: "start" | "roster" | "restore"; after: RosterState };
 
-/** Call for an accepted transition only. A grant generation is not a count of elapsed turns. */
+/** Call for an accepted transition only. A grant generation is not a count of elapsed turns.
+ * "restore" is a correction, which passes no turn. A combatant back from the graveyard is "roster". */
 export function scheduledBoundaries(before: RosterState, change: Transition): TurnBoundary[] {
   if (change.type === "restore") return [];
   if (change.type === "advance") {
@@ -39,8 +42,9 @@ export function scheduledBoundaries(before: RosterState, change: Transition): Tu
   const outgoing = currentSlot(before);
   const incoming = currentSlot(after);
   if (change.type === "start" && before.phase !== "setup") return [];
+  // By position: losing one turn of an actor hands over to their other one.
   if (outgoing && incoming && (outgoing.id === incoming.id ||
-    outgoing.memberIds.some(id => incoming.memberIds.includes(id)))) return [];
+    turnKeys(outgoing).some(key => turnKeys(incoming).includes(key)))) return [];
 
   const events: TurnBoundary[] = [];
   if (outgoing) {
@@ -68,6 +72,15 @@ export function effectClock(duration: EffectDuration, board: RosterState,
   };
 }
 
+/** Rounds and minutes pass once, at the main turn, even when the extra one comes first.
+ * "The next turn" is whichever the combatant takes next. */
+export function countsEveryTurn(duration: EffectDuration) {
+  return duration.kind === "nextTurn";
+}
+export function countsOn(duration: EffectDuration, slot: TurnSlot) {
+  return !isExtraTurn(slot.id) || countsEveryTurn(duration);
+}
+
 /** Zero means expired. The caller removes the dependency at this boundary. */
 export function tickClock(clock: EffectClock, event: TurnBoundary): EffectClock {
   if (!event.slot.memberIds.includes(clock.instanceId) || event.board.currentRound < clock.firstRound ||
@@ -77,71 +90,131 @@ export function tickClock(clock: EffectClock, event: TurnBoundary): EffectClock 
 }
 
 /** A buried combatant has no slot, but effects timed to its turn still count once per round
- * at the position it held. This is the next boundary of that turn still to be counted. It
+ * at each position it held. This is the next boundary of that turn still to be counted. It
  * outlives a return from the grave, and any time in reserve, until that turn starts, so no
  * boundary is lost or repeated. */
 export interface BuriedTurn {
   instanceId: number;
+  /** Its second position. The main one keeps a record of its own. */
+  extra?: true;
   initiative: number;
-  /** Members with the same initiative who act first, including the dead and earlier group mates. */
-  ahead: number[];
+  /** Stored only under the blank-last rule, where a turn without a score follows every total. */
+  blank?: boolean;
+  /** Turns at the same count that come first, including the dead and earlier group mates. */
+  ahead: TurnKey[];
   round: number;
   boundary: EffectTiming["boundary"];
 }
 
 type Boundary = Pick<BuriedTurn, "round" | "boundary">;
 
-/** A surviving group still takes the turn its buried member shared. */
-function slotOf(board: RosterState, id: number) {
-  const group = board.roster.groups.find(item => item.memberIds.includes(id));
-  return turnSlots(board).find(slot => slot.memberIds.includes(id) || (group && slot.id === `group:${group.id}`));
+export function buriedKey({ instanceId, extra }: Pick<BuriedTurn, "instanceId" | "extra">): TurnKey {
+  return extra ? extraSlotId(instanceId) : instanceId;
 }
 
-/** An inserted turn does not move the regular order past anyone. */
-function passed({ initiative, ahead }: BuriedTurn, board: RosterState) {
-  const cursor = board.roster.schedule.interrupted ?? currentSlot(board);
-  if (!cursor || cursor.initiative !== initiative) return !!cursor && cursor.initiative < initiative;
-  const slot = turnSlots(board).find(item => item.id === cursor.id);
-  return !!slot && !slot.memberIds.some(id => ahead.includes(id));
+/** The turns a combatant has each round, by the key of its record. */
+export function turnsOf(board: RosterState, instanceId: number): TurnKey[] {
+  return board.roster.extraTurns?.some(turn => turn.instanceId === instanceId)
+    ? [instanceId, extraSlotId(instanceId)] : [instanceId];
+}
+
+/** The stored count of each of those turns. The main one repeats its group's. */
+export function countsOf(board: RosterState, instanceId: number): Map<TurnKey, { initiative: number; rank: number }> {
+  const member = board.entityStates.find(row => row.instanceId === instanceId);
+  const extra = board.roster.extraTurns?.find(turn => turn.instanceId === instanceId);
+  return new Map(turnsOf(board, instanceId).flatMap((key, index) => {
+    const turn = index ? extra : member;
+    return turn ? [[key, { initiative: turn.initiative,
+      rank: board.roster.blanksLast && !turn.initiativeEntered ? Number.NEGATIVE_INFINITY : turn.initiative }] as const] : [];
+  }));
+}
+
+const rankOf = ({ initiative, blank }: BuriedTurn) => blank ? Number.NEGATIVE_INFINITY : initiative;
+const sameCount = (a: BuriedTurn, b: BuriedTurn) => rankOf(a) === rankOf(b);
+
+/** A surviving group still takes the turn its buried member shared. */
+function slotOf(board: RosterState, key: TurnKey) {
+  const group = board.roster.groups.find(item => item.memberIds.includes(Number(key)));
+  return turnSlots(board).find(slot => turnKeys(slot).includes(key) || (group && slot.id === `group:${group.id}`));
+}
+
+/** The regular position the round has reached. Neither an inserted turn nor a new score moves it past
+ * anyone. `initiative` is the same count under the stored numbers, where no score is zero. */
+export function roundCursor(board: RosterState) {
+  const { interrupted, occurrence } = board.roster.schedule;
+  const current = currentSlot(board);
+  if (!current) return undefined;
+  const { id, reached } = turnCursor(board, current);
+  const slot = turnSlots(board).find(item => item.id === id);
+  if (occurrence) return { id, slot, initiative: reached ?? 0, rank: rankOfCount(reached) };
+  const { initiative } = interrupted ?? current;
+  return { id, slot, initiative, rank: slot && slotRank(board, slot) === Number.NEGATIVE_INFINITY ? Number.NEGATIVE_INFINITY : initiative };
+}
+
+/** The count to compare a new turn with. With nobody left to act, it is how far the round had come. */
+export function previousCount(board: RosterState) {
+  const cursor = roundCursor(board);
+  if (cursor) return cursor;
+  const { interrupted, occurrence } = board.roster.schedule;
+  if (occurrence) {
+    const { id, reached } = storedCursor(board.roster.schedule, occurrence);
+    return { id, initiative: reached ?? 0, rank: rankOfCount(reached) };
+  }
+  return interrupted && { ...interrupted, rank: interrupted.initiative };
+}
+
+function passed(turn: BuriedTurn, board: RosterState) {
+  const cursor = roundCursor(board);
+  if (!cursor) return false;
+  // A record from before blanks were marked compares the stored numbers, as it did then.
+  const reached = turn.blank === undefined ? cursor.initiative : cursor.rank;
+  if (reached !== rankOf(turn)) return reached < rankOf(turn);
+  return !!cursor.slot && !turnKeys(cursor.slot).some(key => turn.ahead.includes(key));
 }
 
 /** Everyone ahead in the tie, also through other dead members. */
-function allAhead(turn: BuriedTurn, turns: ReadonlyMap<number, BuriedTurn>) {
-  const ids = new Set(turn.ahead);
+function allAhead(turn: BuriedTurn, turns: ReadonlyMap<TurnKey, BuriedTurn>) {
+  const keys = new Set(turn.ahead);
   // A Set also visits the members added while it is being read.
-  for (const id of ids) {
-    const next = turns.get(id);
-    if (next?.initiative === turn.initiative) for (const other of next.ahead) ids.add(other);
+  for (const key of keys) {
+    const next = turns.get(key);
+    if (next && sameCount(next, turn)) for (const other of next.ahead) keys.add(other);
   }
-  return ids;
+  return keys;
 }
 
-/** Place a member among the ties as it dies. The living order omits those already dead, but
+const byKey = (buried: BuriedTurn[]) => new Map(buried.map(turn => [buriedKey(turn), turn]));
+
+/** Place a turn among the ties as its member dies. The living order omits those already dead, but
  * their own records say who was ahead of them. Everyone else in the tie comes after them. */
-export function burialTurn(board: RosterState, instanceId: number, buried: BuriedTurn[]): BuriedTurn | null {
-  const turn = buriedTurn(board, instanceId);
+export function burialTurn(board: RosterState, key: TurnKey, buried: BuriedTurn[]): BuriedTurn | null {
+  const turn = buriedTurn(board, key);
   if (!turn) return null;
-  const dead = new Set(board.entityStates.filter(row => row.inGrave && row.instanceId !== instanceId).map(row => row.instanceId));
-  const turns = new Map(buried.filter(item => dead.has(item.instanceId)).map(item => [item.instanceId, item]));
-  const earlier = [...turns.values()].filter(item => item.initiative === turn.initiative &&
-    !allAhead(item, turns).has(instanceId)).map(item => item.instanceId);
+  const dead = new Set(board.entityStates.filter(row => row.inGrave && row.instanceId !== turn.instanceId).map(row => row.instanceId));
+  const turns = byKey(buried.filter(item => dead.has(item.instanceId)));
+  const earlier = [...turns.values()].filter(item => sameCount(item, turn) && !allAhead(item, turns).has(key)).map(buriedKey);
   return { ...turn, ahead: [...turn.ahead, ...earlier] };
 }
 
 /** The next turn from this board. For a dead member only the stored initiative remains. */
-export function buriedTurn(board: RosterState, instanceId: number): BuriedTurn | null {
-  const member = board.entityStates.find(row => row.instanceId === instanceId);
-  if (!member) return null;
-  const slot = slotOf(board, instanceId);
-  const { initiative } = slot ?? member;
+export function buriedTurn(board: RosterState, key: TurnKey): BuriedTurn | null {
   const slots = turnSlots(board);
-  const ahead = slots.slice(0, Math.max(0, slots.findIndex(item => item.id === slot?.id)))
-    .filter(item => item.initiative === initiative).flatMap(item => item.memberIds);
-  if (slot) ahead.push(...slot.memberIds.slice(0, Math.max(0, slot.memberIds.indexOf(instanceId))));
-  const turn: BuriedTurn = { instanceId, initiative, ahead, round: board.currentRound, boundary: "start" };
-  if (slot && slot.id === currentSlot(board)?.id) return { ...turn, boundary: "end" };
-  const { actNext, remaining } = board.roster.schedule;
-  const waiting = slot ? actNext.includes(slot.id) || remaining.includes(slot.id) : !passed(turn, board);
+  const slot = slotOf(board, key);
+  const { blanksLast, extraTurns } = board.roster;
+  const extra = extraTurns?.find(turn => extraSlotId(turn.instanceId) === key);
+  const member = board.entityStates.find(row => row.instanceId === (extra?.instanceId ?? key));
+  if (!member) return null;
+  const { instanceId } = member;
+  const { initiative } = slot ?? extra ?? member;
+  const entered = slot ? slotEntered(board, slot) : (extra ?? member).initiativeEntered;
+  const ahead = slot ? slots.slice(0, slots.findIndex(item => item.id === slot.id))
+    .filter(item => slotRank(board, item) === slotRank(board, slot)).flatMap(turnKeys) : [];
+  if (slot && !extra) ahead.push(...slot.memberIds.slice(0, Math.max(0, slot.memberIds.indexOf(instanceId))));
+  const turn: BuriedTurn = { instanceId, ...(extra && { extra: true }), initiative, ...(blanksLast && { blank: !entered }),
+    ahead, round: board.currentRound, boundary: "start" };
+  const status = slot && turnStatus(board, slot.id);
+  if (status === "current") return { ...turn, boundary: "end" };
+  const waiting = status ? status !== "spent" : !board.roster.schedule.away?.some(item => item.key === key && item.spent) && !passed(turn, board);
   return waiting ? turn : { ...turn, round: turn.round + 1 };
 }
 
@@ -152,7 +225,7 @@ function owes(turn: Boundary, { round, boundary }: Boundary) {
 /** After deployment, keep a record only while it is ahead of the member's next ordinary turn.
  * Anything older passed in reserve, where the count is suspended. */
 export function outlastsReserve(turn: BuriedTurn, board: RosterState) {
-  const next = buriedTurn(board, turn.instanceId);
+  const next = buriedTurn(board, buriedKey(turn));
   return !!next && !owes(turn, { round: next.round, boundary: "start" });
 }
 
@@ -161,13 +234,13 @@ export function countedBoundary(event: TurnBoundary, buried: BuriedTurn[] = []):
   if (!buried.length && !event.buried) return event;
   const { board, slot, boundary } = event;
   const at = { round: board.currentRound, boundary };
-  const turns = new Map(buried.map(turn => [turn.instanceId, turn]));
+  const turns = byKey(buried);
   const memberIds = slot.memberIds.filter(id => {
-    const turn = turns.get(id);
+    const turn = turns.get(isExtraTurn(slot.id) ? slot.id : id);
     return turn ? owes(turn, at) : !event.buried;
   });
   for (const turn of buried) {
-    if (!slot.memberIds.includes(turn.instanceId) && owes(turn, at) && slotOf(board, turn.instanceId)?.id === slot.id) {
+    if (!slot.memberIds.includes(turn.instanceId) && owes(turn, at) && slotOf(board, buriedKey(turn))?.id === slot.id) {
       memberIds.push(turn.instanceId);
     }
   }
@@ -176,10 +249,11 @@ export function countedBoundary(event: TurnBoundary, buried: BuriedTurn[] = []):
 
 /** Advance the buried turns after a counted boundary. Returning members resume ordinary turns. */
 export function spendBuried(buried: BuriedTurn[], event: TurnBoundary, after: RosterState): BuriedTurn[] {
-  const { memberIds } = countedBoundary(event, buried).slot;
+  const { slot } = countedBoundary(event, buried);
+  const counted = slot.memberIds.length ? turnKeys(slot) : [];
   const round = event.board.currentRound;
   return buried.flatMap(turn => {
-    if (!memberIds.includes(turn.instanceId) || event.parkedOnExit?.includes(turn.instanceId)) return [turn];
+    if (!counted.includes(buriedKey(turn)) || event.parkedOnExit?.includes(turn.instanceId)) return [turn];
     const returned = !event.buried &&
       after.entityStates.some(row => row.instanceId === turn.instanceId && !row.inGrave);
     if (returned) return [];
@@ -192,26 +266,27 @@ export function spendBuried(buried: BuriedTurn[], event: TurnBoundary, after: Ro
  * A turn that could not pass at its own position, for example after an initiative edit, still
  * passes before the next round begins. */
 export function passedTurns(buried: BuriedTurn[], { board, slot }: TurnBoundary): TurnBoundary[] {
-  const steps = new Map<string, TurnBoundary & { initiative: number; rank: number }>();
-  const turns = new Map(buried.map(turn => [turn.instanceId, turn]));
+  const steps = new Map<string, TurnBoundary & { count: number; rank: number }>();
+  const turns = byKey(buried);
   for (const turn of buried) {
-    const { instanceId, initiative } = turn;
+    const { instanceId } = turn;
+    const key = buriedKey(turn);
     const member = board.entityStates.find(row => row.instanceId === instanceId);
     if (!member || member.inReserve) continue;
-    const here = member.inGrave && !slotOf(board, instanceId) && passed(turn, board);
+    const here = member.inGrave && !slotOf(board, key) && passed(turn, board);
     const last = board.currentRound - Number(!here);
     // Whoever is ahead in a tie always has fewer members ahead of it.
     const rank = allAhead(turn, turns).size;
     for (let round = turn.round; round <= last; round++) {
       for (const boundary of ["start", "end"] as const) {
         if (!owes(turn, { round, boundary })) continue;
-        steps.set(`${round}:${instanceId}:${boundary}`, { initiative, rank, boundary, buried: true,
+        steps.set(`${round}:${key}:${boundary}`, { count: rankOf(turn), rank, boundary, buried: true,
           board: { ...board, currentRound: round },
-          slot: { ...slot, id: `actor:${instanceId}`, memberIds: [instanceId] } });
+          slot: { ...slot, id: turn.extra ? extraSlotId(instanceId) : `actor:${instanceId}`, memberIds: [instanceId] } });
       }
     }
   }
   return [...steps.values()].sort((a, b) => a.board.currentRound - b.board.currentRound ||
-    b.initiative - a.initiative || a.rank - b.rank || a.slot.memberIds[0] - b.slot.memberIds[0] ||
-    Number(a.boundary === "end") - Number(b.boundary === "end"));
+    (a.count === b.count ? 0 : b.count - a.count) || a.rank - b.rank || a.slot.memberIds[0] - b.slot.memberIds[0] ||
+    Number(isExtraTurn(a.slot.id)) - Number(isExtraTurn(b.slot.id)) || Number(a.boundary === "end") - Number(b.boundary === "end"));
 }

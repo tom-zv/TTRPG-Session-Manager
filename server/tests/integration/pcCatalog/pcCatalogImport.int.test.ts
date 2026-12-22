@@ -11,7 +11,7 @@ import type { PcCatalogPage } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeature } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
-import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { initialPcBuild, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { corePool, dnd5ePool } from "../../../src/db.js";
 import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";

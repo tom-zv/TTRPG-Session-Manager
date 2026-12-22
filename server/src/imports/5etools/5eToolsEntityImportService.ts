@@ -1,3 +1,5 @@
+import { saveCatalog } from "src/api/compendium/entities/dnd5e/catalogModel.js";
+import { catalogChange, type CatalogReview } from "./catalogReview.js";
 import { audioPool, corePool, dnd5ePool } from "src/db.js";
 import type { PoolConnection } from "mysql2/promise";
 import type { DnD5eEntityWriteDB } from "src/api/compendium/entities/dnd5e/types.js";
@@ -6,6 +8,7 @@ import {
   updateCoreEntity,
 } from "src/api/compendium/entities/entityModel.js";
 import {
+  readEntity,
   insertEntity as insertDnd5eEntity,
   updateEntity as updateDnd5eEntity,
 } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
@@ -35,6 +38,8 @@ export interface FiveEToolsImportOptions {
   force?: boolean;
   /** Upstream commit or input hash, stored in import_revision. */
   revision?: string;
+  /** Trusted offline approvals by entity id. The CLI has no approved batch. */
+  catalogReviews?: ReadonlyMap<number, CatalogReview>;
 }
 
 export interface FiveEToolsImportItemResult {
@@ -125,6 +130,8 @@ export async function import5eToolsEntities(
           if (mode === "skip") await connection.rollback();
           else {
             await refreshEntityOfficial(connection, existing.id, provenance);
+            const change = catalogChange(existing.catalog, provenance);
+            if (change) await saveCatalog(connection, existing.id, change);
             await connection.commit();
           }
           connection.release();
@@ -137,6 +144,12 @@ export async function import5eToolsEntities(
           ? await updateImportedEntity(connection, existing.id, payload)
           : await insertImportedEntity(connection, payload);
         await writeEntityProvenance(connection, entityId, provenance);
+
+        // Force replaces the stat block, but does not grant approval for an edited creature.
+        const review = existing?.locallyEdited ? undefined : options.catalogReviews?.get(entityId);
+        const live = review ? await readEntity(connection, entityId) : undefined;
+        const change = catalogChange(existing?.catalog, provenance, review, live);
+        if (change) await saveCatalog(connection, entityId, change);
 
         await connection.commit();
         connection.release();

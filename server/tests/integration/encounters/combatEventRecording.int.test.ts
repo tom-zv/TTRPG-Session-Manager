@@ -44,7 +44,7 @@ async function setup() {
   const server = await startSocketServer();
   const socket = await server.connect("/encounter", gm.token);
   expect(await emitWithAck(socket, "encounter:join", { encounterId })).toMatchObject({ success: true });
-  const request = (events: DnD5eEncounterEvent[]) => encounterRequest(events, { encounterId });
+  const request = (events: DnD5eEncounterEvent[], baseVersion?: number) => encounterRequest(events, { encounterId, baseVersion });
   const send = (payload: ReturnType<typeof request>) => emitWithAck(socket, "encounter:request", payload) as Promise<SocketAck>;
   const stored = () => dnd5eEncounterSnapshotsModel.getSnapshot(encounterId);
   const logs = () => combatEventsModel.listByEncounterId(encounterId);
@@ -66,7 +66,8 @@ test("Socket batches record ordered running steps and attribute an actor added i
     { type: "setTempHp", values: { targetId: 0, tempHp: 2, source: { kind: "environment" } } },
   ]);
   expect(await send(opening)).toEqual({ success: true });
-  expect(await send(request([turnRequest((await stored())!, (await run())!.runId)]))).toEqual({ success: true });
+  const board = (await stored())!;
+  expect(await send(request([turnRequest(board, (await run())!.runId)], board.version))).toEqual({ success: true });
   const steps: DnD5eEncounterEvent[] = [
     aria,
     { type: "damage", values: { targetId: 0, amount: 14, source: { kind: "combatant", instanceId: 2 } } },

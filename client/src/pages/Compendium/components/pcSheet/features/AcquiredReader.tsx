@@ -1,5 +1,6 @@
 import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { PcFeature, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
+import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { pcDiceLabel, pcFeatureDice } from "shared/domain/encounters/dnd5e/pcFeatureDice.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
 import { jsonDragType } from "src/utils/dragPayload.js";
@@ -271,7 +272,7 @@ export function AcquiredReader({ layout, focusFeatureId, onSelect, toolbarAction
   const needle = q.trim().toLowerCase();
   const referenceCount = entries.filter(entry => entry.reference).length;
   const matched = entries.filter(({ feature }) => !needle || feature.name.toLowerCase().includes(needle)
-    || feature.paragraphs.some(text => text.toLowerCase().includes(needle)));
+    || feature.paragraphs.some(text => stripInlineTags(text).toLowerCase().includes(needle)));
   const groups = groupFeatures(matched.filter(entry => !entry.reference), view, sourceSort);
   const hiddenEntries = sortedFeatures(matched.filter(entry => entry.reference), view === "source" ? sourceSort : "name");
   const expanded = showAll || Boolean(needle);

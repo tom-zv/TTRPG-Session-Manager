@@ -37,6 +37,15 @@ const visiblePositions = `(SELECT JSON_ARRAYAGG(r.position)
   JOIN visible_options target ON target.id = r.target_id AND target.kind = r.target_kind
   WHERE r.option_id = o.id)`;
 
+// stripInlineTags for text read inside a query: a tag becomes its display text, else its name. An option's
+// display text follows its kind. No "?" here, which query() would take for a placeholder.
+const TRIMMED = " *([^{}|]*[^{}| ])";
+const TAG_SQL = [
+  `[{]@option [^{}|]*[|][^{}|]*[|][^{}|]*[|]${TRIMMED}[^{}]*[}]`, `[{]@option${TRIMMED}[^{}]*[}]`,
+  `[{]@[a-z0-9_]+ [^{}|]*[|][^{}|]*[|]${TRIMMED}[^{}]*[}]`, `[{]@[a-z0-9_]+${TRIMMED}[^{}]*[}]`,
+].join("|");
+const plainTextSql = (text: string) => `REGEXP_REPLACE(${text}, '${TAG_SQL}', '$1$2$3$4')`;
+
 function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] }) {
   const conditions: string[] = [];
   const params: Array<string | number> = [];
@@ -90,7 +99,7 @@ function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] })
           )
         ) AS section
         WHERE section.guards IS NOT NULL
-          AND LOCATE(${needle}, CONCAT_WS(' ', section.title, section.rules_text)) > 0
+          AND LOCATE(${needle}, ${plainTextSql("CONCAT_WS(' ', section.title, section.rules_text)")}) > 0
           AND ${guards}
       )
     )`);

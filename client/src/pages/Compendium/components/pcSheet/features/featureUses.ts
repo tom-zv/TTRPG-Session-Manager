@@ -1,5 +1,5 @@
 import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcCostPools } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCostPools } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcSpellResourcePool } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { ResourceScaling } from "./ResourceConfigFields.js";
 import { scalingText } from "./rulesText.js";

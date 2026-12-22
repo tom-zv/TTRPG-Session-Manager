@@ -5,6 +5,7 @@ import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effects
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { rollNpcInitiative, rollPrepHp, rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
+import { additionChanges } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { PrepCommand, PrepPick, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
@@ -18,6 +19,7 @@ import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.j
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { UserDB } from "src/api/users/types.js";
 import { readPrepTemplates } from "src/api/encounters/dnd5e/prepModel.js";
+import { getCombatProfiles, knownScore } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import type { SqlExecutor } from "src/db.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
@@ -65,8 +67,7 @@ async function loadTemplates(db: SqlExecutor, encounterId: number, ids: Set<numb
   const rows = await readPrepTemplates(db, encounter.campaign_id);
   return new Map(rows.filter(row => ids.has(row.templateId)).map(row => {
     const { templateId, role, hp, hpFormula, name, dexterity, partyMember } = row;
-    return [templateId, { role, hp, hpFormula, name, partyMember,
-      dexterity: typeof dexterity === "number" && Number.isSafeInteger(dexterity) && dexterity >= 0 ? dexterity : null }];
+    return [templateId, { role, hp, hpFormula, name, partyMember, dexterity: knownScore(dexterity) }];
   }));
 }
 
@@ -93,9 +94,11 @@ async function planPrep(
   }
 
   const draft = rosterState(structuredClone(state));
-  const ids = new Set(additions.map(pick => pick.templateId));
-  for (const member of draft.entityStates) ids.add(member.templateId);
-  const templates = await loadTemplates(db, state.id, ids);
+  // Only an addition must be offered to this campaign now. Members already here keep their role and
+  // Dexterity after they leave the party list or the catalog.
+  const templates = await loadTemplates(db, state.id, new Set(additions.map(pick => pick.templateId)));
+  const present = await getCombatProfiles([...new Set(draft.entityStates.map(member => member.templateId))], db);
+  const facts = new Map([...templates, ...present.map(({ id, role, dexterity }) => [id, { role, dexterity: dexterity ?? null }] as const)]);
   const events: DnD5eEncounterEvent[] = [];
   function apply(values: ResolvedRosterChange) {
     const event = { type: "rosterChange", values } as const;
@@ -109,6 +112,7 @@ async function planPrep(
     }
   }
 
+  const isPc = (templateId: number) => facts.get(templateId)?.role === "pc";
   const seen = new Set<number>();
   for (const { instanceId, roll } of rolls) {
     const target = draft.entityStates.find(member => member.instanceId === instanceId);
@@ -116,13 +120,10 @@ async function planPrep(
     const group = draft.roster.groups.find(entry => entry.memberIds.includes(instanceId));
     const members = group?.memberIds ?? [instanceId];
     for (const id of members) seen.add(id);
-    if (roll === "missing") {
-      if (target.initiativeEntered) continue;
-      const hasPc = draft.entityStates.some(member => members.includes(member.instanceId) &&
-        templates.get(member.templateId)?.role === "pc");
-      if (hasPc) continue;
-    }
-    const total = rollPrepInitiative(draft, instanceId, templates, roll, rollDie);
+    const hasPc = draft.entityStates.some(member => members.includes(member.instanceId) && isPc(member.templateId));
+    if (hasPc && roll === "reroll") throw new Error("A turn with a player character is never rolled. Enter its initiative");
+    if (roll === "missing" && (hasPc || target.initiativeEntered)) continue;
+    const total = rollPrepInitiative(draft, instanceId, facts, roll, rollDie);
     if (total === null) throw new Error("Enter initiative manually or choose an available NPC roller");
     apply({ type: "initiative", instanceId, initiative: total });
   }
@@ -168,7 +169,9 @@ async function planPrep(
       groups.push({ type: "group", name: group.name, memberIds: members.map(copy => copy.member.instanceId),
         rollerId: roller.member.instanceId });
     }
-    if (initiative === undefined) continue;
+    // An authored roll stands for the companions alone. The table enters the total of a turn with a PC.
+    if (initiative === undefined || (group && initiative === "roll" && members.some(copy => isPc(copy.pick.templateId)) &&
+      !isPc(roller!.pick.templateId))) continue;
     for (const slot of group ? [members] : members.map(copy => [copy])) {
       const total = initiative === "roll"
         ? rollNpcInitiative(templates.get((roller ?? slot[0]).member.templateId), rollDie) : initiative;
@@ -183,8 +186,8 @@ async function planPrep(
   for (const { pick, member, entered } of copies) {
     const { group, affiliation, privateLabel, inReserve } = pick;
     const { name, partyMember } = templates.get(pick.templateId)!;
-    apply({ type: "add", member, name, partyMember, inReserve, initiativeEntered: entered,
-      groupId: group?.kind === "existing" ? group.groupId : undefined });
+    for (const change of additionChanges(draft, { type: "add", member, name, partyMember, inReserve, initiativeEntered: entered,
+      groupId: group?.kind === "existing" ? group.groupId : undefined }, facts)) apply(change);
     if (affiliation || privateLabel) apply({ type: "edit", instanceId: member.instanceId, affiliation, privateLabel });
   }
   for (const group of groups) apply(group);

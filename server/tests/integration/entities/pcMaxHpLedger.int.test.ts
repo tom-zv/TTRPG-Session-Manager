@@ -5,12 +5,14 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type {
-  PcAcquireRequest, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcSheet, PcSheetConflict,
+  PcAcquireRequest, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcSheet, PcSheetConflict,
 } from 'shared/DTO/pcSheets/types.js';
 import { EncounterSocketEvents } from 'shared/sockets/encounters/socketEvents.js';
 import type { SocketAck } from 'shared/sockets/types.js';
-import { pcBuildOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
-import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
+import { outsideFeatureId, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { asiFeatId } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import snapshotModel from 'src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js';
 import encounterService from 'src/api/encounters/encounterService.js';
 import { dnd5ePool } from 'src/db.js';
@@ -559,5 +561,481 @@ describe('maximum HP while a live encounter holds the vitals (catalog-vitals 04,
     expect(saved.vitals.maxHp).toBe(37);
     expect(await made.stored()).toMatchObject({ maximum: 37, credit: 9 });
     expect(species.vitals.maxHp).toBe(31);
+  });
+});
+
+describe('maximum HP when a lowered Constitution modifier leaves surviving levels (build save)', () => {
+  /**
+   * Bruna's numbers on a d8 Dwarf: CON 15, records 8 / 5 / 5, maximum 27. Level 4 is taken first (35), and its +1 is
+   * answered afterwards, on the finished stop, which raises all four levels.
+   */
+  async function bruna(made: Made) {
+    const dwarf = await made.create({ kind: 'species', name: 'Dwarf', description: 'Stout.', metadata: { hitPointBonus: { by: 'level', amount: 1 } } });
+    const tough = await made.create({ kind: 'feat', name: 'Tough', description: 'Hardy.', metadata: { hitPointBonus: { by: 'level', amount: 2 } } });
+    const improvement = await made.create({
+      kind: 'feat', name: 'Hardy Improvement', description: 'Harder.', metadata: { abilityIncreases: [{ ability: 'con', amount: 1 }] },
+    });
+    const records = [record(1, FIGHTER, 8, 'max'), record(2, FIGHTER, 5), record(3, FIGHTER, 5), record(4, FIGHTER, 5)];
+    const initial = await made.read();
+    const three = await made.ok({
+      expectedRevision: initial.revisions.build, build: { ...initial.build, startingClassId: FIGHTER, classes: [fighter(3)], levels: records.slice(0, 3) },
+    });
+    const build = { ...three.build, species: pcBuildOrigin(dwarf) };
+    const species = await made.ok({ expectedRevision: three.revisions.build, build, acquire: [made.take(dwarf, three, build)] });
+    expect(species.vitals.maxHp).toBe(27);
+    const four = await made.ok({
+      expectedRevision: species.revisions.build, entity: { hp: 34 }, build: { ...species.build, classes: [fighter(4)], levels: records },
+    });
+    expect(four.vitals.maxHp).toBe(35);
+
+    const feature: PcFeature = {
+      id: asiFeatId(4) as PcFeatureId, name: improvement.name, category: 'feat', source: { name: improvement.name, catalogId: improvement.id },
+      choices: [], paragraphs: [], acquiredAtLevel: 4,
+    };
+    const answered: PcBuild = { ...four.build, features: [...four.build.features, feature] };
+    // A feat's fixed increase starts unticked in a plan, so it is named here as the stop ticks it.
+    const keys = resolveAcquirePlan(improvement, { build: answered, entity: four.entity, characterLevel: 4, featureId: feature.id })
+      .lines.filter(line => line.kind === 'abilityIncrease').map(line => line.key);
+    const raised = await made.ok({
+      expectedRevision: four.revisions.build, build: answered, acquire: [{ optionId: improvement.id, featureId: feature.id, keys }],
+    });
+    expect([raised.vitals.maxHp, raised.entity.abilityScores.con]).toEqual([39, 16]);
+    return { tough, improvement, raised };
+  }
+
+  test('an increase answered after the level reloads, Undo saves 27 once, and the level retaken with Tough gives 43', async () => {
+    const made = await setup({ con: 15 }, 24);
+    const { tough, improvement } = await bruna(made);
+    const reloaded = await made.read();
+    const undo = resolveChangePlan(reloaded, { kind: 'removeLevels', fromLevel: 4 }, new Map([[improvement.id, improvement]]));
+    // The request's base is 39 − (5 + 3). The save takes 1 from each of three levels and releases the Dwarf's 4th point.
+    expect(undo.entity).toMatchObject({ hp: 31, abilityScores: { con: 15 } });
+
+    // A stale preview is refused and writes nothing.
+    const before = await made.stored();
+    await made.save({ expectedRevision: reloaded.revisions.build - 1, build: undo.build, entity: undo.entity }).expect(409);
+    expect(await made.stored()).toEqual(before);
+
+    const lowered = await made.ok({ expectedRevision: reloaded.revisions.build, build: undo.build, entity: undo.entity });
+    expect([lowered.vitals.maxHp, lowered.entity.abilityScores.con]).toEqual([27, 15]);
+    expect(await made.stored()).toMatchObject({ maximum: 27, credit: 3 });
+    const again = await made.ok({ expectedRevision: lowered.revisions.build, build: (await made.read()).build });
+    expect(again.revisions).toEqual(lowered.revisions);
+
+    const build: PcBuild = { ...again.build, classes: [fighter(4)], levels: [...again.build.levels ?? [], record(4, FIGHTER, 5)] };
+    const retaken = await made.ok({ expectedRevision: again.revisions.build, build, entity: { hp: 34 }, acquire: [made.take(tough, again, build)] });
+    expect(retaken.vitals.maxHp).toBe(43);
+    expect(await made.stored()).toMatchObject({ maximum: 43, credit: 12 });
+  });
+
+  test('an encounter holding the vitals refuses the Undo\'s maximum and keeps every revision', async () => {
+    const made = await setup({ con: 15 }, 24);
+    const { improvement } = await bruna(made);
+    const sockets = await startSocketServer();
+    const encounterId = await encounterService.insertEncounter('dnd5e', {
+      system_id: await encounterService.getSystemId('dnd5e'), campaign_id: made.campaign.id, name: 'Ford', gm_notes: [],
+    }, made.gm.user);
+    const socket = await sockets.connect('/encounter', made.gm.token);
+    expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
+    expect(await emitWithAck(socket, 'encounter:request', encounterRequest([addEntity(made.id), start], { encounterId })) as SocketAck)
+      .toEqual({ success: true });
+    const bound = await made.read();
+    expect(bound.context.authority.kind).toBe('live');
+    const before = await made.stored();
+    const undo = resolveChangePlan(bound, { kind: 'removeLevels', fromLevel: 4 }, new Map([[improvement.id, improvement]]));
+    expect(undo.entity.hp).toBe(31);
+    const refused = await made.save({ expectedRevision: bound.revisions.build, build: undo.build, entity: undo.entity }).expect(409);
+    expect(refused.body).toMatchObject({ reason: 'liveAuthority', sheet: { vitals: { maxHp: 39 } } });
+    expect(await made.stored()).toEqual(before);
+    expect(before).toMatchObject({ maximum: 39, credit: 4 });
+    // A save that gives up the increase alone changes the score, and leaves the maximum to the encounter.
+    const freed = await made.ok({ expectedRevision: bound.revisions.build, build: made.withoutFeature(bound, improvement) });
+    expect(freed.entity.abilityScores.con).toBe(15);
+    expect(await made.stored()).toMatchObject({ maximum: 39 });
+  });
+});
+
+describe('the server moves the maximum with every Constitution increase taken or given up (B fix round)', () => {
+  const conDex = ['con', 'dex'].map(value => ({ value, label: value.toUpperCase() }));
+  const pick = (ability: string, weight?: number): PcFeatureChoice =>
+    ({ key: 'ability', selections: [{ key: ability, label: ability.toUpperCase(), ...(weight ? { weight } : {}) }] });
+  const shown = (sheet: PcSheet) => [sheet.vitals.maxHp, sheet.entity.abilityScores.con];
+  const featureOf = (option: PcCatalogOptionDetail, id: string, choices: PcFeatureChoice[] = []): PcFeature => ({
+    id: id as PcFeatureId, name: option.name, category: 'feat', source: { name: option.name, catalogId: option.id }, choices, paragraphs: [],
+  });
+  const conFeat = (made: Made, name = 'Hardy Improvement') =>
+    made.create({ kind: 'feat', name, description: 'Harder.', metadata: { abilityIncreases: [{ ability: 'con', amount: 1 }] } });
+  const increaseKeys = (option: PcCatalogOptionDetail, sheet: PcSheet, build: PcBuild, featureId?: PcFeatureId, selections?: PcFeatureChoice[]) =>
+    resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 4, ...(featureId && { featureId }), ...(selections && { selections }) })
+      .lines.filter(line => line.kind === 'abilityIncrease').map(line => line.key);
+
+  /** A Fighter with these recorded dice; `hp` is the maximum they leave at the Constitution given. */
+  async function levelled(con: number, hp: number, dice = [8, 5, 5, 5]) {
+    const made = await setup({ con }, hp);
+    const initial = await made.read();
+    const sheet = await made.ok({ expectedRevision: initial.revisions.build, build: { ...initial.build, startingClassId: FIGHTER,
+      classes: [fighter(dice.length)], levels: dice.map((value, index) => record(index + 1, FIGHTER, value, index ? 'average' : 'max')) } });
+    expect(shown(sheet)).toEqual([hp, con]);
+    return { made, sheet };
+  }
+  /** Adds a feat with a fixed +1 CON, as its preview's ticked lines send it: no maximum in the request. */
+  const addFeat = (made: Made, sheet: PcSheet, option: PcCatalogOptionDetail, id = 'feature-hardy') => {
+    const build = { ...sheet.build, features: [...sheet.build.features, featureOf(option, id)] };
+    return made.ok({ expectedRevision: sheet.revisions.build, build,
+      acquire: [{ optionId: option.id, featureId: id, keys: increaseKeys(option, sheet, build, id as PcFeatureId) }] });
+  };
+
+  test('B-R1: a held increase answered DEX → CON → DEX moves 31 to 35 and back, however often, and Undo of its level is right', async () => {
+    const { made, sheet } = await levelled(15, 31);
+    const asi = await made.create({ kind: 'feat', name: 'Even Improvement', description: 'Two points.',
+      choices: [{ key: 'ability', label: 'Increase', kind: 'weightedAbility', distributions: [[2], [1, 1]], values: conDex }] });
+    const id = asiFeatId(4) as PcFeatureId;
+    /** The held feature's changed answer, as Edit choices and Edit feature both save it. */
+    const answer = (current: PcSheet, ability: string) => {
+      const held = current.build.features.some(feature => feature.id === id);
+      const features = held ? current.build.features : [...current.build.features, { ...featureOf(asi, id), acquiredAtLevel: 4 }];
+      return made.ok({ expectedRevision: current.revisions.build, build: { ...current.build, features }, acquire: [{
+        optionId: asi.id, featureId: id, selections: [{ ...pick(ability, 2), distribution: [2] }], keys: [`${asi.id}:abilityIncrease:choice.ability.${ability}`],
+      }] });
+    };
+    let current = await answer(sheet, 'dex');
+    expect(shown(current)).toEqual([31, 15]);
+    for (const [ability, hp, con] of [['con', 35, 17], ['dex', 31, 15], ['con', 35, 17]] as const) {
+      current = await answer(current, ability);
+      expect(shown(current)).toEqual([hp, con]);
+      expect(shown(await made.read())).toEqual([hp, con]);
+    }
+    const undo = resolveChangePlan(current, { kind: 'removeLevels', fromLevel: 4 }, new Map([[asi.id, asi]]));
+    const undone = await made.ok({ expectedRevision: current.revisions.build, build: undo.build, entity: undo.entity });
+    // 8 + 5 + 5 and +2 on three levels.
+    expect(shown(undone)).toEqual([24, 15]);
+    expect(shown(await made.read())).toEqual([24, 15]);
+  });
+
+  test('B-R2: the level whose roll is saved together with the increase counts once: 44, and Undo gives 31', async () => {
+    const { made, sheet } = await levelled(15, 31);
+    const improvement = await conFeat(made);
+    const id = asiFeatId(5) as PcFeatureId;
+    const build: PcBuild = { ...sheet.build, classes: [fighter(5)], levels: [...sheet.build.levels ?? [], record(5, FIGHTER, 6)],
+      features: [...sheet.build.features, { ...featureOf(improvement, id), acquiredAtLevel: 5 }] };
+    // The base is the level's gain at the Constitution held: 31 + 6 + 2. The +1 then moves all five levels.
+    const raised = await made.ok({ expectedRevision: sheet.revisions.build, build, entity: { hp: 39 },
+      acquire: [{ optionId: improvement.id, featureId: id, keys: increaseKeys(improvement, sheet, build, id) }] });
+    expect(shown(raised)).toEqual([44, 16]);
+    const reloaded = await made.read();
+    expect(shown(reloaded)).toEqual([44, 16]);
+    const undo = resolveChangePlan(reloaded, { kind: 'removeLevels', fromLevel: 5 }, new Map([[improvement.id, improvement]]));
+    expect(shown(await made.ok({ expectedRevision: reloaded.revisions.build, build: undo.build, entity: undo.entity }))).toEqual([31, 15]);
+  });
+
+  test('B-R2: a level that arrives without its roll moves nothing; its roll, then an increase, give 44', async () => {
+    const { made, sheet } = await levelled(15, 31);
+    const improvement = await conFeat(made);
+    const waiting: PcLevelRecord = { level: 5, classId: FIGHTER, spells: [] };
+    const five = await made.ok({ expectedRevision: sheet.revisions.build,
+      build: { ...sheet.build, classes: [fighter(5)], levels: [...sheet.build.levels ?? [], waiting] } });
+    expect(shown(five)).toEqual([31, 15]);
+    const rolled = await made.ok({ expectedRevision: five.revisions.build, entity: { hp: 39 },
+      build: { ...five.build, levels: five.build.levels!.map(entry => entry.level === 5 ? record(5, FIGHTER, 6) : entry) } });
+    expect(shown(rolled)).toEqual([39, 15]);
+    expect(shown(await addFeat(made, rolled, improvement))).toEqual([44, 16]);
+  });
+
+  test('B-R3: a player removes, or undoes, an increase whose option the GM hid: 35 back to 31', async () => {
+    const { made, sheet } = await levelled(15, 31);
+    const improvement = await conFeat(made);
+    const hide = (hidden: boolean) =>
+      asToken(made.http.put(`/api/dnd5e/pc-options/${improvement.id}/visibility`), made.gm.token).send({ hidden }).expect(200);
+    const raised = await addFeat(made, sheet, improvement);
+    expect(shown(raised)).toEqual([35, 16]);
+    await hide(true);
+    const hidden = await made.read();
+    const held = hidden.build.features.find(feature => feature.id === 'feature-hardy');
+    expect(held?.source.catalogId).toBeUndefined();
+    const removed = await made.ok({ expectedRevision: hidden.revisions.build, build: { ...hidden.build, features: [] } });
+    expect(shown(removed)).toEqual([31, 15]);
+    expect(shown(await made.read())).toEqual([31, 15]);
+
+    // Undo keeps a feature the player cannot read, so its point stays and only the level's 5 + 3 goes. Removing it then
+    // leaves the three levels at 24.
+    await hide(false);
+    const feature = { ...featureOf(improvement, asiFeatId(4)), acquiredAtLevel: 4 };
+    const build = { ...removed.build, features: [feature] };
+    const again = await made.ok({ expectedRevision: removed.revisions.build, build,
+      acquire: [{ optionId: improvement.id, featureId: feature.id, keys: increaseKeys(improvement, removed, build, feature.id) }] });
+    expect(shown(again)).toEqual([35, 16]);
+    await hide(true);
+    const unread = await made.read();
+    const undo = resolveChangePlan(unread, { kind: 'removeLevels', fromLevel: 4 }, new Map());
+    const undone = await made.ok({ expectedRevision: unread.revisions.build, build: undo.build, entity: undo.entity });
+    expect(shown(undone)).toEqual([27, 16]);
+    expect(shown(await made.ok({ expectedRevision: undone.revisions.build, build: { ...undone.build, features: [] } }))).toEqual([24, 15]);
+  });
+
+  test('B-R4: a level at its floor of 1 gains nothing from a modifier of 0: 12, level 4 with +1 CON gives 19, Undo 12', async () => {
+    // CON 9 (−1): 7 + 1 + 4.
+    const { made, sheet } = await levelled(9, 12, [8, 1, 5]);
+    const improvement = await conFeat(made);
+    const id = asiFeatId(4) as PcFeatureId;
+    const build: PcBuild = { ...sheet.build, classes: [fighter(4)], levels: [...sheet.build.levels ?? [], record(4, FIGHTER, 5)],
+      features: [{ ...featureOf(improvement, id), acquiredAtLevel: 4 }] };
+    const raised = await made.ok({ expectedRevision: sheet.revisions.build, build, entity: { hp: 16 },
+      acquire: [{ optionId: improvement.id, featureId: id, keys: increaseKeys(improvement, sheet, build, id) }] });
+    expect(shown(raised)).toEqual([19, 10]);
+    const undo = resolveChangePlan(raised, { kind: 'removeLevels', fromLevel: 4 }, new Map([[improvement.id, improvement]]));
+    expect(shown(await made.ok({ expectedRevision: raised.revisions.build, build: undo.build, entity: undo.entity }))).toEqual([12, 9]);
+  });
+
+  test('B-R5: a refresh after the lineage stops replacing the species\' +2 CON gives it with its hit points; giving up the species takes both', async () => {
+    const { made, sheet } = await levelled(14, 31);
+    const lineage = await made.create({ kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.', metadata: { replacesParentGrants: ['ability-con'] } });
+    const kin = await made.create({ kind: 'species', name: 'Synthetic Kin', description: 'Kin.', metadata: { abilityIncreases: [{ ability: 'con', amount: 2 }, { ability: 'cha', amount: 1 }] },
+      choices: [{ kind: 'lineage', key: 'lineage', label: 'Lineage', count: 1, optionIds: [lineage.id] }] });
+    const build: PcBuild = { ...sheet.build, species: pcBuildOrigin(kin) };
+    const selections: PcFeatureChoice[] = [{ key: 'lineage', selections: [{ key: String(lineage.id), label: lineage.name, catalogId: lineage.id }] }];
+    const plan = (option: PcCatalogOptionDetail, extra: object = {}) => ({ optionId: option.id, keys: resolveAcquirePlan(option,
+      { build, entity: sheet.entity, characterLevel: 4, ...extra }).lines
+      .filter(line => line.apply && !line.alreadyPresent && (!line.unticked || line.unticked === 'abilityIncrease')).map(line => line.key) });
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build,
+      acquire: [{ ...plan(kin, { selections, options: new Map([[lineage.id, lineage]]) }), selections }, plan(lineage)] });
+    expect(shown(taken)).toEqual([31, 14]);
+
+    await asToken(made.http.put(`/api/dnd5e/pc-options/${lineage.id}`), made.gm.token).send({ kind: 'lineage', name: 'Synthetic Reed', description: 'Reed.' }).expect(200);
+    const feature = taken.build.features.find(entry => entry.source.catalogId === lineage.id)!;
+    const refresh = (current: PcSheet) =>
+      made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: current.revisions.build } });
+    const refreshed = (await refresh(taken).expect(200)).body as PcSheet;
+    expect(shown(refreshed)).toEqual([35, 16]);
+    // A second refresh, and the stale one again, move nothing.
+    expect(shown((await refresh(refreshed).expect(200)).body as PcSheet)).toEqual([35, 16]);
+    await refresh(taken).expect(409);
+    expect(shown(await made.read())).toEqual([35, 16]);
+
+    const swap = resolveChangePlan(refreshed, { kind: 'species' }, new Map([[kin.id, kin], [lineage.id, lineage]]));
+    const swapped = await made.ok({ expectedRevision: refreshed.revisions.build, build: swap.build, entity: swap.entity });
+    expect(shown(swapped)).toEqual([31, 14]);
+  });
+
+  test('a custom background feat turned off at Origin takes its hit points: 35 back to 31', async () => {
+    const { made, sheet } = await levelled(15, 31);
+    const improvement = await conFeat(made);
+    const background = await made.create({ kind: 'background', name: 'Synthetic Ferrier', description: 'Ferries.' });
+    const id = 'feature-other' as PcFeatureId;
+    const build: PcBuild = { ...sheet.build, background: { ...pcBuildOrigin(background), custom: { feat: id } }, features: [featureOf(improvement, id)] };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build,
+      acquire: [{ optionId: improvement.id, featureId: id, keys: increaseKeys(improvement, sheet, build, id) }] });
+    expect(shown(taken)).toEqual([35, 16]);
+    const off: PcBuild = { ...taken.build, background: { ...taken.build.background! }, features: [] };
+    delete off.background!.custom;
+    expect(shown(await made.ok({ expectedRevision: taken.revisions.build, build: off }))).toEqual([31, 15]);
+    expect(shown(await made.read())).toEqual([31, 15]);
+  });
+
+  test('a typed maximum stays as typed, a typed Constitution moves none, and one typed with a removal counts only the removal', async () => {
+    const { made, sheet } = await levelled(15, 31);
+    const improvement = await conFeat(made);
+    const build = { ...sheet.build, features: [featureOf(improvement, 'feature-hardy')] };
+    const typed = await made.ok({ expectedRevision: sheet.revisions.build, build, entity: { hp: 40 }, typedMaximum: true,
+      acquire: [{ optionId: improvement.id, featureId: 'feature-hardy', keys: increaseKeys(improvement, sheet, build, 'feature-hardy' as PcFeatureId) }] });
+    expect(shown(typed)).toEqual([40, 16]);
+    const scores = typed.entity.abilityScores;
+    const score = await made.ok({ expectedRevision: typed.revisions.build, build: typed.build, entity: { abilityScores: { ...scores, con: 18 } } });
+    expect(shown(score)).toEqual([40, 18]);
+    // 18 lowered to 15 while the feat goes: one point is the feat's, which takes 4 (+3 → +2). The other two were typed and take none.
+    const lowered = await made.ok({ expectedRevision: score.revisions.build, build: { ...score.build, features: [] }, entity: { abilityScores: { ...scores, con: 15 } } });
+    expect(shown(lowered)).toEqual([36, 15]);
+  });
+
+  test('a confirmed maximum is held against the server\'s own move: another number is 409 stale and writes nothing', async () => {
+    const { made, sheet } = await levelled(15, 31);
+    const improvement = await conFeat(made);
+    const build = { ...sheet.build, features: [featureOf(improvement, 'feature-hardy')] };
+    const body = { expectedRevision: sheet.revisions.build, build,
+      acquire: [{ optionId: improvement.id, featureId: 'feature-hardy', keys: increaseKeys(improvement, sheet, build, 'feature-hardy' as PcFeatureId) }] };
+    const before = await made.stored();
+    await made.save({ ...body, confirmedMaximum: { maximum: 31, credit: 0 } }).expect(409);
+    expect(await made.stored()).toEqual(before);
+    expect(shown(await made.ok({ ...body, confirmedMaximum: { maximum: 35, credit: 0 } }))).toEqual([35, 16]);
+  });
+
+  // Fix round 2: the bodies of the client's table ("a confirmed save is never refused over its maximum") with the same
+  // numbers: 40 at CON 15, 44 at CON 16 or 17, and 31 without level 4's 7.
+  const DICE = [10, 8, 7, 7];
+  const LINEAGE_FEAT = 'custom-lineage-feat';
+
+  test.each([
+    ['leaves the modifier', 16, 44, [44, 17], 44],
+    ['takes the modifier', 15, 40, [44, 16], 40],
+  ])('B-R6: a changed species feat whose point %s is released once, and the confirmed maximum is accepted', async (_, con, hp, held, confirmed) => {
+    const { made, sheet } = await levelled(con, hp, DICE);
+    const boon = await conFeat(made, 'Hardy Boon');
+    const lucky = await made.create({ kind: 'feat', name: 'Lucky', description: 'Luck.' });
+    const lineage = await made.create({ kind: 'species', name: 'Wandering Kin', description: 'Kin.',
+      choices: [{ key: LINEAGE_FEAT, kind: 'feat', label: 'Choose a feat', count: 1, filter: { families: [] } }] });
+    const options = new Map([boon, lucky, lineage].map(option => [option.id, option]));
+    const answer = (current: PcSheet, build: PcBuild, pickOf: PcCatalogOptionDetail): PcAcquireRequest[] => {
+      const selections: PcFeatureChoice[] = [{ key: LINEAGE_FEAT, selections: [{ key: String(pickOf.id), label: pickOf.name, catalogId: pickOf.id }] }];
+      const keys = (option: PcCatalogOptionDetail, extra: object = {}) => resolveAcquirePlan(option, { build, entity: current.entity, characterLevel: 4, options, ...extra })
+        .lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      return [{ optionId: lineage.id, selections, keys: keys(lineage, { selections }) }, ...pickOf === boon ? [{ optionId: boon.id, keys: increaseKeys(boon, current, build) }] : []];
+    };
+    const build: PcBuild = { ...sheet.build, species: pcBuildOrigin(lineage) };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build, acquire: answer(sheet, build, boon) });
+    expect(shown(taken)).toEqual(held);
+    const changed = await made.ok({ expectedRevision: taken.revisions.build, build: taken.build, acquire: answer(taken, taken.build, lucky),
+      confirmedMaximum: { maximum: confirmed, credit: 0 } });
+    expect(shown(changed)).toEqual([confirmed, con]);
+    expect(changed.build.features.map(feature => feature.name)).toEqual(['Lucky']);
+    expect(shown(await made.read())).toEqual([confirmed, con]);
+  });
+
+  test.each([
+    ['both points off the score it sends', 15, { maximum: 40, credit: 0 }],
+    ['only the split off it, the feat being unread', 16, undefined],
+  ])('B-R7: a typed background linked with %s ends at 40 and CON 15', async (_, sent, confirmedMaximum) => {
+    const { made, sheet } = await levelled(15, 40, DICE);
+    const boon = await conFeat(made, 'Hardy Boon');
+    const harbor = await made.create({ kind: 'background', name: 'Harbor Hand', description: 'Docks.' });
+    const id = 'feature-boon' as PcFeatureId;
+    const build: PcBuild = { ...sheet.build, features: [featureOf(boon, id)], background: { name: 'Quarry Hand', custom: { feat: id,
+      abilities: [{ ability: 'con', amount: 1 }, { ability: 'str', amount: 1 }, { ability: 'wis', amount: 1 }] } } };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build,
+      acquire: [{ optionId: boon.id, featureId: id, keys: increaseKeys(boon, sheet, build, id) }] });
+    expect(shown(taken)).toEqual([44, 17]);
+    const { str, wis } = sheet.entity.abilityScores;
+    const linked = await made.ok({ expectedRevision: taken.revisions.build, build: { ...taken.build, background: pcBuildOrigin(harbor), features: [] },
+      entity: { abilityScores: { ...taken.entity.abilityScores, con: sent, str, wis } }, ...(confirmedMaximum && { confirmedMaximum }) });
+    expect(shown(linked)).toEqual([40, 15]);
+    expect(linked.entity.abilityScores).toEqual(sheet.entity.abilityScores);
+  });
+
+  test('B-R8: Undo of an answer whose choice the GM removed gives back its stored weight, and the confirmed 31 is accepted', async () => {
+    const { made, sheet } = await levelled(15, 40, DICE);
+    const text = { kind: 'feat' as const, name: 'Steeled', description: 'Two points.' };
+    const steeled = await made.create({ ...text, choices: [{ key: 'ability', label: 'Increase', kind: 'weightedAbility', distributions: [[2], [1, 1]], values: conDex }] });
+    const id = asiFeatId(4) as PcFeatureId;
+    const build = { ...sheet.build, features: [{ ...featureOf(steeled, id), acquiredAtLevel: 4 }] };
+    const raised = await made.ok({ expectedRevision: sheet.revisions.build, build, acquire: [{
+      optionId: steeled.id, featureId: id, selections: [{ ...pick('con', 2), distribution: [2] }], keys: [`${steeled.id}:abilityIncrease:choice.ability.con`],
+    }] });
+    expect(shown(raised)).toEqual([44, 17]);
+    await asToken(made.http.put(`/api/dnd5e/pc-options/${steeled.id}`), made.gm.token).send({ ...text, choices: [] }).expect(200);
+    const current = await made.read();
+    const now = (await asToken(made.http.get(`/api/dnd5e/pc-options/${steeled.id}?campaignId=${made.campaign.id}`), made.owner.token).expect(200)).body as PcCatalogOptionDetail;
+    expect(now.choices).toEqual([]);
+    const undo = resolveChangePlan(current, { kind: 'removeLevels', fromLevel: 4 }, new Map([[steeled.id, now]]));
+    const undone = await made.ok({ expectedRevision: current.revisions.build, build: undo.build, entity: undo.entity, confirmedMaximum: { maximum: 31, credit: 0 } });
+    expect(shown(undone)).toEqual([31, 15]);
+  });
+
+  test('B-R9: a level moved to another class during an encounter keeps its roll, its record and every revision', async () => {
+    const { made, sheet } = await levelled(15, 40, DICE);
+    const two = await made.ok({ expectedRevision: sheet.revisions.build, build: { ...sheet.build,
+      classes: [fighter(3), { id: WIZARD, origin: { name: 'Wizard' }, level: 1, hitDie: 6 }],
+      levels: sheet.build.levels!.map(entry => entry.level === 2 ? { ...entry, classId: WIZARD } : entry) } });
+    const sockets = await startSocketServer();
+    const encounterId = await encounterService.insertEncounter('dnd5e', {
+      system_id: await encounterService.getSystemId('dnd5e'), campaign_id: made.campaign.id, name: 'Ford', gm_notes: [],
+    }, made.gm.user);
+    const socket = await sockets.connect('/encounter', made.gm.token);
+    expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
+    expect(await emitWithAck(socket, 'encounter:request', encounterRequest([addEntity(made.id), start], { encounterId })) as SocketAck).toEqual({ success: true });
+    const bound = await made.read();
+    const before = await made.stored();
+    const move = resolveChangePlan(bound, { kind: 'class', level: 4, toClassId: WIZARD }, new Map());
+    expect(move.entity.hp).toBe(31);
+    const refused = await made.save({ expectedRevision: bound.revisions.build, build: move.build, entity: move.entity }).expect(409);
+    expect(refused.body).toMatchObject({ reason: 'liveAuthority' });
+    const kept = await made.stored();
+    expect(kept).toEqual(before);
+    expect(kept.build.levels?.at(-1)).toEqual(two.build.levels?.at(-1));
+    expect(kept.build.levels?.at(-1)?.hp?.value).toBe(7);
+  });
+
+  test('B-R10: a species whose −2 CON goes gives its hit points back: 40 to 44, as confirmed', async () => {
+    const { made, sheet } = await levelled(16, 44, DICE);
+    const glassborn = await made.create({ kind: 'species', name: 'Glassborn', description: 'Thin.', metadata: { abilityIncreases: [{ ability: 'con', amount: -2 }] } });
+    const build: PcBuild = { ...sheet.build, species: pcBuildOrigin(glassborn) };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: glassborn.id, keys: increaseKeys(glassborn, sheet, build) }] });
+    expect(shown(taken)).toEqual([40, 14]);
+    const swap = resolveChangePlan(taken, { kind: 'species', to: { name: 'Typed Kin' } }, new Map([[glassborn.id, glassborn]]));
+    const swapped = await made.ok({ expectedRevision: taken.revisions.build, build: swap.build, entity: { abilityScores: swap.entity.abilityScores },
+      confirmedMaximum: { maximum: 44, credit: 0 } });
+    expect(shown(swapped)).toEqual([44, 16]);
+  });
+
+  test('a base lowered at Origin beside a custom feat turned off pays for none of its point: CON 16 to 13, 44 to 36', async () => {
+    const { made, sheet } = await levelled(15, 40, DICE);
+    const boon = await conFeat(made, 'Hardy Boon');
+    const ferry = await made.create({ kind: 'background', name: 'Ferry Hand', description: 'Ferries.' });
+    const id = 'feature-boon' as PcFeatureId;
+    const base = sheet.entity.abilityScores;
+    const build: PcBuild = { ...sheet.build, originScores: { method: 'manual', base }, background: { ...pcBuildOrigin(ferry), custom: { feat: id } }, features: [featureOf(boon, id)] };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: boon.id, featureId: id, keys: increaseKeys(boon, sheet, build, id) }] });
+    expect(shown(taken)).toEqual([44, 16]);
+    const background = { ...taken.build.background! };
+    delete background.custom;
+    // As Origin sends it: the base moved to 14, the score its own two points leave, which costs 4 of the 44.
+    const lowered = await made.ok({ expectedRevision: taken.revisions.build,
+      build: { ...taken.build, background, features: [], originScores: { method: 'manual', base: { ...base, con: 13 } } },
+      entity: { hp: 40, abilityScores: { ...taken.entity.abilityScores, con: 14 } }, confirmedMaximum: { maximum: 36, credit: 0 } });
+    expect(shown(lowered)).toEqual([36, 13]);
+  });
+
+  test.each([
+    ['species', 'a feat that gives none', false, [31, 15]], ['species', 'a feat that gives the same', true, [34, 16]],
+    ['class', 'a feat that gives none', false, [31, 15]], ['class', 'a feat that gives the same', true, [34, 16]],
+  ] as const)('B-R11: the %s choice reset from an outside feat to %s saves the confirmed maximum', async (owner, _, gives, expected) => {
+    // Three levels at CON 15: 10 + 8 + 7 + 3 × 2 = 31. The outside feat's point makes it 34 at 16.
+    const { made, sheet } = await levelled(15, 31, [10, 8, 7]);
+    const boon = await conFeat(made, 'Hardy Boon');
+    const standard = gives ? await conFeat(made, 'Grit') : await made.create({ kind: 'feat', name: 'Lucky', description: 'Luck.' });
+    const asks = await made.create({ kind: owner, name: 'Versa', description: 'Versatile.',
+      choices: [{ key: 'talent', kind: 'feat', label: 'Talent', count: 1, filter: { families: [] } }] });
+    const options = new Map([boon, standard, asks].map(option => [option.id, option]));
+    const decision = `${owner === 'species' ? 'origin' : 'level:1'}:line:${asks.id}:feature:choice.talent`;
+    const outside = outsideFeatureId(decision);
+    const linked: PcBuild = owner === 'species' ? { ...sheet.build, species: pcBuildOrigin(asks) }
+      : { ...sheet.build, classes: [{ ...sheet.build.classes[0], origin: pcBuildOrigin(asks) }] };
+    const build: PcBuild = { ...linked, features: [featureOf(boon, outside)], customNotes: [{ decision, kind: 'outsideList', label: 'Talent: Hardy Boon (outside the list)' }] };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build,
+      acquire: [{ optionId: boon.id, featureId: outside, keys: increaseKeys(boon, sheet, build, outside) }] });
+    expect(shown(taken)).toEqual([34, 16]);
+
+    // As both stops send it: the outside feat and its note are off the build, no score, no maximum of its own.
+    const reset: PcBuild = { ...taken.build, features: taken.build.features.filter(feature => feature.id !== outside) };
+    delete reset.customNotes;
+    const classId = owner === 'class' ? { classId: FIGHTER } : {};
+    const selections: PcFeatureChoice[] = [{ key: 'talent', selections: [{ key: String(standard.id), label: standard.name, catalogId: standard.id }] }];
+    const keys = resolveAcquirePlan(asks, { build: reset, entity: taken.entity, characterLevel: 3, options, selections, ...classId })
+      .lines.filter(line => line.kind === 'feature' && line.apply && !line.alreadyPresent).map(line => line.key);
+    const request = { expectedRevision: taken.revisions.build, build: reset,
+      acquire: [{ optionId: asks.id, selections, keys, ...classId }, ...gives ? [{ optionId: standard.id, keys: increaseKeys(standard, taken, reset), ...classId }] : []] };
+    const saved = await made.ok({ ...request, confirmedMaximum: { maximum: expected[0], credit: 0 } });
+    expect(shown(saved)).toEqual(expected);
+    const reloaded = await made.read();
+    expect(shown(reloaded)).toEqual(expected);
+    expect(reloaded.build.features.map(feature => feature.name)).toEqual([standard.name]);
+    expect(reloaded.build.customNotes).toBeUndefined();
+  });
+
+  test('B-R2, known: an increase saved before an open level\'s roll counts that level too, so the total is 45 and Undo gives 32', async () => {
+    // Fighter 3 at CON 15 with 31, level 4 taken without its roll. A level held without a roll moves with the modifier,
+    // because its hit points may be in the maximum already. The roll then adds its own + 3: one point over the 44 that
+    // roll-first gives. Recorded, not wanted: step B2 marks outstanding rolls on new records.
+    const { made, sheet } = await levelled(15, 31, [8, 9, 8]);
+    const improvement = await conFeat(made);
+    const waiting = await made.ok({ expectedRevision: sheet.revisions.build,
+      build: { ...sheet.build, classes: [fighter(4)], levels: [...sheet.build.levels ?? [], { level: 4, classId: FIGHTER, spells: [] }] } });
+    const id = asiFeatId(4) as PcFeatureId;
+    const build: PcBuild = { ...waiting.build, features: [{ ...featureOf(improvement, id), acquiredAtLevel: 4 }] };
+    const raised = await made.ok({ expectedRevision: waiting.revisions.build, build,
+      acquire: [{ optionId: improvement.id, featureId: id, keys: increaseKeys(improvement, waiting, build, id) }] });
+    expect(shown(raised)).toEqual([35, 16]);
+    const rolled = await made.ok({ expectedRevision: raised.revisions.build, entity: { hp: 45 },
+      build: { ...raised.build, levels: raised.build.levels!.map(entry => entry.level === 4 ? record(4, FIGHTER, 7) : entry) } });
+    expect(shown(rolled)).toEqual([45, 16]);
+    const undo = resolveChangePlan(rolled, { kind: 'removeLevels', fromLevel: 4 }, new Map([[improvement.id, improvement]]));
+    expect(shown(await made.ok({ expectedRevision: rolled.revisions.build, build: undo.build, entity: undo.entity }))).toEqual([32, 15]);
   });
 });

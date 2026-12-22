@@ -21,6 +21,7 @@ const encounter = {
   description: "", location: "", difficulty: "", createdAt: "2026-11-01",
 } as const;
 const scout: DnD5eEntityDetails = {
+  catalog: { revision: 2, roles: { kind: "manual", value: [{ role: "Artillery", evidence: "Long-range shots" }, { role: "Controller", evidence: "Hook pulls enemies" }] } },
   templateId: 100, name: "Scout", role: "creature", controllerUserIds: [2], controllerRevision: 3,
   createdAt: "2026-01-01", source: "homebrew", imported: false, locallyEdited: false, ac: 15, hp: 10,
   speeds: { walk: 30 }, size: "medium", alignment: "neutral",
@@ -123,4 +124,16 @@ test("a PC without a sheet shows board vitals and conditions without a stat bloc
   expect(host).toHaveTextContent("6 / 10 +2 temp");
   expect(within(host).getByRole("button", { name: /Manage.*Prone/ })).toBeVisible();
   expect(host).not.toHaveTextContent(/Watchful|Hook|SAVE/);
+});
+
+test("tactical reasoning is available only from the GM reader and stays off initiative", async () => {
+  const user = board();
+  const toggle = await screen.findByRole("button", { name: "Artillery / Controller" });
+  expect(inspector().getByRole("button", { name: "Artillery / Controller" })).toBe(toggle);
+  expect(screen.getByText(/Hook pulls enemies/)).not.toBeVisible();
+  await user.click(toggle);
+  expect(screen.getByText(/Long-range shots/)).toBeVisible();
+  expect(screen.getByText(/Hook pulls enemies/)).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
 });

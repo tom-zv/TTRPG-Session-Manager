@@ -5,7 +5,12 @@
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireEntity, PcAcquireRequest, PcBuild, PcPlayState, PcSheet, PcSheetContext, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { applyAcquireLines, pcAcquireOwner, pcWithOriginAnswers, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { isPcBuildOriginRef, pcAcquireOwner, pcOriginAt, pcWithOriginAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcWithoutDisplacedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import { pcAbilityAward, pcReleaseAbilityAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { persistentContext } from "./fixtures.js";
@@ -54,6 +59,13 @@ export const realOptions = (options: readonly PcCatalogOptionDetail[] = realCata
  * requested line applied by the shared `applyAcquireLines` (which names the choice a feature was acquired for).
  */
 export function acquireAsServer(build: PcBuild, entity: DnD5eEntityDetails, requests: readonly PcAcquireRequest[], options: ReadonlyMap<number, PcCatalogOptionDetail>): PcBuild {
+  return acquiredAsServer(build, entity, requests, options, build).build;
+}
+
+/** `acquireAsServer` with the scores it leaves: a displaced pick and a replaced award of the `stored` build give theirs back first. */
+export function acquiredAsServer(
+  build: PcBuild, entity: DnD5eEntityDetails, requests: readonly PcAcquireRequest[], options: ReadonlyMap<number, PcCatalogOptionDetail>, stored: PcBuild,
+): { build: PcBuild; entity: PcAcquireEntity } {
   let current = build;
   let state: PcAcquireEntity = { abilityScores: entity.abilityScores, speeds: entity.speeds, senses: entity.senses };
   let ids = 0;
@@ -67,6 +79,14 @@ export function acquireAsServer(build: PcBuild, entity: DnD5eEntityDetails, requ
     }
     const owner = pcAcquireOwner(option, { build: current, classId: request.classId, featureId: request.featureId });
     if (owner && request.selections) current = pcWithOriginAnswers(current, owner, request.selections);
+    if (isPcBuildOriginRef(owner) && request.selections) {
+      const selected = pcSelectedBranches(option, request.selections, pcOriginAt(current, owner)?.choices ?? []);
+      ({ build: current, entity: state } = pcWithoutDisplacedBranches({ build: current, entity: state }, owner, option, selected, { answers: request.selections, options }));
+    }
+    const answers = current.features.find(feature => feature.id === held?.id)?.choices ?? [];
+    const replaced = held && stored.features.find(feature => feature.id === held.id)?.choices.filter(old => pcAbilityAward(option, old.key)
+      && answers.some(answer => answer.key === old.key && JSON.stringify(answer) !== JSON.stringify(old)));
+    if (held && replaced?.length) ({ build: current, entity: state } = pcReleaseAbilityAnswers({ build: current, entity: state }, `feature:${held.id}`, held.source, option, replaced));
     const context = {
       build: current, entity: state, characterLevel: pcTotalLevel(current), ...(request.classId ? { classId: request.classId } : {}),
       ...(request.featureId ? { featureId: request.featureId } : {}), ...(request.selections ? { selections: request.selections } : {}),
@@ -76,5 +96,5 @@ export function acquireAsServer(build: PcBuild, entity: DnD5eEntityDetails, requ
       ? [[key, { name: apply.spell.name, level: 1 } as Omit<PcSpell, "id" | "availability">] as const] : []));
     ({ build: current, entity: state } = applyAcquireLines(option, context, lines, { options, spells, newId: prefix => `saved-${prefix}-${++ids}` }));
   }
-  return current;
+  return { build: current, entity: state };
 }

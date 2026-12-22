@@ -1,9 +1,11 @@
+import { useUnreadLoss } from "../build/useConstitutionVitals.js";
 import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
+import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcHitPointBonus, pcOwedHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -259,7 +261,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // come with the acquire) against what its source held before the level.
   const spellEntry = ready && !manualClass ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
   const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, modifier(score)])) as Record<PcAbility, number>;
-  const spellAsk = catalog && spellEntry ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds) : undefined;
+  const spellClass = preview.nodes.find(node => node.option.id === spellEntry?.origin.catalogId)?.option;
+  const spellAsk = catalog && spellEntry
+    ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds, spellClass) : undefined;
   const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
   const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;
@@ -267,8 +271,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const addedSpellIds = spellAsk ? classSpellAdditions(spellsTaken).flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
   // A typed class without a chosen die has none: no number is shown until it is chosen (X22).
   const faces = state.newClass && state.newClass.hitDie === undefined ? undefined : nextEntry?.hitDie;
-  const conBefore = modifier(sheet.entity.abilityScores.con);
-  const conAfter = modifier(preview.entity.abilityScores.con);
+  const { con: heldCon } = sheet.entity.abilityScores;
+  const { con: nextCon } = preview.entity.abilityScores;
+  const [conBefore, conAfter] = [modifier(heldCon), modifier(nextCon)];
   // A first level sets the maximum: the class maximum (the Hit Die's faces), or the stored one kept.
   const keepMaximum = firstLevel && state.hitPoints.method === "keep";
   // "Type a total" (design §5): the maximum as a number, stored with a `typedValue` note on `hp`. The record
@@ -282,21 +287,26 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     && totalValue >= PLAYER_CHARACTER_LIMITS.hp[0] && totalValue <= PLAYER_CHARACTER_LIMITS.hp[1];
   const hpMethod: NonNullable<PcLevelRecord["hp"]>["method"] | undefined = typedTotal ? "manual" : firstLevel ? (keepMaximum ? undefined : "max")
     : state.hitPoints.method === "max" || state.hitPoints.method === "keep" || state.hitPoints.method === "total" ? undefined : state.hitPoints.method;
-  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - sheet.entity.hp - owedHp - conAfter - (conAfter - conBefore) * level) : undefined)
+  /** The maximum of the levels already held, at the Constitution this level leaves. */
+  const earlierMaximum = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, heldCon, nextCon);
+  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - earlierMaximum - owedHp - conAfter) : undefined)
     : hpMethod === "max" ? faces
       : hpMethod === "average" ? (faces ? average(faces) : undefined) : Number(state.hitPoints.value);
   const validRoll = typedTotal ? validTotal
     : hpMethod !== undefined && rolled !== undefined && Number.isInteger(rolled) && rolled >= 1 && (!faces || rolled <= faces);
-  const gained = typedTotal ? (validTotal ? totalValue - sheet.entity.hp : undefined)
-    : !firstLevel && validRoll && rolled !== undefined ? Math.max(1, rolled + conAfter) + (conAfter - conBefore) * level : undefined;
-  const newMaximum = typedTotal ? (validTotal ? totalValue : undefined) : firstLevel
-    ? (validRoll && rolled !== undefined ? Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(1, rolled + conAfter)) : undefined)
-    : gained !== undefined ? Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained) : undefined;
+  // The level is sent at the Constitution held. The save then moves every level, this one too, for an increase taken with it.
+  const levelRecord: PcLevelRecord | undefined = nextEntry && hpMethod && validRoll && rolled !== undefined
+    ? { level: total + 1, classId: nextEntry.id, hp: { method: hpMethod, value: rolled }, spells: [] } : undefined;
+  const baseHp = typedTotal ? (validTotal ? totalValue : undefined)
+    : levelRecord && rolled !== undefined ? Math.min(PLAYER_CHARACTER_LIMITS.hp[1], (firstLevel ? 0 : sheet.entity.hp) + Math.max(1, rolled + conBefore)) : undefined;
+  const newMaximum = typedTotal || baseHp === undefined ? baseHp
+    : pcConstitutionHitPoints(baseHp, previous, { ...next, levels: [...(previous.levels ?? []), ...(levelRecord ? [levelRecord] : [])] }, heldCon, nextCon);
   const bound = isBound(context);
   const movedOn = total > state.startLevel;
   const newLevel = total + 1;
   const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
-  const vitals = previewVitals(sheet, preview, state.answers, newMaximum, typedTotal);
+  const lostHere = useUnreadLoss(sheet, preview.build);
+  const vitals = previewVitals(sheet, preview, state.answers, newMaximum, typedTotal, lostHere.unread);
   const { maximum } = vitals;
   const maximumChanges = ready && !preview.loading && (newMaximum !== undefined || keepMaximum) && maximum !== sheet.entity.hp;
   const sources = vitals.hpSources.length ? ` (${vitals.hpSources.join(", ")})` : "";
@@ -307,13 +317,13 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   ]);
 
   const submit = async () => {
-    if (!ready || preview.loading || spellData.reading || command.locked || blocked) return;
+    if (!ready || preview.loading || lostHere.loading || spellData.reading || command.locked || blocked) return;
     const problems = [
       ...(preview.invalid ? ["Finish or clear the half-answered choices."] : []),
       ...(spellData.missing.length > 0 ? [`${spellData.missing.join(", ")} could not be read from the Compendium: pick again or clear ${spellData.missing.length === 1 ? "it" : "them"} in Spells.`] : []),
       ...(nextEntry && state.newClass && state.newClass.hitDie === undefined ? [`Choose a Hit Die for ${nextEntry.origin.name}.`] : []),
       // A first level without a Hit Die is already asked for one above.
-      ...(!bound && !firstLevel && gained === undefined
+      ...(!bound && !firstLevel && newMaximum === undefined
         ? [typedTotal ? `Enter a maximum from ${PLAYER_CHARACTER_LIMITS.hp[0]} to ${PLAYER_CHARACTER_LIMITS.hp[1]}.`
           : faces ? `Enter hit points from 1 to ${faces}.` : "Enter the hit points gained."] : []),
     ];
@@ -344,7 +354,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       expectedRevision: sheet.revisions.build,
       // The class spells go into the class's source in this save; a class acquired here finds that source.
       build: spellAsk ? withClassSpells(levelled, spellAsk, spellsTaken) : levelled,
-      ...(!bound && newMaximum !== undefined ? { entity: { hp: newMaximum }, ...(typedTotal ? { typedMaximum: true as const } : {}) } : {}),
+      ...(!bound && baseHp !== undefined ? { entity: { hp: baseHp }, ...(typedTotal ? { typedMaximum: true as const } : {}) } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
     const decoded = validatePcBuildSave(change);
@@ -806,11 +816,11 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
         </div>
         {typedTotal && <p className={styles.muted}>Enter the whole maximum, including all benefits.</p>}
         <p className={styles.result} aria-live="polite">
-          {gained === undefined ? (typedTotal ? "Maximum HP stays until the total is entered." : "Maximum HP stays until the roll is entered.")
+          {newMaximum === undefined ? (typedTotal ? "Maximum HP stays until the total is entered." : "Maximum HP stays until the roll is entered.")
             : typedTotal ? `Maximum HP ${sheet.entity.hp} → ${maximum}, the whole maximum including benefits.`
             : `Maximum HP ${sheet.entity.hp} → ${maximum}`
               + ` (${rolled} ${conText}`
-              + `${conAfter !== conBefore ? `, ${conAfter > conBefore ? "+" : "−"}${Math.abs(conAfter - conBefore) * level} for earlier levels` : ""}).`}
+              + `${conAfter !== conBefore ? `, ${earlierMaximum < sheet.entity.hp ? "−" : "+"}${Math.abs(earlierMaximum - sheet.entity.hp)} for earlier levels` : ""}).`}
         </p>
       </>
     ),
@@ -900,7 +910,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
           <Button
             type="submit"
             variant="primary"
-            disabled={!ready || movedOn || command.locked || preview.loading || spellData.reading || blocked !== undefined}
+            disabled={!ready || movedOn || command.locked || preview.loading || lostHere.loading || spellData.reading || blocked !== undefined}
             loading={command.pending}
             aria-describedby={blocked || !ready ? blockedId : undefined}
           >

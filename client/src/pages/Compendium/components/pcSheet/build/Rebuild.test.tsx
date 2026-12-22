@@ -1,11 +1,16 @@
 import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
+import type { ItemRef } from "shared/domain/dnd5e/item.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcManualPoolId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
-import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigin, pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
@@ -17,6 +22,11 @@ import { BuildView } from "./BuildView.js";
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
+  // Items the option text links are looked up in the library; none are in it, so each shows its plain name.
+  server.use(http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+    const { refs } = (await request.json()) as { refs: ItemRef[] };
+    return json({ results: refs.map(ref => ({ ref, item: null })) });
+  }));
 });
 
 // A second college alongside the imported College of Lore. Its second feature arrives three levels later.
@@ -70,7 +80,7 @@ function renderBuild(sheet: PcSheet, saveBuild?: RenderSheetOptions["saveBuild"]
   const catalog = createFakeCatalog({ options });
   const { recorder } = renderSheet(
     <PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
-    { sheet, saveBuild: saveBuild ?? ((change, current) => saveLocally(current, {
+    { sheet, providers: { user: testUser() }, saveBuild: saveBuild ?? ((change, current) => saveLocally(current, {
       ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], realOptions(options)),
     })) },
   );

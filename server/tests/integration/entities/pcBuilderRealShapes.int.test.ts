@@ -4,7 +4,9 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import { pcBuildOrigin, pcCatalogOrigin, resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire.js';
+import { pcBuildOrigin, pcCatalogOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
+import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcTotalLevel } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import { dnd5ePool } from 'src/db.js';
@@ -57,8 +59,7 @@ function normalizer(ids: Ids) {
   return walk;
 }
 
-async function setup() {
-  const plan = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ['XPHB', 'SCAG'] }));
+async function setup(plan = buildPcCatalogImportPlan(pcBuilderRealInputs(), createSourceFilter({ only: ['XPHB', 'SCAG'] }))) {
   expect(plan.invalid).toEqual([]);
   const result = await import5eToolsPcCatalog(plan, { revision: 'real-shapes', mode: 'upsert', continueOnError: false, force: false });
   expect(result.failed).toEqual([]);
@@ -184,6 +185,9 @@ describe('the PC builder real-shape fixtures', () => {
     const pell = await character('Pell');
     const pellOrigin = await originOf(pell, { background: bountyHunter }, [[bountyHunter, [{ key: 'skill-1', selections: [skill('stealth')] }]]]);
     const pellMonk = await levelOne(pellOrigin, monk, 8, [{ key: 'starting-skill-1', selections: [skill('athletics')] }]);
+    const templates = await asToken(http.post("/api/dnd5e/entities/batch"), player.token)
+      .send({ entityIds: [pellMonk.id] }).expect(200);
+    expect(templates.body).toMatchObject({ entities: [{ iconKey: "ttrpg:class-monk" }] });
 
     // A Dragonborn with the Red lineage (P8-speed / X47).
     const dragonborn = await detail(idOf('species', 'Dragonborn'));
@@ -871,4 +875,118 @@ describe('05-R4/R5/R6: Way of the Four Elements grants Elemental Attunement once
       acquire: [{ ...world.request(updated, sheet.build, sheet.entity, { selections: [world.answer('*', fangs)] }), featureId: held.id }] });
     expect(sheet.build.features.find(feature => feature.id === held.id)?.choices.map(choice => choice.selections.map(selection => selection.label))).toEqual([['Fangs of the Fire Snake']]);
   });
+});
+
+test.each([
+  ['Paladin', 'FS:P', 'Blessed Warrior', 'Cleric', 'cha'],
+  ['Ranger', 'FS:R', 'Druidic Warrior', 'Druid', 'wis'],
+])('%s takes one style, replaces it and undoes level two without losing earlier work', async (name, family, warrior, list, ability) => {
+  const source = 'XPHB';
+  const plan = buildPcCatalogImportPlan({
+    races: { race: [] }, backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
+    feats: { feat: [
+      { name: 'Defense', source, category: 'FS' },
+      { name: warrior, source, category: family, entries: ['Secret cantrip rules.'],
+        additionalSpells: [{ ability, known: { _: [{ choose: `level=0|class=${list}`, count: 2 }] } }] },
+    ] },
+    classFiles: [{ file: 'class/styles.json', data: {
+      class: [{ name, source, classFeatures: [`Fighting Style|${name}|XPHB|2`],
+        featProgression: [{ name: 'Fighting Style', category: ['FS', family], progression: { 2: 1 } }] }],
+      classFeature: [{ name: 'Fighting Style', source, className: name, classSource: source, level: 2,
+        entries: [`Alternatively, choose {@feat ${warrior}|XPHB}.`, { type: 'entries', entries: [{ type: 'refFeat', feat: `${warrior}|XPHB` }] }] }],
+    } }],
+  }, createSourceFilter({ only: [source] }));
+  const { http, gm, player, campaign, idOf, detail } = await setup(plan);
+  const owner = await detail(idOf('class', name));
+  const heading = await detail(idOf('classFeature', 'Fighting Style'));
+  const defense = await detail(idOf('feat', 'Defense'));
+  const caster = await detail(idOf('feat', warrior));
+  const catalog = new Map([owner, heading, defense, caster].map(option => [option.id, option]));
+  const spell = async (label: string) => {
+    const response = await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+      name: label, source: 'homebrew', level: 0, school: 'evocation', ritual: false, concentration: false, castingTime: '1 action', castingUnit: 'action',
+      range: '60 feet', rangeFeet: 60, components: { v: true, s: true, m: false }, materialConsumed: false, duration: 'Instantaneous',
+      description: 'A spark.', classes: [list], damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+    }).expect(201);
+    const spellId = (response.body as { spell: { id: number } }).spell.id;
+    return { key: `new-${spellId}`, label, spellId };
+  };
+  const picks = [await spell('Spark'), await spell('Glow')];
+  const created = await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+    name: 'Ari', size: 'medium', ac: 12, hp: 10, speed: 30, imageUrl: null, abilityScores: { str: 15, dex: 14, con: 10, int: 8, wis: 13, cha: 13 },
+  }).expect(201);
+  const id = (created.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+  const read = async () => (await asToken(http.get(url()), player.token).expect(200)).body as PcSheet;
+  await asToken(http.post(url('/commands')), gm.token).send({ kind: 'grantLevel', level: 2, expected: { play: 0 } }).expect(200);
+  let sheet = await read();
+  const classId = 'class-1' as PcBuild['classes'][number]['id'];
+  const save = async (build: PcBuild, acquire: PcAcquireRequest[] = [], entity?: object) => {
+    const response = await asToken(http.put(url('/build')), player.token).send({ expectedRevision: sheet.revisions.build, build, acquire, entity });
+    expect(response.body.details ?? []).toEqual([]);
+    expect(response.status).toBe(200);
+    sheet = await read();
+  };
+  const request = (option: PcCatalogOptionDetail, selections: PcFeatureChoice[] = []): PcAcquireRequest => {
+    const featureId = sheet.build.features.find(feature => feature.source.catalogId === option.id)?.id;
+    const context = { classId, featureId, selections, characterLevel: 2, classLevel: 2 };
+    const keys = resolveAcquirePlan(option, { build: sheet.build, entity: sheet.entity, ...context })
+      .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    return { optionId: option.id, classId, featureId, selections, keys };
+  };
+  const choose = (option: PcCatalogOptionDetail) => request(owner, [{ key: 'featProgression-1-2',
+    selections: [{ key: `new-${option.id}`, label: option.name, catalogId: option.id }] }]);
+  const feats = () => sheet.build.features.filter(feature => feature.category === 'feat');
+  const manual: PcBuild['spellSources'][number] = {
+    id: 'independent' as PcBuild['spellSources'][number]['id'], origin: { name: 'Training' },
+    spells: [{ id: 'manual' as PcBuild['spellSources'][number]['spells'][number]['id'], spellId: picks[0].spellId,
+      name: 'Spark', note: 'My earlier edit', level: 0, availability: 'learned' }],
+  };
+  await save({ ...sheet.build, startingClassId: classId, classes: [{ id: classId, origin: pcBuildOrigin(owner), level: 1, hitDie: 10 }],
+    levels: [{ level: 1, classId, hp: { method: 'max', value: 10 }, spells: [] }], spellSources: [manual] });
+  const earlier = sheet.build.spellSources;
+  expect(earlier[0].spells[0].note).toBe('My earlier edit');
+  await save({ ...sheet.build, classes: [{ ...sheet.build.classes[0], level: 2 }],
+    levels: [...sheet.build.levels!, { level: 2, classId, hp: { method: 'average', value: 6 }, spells: [] }] });
+  await save(sheet.build, [choose(defense)]);
+  await save(sheet.build, [request(heading)]);
+  expect(feats().map(feature => feature.name)).toEqual(['Defense']);
+  expect(sheet.build.spellSources).toEqual(earlier);
+
+  await save(withoutFeature(sheet.build, feats()[0].id));
+  await save(sheet.build, [choose(caster)]);
+  expect(feats().map(feature => feature.name)).toEqual([warrior]);
+  await save(sheet.build, [request(caster, [{ key: caster.choices[0].key, selections: picks }])]);
+  expect(sheet.build.spellSources.flatMap(entry => entry.spells.map(value => value.spellId)).sort())
+    .toEqual([picks[0].spellId, picks[0].spellId, picks[1].spellId].sort());
+  const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 2 }, catalog);
+  await save(undo.build, [], undo.entity);
+  expect(feats()).toEqual([]);
+  expect(sheet.build.spellSources).toEqual(earlier);
+
+  await asToken(http.put(`/api/dnd5e/pc-options/${caster.id}/visibility`).query({ campaignId: campaign.id }), gm.token)
+    .send({ scope: 'campaign', hidden: true }).expect(200);
+  expect(JSON.stringify(heading)).toContain(warrior);
+  const visible = JSON.stringify([await detail(heading.id), await detail(owner.id)]);
+  expect(visible).not.toContain(warrior);
+  expect(visible).not.toContain('Secret cantrip rules.');
+});
+
+test('a WoW-only import hides a Demon Hunter style paragraph naming a filtered feat', async () => {
+  const source = 'WoW';
+  const name = 'Demon Hunter';
+  const plan = buildPcCatalogImportPlan({
+    races: { race: [] }, backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
+    feats: { feat: [{ name: 'Druidic Warrior', source: 'XPHB', category: 'FS:R' }] },
+    classFiles: [{ file: 'class/styles.json', data: {
+      class: [{ name, source, classFeatures: ['Fighting Style|Demon Hunter|WoW|2'],
+        featProgression: [{ name: 'Fighting Style', category: ['FS', 'FS:R'], progression: { 2: 1 } }] }],
+      classFeature: [{ name: 'Fighting Style', source, className: name, classSource: source, level: 2,
+        entries: ['Choose a style.', 'Or take {@feat Druidic Warrior|XPHB} for cantrips.', { type: 'refFeat', feat: 'Druidic Warrior|XPHB' }] }],
+    } }],
+  }, createSourceFilter({ only: [source] }));
+  const { detail, idOf } = await setup(plan);
+  const heading = await detail(idOf('classFeature', 'Fighting Style'));
+  expect(heading.sections.map(section => section.text)).toEqual(['Choose a style.']);
+  expect(JSON.stringify(heading)).not.toContain('Druidic Warrior');
 });

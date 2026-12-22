@@ -1,5 +1,8 @@
 import { useContext, useState } from "react";
-import { pcChoiceBranch, pcDragonmarkSources, pcAcquireChoices, pcOpenSubstitutes, pcSelectedBranches, pcSubstitutesForReview, type PcAcquireContext } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import type { PcAcquireContext } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcChoiceBranch, pcDragonmarkSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcAcquireChoices, pcOpenSubstitutes, pcSubstitutesForReview } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcHoldsTraining, pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PcSheetAdapterContext } from "../adapter.js";

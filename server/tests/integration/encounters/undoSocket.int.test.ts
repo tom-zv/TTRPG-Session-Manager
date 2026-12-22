@@ -12,6 +12,7 @@ import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool } from "src/db.js";
 import { turnRequest, addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { reversible, twoTurnTable } from "../../fixtures/twoTurnTable.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
@@ -253,4 +254,48 @@ test("player correction restores the original concentration check without granti
   await converged(7);
   expect(gm.state.effects!.pending).toEqual([original]);
   expect(gm.state.entityStates[0].isConcentrating).toBe(true);
+});
+
+test("Undo and Redo of an extra turn restore its occurrence, clocks and reaction, and a fresh advance is a new turn", async () => {
+  const { gm, member, host, connect, stored, advance, request, submit, correct, acting, occurrence } = await twoTurnTable([22, 17, 8], 12);
+  await gm.send({ type: "effect", values: { type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: {
+    name: "Venom", duration: { kind: "nextTurn", anchor: "target", boundary: "end" },
+    saves: [{ ability: "con", dc: { kind: "fixed", value: 15 }, anchor: "target", boundary: "end",
+      onSuccess: "endRecipient", onFailure: "continue" }] } } });
+  await gm.send(advance(gm.state, "failure"));
+  await gm.send({ type: "setReactionUsed", values: { targetId: 0, used: true } });
+  const at17 = await stored();
+  await gm.send(advance());
+  const at12 = await stored();
+  const start12 = gm.state.version;
+  const grant = advance(gm.state, "failure");
+  await gm.send(grant);
+  const at8 = await stored();
+  const end12 = gm.state.version;
+  expect([at17, at12, at8].map(board => [acting(board)[1], board.entityStates[0].reactionUsed, board.effects!.applications.length]))
+    .toEqual([["actor:1", true, 1], ["extra:0", false, 1], ["actor:2", false, 0]]);
+
+  expect(await correct(end12)).toBe("undo");
+  expect(reversible(await stored())).toEqual(reversible(at12));
+  await expect(submit(gm, request(grant))).resolves.toMatchObject({ success: false });
+  expect(await correct(start12)).toBe("undo");
+  expect(reversible(await stored())).toEqual(reversible(at17));
+
+  // Redo asks nothing and brings back the recorded turns, also from storage.
+  expect(await correct(start12)).toBe("redo");
+  await member.waitForVersion(gm.state.version);
+  gm.socket.disconnect();
+  await gm.reconnect();
+  expect(await correct(end12)).toBe("redo");
+  await member.waitForVersion(gm.state.version);
+  expect(member.state).toEqual(gm.state);
+  expect(reversible(await stored())).toEqual(reversible(at8));
+
+  await correct(end12);
+  await closeSocketServers();
+  const fresh = await (await connect())(host);
+  expect(acting(fresh.state)).toEqual([1, "extra:0"]);
+  await fresh.send(advance(fresh.state, "success"));
+  expect(acting(fresh.state)).toEqual([1, "actor:2"]);
+  expect(occurrence(fresh.state)).toBeGreaterThan(at8.roster.schedule.occurrence!.id);
 });

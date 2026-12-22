@@ -155,7 +155,7 @@ function printIssues(kind: string, issues: ItemImportIssue[], verbose: boolean):
 
 function printResult(result: FiveEToolsItemImportResult, options: ItemOptions): void {
   console.log(`Planned: ${result.total}; attempted: ${result.results.length}.`);
-  console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; skipped: ${result.skipped}; failed: ${result.failed}.`);
+  console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed}.`);
 
   for (const [heading, field] of [["Upstream kind", "upstreamKind"], ["App role", "kind"]] as const) {
     const breakdown = new Map<string, Record<string, number>>();

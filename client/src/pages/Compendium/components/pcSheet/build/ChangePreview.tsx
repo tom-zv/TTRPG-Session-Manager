@@ -3,7 +3,7 @@ import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } fro
 import type { PcChange, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type { PcClassId, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
-import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";

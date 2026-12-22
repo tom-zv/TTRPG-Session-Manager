@@ -6,7 +6,7 @@ import type {
   PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { PC_SPELL_POOL, pcFixedSpell, pcSpellRights } from "./pcSpellGrants.js";
+import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights } from "./pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
@@ -46,7 +46,10 @@ export const PC_SKILL_ABILITIES: Readonly<Record<PcSkill, PcAbility>> = {
 };
 
 function preparationLimit(source: PcSpellSource, entry: PcClass | undefined, modifiers: Record<PcAbility, number>): number | undefined {
-  return source.preparedLimit ?? (entry && classCasting(entry).preparedLimit(modifiers));
+  if (source.preparedLimit !== undefined || !entry) return source.preparedLimit;
+  const casting = classCasting(entry);
+  // Nothing is prepared before the class casts at all, whatever its formula's minimum says.
+  return casting.maxSpellLevel < 0 ? 0 : casting.preparedLimit(modifiers);
 }
 
 export function initialPcBuild(entity: DnD5eEntityDetails): PcBuild {
@@ -330,10 +333,11 @@ export function calculatePcSheet(
   const spellPreparation = build.spellSources.map(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const casting = entry && classCasting(entry);
+    const place = entry && pcSpellPlaces(build, entry);
     return {
       sourceId: source.id, maxLevel: sourceSpellLevel(entry),
       limit: preparationLimit(source, entry, modifiers),
-      count: spells.filter(spell => spell.sourceId === source.id && spell.level > 0
+      count: spells.filter(spell => spell.sourceId === source.id && (place ? place(spell) === "spell" : spell.level > 0)
         && spell.prepared && spell.availability !== "alwaysPrepared").length,
       cantripLimit: casting?.cantripLimit,
       ...(casting?.knowsSpells ? { known: true as const } : {}),

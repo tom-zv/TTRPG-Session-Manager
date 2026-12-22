@@ -31,33 +31,53 @@ function releasePoints(scores: Record<PcAbility, number>, build: PcBuild, abilit
   scores[ability] = Math.max(floor, score - (amount - taken));
 }
 
+/** The points one picked ability stands for. */
+const pickedAmount = (pick: PcFeatureChoice["selections"][number], definition: PcCatalogChoice | undefined) =>
+  pick.weight ?? (definition?.kind === "ability" ? definition.amount : undefined) ?? 1;
+
+interface AppliedIncrease { mark: string; ability: PcAbility; amount: number }
+
 /**
- * Release only points actually applied by these answers (their `choice.<key>.<ability>` marks). A refresh can remove
- * their definitions entirely. `all`: every ability answer (a direct removal, 14b), else only awards and linked saves.
+ * The points `origin` applied for these stored answers (their `choice.<key>.<ability>` marks), by the weights stored. A
+ * refresh can remove their definitions entirely. `all`: every ability answer (a direct removal, 14b), else only awards
+ * and linked saves.
  */
+export function pcAnsweredIncreases(origin: PcOrigin, answers: readonly PcFeatureChoice[], option: PcCatalogOptionDetail, all = true): AppliedIncrease[] {
+  return answers.flatMap(answer => {
+    const definition = option.choices.find(entry => entry.key === answer.key);
+    const plain = all && (definition ? (definition.kind === "ability" && !isCastingAbilityChoice(definition)) || definition.kind === "weightedAbility" : true);
+    if (!plain && !pcAbilityAward(option, answer.key) && !answer.distribution && answer.category !== "save" && answer.key !== "dragonmark-ability") return [];
+    return answer.selections.flatMap(pick => {
+      const ability = pcSaveOf(pick.key);
+      const mark = `choice.${answer.key}.${ability}`;
+      return ability && origin.applied?.includes(mark) ? [{ mark, ability, amount: pickedAmount(pick, definition) }] : [];
+    });
+  });
+}
+
+/** Every increase `origin`'s marks applied: by its stored `answers` (their weights), and a mark no answer names as its option names it now. */
+export function pcAppliedIncreases(origin: PcOrigin, answers: readonly PcFeatureChoice[], option: PcCatalogOptionDetail): AppliedIncrease[] {
+  const named = new Set(answers.flatMap(answer => answer.selections.map(pick => `choice.${answer.key}.${pcSaveOf(pick.key)}`)));
+  return [...pcAnsweredIncreases(origin, answers, option), ...standardIncreases(origin, option).filter(({ mark }) => !named.has(mark))];
+}
+
+/** `state` less these increases of `owner`, their marks with them. */
+function releaseIncreases(
+  state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin, increases: readonly AppliedIncrease[], decrease?: PcScoreDecrease,
+) {
+  if (!increases.length) return state;
+  const abilityScores = { ...state.entity.abilityScores };
+  for (const { ability, amount } of increases) releasePoints(abilityScores, state.build, ability, amount, decrease);
+  const remove = new Set(increases.flatMap(({ mark }) => [mark, `prior.save:${mark}`]));
+  return { build: withoutMarks(state.build, owner, origin, remove), entity: { ...state.entity, abilityScores } };
+}
+
+/** Release only points actually applied by these answers (`pcAnsweredIncreases`, with its `all`). */
 export function pcReleaseAbilityAnswers(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin,
   option: PcCatalogOptionDetail, dropped: readonly PcFeatureChoice[], decrease?: PcScoreDecrease, all = false,
 ) {
-  const remove = new Set<string>();
-  const abilityScores = { ...state.entity.abilityScores };
-  for (const answer of dropped) {
-    const choice = pcAbilityAward(option, answer.key);
-    const definition = option.choices.find(entry => entry.key === answer.key);
-    const plain = all && (definition ? (definition.kind === "ability" && !isCastingAbilityChoice(definition)) || definition.kind === "weightedAbility" : true);
-    if (!plain && !choice && !answer.distribution && answer.category !== "save" && answer.key !== "dragonmark-ability") continue;
-    for (const pick of answer.selections) {
-      const ability = pcSaveOf(pick.key);
-      const mark = `choice.${answer.key}.${ability}`;
-      if (!ability || !origin.applied?.includes(mark)) continue;
-      const amount = pick.weight ?? (definition?.kind === "ability" ? definition.amount : undefined) ?? 1;
-      releasePoints(abilityScores, state.build, ability, amount, decrease);
-      remove.add(mark);
-      remove.add(`prior.save:${mark}`);
-    }
-  }
-  if (!remove.size) return state;
-  return { build: withoutMarks(state.build, owner, origin, remove), entity: { ...state.entity, abilityScores } };
+  return releaseIncreases(state, owner, origin, pcAnsweredIncreases(origin, dropped, option, all), decrease);
 }
 
 /** The owner without these marks, while it still links the same option. */
@@ -70,23 +90,40 @@ function withoutMarks(build: PcBuild, owner: PcOriginRef, origin: PcOrigin, remo
   });
 }
 
-/**
- * Releases what an owner the save removed outright applied (design §1, 14b): its `fixed.<ability>` increases and every
- * kind of ability answer, by its stored `answers` (their weights) and, for marks no answer names, the amounts its option
- * names now.
- */
+/** Releases every increase an owner the save removed outright applied (design §1, 14b, `pcAppliedIncreases`). */
 export function pcReleaseIncreaseMarks(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin, option: PcCatalogOptionDetail,
   answers: readonly PcFeatureChoice[], decrease?: PcScoreDecrease,
 ) {
-  const answered = new Set(answers.flatMap(answer => answer.selections.map(pick => `choice.${answer.key}.${pcSaveOf(pick.key)}`)));
-  const next = pcReleaseAbilityAnswers(state, owner, origin, option, answers, decrease, true);
-  const increases = standardIncreases(origin, option).filter(({ mark }) => !answered.has(mark));
-  if (!increases.length) return next;
-  const abilityScores = { ...next.entity.abilityScores };
-  for (const { ability, amount } of increases) releasePoints(abilityScores, next.build, ability, amount, decrease);
-  const remove = new Set(increases.flatMap(({ mark }) => [mark, `prior.save:${mark}`]));
-  return { build: withoutMarks(next.build, owner, origin, remove), entity: { ...next.entity, abilityScores } };
+  return releaseIncreases(state, owner, origin, pcAppliedIncreases(origin, answers, option), decrease);
+}
+
+/**
+ * `state`, a save of `previous`, less what the features it no longer holds, and the answers its features dropped, had
+ * applied, as the server releases them. An option missing from `options` releases nothing here. `decrease`: what the save
+ * lowers each score by itself.
+ */
+export function pcReleaseDroppedIncreases(
+  previous: PcBuild, state: { build: PcBuild; entity: PcAcquireEntity }, options: ReadonlyMap<number, PcCatalogOptionDetail>, decrease?: PcScoreDecrease,
+) {
+  return pcDroppedIncreaseOwners(previous, state.build).reduce((current, { feature, held, dropped }) => {
+    const option = options.get(feature.source.catalogId!);
+    if (!option) return current;
+    return held
+      ? pcReleaseAbilityAnswers(current, `feature:${feature.id}`, feature.source, option, dropped, decrease, true)
+      : pcReleaseIncreaseMarks(current, `feature:${feature.id}`, feature.source, option, feature.choices, decrease);
+  }, state);
+}
+
+/** The features of `previous` whose applied increases `next` may give up: gone from it, relinked, or with a dropped answer. */
+function pcDroppedIncreaseOwners(previous: PcBuild, next: PcBuild) {
+  return previous.features.flatMap(feature => {
+    const { source } = feature;
+    if (source.catalogId === undefined || !source.applied?.some(mark => mark.startsWith("choice.") || mark.startsWith("fixed."))) return [];
+    const held = next.features.find(entry => entry.id === feature.id && entry.source.catalogId === source.catalogId);
+    const dropped = feature.choices.filter(answer => !held?.choices.some(entry => entry.key === answer.key));
+    return held && !dropped.length ? [] : [{ feature, held, dropped }];
+  });
 }
 
 /** One accepted answer spends the entire award. A player cannot tick just one point or just the save. */
@@ -141,9 +178,4 @@ export function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetai
     const weights = choice.distributions.find(distribution => distribution.length === ofChoice.length) ?? [];
     return [{ mark, ability, amount: weights[ofChoice.indexOf(mark)] ?? 1 }];
   });
-}
-
-/** A background's standard ability marks (`fixed.<ability>`, `choice.<key>.<ability>`), the ability each increased and by how much. */
-export function pcStandardIncreaseMarks(origin: PcOrigin, option: PcCatalogOptionDetail): { mark: string; ability: PcAbility; amount: number }[] {
-  return standardIncreases(origin, option);
 }

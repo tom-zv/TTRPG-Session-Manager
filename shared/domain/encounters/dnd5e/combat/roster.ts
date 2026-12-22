@@ -2,7 +2,7 @@ import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
 import type { RosterEdit } from "./rosterRequest.js";
 import type { Roster, RosterChange, RosterMember, RosterState, TurnGroup } from "./rosterTypes.js";
-import { currentSlot, expandedOrder, normalizeTurns, reconcileTurns, sortByRank, turnSlots } from "./turnSlots.js";
+import { currentSlot, expandedOrder, normalizeTurns, reconcileTurns, sortByRank, turnSlots, turnStatus } from "./turnSlots.js";
 
 interface StoredState extends DnD5eEncounterState {
   entityStates: (DnD5eEntityState & Partial<RosterMember>)[];
@@ -34,6 +34,19 @@ function synchronizeGroups(state: RosterState) {
     if (!group.memberIds.includes(group.rollerId)) group.rollerId = group.memberIds[0];
     return true;
   });
+  if (!state.roster.extraTurns) return;
+  const extras = new Set<number>();
+  state.roster.extraTurns = state.roster.extraTurns.filter(({ instanceId }) => {
+    if (!members.has(instanceId) || claimed.has(instanceId) || extras.has(instanceId)) return false;
+    extras.add(instanceId);
+    return true;
+  });
+  if (!extras.size) delete state.roster.extraTurns;
+}
+
+/** A combatant with two turns is always on its own, so neither turn can be shared. */
+function hasExtraTurn(state: RosterState, memberIds: number[]) {
+  return !!state.roster.extraTurns?.some(turn => memberIds.includes(turn.instanceId));
 }
 
 /** Call after legacy phase and grave normalization. Never infer groups from equal rolls or
@@ -140,6 +153,7 @@ function changeMembership(state: RosterState, change: Extract<RosterChange, { me
     detach(state, memberIds);
     return true;
   }
+  if (hasExtraTurn(state, memberIds)) return false;
   const reserve = members[0].inReserve;
   if (members.some(member => member.inGrave || member.inReserve !== reserve)) return false;
   if (change.type === "join") {
@@ -247,6 +261,8 @@ function edit(state: RosterState, change: RosterEdit): boolean {
 export function applyRosterChange(state: RosterState, change: RosterEdit): RosterState | null {
   const insert = change.type === "deploy" && change.timing === "actNext";
   if (insert && (state.phase !== "running" || !state.initiativeOrder.length)) return null;
+  // One insert cannot stand for two positions. Both take their normal places instead.
+  if (insert && hasExtraTurn(state, change.memberIds)) return null;
   const draft = structuredClone(state);
   if (!edit(draft, change)) return null;
   synchronizeGroups(draft);
@@ -259,9 +275,8 @@ export function applyRosterChange(state: RosterState, change: RosterEdit): Roste
 export function mergedAfterActing(state: RosterState, change: Extract<RosterChange, { type: "join" | "group" }>): RosterMember[] {
   const after = state.phase === "running" ? applyRosterChange(state, change) : null;
   if (!after) return [];
-  const { actNext, remaining } = state.roster.schedule;
-  const pending = new Set([...actNext, ...remaining]);
-  const waiting = new Set(turnSlots(state).filter(slot => pending.has(slot.id)).flatMap(slot => slot.memberIds));
+  const waiting = new Set(turnSlots(state).filter(slot => ["queued", "waiting"].includes(turnStatus(state, slot.id)))
+    .flatMap(slot => slot.memberIds));
   const acting = currentSlot(after)?.id;
   // The acting slot takes its turn now, whoever joins it.
   const merged = turnSlots(after).find(slot => slot.id !== acting && slot.memberIds.some(id => waiting.has(id)) &&

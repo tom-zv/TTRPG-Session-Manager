@@ -418,3 +418,20 @@ describe('inventory', () => {
     expect((await read(http, gm.token, Number.NaN)).status).toBe(400);
   });
 });
+
+test('players cannot edit or read tactical evidence, even through their own character or a live batch', async () => {
+  const { http, gm, player, bram, ashes, mineById } = await setup();
+  const id = bram.templateId;
+  const base = '/api/dnd5e/entities';
+  const url = base + '/' + id + '/catalog?campaignId=' + ashes.id;
+  const data = { expectedRevision: 0, icon: { kind: 'manual', value: 'ttrpg:badger' },
+    roles: { kind: 'manual', value: [{ role: 'Artillery', evidence: 'Secret shot' }] } };
+  await asToken(http.patch(url), player.token).send(data).expect(403);
+  await asToken(http.patch(url), gm.token).send(data).expect(200);
+  const batch = await asToken(http.post(base + '/batch'), player.token).send({ entityIds: [id] }).expect(200);
+  expect(batch.body).toMatchObject({ entities: [{ iconKey: 'ttrpg:badger' }] });
+  const browse = await asToken(http.get(base + '/' + id + '?campaignId=' + ashes.id), player.token).expect(200);
+  for (const response of [batch, browse, await mineById(player.token, id).expect(200)]) {
+    expect(response.text).not.toMatch(/Secret shot|Artillery|"catalog"/);
+  }
+});

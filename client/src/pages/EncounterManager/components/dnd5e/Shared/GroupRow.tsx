@@ -6,18 +6,25 @@ import { ReactionMark } from "./DnD5eEntityRow/ReactionMark.js";
 import { getVitalStatus, isAwaitingBurial, VITAL_STATUS_LABEL } from "./DnD5eEntityRow/vitalStatus.js";
 import { FiEyeOff, FiShield } from "react-icons/fi";
 import { CreatureMark } from "./DnD5eEntityRow/CreatureMark.js";
+// Keep roster styles before the menus and trays, independent of the mark shared with Compendium.
+import "./DnD5eEntityRow/DnD5eEntityRow.module.css";
 import { EditableField } from "src/components/FormControls/index.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { GroupSettingsButton, TileMenu } from "./Menus/MenuButtons.js";
+import type { PrepFacts, SharedTurnRequest } from "./Menus/sharedTurns.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { TargetToggle } from "./TargetBar.js";
 import targetStyles from "./TargetBar.module.css";
 import styles from "./GroupRow.module.css";
 
 type Slot = { group?: TurnGroup; members: DnD5eEntity[] };
-export type RosterContext = { version: number; slots: Slot[]; index: number };
+/** `share` opens the reviewed changes of preparation in place of the live board's direct ones. */
+export type RosterContext = {
+  version: number; slots: Slot[]; index: number;
+  prep?: { facts: PrepFacts | undefined; share: (request: SharedTurnRequest) => void };
+};
 
 export function rosterSlots(ordered: DnD5eEntity[], groups: TurnGroup[] = []): Slot[] {
   const byMember = new Map<number, Slot>();
@@ -57,9 +64,9 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
   const board = useContext(EffectBoard);
   const [layout, setLayout] = useState<"Tiles" | "Rows">();
   const [folded, setFolded] = useState(false);
-  // Tiles show copies of one creature by number, so a mixed group stays in named rows whatever its history.
+  // Tiles show copies of one creature by number, so a mixed group opens in named rows and its tiles carry the name.
   const sameTemplate = members.every(m => m.templateId === members[0].templateId);
-  const view = !sameTemplate ? "Rows" : layout ?? (members.length >= 5 ? "Tiles" : "Rows");
+  const view = layout ?? (sameTemplate && members.length >= 5 ? "Tiles" : "Rows");
   // One menu at a time: the group's settings, or a tile's actions by instance ID.
   const [menu, setMenu] = useState<"group" | number>();
   const headerRef = useRef<HTMLDivElement>(null);
@@ -86,7 +93,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
           <span aria-hidden="true">{folded ? "▸" : "▾"}</span>
           {folded ? `Expand${count ? ` · ${count} selected` : ""}` : <span className="visually-hidden">Collapse</span>}
         </button>
-        <CreatureMark affiliation={members[0].affiliation ?? members[0].role} />
+        <CreatureMark iconKey={sameTemplate ? members[0].iconKey : undefined} affiliation={members[0].affiliation ?? members[0].role} />
         <strong title={group.name}>{group.name} ×{members.length}</strong>
         <span className={styles.summary}>{active && "Active · "}{hp} / {max} HP</span>
         {down > 0 && <span className={styles.down}>{down} down</span>}
@@ -98,11 +105,11 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
             <span aria-hidden="true">{checked ? "☑" : "☐"}</span>
           </button>
         )}
-        {sameTemplate && <span className={styles.segmented}>
+        <span className={styles.segmented}>
           {(["Tiles", "Rows"] as const).map(option => (
             <button key={option} type="button" aria-pressed={view === option} onClick={() => { setLayout(option); setFolded(false); }}>{option}</button>
           ))}
-        </span>}
+        </span>
         <span className={styles.groupMenuAnchor} data-group-menu-anchor={group.id}>
           {menus && <GroupSettingsButton group={group} members={members} roster={menus.roster} actions={menus.actions}
             open={menu === "group"} onOpen={() => setMenu("group")} onClose={() => setMenu(undefined)} anchorRef={headerRef}
@@ -135,6 +142,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
                 onClick={() => targets?.draft ? targets.toggle(member.instanceId) : pick(member.instanceId)}>
                 #{member.copyNumber}
               </button>
+              {!sameTemplate && <span className={styles.tileName} title={name}>{name}</span>}
               {/* On a GM board the HP is the action: it opens the reviewed Damage editor on this copy, and H opens Heal.
                   A press while an editor is open only chooses the target, so repeated presses open nothing twice. */}
               <button type="button" title={hpControls && targets ? (targets.draft ? `${selected ? "Remove" : "Add"} ${name} ${selected ? "from" : "as one of"} the targets` : `Damage ${name} · ${member.hidden ? "hidden, " : ""}${member.currentHp} of ${member.maxHp} HP${member.tempHp > 0 ? `, ${member.tempHp} temporary` : ""} · H to heal`) : label}

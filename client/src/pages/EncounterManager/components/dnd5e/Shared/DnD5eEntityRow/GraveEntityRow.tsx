@@ -1,3 +1,5 @@
+import { CreatureMark } from "./CreatureMark.js";
+import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import React, { useCallback, useId, useRef, useState } from "react";
 import { GiHeartBeats, GiTombstone } from "react-icons/gi";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -83,7 +85,7 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
       }}
     >
       <div className={`${styles.initiativeTab} ${styles.graveTab}`} aria-hidden="true">
-        <GiTombstone />
+        {entity.identity ? <CreatureMark iconKey={playerIconKey(entity)} /> : <GiTombstone />}
       </div>
 
       <div className={styles.entityRowTop}>

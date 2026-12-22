@@ -16,10 +16,12 @@ vi.mock("./history/commitReversal.js", async () => ({
 // The client applies each operation's events with DnD5eEventProcessor and then sets the version
 // (LocalStateManager). Whatever the real request path accepts, corrections included, that must land
 // on the server's board.
-test("Replaying each operation the server returned on the client reducer gives the server's board", async () => {
+// The second board gives one member two turns, anywhere from ahead of its main turn to the tail.
+test.each([["one turn each", undefined], ["a second turn", fc.integer({ min: -2, max: 22 })]])(
+  "Replaying each operation the server returned on the client reducer gives the server's board, with %s", async (_, extra) => {
   const tally = newTally();
-  await fc.assert(fc.asyncProperty(stepsArbitrary(16), async steps => {
-    const { start, accepted } = await play(steps, { corrections: true, tally });
+  await fc.assert(fc.asyncProperty(stepsArbitrary(16), extra ?? fc.constant(undefined), async (steps, extraTurn) => {
+    const { start, accepted } = await play(steps, { corrections: true, tally, extraTurn });
     const client = structuredClone(start);
     for (const { operation, after } of accepted) {
       for (const event of operation.appliedEvents) DnD5eEventProcessor.applyEvent(client, event);
@@ -28,4 +30,5 @@ test("Replaying each operation the server returned on the client reducer gives t
     }
   }), { seed: 20261219, numRuns: 150 });
   expect(reachFailures(tally)).toEqual([]);
+  expect(tally.extraTurns > 0).toBe(!!extra);
 });

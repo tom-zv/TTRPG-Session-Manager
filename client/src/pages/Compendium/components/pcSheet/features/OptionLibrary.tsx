@@ -2,9 +2,10 @@ import { RelatedEffects } from "../../effects/RelatedEffects.js";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   type PcCatalogChoice, type PcCatalogKind, type PcCatalogOptionDetail,
-  type PcCatalogOptionSummary, type PcCatalogQuery, type PcCatalogSection, type PcCatalogWriteResult,
+  type PcCatalogOptionSummary, type PcCatalogQuery, type PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
-import { pcBranchChoices } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcBranchChoices } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { useAsyncAction } from "../../provenance/useAsyncAction.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -114,9 +115,8 @@ function choiceSummary(choice: PcCatalogChoice): string {
   }
 }
 
-/** A section's rich text with its title run in, or above it when the text starts with a list, a table or its own title. */
-const sectionSource = ({ title, text }: PcCatalogSection) =>
-  title ? `**${title}.**${/^\s*(?:- |\||\*\*)/.test(text) ? "\n\n" : " "}${text}` : text;
+/** A class's multiclass training is asked for separately from its starting training, under the same words. */
+const choiceLabel = (choice: PcCatalogChoice) => "context" in choice && choice.context === "multiclass" ? `${choice.label} (multiclassing)` : choice.label;
 
 const ABILITY_WORDS: Record<string, string> = {
   str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",
@@ -178,7 +178,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
       {detail.sections.length > 0 && (
         <div className={previewStyles.body}>
           {detail.sections.map((section, index) => (
-            <LinkedText key={index} block text={sectionSource(section)} />
+            <LinkedText key={index} block text={pcSectionText(section, true)} />
           ))}
         </div>
       )}
@@ -199,7 +199,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
                 return <li key={choice.key}><strong>{choice.label}</strong></li>;
               }
               return (
-                <li key={choice.key}><strong>{choice.label}:</strong> {choice.kind === "manual" ? <LinkedText text={choice.text} /> : choiceSummary(choice)}</li>
+                <li key={choice.key}><strong>{choiceLabel(choice)}:</strong> {choice.kind === "manual" ? <LinkedText text={choice.text} /> : choiceSummary(choice)}</li>
               );
             })}
           </ul>

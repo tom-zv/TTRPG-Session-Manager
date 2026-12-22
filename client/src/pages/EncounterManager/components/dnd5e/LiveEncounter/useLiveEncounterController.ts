@@ -28,8 +28,8 @@ import { useImmunityFeedback } from "../Shared/Effects/immunity.js";
 import { saveRows } from "./Console/Pending.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { nextActorId } from "shared/domain/encounters/dnd5e/initiative.js";
-import { currentSlot, turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { currentSlot, scheduledSuccessor, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { PlayerSelectionState } from "../../../api/dnd5e/encounters/query/useEncounterListState.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { UNCONFIRMED_ACTION } from "../../../hooks/useGenericLiveEncounter.js";
@@ -269,11 +269,8 @@ export function useLiveEncounterController({
     ? rosterState({ ...encounter, entityStates: encounter.entities }) : undefined, [isRunning, encounter]);
   const { active, next } = useMemo(() => {
     if (!board) return {};
-    const slots = turnSlots(board);
     const visible = new Map(orderedEntities.map(entity => [entity.instanceId, entity]));
-    const describe = (id: number | undefined) => {
-      if (id === undefined) return;
-      const slot = slots.find(candidate => candidate.memberIds.includes(id));
+    const describe = (slot: TurnSlot | undefined) => {
       if (!slot) return;
       const members = slot.memberIds.flatMap(memberId => visible.get(memberId) ?? []);
       const group = isGm && board.roster.groups.find(candidate => `group:${candidate.id}` === slot.id);
@@ -283,7 +280,7 @@ export function useLiveEncounterController({
       const label = duplicate ? `${group.name} · ${names}` : group ? group.name : names;
       return { slot, members, label };
     };
-    return { active: describe(board.initiativeOrder[board.currentTurn]), next: describe(nextActorId(board)) };
+    return { active: describe(currentSlot(board)), next: describe(scheduledSuccessor(board)) };
   }, [board, orderedEntities, isGm]);
   const activeEntity = active?.members[0];
   const activeTurnIndex = activeEntity && encounter ? encounter.initiativeOrder.indexOf(activeEntity.instanceId) : undefined;

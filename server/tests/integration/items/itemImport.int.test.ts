@@ -97,12 +97,12 @@ describe('5etools item import', () => {
     ]);
   });
 
-  test('a repeated import updates rows in place, keeping every id and identity', async () => {
+  test('a repeated import leaves rows in place, keeping every id and identity', async () => {
     await runImport();
     const before = await rows();
 
     const result = await runImport();
-    expect(result).toMatchObject({ inserted: 0, updated: 27, skipped: 0, failed: 0 });
+    expect(result).toMatchObject({ inserted: 0, updated: 0, unchanged: 27, skipped: 0, failed: 0 });
     const after = await rows();
     expect([...after.entries()].map(([key, item]) => [key, item.id]).sort())
       .toEqual([...before.entries()].map(([key, item]) => [key, item.id]).sort());
@@ -119,7 +119,7 @@ describe('5etools item import', () => {
 
     const ordinary = await runImport();
     expect(statusOf(ordinary, 'named:stonemaker blade|hb')).toMatchObject({ status: 'skipped', reason: 'edited in the app (use --force to overwrite)', itemId: id });
-    expect(statusOf(ordinary, 'base:pitchfork|hb')?.status).toBe('updated');
+    expect(statusOf(ordinary, 'base:pitchfork|hb')?.status).toBe('unchanged');
     expect(await row('named:stonemaker blade|hb')).toMatchObject({ id, name: 'Stonecutter of Clan Hammer', locally_edited: 1, is_hidden: 1 });
     expect((await row('base:pitchfork|hb')).is_hidden).toBe(1);
 
@@ -143,8 +143,8 @@ describe('5etools item import', () => {
       expect(statusOf(result, 'named:slumbering dragon vessel|ftd')).toMatchObject({ status: 'skipped', reason: 'deleted in the app' });
       expect(statusOf(result, 'specific:+1 weapon|dmg>longsword|phb')).toMatchObject({ status: 'skipped', reason: 'its family was deleted in the app' });
       // Other families still import, and copies of a deleted record still resolve from the input.
-      expect(statusOf(result, 'specific:+1 weapon|xdmg>pitchfork|hb')?.status).toMatch(/inserted|updated/);
-      expect(statusOf(result, 'named:stirring dragon vessel|ftd')?.status).toMatch(/inserted|updated/);
+      expect(statusOf(result, 'specific:+1 weapon|xdmg>pitchfork|hb')?.status).toMatch(/inserted|unchanged/);
+      expect(statusOf(result, 'named:stirring dragon vessel|ftd')?.status).toMatch(/inserted|unchanged/);
     }
     const stored = await rows();
     expect(stored.get('family:+1 weapon|dmg')?.deleted_at).not.toBeNull();
@@ -242,7 +242,7 @@ describe('5etools item import', () => {
 
     const partial = itemSources({ items: [fixtureRecords.slumbering], groups: [], variants: [] });
     const result = await runImport({}, partial);
-    expect(result).toMatchObject({ total: 8, updated: 8, failed: 0 });
+    expect(result).toMatchObject({ total: 8, updated: 0, unchanged: 8, failed: 0 });
     expect([...(await rows()).keys()].sort()).toEqual([...before.keys()].sort());
     expect((await rows()).get('specific:barding|phb>plate armor|phb')?.deleted_at).toBeNull();
   });
@@ -283,7 +283,7 @@ describe('item import CLI', () => {
 
     const real = await cli(['--revision', REVISION]);
     expect(real).toContain('Planned: 27; attempted: 27.');
-    expect(real).toContain('Inserted: 27; updated: 0; skipped: 0; failed: 0.');
+    expect(real).toContain('Inserted: 27; updated: 0; unchanged: 0; skipped: 0; failed: 0.');
     expect(real).toContain('App role:');
     expect(real).toContain('concrete: inserted 20');
     expect((await rows()).size).toBe(27);

@@ -1,3 +1,4 @@
+import { validCatalogPatch } from "shared/domain/encounters/dnd5e/catalog.js";
 import { Request, Response, NextFunction } from "express";
 import entityService from "./entityService.js";
 import { NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -26,7 +27,7 @@ import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import {
   dnd5eEntityToWriteDb,
   dnd5eEntitySummaryDbToDomain,
-  dnd5eEntityDbToDomain,
+  dnd5eEntityDbToDomain, gmEntity, playerTemplate,
   dnd5eEntityDbToReference,
 } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 
@@ -53,7 +54,7 @@ async function getEntityById(
       : await entityService.getBrowsableEntity(system, await viewerOf(req), entityId);
     // A soft-deleted entity keeps its ID for encounter snapshots, but a read by ID no longer finds it.
     if (entity.deleted_at) throw new NotFoundError("Entity not found");
-    res.status(200).json({ entity: user.is_gm ? dnd5eEntityDbToDomain(entity) : dnd5eEntityDbToReference(entity) });
+    res.status(200).json({ entity: user.is_gm ? gmEntity(entity) : dnd5eEntityDbToReference(entity) });
   } catch (error) {
     next(error);
   }
@@ -83,7 +84,7 @@ async function getEntitiesByIds(
     let transformedEntities;
     switch (system) {
       case 'dnd5e':
-        transformedEntities = entities.map(dnd5eEntityDbToDomain);
+        transformedEntities = entities.map((req as AuthRequest).userSession!.userDb.is_gm ? gmEntity : playerTemplate);
         break;
       default:
         throw new ValidationError("Unsupported system.");
@@ -300,7 +301,7 @@ async function insertEntity(req: Request, res: Response, next: NextFunction) {
     const entity = await entityService.getEntityById(system, insertId);
     const answer: CreateEntityResponse = {
       insertId,
-      entity: dnd5eEntityDbToDomain(entity),
+      entity: gmEntity(entity),
       summary: dnd5eEntitySummaryDbToDomain(summary, viewer),
     };
     res.status(201).json(answer);
@@ -325,7 +326,7 @@ async function updateEntity(req: Request, res: Response, next: NextFunction) {
     const { entity, renamed } = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), viewer);
     notifyEntityTemplateUpdated(entityId);
     notifyPcSheetChanged(entityId);
-    res.status(200).json({ entity: dnd5eEntityDbToDomain(entity), renamed });
+    res.status(200).json({ entity: gmEntity(entity), renamed });
   } catch (error) {
     next(error);
   }
@@ -353,7 +354,7 @@ async function resetEntity(req: Request, res: Response, next: NextFunction) {
     if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
     const { entity, renamed } = await entityService.resetEntity(system, entityId, await viewerOf(req));
     notifyEntityTemplateUpdated(entityId);
-    res.status(200).json({ entity: dnd5eEntityDbToDomain(entity), renamed });
+    res.status(200).json({ entity: gmEntity(entity), renamed });
   } catch (error) {
     next(error);
   }
@@ -378,7 +379,7 @@ async function duplicateEntity(req: Request, res: Response, next: NextFunction) 
     const entity = await entityService.getEntityById(system, insertId);
     const answer: CreateEntityResponse = {
       insertId,
-      entity: dnd5eEntityDbToDomain(entity),
+      entity: gmEntity(entity),
       summary: dnd5eEntitySummaryDbToDomain(summary, viewer),
     };
     res.status(201).json(answer);
@@ -477,7 +478,31 @@ async function setEntityCampaigns(req: Request, res: Response, next: NextFunctio
   }
 }
 
+async function patchCatalog(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (req.params.system !== "dnd5e") throw new ValidationError("Unsupported system.");
+    const id = parseEntityId(String(req.params.id));
+    const png = Buffer.isBuffer(req.body) ? req.body : undefined;
+    const patch: unknown = png
+      ? { expectedRevision: Number(req.query.revision), icon: null }
+      : req.body;
+    if (!validCatalogPatch(patch) || (png && !req.query.revision)) throw new ValidationError("Invalid icon, tactical roles or revision.");
+    const entity = await entityService.patchCatalog(id, await viewerOf(req), patch, png);
+    notifyEntityTemplateUpdated(id);
+    res.json({ entity: gmEntity(entity) });
+  } catch (error) { next(error); }
+}
+
+async function getIcon(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (req.params.system !== "dnd5e") throw new ValidationError("Unsupported system.");
+    const data = await entityService.getIcon(String(req.params.key));
+    res.set("Cache-Control", "private, no-store").type("image/png").send(data);
+  } catch (error) { next(error); }
+}
+
 export default {
+  patchCatalog, getIcon,
   setEntityVisibility,
   setEntityCampaigns,
   getEntityById,

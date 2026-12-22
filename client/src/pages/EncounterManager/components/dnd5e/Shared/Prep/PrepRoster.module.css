@@ -1,0 +1,307 @@
+/* The opening roster as one grid, from study 06-preparation. Selection is the Pewter of 03-selection. */
+.roster {
+  --init: 53px;
+
+  container: prep-roster / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--enc-panel);
+  border: 1px solid var(--enc-line);
+  border-radius: 9px;
+}
+
+.roster[data-entry] {
+  --init: 98px;
+}
+
+.side {
+  min-width: 0;
+}
+
+.roster .section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 39px;
+  padding: 0 16px;
+  margin: 0;
+  color: var(--text-primary);
+  background: #1e2937;
+  border-bottom: 1px solid var(--enc-line);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.section small {
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.side:first-child .section {
+  border-radius: 8px 8px 0 0;
+}
+
+.gridrow {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--init) minmax(0, 1fr) 64px 224px 66px;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 13px;
+  border-bottom: 1px solid #2b3644;
+  font-size: var(--fs-lead);
+}
+
+.groupRow {
+  grid-template-columns: var(--init) minmax(0, 1fr) auto 28px;
+}
+
+.child {
+  background: #141c26;
+}
+
+.gridrow:hover {
+  background: #1d2a3a;
+}
+
+.gridrow[data-selected] {
+  background: #263852;
+  box-shadow: inset 3px 0 var(--enc-live-stripe);
+}
+
+.gridrow[data-checked] {
+  color: var(--pewter-text);
+  background: var(--pewter-fill);
+  box-shadow: inset 0 0 0 1px var(--pewter-outline);
+}
+
+.gridrow[data-checked]:hover {
+  filter: brightness(1.12);
+}
+
+.gridrow[data-checked][data-selected] {
+  box-shadow: inset 4px 0 var(--enc-live-stripe), inset 0 0 0 1px var(--pewter-outline);
+}
+
+.score {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font-size: var(--fs-lead);
+  cursor: pointer;
+  user-select: none;
+}
+
+.item:hover:not(:disabled) {
+  background: none;
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.child .item {
+  padding-left: 24px;
+}
+
+.item strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  flex: none;
+  margin-left: -6px;
+  font-weight: 600;
+}
+
+/* The name keeps its room. What only repeats that this is a shared turn gives way first. */
+.kind {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quiet {
+  flex: none;
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #c5d2e4;
+}
+
+.item[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+.level {
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.hp,
+.more {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The shared HP fields without their live boxes, so a row stays 52px. A player has no temporary HP here, and
+   AC keeps its column without it. */
+.hp > div {
+  display: grid;
+  grid-template-columns: 112px 52px 52px;
+  gap: 4px;
+}
+
+.hp > div > :last-child {
+  grid-column: 3;
+}
+
+.hp > div > div {
+  min-height: 0;
+  padding: 0 6px;
+  background: none;
+  border-color: transparent;
+}
+
+/* Current and maximum HP differ in size, so they stand on one baseline instead of being centred. */
+.hp > div > :first-child > div {
+  align-items: baseline;
+}
+
+.hp > div > :first-child > div > * {
+  margin-top: 0;
+}
+
+.selbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 6px 13px;
+  color: var(--pewter-text);
+  background: var(--pewter-bar);
+  border-radius: 0 0 8px 8px;
+  box-shadow: inset 0 1px var(--pewter-edge);
+  font-size: var(--fs-sm);
+}
+
+.selbar > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selbar button {
+  flex: none;
+  padding: 6px 12px;
+  color: var(--pewter-text);
+  background: transparent;
+  border: 1px solid var(--pewter-edge);
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.selbar button:hover:not(:disabled) {
+  background: var(--pewter-fill);
+}
+
+.selbar .primary {
+  color: #0e2139;
+  background: #9bc6ff;
+  border-color: #9bc6ff;
+  font-weight: 600;
+}
+
+.selbar .primary:hover:not(:disabled) {
+  background: #bbd9ff;
+}
+
+.selbar button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Beside the round order, or in a narrow window, the numbers take a line of their own. */
+@container prep-roster (max-width: 660px) {
+  .gridrow:not(.groupRow) {
+    grid-template-columns: var(--init) minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+
+  .gridrow:not(.groupRow) .level {
+    display: none;
+  }
+
+  .gridrow:not(.groupRow) .hp {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    padding-bottom: 6px;
+  }
+
+  /* The whole name of a shared turn shows, since a letter at its end may be all that tells two apart. */
+  .groupRow {
+    grid-template-columns: var(--init) minmax(0, 1fr) 28px;
+    row-gap: 0;
+  }
+
+  .groupRow .item strong {
+    padding: 4px 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .groupRow .kind {
+    display: none;
+  }
+
+  .groupRow .pool {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    padding: 0 0 6px 26px;
+  }
+
+  .gridrow:not(.groupRow) .more {
+    grid-row: 1;
+    grid-column: 3;
+  }
+}

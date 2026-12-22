@@ -50,8 +50,14 @@
   margin: 0;
 }
 
-.description p + p {
+.description p + p,
+.description > * + * {
   margin-top: 0.4rem;
+}
+
+/* A wide table scrolls in its own box rather than widening the preview. */
+.description > * {
+  min-width: 0;
 }
 
 /* A mention that links to nothing, shown to the GM only; players read plain text. */

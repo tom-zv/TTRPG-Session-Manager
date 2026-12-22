@@ -1677,3 +1677,48 @@ describe("List states", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
+
+test("the GM chooses credited art and supported roles independently of editing a stat block", async () => {
+  const user = userEvent.setup();
+  serveCompendiumApi({});
+  let sent: unknown;
+  server.use(http.patch("/api/dnd5e/entities/14/catalog", async ({ request }) => {
+    sent = await request.json();
+    return json({ entity: { ...goblin, iconKey: "ttrpg:badger", catalog: { revision: 1, icon: { kind: "manual", value: "ttrpg:badger" } } } });
+  }));
+  renderAs(gm, "/compendium?entity=14");
+  const trigger = await screen.findByRole("button", { name: "Actions for Goblin" });
+  await user.click(trigger);
+  await user.click(screen.getByRole("menuitem", { name: "Icon and roles" }));
+  const dialog = within(screen.getByRole("dialog", { name: /Icon and roles/ }));
+  await user.type(dialog.getByLabelText("Search icons"), "badger");
+  await user.click(dialog.getAllByRole("button", { name: /Badger/i })[0]);
+  expect(dialog.getByText(/Caro Asercion/)).toBeVisible();
+  await user.selectOptions(dialog.getByLabelText("Primary role"), "Skirmisher");
+  expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.type(dialog.getByLabelText("Primary evidence"), "Nimble Escape");
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /Icon and roles/ })).toBeNull());
+  expect(sent).toEqual({ expectedRevision: 0, icon: { kind: "manual", value: "ttrpg:badger" },
+    roles: { kind: "manual", value: [{ role: "Skirmisher", evidence: "Nimble Escape" }] } });
+  expect(trigger).toHaveFocus();
+});
+
+test.each(["edit", "clear"] as const)("a refused PNG does not block a role %s", async action => {
+  const user = userEvent.setup();
+  serveCompendiumApi({});
+  renderAs(gm, "/compendium?entity=14");
+  await user.click(await screen.findByRole("button", { name: "Actions for Goblin" }));
+  await user.click(screen.getByRole("menuitem", { name: "Icon and roles" }));
+  const dialog = within(screen.getByRole("dialog", { name: /Icon and roles/ }));
+  await user.upload(dialog.getByLabelText(/Custom PNG/), new File([], "empty.png", { type: "image/png" }));
+  expect(dialog.getByRole("alert")).toHaveTextContent(/PNG/);
+  if (action === "edit") {
+    await user.selectOptions(dialog.getByLabelText("Primary role"), "Skirmisher");
+    await user.type(dialog.getByLabelText("Primary evidence"), "Nimble Escape");
+  } else {
+    await user.click(dialog.getByRole("button", { name: "Clear roles" }));
+  }
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+});

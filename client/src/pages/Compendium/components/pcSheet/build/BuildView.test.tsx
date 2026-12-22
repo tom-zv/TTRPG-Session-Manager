@@ -4,7 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
@@ -804,7 +804,12 @@ test.each([
     const [save] = recorder.saves;
     const build = acquireAsServer(save.build, sheet.entity, save.acquire ?? [], byId);
     expect(build.features).toContainEqual(held[0]);
-    if (multi) expect(build.features).toEqual(expect.arrayContaining([held[1], held[2]]));
+    if (multi) {
+      // The replaced pick's text is the player's own: it stays, no longer as the choice's pick.
+      const kept = { ...held[1] };
+      delete kept.from;
+      expect(build.features).toEqual(expect.arrayContaining([kept, held[2]]));
+    }
     const expected = multi ? [retained.id, replacement.id] : after ? [after.id] : [];
     expect(build.features.filter(row => row.from?.choice === choices[1].key && !row.sourceParagraphs)
       .map(row => row.source.catalogId)).toEqual(expected);
@@ -1310,7 +1315,7 @@ describe("changing saved Custom Lineage answers", () => {
     return { ...sheet, catalogStates };
   }
 
-  test("replacing hidden Tough at level 3 confirms the lower maximum and zero credit with the saved redacted build", async () => {
+  test("replacing hidden Tough at level 3 shows its known loss, says the save settles the rest, and leaves the redacted build as it is", async () => {
     const user = userEvent.setup();
     const sheet = hiddenTough("single");
     const { recorder, catalog } = renderBuild({ sheet }, options.filter(option => option !== tough));
@@ -1318,10 +1323,12 @@ describe("changing saved Custom Lineage answers", () => {
     await user.click(button("Change feat…"));
     await user.click(screen.getByRole("checkbox", { name: "Lucky" }));
     expect(screen.getByText("Max HP 30 → 24 (Tough -6)")).toBeVisible();
+    // The hidden entry may have raised Constitution too, which this player is not told: nothing is confirmed.
+    expect(screen.getByText("Maximum HP may change when this is saved.")).toBeVisible();
     expect(recorder.saves).toEqual([]);
     await user.click(button("Confirm change"));
     expect(recorder.saves).toEqual([{
-      expectedRevision: sheet.revisions.build, build: sheet.build, confirmedMaximum: { maximum: 24, credit: 0 },
+      expectedRevision: sheet.revisions.build, build: sheet.build,
       acquire: [{ optionId: custom.id, selections: [answer(featKey, lucky)], keys: [`800:feature:choice.${featKey}.${lucky.id}`] }],
     }]);
     expect(catalog.calls.details).not.toContain(tough.id);
@@ -1337,7 +1344,8 @@ describe("changing saved Custom Lineage answers", () => {
     if (kind === "edited") expect(group("Keeps")).toHaveTextContent("Tough");
     expect(screen.queryByText(/^Max HP /)).toBeNull();
     await user.click(button("Confirm change"));
-    expect(recorder.saves[0].confirmedMaximum).toEqual({ maximum: 30, credit: 6 });
+    // An edited copy stays, so its maximum is known. A second hidden copy goes, with whatever else its entry gave.
+    expect(recorder.saves[0].confirmedMaximum).toEqual(kind === "edited" ? { maximum: 30, credit: 6 } : undefined);
     expect(recorder.saves[0].build).toEqual(sheet.build);
   });
 

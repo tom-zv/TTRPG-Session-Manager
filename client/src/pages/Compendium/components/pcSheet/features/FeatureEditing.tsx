@@ -4,12 +4,16 @@ import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcS
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
+import { useConstitutionVitals } from "../build/useConstitutionVitals.js";
+import { VitalsPreview } from "../build/VitalsPreview.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { recoveryLabel } from "../play/PlayTab.js";
+import { NO_ANSWERS } from "./acquireDraft.js";
 import { configFromPool, namesUnavailableLink, removeFeature, replaceFeature, useBuildSave, type BuildSave } from "./buildChanges.js";
 import { usePickRefusal } from "./useAcquirePreview.js";
+import { useHeldVitals } from "./useHeldVitals.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import { PcFeatureEditor } from "./PcFeatureEditor.js";
 import { eligibleChoices, useHeldChoices } from "./useHeldChoices.js";
@@ -64,9 +68,11 @@ function ChoicesForm({ feature, onClose }: { feature: PcFeature; onClose: () => 
 /** The held feature's questions as the shared acquisition flow asks them: its package first, only the levels reached, and a changed answer acquired with the save. */
 function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFeature; option: PcCatalogOptionDetail; onClose: () => void; emptyNote: ReactNode }) {
   const catalog = usePcCatalogAdapter();
+  const { sheet } = usePcSheetAdapter();
   const save = useBuildSave();
   const held = useHeldChoices(feature, option);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const hitPoints = useHeldVitals(feature, option, held, catalog?.canAuthor);
   const refusal = usePickRefusal(held);
   const details = catalog?.useDetails(feature.source.catalogId ? [feature.source.catalogId] : []);
   const [unavailable, setUnavailable] = useState(false);
@@ -85,7 +91,7 @@ function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFea
         setUnavailable(false);
         const outcome = await save.save(build => replaceFeature(build, feature.id, current => ({ ...current, choices: result.choices })), {
           describe: () => `Choices for ${feature.name} saved.`,
-        }, result.requests.length > 0 ? result.requests : undefined);
+        }, result.requests.length > 0 ? result.requests : undefined, hitPoints?.confirm);
         if (outcome?.kind === "ok") onClose();
         else if (outcome?.kind === "invalid" && namesUnavailableLink(outcome.issues)) {
           if (!refusal.record(outcome.issues, result.requests, result.choices)) setUnavailable(true);
@@ -94,6 +100,7 @@ function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFea
       }}
     >
       <ChoiceFields definitions={held.definitions} value={held.drafts} onChange={held.setDrafts} errors={errors} owner={option} feature={feature} node={held.node} review={held.node?.review} />
+      {hitPoints && <VitalsPreview sheet={sheet} vitals={hitPoints.vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />}
       {refusal.message && <p role="alert">{refusal.message}</p>}
       {unavailable && <p className={styles.error} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
       <SaveFeedback save={save} />
@@ -171,18 +178,23 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
 
 export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeature; onClose: () => void; onRemoved?: () => void }) {
   const save = useBuildSave();
+  const { sheet } = usePcSheetAdapter();
+  // A feature that raised Constitution gives back the hit points its levels got from it.
+  const { vitals, changed, loading } = useConstitutionVitals(sheet, { build: removeFeature(sheet.build, feature.id) }, NO_ANSWERS);
   return (
     <div className={styles.confirm} role="group" aria-label={`Remove ${feature.name}`}>
       <p>Remove {feature.name} from this character? Its uses and any spells it grants go with it.</p>
+      {changed && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />}
       <SaveFeedback save={save} />
       <div className={styles.actions}>
         <Button
           size="sm"
           variant="danger"
-          disabled={save.command.locked}
+          disabled={save.command.locked || loading}
           loading={save.command.pending}
           onClick={async () => {
-            const outcome = await save.save(build => removeFeature(build, feature.id), { describe: () => `${feature.name} removed.` });
+            const outcome = await save.save(build => removeFeature(build, feature.id), { describe: () => `${feature.name} removed.` }, undefined,
+              changed ? vitals.confirm : undefined);
             if (outcome?.kind === "ok") onRemoved?.();
           }}
         >

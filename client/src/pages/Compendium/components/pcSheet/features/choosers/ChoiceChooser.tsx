@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import { pcCastingListIds, pcClassSpellSources, pcProgressionGrantIds, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";

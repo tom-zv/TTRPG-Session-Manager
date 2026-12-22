@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
-import {
-  isPcOriginKind, pcAbilityAward, pcChoiceBranch, pcExpertiseOffers, pcExpertiseSkills, pcSelectedBranches, resolveAcquirePlan,
-} from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcExpertiseOffers, pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
+import { pcAbilityAward } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { usePcSheetAdapter } from "../adapter.js";

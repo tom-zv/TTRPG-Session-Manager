@@ -45,6 +45,8 @@ function recurring(state: EffectsState, event: TurnBoundary, board: RosterState)
   if (board.settings.automation.recurringSaves === false) return state;
   const active = new Set(board.entityStates.filter(m => !m.inReserve && !m.inGrave).map(m => m.instanceId));
   const prompts: PendingEffect[] = [];
+  const turn = { occurrence: event.buried ? null : event.board.roster.schedule.occurrence?.id ?? null,
+    slotId: event.slot.id, round: event.board.currentRound };
   for (const app of state.applications) {
     const { slot } = countedBoundary(event, app.buried);
     for (const recipient of app.recipients) {
@@ -57,7 +59,7 @@ function recurring(state: EffectsState, event: TurnBoundary, board: RosterState)
         prompts.push({
           occurrenceId: state.nextId, id: state.nextId + 1 + prompts.length, revision: 1,
           applicationId: app.id, recipientId: recipient.id, instanceId: recipient.instanceId,
-          reason: "repeat", status: "due", save,
+          reason: "repeat", status: "due", save, turn,
         });
       }
     }

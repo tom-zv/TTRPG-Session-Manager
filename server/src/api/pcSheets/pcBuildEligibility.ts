@@ -1,5 +1,5 @@
 import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcOriginRef } from "shared/DTO/pcSheets/types.js";
-import { parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { repeatsPcFreePick, type PcFreePick } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { BuildResolver } from "./pcBuildResolver.js";

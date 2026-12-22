@@ -8,6 +8,9 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
@@ -39,9 +42,11 @@ export interface Tally {
   resolved: number;
   buriedTimedSource: number;
   initiativeWhileSourceDead: number;
+  /** Turns that began at the second position of the member who has one. */
+  extraTurns: number;
 }
 export const newTally = (): Tally => ({ accepted: {}, refused: {}, corrections: {}, correctionRefusals: {},
-  pendingReached: 0, resolved: 0, buriedTimedSource: 0, initiativeWhileSourceDead: 0 });
+  pendingReached: 0, resolved: 0, buriedTimedSource: 0, initiativeWhileSourceDead: 0, extraTurns: 0 });
 const bump = (counts: Record<string, number>, key: string) => { counts[key] = (counts[key] ?? 0) + 1; };
 
 /** Every kind of move must have been accepted at least once, and the linked cases reached. */
@@ -136,6 +141,8 @@ export interface PlayOptions {
   tally?: Tally;
   /** A request that returns false is skipped, as if the executor had refused it. */
   allow?: (events: DnD5eEncounterEvent[]) => boolean;
+  /** Give the first member a second turn at this count before the run begins. */
+  extraTurn?: number;
 }
 
 /** Requests that would show the hidden or parked member to players. */
@@ -172,7 +179,9 @@ export async function play(steps: Step[], options: PlayOptions = {}): Promise<Pl
   const journal = new Journal();
   active = journal;
   const names = new Map(options.markers ? [[103, "ZZ-template-103"], [104, "ZZ-template-104"]] : []);
-  const engine = new JournalEngine(startingBoard(Boolean(options.markers)), journal);
+  const board = startingBoard(Boolean(options.markers));
+  const engine = new JournalEngine(options.extraTurn === undefined ? board
+    : withExtraTurn(rosterState(board), 0, options.extraTurn), journal);
   const profile = (id: number) => combatProfile(id, { role: isPc(id) ? "pc" : "creature", ...(names.has(id) ? { name: names.get(id)! } : {}) });
   for (let id = 100; id < 140; id++) journal.profiles.set(id, profile(id));
   const accepted: Played["accepted"] = [];
@@ -210,6 +219,7 @@ export async function play(steps: Step[], options: PlayOptions = {}): Promise<Pl
 
   function note(before: DnD5eEncounterState, operation: EncounterOperation, after: DnD5eEncounterState) {
     if (after.effects?.pending.length) tally.pendingReached++;
+    if (operation.appliedEvents[0]?.type === "nextTurn" && currentSlot(rosterState(after))?.id === "extra:0") tally.extraTurns++;
     if (operation.appliedEvents.some(event => event.type === "effectChange" &&
         (event.values.kind === "resolution" || (event.values.kind === "turn" && event.values.results.length)))) tally.resolved++;
     if (after.effects?.applications.some(application => application.buried?.length && !application.snapshot.concentration &&

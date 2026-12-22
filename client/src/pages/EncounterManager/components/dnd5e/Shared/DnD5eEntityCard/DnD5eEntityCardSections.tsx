@@ -1,3 +1,4 @@
+import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import React, { createContext, useContext, useMemo } from "react";
 import type {
   DnD5eEntity,
@@ -43,12 +44,13 @@ type EntitySectionProps = {
   entity: DnD5eEntityDetails;
 };
 
-export const EntityHeader: React.FC<EntitySectionProps> = ({ entity }) => (
+export const EntityHeader = ({ entity }: { entity: DnD5eEntityDetails | DnD5eEntity }) => (
   <div className={styles.header}>
     <div className={styles.headerText}>
       <h3>{entity.name}</h3>
       <div className={styles.typeLine}>{formatCreatureSummary(entity)}</div>
     </div>
+    <CreatureMark iconKey={entity.iconKey} affiliation={"identity" in entity && entity.identity ? undefined : entity.role} />
     {entity.imageUrl && (
       <img
         className={styles.tokenImage}

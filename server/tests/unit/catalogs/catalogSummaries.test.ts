@@ -50,7 +50,9 @@ test('batch rejects invalid inputs before the service and deduplicates valid IDs
     assert.ok(error instanceof ValidationError);
   }
   assert.equal(calls.length, 0);
-  await controller.getEntitiesByIds({ params: { system: 'dnd5e' }, body: { entityIds: [2, 1, 2] } } as unknown as Request, res, error => { throw error; });
+  await controller.getEntitiesByIds({
+    params: { system: 'dnd5e' }, body: { entityIds: [2, 1, 2] }, userSession: { userDb: { is_gm: false } },
+  } as unknown as Request, res, error => { throw error; });
   assert.deepEqual(calls, [[2, 1]]);
   assert.deepEqual(body, { entities: [] });
 });

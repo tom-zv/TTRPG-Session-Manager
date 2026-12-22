@@ -54,3 +54,16 @@ test("a PC cannot be disguised, but a nickname is still a public name", async ()
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(transmit).toHaveBeenCalledWith({ type: "roster", values: { expectedVersion: 4, command: { type: "identity", instanceId: 1, name: "Wolf 1!" } } });
 });
+
+test("a public name and the chosen disguise icon are saved together on just this copy", async () => {
+  const { user, transmit } = open("creature");
+  await user.click(screen.getByRole("button", { name: "Edit combatant" }));
+  await user.clear(screen.getByLabelText("Public name"));
+  await user.type(screen.getByLabelText("Public name"), "Chest");
+  await user.click(screen.getByRole("button", { name: "Chest" }));
+  expect(screen.getByRole("button", { name: "Chest", pressed: true })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(transmit).toHaveBeenCalledWith({ type: "roster", values: { expectedVersion: 4, command: {
+    type: "identity", instanceId: 1, name: "Chest", icon: "GiChest",
+  } } });
+});

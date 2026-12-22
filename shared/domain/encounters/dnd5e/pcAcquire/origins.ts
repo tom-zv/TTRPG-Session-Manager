@@ -1,4 +1,5 @@
-import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
+import { parseRichTextBlocks } from "../../../dnd5e/richText.js";
 import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 
@@ -25,8 +26,21 @@ export function pcNewBuildOrigin(origin: PcOrigin): PcBuildOrigin {
   return catalogId === undefined ? rest : { ...rest, catalogId, choices: [] };
 }
 
-export const pcCatalogParagraphs = (option: PcCatalogOptionDetail): string[] =>
-  option.sections.map(section => section.title ? `${section.title}. ${section.text}` : section.text);
+/**
+ * A section as one rich text: its title run into the first paragraph, or above it when the text opens on a
+ * list, a table or a lead-in of its own. `bold` marks the title as a lead-in.
+ */
+export function pcSectionText({ title, text }: PcCatalogSection, bold = false): string {
+  if (!title) return text;
+  const lead = bold ? `**${title}.**` : `${title}.`;
+  const [first] = parseRichTextBlocks(text);
+  const opensBlock = first !== undefined && (first.type !== "paragraph" || first.lead !== undefined);
+  return `${lead}${opensBlock ? "\n\n" : " "}${text}`;
+}
+
+/** The paragraphs a character keeps of an option it acquires. */
+export const pcCatalogParagraphs = (option: Pick<PcCatalogOptionDetail, "sections">): string[] =>
+  option.sections.map(section => pcSectionText(section));
 
 export const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 export const replaceWhere = <T>(list: T[], matches: (entry: T) => boolean, update: (entry: T) => T): T[] =>

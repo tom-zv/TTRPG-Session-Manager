@@ -1,7 +1,8 @@
 import type { PcEligibilityClass, PcEligibilityPage, PcEligibilityPick, PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
-import { isPcOriginKind, parsePcOriginRef, pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import {
   decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, repeatsPcFreePick,
   type PcFreePick, type PcPrerequisiteClass,

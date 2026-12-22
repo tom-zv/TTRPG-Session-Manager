@@ -4,9 +4,21 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  applyAcquireLines, isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireChoices, pcAcquireOwner, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills, pcFeatureChoiceAnswered,
-  pcAbilityIssue, pcAcquireEntity, pcDisplacedFeatures, pcDragonmarkSources, pcOriginAt, pcOwningClassId, pcWithOptionMarks, pcSelectedBranches, pcSpeciesLineageIds, pcWithOriginAnswers, pcWithoutDisplacedBranches, pcWithoutLostArmorFormula, resolveAcquirePlan,
-} from "shared/domain/encounters/dnd5e/pcAcquire.js";
+  isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireOwner, pcOriginAt, pcOwningClassId, pcWithOriginAnswers,
+} from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
+import { pcFeatureChoiceAnswered, pcDragonmarkSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import {
+  pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills,
+} from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
+import { pcAcquireEntity } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import { pcAbilityIssue } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
+import { pcDisplacedFeatures, pcWithoutDisplacedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
+import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
 import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { isPcMasteryChoice, pcMasteryOwnerIds, pcMasteryTaken } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";

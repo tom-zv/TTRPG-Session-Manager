@@ -2,10 +2,10 @@ import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange } from "shared/DTO/pcSheets/changePlan.js";
-import type { PcClassId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcFeatureId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
+import { boundNeris, emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { droppedNames, useChangePlan } from "./useChangePlan.js";
 
@@ -93,5 +93,92 @@ describe("19-R3 fix round 2: a moved level that acquires its new class level", (
     await waitFor(() => expect(probe().acquire).toBeGreaterThan(0));
     // INT 18 from Keen Drill: 4 + 1, so the five stay prepared.
     expect(probe()).toMatchObject({ unprepared: [], drops: [], removes: [] });
+  });
+});
+
+describe("the maximum HP a lowered Constitution modifier leaves", () => {
+  const detail = (id: number, kind: PcCatalogOptionDetail["kind"], name: string, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail =>
+    ({ id, kind, name, source: "HB", origin: "homebrew", revision: 1, sections: [{ text: `${name}.` }], metadata: {}, choices: [], references: [], ...patch });
+  const hardy = detail(961, "feat", "Hardy Improvement", { metadata: { abilityIncreases: [{ ability: "con", amount: 1 }] } });
+  const increases = { metadata: { abilityIncreases: [{ ability: "con" as const, amount: 2 }] } };
+  const stout = detail(962, "species", "Stout", increases);
+  const sturdy = detail(963, "species", "Sturdy", increases);
+  const frail = detail(964, "species", "Frail");
+  const options = [hardy, stout, sturdy, frail];
+
+  /** A d8 class at level 4 with a +1 per level (a Dwarf's) in its 39, three of the maximum being credit. */
+  function hardyAtFour(patch: Partial<PcSheet["build"]> = {}): PcSheet {
+    const sheet = wizardTwo([]);
+    return reprojectSheet(sheet, {
+      entity: { ...sheet.entity, hp: 39, abilityScores: { ...sheet.entity.abilityScores, con: 16 } },
+      build: { ...sheet.build,
+        classes: [{ ...sheet.build.classes[0], level: 4, hitDie: 8 }],
+        levels: [8, 5, 5, 5].map((value, index) => ({ level: index + 1, classId: WZ, spells: [], hp: { method: "average" as const, value } })),
+        species: { name: "Dwarf", applied: ["effect.hp=level:1"] }, hpCredit: 4, spellSources: [],
+        features: [{ id: "feature-feat-at-level-4" as PcFeatureId, name: hardy.name, category: "feat", choices: [], paragraphs: [], acquiredAtLevel: 4,
+          source: { name: hardy.name, catalogId: hardy.id, applied: ["fixed.con"] } }],
+        ...patch },
+    });
+  }
+
+  function HpProbe({ change }: { change: PcChange }) {
+    const { save, vitals, loading, error } = useChangePlan(change);
+    return <output aria-label="hp">{JSON.stringify(loading ? null : {
+      sent: save?.entity?.hp ?? null, shown: vitals.maximum, confirmed: save?.confirmedMaximum ?? null, held: vitals.held, error: error ?? null,
+    })}</output>;
+  }
+  const shown = async () => {
+    await waitFor(() => expect(screen.getByLabelText("hp").textContent).not.toBe("null"));
+    return JSON.parse(screen.getByLabelText("hp").textContent) as unknown;
+  };
+  const show = (change: PcChange, sheet: PcSheet) => renderSheet(
+    <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options }).adapter}><HpProbe change={change} /></PcCatalogAdapterContext.Provider>,
+    { sheet });
+
+  test("an Undo shows and saves the levels that stay at the lower modifier, with the per-level credit settled once", async () => {
+    show({ kind: "removeLevels", fromLevel: 4 }, hardyAtFour());
+    // Sent: 39 − (5 + 3) = 31. The save takes 1 from each of three levels, and the Dwarf's 4th point goes with its level.
+    expect(await shown()).toEqual({ sent: 31, shown: 27, confirmed: { maximum: 27, credit: 3 }, held: false, error: null });
+  });
+
+  test.each([
+    // Either loses the Dwarf's 4 of credit.
+    ["a species that grants the Constitution again takes only the Dwarf's points", sturdy, 35],
+    // A modifier 1 lower at each of the four levels takes 4 more.
+    ["a species without it also takes its modifier from every level", frail, 31],
+  ])("%s", async (_, next, maximum) => {
+    const sheet = hardyAtFour({ species: { name: stout.name, catalogId: stout.id, choices: [], applied: ["fixed.con", "effect.hp=level:1"] }, features: [] });
+    show({ kind: "species", to: { name: next.name, catalogId: next.id, choices: [] } }, sheet);
+    expect(await shown()).toMatchObject({ sent: null, shown: maximum, confirmed: { maximum }, error: null });
+  });
+
+  test("a swap during an encounter that lowers the modifier saves, leaving the maximum to the encounter", async () => {
+    const sheet = hardyAtFour({ species: { name: stout.name, catalogId: stout.id, choices: [], applied: ["fixed.con", "effect.hp=level:1"] }, features: [] });
+    show({ kind: "species", to: { name: frail.name, catalogId: frail.id, choices: [] } }, reprojectSheet(sheet, { context: boundNeris.context }));
+    expect(await shown()).toEqual({ sent: null, shown: 39, confirmed: { maximum: 39, credit: 4 }, held: true, error: null });
+  });
+
+  // B-R9. The five other levels gain 1 each from the +2 CON, exactly the 5 the moved level erases.
+  test("a level moved during an encounter keeps its recorded roll, whatever Constitution the new class would give back", async () => {
+    const fighterId = "fighter" as PcClassId;
+    const drill = detail(965, "classFeature", "Iron Drill", { level: 2, ...increases });
+    const { id: drillId, kind, name, source, origin, level } = drill;
+    const fighter = detail(966, "class", "Fighter", { references: [{ relation: "progression", option: { id: drillId, kind, name, source, origin, level }, level: 2 }] });
+    const base = wizardTwo([]);
+    const free = reprojectSheet(base, {
+      entity: { ...base.entity, hp: 33, abilityScores: { ...base.entity.abilityScores, con: 10 } },
+      build: { ...base.build, spellSources: [],
+        classes: [{ ...base.build.classes[0], level: 5, hitDie: 8 }, { id: fighterId, origin: { name: "Fighter", catalogId: 966, choices: [] }, level: 1, hitDie: 10 }],
+        levels: [8, 5, 5, 5, 5, 5].map((value, index) => ({ level: index + 1, classId: index === 1 ? fighterId : WZ, spells: [], hp: { method: "roll" as const, value } })) },
+    });
+    const move: PcChange = { kind: "class", level: 6, toClassId: fighterId };
+    const render = (sheet: PcSheet) => renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [fighter, drill] }).adapter}><HpProbe change={move} /></PcCatalogAdapterContext.Provider>, { sheet });
+
+    const { unmount } = render(free);
+    expect(await shown()).toMatchObject({ sent: 28, shown: 33, confirmed: { maximum: 33 }, error: null });
+    unmount();
+    render(reprojectSheet(free, { context: boundNeris.context }));
+    expect(await shown()).toMatchObject({ sent: null, confirmed: null, error: "The encounter controls hit points. Change this level after the encounter." });
   });
 });

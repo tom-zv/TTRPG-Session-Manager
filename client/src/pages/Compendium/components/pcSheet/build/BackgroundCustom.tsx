@@ -2,8 +2,9 @@ import { useId, useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
 import {
-  isPcBranchChoice, isPcToolChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcInSelectedBranch, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
-} from "shared/domain/encounters/dnd5e/pcAcquire.js";
+  isPcBranchChoice, isPcToolChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcInSelectedBranch,
+} from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcOtherGrantIds, pcOtherGrants, type PcOtherGrants } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";

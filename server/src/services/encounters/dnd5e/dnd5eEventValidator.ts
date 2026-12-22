@@ -94,9 +94,11 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
     case "initiative":
       return only("instanceId", "initiative") && rosterId(instanceId) && (initiative === null || finite(initiative));
     case "group":
-      return only("memberIds", "name", "rollerId") && rosterIds(memberIds) && rosterLabel(name) && rosterId(rollerId);
+      return only("memberIds", "name", "rollerId", "initiative") && rosterIds(memberIds) && rosterLabel(name) &&
+        rosterId(rollerId) && (initiative === undefined || initiative === null || finite(initiative));
     case "join":
-      return only("memberIds", "groupId") && rosterIds(memberIds) && rosterId(groupId);
+      return only("memberIds", "groupId", "initiative") && rosterIds(memberIds) && rosterId(groupId) &&
+        (initiative === undefined || initiative === null || finite(initiative));
     case "editGroup":
       return only("groupId", "name", "rollerId", "memberIds", "credit") && rosterId(groupId) &&
         [name, rollerId, memberIds, credit].some(field => field !== undefined) &&
@@ -251,7 +253,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       return Object.keys(e).length === 2 && Object.keys(values).length === (values.resolutions === undefined ? 4 : 5) &&
         (values.resolutions === undefined || validResolutions(values.resolutions)) && Object.keys(token).length === 3 &&
         typeof runId === "string" && (historyId(runId) || /^legacy:\d+$/.test(runId)) &&
-        rosterId(turnGeneration) && typeof slotId === "string" && /^(actor|group):\d+$/.test(slotId) &&
+        rosterId(turnGeneration) && typeof slotId === "string" && /^(actor|extra|group):\d+$/.test(slotId) &&
         Array.isArray(controllers) && controllers.length > 0 &&
         controllers.every((entry: unknown) => {
           if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;

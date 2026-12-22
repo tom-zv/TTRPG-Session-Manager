@@ -52,5 +52,5 @@ test("a fixed-kind subtitle only shows metadata relevant to that kind", () => {
   expect(formatOptionMeta({ ...fighter, metadata: { hitDie: { count: 1, faces: 10 } } }, "class")).toBe("d10 Hit Die · XPHB · 2024");
   expect(formatOptionMeta(champion, "subclass")).toBe("XPHB · 2024");
   expect(formatOptionMeta(feature, "classFeature")).toBe("Fighter · Level 3 · XPHB · 2024");
-  expect(formatOptionMeta(initiate, "feat")).toBe("O · XPHB · 2024");
+  expect(formatOptionMeta(initiate, "feat")).toBe("Origin feat · XPHB · 2024");
 });

@@ -92,7 +92,7 @@ test("Mixed reserves keep independent hit dice, one nominated roll and hidden la
   expect((await read()).entityStates.at(-1)).toMatchObject({ instanceId: 4, initiative: 12, inReserve: true });
 });
 
-test("Missing rolls skip entered zero and PC slots, while a deliberate reroll uses the NPC in a mixed group", async () => {
+test("Missing rolls skip entered zero and PC slots, and a turn a PC shares refuses a deliberate reroll", async () => {
   const { gm, campaign, scout, guard, read, dice, actions, send } = await table();
   const http = createHttpAgent();
   const other = await createCampaign(gm.user);
@@ -120,10 +120,11 @@ test("Missing rolls skip entered zero and PC slots, while a deliberate reroll us
   const filled = await read();
   expect(filled.entityStates.map(row => row.initiativeEntered ? row.initiative : null)).toEqual([null, null, 0, 8, 8, 0]);
   expect(dice).toEqual([]);
+  for (const member of [0, 1]) await expect(actions.reroll(filled.version, member)).rejects.toThrow(/player character/i);
   dice.push(11);
-  await actions.reroll(filled.version, 0);
+  await actions.reroll(filled.version, 3);
   const saved = await read();
-  expect(saved.entityStates.map(row => row.initiative)).toEqual([10, 10, 0, 8, 8, 0]);
+  expect(saved.entityStates.map(row => row.initiativeEntered ? row.initiative : null)).toEqual([null, null, 0, 13, 13, 0]);
   await expect(send(saved.version, [
     { type: "initiative", instanceId: 2, initiative: null, roll: "missing" },
   ])).rejects.toThrow(/no missing/i);
@@ -135,6 +136,27 @@ test("Missing rolls skip entered zero and PC slots, while a deliberate reroll us
   await asToken(http.delete(party), gm.token).expect(204);
   await expect(actions.add(saved.version, [{ templateId: scout }, { templateId: pc }])).rejects.toThrow(/unavailable/i);
   expect(await read()).toEqual(saved);
+
+  // Off the party list, Elara is still a player on this board: nobody rolls her blank turn, and the other blanks do roll.
+  await actions.add(saved.version, [{ templateId: scout }]);
+  dice.push(9);
+  await actions.rollMissing(await read());
+  const rolled = await read();
+  expect(rolled.entityStates.map(row => row.initiativeEntered ? row.initiative : null)).toEqual([null, null, 0, 13, 13, 0, 11]);
+
+  // Her entered 0 outranks a second player who arrives without a result.
+  await withTransaction(corePool, async db => {
+    const at = (await snapshots.getSnapshot(rolled.id, db))!;
+    DnD5eEventProcessor.applyEvent(at, { type: "rosterChange", values: { type: "initiative", instanceId: 0, initiative: 0 } });
+    at.version++;
+    await snapshots.saveSnapshot(rolled.id, at, db);
+  });
+  const second = await asToken(http.post(`/api/dnd5e/entities?campaignId=${campaign.id}`), gm.token)
+    .send({ data: { name: "Mira", role: "pc", hp: 9 }, placement: { campaignIds: [campaign.id], hidden: false } }).expect(201);
+  const mira = (second.body as { entity: DnD5eEntityDetails }).entity.templateId;
+  await actions.add((await read()).version, [{ templateId: mira, group: { kind: "existing", groupId: rolled.roster.groups[0].id } }]);
+  expect((await read()).entityStates.filter(row => [pc, guard, mira].includes(row.templateId)).map(row => row.initiativeEntered && row.initiative))
+    .toEqual([0, 0, 0, 0]);
 });
 
 test("A bad later pick, forged identity or excessive total cannot leave a partial roster", async () => {

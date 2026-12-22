@@ -3,9 +3,9 @@ import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/application
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { buriedTurn, passedTurns, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
+import { buriedKey, buriedTurn, countsOf, passedTurns, previousCount, roundCursor, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import type { RosterState, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { currentSlot } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { currentSlot, turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { deriveCombatEventsFromStep, type DerivedCombatEvent } from "shared/domain/encounters/dnd5e/combatEvents.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
@@ -16,8 +16,9 @@ import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PreparedDamage } from "../damageRequest.js";
-import { effectDelta, isCombatRecordingEvent, isPlacement, setsIncapacity } from "../dnd5eRequestExecutor.js";
+import { effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
+import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
   campaignId: number;
@@ -89,19 +90,24 @@ function sharesTurn(board: RosterState, id: number) {
     board.entityStates.some(row => row.instanceId === mate && !row.inGrave && !row.inReserve));
 }
 
-/** Dead members whose own turn may have passed, even when no effect was left to record it.
- * Their order within a tie is unknown then, so any move that touches the tie counts. */
+/** Turns of dead members that may have passed, even when no effect was left to record it, as the keys of
+ * what would have counted them. The order within a tie is unknown then, so any move that touches it counts. */
 function passedDead(before: RosterState, after: RosterState) {
-  const from = before.roster.schedule.interrupted ?? currentSlot(before);
-  const to = after.roster.schedule.interrupted ?? currentSlot(after);
+  const from = previousCount(before);
+  const to = roundCursor(after);
   const wrapped = after.currentRound !== before.currentRound;
-  if (!from || !to || (!wrapped && from.id === to.id && from.initiative === to.initiative)) return [];
-  return after.entityStates.filter(({ instanceId, inGrave, initiative }) => {
-    if (!inGrave || (sharesTurn(before, instanceId) && sharesTurn(after, instanceId))) return false;
-    const left = from.initiative >= initiative;
-    const reached = to.initiative <= initiative;
-    return wrapped ? left || reached : left && reached;
-  }).map(row => row.instanceId);
+  if (!from || !to || (!wrapped && from.id === to.id && from.initiative === to.initiative && from.rank === to.rank)) return [];
+  function crosses(start: number, end: number, count: number) {
+    return wrapped ? start >= count || end <= count : start >= count && end <= count;
+  }
+  return after.entityStates.flatMap(({ instanceId: id, inGrave }) => {
+    if (!inGrave || (sharesTurn(before, id) && sharesTurn(after, id))) return [];
+    return [...countsOf(after, id)].flatMap(([key, { initiative, rank }]) => {
+      if (crosses(from.rank, to.rank, rank)) return [key === id ? anchorKeys.main(id) : anchorKeys.extra(id)];
+      // Only a record from before blank turns were marked can have counted this one.
+      return key === id && crosses(from.initiative, to.initiative, initiative) ? [anchorKeys.numeric(id)] : [];
+    });
+  });
 }
 
 /** Whether later turns can count this record although no position they cross shows it. Either an
@@ -111,12 +117,14 @@ function isDisplaced(turn: BuriedTurn, board: RosterState) {
   const member = board.entityStates.find(row => row.instanceId === turn.instanceId);
   const slot = currentSlot(board);
   if (!member || !slot) return false;
-  if (member.inGrave && member.initiative !== turn.initiative) return true;
+  const count = countsOf(board, turn.instanceId).get(buriedKey(turn));
+  if (member.inGrave && (count?.initiative !== turn.initiative ||
+    (turn.blank !== undefined && turn.blank !== (count.rank === Number.NEGATIVE_INFINITY)))) return true;
   if (member.inGrave && !sharesTurn(board, turn.instanceId)) {
     return passedTurns([turn], { board, slot, boundary: "start" }).length > 0;
   }
   // Someone who still acts has missed this round's turn. It is counted as the next round begins.
-  const next = buriedTurn(board, turn.instanceId);
+  const next = buriedTurn(board, buriedKey(turn));
   return !!next && next.round > turn.round;
 }
 
@@ -129,6 +137,10 @@ function observeDisplaced(before: RosterState, after: RosterState, read: Set<str
     if (wrapped) read.add(`linkEdit:displaced:${id}:${before.currentRound}`);
     if (inGrave && !sharesTurn(after, id)) read.add(`linkEdit:displaced:${id}:${after.currentRound}`);
   }
+}
+
+function initiatives(board: RosterState, id: number) {
+  return [...countsOf(board, id).values()].map(count => count.initiative);
 }
 
 /** Each concentration by application and caster, and whether it has a target in play. Zero is manual. */
@@ -149,22 +161,23 @@ function observeEndings(event: DnD5eEncounterEvent, before: RosterState, after: 
   const stopped = (effects: EffectsState | undefined, id: number) =>
     !!effects && projectEffects(effects, id).badges.has("incapacitated");
   for (const row of after.entityStates) {
-    const { instanceId: id, inGrave, currentHp, initiative } = row;
+    const { instanceId: id, inGrave, currentHp } = row;
     const previous = old.get(id);
     if (!previous) continue;
     const dies = inGrave && !previous.inGrave;
+    const counts = initiatives(after, id);
     if (dies) {
       read.add(`linkEdit:release:sourceDead:${id}`);
       read.add(`linkEdit:anchor:${id}`);
       // Its place in a tie comes from the records of those already dead.
       if (after.effects?.applications.some(app => timingAnchors(app).has(id))) {
         for (const other of after.entityStates) {
-          if (other.inGrave && other.initiative === initiative) read.add(`linkEdit:buried:${other.instanceId}`);
+          if (other.inGrave && initiatives(after, other.instanceId).some(count => counts.includes(count))) read.add(`linkEdit:buried:${other.instanceId}`);
         }
       }
     }
     // A record keeps the position held at death, whatever the GM rolls later.
-    if (previous.inGrave && previous.initiative !== initiative) {
+    if (previous.inGrave && !isDeepStrictEqual(countsOf(before, id), countsOf(after, id))) {
       read.add(`linkEdit:anchor:${id}`);
       read.add(`linkEdit:buried:${id}`);
     }
@@ -175,7 +188,7 @@ function observeEndings(event: DnD5eEncounterEvent, before: RosterState, after: 
       read.add(`linkEdit:release:sourceIncapacitated:${id}`);
     }
   }
-  for (const id of passedDead(before, after)) read.add(`linkEdit:anchor:${id}`);
+  for (const key of passedDead(before, after)) read.add(key);
   if (event.type === "nextTurn" || scheduledBoundaries(before, { type: "roster", after }).some(step => step.boundary === "start")) {
     observeDisplaced(before, after, read);
   }
@@ -185,9 +198,40 @@ function observeEndings(event: DnD5eEncounterEvent, before: RosterState, after: 
   }
 }
 
+/** What a recipient waits for: its clock, if one runs, and the boundaries its saves are asked at. */
+function recipientTiming(app: EffectApplication, recipient: EffectApplication["recipients"][number]) {
+  const { overrides, dormant } = recipient;
+  const clock = recipient.clock === undefined ? app.clock : recipient.clock;
+  const saves = (overrides.saves ?? app.snapshot.saves).map(({ anchor, boundary }) =>
+    ({ boundary, anchor: anchor === "source" ? app.source : anchor === "target" ? recipient.instanceId : anchor.instanceId }));
+  return { clock: clock ? { ...clock, duration: overrides.duration ?? app.snapshot.duration } : null, saves, dormant: !!dormant };
+}
+
+type Timing = ReturnType<typeof recipientTiming>;
+
+/** Whether a clock or save starts now or is retimed. One that is only kept or removed does not count. */
+function startsTiming(old: Timing | undefined, { clock, saves, dormant }: Timing) {
+  // An effect that wakes starts everything it has.
+  const kept = old && (dormant || !old.dormant) ? old : undefined;
+  if (clock && !isDeepStrictEqual(kept?.clock, clock)) return true;
+  const left = [...kept?.saves ?? []];
+  return saves.some(save => {
+    const index = left.findIndex(other => isDeepStrictEqual(other, save));
+    if (index >= 0) left.splice(index, 1);
+    return index < 0;
+  });
+}
+
 /** Links an application gives up or takes on, for a later step that would have ended or counted it. */
 function linkKeys(app: EffectApplication, board: RosterState, write: Set<string>) {
-  for (const id of timingAnchors(app)) write.add(`linkEdit:anchor:${id}`);
+  const everyTurn = timingAnchors(app, true);
+  for (const id of timingAnchors(app)) {
+    write.add(anchorKeys.main(id)).add(anchorKeys.known(id));
+    if (everyTurn.has(id)) write.add(anchorKeys.extra(id));
+    if (board.roster.blanksLast && app.buried?.some(turn => turn.instanceId === id && turn.blank === undefined)) {
+      write.add(anchorKeys.numeric(id));
+    }
+  }
   for (const turn of app.buried ?? []) {
     write.add(`linkEdit:buried:${turn.instanceId}`);
     if (isDisplaced(turn, board)) {
@@ -315,18 +359,21 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
           read.add(`concentration:${app.source}`);
           write.add(`concentration:${app.source}`);
         }
+        // Only the resolved side can start a clock or save, which depends on the turn it starts in.
+        const old = resolved.applications.includes(app) ? previous.find(candidate => candidate.id === app.id) : app;
         for (const r of app.recipients) {
+          const kept = old?.recipients.find(candidate => candidate.id === r.id);
+          if (startsTiming(kept && recipientTiming(old!, kept), recipientTiming(app, r))) read.add("turn");
           // Remember even a removed clock, so correction cannot skip the
           // boundary it would have spent. Other actors' turns stay independent.
           const clock = r.clock === undefined ? app.clock : r.clock;
           if (clock) {
-            read.add("turn");
-            write.add(`linkEdit:timing:${clock.instanceId}:${clock.waitingForStart ? "start" : clock.boundary}`);
+            write.add(timingKey(clock.instanceId, clock.waitingForStart ? "start" : clock.boundary,
+              r.overrides.duration ?? app.snapshot.duration));
           }
           for (const save of r.overrides.saves ?? app.snapshot.saves) {
             const anchor = save.anchor === "source" ? app.source : save.anchor === "target" ? r.instanceId : save.anchor.instanceId;
-            read.add("turn");
-            write.add(`linkEdit:timing:${anchor}:${save.boundary}`);
+            write.add(timingKey(anchor, save.boundary));
           }
           if (!affectedIds.includes(r.instanceId)) continue;
           write.add(`recipient:${r.id}`);
@@ -461,12 +508,17 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       return profile && isInPlay(entity) && controlsEntity(recordedBy, profile);
     }));
   }
+  /** A turn that begins sets the reaction even when it was already free, so an older mark stays as it was. */
+  function observeRefresh(slot: TurnSlot) {
+    for (const id of slot.memberIds) read.add(`reaction:${id}`);
+  }
   function observeTurn(boundary: "start" | "end") {
     const board = rosterState(state);
     const slot = currentSlot(board);
     if (!slot) return;
-    for (const id of turnMembers(board, slot)) read.add(`linkEdit:timing:${id}:${boundary}`);
+    for (const id of turnMembers(board, slot)) for (const key of boundaryKeys(slot.id, id, boundary)) read.add(key);
     for (const id of slot.memberIds) observe(find(id));
+    if (boundary === "start") observeRefresh(slot);
   }
   // Include the old group, destination group and surviving members, even when
   // changing the representative leaves their own fields untouched (PC handoff).
@@ -545,8 +597,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     const board = rosterState(state);
     // Replay edits members in place, while effects are replaced.
     const before = { ...board, entityStates: board.entityStates.map(row => ({ ...row })) };
-    const placement = isPlacement(event) && event.type !== "restoreFromGrave" && event.type !== "startCombat" ? before : undefined;
     DnD5eEventProcessor.applyEvent(state, event);
+    const opens = opensTurn(event, before, rosterState(state));
+    if (opens) read.add("settings:automation");
+    const placement = opens || (isPlacement(event) && event.type !== "startCombat") ? before : undefined;
     // A mark and a turn start both write the flag, so a later correction or refresh depends on the earlier one.
     for (const row of state.entityStates) {
       if (before.entityStates.find(old => old.instanceId === row.instanceId)?.reactionUsed !== row.reactionUsed) {
@@ -558,8 +612,10 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       // Placement spends only scheduled boundaries, even when no clock survived
       // to emit an effect change. It doesn't consult the successor's visibility.
       for (const step of scheduledBoundaries(placement, { type: "roster", after: rosterState(state) })) {
+        if (step.boundary === "start") observeRefresh(step.slot);
         for (const id of turnMembers(step.board, step.slot)) {
-          if (!step.parkedOnExit?.includes(id)) read.add(`linkEdit:timing:${id}:${step.boundary}`);
+          if (step.parkedOnExit?.includes(id)) continue;
+          for (const key of boundaryKeys(step.slot.id, id, step.boundary)) read.add(key);
         }
       }
     }
@@ -584,7 +640,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     if (change.scope === "effects") {
       // The legacy editor replaces facts directly, without an effectChange event.
       for (const { clock } of [...change.before.legacy, ...change.after.legacy]) {
-        if (clock) write.add(`linkEdit:timing:${clock.instanceId}:${clock.boundary}`);
+        // Like a duration in rounds, these pass only at the main turn.
+        if (clock) write.add(`linkEdit:round:${clock.instanceId}:${clock.boundary}`);
       }
     } else if (change.scope === "board") {
       if ("currentRound" in change.after || "currentTurn" in change.after) write.add("turn");
@@ -600,11 +657,13 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     return profile ? [{ id, name: profile.name, role: profile.role }] : [];
   });
   const start = operation.appliedEvents.some(event => event.type === "startCombat");
+  const occurrence = turnOccurrence(rosterState(start ? state : previous));
   const end = operation.appliedEvents.some(event => event.type === "endCombat");
   const action: Omit<NewAction, "runId" | "pcAuthority"> = {
     ...operation, schemaVersion: 1, actorUserId: recordedBy.userId, source: recordedBy.isGm ? "gm" : "player",
     kind: start ? "startCombat" : end ? "endCombat" : damage ? "damage" : operation.appliedEvents[0].type,
     round: start ? 1 : previous.currentRound, turnIndex: start ? 0 : previous.currentTurn,
+    ...(occurrence?.id != null && { occurrence: { id: occurrence.id, slotId: occurrence.slot.id } }),
     visibility, participants: [...participants.values()], changes, readKeys: [...read], writeKeys: [...write],
     ...(combatEvents.length && { templates }),
     ...(damage && { reviewedDamage: { command: damage.history, outcomes: damage.results } }),

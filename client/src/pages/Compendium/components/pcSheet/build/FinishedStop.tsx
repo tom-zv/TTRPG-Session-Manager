@@ -1,10 +1,12 @@
-import { previewVitals, VitalsPreview } from "./VitalsPreview.js";
+import { useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
+import { VitalsPreview } from "./VitalsPreview.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FiPlus } from "react-icons/fi";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
-import { isPcOriginKind, pcBuildOrigin, pcWithoutLostPicks, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -28,7 +30,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
-import { choiceEligibility, choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
+import { answeredResets, choiceEligibility, choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
 import { isExtraFeature, withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
@@ -209,9 +211,12 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // A progression without packages uses the ordinary feature removal path. Release only
   // copies linked to this precise award, preserving manual text and other awards.
   const released = displaced.size ? pcWithoutLostPicks(previous, [...displaced].reduce(removeFeature, sized)) : sized;
-  const next = asiFeatures.reduce((build, { feature }) => addFeature(build, feature), released);
+  // A reopened decision answered here is a standard answer: its note, and its outside feature, go in the same save
+  // (design §5). The preview and the request both start without them.
+  const resets = answeredResets(decisions, reopened, answers);
+  const next = asiFeatures.reduce((build, { feature }) => addFeature(build, feature), withStandardAnswers(released, resets));
   const active = decisions.filter(decision => !(decision.kind === "line" || decision.kind === "manual")
-    || !decision.item.featureId || !displaced.has(decision.item.featureId));
+    || !decision.item.featureId || next.features.some(feature => feature.id === decision.item.featureId));
   const items = useMemo(() => {
     const held = active.flatMap(decision => decision.kind === "line" || decision.kind === "manual" ? [decision.item] : []);
     const byId = new Map(held.map(item => [acquireItemId(item), item]));
@@ -226,7 +231,9 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const featItems = asiFeatures.flatMap(({ feature }) => feature.source.catalogId === undefined ? [] : [{ optionId: feature.source.catalogId, featureId: feature.id }]);
   const allItems: AcquireItem[] = [...items, ...changedAcquisitions(previous, sized), ...featItems];
   // A feat or subclass taken here gives its fixed ability increase by default, as at the Level stop (p4d-R1).
-  const { preview, refresh } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous }, allItems, answers);
+  // It starts from the scores less what the features replaced here gave.
+  const dropped = useReleasedIncreases(sheet, { build: next });
+  const { preview, refresh } = useStandardPreview(catalog, { build: dropped.build, entity: { ...sheet.entity, abilityScores: dropped.scores }, previous }, allItems, answers);
   // Held options' lines are earlier here, so only what a feat or subclass taken here adds can be a twin.
   const twins = typedTwins(preview.nodes, previous);
   const nodeOf = (item: AcquireItem): AcquireNode | undefined => preview.nodes.find(node => node.id === acquireItemId(item));
@@ -238,15 +245,16 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const hpAnswered = hpOpen !== undefined && !bound && validRoll && (hp.method === "average" || hp.value.trim() !== "");
   const gained = hpAnswered && roll !== undefined ? Math.max(1, roll + con) : undefined;
 
+  // The roll is sent at the Constitution held. The save then moves every level once for an increase answered with it.
   const baseHp = gained === undefined ? undefined : Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained);
-  const vitals = previewVitals(sheet, preview, answers, baseHp);
+  const levels = hpAnswered && record && roll !== undefined && hp.method
+    ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method: hp.method!, value: roll } } : entry)
+    : undefined;
+  const { vitals, loading: vitalsLoading } = useSavedVitals(sheet, dropped, preview, answers, { hp: baseHp, levels });
 
-  // A reopened decision answered here is a standard answer: its note goes in the same save.
-  const answeredReopened = new Set<string>();
   // A choice answered here that the character had typed an answer to before it became a list (R1): the typed mark goes in the same save.
   const retyped: { item: AcquireItem; key: string }[] = [];
-  // Read after the rows are built: answering a reopened decision is a change too.
-  const changed = () => displaced.size > 0 || preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || answeredReopened.size > 0
+  const changed = displaced.size > 0 || preview.requests.length > 0 || chosenSubclasses.length > 0 || hpAnswered || resets.size > 0
     || !sameJson(withTypedAnswers(next, preview), next);
   const reset = () => {
     onSettled?.();
@@ -260,16 +268,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   };
 
   const submit = async () => {
-    if (!changed() || preview.loading || command.locked || blocked) return;
+    if (!changed || preview.loading || vitalsLoading || command.locked || blocked) return;
     const problems = preview.invalid ? ["Finish or clear the half-answered choices."] : [];
-    const method = hp.method;
-    const levels = hpAnswered && record && roll !== undefined && method
-      ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method, value: roll } } : entry)
-      : undefined;
-    // A reopened decision answered here loses its note, and its outside feature, in the same save (design §5).
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
-      build: { ...withoutTypedAnswers(withStandardAnswers(withTypedAnswers(withoutReplacedTwins(next, twins), preview), answeredReopened), retyped), ...(levels ? { levels } : {}) },
+      build: { ...withoutTypedAnswers(withTypedAnswers(withoutReplacedTwins(next, twins), preview), retyped), ...(levels ? { levels } : {}) },
       ...(baseHp !== undefined ? { entity: { hp: baseHp } } : {}),
       ...(preview.requests.length > 0 ? { acquire: preview.requests } : {}),
     };
@@ -413,7 +416,6 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
     } else {
       workspace = <p className={styles.muted}>{view?.reason ?? "Waits for a choice."}</p>;
     }
-    if (answered && reopened?.has(decision.key)) answeredReopened.add(decision.key);
     return {
       key: decision.key,
       label: decision.label,
@@ -710,7 +712,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       onSubmit={() => void submit()}
       after={(
         <>
-          {changed() && !preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
+          {changed && !preview.loading && !vitalsLoading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
           {!hole && addMenu}
           {drifted.map(({ ref, origin, state }) => (
             <p key={ref} className={styles.notice} role="status">
@@ -733,7 +735,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           <Button
             type="submit"
             variant="primary"
-            disabled={!changed() || command.locked || preview.loading || blocked !== undefined}
+            disabled={!changed || command.locked || preview.loading || vitalsLoading || blocked !== undefined}
             loading={command.pending}
             aria-describedby={blocked ? hintId : undefined}
           >

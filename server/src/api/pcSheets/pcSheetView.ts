@@ -8,7 +8,9 @@ import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/in
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { pcAsideOf, pcBuildOrigins, pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcAsideOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";

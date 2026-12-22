@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { ItemRef } from "shared/domain/dnd5e/item.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -280,6 +280,25 @@ describe("hit points follow Constitution", () => {
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toEqual({ abilityScores: { ...runeguardTamsin.entity.abilityScores, con: 14 }, hp: 10 });
     expect(recorder.saves[0].build.originScores).toEqual({ method: "manual", base: { ...runeguardTamsin.entity.abilityScores, con: 14 } });
+  });
+
+  test("raising Constitution over a level that sits at 1 gives that level nothing: 12 to 14 (B-R4)", async () => {
+    const user = userEvent.setup();
+    const base = fresh();
+    // d8 at CON 9: 7 + 1 + 4. At CON 10 the level that rolled 1 still gives 1.
+    const levels = base.build.levels!.map((record, index) => ({ ...record, hp: { method: "roll" as const, value: [8, 1, 5][index] } }));
+    const sheet = reprojectSheet(base, {
+      entity: { ...base.entity, hp: 12, abilityScores: { ...base.entity.abilityScores, con: 9 } }, build: { ...base.build, levels },
+    });
+    const { stop, recorder } = renderOrigin({ sheet });
+    await focusOn(user, stop, "Ability scores");
+    const con = decision(stop, "Ability scores").getByRole("spinbutton", { name: "Constitution base" });
+    await user.clear(con);
+    await user.type(con, "10");
+    expect(stop.getByText("Max HP 12 → 14")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0]).toMatchObject({ entity: { hp: 14 }, confirmedMaximum: { maximum: 14, credit: 0 } });
   });
 
   test("in a live encounter the scores are saved and the maximum stays, as the stop says", async () => {

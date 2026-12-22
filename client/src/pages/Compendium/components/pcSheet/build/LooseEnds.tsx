@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { isTextSuggestion, type PcCatalogEquipmentSuggestion } from "shared/DTO/pcCatalog/types.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { pcFixedSpell, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcFixedSpell, pcOpenSpellAwards, pcSpellMarks, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { PcBuild, PcCalculatedSheet, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTab } from "../adapter.js";
@@ -43,19 +43,29 @@ function countedName(name: string, quantity: number | undefined): string {
   return `${quantity} ${pluralOf(head)}${tail ?? ""}`;
 }
 
-/** What the sheet's spell limits leave to pick: cantrips, and spells to prepare or learn. */
-function spellsToPick(build: PcBuild, asked: PcClassId | undefined, { spellPreparation, spells }: PcCalculatedSheet) {
+/**
+ * What the sheet's spell limits leave to pick: cantrips, and spells to prepare or learn. A known caster's unanswered
+ * class choices keep their places, as at a Level stop; `options` without its class leaves the sheet's own count.
+ */
+function spellsToPick(build: PcBuild, asked: PcClassId | undefined, { spellPreparation, spells }: PcCalculatedSheet,
+  options: PcCatalogDetails["options"]) {
   let cantrips = 0;
   let prepared = 0;
   let known = 0;
   const askedSources = new Set(build.spellSources.filter(source => asked !== undefined && source.classId === asked && !source.featureId).map(source => source.id));
   for (const entry of spellPreparation) {
     if (askedSources.has(entry.sourceId)) continue;
+    const { classId, featureId } = build.spellSources.find(source => source.id === entry.sourceId) ?? {};
     if (entry.cantripLimit !== undefined) {
-      cantrips += Math.max(0, entry.cantripLimit - spells.filter(spell => spell.sourceId === entry.sourceId && spell.level === 0).length);
+      const owner = build.classes.find(candidate => candidate.id === classId);
+      const place = owner && pcSpellPlaces(build, owner);
+      cantrips += Math.max(0, entry.cantripLimit - spells.filter(spell => spell.sourceId === entry.sourceId
+        && (place ? place(spell) === "cantrip" : spell.level === 0)).length);
     }
     if (entry.limit === undefined) continue;
-    const left = Math.max(0, entry.limit - entry.count);
+    const owner = entry.known && !featureId ? build.classes.find(candidate => candidate.id === classId) : undefined;
+    const open = owner ? pcOpenSpellAwards(owner, options.get(owner.origin.catalogId ?? -1)) : 0;
+    const left = Math.max(0, entry.limit - entry.count - open);
     if (entry.known) known += left;
     else prepared += left;
   }
@@ -161,8 +171,9 @@ export function LooseEnds({ gear: showGear = true, onOpenTab }: { gear?: boolean
   const unprepared = unpreparedText(sheet, useUnprepared(sheet.entity.templateId));
   const starting = build.classes.find(entry => entry.id === (build.startingClassId ?? build.classes[0]?.id));
   const origins = [starting?.origin ?? taking, build.background].flatMap(origin => origin?.catalogId !== undefined ? [{ id: origin.catalogId, name: origin.name }] : []);
-  const details = (catalog?.useDetails ?? noDetails)(origins.map(origin => origin.id));
-  const spells = spellsToPick(build, asked, sheet.calculated);
+  const knownCasters = build.classes.flatMap(entry => entry.id !== asked && classCasting(entry).knowsSpells ? entry.origin.catalogId ?? [] : []);
+  const details = (catalog?.useDetails ?? noDetails)([...new Set([...origins.map(origin => origin.id), ...knownCasters])]);
+  const spells = spellsToPick(build, asked, sheet.calculated, details.options);
   const gear = !showGear || sheet.inventory.items.length > 0 ? [] : origins.flatMap(({ id, name }) => {
     const suggestions = details.options.get(id)?.metadata.equipmentSuggestions ?? [];
     return suggestions.length > 0 ? [{ name, lines: equipmentLines(suggestions) }] : [];

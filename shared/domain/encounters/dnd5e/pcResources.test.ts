@@ -5,7 +5,8 @@ import type {
   PcRecoveryRule, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
-import { applyAcquireLines, resolveAcquirePlan } from "./pcAcquire.js";
+import { resolveAcquirePlan } from "./pcAcquire/plan.js";
+import { applyAcquireLines } from "./pcAcquire/apply.js";
 import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
 import { recoverPcInitiative } from "./pcInitiativeRecovery.js";
 import { recoveryOffers } from "./pcRecoveryOffers.js";

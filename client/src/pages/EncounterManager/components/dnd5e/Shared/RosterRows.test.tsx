@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -258,15 +258,18 @@ test("an open draft makes a tile's own controls inert; ending it gives the same 
   expect(transmit.mock.calls).toEqual([[{ type: "moveToGrave", values: { targetId: 3 } }]]);
 });
 
-test("a mixed group never offers Tiles, also after its membership changes", () => {
+test("a mixed group opens in named rows and can still switch to tiles that name each creature", () => {
   const five = guards(5);
   const { ui, rerender } = drive(five);
   expect(screen.getByRole("button", { name: "Tiles" })).toHaveAttribute("aria-pressed", "true");
   const mixed = [...five.slice(0, 4), member(5, {}, 2)];
   rerender(ui(mixed));
-  expect(screen.queryByRole("button", { name: "Tiles" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Rows" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByLabelText(/^Copy \d+ · /)).toBeNull();
   expect(screen.getAllByRole("button", { name: /^Deal damage to / })).toHaveLength(5);
+  fireEvent.click(screen.getByRole("button", { name: "Tiles" }));
+  expect(screen.getAllByLabelText(/^Copy \d+ · /)).toHaveLength(5);
+  expect(screen.getByText("Guard 5")).toBeInTheDocument();
   rerender(ui(five));
   expect(screen.getAllByLabelText(/^Copy \d+ · /)).toHaveLength(5);
 });

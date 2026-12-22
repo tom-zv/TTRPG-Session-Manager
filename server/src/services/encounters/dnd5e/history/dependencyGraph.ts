@@ -1,4 +1,5 @@
 import type { ActionRecord, ActionRun } from "./actionRecord.js";
+import { writesOf } from "./dependencyKeys.js";
 
 /** Validate the complete chronological run, including the mutable projection of each
  * immutable reversal link. Operation versions can skip, but never run backwards. */
@@ -48,10 +49,10 @@ export function firstBlocker(history: readonly ActionRecord[], targets: ActionRe
   const reads = new Set<string>();
   for (const action of history) {
     if (selected.has(action)) {
-      for (const key of action.writeKeys) writes.add(key);
+      for (const key of writesOf(action)) writes.add(key);
       if (redo) for (const key of action.readKeys) reads.add(key);
     } else if (!action.reversal && action.isEffective &&
-        (dependsOn(action, writes) || action.writeKeys.some(key => reads.has(key)))) {
+        (dependsOn(action, writes) || [...writesOf(action)].some(key => reads.has(key)))) {
       return action;
     }
   }
@@ -70,7 +71,7 @@ export function firstBlocker(history: readonly ActionRecord[], targets: ActionRe
     for (const id of changed) {
       const earlier = originals.get(id);
       if (earlier && earlier.version < action.version && !selected.has(earlier) &&
-          dependsOn(action, new Set(earlier.writeKeys))) return earlier;
+          dependsOn(action, writesOf(earlier))) return earlier;
     }
   }
 }

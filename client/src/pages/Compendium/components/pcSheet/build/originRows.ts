@@ -1,6 +1,6 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcOrigin } from "shared/DTO/pcSheets/types.js";
-import { pcBackgroundGrantCounts } from "shared/domain/encounters/dnd5e/pcAcquire.js";
+import { pcBackgroundGrantCounts } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { customDraftOf, customPartStates } from "./BackgroundCustom.js";
 import { COMMON, languagesAnswer } from "./LanguagesChooser.js";
 import { heldIncreases, readScores, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";

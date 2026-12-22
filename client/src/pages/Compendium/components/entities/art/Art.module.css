@@ -1,0 +1,112 @@
+.picker, .form {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  font: 400 var(--fs-md)/1.35 "Segoe UI", Arial, sans-serif;
+  color: #e8eef8;
+}
+
+.current, .pages, .credit, .choices, .actions, .controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.credit, .source {
+  font-size: var(--fs-3xs);
+  color: #a2b4cb;
+  gap: 6px;
+}
+
+.source { letter-spacing: .5px; }
+
+.pages, .controls {
+  justify-content: space-between;
+  font-size: var(--fs-xs);
+}
+
+.picker input, .form :is(select, input), .pages button, .controls button {
+  min-width: 0;
+  max-width: 100%;
+  background: #202d40;
+  border: 1px solid #41536b;
+  border-radius: 7px;
+  color: inherit;
+  font-size: var(--fs-sm);
+  padding: 4px 8px;
+  height: 32px;
+}
+
+.picker button:disabled, .form :disabled { opacity: .5; }
+.picker button:focus-visible { outline: 2px solid #82b6fa; outline-offset: -2px; }
+
+.choice {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px 6px;
+  max-height: 177px;
+  overflow-y: auto;
+}
+
+.choice button {
+  justify-content: flex-start;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font: inherit;
+  font-size: var(--fs-sm);
+  padding: 5px 8px;
+  border: 1px solid #3a4c62;
+  border-radius: 7px;
+  text-align: left;
+  background: #14202d;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.choice button[aria-pressed="true"] { color: #d2e6ff; background: #253a54; border-color: #76abea; }
+.choice button:hover, .pages button:hover:enabled, .controls button:hover:enabled { background: #273951; }
+
+.glyph {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: #f49398;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.choice button .glyph { color: #d8e5f7; background: none; width: 25px; height: 27px; }
+.glyph :is(svg, img), .choices svg { width: 24px; height: 24px; object-fit: contain; }
+.choice button .glyph svg { width: 23px; height: 23px; }
+
+.choices { gap: 6px; line-height: 1.4; }
+.choices button {
+  display: grid;
+  place-items: center;
+  width: 41px;
+  height: 40px;
+  padding: 5px;
+  border-radius: 6px;
+  background: #141f2d;
+  border: 1px solid #43566e;
+  color: #ffb1a6;
+  font: 500 var(--fs-sm)/1.4 "Segoe UI", Arial, sans-serif;
+}
+.choices button[aria-pressed="true"] { background: #2e4664; border-color: #99c6ff; box-shadow: 0 0 0 1px #99c6ff; }
+.picker .choices button:hover { background: #37516f; }
+
+.current { min-height: 50px; flex-wrap: nowrap; overflow-wrap: anywhere; }
+.current > div { min-width: 0; }
+.form, .roles { margin: 0; padding: 0; border: 0; }
+.form { width: min(600px, 78vw); }
+.role { display: grid; grid-template-columns: 160px 1fr; gap: 8px; margin-block: 6px; }
+.roles legend { font-weight: 600; }
+.controls button[aria-pressed="true"] { color: #d2e6ff; background: #253a54; border-color: #76abea; }
+.controls input[type="file"] { width: 235px; }
+.actions { justify-content: end; }
+.choices button > span { display: grid; }
+.credit a { color: inherit; }

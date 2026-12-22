@@ -2,9 +2,9 @@ import type { GlobalEvent, GlobalHandlerMap } from "../types.js";
 import type { DnD5eEncounterState } from "../../encounter.js";
 import { restoreCombat } from "../../combat/restore.js";
 import type { DnD5eEntityState } from "../../entity.js";
-import { sortedInitiativeOrder } from "../../initiative.js";
+import { openingSlots } from "../../initiative.js";
 import { replayRosterChange, rosterState } from "../../combat/rosterReplay.js";
-import { normalizeTurns, replayTurn } from "../../combat/turnSlots.js";
+import { normalizeTurns, openTurns, replayTurn } from "../../combat/turnSlots.js";
 import { mergeSettings } from "../../../settings.js";
 
 export const makeEntityStateful = (templateId: number, instanceId: number, hp: number, displayName?: string, hidden = false): DnD5eEntityState => ({
@@ -71,11 +71,11 @@ export const globalHandler = {
     startCombat(state, event) {
       if (state.phase !== "setup") return;
       const board = rosterState(state);
-      Object.assign(state, normalizeTurns({
-        ...board, phase: "running", currentRound: 1, currentTurn: 0,
+      Object.assign(state, openTurns({
+        ...board, phase: "running", currentRound: 1,
         roster: event.values.blanksLast ? { ...board.roster, blanksLast: true } : board.roster,
-        initiativeOrder: sortedInitiativeOrder(board, event.values.blanksLast), turnGeneration: board.turnGeneration + 1,
-      }));
+        turnGeneration: board.turnGeneration + 1,
+      }, openingSlots(board, event.values.blanksLast)));
     },
 
     endCombat(state, event) {
@@ -100,6 +100,8 @@ export const globalHandler = {
     resetEncounter(state) {
       const board = rosterState(state);
       const groups = board.roster.groups.map(group => ({ ...group, initiative: 0, initiativeEntered: false }));
+      const extraTurns = board.roster.extraTurns?.map(({ instanceId }) =>
+        ({ instanceId, initiative: 0, initiativeEntered: false }));
       const entityStates = board.entityStates.map(entity => {
         const reset = {
           ...entity,
@@ -120,7 +122,7 @@ export const globalHandler = {
       });
       Object.assign(state, normalizeTurns({
         ...board, phase: "setup", currentRound: 0, currentTurn: 0, initiativeOrder: [],
-        roster: { ...board.roster, blanksLast: undefined, groups }, entityStates,
+        roster: { ...board.roster, blanksLast: undefined, groups, ...(extraTurns && { extraTurns }) }, entityStates,
       }));
       delete state.secondaryPcIds;
       delete state.finalIdentities;

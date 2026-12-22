@@ -1,3 +1,6 @@
+import { chosen } from "shared/domain/encounters/dnd5e/catalog.js";
+import { catalogFields } from "src/api/compendium/entities/dnd5e/catalogTransformer.js";
+import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -5,7 +8,7 @@ import { ENTITY_SCOPE_JOIN, entityVisibleTo } from "src/api/compendium/entities/
 import type { SqlExecutor } from "src/db.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
 
-interface PrepRow extends RowDataPacket {
+interface PrepRow extends RowDataPacket, Pick<DnD5eEntityDB, "catalog" | "import_key" | "import_revision" | "locally_edited" | "derived_from_id"> {
   id: number;
   name: string;
   source: string;
@@ -23,6 +26,7 @@ export async function readPrepTemplates(db: SqlExecutor, campaignId: number) {
   const available = entityVisibleTo({ isGm: true, campaignId });
   const [rows] = await db.execute<PrepRow[]>(
     `SELECT c.id, c.name, e.source, e.role, e.hp, e.hp_formula, e.cr, e.ability_scores,
+            e.catalog, e.import_key, e.import_revision, e.locally_edited, e.derived_from_id,
             cp.entity_id IS NOT NULL AS party_member, ps.build
      FROM core.entities c
      JOIN dnd5e.entities e ON e.id = c.id
@@ -32,16 +36,22 @@ export async function readPrepTemplates(db: SqlExecutor, campaignId: number) {
      WHERE e.deleted_at IS NULL AND (${available} OR cp.entity_id IS NOT NULL)
      ORDER BY c.name, c.id`, [campaignId],
   );
-  return rows.map(row => ({
-    templateId: row.id,
-    name: row.name,
-    source: row.source,
-    role: row.role,
-    hp: row.hp,
-    hpFormula: row.hp_formula,
-    cr: row.cr,
-    dexterity: readJsonObjectColumn(row.ability_scores).dex,
-    partyMember: Boolean(row.party_member),
-    build: typeof row.build === "string" ? JSON.parse(row.build) as PcBuild : row.build,
-  }));
+  return rows.map(row => {
+    const build = typeof row.build === "string" ? JSON.parse(row.build) as PcBuild : row.build;
+    const { catalog, iconKey } = catalogFields({ ...row, class_build: build });
+    return {
+      build,
+      iconKey,
+      tacticalRoles: chosen(catalog?.roles)?.map(entry => entry.role),
+      templateId: row.id,
+      name: row.name,
+      source: row.source,
+      role: row.role,
+      hp: row.hp,
+      hpFormula: row.hp_formula,
+      cr: row.cr,
+      dexterity: readJsonObjectColumn(row.ability_scores).dex,
+      partyMember: Boolean(row.party_member),
+    };
+  });
 }

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { PcPrerequisiteBranch } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 import type {
   PcCatalogAssignmentQuery, PcCatalogChoice, PcCatalogChoiceInput, PcCatalogEdition, PcCatalogKind, PcCatalogLinkedOption, PcCatalogOptionAuthoring,
@@ -305,15 +306,19 @@ export async function resolvePcCatalogOfficial(
 export const pcCatalogParentId = (option: PcCatalogStoredOption) =>
   option.links.find(link => link.relation === "parent")?.target.id ?? undefined;
 
-// Guarded text can be projected for a visible detail but cannot be used as unconditional search text.
-const searchText = ({ sections, prerequisites = [] }: PcCatalogContent) => [...sections, ...prerequisites]
-  .filter(section => !section.requires?.length)
-  .map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n");
+/**
+ * The words a reader sees, without tag syntax. Guarded text can be projected for a visible detail but
+ * cannot be used as unconditional search text.
+ */
+export const pcCatalogSearchText = ({ sections, prerequisites = [] }: Pick<PcCatalogContent, "sections" | "prerequisites">) =>
+  stripInlineTags([...sections, ...prerequisites]
+    .filter(section => !section.requires?.length)
+    .map(({ title, text }) => [title, text].filter(Boolean).join(" ")).join("\n"));
 
 const LIVE_COLUMNS = ["kind", "name", "source", "edition", "page", "level", "families", "search_text", "content"];
 const liveValues = (option: PcCatalogStoredOption) => [
   option.kind, option.name, option.source, option.edition ?? null, option.page ?? null, option.level ?? null,
-  JSON.stringify(option.families), searchText(option.content), JSON.stringify(option.content),
+  JSON.stringify(option.families), pcCatalogSearchText(option.content), JSON.stringify(option.content),
 ];
 
 async function insertLinks(connection: PoolConnection, id: number, links: PcCatalogStoredLink[]): Promise<void> {

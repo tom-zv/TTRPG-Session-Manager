@@ -1,9 +1,8 @@
 import type { SpellTagDB, SpellWriteDB } from "src/api/compendium/spells/types.js";
 import type { SpellCastingUnit, SpellSchool } from "shared/domain/dnd5e/spell.js";
 import { SPELL_CASTING_UNITS } from "shared/domain/dnd5e/spell.js";
-import { formatTableRow } from "shared/domain/dnd5e/richText.js";
 import { asArray, asNumber, asString, fitField, isRecord, unique } from "./primitives.js";
-import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntry, type RenderOptions } from "./text-renderer.js";
+import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type RenderOptions } from "./text-renderer.js";
 
 export type FiveEToolsSpell = Record<string, unknown>;
 
@@ -292,12 +291,10 @@ function pluralize(unit: string, amount: number): string {
   return amount === 1 ? unit : `${unit}s`;
 }
 
-const renderText = (value: string) => render5eToolsText(value, SPELL_TEXT_OPTIONS);
-const renderLabel = (value: string) => render5eToolsText(value, LABEL_TEXT_OPTIONS);
 
-// 5etools entries -> rich text blocks (shared/domain/dnd5e/richText.ts), separated by a blank line.
+// 5etools entries -> rich text blocks, as `renderEntryBlocks` writes them.
 export function renderSpellEntries(value: unknown, warnings: string[]): string {
-  return asArray(value).flatMap(entry => entryBlocks(entry, warnings)).filter(Boolean).join("\n\n");
+  return renderEntryBlocks(value, { text: SPELL_TEXT_OPTIONS, label: LABEL_TEXT_OPTIONS, warnings });
 }
 
 // The heading ("Using a Higher-Level Spell Slot" / "Cantrip Upgrade") is dropped; the display supplies it by level.
@@ -306,79 +303,6 @@ function renderHigherLevels(value: unknown, warnings: string[]): string {
     .map(entry => isRecord(entry) && entry.entries !== undefined ? renderSpellEntries(entry.entries, warnings) : renderSpellEntries([entry], warnings))
     .filter(Boolean)
     .join("\n\n");
-}
-
-function entryBlocks(entry: unknown, warnings: string[]): string[] {
-  if (typeof entry === "string") return [renderText(entry)];
-  if (!isRecord(entry)) return [];
-
-  const name = asString(entry.name);
-  switch (asString(entry.type)) {
-    case "entries":
-    case "section":
-    case "inset": {
-      const children = asArray(entry.entries).flatMap(child => entryBlocks(child, warnings));
-      if (!name) return children;
-      const lead = `**${renderLabel(name)}.**`;
-      const [first, ...rest] = children;
-      return first !== undefined && !isStructuredBlock(first) ? [`${lead} ${first}`, ...rest] : [lead, ...children];
-    }
-    case "list":
-      return [asArray(entry.items).flatMap(listItemTexts).map(text => `- ${text}`).join("\n")];
-    case "item":
-      return [listItemText(entry)];
-    case "table":
-      return [renderTable(entry)];
-    default: {
-      const text = renderEntry(entry, SPELL_TEXT_OPTIONS).replace(/\s*\n\s*/g, " ");
-      warnings.push(`Unhandled entry type "${asString(entry.type) ?? "unknown"}" rendered as plain text.`);
-      return text ? [text] : [];
-    }
-  }
-}
-
-const isStructuredBlock = (block: string) => block.startsWith("- ") || block.startsWith("|") || block.startsWith("**");
-
-function listItemTexts(item: unknown): string[] {
-  if (isRecord(item) && item.type === "list") return asArray(item.items).flatMap(listItemTexts);
-  const text = listItemText(item);
-  return text ? [text] : [];
-}
-
-function listItemText(item: unknown): string {
-  if (typeof item === "string") return renderText(item);
-  if (!isRecord(item)) return "";
-  const name = asString(item.name);
-  const body = asArray(item.entries ?? item.entry)
-    .map(child => typeof child === "string" ? renderText(child) : renderEntry(child, SPELL_TEXT_OPTIONS))
-    .join(" ")
-    .replace(/\s*\n\s*/g, " ");
-  return name ? `**${renderLabel(name).replace(/[.:]$/, "")}.** ${body}`.trim() : body;
-}
-
-function renderTable(table: Record<string, unknown>): string {
-  const rows = asArray(table.rows).map(row => asArray(row).map(renderCell));
-  const columnCount = Math.max(asArray(table.colLabels).length, ...rows.map(row => row.length));
-  const labels = asArray(table.colLabels).map(label => renderText(asString(label) ?? ""));
-  const header = labels.length > 0 ? labels : Array.from({ length: columnCount }, () => "");
-  const caption = asString(table.caption);
-
-  return [
-    ...(caption ? [renderText(caption)] : []),
-    formatTableRow(header),
-    ...rows.map(formatTableRow),
-  ].join("\n");
-}
-
-// Cells are strings, or {type: "cell", roll: {exact} | {min, max}} for dice tables.
-function renderCell(cell: unknown): string {
-  if (isRecord(cell) && cell.entry !== undefined) return renderEntry(cell.entry, SPELL_TEXT_OPTIONS).replace(/\s*\n\s*/g, " ");
-  if (isRecord(cell) && isRecord(cell.roll)) {
-    const exact = asNumber(cell.roll.exact);
-    if (exact !== undefined) return String(exact);
-    return `${asNumber(cell.roll.min) ?? ""}-${asNumber(cell.roll.max) ?? ""}`;
-  }
-  return (typeof cell === "string" ? renderText(cell) : renderEntry(cell, SPELL_TEXT_OPTIONS)).replace(/\s*\n\s*/g, " ");
 }
 
 function buildSpellTags(

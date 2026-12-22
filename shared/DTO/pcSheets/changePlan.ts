@@ -19,7 +19,10 @@ export interface PcChangeRemoval {
   kept?: "customText" | "custom" | "unattributed";
 }
 
-/** The entity fields a change plan writes: those an acquire writes, and the hit point maximum. */
+/**
+ * The entity fields a change plan writes: those an acquire writes, and the hit point maximum. `hp` is a base: the maximum
+ * less the levels taken, at the Constitution held before. The save moves it for the increases taken or given up.
+ */
 export type PcChangeEntity = PcAcquireEntity & Pick<DnD5eEntityDetails, "hp">;
 
 export interface PcChangeInput {
