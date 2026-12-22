@@ -146,6 +146,24 @@ describe("Compendium sections and URL", () => {
     await waitFor(() => expect(currentUrl()).toBe("/compendium?section=entities"));
     expect(sectionTab("Entities")).toHaveAttribute("aria-selected", "true");
   });
+
+  test("the hidden page's resize handle does not catch presses made on another page", async () => {
+    renderCompendium("/compendium");
+    await spellList();
+    // Every press lands on the handle in jsdom (see pressRowInSplitPane); a caught press is canceled.
+    const isCaught = () => {
+      const caught = !fireEvent.pointerDown(document.body);
+      fireEvent.pointerUp(document.body);
+      return caught;
+    };
+    expect(isCaught()).toBe(true);
+
+    await go("/notes");
+    expect(isCaught()).toBe(false);
+
+    await go("/compendium");
+    expect(isCaught()).toBe(true);
+  });
 });
 
 describe("Compendium mode switch", () => {

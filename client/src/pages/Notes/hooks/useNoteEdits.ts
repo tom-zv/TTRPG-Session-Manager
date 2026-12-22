@@ -16,6 +16,8 @@ import { isNoteChangedError, useSaveNote } from "../api/query/useNoteQueries.js"
 /** `error` is absent after a save, "changed" when the file is not the one that was being edited. */
 export interface EditStatus {
   error?: "changed" | (string & {});
+  /** The note as it was saved, or as it is when the edit changed nothing. */
+  saved?: NoteDTO;
 }
 
 /**
@@ -37,12 +39,12 @@ export function useNoteEdits(path: string | null, viewedHash: string | undefined
     if (note.hash !== viewedHash) return { error: "changed" };
     const result = change(note.content);
     if (!result.ok) return { error: result.error };
+    if (result.value === note.content) return { saved: note };
 
     saving.current = true;
     setPending(true);
     try {
-      await saveNote.mutateAsync({ path: note.path, content: result.value, baseHash: note.hash });
-      return {};
+      return { saved: await saveNote.mutateAsync({ path: note.path, content: result.value, baseHash: note.hash }) };
     } catch (error) {
       if (isNoteChangedError(error)) return { error: "changed" };
       return { error: error instanceof Error ? error.message : "Failed to save the note" };
@@ -54,6 +56,7 @@ export function useNoteEdits(path: string | null, viewedHash: string | undefined
 
   return {
     pending,
+    apply: save,
     addBlockAt: (offset: number, action: NoteAction) =>
       save(content => insertBlockAction(content, offset, action)),
     edit: (target: FoundAction | MarkerProblem, action: NoteAction) =>

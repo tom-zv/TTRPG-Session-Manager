@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import type { DatabaseConfig } from 'src/config/server-config.js';
+import { formatAge, listBackupSets } from 'src/services/dataBackup/backupSets.js';
+import { mysqldumpCommand } from 'src/services/dataBackup/mysqldump.js';
 import { testDatabaseEnv } from '../../tests/support/env.js';
 import {
   applyCreateScripts, backupDir, createScriptTables, createScriptsHash, dropSchemas, readTestSchemaHash,
@@ -62,7 +64,10 @@ async function run(options: DbOptions, config: DatabaseConfig): Promise<void> {
       throw new Error('This is not the test container (no ttrpg_test_marker). Start it with npm run test:db:up.');
     }
     switch (options.command) {
-      case 'status': return await status(connection, options.schemas);
+      case 'status':
+        await status(connection, options.schemas);
+        if (!options.test) await backupStatus();
+        return;
       case 'create': return await create(connection, options);
       case 'reset': return await reset(connection, config, options);
       case 'backup': { await backup(connection, config, options.schemas); return; }
@@ -115,6 +120,13 @@ async function status(connection: mysql.Connection, schemas: readonly Schema[]):
   }
   if (missingAny) console.log('Missing schemas or tables: npm run db:create adds them.');
   console.log('Column-level differences: npm run db:diff.');
+}
+
+async function backupStatus(): Promise<void> {
+  const [newest] = await listBackupSets(path.join(fileURLToPath(backupDir), 'auto'));
+  console.log(newest
+    ? `Automatic backup: the newest complete set is ${formatAge(newest.takenAt)} old (${newest.file}).`
+    : 'Automatic backup: no complete set yet. The server takes one when it starts.');
 }
 
 async function create(connection: mysql.Connection, options: DbOptions): Promise<void> {
@@ -206,20 +218,9 @@ async function backup(connection: mysql.Connection, config: DatabaseConfig, sche
   const files: string[] = [];
   for (const schema of present) {
     const file = path.join(directory, `${schema}-backup-${timestamp}.sql`);
-    const args = [
-      `--host=${config.host}`,
-      `--port=${String(config.port ?? 3306)}`,
-      `--user=${config.user}`,
-      '--single-transaction',
-      '--routines',
-      '--triggers',
-      `--result-file=${file}`,
-      schema,
-    ];
+    const { args, env } = mysqldumpCommand(config);
     try {
-      await execFileAsync('mysqldump', args, {
-        env: { ...process.env, ...(config.password ? { MYSQL_PWD: config.password } : {}) },
-      });
+      await execFileAsync('mysqldump', [...args, `--result-file=${file}`, schema], { env });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new Error('mysqldump CLI not found in PATH. Install mysql-client or pass --no-backup.', { cause: error });

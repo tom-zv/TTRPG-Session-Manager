@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type DragEvent,
   type FC,
   type JSX,
   type ReactElement,
@@ -25,6 +26,7 @@ import {
 } from "shared/domain/notes/actionScanner.js";
 import { prepareObsidianMarkdown, resolveVaultImage, type PreparedAction } from "shared/domain/notes/obsidian.js";
 import { Button } from "src/components/Button/Button.js";
+import type { RenderedNote } from "../../services/cueTargets.js";
 import { ActionControl } from "./ActionControl.js";
 import { AuthImage } from "./AuthImage.js";
 import { Callout } from "./Callout.js";
@@ -41,14 +43,20 @@ interface NoteMarkdownProps {
   editable?: boolean;
   /** A change is being saved. */
   editsDisabled?: boolean;
-  onRendered?: (container: HTMLDivElement) => void;
+  onRendered?: (rendered: RenderedNote) => void;
   /** `offset` is a line start in `content`, as is every target's range. */
   onAddAction?: (offset: number, headingLabel: string, button: HTMLElement) => void;
   onEditAction?: (target: FoundAction | MarkerProblem, button: HTMLElement) => void;
   onDeleteAction?: (target: FoundAction | MarkerProblem) => void;
+  /** An action starts to move; see `ActionControl`. */
+  onPickUpAction?: (target: FoundAction, event?: DragEvent<HTMLElement>) => void;
+  onPutDownAction?: () => void;
 }
 
-type Editing = Pick<NoteMarkdownProps, "editable" | "editsDisabled" | "onAddAction" | "onEditAction" | "onDeleteAction">;
+type Editing = Pick<
+  NoteMarkdownProps,
+  "editable" | "editsDisabled" | "onAddAction" | "onEditAction" | "onDeleteAction" | "onPickUpAction" | "onPutDownAction"
+>;
 
 // A context, so a change of handlers does not remount the actions and lose their run state.
 const EditingContext = createContext<Editing>({});
@@ -77,7 +85,7 @@ interface MarkedActionProps {
 }
 
 const MarkedAction: FC<MarkedActionProps> = ({ action, children }) => {
-  const { editable, editsDisabled, onEditAction, onDeleteAction } = useContext(EditingContext);
+  const { editable, editsDisabled, onEditAction, onDeleteAction, onPickUpAction, onPutDownAction } = useContext(EditingContext);
   return (
     <ActionControl
       action={action}
@@ -85,6 +93,8 @@ const MarkedAction: FC<MarkedActionProps> = ({ action, children }) => {
       editsDisabled={editsDisabled}
       onEdit={button => onEditAction?.(action, button)}
       onDelete={() => onDeleteAction?.(action)}
+      onPickUp={onPickUpAction && action.kind === "action" ? event => onPickUpAction(action, event) : undefined}
+      onPutDown={onPutDownAction}
     >
       {children}
     </ActionControl>
@@ -151,9 +161,26 @@ const SOURCE_BLOCKS = new Set([
 ]);
 
 /**
+ * The prepared-Markdown span of each text directly in `element`, as "start-end start-end". Text
+ * the HTML parser merged has no position of its own; what is around it bounds it.
+ */
+function textSpans(element: Element): string | undefined {
+  const { children, position } = element;
+  const spans = children.flatMap((child, index) => {
+    if (child.type !== "text" || !child.value.trim()) return [];
+    const start = child.position?.start.offset ?? children[index - 1]?.position?.end.offset ?? position?.start.offset ?? 0;
+    const end = child.position?.end.offset ?? children[index + 1]?.position?.start.offset ?? position?.end.offset ?? 0;
+    return [`${start}-${end}`];
+  });
+  return spans.length > 0 ? spans.join(" ") : undefined;
+}
+
+/**
  * Marks each rendered block with the source lines it came from (`data-source-line` and
  * `data-source-end-line`, one-based), so a search hit's line can be found in the rendered note.
  * The prepared Markdown keeps every original line break, so its lines are the note's lines.
+ * Top-level blocks also get `data-block-line` and `data-block-end`, and elements with text
+ * `data-text-at`, for `cueTargets.ts` to find a dropped cue's place.
  */
 function rehypeSourceLines() {
   function mark(parent: Root | Element): void {
@@ -164,13 +191,23 @@ function rehypeSourceLines() {
         child.properties.dataSourceLine = position.start.line;
         child.properties.dataSourceEndLine = position.end.line;
       }
+      if (position && parent.type === "root") {
+        child.properties.dataBlockLine = position.start.line;
+        child.properties.dataBlockEnd = position.end.line;
+      }
+      child.properties.dataTextAt = textSpans(child);
       mark(child);
     }
   }
   return mark;
 }
 
-type SourceLineProps = { "data-source-line"?: number; "data-source-end-line"?: number };
+type SourceLineProps = {
+  "data-source-line"?: number;
+  "data-source-end-line"?: number;
+  "data-block-line"?: number;
+  "data-block-end"?: number;
+};
 
 const CALLOUT_MARKER = /^\[![\w-]+\][+-]?[ \t]*/;
 
@@ -204,7 +241,12 @@ const NoteBlockquote: FC<{ node?: ExtraProps["node"]; children?: ReactNode } & S
     <span key="source-line" data-source-line={titleLine} data-source-end-line={titleLine} data-source-anchor="" />
   );
   return (
-    <Callout type={callout.type} title={anchor ? [anchor, ...titleContent] : titleContent}>
+    <Callout
+      type={callout.type}
+      title={anchor ? [anchor, ...titleContent] : titleContent}
+      blockLine={sourceLines["data-block-line"]}
+      blockEnd={sourceLines["data-block-end"]}
+    >
       {[...blocks.slice(0, index), body, ...blocks.slice(index + 1)]}
     </Callout>
   );
@@ -221,7 +263,7 @@ function headingText(node: HastChild): string {
 
 export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, assetPaths, onRendered, ...editing }) => {
   const markdownRef = useRef<HTMLDivElement>(null);
-  const { markdown, actions, actionLinkOffsets } = useMemo(
+  const { markdown, actions, actionLinkOffsets, sourceOffsets } = useMemo(
     () =>
       prepareObsidianMarkdown(content, {
         notePath: path,
@@ -276,7 +318,7 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
       h4: Heading,
       h5: Heading,
       h6: Heading,
-      a: ({ href, children }) => {
+      a: ({ href, children, node }) => {
         // The URL filter turns a blocked link into "": keep its text, drop the link.
         if (!href) return <span>{children}</span>;
         if (href.startsWith(ACTION_SCHEME)) {
@@ -287,9 +329,11 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
             <span role="note" className={styles.actionInvalid}>Invalid action: marker not found</span>
           );
         }
-        if (href.startsWith(NOTE_PREFIX)) return <Link className={styles.noteLink} to={href}>{children}</Link>;
+        const { start, end } = node?.position ?? {};
+        const span = start && end && `${start.offset}-${end.offset}`;
+        if (href.startsWith(NOTE_PREFIX)) return <Link className={styles.noteLink} to={href} data-span={span}>{children}</Link>;
         return (
-          <a className={styles.externalLink} href={href} target="_blank" rel="noopener noreferrer">
+          <a className={styles.externalLink} href={href} data-span={span} target="_blank" rel="noopener noreferrer">
             {children}
           </a>
         );
@@ -300,8 +344,8 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
   }, [actions, headings]);
 
   useLayoutEffect(() => {
-    if (markdownRef.current) onRendered?.(markdownRef.current);
-  }, [components, markdown, onRendered]);
+    if (markdownRef.current) onRendered?.({ container: markdownRef.current, content, markdown, sourceOffsets });
+  }, [components, content, markdown, onRendered, sourceOffsets]);
 
   return (
     <EditingContext.Provider value={editing}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FC, type HTMLAttributes, type ReactNode } from "react";
 import {
   FiAlertTriangle,
   FiCheck,
@@ -6,6 +6,7 @@ import {
   FiCrosshair,
   FiEdit2,
   FiLayers,
+  FiMove,
   FiMusic,
   FiPlay,
   FiTrash2,
@@ -30,6 +31,10 @@ interface ActionControlProps {
   editsDisabled?: boolean;
   onEdit?: (button: HTMLElement) => void;
   onDelete?: () => void;
+  /** The cue starts to move: dragged, or without an event picked up to be placed with a click or key. */
+  onPickUp?: (event?: DragEvent<HTMLElement>) => void;
+  /** A drag of the cue ended, wherever. */
+  onPutDown?: () => void;
 }
 
 /** For example "Plays Playlist #3 + Ambience #5 + Opens Encounter #12". */
@@ -59,13 +64,39 @@ function effectIcon(type: NoteEffectType): ReactNode {
   }
 }
 
+interface CueElementProps extends HTMLAttributes<HTMLElement> {
+  /** The cue is a phrase of the text, and has to wrap with it. */
+  inText: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}
+
+/** A button. Browsers keep a `<button>` in one piece, so a linked phrase is a span that acts as one. */
+const CueElement: FC<CueElementProps> = ({ inText, disabled, onClick, ...props }) => inText ? (
+  <span
+    {...props}
+    role="button"
+    tabIndex={0}
+    aria-disabled={disabled || undefined}
+    onClick={() => { if (!disabled) onClick(); }}
+    onKeyDown={event => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      // Space would scroll the note.
+      event.preventDefault();
+      if (!disabled && !event.repeat) onClick();
+    }}
+  />
+) : <button {...props} type="button" disabled={disabled} onClick={onClick} />;
+
 interface ActionButtonProps {
   action: NoteAction;
   form: NoteActionForm;
   children?: ReactNode;
+  onDragStart?: (event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
 }
 
-const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
+const ActionButton: FC<ActionButtonProps> = ({ action, form, children, onDragStart, onDragEnd }) => {
   const { pending, run } = useRunState();
   const [failures, setFailures] = useState("");
   const [justRan, setJustRan] = useState(false);
@@ -94,8 +125,8 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
 
   return (
     <>
-      <button
-        type="button"
+      <CueElement
+        inText={form === "link"}
         className={styles.action}
         data-form={form}
         data-effect={primaryType}
@@ -104,6 +135,9 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
         aria-label={form === "link" && action.label ? action.label : undefined}
         title={summarize(action.effects)}
         disabled={pending}
+        draggable={onDragStart !== undefined}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
         onClick={() => void handleClick()}
       >
         {form === "link" ? (
@@ -117,7 +151,7 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
               {justRan ? <FiCheck /> : <FiPlay />}
             </span>
             <span className={styles.actionLabel}>{action.label}</span>
-            {form === "block" && uniqueTypes.length > 0 && (
+            {(form === "block" || form === "shelf" || form === "side") && uniqueTypes.length > 0 && (
               <span className={styles.actionEffectIcons} aria-hidden="true">
                 {uniqueTypes.map(type => (
                   <span key={type} className={styles.effectPip} data-effect={type}>
@@ -128,16 +162,16 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children }) => {
             )}
           </>
         )}
-      </button>
+      </CueElement>
       {failures && " "}
       <span role="status" className={styles.actionStatus}>{failures}</span>
     </>
   );
 };
 
-type EditButtonsProps = Pick<ActionControlProps, "editsDisabled" | "onEdit" | "onDelete"> & { name: string };
+type EditButtonsProps = Pick<ActionControlProps, "editsDisabled" | "onEdit" | "onDelete" | "onPickUp"> & { name: string };
 
-const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDelete }) => {
+const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDelete, onPickUp }) => {
   // The name the question was asked about: if the action is renamed or replaced meanwhile, the answer is void.
   const [askedAbout, setAskedAbout] = useState<string | null>(null);
   const trashRef = useRef<HTMLButtonElement>(null);
@@ -145,6 +179,15 @@ const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDele
   if (askedAbout !== null && !asking) setAskedAbout(null);
   return (
     <span className={styles.actionEditCluster}>
+      {onPickUp && (
+        <Button
+          variant="ghost" size="sm" iconOnly icon={<FiMove aria-hidden="true" />}
+          aria-label={`Move action ${name}`}
+          title={`Move action ${name} (or drag it)`}
+          disabled={editsDisabled}
+          onClick={() => onPickUp()}
+        />
+      )}
       <Button
         variant="ghost" size="sm" iconOnly icon={<FiEdit2 aria-hidden="true" />}
         aria-label={`Edit action ${name}`}
@@ -178,7 +221,7 @@ const EditButtons: FC<EditButtonsProps> = ({ name, editsDisabled, onEdit, onDele
   );
 };
 
-export const ActionControl: FC<ActionControlProps> = ({ action, children, editable = false, ...edit }) => {
+export const ActionControl: FC<ActionControlProps> = ({ action, children, editable = false, onPickUp, onPutDown, ...edit }) => {
   if (action.kind === "invalid") {
     return (
       <span className={styles.actionWrap} data-form="inline">
@@ -191,11 +234,21 @@ export const ActionControl: FC<ActionControlProps> = ({ action, children, editab
     );
   }
   return (
-    <span className={styles.actionWrap} data-form={action.form}>
-      <ActionButton action={action.action} form={action.form}>
+    <span
+      className={styles.actionWrap}
+      data-form={action.form}
+      // Where the marker is in the note, for placing other cues beside it.
+      data-cue-range={`${action.range.start}-${action.range.end}`}
+    >
+      <ActionButton
+        action={action.action}
+        form={action.form}
+        onDragStart={editable && !edit.editsDisabled ? onPickUp : undefined}
+        onDragEnd={onPutDown}
+      >
         {children}
       </ActionButton>
-      {editable && <EditButtons name={action.action.label} {...edit} />}
+      {editable && <EditButtons name={action.action.label} onPickUp={onPickUp} {...edit} />}
     </span>
   );
 };

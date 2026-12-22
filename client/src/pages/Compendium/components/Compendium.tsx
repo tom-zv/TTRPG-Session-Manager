@@ -151,8 +151,9 @@ export const Compendium: React.FC = () => {
 
   return (
     <div className={styles.compendium} data-mobile-sheet={mobileSheet || undefined}>
-      {/* The same Group in both layouts, so the column (and every browser's state) never remounts. */}
-      <Group orientation="horizontal" className={styles.panels} disabled={mobileSheet}>
+      {/* The same Group in both layouts, so the column (and every browser's state) never remounts. The
+          library hit-tests every press on the document by position, so a hidden page's handle would catch it. */}
+      <Group orientation="horizontal" className={styles.panels} disabled={!isActive || mobileSheet}>
         <Panel id="compendium-finder" defaultSize="36%" minSize="22%" maxSize={isNarrow || mobileSheet ? "100%" : "55%"} className={styles.finderPanel}>
           <div className={styles.finder}>
             <h1 className="visually-hidden">Compendium</h1>

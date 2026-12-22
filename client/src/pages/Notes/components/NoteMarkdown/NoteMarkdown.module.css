@@ -455,7 +455,8 @@
   background: rgba(var(--success-rgb), 0.18);
 }
 
-.action[data-form="inline"] {
+/* Without a margin to stand in, a margin cue is an inline one. */
+.action:is([data-form="inline"], [data-form="side"]) {
   min-height: 0;
   margin: 0 0.15rem;
   padding: 0.1rem 0.55rem;
@@ -490,6 +491,73 @@
   opacity: 0.72;
 }
 
+/* A link is a phrase of the text: it wraps where the text does. */
+.action[data-form="link"] {
+  cursor: pointer;
+  box-decoration-break: clone;
+}
+
+.action[data-form="link"][aria-disabled="true"] {
+  opacity: 0.72;
+}
+
+.action[data-form="shelf"] {
+  flex: 1;
+  min-width: 0;
+  cursor: grab;
+}
+
+.action[data-form="shelf"] .actionEffectIcons {
+  margin-left: auto;
+}
+
+.actionWrap[data-form="shelf"] {
+  display: flex;
+  flex-wrap: nowrap;
+}
+
+/*
+ * Beside the text: a float whose negative margin puts it past the text's end without shortening its
+ * lines. It starts at the line its marker is in, and floats keep clear of each other by themselves.
+ */
+@container note-reader (min-width: 48rem) {
+  [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout) .actionWrap[data-form="side"] {
+    --side-gap: 1rem;
+    --side-width: calc(min(52rem, 100cqw) - 74ch - var(--side-gap));
+
+    float: right;
+    clear: right;
+    width: var(--side-width);
+    margin: -0.1rem calc(-1 * (var(--side-width) + var(--side-gap) + var(--side-inset, 0px))) 0.25rem 0;
+  }
+
+  [data-columns="1"] > .markdown > :is(blockquote, .callout) {
+    --side-inset: calc(var(--spacing-md) + 1px);
+  }
+
+  [data-columns="1"] > .markdown > :is(p, ul, ol, blockquote, .callout) .action[data-form="side"] {
+    margin: 0;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--radius-md);
+    font-size: var(--fs-sm);
+  }
+}
+
+/* A cue that was just placed. */
+.actionWrap[data-landed] > .action {
+  animation: cueLanded 1.4s ease-out;
+}
+
+@keyframes cueLanded {
+  from {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--cue-color) 70%, transparent);
+  }
+
+  to {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
 .actionTriggerIcon {
   display: inline-flex;
   align-items: center;
@@ -502,7 +570,7 @@
   color: var(--cue-color);
 }
 
-.action[data-form="inline"] .actionTriggerIcon {
+.action:is([data-form="inline"], [data-form="side"]) .actionTriggerIcon {
   width: 0.95rem;
   height: 0.95rem;
   background: none;
@@ -590,6 +658,68 @@
 @media (hover: hover) and (pointer: fine) {
   .actionWrap:not(:hover, :focus-within) .actionEditCluster {
     opacity: 0.35;
+  }
+}
+
+/*
+ * In running text the controls float over the line above, so a cue takes no more room than its
+ * words. They touch the cue: the pointer reaches them without leaving it.
+ */
+.actionWrap[data-form="link"] {
+  position: relative;
+  display: inline;
+}
+
+.actionWrap[data-form="inline"][data-cue-range],
+.actionWrap[data-form="side"],
+.actionWrap[data-form="shelf"] {
+  position: relative;
+}
+
+.actionWrap[data-cue-range]:is([data-form="link"], [data-form="inline"], [data-form="side"], [data-form="shelf"]) > .actionEditCluster {
+  position: absolute;
+  z-index: var(--z-raised);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+}
+
+.actionWrap[data-cue-range]:is([data-form="link"], [data-form="inline"], [data-form="side"], [data-form="shelf"]):not(:hover, :focus-within) > .actionEditCluster {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.actionWrap:is([data-form="link"], [data-form="inline"], [data-form="side"]) > .actionEditCluster {
+  bottom: 100%;
+  left: 0;
+}
+
+/* A table clips what is above its first row. */
+.markdown th .actionWrap > .actionEditCluster {
+  top: 100%;
+  bottom: auto;
+}
+
+/* In the shelf's strip a cue is short: its controls open below, so there is a place to grab it. */
+.actionWrap[data-form="shelf"] > .actionEditCluster {
+  top: 100%;
+  left: 0;
+}
+
+.action[data-form="shelf"] {
+  padding: 0.2rem 0.65rem;
+}
+
+@container note-area (min-width: 73rem) {
+  :not([data-strip]) > ul .actionWrap[data-form="shelf"] > .actionEditCluster {
+    top: 50%;
+    right: 3px;
+    left: auto;
+    transform: translateY(-50%);
+  }
+
+  :not([data-strip]) > ul .action[data-form="shelf"] {
+    padding: 0.4rem 0.85rem;
   }
 }
 

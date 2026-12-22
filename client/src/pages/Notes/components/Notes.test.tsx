@@ -134,6 +134,27 @@ test("An Explorer drop on the right edge previews a split and opens the note in 
   expect(pane(2).getByRole("tab", { name: "Atlas Primer", selected: true })).toBeVisible();
 });
 
+test("The split's resize handle catches presses only while Notes is showing.", async () => {
+  await renderDragWorkspace();
+  const target = paneRegion(1);
+  stubDropRect(target, 200, 400);
+  const dataTransfer = startDrag(await vault().findByRole("button", { name: "Atlas Primer" }));
+  fireEvent.dragEnter(target, { dataTransfer });
+  dragAt("dragOver", target, dataTransfer, 560);
+  dragAt("drop", target, dataTransfer, 560);
+  expect(await pane(2).findByText("Text of Atlas Primer.md")).toBeVisible();
+
+  // jsdom's zero-size layout puts every press on the handle; the library cancels a press it catches.
+  const isCaught = () => {
+    const caught = !fireEvent.pointerDown(document.body);
+    fireEvent.pointerUp(document.body);
+    return caught;
+  };
+  expect(isCaught()).toBe(true);
+  await go("/sound-manager");
+  expect(isCaught()).toBe(false);
+});
+
 test.each(["narrow screen", "pane limit"])("At the %s, an Explorer edge drop uses the pane center.", async limit => {
   await renderDragWorkspace(limit === "narrow screen" ? 768 : 1280);
   const primer = await vault().findByRole("button", { name: "Atlas Primer" });

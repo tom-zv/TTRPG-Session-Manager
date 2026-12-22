@@ -63,7 +63,8 @@ const SoundCollectionsPanel: React.FC = () => {
 
   return (
     <div className={styles.soundCollectionsPanel}>
-      <Group orientation="vertical">
+      {/* The library hit-tests every press on the document by position, so a hidden page's handle would catch it. */}
+      <Group orientation="vertical" disabled={!isActive}>
         <Panel defaultSize="60%" minSize="25%">
           <DropArea zoneId={DROP_ZONES.SOUND_MANAGER_SFX} className={zoneClassName}>
             <SoundboardDeck />

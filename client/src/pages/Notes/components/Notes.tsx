@@ -53,13 +53,15 @@ function writeRecentPaths(paths: string[]): void {
 }
 
 interface SplitNotePanesProps {
+  /** Whether the Notes page is showing. A hidden page's resize handles would still catch presses made elsewhere. */
+  isActive: boolean;
   panes: Pane[];
   activePaneId: string;
   activatePane: (paneId: string) => void;
   renderPane: (pane: Pane, index: number) => ReactNode;
 }
 
-function SplitNotePanes({ panes, activePaneId, activatePane, renderPane }: SplitNotePanesProps) {
+function SplitNotePanes({ isActive, panes, activePaneId, activatePane, renderPane }: SplitNotePanesProps) {
   const isNarrow = useMediaQuery(NARROW_PANES_QUERY);
   if (isNarrow) {
     const activeIndex = panes.findIndex(pane => pane.id === activePaneId);
@@ -84,7 +86,7 @@ function SplitNotePanes({ panes, activePaneId, activatePane, renderPane }: Split
     );
   }
   return (
-    <Group orientation="horizontal" className={styles.paneGroup}>
+    <Group orientation="horizontal" className={styles.paneGroup} disabled={!isActive}>
       {panes.map((pane, index) => (
         <Fragment key={pane.id}>
           {index > 0 && <Separator aria-label={`Resize panes ${index} and ${index + 1}`} className={styles.resizeHandle} />}
@@ -726,6 +728,7 @@ export const Notes: FC = () => {
           <div className={styles.tabWorkspace}>
             {hasSplit ? (
               <SplitNotePanes
+                isActive={isActive}
                 panes={panes}
                 activePaneId={activePaneId}
                 activatePane={workspace.activatePane}

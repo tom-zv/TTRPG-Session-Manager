@@ -1,7 +1,13 @@
-import { formatActionMarker, formatLinkCloseMarker, formatLinkOpenMarker, validateAction } from "./actionMarker.js";
-import { scanActions, scanObsidianSpans } from "./actionScanner.js";
+import {
+  formatActionMarker,
+  formatLinkCloseMarker,
+  formatLinkOpenMarker,
+  formatMarkerAs,
+  validateAction,
+} from "./actionMarker.js";
+import { namedForm, scanActions, scanObsidianSpans } from "./actionScanner.js";
 import type { FoundAction, MarkerProblem, SourceRange } from "./actionScanner.js";
-import type { NoteAction, NoteActionForm, ParseResult } from "./types.js";
+import type { ActionPlacement, NoteAction, NoteActionForm, ParseResult } from "./types.js";
 
 /** Characters after which a space before a removed marker is no longer needed. */
 const NO_SPACE_BEFORE = /^[ \t\r\n.,;:!?)\]]?$/;
@@ -108,18 +114,26 @@ export function insertBlockAction(text: string, offset: number, action: NoteActi
   });
 }
 
-/** Inserts an inline marker at `offset` (inside a line, not inside code or another marker). */
-export function insertInlineAction(text: string, offset: number, action: NoteAction): ParseResult<string> {
+/**
+ * Inserts an inline marker at `offset` (inside a line, not inside code or another marker), or one
+ * shown beside that line.
+ */
+export function insertInlineAction(
+  text: string,
+  offset: number,
+  action: NoteAction,
+  form: "inline" | "side" = "inline",
+): ParseResult<string> {
   const valid = validated(action);
   if (!valid.ok) return valid;
   const refused = offsetError(text, offset);
   if (refused) return fail(refused);
 
   const before = scanActions(text);
-  return checked(splice(text, { start: offset, end: offset }, formatActionMarker(valid.value)), {
+  return checked(splice(text, { start: offset, end: offset }, formatMarkerAs(form, valid.value)), {
     start: offset,
-    // On an otherwise empty line the same marker reads as a block.
-    forms: ["inline", "block"],
+    // On an otherwise empty line the inline marker reads as a block.
+    forms: form === "side" ? ["side"] : ["inline", "block"],
     action: valid.value,
     actionCount: before.actions.length + 1,
     maxProblems: before.problems.length,
@@ -184,7 +198,7 @@ export function replaceAction(text: string, found: FoundAction, action: NoteActi
 
   const result = current.close
     ? splice(text, current.close, formatLinkCloseMarker(valid.value))
-    : splice(text, current.range, formatActionMarker(valid.value));
+    : splice(text, current.range, formatMarkerAs(current.form, valid.value));
   const before = scanActions(text);
   return checked(result, {
     start: current.range.start,
@@ -230,9 +244,10 @@ export function replaceProblem(text: string, problem: MarkerProblem, action: Not
 
   const valid = validated(action);
   if (!valid.ok) return valid;
-  return checked(splice(text, target.range, formatActionMarker(valid.value)), {
+  const named = namedForm(markerAt(target));
+  return checked(splice(text, target.range, formatMarkerAs(named ?? "block", valid.value)), {
     start: target.range.start,
-    forms: ["inline", "block"],
+    forms: named ? [named] : ["inline", "block"],
     action: valid.value,
     actionCount: actions.length + 1,
     maxProblems: problems.length - 1,
@@ -286,4 +301,171 @@ export function deleteRange(text: string, range: { start: number; end: number })
   if (!reported) return fail(STALE);
   const isLinkMarker = /^%%ttrpg[[\]]/.test(text.slice(range.start, range.end));
   return { ok: true, value: removeMarker(text, range, !isLinkMarker) };
+}
+
+const lineStartAt = (text: string, offset: number) => {
+  let start = offset;
+  while (start > bomLength(text) && !/[\r\n]/.test(text.charAt(start - 1))) start -= 1;
+  return start;
+};
+/** The line break and everything before it on the line at `offset`. */
+const restOfLine = (text: string, offset: number) => /^[^\r\n]*(?:\r\n|\r|\n)?/.exec(text.slice(offset))![0];
+
+/** Whether the line that ends just before the line start `offset` holds any text. */
+const followsText = (text: string, offset: number) =>
+  offset > bomLength(text) && text.slice(lineStartAt(text, offset - (text.slice(0, offset).endsWith("\r\n") ? 2 : 1)), offset).trim() !== "";
+
+/**
+ * Inserts a block marker as a paragraph of its own at a line start or the end of the text. Blank
+ * lines are added where a neighbouring line would otherwise take the marker into its own block.
+ */
+function insertRow(text: string, offset: number, action: NoteAction): ParseResult<string> {
+  const valid = validated(action);
+  if (!valid.ok) return valid;
+  const refused = offsetError(text, offset);
+  if (refused) return fail(refused);
+  const atLineStart = isLineStart(text, offset);
+  if (!atLineStart && offset !== text.length) return fail("A block action goes at the start of a line");
+
+  const eol = lineEnding(text);
+  const lead = (atLineStart ? "" : eol) + (!atLineStart || followsText(text, offset) ? eol : "");
+  const next = restOfLine(text, offset);
+  const tail = offset === text.length ? (atLineStart ? eol : "") : eol + (next.trim() ? eol : "");
+  const before = scanActions(text);
+  return checked(splice(text, { start: offset, end: offset }, lead + formatActionMarker(valid.value) + tail), {
+    start: offset + lead.length,
+    forms: ["block"],
+    action: valid.value,
+    actionCount: before.actions.length + 1,
+    maxProblems: before.problems.length,
+  });
+}
+
+/** Where the next shelved action goes: after the last one, or at the end of the text. */
+function shelfOffset(text: string): number {
+  const last = scanActions(text).actions.filter(found => found.form === "shelf").at(-1);
+  return last ? last.range.end + restOfLine(text, last.range.end).length : text.length;
+}
+
+/** Adds an action to the note's shelf: a marker line at the end of the file, after earlier ones. */
+function insertShelfAction(text: string, action: NoteAction): ParseResult<string> {
+  const valid = validated(action);
+  if (!valid.ok) return valid;
+  const before = scanActions(text);
+  const offset = shelfOffset(text);
+  const refused = offsetError(text, offset);
+  if (refused) return fail(refused);
+
+  const eol = lineEnding(text);
+  const atLineStart = isLineStart(text, offset);
+  const hasShelf = before.actions.some(found => found.form === "shelf");
+  // A blank line keeps the first one out of a table or list that ends the note.
+  const lead = (atLineStart ? "" : eol) + (offset === text.length && !hasShelf && (!atLineStart || followsText(text, offset)) ? eol : "");
+  const inserted = lead + formatMarkerAs("shelf", valid.value) + (atLineStart && offset > bomLength(text) ? eol : "");
+  return checked(splice(text, { start: offset, end: offset }, inserted), {
+    start: offset + lead.length,
+    forms: ["shelf"],
+    action: valid.value,
+    actionCount: before.actions.length + 1,
+    maxProblems: before.problems.length,
+  });
+}
+
+/** The `==highlight==` that holds `offset`, delimiters included. */
+export function highlightAt(text: string, offset: number): SourceRange | null {
+  const start = lineStartAt(text, offset);
+  for (const match of restOfLine(text, start).matchAll(/==[^=\r\n]+==/g)) {
+    const range = { start: start + match.index, end: start + match.index + match[0].length };
+    if (range.start < offset && offset < range.end) return range;
+  }
+  return null;
+}
+
+/**
+ * The exact place a placement means. Markers inside a highlight would leave its `==` showing, so it
+ * takes in or clears all of it. A cue beside a line goes below the ones already there.
+ */
+function settle(text: string, placement: ActionPlacement): ActionPlacement {
+  if (placement.at === "text" || placement.at === "side") {
+    let offset = highlightAt(text, placement.offset)?.end ?? placement.offset;
+    if (placement.at === "side") {
+      for (const { form, range } of scanActions(text).actions) {
+        if (form === "side" && range.start === offset) offset = range.end;
+      }
+    }
+    return { ...placement, offset };
+  }
+  if (placement.at !== "phrase") return placement;
+  return {
+    ...placement,
+    start: highlightAt(text, placement.start)?.start ?? placement.start,
+    end: highlightAt(text, placement.end)?.end ?? placement.end,
+  };
+}
+
+/** Writes a new action at `placement`. */
+export function placeAction(text: string, wanted: ActionPlacement, action: NoteAction): ParseResult<string> {
+  const placement = settle(text, wanted);
+  switch (placement.at) {
+    case "phrase":
+      return wrapAsLink(text, placement.start, placement.end, action);
+    case "text":
+      return insertInlineAction(text, placement.offset, action);
+    case "side":
+      return insertInlineAction(text, placement.offset, action, "side");
+    case "row":
+      return insertRow(text, placement.offset, action);
+    case "beside":
+      return insertBlockAction(text, placement.offset, action);
+    case "shelf":
+      return insertShelfAction(text, action);
+  }
+}
+
+/**
+ * Moves a found action to `placement`, in whatever form that place gives it. Returns the text
+ * unchanged when the action is already there.
+ */
+export function moveAction(text: string, found: FoundAction, wanted: ActionPlacement): ParseResult<string> {
+  const placement = settle(text, wanted);
+  const current = locate(text, found);
+  if (!current) return fail(STALE);
+  if (placement.at === "shelf" && current.form === "shelf") return { ok: true, value: text };
+
+  // A link named by its phrase takes the name of the next phrase.
+  const phrase = current.wrapped && text.slice(current.wrapped.start, current.wrapped.end).trim();
+  const action = placement.at === "phrase" && current.action.label === phrase
+    ? { ...current.action, label: "" }
+    : current.action;
+  const placed = placeAction(text, placement, action);
+  if (!placed.ok) return placed;
+
+  const at = placement.at === "phrase" ? placement.start : placement.at === "shelf" ? shelfOffset(text) : placement.offset;
+  const shift = at <= current.range.start ? placed.value.length - text.length : 0;
+  const shifted = (range: SourceRange) => ({ start: range.start + shift, end: range.end + shift });
+  const moved: FoundAction = {
+    ...current,
+    range: shifted(current.range),
+    ...(current.open && { open: shifted(current.open) }),
+    ...(current.wrapped && { wrapped: shifted(current.wrapped) }),
+    ...(current.close && { close: shifted(current.close) }),
+  };
+  const removed = deleteAction(placed.value, moved);
+  if (!removed.ok) return removed;
+
+  let result = removed.value;
+  if (current.form === "block") {
+    // The row's own blank line goes too, so moving a cue about does not leave gaps behind.
+    const gap = lineStartAt(placed.value, moved.range.start);
+    const next = restOfLine(result, gap);
+    if (gap > bomLength(result) && next !== "" && !next.trim() && !followsText(result, gap)) {
+      result = splice(result, { start: gap, end: gap + next.length }, "");
+    }
+  }
+  const before = scanActions(text);
+  const after = scanActions(result);
+  if (after.actions.length !== before.actions.length || after.problems.length > before.problems.length) {
+    return fail("An action cannot go at that position");
+  }
+  return { ok: true, value: result };
 }

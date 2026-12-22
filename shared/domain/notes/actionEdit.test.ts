@@ -4,6 +4,8 @@ import {
   deleteRange,
   insertBlockAction,
   insertInlineAction,
+  moveAction,
+  placeAction,
   replaceAction,
   replaceProblem,
   wrapAsLink,
@@ -197,4 +199,87 @@ test("Every result scans back (with `scanActions`) to the action that was writte
   expect(insertInlineAction("a `code` b", 4, tavern).ok).toBe(false);
   expect(insertInlineAction("a %%note%% b", 5, tavern).ok).toBe(false);
   expect(insertInlineAction("a %% unclosed", 8, tavern).ok).toBe(false);
+});
+
+describe("placing and moving actions", () => {
+  const marker = "%%ttrpg Bell :: sfx:41%%";
+  const shelved = "%%ttrpg-shelf Bell :: sfx:41%%";
+  const at = (text: string, word: string) => ({ at: "phrase" as const, start: text.indexOf(word), end: text.indexOf(word) + word.length });
+
+  test("A row placed between two paragraphs gets blank lines, so neither paragraph takes it in.", () => {
+    const tight = "One.\r\n- rope\r\n";
+    expect(value(placeAction(tight, { at: "row", offset: tight.indexOf("-") }, bell))).toBe(
+      `One.\r\n\r\n${marker}\r\n\r\n- rope\r\n`,
+    );
+    expect(value(placeAction("One.", { at: "row", offset: 4 }, bell))).toBe(`One.\n\n${marker}`);
+  });
+
+  test("Moving a row up, down and onto its own place leaves no extra blank lines behind.", () => {
+    const text = `One.\n\n${marker}\n\nTwo.\n\nThree.\n`;
+    const down = value(moveAction(text, found(text), { at: "row", offset: text.indexOf("Three") }));
+    expect(down).toBe(`One.\n\nTwo.\n\n${marker}\n\nThree.\n`);
+    expect(value(moveAction(down, found(down), { at: "row", offset: down.indexOf("Two") }))).toBe(text);
+    expect(value(moveAction(text, found(text), { at: "row", offset: text.indexOf("Two") }))).toBe(text);
+  });
+
+  test("A cue goes from the shelf onto a phrase and back without changing the rest of the note.", () => {
+    const text = "The iron door.\n";
+    const onShelf = value(placeAction(text, { at: "shelf" }, bell));
+    expect(onShelf).toBe(`${text}\n${shelved}\n`);
+    expect(found(onShelf)).toMatchObject({ form: "shelf", action: bell });
+
+    const linked = value(moveAction(onShelf, found(onShelf), at(onShelf, "iron door")));
+    expect(linked).toBe("The %%ttrpg[%%iron door%%ttrpg] Bell :: sfx:41%%.\n\n");
+    expect(value(moveAction(linked, found(linked), { at: "shelf" }))).toBe(onShelf);
+  });
+
+  test("A cue beside a line keeps its form when edited and becomes any other form when moved.", () => {
+    const text = "The floor gives way.\n";
+    const beside = value(placeAction(text, { at: "side", offset: text.indexOf(" way") }, bell));
+    expect(beside).toBe("The floor gives%%ttrpg-side Bell :: sfx:41%% way.\n");
+    expect(found(beside)).toMatchObject({ form: "side", action: bell });
+    expect(value(replaceAction(beside, found(beside), { ...bell, label: "Gong" }))).toBe(
+      "The floor gives%%ttrpg-side Gong :: sfx:41%% way.\n",
+    );
+    expect(value(moveAction(beside, found(beside), { at: "text", offset: beside.indexOf("floor") }))).toBe(
+      `The ${marker}floor gives way.\n`,
+    );
+    expect(value(deleteAction(beside, found(beside)))).toBe(text);
+
+    // A second one goes below the first, and dropping either on its own line changes nothing.
+    const both = value(placeAction(beside, { at: "side", offset: text.indexOf(" way") }, { ...bell, label: "Gong" }));
+    expect(both).toBe("The floor gives%%ttrpg-side Bell :: sfx:41%%%%ttrpg-side Gong :: sfx:41%% way.\n");
+    expect(value(moveAction(beside, found(beside), { at: "side", offset: text.indexOf(" way") }))).toBe(beside);
+  });
+
+  test("The shelf keeps its order, also when text was written after it.", () => {
+    const text = `Intro\n\n${shelved}\nLater ${marker}\n`;
+    const result = value(moveAction(text, found(text, 1), { at: "shelf" }));
+    expect(result).toBe(`Intro\n\n${shelved}\n${shelved}\nLater\n`);
+  });
+
+  test("A link named by its phrase takes the next phrase's name, and a label of its own stays.", () => {
+    const unnamed = "%%ttrpg[%%door%%ttrpg] :: sfx:41%% and gate";
+    const moved = value(moveAction(unnamed, found(unnamed), at(unnamed, "gate")));
+    expect(moved).toBe("door and %%ttrpg[%%gate%%ttrpg] :: sfx:41%%");
+    expect(value(moveAction(unnamed, found(unnamed), { at: "text", offset: unnamed.length }))).toBe(
+      "door and gate%%ttrpg door :: sfx:41%%",
+    );
+  });
+
+  test("A placement inside a highlight takes in or clears all of it, so its == never shows.", () => {
+    const text = "See ==the iron door== now";
+    expect(value(placeAction(text, at(text, "iron"), bell))).toBe(
+      "See %%ttrpg[%%==the iron door==%%ttrpg] Bell :: sfx:41%% now",
+    );
+    expect(value(placeAction(text, { at: "text", offset: text.indexOf("iron") }, bell))).toBe(
+      `See ==the iron door==${marker} now`,
+    );
+  });
+
+  test("A move with offsets from an older text is refused.", () => {
+    const text = `One ${marker}\n\nTwo\n`;
+    const stale = found(text);
+    expect(moveAction("New line\n" + text, stale, { at: "shelf" }).ok).toBe(false);
+  });
 });

@@ -20,6 +20,47 @@ export interface PreparedNote {
   actions: PreparedAction[];
   /** Start of each generated Markdown link in the prepared text, indexed by action. */
   actionLinkOffsets: number[];
+  /** For each character of `markdown`, its offset in the note, or -1 for generated text. */
+  sourceOffsets: number[];
+}
+
+/** Text with each character's offset in the note, or -1 for generated text. */
+interface Tracked { text: string; offsets: number[] }
+
+const GENERATED = -1;
+const generated = (text: string): Tracked => ({ text, offsets: Array<number>(text.length).fill(GENERATED) });
+const fromSource = (text: string, start: number): Tracked =>
+  ({ text, offsets: Array.from({ length: text.length }, (_unused, index) => start + index) });
+
+function joinTracked(pieces: Tracked[]): Tracked {
+  return { text: pieces.map(piece => piece.text).join(""), offsets: pieces.flatMap(piece => piece.offsets) };
+}
+
+/**
+ * `String.replace` that keeps the offsets of untouched text and, unless `opaque`, of a match cut
+ * down to a part of itself.
+ */
+function replaceTracked(
+  tracked: Tracked,
+  pattern: RegExp,
+  replace: (match: RegExpExecArray) => string,
+  opaque = false,
+): Tracked {
+  const pieces: Tracked[] = [];
+  let end = 0;
+  const keep = (from: number, to: number) =>
+    pieces.push({ text: tracked.text.slice(from, to), offsets: tracked.offsets.slice(from, to) });
+  for (const match of tracked.text.matchAll(pattern)) {
+    keep(end, match.index);
+    const replacement = replace(match);
+    const kept = opaque ? -1 : match[0].indexOf(replacement);
+    if (kept < 0) pieces.push(generated(replacement));
+    else keep(match.index + kept, match.index + kept + replacement.length);
+    end = match.index + match[0].length;
+  }
+  if (!pieces.length) return tracked;
+  keep(end, tracked.text.length);
+  return joinTracked(pieces);
 }
 
 function folderOf(path: string): string {
@@ -118,25 +159,28 @@ function rewriteWikiLink(embed: boolean, contents: string, alias: string | undef
   return embed ? "> Embedded note: " + link : link;
 }
 
-function rewriteText(text: string, context: PrepareContext, inLabel: boolean, startsLine: boolean, endsLine: boolean): string {
-  text = text.replace(/(^|[ \t]+)\^[a-z\d-]+[ \t]*$/gim, (blockId: string, space: string, offset: number) => {
-    const startOfLine = Boolean(space) || offset > 0 || startsLine;
-    const endOfLine = offset + blockId.length < text.length || endsLine;
+function rewriteText(source: Tracked, context: PrepareContext, inLabel: boolean, startsLine: boolean, endsLine: boolean): Tracked {
+  const { length } = source.text;
+  let result = replaceTracked(source, /(^|[ \t]+)\^[a-z\d-]+[ \t]*$/gim, ({ 0: blockId, 1: space, index }) => {
+    const startOfLine = Boolean(space) || index > 0 || startsLine;
+    const endOfLine = index + blockId.length < length || endsLine;
     return startOfLine && endOfLine ? "" : blockId;
   });
-  text = text.replace(/==([^=\r\n]+)==/g, "$1");
+  result = replaceTracked(result, /==([^=\r\n]+)==/g, match => match[1]);
 
   // Keep the alt text and optional title of a standard Markdown image.
   if (!inLabel) {
-    text = text.replace(/(!\[[^\]\r\n]*\]\()(?:<([^>\r\n]+)>|((?:[^\s()]|\([^()\r\n]*\))+))([ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\))|[ \t]*)(\))/g,
-      (image: string, open: string, angled: string | undefined, bare: string | undefined, title: string, close: string) => {
+    result = replaceTracked(result, /(!\[[^\]\r\n]*\]\()(?:<([^>\r\n]+)>|((?:[^\s()]|\([^()\r\n]*\))+))([ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\))|[ \t]*)(\))/g,
+      ([image, open, angled, bare, title, close]: (string | undefined)[]) => {
         const path = resolveVaultImage(angled ?? bare ?? "", context.assetPaths, context.notePath);
-        return path ? open + context.assetUrl(path) + title + close : image;
+        return path ? `${open}${context.assetUrl(path)}${title}${close}` : image ?? "";
       });
   }
-  text = text.replace(/(!?)\[\[([^\]|\r\n]+)(?:\|([^\]\r\n]*))?\]\]/g,
-    (_match, embed: string, target: string, alias: string | undefined) => rewriteWikiLink(Boolean(embed), target, alias, context, inLabel));
-  return inLabel ? escapeLabel(text) : text;
+  result = replaceTracked(result, /(!?)\[\[([^\]|\r\n]+)(?:\|([^\]\r\n]*))?\]\]/g,
+    ([, embed, target, alias]: (string | undefined)[]) => rewriteWikiLink(Boolean(embed), target ?? "", alias, context, inLabel),
+    // A marker inside `[[…]]` would break the link, also where only its label is shown.
+    true);
+  return inLabel ? replaceTracked(result, /[\\[\]]/g, match => "\\" + match[0]) : result;
 }
 
 function lineBreaks(text: string): string {
@@ -146,7 +190,8 @@ function lineBreaks(text: string): string {
 export function prepareObsidianMarkdown(text: string, context: PrepareContext): PreparedNote {
   const scanned = scanActions(text);
   const actions: PreparedAction[] = [
-    ...scanned.actions.map(action => ({ kind: "action" as const, ...action })),
+    // A shelved action is no part of the text: its marker is left out like any other comment.
+    ...scanned.actions.filter(action => action.form !== "shelf").map(action => ({ kind: "action" as const, ...action })),
     ...scanned.problems.map(problem => ({ kind: "invalid" as const, ...problem })),
   ];
   actions.sort((a, b) => a.range.start - b.range.start);
@@ -155,41 +200,42 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
   const bomLength = Number(text.startsWith("\uFEFF"));
   let offset = bomLength;
   let spanIndex = 0;
-  const chunks: string[] = [];
+  const chunks: Tracked[] = [];
   const actionLinkOffsets: number[] = [];
   let markdownLength = 0;
 
-  function append(chunk: string): void {
+  function append(chunk: Tracked): void {
     chunks.push(chunk);
-    markdownLength += chunk.length;
+    markdownLength += chunk.text.length;
   }
 
   // Walk the source once, substituting syntax without sending generated Markdown through another rewrite.
   function appendThrough(end: number, inLabel = false): void {
-    const plain: string[] = [];
+    const plain: Tracked[] = [];
     let plainStart = offset;
     function flushPlain(limit: number): void {
       if (!plain.length) return;
       const startsLine = plainStart === bomLength || /[\r\n]/.test(text.charAt(plainStart - 1));
       const endsLine = limit === text.length || /[\r\n]/.test(text.charAt(limit));
-      append(rewriteText(plain.join(""), context, inLabel, startsLine, endsLine));
+      append(rewriteText(joinTracked(plain), context, inLabel, startsLine, endsLine));
       plain.length = 0;
     }
     while (spans[spanIndex] && spans[spanIndex].start < end) {
       const span = spans[spanIndex++];
       if (span.end <= offset) continue;
-      if (span.start > offset) plain.push(text.slice(offset, span.start));
-      const original = text.slice(Math.max(offset, span.start), span.end);
+      if (span.start > offset) plain.push(fromSource(text.slice(offset, span.start), offset));
+      const start = Math.max(offset, span.start);
+      const original = text.slice(start, span.end);
       if (span.kind === "comment" || span.kind === "frontmatter") {
-        plain.push(lineBreaks(original));
+        plain.push(generated(lineBreaks(original)));
       } else {
         flushPlain(span.start);
-        append(original);
+        append(fromSource(original, start));
         plainStart = span.end;
       }
       offset = span.end;
     }
-    if (offset < end) plain.push(text.slice(offset, end));
+    if (offset < end) plain.push(fromSource(text.slice(offset, end), offset));
     flushPlain(end);
     offset = end;
   }
@@ -197,16 +243,17 @@ export function prepareObsidianMarkdown(text: string, context: PrepareContext): 
   for (const [index, item] of actions.entries()) {
     appendThrough(item.range.start);
     actionLinkOffsets.push(markdownLength);
-    append("[");
+    append(generated("["));
     if (item.kind === "action" && item.wrapped) {
       offset = item.wrapped.start;
       appendThrough(item.wrapped.end, true);
     } else {
-      append(item.kind === "action" ? escapeLabel(item.action.label) : "invalid action");
+      append(generated(item.kind === "action" ? escapeLabel(item.action.label) : "invalid action"));
     }
-    append("](ttrpg-action:" + index + ")");
+    append(generated("](ttrpg-action:" + index + ")"));
     offset = item.range.end;
   }
   appendThrough(text.length);
-  return { markdown: chunks.join(""), actions, actionLinkOffsets };
+  const { text: markdown, offsets: sourceOffsets } = joinTracked(chunks);
+  return { markdown, actions, actionLinkOffsets, sourceOffsets };
 }

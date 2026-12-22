@@ -424,8 +424,10 @@ const DesktopEncounter = ({ controller, visitName }: {
                 playersSee={controller.selection?.status === "selected"
                   ? { id: controller.selection.encounter.id, name: controller.selection.encounter.name } : null} />
             ) : (
+              // The library hit-tests every press on the document by position, so a hidden board's handle would catch it.
               <Group
                 orientation="horizontal"
+                disabled={!sheetRoute.boardActive}
                 className={`${layoutStyles.encounterPanels} ${styles.panelsLocked}`}
               >
                 <Panel

@@ -1,0 +1,268 @@
+/* Placing cues in the rendered note: the shelf, the drop mark, the selection bar and the undo bar. */
+
+/* A strip above the note, so it never covers the text; see the container query for the margin. */
+.shelf {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-popover);
+  transition: opacity var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+
+.shelfDock {
+  position: absolute;
+  z-index: var(--z-raised);
+  top: var(--spacing-sm);
+  right: var(--spacing-md);
+  width: min(16rem, calc(100% - 2 * var(--spacing-md)));
+}
+
+.shelf[data-over] {
+  border-color: var(--selected-border);
+}
+
+/* Its own cue is on the way into the text, which may be under the shelf. */
+.shelf[data-giving] {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.shelfHeader {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.shelfTitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.shelfList {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shelfHint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.shelfDrop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-xs);
+  width: 100%;
+  min-height: 3rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px dashed var(--border-color-light);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+/* Over the strip, which keeps its height while a cue is carried. */
+.shelf > .shelfDrop {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+}
+
+.shelfDock[data-over] .shelfDrop,
+.shelf[data-over] .shelfDrop,
+.shelfDrop:hover {
+  border-color: var(--selected-border);
+  background: color-mix(in srgb, var(--accent-primary) 18%, var(--surface-popover));
+  color: var(--text-primary);
+}
+
+/* Where there is room beside the whole sheet, margin cues included, the shelf floats there. */
+@container note-area (min-width: 73rem) {
+  .shelf:not([data-strip]) {
+    position: absolute;
+    top: var(--spacing-sm);
+    right: var(--spacing-md);
+    flex-direction: column;
+    align-items: stretch;
+    width: 16rem;
+    max-height: calc(100% - 2 * var(--spacing-md));
+    padding: var(--spacing-sm);
+    border: 1px solid var(--border-color-dark);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-popover);
+  }
+
+  .shelf:not([data-strip]) .shelfHeader {
+    padding-left: var(--spacing-xs);
+  }
+
+  .shelf:not([data-strip]) .shelfTitle {
+    flex: 1;
+  }
+
+  .shelf:not([data-strip]) .shelfList {
+    display: grid;
+    flex: initial;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .shelf:not([data-strip]) .shelfHint {
+    padding: 0 var(--spacing-xs) var(--spacing-xs);
+  }
+
+  .shelf:not([data-strip]) > .shelfDrop {
+    position: static;
+    min-height: 3rem;
+  }
+}
+
+/* ===== Drop mark ===== */
+.mark {
+  --cue-color: var(--accent-text);
+
+  position: absolute;
+  z-index: var(--z-raised);
+  inset: 0;
+  pointer-events: none;
+}
+
+.mark[data-effect="playlist"],
+.selectionCue[data-effect="playlist"] {
+  --cue-color: var(--playlist);
+}
+
+.mark[data-effect="ambience"],
+.selectionCue[data-effect="ambience"] {
+  --cue-color: var(--ambience-highlight);
+}
+
+.mark[data-effect="sfx"],
+.selectionCue[data-effect="sfx"] {
+  --cue-color: var(--sfx);
+}
+
+.mark[data-effect="macro"],
+.selectionCue[data-effect="macro"] {
+  --cue-color: var(--macro-highlight);
+}
+
+.markRect {
+  position: absolute;
+  border-radius: 1px;
+  background: var(--cue-color);
+}
+
+.mark[data-at="phrase"] .markRect {
+  border-bottom: 2px solid var(--cue-color);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: color-mix(in srgb, var(--cue-color) 24%, transparent);
+}
+
+.mark[data-at="side"] .markRect {
+  border: 1px dashed var(--cue-color);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cue-color) 16%, transparent);
+}
+
+.markHint {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: min(22rem, 100%);
+  padding: 0.1rem 0.45rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--cue-color);
+  color: var(--bg-deep);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateY(calc(-100% - 4px));
+}
+
+/* ===== Selection bar ===== */
+.selectionBar {
+  position: absolute;
+  z-index: var(--z-raised);
+  display: flex;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  transform: translateY(calc(-100% - 6px));
+}
+
+.selectionCue {
+  --cue-color: var(--accent-text);
+
+  display: block;
+  max-width: 9rem;
+  overflow: hidden;
+  color: var(--cue-color);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ===== Placing and undo bar ===== */
+.barDock {
+  position: absolute;
+  z-index: var(--z-raised);
+  right: var(--spacing-md);
+  bottom: var(--spacing-md);
+  left: var(--spacing-md);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  max-width: 100%;
+  padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  pointer-events: auto;
+}
+
+.bar[hidden] {
+  display: none;
+}
+
+.barText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.barHint {
+  margin-left: var(--spacing-sm);
+  color: var(--text-tertiary);
+}

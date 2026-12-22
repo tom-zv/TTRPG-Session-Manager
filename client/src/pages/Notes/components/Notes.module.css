@@ -790,6 +790,7 @@
 }
 
 .reader {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -954,15 +955,34 @@
 }
 
 .savingStrip {
+  /* Over the note, so a quick save does not move the text under the pointer. */
+  position: absolute;
+  z-index: var(--z-raised);
+  top: var(--panel-header-height);
+  right: 0;
+  left: 0;
   padding: var(--spacing-xs) var(--spacing-lg);
   border-bottom: 1px solid rgba(var(--accent-primary-rgb), 0.25);
-  background: rgba(var(--accent-primary-rgb), 0.1);
+  background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-primary));
   color: var(--accent-text);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
 }
 
 /* ===== Reader Stage & Document Body ===== */
+
+/* Holds what floats over the document without scrolling with it. */
+.documentArea {
+  container-type: inline-size;
+  container-name: note-area;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 .readerStage {
   display: flex;
   flex: 1;
@@ -994,6 +1014,7 @@
 }
 
 .documentSheet {
+  position: relative;
   max-width: 52rem;
   margin: 0;
   padding-bottom: var(--spacing-2xl);

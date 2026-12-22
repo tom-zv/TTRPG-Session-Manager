@@ -1,5 +1,5 @@
 import { isSupportedSystem } from "../encounters/coreEncounter.js";
-import type { NoteAction, NoteEffect, NoteEffectType, ParseResult } from "./types.js";
+import type { NoteAction, NoteActionForm, NoteEffect, NoteEffectType, ParseResult } from "./types.js";
 
 export const MAX_EFFECTS_PER_ACTION = 10;
 export const MAX_LABEL_LENGTH = 80;
@@ -187,7 +187,13 @@ function formatEffects(effects: NoteEffect[]): string {
 
 /** "%%ttrpg Label :: playlist:3; ambience:5%%" */
 export function formatActionMarker(action: NoteAction): string {
-  return `%%ttrpg ${action.label.trim()} :: ${formatEffects(action.effects)}%%`;
+  return formatMarkerAs("block", action);
+}
+
+/** The marker of a form that is one marker: "%%ttrpg-side Label :: sfx:41%%", "%%ttrpg-shelf …%%" or the plain one. */
+export function formatMarkerAs(form: NoteActionForm, action: NoteAction): string {
+  const kind = form === "side" || form === "shelf" ? `-${form}` : "";
+  return `%%ttrpg${kind} ${action.label.trim()} :: ${formatEffects(action.effects)}%%`;
 }
 
 /** "%%ttrpg[%%" */

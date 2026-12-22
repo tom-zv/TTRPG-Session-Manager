@@ -1,0 +1,127 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
+import type { PcSheet } from 'shared/DTO/pcSheets/types.js';
+import { dbConfig } from 'src/config/server-config.js';
+import { backUpIfDue, backUpOnStart } from 'src/services/dataBackup/automaticBackup.js';
+import { backupSetPaths, listBackupSets } from 'src/services/dataBackup/backupSets.js';
+import { fileRows, session, useTempLibrary, writeAudio } from '../../support/audioLibrary.js';
+import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
+import { asToken, createHttpAgent } from '../../support/http.js';
+import { resetData } from '../../support/testDb.js';
+
+useTempLibrary();
+
+const HOUR = 60 * 60 * 1000;
+let directory: string;
+beforeEach(async () => {
+  directory = await fs.mkdtemp(path.join(tmpdir(), 'ttrpg-backups-'));
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+});
+afterEach(() => fs.rm(directory, { recursive: true, force: true }));
+
+async function existingSet(ageHours: number): Promise<string> {
+  const { complete } = backupSetPaths(directory, new Date(Date.now() - ageHours * HOUR));
+  await fs.writeFile(complete, 'an earlier set');
+  return complete;
+}
+
+const setFiles = async () => (await listBackupSets(directory)).map(set => set.file);
+
+/** Puts a mysqldump first in PATH that writes half a dump and then stops with an error. */
+async function breakMysqldump() {
+  const bin = path.join(directory, 'bin');
+  await fs.mkdir(bin);
+  await fs.writeFile(path.join(bin, 'mysqldump'), '#!/bin/sh\necho "CREATE TABLE half"\necho "Lost connection" >&2\nexit 3\n', { mode: 0o755 });
+  vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+}
+
+test('loading a set brings back a campaign, a character sheet and a playlist', async () => {
+  const http = createHttpAgent();
+  const gm = await createGm();
+  const player = await createPlayer();
+  const campaign = await createCampaign(gm.user, { name: 'Ashes of Ünther 🜂', members: [player.user] });
+  const { entity } = (await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+    name: 'Lin', size: 'medium', ac: 12, hp: 20, speed: 30, imageUrl: null,
+    abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 10, cha: 10 },
+  }).expect(201)).body as { entity: DnD5eEntityDetails };
+  const sheetUrl = `/api/dnd5e/entities/${entity.templateId}/pc-sheet`;
+  const readSheet = async () =>
+    (await asToken(http.get(`${sheetUrl}?campaignId=${campaign.id}`), player.token).expect(200)).body as PcSheet;
+  const created = await readSheet();
+  await asToken(http.put(`${sheetUrl}/build?campaignId=${campaign.id}`), player.token)
+    .send({ expectedRevision: created.revisions.build, build: created.build, entity: { hp: 24 } }).expect(200);
+  const sheet = await readSheet();
+
+  const { scan, createPlaylist } = await session();
+  await writeAudio('music/one.wav');
+  await writeAudio('music/two.wav');
+  await scan();
+  const readPlaylist = await createPlaylist((await fileRows()).map(row => row.id).reverse());
+  const playlist = await readPlaylist();
+  expect(playlist).toHaveLength(2);
+
+  const file = await backUpIfDue(directory);
+  await resetData();
+  await asToken(http.get('/api/campaigns'), gm.token).expect(401);
+
+  execFileSync('mysql', [`--host=${dbConfig.host}`, `--port=${dbConfig.port}`, `--user=${dbConfig.user}`], {
+    env: { ...process.env, MYSQL_PWD: dbConfig.password }, input: await fs.readFile(file!),
+  });
+
+  const campaigns = JSON.stringify((await asToken(http.get('/api/campaigns'), gm.token).expect(200)).body);
+  expect(campaigns).toContain('Ashes of Ünther 🜂');
+  expect(await readSheet()).toEqual(sheet);
+  expect(await readPlaylist()).toEqual(playlist);
+});
+
+describe('when a backup is due', () => {
+  test('a set under a day old is kept as it is; an older one gets a newer set beside it', async () => {
+    const recent = await existingSet(23);
+    expect(await backUpIfDue(directory)).toBeUndefined();
+    expect(await setFiles()).toEqual([recent]);
+
+    await fs.rm(recent);
+    const old = await existingSet(25);
+    const saved = await backUpIfDue(directory);
+    expect(await setFiles()).toEqual([saved, old]);
+  });
+
+  test('two servers starting together save one set', async () => {
+    await Promise.all([backUpIfDue(directory), backUpIfDue(directory)]);
+    expect(await setFiles()).toHaveLength(1);
+  });
+
+  test('a server on the test database saves and deletes nothing', async () => {
+    for (let days = 2; days < 20; days++) await existingSet(days * 24);
+    const before = await fs.readdir(directory);
+    await backUpOnStart(directory);
+    expect(await fs.readdir(directory)).toEqual(before);
+  });
+});
+
+describe('a dump that does not finish', () => {
+  test('is removed, is reported with its reason, and leaves the last good set', async () => {
+    const good = await existingSet(30);
+    await breakMysqldump();
+    await expect(backUpIfDue(directory)).rejects.toThrow(/exit code 3: Lost connection/);
+    expect((await fs.readdir(directory)).sort()).toEqual([path.basename(good), 'bin']);
+  });
+
+  test('for lack of a mysqldump program is reported, and the next attempt can still run', async () => {
+    const searchPath = process.env.PATH;
+    vi.stubEnv('PATH', directory);
+    await expect(backUpIfDue(directory)).rejects.toThrow(/mysqldump was not found/);
+    vi.stubEnv('PATH', searchPath);
+    expect(await backUpIfDue(directory)).toBeDefined();
+  });
+
+  test('from a stopped server is cleared by the next backup, which still runs', async () => {
+    await fs.writeFile(backupSetPaths(directory, new Date(Date.now() - 1000)).partial, 'half a dump');
+    const saved = await backUpIfDue(directory);
+    expect(await fs.readdir(directory)).toEqual([path.basename(saved!)]);
+  });
+});

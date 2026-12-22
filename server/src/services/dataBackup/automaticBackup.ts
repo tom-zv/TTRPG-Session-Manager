@@ -1,0 +1,73 @@
+import { mkdir, rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { dbConfig, serverConfig } from '../../config/server-config.js';
+import { corePool } from '../../db.js';
+import { SCHEMAS } from '../../scripts/db/createScripts.js';
+import { acquireBackupLock, isTestDatabase, releaseBackupLock } from './backupModel.js';
+import { backupSetPaths, listBackupSets, pruneBackupSets, removePartialSets } from './backupSets.js';
+import { dumpSchemas } from './mysqldump.js';
+
+/** Holds only automatic sets. Manual dumps are one level up and never touched from here. */
+export const automaticBackupDir = path.join(serverConfig.rootDir, 'db', 'backups', 'auto');
+
+const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const SETS_KEPT = 14;
+const TEST_DATABASE_PORT = 3307;
+/** Long enough for MySQL to notice that a restarted server's connection is gone. */
+const LOCK_WAIT_SECONDS = 10;
+
+async function hasFreshSet(directory: string): Promise<boolean> {
+  const [newest] = await listBackupSets(directory);
+  return newest !== undefined && Date.now() - newest.takenAt.getTime() <= MAX_AGE_MS;
+}
+
+/**
+ * Called once when the server starts. Backs up every schema when the newest complete set is over a
+ * day old. It runs beside the server: a failure is logged and changes nothing else.
+ */
+export async function backUpOnStart(directory = automaticBackupDir): Promise<void> {
+  if (dbConfig.port === TEST_DATABASE_PORT) return;
+  try {
+    if (await hasFreshSet(directory) || await isTestDatabase(corePool)) return;
+    await backUpIfDue(directory);
+  } catch (error) {
+    console.error('AUTOMATIC BACKUP FAILED. No new backup was saved; the server keeps running.', error);
+  }
+}
+
+/** Returns the new set's file, or undefined when a fresh set exists or another server is taking one. */
+export async function backUpIfDue(directory: string): Promise<string | undefined> {
+  const connection = await corePool.getConnection();
+  try {
+    if (!(await acquireBackupLock(connection, LOCK_WAIT_SECONDS))) {
+      console.log('Automatic backup: another server is already taking one.');
+      return undefined;
+    }
+    // Checked under the lock: the server that held it may just have finished a set.
+    if (await hasFreshSet(directory)) return undefined;
+    return await takeBackup(directory);
+  } finally {
+    // The lock lives as long as its connection, so one that may still hold it never returns to the pool.
+    await releaseBackupLock(connection).then(() => connection.release(), () => connection.destroy());
+  }
+}
+
+async function takeBackup(directory: string): Promise<string> {
+  await mkdir(directory, { recursive: true });
+  await removePartialSets(directory);
+  const { complete, partial } = backupSetPaths(directory, new Date());
+  console.log(`Automatic backup: saving ${SCHEMAS.join(', ')}`);
+  try {
+    await dumpSchemas(dbConfig, SCHEMAS, partial);
+    await rename(partial, complete);
+  } finally {
+    await rm(partial, { force: true });
+  }
+  console.log(`Automatic backup: saved ${complete}`);
+  try {
+    await pruneBackupSets(directory, SETS_KEPT);
+  } catch (error) {
+    console.error('Automatic backup: old sets could not be deleted.', error);
+  }
+  return complete;
+}

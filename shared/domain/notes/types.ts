@@ -16,7 +16,24 @@ export interface NoteAction {
   effects: NoteEffect[];
 }
 
-/** Where a marker sits: alone on a line, inside a line, or wrapped around a phrase. */
-export type NoteActionForm = "block" | "inline" | "link";
+/**
+ * Where a marker sits: alone on a line, inside a line, wrapped around a phrase, inside a line but
+ * shown in the margin beside it, or on the note's shelf (kept with the note, outside its text).
+ */
+export type NoteActionForm = "block" | "inline" | "link" | "side" | "shelf";
+
+/** Where an action can be put, as offsets in the note's source text. */
+export type ActionPlacement =
+  /** The phrase becomes the action's link. */
+  | { at: "phrase"; start: number; end: number }
+  /** Between two words. */
+  | { at: "text"; offset: number }
+  /** In the margin, level with the line of the word that ends at `offset`. */
+  | { at: "side"; offset: number }
+  /** A paragraph of its own, before the line that starts at `offset`. */
+  | { at: "row"; offset: number }
+  /** In the same row as the block action before or after `offset` (a line start). */
+  | { at: "beside"; offset: number }
+  | { at: "shelf" };
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };

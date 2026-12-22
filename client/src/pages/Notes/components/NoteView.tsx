@@ -7,25 +7,30 @@ import {
   FiCompass,
   FiEdit3,
   FiFileText,
+  FiInbox,
   FiList,
   FiSidebar,
   FiZap,
 } from "react-icons/fi";
 import { LuNewspaper } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
+import { moveAction, placeAction } from "shared/domain/notes/actionEdit.js";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
 import { listHeadings, scanActions, scanObsidianSpans, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
-import type { NoteAction } from "shared/domain/notes/types.js";
+import type { ActionPlacement, NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
+import type { PopoverAnchor } from "src/components/Popover/Popover.js";
 import { NotesApiError } from "../api/notesApi.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { useNote, useReloadNote } from "../api/query/useNoteQueries.js";
+import { useCuePlacement } from "../hooks/useCuePlacement.js";
 import { useDraftRecoveryContext } from "../hooks/useDraftRecovery.js";
 import { isNoteDraftDirty } from "../hooks/useNoteDraft.js";
 import { useNoteEdits, type EditStatus } from "../hooks/useNoteEdits.js";
+import type { CueTarget, RenderedNote } from "../services/cueTargets.js";
 import type { DraftRecoveryRecord } from "../services/draftRecovery.js";
 import {
   startNoteEdit,
@@ -35,6 +40,8 @@ import {
   type NoteTabSessionControl,
 } from "../services/noteTabSession.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
+import { CuePlacementBar, CueTargetMark, SelectionCue } from "./CuePlacement.js";
+import { CueShelf } from "./CueShelf.js";
 import { NoteEditor, placeCaretAtLine, textareaPassage, type Passage } from "./NoteEditor/NoteEditor.js";
 import { NoteReaderActions, type NoteReaderAction } from "./NoteReaderActions.js";
 import styles from "./Notes.module.css";
@@ -174,10 +181,15 @@ interface NoteViewProps {
   onIntentDone?: (token: number) => void;
 }
 
-type DialogTarget = { offset: number; headingLabel?: string } | { target: FoundAction | MarkerProblem };
+type DialogTarget =
+  | { offset: number; headingLabel?: string }
+  /** The selected phrase, which stays marked while the picker is open. */
+  | { phrase: CueTarget }
+  | { shelf: true }
+  | { target: FoundAction | MarkerProblem };
 
 /** An open action picker, with its button and the note version its offset or target was read from. */
-type DialogState = { path: string; hash: string; anchor: HTMLElement } & DialogTarget;
+type DialogState = { path: string; hash: string; anchor: PopoverAnchor } & DialogTarget;
 
 interface OutlineHeading {
   line: string;
@@ -288,6 +300,9 @@ export function NoteView({
   const failure = tabSession ? tabSession.state.failure : localFailure;
   const setFailure = tabSession?.updateFailure ?? setLocalFailure;
   const edits = useNoteEdits(dialog?.path ?? path, dialog?.hash ?? note.data?.hash);
+  const renderedRef = useRef<RenderedNote | null>(null);
+  // Open while it holds something, until the GM opens or closes it.
+  const [shelfChoice, setShelfChoice] = useState<boolean | null>(null);
 
   const editId = currentEdit?.id;
   const updateCurrentEdit = useCallback((update: SetStateAction<NoteEditSession>) => {
@@ -452,7 +467,10 @@ export function NoteView({
   // Only the pending timer needs clearing when the view goes away.
   useEffect(() => clearRevealMark, []);
 
-  const updateOutline = useCallback((sheet: HTMLDivElement) => setOutline(readOutline(sheet)), []);
+  const noteRendered = useCallback((rendered: RenderedNote) => {
+    renderedRef.current = rendered;
+    setOutline(readOutline(rendered.container));
+  }, []);
 
   const scrollToHeading = (line: string) => {
     const field = currentEdit ? editorField() : null;
@@ -464,7 +482,7 @@ export function NoteView({
   // Leaving the note closes its dialog: it must not float over another note or page.
   if (dialog && (!isActive || !isActivePane || currentEdit || dialog.path !== path)) setDialog(null);
 
-  const open = (anchor: HTMLElement, at: DialogTarget) => {
+  const open = (anchor: PopoverAnchor, at: DialogTarget) => {
     // Only the open picker's own button can be pressed without closing it first.
     if (dialog) setDialog(null);
     else if (note.data) setDialog({ path: note.data.path, hash: note.data.hash, anchor, ...at });
@@ -484,10 +502,57 @@ export function NoteView({
     setFailure({ path: notePath, error: status.error, unsaved: unsavedMarker });
   };
 
+  const cuePlacement = useCuePlacement({
+    path,
+    note: note.data,
+    bodyRef,
+    renderedRef,
+    enabled: editable && isReading && isActive && !edits.pending,
+    hasKeyboard: isActivePane,
+    apply: edits.apply,
+    onResult: (notePath, status, action) => {
+      setFailure(null);
+      report(notePath, status, action);
+    },
+  });
+  const isPlacing = cuePlacement.placing;
+  const { putDown } = cuePlacement;
+  const isNotesPage = useLocation().pathname === "/notes";
+  useEffect(() => {
+    if (!isNotesPage) putDown();
+  }, [isNotesPage, putDown]);
+
+  const openForPhrase = (phrase: CueTarget) => {
+    const body = bodyRef.current;
+    // The place of the phrase, not of the selection bar, which goes when the picker takes focus.
+    const anchorRect = () => {
+      const [first] = phrase.rects;
+      const origin = renderedRef.current?.container.getBoundingClientRect();
+      const left = (origin?.left ?? 0) + (first?.left ?? 0);
+      const top = (origin?.top ?? 0) + (first?.top ?? 0);
+      return { left, right: left + (first?.width ?? 0), top, bottom: top + (first?.height ?? 0) };
+    };
+    open({
+      getBoundingClientRect: anchorRect,
+      contains: () => false,
+      focus: options => (titleRef.current ?? body)?.focus(options),
+    }, { phrase });
+  };
+
   const save = async (action: NoteAction) => {
     if (!dialog) return;
     setDialog(null);
     setFailure(null);
+    if ("phrase" in dialog || "shelf" in dialog) {
+      const placement: ActionPlacement = "phrase" in dialog ? dialog.phrase.placement : { at: "shelf" };
+      await cuePlacement.commit(
+        action,
+        placement,
+        content => placeAction(content, placement, action),
+        { phrase: "phrase" in dialog ? dialog.phrase.phrase : undefined },
+      );
+      return;
+    }
     const status = "offset" in dialog
       ? await edits.addBlockAt(dialog.offset, action)
       : await edits.edit(dialog.target, action);
@@ -517,14 +582,18 @@ export function NoteView({
     ? dialogAction(dialog.target, note.data.content)
     : null;
 
-  const actionCount = useMemo(() => note.data ? scanActions(note.data.content).actions.length : 0, [note.data]);
+  const cues = useMemo(() => note.data ? scanActions(note.data.content).actions : [], [note.data]);
+  const actionCount = cues.length;
+  const shelf = useMemo(() => cues.filter(cue => cue.form === "shelf"), [cues]);
+  const shelfOpen = shelfChoice ?? shelf.length > 0;
+  const phraseTarget = dialog && "phrase" in dialog ? dialog.phrase : null;
   const addingAtTop = dialog && "offset" in dialog && dialog.headingLabel === undefined;
   const dialogSubtitle = dialog && "offset" in dialog
     ? addingAtTop ? "Top of note" : `Under ${dialog.headingLabel}`
-    : undefined;
+    : dialog && "shelf" in dialog ? "On the shelf" : undefined;
   const dialogLinkText = dialog && "target" in dialog && "form" in dialog.target && dialog.target.wrapped && note.data
     ? note.data.content.slice(dialog.target.wrapped.start, dialog.target.wrapped.end).trim()
-    : undefined;
+    : phraseTarget?.phrase;
 
   const rootNotes = useMemo(
     () => notePaths.filter(notePath => !notePath.includes("/")).slice(0, 6),
@@ -589,6 +658,14 @@ export function NoteView({
       title: "Add action at the top of the note",
       disabled: !canEditOpenNote || note.isFetching || !isActive,
       onClick: addAtTop,
+    }, {
+      label: "Cue shelf",
+      ariaLabel: shelfOpen ? "Hide cue shelf" : "Show cue shelf",
+      icon: <FiInbox aria-hidden="true" />,
+      title: shelfOpen ? "Hide the cue shelf" : "Show the cue shelf",
+      pressed: shelfOpen,
+      disabled: !isReading,
+      onClick: () => setShelfChoice(!shelfOpen),
     }] : []),
     ...(showColumnsToggle ? [{
       label: "Columns",
@@ -687,48 +764,100 @@ export function NoteView({
       )}
 
       <div className={styles.readerStage}>
-        <div
-          ref={bodyRef}
-          className={styles.documentBody}
-          key={path}
-          data-editing={Boolean(currentEdit)}
-          onScroll={event => {
-            if (isActive && path !== null && !currentEdit) readerPosition?.remember(event.currentTarget);
-          }}
-        >
-          {currentEdit ? (
-            <NoteEditor
-              key={currentEdit.path}
-              note={note.data}
-              session={currentEdit}
-              updateSession={updateCurrentEdit}
-              isVisible={isVisible}
-              onClose={closeEditor}
-              commandsSlot={commandsSlot}
-              loadError={note.isError ? note.error.message : null}
+        <div className={styles.documentArea}>
+          {editable && isReading && (
+            <CueShelf
+              cues={shelf}
+              isOpen={shelfOpen}
+              editsDisabled={edits.pending}
+              canShelve={cuePlacement.canShelve}
+              isOver={cuePlacement.overShelf}
+              isGiving={cuePlacement.carried !== null && !cuePlacement.canShelve}
+              asStrip={twoColumns}
+              dropHandlers={cuePlacement.shelfHandlers}
+              onShelve={cuePlacement.shelve}
+              onAdd={button => open(button, { shelf: true })}
+              onEdit={(cue, button) => open(button, { target: cue })}
+              onDelete={cue => void remove(cue)}
+              onPickUp={(cue, event) => {
+                // Its last cue leaving does not close it, which would move the text.
+                setShelfChoice(true);
+                cuePlacement.pickUp(cue, event);
+              }}
+              onPutDown={putDown}
+              onClose={() => setShelfChoice(false)}
             />
-          ) : path === null ? (
-            <div className={styles.emptyWelcome}>
-              <div className={styles.welcomeHero}>
-                <div className={styles.welcomeEmblem} aria-hidden="true">
-                  <FiBookOpen />
+          )}
+          <div
+            ref={bodyRef}
+            className={styles.documentBody}
+            key={path}
+            data-placing={isPlacing || undefined}
+            {...cuePlacement.bodyHandlers}
+            data-editing={Boolean(currentEdit)}
+            onScroll={event => {
+              if (isActive && path !== null && !currentEdit) readerPosition?.remember(event.currentTarget);
+            }}
+          >
+            {currentEdit ? (
+              <NoteEditor
+                key={currentEdit.path}
+                note={note.data}
+                session={currentEdit}
+                updateSession={updateCurrentEdit}
+                isVisible={isVisible}
+                onClose={closeEditor}
+                commandsSlot={commandsSlot}
+                loadError={note.isError ? note.error.message : null}
+              />
+            ) : path === null ? (
+              <div className={styles.emptyWelcome}>
+                <div className={styles.welcomeHero}>
+                  <div className={styles.welcomeEmblem} aria-hidden="true">
+                    <FiBookOpen />
+                  </div>
+                  <h2 className={styles.welcomeTitle}>Select a note</h2>
+                  <p className={styles.welcomeSubtitle}>
+                    Browse your Obsidian vault on the left, or press <kbd>/</kbd> to jump straight to a note during the session.
+                  </p>
                 </div>
-                <h2 className={styles.welcomeTitle}>Select a note</h2>
-                <p className={styles.welcomeSubtitle}>
-                  Browse your Obsidian vault on the left, or press <kbd>/</kbd> to jump straight to a note during the session.
-                </p>
-              </div>
 
-              {onSelectNote && recentPaths.length > 0 && (
-                <div className={styles.quickSection}>
-                  <h3 className={styles.quickHeading}>
-                    <FiClock aria-hidden="true" />
-                    Recently opened
-                  </h3>
-                  <div className={styles.quickGrid}>
-                    {recentPaths.map(notePath => {
-                      const folder = noteFolderOf(notePath);
-                      return (
+                {onSelectNote && recentPaths.length > 0 && (
+                  <div className={styles.quickSection}>
+                    <h3 className={styles.quickHeading}>
+                      <FiClock aria-hidden="true" />
+                      Recently opened
+                    </h3>
+                    <div className={styles.quickGrid}>
+                      {recentPaths.map(notePath => {
+                        const folder = noteFolderOf(notePath);
+                        return (
+                          <button
+                            key={notePath}
+                            type="button"
+                            className={styles.quickCard}
+                            onClick={() => onSelectNote(notePath)}
+                          >
+                            <FiFileText className={styles.quickCardIcon} aria-hidden="true" />
+                            <span className={styles.quickCardText}>
+                              <span className={styles.quickCardTitle}>{noteTitleOf(notePath)}</span>
+                              {folder && <span className={styles.quickCardFolder}>{folder}</span>}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onSelectNote && rootNotes.length > 0 && (
+                  <div className={styles.quickSection}>
+                    <h3 className={styles.quickHeading}>
+                      <FiCompass aria-hidden="true" />
+                      Quick access
+                    </h3>
+                    <div className={styles.quickGrid}>
+                      {rootNotes.map(notePath => (
                         <button
                           key={notePath}
                           type="button"
@@ -738,69 +867,72 @@ export function NoteView({
                           <FiFileText className={styles.quickCardIcon} aria-hidden="true" />
                           <span className={styles.quickCardText}>
                             <span className={styles.quickCardTitle}>{noteTitleOf(notePath)}</span>
-                            {folder && <span className={styles.quickCardFolder}>{folder}</span>}
+                            <span className={styles.quickCardFolder}>Vault root</span>
                           </span>
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-
-              {onSelectNote && rootNotes.length > 0 && (
-                <div className={styles.quickSection}>
-                  <h3 className={styles.quickHeading}>
-                    <FiCompass aria-hidden="true" />
-                    Quick access
-                  </h3>
-                  <div className={styles.quickGrid}>
-                    {rootNotes.map(notePath => (
-                      <button
-                        key={notePath}
-                        type="button"
-                        className={styles.quickCard}
-                        onClick={() => onSelectNote(notePath)}
-                      >
-                        <FiFileText className={styles.quickCardIcon} aria-hidden="true" />
-                        <span className={styles.quickCardText}>
-                          <span className={styles.quickCardTitle}>{noteTitleOf(notePath)}</span>
-                          <span className={styles.quickCardFolder}>Vault root</span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : note.isPending ? (
-            <div className={styles.noteSkeleton} role="status" aria-label="Loading note…">
-              <span className="visually-hidden">Loading note…</span>
-              <div className={`skeleton ${styles.skeletonTitle}`} />
-              <div className={`skeleton ${styles.skeletonLine}`} />
-              <div className={`skeleton ${styles.skeletonLineShort}`} />
-              <div className={`skeleton ${styles.skeletonBlock}`} />
-              <div className={`skeleton ${styles.skeletonLine}`} />
-            </div>
-          ) : note.isError ? (
-            <div className={styles.errorState}>
-              <FiAlertTriangle className={styles.errorStateIcon} aria-hidden="true" />
-              <p className={styles.error} role="alert">{note.error.message}</p>
-            </div>
-          ) : (
-            <div className={styles.documentSheet} data-columns={twoColumns ? "2" : "1"}>
-              <NoteMarkdown
-                path={note.data.path}
-                content={note.data.content}
-                notePaths={notePaths}
-                assetPaths={assetPaths}
-                editable={editable}
-                editsDisabled={edits.pending}
-                onRendered={updateOutline}
-                onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
-                onEditAction={(target, button) => open(button, { target })}
-                onDeleteAction={target => void remove(target)}
-              />
-            </div>
+                )}
+              </div>
+            ) : note.isPending ? (
+              <div className={styles.noteSkeleton} role="status" aria-label="Loading note…">
+                <span className="visually-hidden">Loading note…</span>
+                <div className={`skeleton ${styles.skeletonTitle}`} />
+                <div className={`skeleton ${styles.skeletonLine}`} />
+                <div className={`skeleton ${styles.skeletonLineShort}`} />
+                <div className={`skeleton ${styles.skeletonBlock}`} />
+                <div className={`skeleton ${styles.skeletonLine}`} />
+              </div>
+            ) : note.isError ? (
+              <div className={styles.errorState}>
+                <FiAlertTriangle className={styles.errorStateIcon} aria-hidden="true" />
+                <p className={styles.error} role="alert">{note.error.message}</p>
+              </div>
+            ) : (
+              <div className={styles.documentSheet} data-columns={twoColumns ? "2" : "1"}>
+                <NoteMarkdown
+                  path={note.data.path}
+                  content={note.data.content}
+                  notePaths={notePaths}
+                  assetPaths={assetPaths}
+                  editable={editable}
+                  editsDisabled={edits.pending}
+                  onRendered={noteRendered}
+                  onAddAction={(offset, headingLabel, button) => open(button, { offset, headingLabel })}
+                  onEditAction={(target, button) => open(button, { target })}
+                  onDeleteAction={target => void remove(target)}
+                  onPickUpAction={cuePlacement.pickUp}
+                  onPutDownAction={putDown}
+                />
+                {(cuePlacement.target ?? phraseTarget) && (
+                  <CueTargetMark
+                    target={(cuePlacement.target ?? phraseTarget)!}
+                    effect={cuePlacement.carried?.action.effects[0]?.type}
+                  />
+                )}
+                {editable && (
+                  <SelectionCue
+                    renderedRef={renderedRef}
+                    disabled={!isActive || dialog !== null || cuePlacement.carried !== null || edits.pending}
+                    shelf={shelf}
+                    onMake={openForPhrase}
+                    onUse={(cue, { placement, phrase }) => void cuePlacement.commit(
+                      cue.action, placement, content => moveAction(content, cue, placement), { phrase },
+                    )}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+          {editable && isReading && (
+            <CuePlacementBar
+              placing={isPlacing && isActivePane ? cuePlacement.carried : null}
+              notice={cuePlacement.notice}
+              onCancel={putDown}
+              onUndo={() => void cuePlacement.undo()}
+              onDismiss={cuePlacement.dismissNotice}
+            />
           )}
         </div>
 
@@ -818,10 +950,10 @@ export function NoteView({
         returnFocusRef={titleRef}
         // An invalid marker has nothing to start from, but is still being edited.
         initial={dialog && "target" in dialog ? editing?.initial ?? { label: "", effects: [] } : undefined}
-        mode={dialog && "target" in dialog ? "edit" : "add"}
+        mode={dialog && "target" in dialog ? "edit" : phraseTarget ? "link" : "add"}
         subtitle={dialogSubtitle}
         linkText={dialogLinkText}
-        labelOptional={editing?.labelOptional}
+        labelOptional={editing?.labelOptional ?? phraseTarget !== null}
         onSave={action => void save(action)}
         onClose={() => setDialog(null)}
       />

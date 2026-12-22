@@ -15,6 +15,9 @@ interface CalloutProps {
   type: string;
   title: ReactNode;
   children?: ReactNode;
+  /** Source lines of a callout that is a top-level block. */
+  blockLine?: number;
+  blockEnd?: number;
 }
 
 function calloutIcon(type: string): ReactNode {
@@ -39,8 +42,8 @@ function calloutIcon(type: string): ReactNode {
   }
 }
 
-export const Callout: FC<CalloutProps> = ({ type, title, children }) => (
-  <aside className={styles.callout} data-callout={type}>
+export const Callout: FC<CalloutProps> = ({ type, title, children, blockLine, blockEnd }) => (
+  <aside className={styles.callout} data-callout={type} data-block-line={blockLine} data-block-end={blockEnd}>
     <div className={styles.calloutHeader}>
       <span className={styles.calloutIcon} aria-hidden="true">{calloutIcon(type)}</span>
       <strong className={styles.calloutTitle}>{title}</strong>

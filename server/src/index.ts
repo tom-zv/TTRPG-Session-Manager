@@ -1,5 +1,6 @@
 import { createServer } from './app.js';
 import { serverConfig } from './config/server-config.js';
+import { backUpOnStart } from './services/dataBackup/automaticBackup.js';
 
 // A rejected promise nobody awaited must not take down the server (and every live encounter with it).
 process.on('unhandledRejection', (reason) => {
@@ -10,6 +11,7 @@ const { app, httpServer } = createServer();
 
 httpServer.listen(serverConfig.port, serverConfig.host, () => {
   console.log(`Server running at http://${serverConfig.host}:${serverConfig.port}`);
+  void backUpOnStart();
 });
 
 export default app;

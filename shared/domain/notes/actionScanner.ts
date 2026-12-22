@@ -185,7 +185,10 @@ function hasParagraphBreak(text: string, openerRange: SourceRange, closerStart: 
   return false;
 }
 
-const ACTION_MARKER = /^%%ttrpg(?=\[%%$|\]|\s|%%$)/;
+const ACTION_MARKER = /^%%ttrpg(?=\[%%$|\]|\s|%%$|-(?:side|shelf)(?:\s|%%$))/;
+/** The form a plain marker names itself, if any. */
+export const namedForm = (marker: string) =>
+  /^%%ttrpg-(side|shelf)/.exec(marker)?.[1] as "side" | "shelf" | undefined;
 
 export function scanActions(text: string): { actions: FoundAction[]; problems: MarkerProblem[] } {
   const actions: FoundAction[] = [];
@@ -236,9 +239,10 @@ export function scanActions(text: string): { actions: FoundAction[]; problems: M
         problems.push({ range: open.range, reason: "Links cannot contain another action" });
         open = undefined;
       }
-      const parsed = parseActionBody(marker.slice("%%ttrpg".length, -2), { labelOptional: false });
+      const named = namedForm(marker);
+      const parsed = parseActionBody(marker.slice("%%ttrpg".length + (named ? named.length + 1 : 0), -2), { labelOptional: false });
       if (parsed.ok) {
-        actions.push({ form: span.standalone ? "block" : "inline", action: parsed.value, range });
+        actions.push({ form: named ?? (span.standalone ? "block" : "inline"), action: parsed.value, range });
       } else {
         problems.push({ range, reason: parsed.error });
       }
