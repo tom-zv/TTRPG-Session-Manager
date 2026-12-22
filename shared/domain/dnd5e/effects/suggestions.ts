@@ -116,7 +116,9 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   const active = new Set([...calculated.itemModifiers, ...calculated.itemSpells].map(item => item.rowId));
   const abilities = new Set([...classAbilities.values(),
     ...visibleSources.map(source => source.ability)].filter(ability => ability !== undefined));
-  const [ability] = abilities;
+  const ability = abilities.size === 1 ? [...abilities][0] : undefined;
+  const printed = new Set<number>();
+  const unclear = new Set<number>();
   for (const row of inventory.items) {
     if (!row.item || row.itemId === undefined) continue;
     const attunement = row.rules?.requiresAttunement || (row.attunement && !row.attunement.optional);
@@ -124,11 +126,24 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
     if (!enabled) continue;
     grant(actor, "item", row.itemId);
     const casting = calculated.itemSpells.find(item => item.rowId === row.rowId);
-    if (!casting || abilities.size > 1) continue;
+    if (!casting) continue;
     // The item sheet normally chooses the highest modifier, which can include
     // a redacted class. Only use the single visible ability here.
     const dc = ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus;
-    for (const spell of casting.spells) grant(actor, "spell", spell.spellId, { ability, dc });
+    for (const { spellId, saveDc } of casting.spells) {
+      if (spellId === undefined) continue;
+      if (saveDc !== undefined) printed.add(spellId);
+      else if (abilities.size > 1) {
+        unclear.add(spellId);
+        continue;
+      }
+      // A DC the item prints holds for every wearer, whatever they cast with.
+      grant(actor, "spell", spellId, { ability, dc: saveDc ?? dc });
+    }
+  }
+  // Another item casts the same spell with a DC that cannot be told, so neither is certain.
+  for (const spellId of printed) {
+    if (unclear.has(spellId)) actor.grants.set(localEffectCandidate("spell", spellId), null);
   }
   return actor;
 }

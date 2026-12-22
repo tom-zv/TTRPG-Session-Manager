@@ -93,6 +93,9 @@ export interface BlockOptions {
   // Option text only, as above: a table's footnotes, lead-ins without a doubled "Name:.", and lists
   // or tables inside a list item kept as blocks.
   complete?: boolean;
+  // Items and spells: a list item holding a list or table stays in its list up to that block, so the
+  // list keeps its printed length. Option text leaves the list instead.
+  keepListLead?: boolean;
   // The text standing for an embedded stat block; without one its name is kept and a warning raised.
   statblock?: (entry: Record<string, unknown>) => string | undefined;
 }
@@ -165,8 +168,10 @@ const leadName = (name: string, options: BlockOptions) => {
 // A list, a table (with or without its caption line) or a paragraph that already has a lead-in.
 const isStructuredBlock = (block: string) => block.startsWith("- ") || block.startsWith("|") || block.startsWith("**") || block.includes("\n");
 
+const isStructuredEntry = (child: unknown): boolean => isRecord(child) && (child.type === "list" || child.type === "table");
+
 const isStructuredItem = (item: unknown): boolean => isRecord(item)
-  && asArray(item.entries ?? item.entry).some(child => isRecord(child) && (child.type === "list" || child.type === "table"));
+  && asArray(item.entries ?? item.entry).some(isStructuredEntry);
 
 // The text format has no nested blocks: nested lists join their parent, and an item holding a list or
 // table stands between the list's halves.
@@ -180,6 +185,13 @@ function listBlocks(list: Record<string, unknown>, options: BlockOptions): strin
   const add = (item: unknown) => {
     if (isRecord(item) && item.type === "list") {
       asArray(item.items).forEach(add);
+    } else if (options.keepListLead && isRecord(item) && item.type !== "table" && isStructuredItem(item)) {
+      const children = asArray(item.entries ?? item.entry);
+      const from = children.findIndex(isStructuredEntry);
+      const text = listItemText({ ...item, entry: undefined, entries: children.slice(0, from) }, options);
+      if (text) lines.push(`- ${text}`);
+      flush();
+      blocks.push(...children.slice(from).flatMap(child => entryBlocks(child, options)));
     } else if (isRecord(item) && (item.type === "table" || (options.complete && isStructuredItem(item)))) {
       flush();
       blocks.push(...entryBlocks(item, options));

@@ -191,6 +191,16 @@ describe("spells", () => {
     expect(pools.some(pool => pool.kind === "item")).toBe(false);
   });
 
+  test("a spell with the item's own save DC or attack bonus carries it, beside spells that use the character's", () => {
+    const { itemSpells } = calculate([worn("Rod", [
+      { kind: "spellDc", bonus: 2 }, fireball({ kind: "charges", amount: 3 }),
+      { kind: "spell", name: "Banishment", saveDc: 20, cost: { kind: "atWill" } },
+      { kind: "spell", name: "Ray of Frost", attackBonus: 5, cost: { kind: "atWill" } },
+    ])]);
+    expect(itemSpells).toMatchObject([{ dc: 8 + 3 + 3 + 2, attack: 3 + 3 }]);
+    expect(itemSpells[0].spells.map(({ saveDc, attackBonus }) => [saveDc, attackBonus])).toEqual([[undefined, undefined], [20, undefined], [undefined, 5]]);
+  });
+
   test("a spell used a number of times per rest has its own uses, which go with the item", () => {
     const ring = worn("Ring", [fireball({ kind: "perRest", uses: 2, rest: "long" })]);
     const sheet = calculate([ring]);

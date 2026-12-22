@@ -1,0 +1,231 @@
+/* A live turn's score and the small editor anchored at it, from study 06-initiative (.turnTotal, #scoreBox). */
+.score {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  min-height: 32px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: var(--fs-lead);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.score:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.score:hover:not(:disabled) {
+  background: #344760;
+}
+
+.score[aria-expanded="true"],
+.score[aria-expanded="true"]:hover:not(:disabled) {
+  color: #ffe0a3;
+  background: #483822;
+  border-color: #dfb56f;
+}
+
+/* Repeated to outrank the shared popover, whichever loads last. */
+.box.box {
+  width: min(348px, calc(100vw - 18px));
+  max-height: none;
+  margin-left: -4px;
+  padding: 13px 14px;
+  overflow: visible;
+  color: #eff5ff;
+  background: #243343;
+  border: 1px solid #8fa9c7;
+  border-radius: 9px;
+  box-shadow: 0 9px 25px #050b1599, 0 2px 4px #050a1580;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.box::before {
+  position: absolute;
+  top: -7px;
+  left: 16px;
+  width: 11px;
+  height: 11px;
+  background: inherit;
+  border-top: 1px solid #8fa9c7;
+  border-left: 1px solid #8fa9c7;
+  content: "";
+  transform: rotate(45deg);
+}
+
+.box[data-placement="above"]::before {
+  top: auto;
+  bottom: -7px;
+  transform: rotate(225deg);
+}
+
+.box header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.box header b {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.box header small {
+  flex: none;
+  color: #c2d1e3;
+  font-size: var(--fs-sm);
+}
+
+.total {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0;
+}
+
+.total input {
+  width: 59px;
+  min-width: 0;
+  padding: 5px 3px;
+  color: #eef5ff;
+  background: #101b29;
+  border: 1px solid #91bfff;
+  border-radius: 5px;
+  font-size: var(--fs-base);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.total input:focus {
+  border-color: #91bfff;
+  box-shadow: none;
+}
+
+.total input:focus-visible {
+  outline: 2px solid #a2ceff;
+  outline-offset: 2px;
+}
+
+.total input[aria-invalid="true"],
+.total input[aria-invalid="true"]:focus {
+  border-color: #e2b774;
+}
+
+.main {
+  font-size: var(--fs-base);
+}
+
+.total .second {
+  margin-left: auto;
+}
+
+.box button {
+  padding: 6px 10px;
+  color: inherit;
+  background: none;
+  border: 1px solid #50657e;
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.box button:hover:not(:disabled) {
+  background: #2c415c;
+}
+
+.box button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.total button:first-of-type,
+.buttons button:first-of-type {
+  margin-left: auto;
+}
+
+.box .apply {
+  color: #fff;
+  background: #306cc7;
+  border-color: #5288d1;
+  font-weight: 600;
+}
+
+.box .apply:hover:not(:disabled) {
+  background: #427bd8;
+}
+
+.box .danger {
+  color: #ffc5ab;
+  border-color: #795146;
+}
+
+.hint {
+  color: #cad9ea;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.hint strong {
+  color: #b6d4ff;
+  font-weight: 600;
+}
+
+.hint p {
+  margin: 4px 0 0;
+  color: inherit;
+}
+
+.hint .lead {
+  margin: 10px 0 0;
+  color: #a6cdff;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.hint .why {
+  color: #b0c2d7;
+}
+
+.warning {
+  margin: 8px 0 0;
+  color: #f2ce8c;
+  font-size: var(--fs-sm);
+}
+
+.buttons,
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+/* The rarer choices of a score, quieter than Apply. */
+.more {
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid #3d4d60;
+}
+
+.box .more button {
+  padding: 3px 7px;
+  color: #acd1ff;
+  border-color: #48607a;
+  font-size: var(--fs-xs);
+}
+
+.box .more .push {
+  margin-left: auto;
+}

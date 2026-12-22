@@ -928,6 +928,47 @@ describe('the server moves the maximum with every Constitution increase taken or
     expect(shown(undone)).toEqual([31, 15]);
   });
 
+  test('a capstone held without its increase moves nothing by itself; taken later it gives 20 levels their hit points up to its maximum, and Undo returns level 19', async () => {
+    // d12: 12 + 19 × 7 = 145. Constitution 20 gives 245 and 24 gives 285. From 23 (265) the maximum of 25 leaves +2: 285.
+    for (const [con, die, raised, after] of [[20, 245, 24, 285], [23, 265, 25, 285]] as const) {
+      const { made, sheet } = await levelled(con, die, [12, ...Array<number>(19).fill(7)]);
+      const capstone = await made.create({ kind: 'classFeature', name: 'Titan Within', description: 'Vast.', level: 20,
+        metadata: { abilityIncreases: [{ ability: 'con', amount: 4, ceiling: 25 }] } });
+      const id = 'feature-titan' as PcFeatureId;
+      const feature: PcFeature = { ...featureOf(capstone, id), category: 'class', classId: FIGHTER, level: 20, acquiredAtLevel: 20 };
+      const before = await made.ok({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [feature] } });
+      expect(shown(before)).toEqual([die, con]);
+      const plan = resolveAcquirePlan(capstone, { build: before.build, entity: before.entity, characterLevel: 20, featureId: id });
+      expect(plan.lines.filter(line => line.kind === 'abilityIncrease')).toMatchObject([{ unticked: 'abilityIncrease' }]);
+
+      const taken = await made.ok({ expectedRevision: before.revisions.build, build: before.build, confirmedMaximum: { maximum: after, credit: 0 },
+        acquire: [{ optionId: capstone.id, featureId: id, keys: increaseKeys(capstone, before, before.build, id) }] });
+      expect(shown(taken)).toEqual([after, raised]);
+      const reloaded = await made.read();
+      expect(shown(reloaded)).toEqual([after, raised]);
+      const undo = resolveChangePlan(reloaded, { kind: 'removeLevels', fromLevel: 20 }, new Map([[capstone.id, capstone]]));
+      const undone = await made.ok({ expectedRevision: reloaded.revisions.build, build: undo.build, entity: undo.entity });
+      expect(shown(undone)).toEqual([die - 7 - Math.floor((con - 10) / 2), con]);
+    }
+  });
+
+  test('a background increase cut short at 20 is recorded by the server alone, and replacing the background takes back only that point', async () => {
+    // 8 + 5 + 5 + 5 and +4 on four levels are 39, and 43 at +5. The background prints +2.
+    const { made, sheet } = await levelled(19, 39);
+    const stern = await made.create({ kind: 'background', name: 'Stern', description: 'Firm.', metadata: { abilityIncreases: [{ ability: 'con', amount: 2, ceiling: 20 }] } });
+    const build = { ...sheet.build, background: pcBuildOrigin(stern) };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: stern.id, keys: increaseKeys(stern, sheet, build) }] });
+    expect(shown(taken)).toEqual([43, 20]);
+    let current = await made.read();
+    for (const applied of [['fixed.con'], ['fixed.con', 'capped.con=2']]) {
+      current = await made.ok({ expectedRevision: current.revisions.build, build: { ...current.build, background: { ...current.build.background!, applied } } });
+      expect(current.build.background?.applied).toEqual(['fixed.con', 'capped.con=1']);
+    }
+    const plan = resolveChangePlan(current, { kind: 'background', to: { name: 'Drifter' } }, new Map([[stern.id, stern]]));
+    const replaced = await made.ok({ expectedRevision: current.revisions.build, build: plan.build, entity: plan.entity });
+    expect(shown(replaced)).toEqual([39, 19]);
+  });
+
   test('B-R9: a level moved to another class during an encounter keeps its roll, its record and every revision', async () => {
     const { made, sheet } = await levelled(15, 40, DICE);
     const two = await made.ok({ expectedRevision: sheet.revisions.build, build: { ...sheet.build,
@@ -1019,10 +1060,102 @@ describe('the server moves the maximum with every Constitution increase taken or
     expect(reloaded.build.customNotes).toBeUndefined();
   });
 
-  test('B-R2, known: an increase saved before an open level\'s roll counts that level too, so the total is 45 and Undo gives 32', async () => {
+  describe('B-R2: a level whose roll is marked as owed', () => {
+    // Fighter 3 at CON 15: 8 + 2, 9 + 2 and 8 + 2 are 31, and 34 at +3. The fourth level's 7 gives 9 at +2 and 10 at +3.
+    const owed: PcLevelRecord = { level: 4, classId: FIGHTER, spells: [], rollOwed: true };
+    const id = asiFeatId(4) as PcFeatureId;
+    async function waiting() {
+      const { made, sheet } = await levelled(15, 31, [8, 9, 8]);
+      const improvement = await conFeat(made);
+      await made.ok({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, classes: [fighter(4)], levels: [...sheet.build.levels!, owed] } });
+      const current = await made.read();
+      expect(shown(current)).toEqual([31, 15]);
+      expect(current.build.levels?.[3]).toEqual(owed);
+      /** Saves, checks the confirmed number against the server's, and answers the sheet as a reload reads it. */
+      const step = async (held: PcSheet, change: Omit<PcBuildSave, 'expectedRevision'>, expected: [number, number]) => {
+        await made.ok({ expectedRevision: held.revisions.build, ...change, confirmedMaximum: { maximum: expected[0], credit: 0 } });
+        const reloaded = await made.read();
+        expect(shown(reloaded)).toEqual(expected);
+        return reloaded;
+      };
+      const increase = (held: PcSheet): Omit<PcBuildSave, 'expectedRevision'> => {
+        const build = { ...held.build, features: [...held.build.features, { ...featureOf(improvement, id), acquiredAtLevel: 4 }] };
+        return { build, acquire: [{ optionId: improvement.id, featureId: id, keys: increaseKeys(improvement, held, build, id) }] };
+      };
+      const paid = (build: PcBuild, classId = FIGHTER): PcBuild => ({ ...build, levels: [...build.levels!.slice(0, 3), record(4, classId, 7)] });
+      const undo = (held: PcSheet) => {
+        const { build, entity } = resolveChangePlan(held, { kind: 'removeLevels', fromLevel: 4 }, new Map([[improvement.id, improvement]]));
+        return step(held, { build, entity }, [31, 15]);
+      };
+      return { current, step, increase, paid, undo };
+    }
+
+    test('the increase first, then the roll: 34, 44, and Undo 31', async () => {
+      const { current, step, increase, paid, undo } = await waiting();
+      const raised = await step(current, increase(current), [34, 16]);
+      const renamed = await step(raised, { build: { ...raised.build, progressionNotes: 'Rests at the ford.' } }, [34, 16]);
+      expect(renamed.build.levels?.[3]).toEqual(owed);
+      const rolled = await step(renamed, { build: paid(renamed.build), entity: { hp: 44 } }, [44, 16]);
+      expect(rolled.build.levels?.[3]).toEqual(record(4, FIGHTER, 7));
+      const undone = await undo(rolled);
+      expect(undone.build.levels).toHaveLength(3);
+    });
+
+    test('the roll first, then the increase: 40, 44, and Undo 31', async () => {
+      const { current, step, increase, paid, undo } = await waiting();
+      const rolled = await step(current, { build: paid(current.build), entity: { hp: 40 } }, [40, 15]);
+      const raised = await step(rolled, increase(rolled), [44, 16]);
+      expect((await undo(raised)).build.levels).toHaveLength(3);
+    });
+
+    test('both in one save: 44, and Undo 31', async () => {
+      const { current, step, increase, paid, undo } = await waiting();
+      const both = increase(current);
+      const saved = await step(current, { ...both, build: paid(both.build), entity: { hp: 40 } }, [44, 16]);
+      expect((await undo(saved)).build.levels).toHaveLength(3);
+    });
+
+    test('Undo before the roll takes the increase back from the three paid levels', async () => {
+      const { current, step, increase, undo } = await waiting();
+      const raised = await step(current, increase(current), [34, 16]);
+      expect((await undo(raised)).build.levels).toHaveLength(3);
+    });
+
+    test('a paid level moved to another class owes its roll again, and stays owed when moved back', async () => {
+      const { current, step, increase, paid, undo } = await waiting();
+      const rolled = await step(current, { build: paid(current.build), entity: { hp: 40 } }, [40, 15]);
+      const wizard: PcClass = { id: WIZARD, origin: { name: 'Wizard' }, level: 1, hitDie: 6 };
+      const five = await step(rolled, { build: { ...rolled.build, classes: [fighter(4), wizard], levels: [...rolled.build.levels!, record(5, WIZARD, 4)] },
+        entity: { hp: 46 } }, [46, 15]);
+      const move = (held: PcSheet, toClassId: PcClassId) => {
+        const { build, entity } = resolveChangePlan(held, { kind: 'class', level: 4, toClassId }, new Map());
+        return step(held, { build, entity }, [37, 15]);
+      };
+      // 46 less the fourth level's 7 + 2.
+      const moved = await move(five, WIZARD);
+      expect(moved.build.levels?.[3]).toEqual({ ...owed, classId: WIZARD });
+      const back = await move(moved, FIGHTER);
+      expect(back.build.levels?.[3]).toEqual(owed);
+      // Four paid levels gain 1 each, then 7 + 3.
+      const raised = await step(back, increase(back), [41, 16]);
+      const last = await step(raised, { build: { ...raised.build, levels: raised.build.levels!.map(entry => entry.level === 4 ? record(4, FIGHTER, 7) : entry) },
+        entity: { hp: 51 } }, [51, 16]);
+      await undo(last);
+    });
+
+    test('a level record with both hit points and the mark is refused', async () => {
+      const { made, sheet } = await levelled(15, 31, [8, 9, 8]);
+      const before = await made.stored();
+      const levels = sheet.build.levels!.map(entry => ({ ...entry, rollOwed: true as const }));
+      await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, levels } }).expect(400);
+      expect(await made.stored()).toEqual(before);
+    });
+  });
+
+  test('B-R2: a level held without a roll and without the owed mark, as older records are, still moves with the modifier: 45, Undo 32', async () => {
     // Fighter 3 at CON 15 with 31, level 4 taken without its roll. A level held without a roll moves with the modifier,
     // because its hit points may be in the maximum already. The roll then adds its own + 3: one point over the 44 that
-    // roll-first gives. Recorded, not wanted: step B2 marks outstanding rolls on new records.
+    // roll-first gives. Nothing stored tells the two apart in an older record, and no save marks it later.
     const { made, sheet } = await levelled(15, 31, [8, 9, 8]);
     const improvement = await conFeat(made);
     const waiting = await made.ok({ expectedRevision: sheet.revisions.build,
@@ -1032,6 +1165,7 @@ describe('the server moves the maximum with every Constitution increase taken or
     const raised = await made.ok({ expectedRevision: waiting.revisions.build, build,
       acquire: [{ optionId: improvement.id, featureId: id, keys: increaseKeys(improvement, waiting, build, id) }] });
     expect(shown(raised)).toEqual([35, 16]);
+    expect(raised.build.levels).toEqual(waiting.build.levels);
     const rolled = await made.ok({ expectedRevision: raised.revisions.build, entity: { hp: 45 },
       build: { ...raised.build, levels: raised.build.levels!.map(entry => entry.level === 4 ? record(4, FIGHTER, 7) : entry) } });
     expect(shown(rolled)).toEqual([45, 16]);

@@ -2,13 +2,13 @@ import type { PartialEntityHandlerMap } from "../types.js";
 import { replayRosterChange } from "../../combat/rosterReplay.js";
 
 export const graveHandlers = {
-  moveToGrave(state, entity) {
+  moveToGrave(state, entity, event) {
     if (entity.inGrave || entity.inReserve) return;
-    replayRosterChange(state, { type: "bury", instanceId: entity.instanceId });
+    replayRosterChange(state, { type: "bury", instanceId: entity.instanceId, ...(event.values.shown && { shown: true }) });
   },
   restoreFromGrave(state, entity, event) {
     if (!entity.inGrave) return;
-    replayRosterChange(state, { type: "restore", instanceId: entity.instanceId });
+    replayRosterChange(state, { type: "restore", instanceId: entity.instanceId, positions: event.values.positions });
     const restored = state.entityStates.find(member => member.instanceId === entity.instanceId)!;
     restored.currentHp = event.values.hp;
     restored.maxHp = Math.max(restored.maxHp, restored.currentHp);

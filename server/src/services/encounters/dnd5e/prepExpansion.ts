@@ -3,7 +3,9 @@ import type { CompositionDefinition, StartingEffect } from "shared/DTO/encounter
 import { changeEffects, reconcileEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
-import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { RosterState, TurnKey } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { openingPlacement, placeScore, tiePlace } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
+import { extraSlotId } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { rollNpcInitiative, rollPrepHp, rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { additionChanges } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -45,7 +47,8 @@ function validGroup(group: unknown) {
 export function isPrepCommand(value: unknown): value is PrepCommand {
   if (!record(value)) return false;
   if (value.type === "initiative") {
-    return only(value, "type", "instanceId", "initiative", "roll") && index(value.instanceId) &&
+    return only(value, "type", "instanceId", "initiative", "roll", "extra") && index(value.instanceId) &&
+      (value.extra === undefined || value.extra === true) &&
       value.initiative === null && (value.roll === "missing" || value.roll === "reroll");
   }
   const { templateId, quantity, hidden, inReserve, displayName, icon, disguised, privateLabel, affiliation, hp, initiative, group } = value;
@@ -94,6 +97,7 @@ async function planPrep(
   }
 
   const draft = rosterState(structuredClone(state));
+  const opening = { ...draft };
   // Only an addition must be offered to this campaign now. Members already here keep their role and
   // Dexterity after they leave the party list or the catalog.
   const templates = await loadTemplates(db, state.id, new Set(additions.map(pick => pick.templateId)));
@@ -113,19 +117,23 @@ async function planPrep(
   }
 
   const isPc = (templateId: number) => facts.get(templateId)?.role === "pc";
-  const seen = new Set<number>();
-  for (const { instanceId, roll } of rolls) {
-    const target = draft.entityStates.find(member => member.instanceId === instanceId);
-    if (!target || target.inGrave || seen.has(instanceId)) throw new Error("Choose distinct available slots");
+  // One roll per position, so both blank turns of one combatant can roll in the same batch.
+  const seen = new Set<TurnKey>();
+  for (const { instanceId, roll, extra } of rolls) {
+    const member = draft.entityStates.find(item => item.instanceId === instanceId);
+    const target = extra ? draft.roster.extraTurns?.find(turn => turn.instanceId === instanceId) : member;
+    if (!member || !target || member.inGrave || seen.has(extra ? extraSlotId(instanceId) : instanceId)) {
+      throw new Error("Choose distinct available slots");
+    }
     const group = draft.roster.groups.find(entry => entry.memberIds.includes(instanceId));
     const members = group?.memberIds ?? [instanceId];
-    for (const id of members) seen.add(id);
+    for (const key of extra ? [extraSlotId(instanceId)] : members) seen.add(key);
     const hasPc = draft.entityStates.some(member => members.includes(member.instanceId) && isPc(member.templateId));
     if (hasPc && roll === "reroll") throw new Error("A turn with a player character is never rolled. Enter its initiative");
     if (roll === "missing" && (hasPc || target.initiativeEntered)) continue;
-    const total = rollPrepInitiative(draft, instanceId, facts, roll, rollDie);
+    const total = rollPrepInitiative(draft, instanceId, facts, roll, rollDie, extra);
     if (total === null) throw new Error("Enter initiative manually or choose an available NPC roller");
-    apply({ type: "initiative", instanceId, initiative: total });
+    apply(placeScore(draft, { type: "initiative", instanceId, initiative: total, ...(extra && { extra }) }, facts));
   }
 
   // Plan copies in allocation order. A nominated roller may be in a later pick.
@@ -186,11 +194,17 @@ async function planPrep(
   for (const { pick, member, entered } of copies) {
     const { group, affiliation, privateLabel, inReserve } = pick;
     const { name, partyMember } = templates.get(pick.templateId)!;
+    // A new shared turn stands where its roller puts it, so all its members arrive there.
+    const roller = groups.find(entry => entry.memberIds.includes(member.instanceId))?.rollerId;
+    const dexterity = templates.get((copies.find(copy => copy.member.instanceId === roller)?.pick ?? pick).templateId)!.dexterity;
+    const before = draft.phase === "running" && entered && !inReserve ? tiePlace(draft, { initiative: member.initiative, dexterity }, facts) : undefined;
     for (const change of additionChanges(draft, { type: "add", member, name, partyMember, inReserve, initiativeEntered: entered,
-      groupId: group?.kind === "existing" ? group.groupId : undefined }, facts)) apply(change);
+      ...(before !== undefined && { before }), groupId: group?.kind === "existing" ? group.groupId : undefined }, facts)) apply(change);
     if (affiliation || privateLabel) apply({ type: "edit", instanceId: member.instanceId, affiliation, privateLabel });
   }
   for (const group of groups) apply(group);
+  const order = openingPlacement(opening, draft, facts);
+  if (order) apply(order);
   if (!events.length) throw new Error("No missing NPC initiative");
   return { events, draft };
 }

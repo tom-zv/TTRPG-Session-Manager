@@ -1,3 +1,5 @@
+// First: it fixes the cascade layer order for every stylesheet imported after it.
+import '../styles/layers.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.js';

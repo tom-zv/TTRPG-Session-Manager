@@ -412,6 +412,30 @@ test("a roll typed for a calculated character never becomes a concealed target's
   expect(requests()).toHaveLength(1);
 });
 
+test("an agreed amount typed the moment the old roll clears is kept", async () => {
+  const user = await board(false);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  await screen.findByLabelText("Table amount for Goblin");
+  // Runs right after the commit that empties the field, before that render's effects.
+  const typed = new Promise<void>(resolve => {
+    const observer = new MutationObserver(() => {
+      const field = screen.queryByRole<HTMLInputElement>("textbox", { name: "Amount agreed at the table" });
+      if (field?.value !== "") return;
+      observer.disconnect();
+      fireEvent.change(field, { target: { value: "3" } });
+      resolve();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  // Outside act, so React schedules its effects as it does in a browser.
+  screen.getByRole("button", { name: "Remove Seren from targets" }).click();
+  await waitFor(() => typed);
+  await apply(user);
+  expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 3 }] } });
+});
+
 test("Adjust exits with its last calculated target, restores the roll's answers on Cancel and leaves by Escape", async () => {
   const user = await board(false);
   await start(user, "Seren", "Damage");

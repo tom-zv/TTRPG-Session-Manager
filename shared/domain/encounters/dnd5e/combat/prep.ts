@@ -26,18 +26,20 @@ export function rollPrepHp(
   return Math.max(1, hp);
 }
 
-/** Resolve once per slot. Return null when no roll is allowed or its inputs are unavailable. */
+/** Resolve once per slot, or for a member's second turn with `extra`. Return null when no roll is allowed or its inputs are unavailable. */
 export function rollPrepInitiative(
   state: RosterState,
   instanceId: number,
   templates: ReadonlyMap<number, Pick<EncounterPrepTemplate, "role" | "dexterity">>,
   mode: "missing" | "reroll",
   rollDie: RollDie,
+  extra?: boolean,
 ): number | null {
   const group = state.roster.groups.find(entry => entry.memberIds.includes(instanceId));
   const roller = state.entityStates.find(member => member.instanceId === (group?.rollerId ?? instanceId));
   if (!roller || roller.inGrave) return null;
-  const slot = group ?? roller;
+  const slot = extra ? state.roster.extraTurns?.find(turn => turn.instanceId === instanceId) : group ?? roller;
+  if (!slot) return null;
   if (mode === "missing" && slot.initiativeEntered) return slot.initiative;
   // The table enters the total of a turn a PC shares, so no NPC rolls for it.
   if (group) {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { projectItemEffects, itemSpeeds } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import { reviewedPassives } from "./item-effect-exceptions.js";
+import { itemSpellSources, itemSpeeds, projectItemEffects } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { reviewedPassives, reviewedSpells } from "./item-effect-exceptions.js";
 import { describe, expect, test } from "vitest";
 import { buildItemImportPlan, type ItemImportPlan, type ItemImportRecord } from "./item-converter.js";
 import { fixtureRecords, itemSources } from "../../../../tests/fixtures/5eToolsItems.js";
@@ -343,7 +343,7 @@ describe("printed limits on standing item effects", () => {
   test("each reviewed exception names an included record of the pinned edition", () => {
     const ledger = readFileSync(new URL("../fidelity/data/records.item.tsv", import.meta.url), "utf8");
     const kept = new Set(ledger.split("\n").filter(line => line.split("\t").length === 2).map(line => line.split("\t")[0]));
-    expect([...reviewedPassives.keys()].filter(key => !kept.has(key))).toEqual([]);
+    expect([...reviewedPassives.keys(), ...reviewedSpells.keys()].filter(key => !kept.has(key))).toEqual([]);
   });
 
   const plan = buildItemImportPlan(itemSources({
@@ -420,5 +420,77 @@ describe("printed limits on standing item effects", () => {
       expect(itemSpeeds(modifiers, { walk: 30, swim: 20 }).swim).toBe(equipped ? 40 : 20);
       expect(itemSpeeds(modifiers, { walk: 30, swim: 50 }).swim).toBe(50);
     }
+  });
+});
+
+describe("item spells cost and roll what the book prints", () => {
+  const plan = buildItemImportPlan(itemSources({
+    items: [
+      { name: "Chime of Exile", source: "VEoR", attachedSpells: { daily: { "1e": ["banishment"] } } },
+      { name: "Circlet of Blasting", source: "XDMG", attachedSpells: { daily: { "1e": ["scorching ray|xphb"] } } },
+      { name: "Wand of Winter", source: "HotDQ", charges: 7, recharge: "dawn",
+        attachedSpells: { will: ["ray of frost"], charges: { 3: ["sleet storm"], 4: ["ice storm"] } } },
+      { name: "Staff of the Rooted Hills", source: "BGG", attachedSpells: { daily: { 1: ["hold person", "speak with plants"] } } },
+      { name: "Staff of Healing", source: "XDMG", charges: 10, recharge: "dawn",
+        attachedSpells: { will: ["cure wounds|xphb"], charges: { 2: ["lesser restoration|xphb"] } } },
+      { name: "Staff of Power", source: "XDMG", charges: 20, recharge: "dawn",
+        attachedSpells: { charges: { 5: ["cone of cold|xphb", "fireball|xphb"] } } },
+      { name: "Rod of Hellish Flames", source: "BMT", attachedSpells: { daily: { "1e": ["hellish rebuke"] } } },
+      { name: "Wand of Wonder", source: "XDMG", charges: 7, recharge: "dawn", attachedSpells: { charges: { 1: ["darkness|xphb", "fireball|xphb"] } } },
+      { name: "Docent", source: "ERLW", attachedSpells: { will: ["detect magic"] } },
+      { name: "The Infernal Machine of Lum the Mad", source: "IMR",
+        attachedSpells: { will: ["wish"], daily: { "1e": ["conjure animals"] } } },
+    ].map(item => ({ rarity: "rare", reqAttune: true, ...item })),
+    groups: [],
+    variants: [],
+  }));
+  /** The item's spells on the sheet of a wearer with +7 to hit and save DC 15. */
+  const cast = (key: string) => {
+    const { name, details } = find(plan, key);
+    const { spells } = projectItemEffects([{ name, rowId: "row", quantity: 1, copy: { attuned: true }, rules: { effects: details.effects, requiresAttunement: true } }]);
+    return itemSpellSources(spells, { attack: 7, dc: 15 }).flatMap(source => source.spells);
+  };
+  const dawn = (uses: number) => ({ kind: "perRest", uses, rest: "dawn" });
+  const charge = (amount: number) => ({ kind: "charges", amount });
+
+  test("a printed save DC or attack bonus goes with the spell that rolls it", () => {
+    expect(cast("named:chime of exile|veor")).toEqual([
+      { name: "banishment", saveDc: 20, cost: dawn(1), poolId: "item:row:banishment" },
+    ]);
+    expect(cast("named:circlet of blasting|xdmg")).toEqual([
+      { name: "scorching ray", source: "XPHB", attackBonus: 5, cost: dawn(1), poolId: "item:row:scorching ray" },
+    ]);
+    expect(cast("named:wand of winter|hotdq")).toEqual([
+      { name: "ray of frost", attackBonus: 5, cost: { kind: "atWill" } },
+      { name: "sleet storm", saveDc: 15, cost: charge(3) },
+      { name: "ice storm", saveDc: 15, cost: charge(4) },
+    ]);
+  });
+
+  test("spells that share one use spend one charge the item regains at its printed time", () => {
+    expect(cast("named:staff of the rooted hills|bgg")).toEqual([
+      { name: "hold person", saveDc: 12, cost: charge(1) },
+      { name: "speak with plants", cost: charge(1) },
+    ]);
+    expect(find(plan, "named:staff of the rooted hills|bgg").details).toMatchObject({ charges: 1, recharge: "dawn" });
+  });
+
+  test("a printed level or charge cost replaces the upstream one, and only for its own spell", () => {
+    expect(cast("named:staff of healing|xdmg")).toMatchObject([
+      { name: "cure wounds", cost: charge(1) }, { name: "lesser restoration", cost: charge(2) },
+    ]);
+    expect(cast("named:staff of power|xdmg")).toEqual([
+      { name: "cone of cold", source: "XPHB", cost: charge(5) }, { name: "fireball", source: "XPHB", level: 5, cost: charge(5) },
+    ]);
+    expect(cast("named:rod of hellish flames|bmt")).toMatchObject([{ name: "hellish rebuke", level: 4, saveDc: 16, cost: dawn(1) }]);
+  });
+
+  test("a spell the wearer cannot choose to cast is listed on the item but never offered", () => {
+    expect(cast("named:wand of wonder|xdmg")).toEqual([]);
+    expect(find(plan, "named:wand of wonder|xdmg").details).toMatchObject({ charges: 7, spells: [{ name: "darkness" }, { name: "fireball" }] });
+    expect(cast("named:docent|erlw")).toEqual([]);
+    expect(find(plan, "named:docent|erlw").details.spells).toMatchObject([{ name: "detect magic" }]);
+    expect(cast("named:the infernal machine of lum the mad|imr")).toMatchObject([{ name: "conjure animals", cost: dawn(1) }]);
+    expect(find(plan, "named:the infernal machine of lum the mad|imr").details.spells).toMatchObject([{ name: "wish" }, { name: "conjure animals" }]);
   });
 });

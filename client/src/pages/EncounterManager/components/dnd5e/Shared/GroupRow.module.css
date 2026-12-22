@@ -28,6 +28,28 @@
   color: var(--enc-muted);
 }
 
+/* The header's own buttons are small and grey; the score keeps the look it has on a row. */
+.header .initiative [data-score] {
+  width: 34px;
+  min-height: 32px;
+  padding: 4px 0;
+  color: var(--enc-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: var(--fs-lead);
+}
+
+.header .initiative [data-score]:hover {
+  background: #344760;
+}
+
+.header .initiative [data-score][aria-expanded="true"] {
+  color: #ffe0a3;
+  background: #483822;
+  border-color: #dfb56f;
+}
+
 .header .initiativeDisplay,
 .header .initiativeInput {
   min-height: unset;

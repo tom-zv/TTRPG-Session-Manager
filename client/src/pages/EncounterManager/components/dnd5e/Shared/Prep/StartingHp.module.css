@@ -1,0 +1,288 @@
+/* Study 08-full-hp: a titled group of aligned rows, one column each for the carried HP and the chosen start. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #f3f6fc;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+
+.panel p {
+  margin: 0;
+}
+
+.header {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.group {
+  background: #1b2736;
+  border-radius: 8px;
+}
+
+.folded {
+  padding: 11px 13px;
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.message {
+  padding: 8px 13px;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 13px;
+  border-bottom: 1px solid #35455b;
+  font-size: var(--fs-md);
+}
+
+.line b {
+  font-weight: 600;
+}
+
+.tools,
+.side,
+.cell,
+.who {
+  display: flex;
+  align-items: center;
+}
+
+.tools {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.panel .control,
+.panel .link {
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 1px solid #455a74;
+  border-radius: 6px;
+  background: #253549;
+  color: #f3f6fc;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.panel .control:hover:not(:disabled) {
+  background: #314966;
+}
+
+.panel .link {
+  padding: 5px 7px;
+  border-color: transparent;
+  background: transparent;
+  color: #afcfff;
+}
+
+.panel .link:hover:not(:disabled) {
+  background: #ffffff0d;
+}
+
+.panel .control:disabled,
+.panel .link:disabled {
+  opacity: 0.5;
+}
+
+.panel .all,
+.panel .full {
+  color: #afcfff;
+}
+
+.columns,
+.pc {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) 98px 110px 100px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.columns {
+  padding-block: 8px;
+  background: #172230;
+  color: #b4c4d8;
+  font-size: var(--fs-3xs);
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+
+.pc + .pc {
+  border-top: 1px solid #35455b;
+}
+
+.pc[data-changed] {
+  background: #1e3342;
+}
+
+.who {
+  gap: 10px;
+  min-width: 0;
+  font-size: var(--fs-md);
+}
+
+.who strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.who small {
+  display: block;
+  margin-top: 1px;
+  color: #b4c4d8;
+  font-size: var(--fs-xs);
+}
+
+.who div {
+  min-width: 0;
+}
+
+.columns .old,
+.pc .old {
+  color: #b4c4d8;
+}
+
+.pc .old {
+  font-size: var(--fs-sm);
+}
+
+.cell {
+  gap: 6px;
+}
+
+.cell input {
+  width: 53px;
+  padding: 5px 6px;
+  border: 1px solid #546883;
+  border-radius: 5px;
+  background: #101a28;
+  color: #f3f6fc;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+
+.pc[data-changed] .cell input {
+  border-color: #559786;
+  color: #8edfc3;
+}
+
+.pc .cell input[aria-invalid="true"] {
+  border-color: #fa8a7d;
+  color: #ffada1;
+}
+
+.cell span {
+  color: #b4c4d8;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.side {
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.panel .full {
+  min-width: 52px;
+}
+
+.panel .undo {
+  width: 30px;
+  padding: 4px;
+}
+
+.undo svg {
+  width: 17px;
+  height: 17px;
+}
+
+.header [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.zero {
+  grid-column: 1 / -1;
+}
+
+.scope {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid #35455b;
+  color: #b4c4d8;
+  font-size: var(--fs-sm);
+}
+
+.scope svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+  color: #8edfc3;
+}
+
+.who .from {
+  display: none;
+}
+
+/* The GM pane at 1366 is narrower than the study's four tracks need, so they tighten rather than lose Carried. */
+@container (max-width: 500px) {
+  .columns,
+  .pc {
+    grid-template-columns: minmax(0, 1fr) 62px 100px 92px;
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .side {
+    gap: 4px;
+  }
+}
+
+/* Study 08-full-hp's narrow form: the carried HP moves under the name and the mark gives way to it. */
+@container (max-width: 400px) {
+  .columns,
+  .pc {
+    grid-template-columns: minmax(0, 1fr) 84px 86px;
+    gap: 6px;
+  }
+
+  .columns .old,
+  .pc .old,
+  .who > span {
+    display: none;
+  }
+
+  .who .from {
+    display: block;
+  }
+
+  .cell {
+    gap: 3px;
+  }
+
+  .cell input {
+    width: 46px;
+    padding-inline: 2px;
+  }
+
+  .panel .full {
+    min-width: 44px;
+    padding-inline: 6px;
+  }
+}

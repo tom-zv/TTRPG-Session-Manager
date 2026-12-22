@@ -20,8 +20,12 @@ export interface FiveEToolsSpellImportPayload {
 
 // Description text keeps spell and item references. Lead-in names and the casting trigger keep
 // only spell tags, as before item links: they render as plain text.
-const SPELL_TEXT_OPTIONS = DESCRIPTION_TEXT_OPTIONS;
-const LABEL_TEXT_OPTIONS: RenderOptions = { keepTags: ["spell"] };
+// Notes and adventure titles hold tags of their own, so nested ones resolve too.
+const SPELL_TEXT_OPTIONS: RenderOptions = { ...DESCRIPTION_TEXT_OPTIONS, nested: true };
+const LABEL_TEXT_OPTIONS: RenderOptions = { keepTags: ["spell"], nested: true };
+
+// The AI book's fourth component has no column, so its spells lead with it.
+const ROYALTY = "**Royalty component (R).** Casting this spell requires a royalty payment.";
 
 const SCHOOLS: Record<string, SpellSchool> = {
   A: "abjuration",
@@ -153,7 +157,7 @@ export function transform5eToolsSpell(
     material_cost_cp: components.costCp ?? null,
     material_consumed: components.consumed,
     duration: fitField(normalizeDuration(durations, warnings), 64, "duration", warnings),
-    description: renderSpellEntries(spell.entries, warnings),
+    description: [components.royalty ? ROYALTY : "", renderSpellEntries(spell.entries, warnings)].filter(Boolean).join("\n\n"),
     higher_levels: renderHigherLevels(spell.entriesHigherLevel, warnings) || null,
   };
 
@@ -235,10 +239,14 @@ function normalizeComponents(value: unknown, warnings: string[]): {
   material?: string;
   costCp?: number;
   consumed: boolean;
+  royalty: boolean;
 } {
   const components = isRecord(value) ? value : {};
   const material = components.m;
-  const base = { v: components.v === true, s: components.s === true, m: material !== undefined && material !== false };
+  const base = {
+    v: components.v === true, s: components.s === true, m: material !== undefined && material !== false,
+    royalty: components.r !== undefined && components.r !== false,
+  };
 
   if (typeof material === "string") return { ...base, material: render5eToolsText(material), consumed: false };
   if (isRecord(material)) {
@@ -294,7 +302,7 @@ function pluralize(unit: string, amount: number): string {
 
 // 5etools entries -> rich text blocks, as `renderEntryBlocks` writes them.
 export function renderSpellEntries(value: unknown, warnings: string[]): string {
-  return renderEntryBlocks(value, { text: SPELL_TEXT_OPTIONS, label: LABEL_TEXT_OPTIONS, warnings });
+  return renderEntryBlocks(value, { text: SPELL_TEXT_OPTIONS, label: LABEL_TEXT_OPTIONS, warnings, complete: true, keepListLead: true });
 }
 
 // The heading ("Using a Higher-Level Spell Slot" / "Cantrip Upgrade") is dropped; the display supplies it by level.

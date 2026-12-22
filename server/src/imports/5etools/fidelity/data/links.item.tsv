@@ -42,15 +42,6 @@ L	description {@item}	poisoner's kit	PHB	broken		1	left-out book, kept under ano
 L	description {@item}	shield	phb	broken		1	left-out book, kept under another source
 @named:balance of harmony|tftyp
 L	description {@item}	Holy Water (Flask)	PHB	broken		1	left-out book, kept under another name
-@named:bigby's beneficent bracelet|bgg
-L	details.spells	bigby's hand#9		broken		1	level suffix
-@named:black crystal tablet|wdmm
-L	attunementNote	Arcana		broken	raw braces	1	raw braces
-@named:blackstaff|wdh
-L	details.spells	fireball#5		broken		1	level suffix
-L	details.spells	lightning bolt#5		broken		1	level suffix
-@named:blast scepter|wdmm
-L	details.spells	thunderwave#4		broken		1	level suffix
 @named:blod stone|skt
 L	description {@item}	diamond	DMG	broken		1	left-out book, kept under another source
 @named:bracer of flying daggers|wdh
@@ -70,6 +61,7 @@ L	details.spells	mind sliver	TCE	broken		1	reprinted, kept under another source
 L	description {@item}	longsword	phb	broken		1	left-out book, kept under another source
 L	description {@item}	shortsword	phb	broken		1	left-out book, kept under another source
 @named:deck of many more things|bmt
+L	description {@item}	Deck of Many Things	DMG	broken		1	left-out book, kept under another source
 L	description {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
 @named:deck of miscellany|bmt
 L	description {@item}	abacus	PHB	broken		1	left-out book; no kept reprint
@@ -108,8 +100,6 @@ L	description {@item}	bag of holding	DMG	broken		1	left-out book, kept under ano
 L	description {@item}	spell scroll	DMG	broken		2	left-out book, kept under another source
 @named:dowsing dagger|xmts
 L	description {@item}	+1 dagger	DMG	broken		1	left-out book; generated variant
-@named:dwarven thrower|xdmg
-L	attunementNote	Belt of Dwarvenkind	XDMG	broken	raw braces	1	raw braces
 @named:giant trinket|bgg
 L	description {@item}	blanket	PHB	broken		1	left-out book, kept under another source
 L	description {@item}	dagger	PHB	broken		1	left-out book, kept under another source
@@ -180,10 +170,6 @@ L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under anothe
 @named:obviator's lenses|ai
 L	description {@item}	eyes of minute seeing	DMG	broken		2	left-out book, kept under another source
 L	description {@item}	eyes of the eagle	DMG	broken		2	left-out book, kept under another source
-@named:orb of damara|fraif
-L	details.spells	summon dragon	XPHB#9	broken		1	level suffix
-@named:orb of dragonkind|xdmg
-L	details.spells	cure wounds	XPHB#9	broken		1	level suffix
 @named:paralysis pistol|qftis
 L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under another source
 @named:pirate's cutlass|xmts
@@ -210,8 +196,6 @@ L	description {@item}	+1 shortsword	DMG	broken		1	left-out book; generated varia
 L	description {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @named:ring of red fury|crcotn
 L	description {@item}	ring of free action	DMG	broken		1	left-out book, kept under another source
-@named:robe of stars|xdmg
-L	details.spells	magic missile	XPHB#5	broken		1	level suffix
 @named:robot controller|qftis
 L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under another source
 @named:ruidium shield|crcotn
@@ -241,8 +225,6 @@ L	description {@item}	stone of good luck	DMG	broken		1	left-out book, kept under
 L	description {@item}	sun blade	DMG	broken		1	left-out book, kept under another source
 @named:tearulai|wdmm
 L	description {@item}	sword of sharpness	DMG	broken		1	left-out book; same name elsewhere
-@named:teeth of dahlver-nar|tce
-L	details.spells	counterspell#9		broken		1	level suffix
 @named:the incantations of iriolarthas|idrotf
 L	description {@spell}	blade of disaster	TCE	broken		1	reprinted, kept under another source
 @named:the infernal machine of lum the mad|imr
@@ -277,9 +259,6 @@ L	description {@item}	+3 greatsword	DMG	broken		1	left-out book; generated varia
 L	description {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @named:wrought-iron tower|coa
 L	description {@item}	Rod of Rulership	DMG	broken		1	left-out book, kept under another source
-L	details.spells	searing smite#6		broken		1	level suffix
-@named:wyrmskull throne|skt
-L	details.spells	lightning bolt#9		broken		1	level suffix
 @specific:+1 weapon|xdmg>double-bladed scimitar|erlw
 B	baseKey	double-bladed scimitar	erlw	wrong edition	Double-Bladed Scimitar|ERLW	1	2024 text; only an older printing exists
 @specific:+1 weapon|xdmg>hooked shortspear|oota
@@ -623,35 +602,35 @@ B	baseKey	light repeating crossbow	oota	wrong edition	Light Repeating Crossbow|O
 @specific:weapon of warning|xdmg>yklwa|toa
 B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing exists
 =AAG	1	c6ec1a5c
-=AI	217	537139c0
+=AI	215	fc181fbd
 =AitFR-AVT	20	b851c91a
 =AitFR-THP	3	1f3c55a0
 =AU	335	73293d94
 =AUD	195	d6312ee6
 =AZfyT	2	e28da5c1
 =BGDIA	123	14f2eabf
-=BGG	138	0318f288
+=BGG	139	e86cb326
 =BMT	1312	d1ac42c0
 =CM	15	b3d7490c
-=CoA	229	1e32e7a7
+=CoA	230	7e02b2f0
 =CoS	25	d5240ccf
 =CRCotN	139	07bc1839
 =DC	1	576e0350
 =DitLCoT	21	d6a663ad
 =EFA	135	05392034
 =EGW	590	edec4935
-=ERLW	248	dcf28ad2
-=FRAiF	35	f2795608
+=ERLW	246	0153e254
+=FRAiF	36	dbb806fe
 =FRHoF	9	cb209d94
-=FTD	494	86923242
+=FTD	482	c0b19228
 =GGR	113	f56623cb
 =GoS	3	9ab28f0a
 =HAT-LMI	6	4bfbdf7f
 =HftT	1	5fc867b4
 =HotDQ	22	115de9d1
 =ICC	95	b5dd656c
-=IDRotF	76	4868aa9f
-=IMR	103	795cf12f
+=IDRotF	75	bd8c641e
+=IMR	102	e8dc5afb
 =JttRC	2	fe8260a1
 =KftGV	108	e18a605d
 =LLK	85	58323ae5
@@ -665,10 +644,10 @@ B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing 
 =RHW	2	f80db6e9
 =RoT	1	d77bd22a
 =SatO	3	445a1c1a
-=SCC	9	01a85750
+=SCC	8	003973dc
 =SDW	1	c2fde7c9
-=SKT	38	a21e5c6a
-=TCE	255	c6110b88
+=SKT	39	184354a9
+=TCE	251	c64d6adf
 =TftYP	52	f30f8ce6
 =ToA	52	52f30fb1
 =TTP	1	8c54699c
@@ -677,10 +656,10 @@ B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing 
 =VGM	26	51bd36f3
 =VRGR	13	b82c5f91
 =WBtW	34	a45c820a
-=WDH	55	1114ffde
-=WDMM	42	089c54f1
-=WoW	133	7553bec3
-=XDMG	4527	1ba9ad5b
+=WDH	57	1d154746
+=WDMM	42	7bf98560
+=WoW	122	1ecb3e48
+=XDMG	4517	017d9b2b
 =XGE	26	7a537e29
 =XMtS	4	ea7f7518
 =XPHB	304	5154a798

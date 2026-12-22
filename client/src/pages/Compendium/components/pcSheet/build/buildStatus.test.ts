@@ -162,6 +162,19 @@ describe("an Ability Score Improvement line is answered by a feat held at that l
     // Nor does a feat that arrived at that level some other way (09-R5): only the stop's own feat answers the line.
     expect(keys(level4([{ ...featHeld(asiFeat, "feature-asi"), acquiredAtLevel: 4 }]))).toContain(line);
   });
+
+  test("one shared feature asks at each of its levels, and a copy held from an earlier save answers only the first", () => {
+    const twice = { ...klass, references: [...klass.references, { relation: "progression" as const, option: klass.references.at(-1)!.option, level: 8 }] };
+    const catalog = catalogOf([twice, runeSight, runeWard, asiFeature, asiFeat]);
+    const second = `level:8:line:${RUNE_IDS.runeguard}:feature:${ASI_FEATURE}.2`;
+    const first = line;
+    const asked = (features: PcBuild["features"]) => openDecisions(atLevel(8, { features: [...build.features, ...features],
+      levels: Array.from({ length: 8 }, (_, i) => ({ level: i + 1, classId: runeguard, spells: [] })) }), runeguardTamsin.entity, catalog)
+      .decisions.map(decision => decision.key).filter(key => key === first || key === second);
+    expect(asked([])).toEqual([first, second]);
+    expect(asked([{ ...featHeld(asiFeat, "feature-feat-at-level-4"), acquiredAtLevel: 4 }])).toEqual([second]);
+    expect(asked([{ ...featHeld(asiFeature, "feature-old"), category: "class", classId: runeguard, acquiredAtLevel: 4 }])).toEqual([second]);
+  });
 });
 
 // ─── D17: Origin's own rows count with its plan's lines ─────────────────────────

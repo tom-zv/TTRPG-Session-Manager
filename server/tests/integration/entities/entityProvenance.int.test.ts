@@ -283,19 +283,22 @@ async function reviewedFixture(monster: FiveEToolsMonster & { name: string; sour
     importKey: `${monster.name}|${monster.source}`.toLowerCase(), source: monster.source,
     importRevision: revision, statBlockHash: statBlockHash(official), ...choices,
   };
-  const options = { revision, catalogReviews: new Map([[id, review]]) };
+  const options = { revision, catalogReviews: new Map([[review.importKey, review]]) };
   const repeat = () => import5eToolsEntities([monster], options);
   const stored = async () => (await dnd5ePool.query<RowDataPacket[]>(
     'SELECT catalog FROM dnd5e.entities WHERE id = ?', [id]))[0][0].catalog as DnD5eEntityDetails['catalog'];
   return { id, send, get: () => get(id), http, token, user, review, options, repeat, stored };
 }
 
+/** What the row keeps of approved roles: the citation is only checked. */
+const rolesOf = ({ approvedRoles = [] }: Pick<CatalogReview, 'approvedRoles'>) => approvedRoles.map(({ role, evidence }) => ({ role, evidence }));
+
 const medusa = (source: string, attack: string) => ({
   name: 'Medusa', source, action: [{ name: attack, entries: ['Ranged attack.'] }],
 });
 const rays = medusa('XMM', 'Three rays');
 const bow = medusa('MOT', 'Two longbow shots');
-const artillery = (evidence: string) => ({ role: 'Artillery' as const, evidence });
+const artillery = (evidence: string) => ({ role: 'Artillery' as const, evidence, cites: evidence });
 const rayChoices = { approvedIcon: 'GiMedusaHead', approvedRoles: [artillery('Three rays')] };
 
 test('Medusas keep separate evidence and reject stale or cross-book approvals independently', async () => {
@@ -305,7 +308,7 @@ test('Medusas keep separate evidence and reject stale or cross-book approvals in
     await row.repeat();
     await row.repeat();
     expect(await row.stored()).toMatchObject({
-      revision: 1, roles: { kind: 'suggested', value: row.review.approvedRoles, statBlockHash: row.review.statBlockHash },
+      revision: 1, roles: { kind: 'suggested', value: rolesOf(row.review), statBlockHash: row.review.statBlockHash },
     });
     expect((await row.get()).catalog).toEqual(await row.stored());
   }
@@ -331,12 +334,12 @@ test('clear and opt-out survive fresh approvals, a renamed local edit, official 
   await repeat();
   const icon = { kind: 'clear' };
   await send('patch', `/${id}/catalog`, { expectedRevision: 1, icon }).expect(200);
-  review.approvedRoles = [{ role: 'Controller', evidence: 'Absent gaze' }];
+  review.approvedRoles = [{ role: 'Controller', evidence: 'Absent gaze', cites: 'Absent gaze' }];
   await repeat();
   expect(await stored()).toEqual({ revision: 3, icon });
   review.approvedRoles = rayChoices.approvedRoles;
   await repeat();
-  expect((await get()).catalog).toMatchObject({ revision: 4, icon, roles: { value: rayChoices.approvedRoles } });
+  expect((await get()).catalog).toMatchObject({ revision: 4, icon, roles: { value: rolesOf(rayChoices) } });
   await send('put', `/${id}`, { data: { name: 'Mask', source: 'MOT' } }).expect(200);
   await import5eToolsEntities([rays], { ...options, revision: 'edition-b' });
   expect(await get()).toMatchObject({ name: 'Mask', source: 'MOT', locallyEdited: true });
@@ -385,16 +388,16 @@ test('manual roles outlast reviewed art and an edited duplicate never inherits t
 test('Priest support and Goblin Boss mobility use their own abilities and keep role priority', async () => {
   const priest = await reviewedFixture({
     name: 'Priest', source: 'XMM', bonus: [{ name: 'Divine Aid', entries: ['Heal an ally.'] }],
-  }, { approvedRoles: [{ role: 'Support', evidence: 'Divine Aid' }] });
+  }, { approvedRoles: [{ role: 'Support', evidence: 'Divine Aid', cites: 'Divine Aid' }] });
   const boss = await reviewedFixture({
     name: 'Goblin Boss', source: 'XMM',
     bonus: [{ name: 'Nimble Escape', entries: ['Disengage or Hide.'] }],
     trait: [{ name: 'Surprise Strike', entries: ['Extra damage from hiding.'] }],
     reaction: [{ name: 'Redirect Attack', entries: ['An ally takes the hit instead.'] }],
-  }, { approvedRoles: [{ role: 'Skirmisher', evidence: 'Nimble Escape' }, { role: 'Ambusher', evidence: 'Surprise Strike' }] });
+  }, { approvedRoles: [{ role: 'Skirmisher', evidence: 'Nimble Escape', cites: 'Nimble Escape' }, { role: 'Ambusher', evidence: 'Surprise Strike', cites: 'Surprise Strike' }] });
   for (const row of [priest, boss]) {
     await row.repeat();
-    expect((await row.get()).catalog?.roles).toMatchObject({ kind: 'suggested', value: row.review.approvedRoles });
+    expect((await row.get()).catalog?.roles).toMatchObject({ kind: 'suggested', value: rolesOf(row.review) });
   }
   boss.review.approvedRoles = priest.review.approvedRoles;
   await boss.repeat();
@@ -407,7 +410,7 @@ async function expectStableApproval(row: Awaited<ReturnType<typeof reviewedFixtu
     expect(await row.stored()).toMatchObject({
       revision: 1,
       icon: { kind: 'suggested', value: row.review.approvedIcon },
-      roles: { kind: 'suggested', value: row.review.approvedRoles },
+      roles: { kind: 'suggested', value: rolesOf(row.review) },
     });
   }
 }

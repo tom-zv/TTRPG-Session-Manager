@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcBuild, PcFeatureChoice, PcFeatureId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcReleaseAbilityAnswers, pcReleaseIncreaseMarks } from "./scores.js";
+import { resolveAcquirePlan } from "./plan.js";
 import { validatePcBuild } from "../pcSheet.js";
 import { entity, option, classOf, withClass, acquire } from "./fixtures.testSupport.js";
 
@@ -105,5 +106,56 @@ describe("points released once per decrease (14-R1, 14b)", () => {
     const once = pcReleaseIncreaseMarks({ build, entity: { ...scores, abilityScores: { ...scores.abilityScores, str: 10 } } }, BOON, build.features[0].source, boon, [answer], shared);
     expect(once.entity.abilityScores).toMatchObject({ str: 10, dex: 10 });
     expect(shared.get("str")).toBe(0);
+  });
+});
+
+describe("a fixed increase stops at its printed maximum", () => {
+  const capstone = option(270, "classFeature", "Titan Within", { level: 20, metadata: { abilityIncreases: ["str", "con"].map(ability => ({ ability, amount: 4, ceiling: 25 })) } });
+  const at = (str: number, con: number) => ({ ...entity, abilityScores: { ...entity.abilityScores, str, con } });
+  const TITAN = "feature:titan" as PcOriginRef;
+  const holder = (applied?: string[]): PcBuild => withClass(classOf(), {
+    features: [{ id: "titan" as PcFeatureId, name: capstone.name, category: "class", paragraphs: [], source: { name: capstone.name, catalogId: capstone.id, ...(applied ? { applied } : {}) }, choices: [] }],
+  });
+  const increases = (build: PcBuild, scores: ReturnType<typeof at>, detail = capstone) =>
+    resolveAcquirePlan(detail, { build, entity: scores, characterLevel: 20, featureId: "titan" as PcFeatureId }).lines.filter(line => line.kind === "abilityIncrease");
+  const take = (scores: ReturnType<typeof at>, build = holder()) => acquire(capstone, build, { entity: scores, featureId: "titan" as PcFeatureId });
+  const marks = (build: PcBuild) => build.features[0].source.applied;
+
+  // [before], [after], the marks. 4 of 4, 2 of 4, 1 of 4, 0 of 4 at the maximum, and a score raised above it by hand.
+  test.each([
+    { from: [21, 20], to: [25, 24], applied: ["fixed.str", "fixed.con"] },
+    { from: [23, 20], to: [25, 24], applied: ["fixed.str", "capped.str=2", "fixed.con"] },
+    { from: [25, 24], to: [25, 25], applied: ["fixed.con", "capped.con=1"] },
+    { from: [27, 23], to: [27, 25], applied: ["fixed.con", "capped.con=2"] },
+  ])("$from becomes $to, and giving the feature up returns $from", ({ from, to, applied }) => {
+    const taken = take(at(from[0], from[1]));
+    expect([taken.entity.abilityScores.str, taken.entity.abilityScores.con]).toEqual(to);
+    expect(marks(taken.build)).toEqual(applied);
+    expect(validatePcBuild(taken.build)).toEqual([]);
+    // Taken again it adds nothing.
+    expect(take({ ...entity, abilityScores: taken.entity.abilityScores }, taken.build)).toEqual(taken);
+    const released = pcReleaseIncreaseMarks(taken, TITAN, taken.build.features[0].source, capstone, []);
+    expect([released.entity.abilityScores.str, released.entity.abilityScores.con]).toEqual(from);
+    expect(marks(released.build)).toBeUndefined();
+  });
+
+  test("the plan offers the part that fits, and shows a held increase as the points it gave", () => {
+    expect(increases(holder(), at(23, 25)).map(line => line.label)).toEqual(["STR +2"]);
+    const held = increases(holder(["fixed.str", "capped.str=2", "fixed.con"]), at(25, 24));
+    expect(held.map(line => [line.label, line.alreadyPresent])).toEqual([["STR +2", true], ["CON +4", true]]);
+  });
+
+  test("the points given stay as recorded when the option's own increase is edited or dropped", () => {
+    const build = holder(["fixed.str", "capped.str=2"]);
+    for (const abilityIncreases of [[{ ability: "str", amount: 6, ceiling: 30 }], []]) {
+      const edited = { ...capstone, metadata: { abilityIncreases } };
+      expect(pcReleaseIncreaseMarks({ build, entity: at(25, 20) }, TITAN, build.features[0].source, edited, []).entity.abilityScores.str).toBe(23);
+    }
+  });
+
+  test("a half feat's +1 at 20 is still left off", () => {
+    const actor = { ...capstone, metadata: { abilityIncreases: [{ ability: "str", amount: 1, ceiling: 20 }] } };
+    expect(increases(holder(), at(20, 10), actor)).toEqual([]);
+    expect(increases(holder(), at(19, 10), actor).map(line => line.label)).toEqual(["STR +1"]);
   });
 });

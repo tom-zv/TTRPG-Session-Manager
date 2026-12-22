@@ -1,7 +1,7 @@
 import { useId } from "react";
 import type { PcInventoryRow, PcItemSpell, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
-import { effectRequirement, formatSpellCost } from "../../items/itemFormat.js";
+import { effectRequirement, fixedSpellRolls, formatSpellCost } from "../../items/itemFormat.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { useCommand } from "../useCommand.js";
@@ -59,14 +59,31 @@ export function itemSpellGroups(sheet: PcSheet, rows: readonly PcInventoryRow[] 
       if (effect.kind !== "spell") return [];
       const needs = effectRequirement(effect, row.rules?.requiresAttunement);
       if (needs === "carried" || (needs === "equipped" ? row.equipped : row.copy?.attuned)) return [];
-      const { name, spellId, source: book, level, cost } = effect;
-      return [{ needs, spell: { name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}), cost } }];
+      const { name, spellId, source: book, level, saveDc, attackBonus, cost } = effect;
+      return [{ needs, spell: {
+        name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}),
+        ...(saveDc !== undefined ? { saveDc } : {}), ...(attackBonus !== undefined ? { attackBonus } : {}), cost,
+      } }];
     });
     const spells = [...(source?.spells.map(spell => ({ spell })) ?? []), ...waiting];
     return spells.length > 0
       ? [{ rowId: row.rowId, item: row.name, ...(source ? { rolls: { attack: source.attack, dc: source.dc } } : {}), spells }]
       : [];
   });
+}
+
+/**
+ * The character's own numbers for a group. A number every spell replaces with the item's is left
+ * out, and one that only some replace holds "unless noted" on their lines.
+ */
+function characterRolls({ rolls, spells }: ItemSpellGroup): string | undefined {
+  if (!rolls) return undefined;
+  const attack = spells.some(({ spell }) => spell.attackBonus === undefined);
+  const dc = spells.some(({ spell }) => spell.saveDc === undefined);
+  const shown = [...(attack ? [`attack ${signed(rolls.attack)}`] : []), ...(dc ? [`save DC ${rolls.dc}`] : [])];
+  if (shown.length === 0) return undefined;
+  const replaced = spells.some(({ spell }) => (attack && spell.attackBonus !== undefined) || (dc && spell.saveDc !== undefined));
+  return `${shown.join(", ")}${replaced ? " unless noted" : ""}`;
 }
 
 function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGroup; entry: ItemSpellEntry }) {
@@ -90,7 +107,7 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
     <li className={styles.itemSpell} data-waiting={needs ? true : undefined}>
       <span className={styles.itemSpellName}>{spellLabel(spell)}</span>
       <span className={styles.muted}>
-        {formatSpellCost(cost)}
+        {[...fixedSpellRolls(spell), formatSpellCost(cost)].join(" · ")}
         {left && cost.kind === "perRest" && ` · ${left.current} / ${left.capacity} left`}
       </span>
       {reason && <span id={reasonId} className={styles.itemSpellReason}>{reason}</span>}
@@ -120,11 +137,12 @@ function ItemSpellRow({ group, entry: { spell, needs } }: { group: ItemSpellGrou
  * One item's spells. `showItem` names the item above them, for a list outside its row (the Spells tab).
  */
 export function ItemSpellList({ group, showItem = false }: { group: ItemSpellGroup; showItem?: boolean }) {
+  const rolls = characterRolls(group);
   return (
     <section className={styles.itemSpells} aria-label={`Spells from ${group.item}`}>
       <p className={styles.itemSpellsHeading}>
         {showItem ? <strong>{group.item}</strong> : "Spells"}
-        {group.rolls && <span className={styles.muted}> · attack {signed(group.rolls.attack)}, save DC {group.rolls.dc}</span>}
+        {rolls && <span className={styles.muted}> · {rolls}</span>}
       </p>
       <ul className={styles.itemSpellRows}>
         {/* One item can list a spell twice (at two levels, or with two costs). */}

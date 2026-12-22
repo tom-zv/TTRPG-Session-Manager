@@ -4,7 +4,7 @@ import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
-import type { TurnToken } from "../combat/rosterTypes.js";
+import type { ArrivalPlace, DeparturePlace, TurnToken } from "../combat/rosterTypes.js";
 import type { DamageRequest } from "../combat/damageRequest.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
@@ -47,8 +47,10 @@ type TargetedEventBase<T extends string, V extends object = object> = {
 };
 
 export type DnD5eEncounterEvent = 
-  | TargetedEventBase<'moveToGrave'>
-  | TargetedEventBase<'restoreFromGrave', { hp: number }>
+  | TargetedEventBase<'moveToGrave', DeparturePlace>
+  | TargetedEventBase<'restoreFromGrave', { hp: number;
+      /** Request only. The board the GM reviewed, when the choice depended on whose turn it was. */
+      expectedVersion?: number } & ArrivalPlace>
   | GlobalEventBase<'updateEncounterSettings', { patch: EncounterSettingsPatch }>
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
   /** The one-tap personal reaction mark. Only a true turn start (`nextTurn`) refreshes it. */

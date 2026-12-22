@@ -18,10 +18,11 @@ import {
 } from "shared/domain/dnd5e/item.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
-import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText } from "./text-renderer.js";
-import { reviewedPassives } from "./item-effect-exceptions.js";
+import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks } from "./text-renderer.js";
+import { reviewedPassives, reviewedSpells, reviewSpell } from "./item-effect-exceptions.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
+import { printedFacts, propertyDetail, type ItemBundle } from "./item-facts.js";
 import { createSpecific, damageTypeName, familyRecord, matchesVariant } from "./item-variants.js";
 import type { SourceFilter } from "./source-filter.js";
 
@@ -94,6 +95,10 @@ export interface ItemImportPlan {
 // Rules fields (dice, charges, recharge) keep only spell tags, as before item links.
 const ITEM_TEXT_OPTIONS = { keepTags: ["spell"] } as const;
 const DEFAULT_REF_SOURCE = "DMG";
+// Uses the prose states and upstream has no field for.
+const PROSE_USES: ReadonlyMap<string, { charges: number; recharge: string }> = new Map([
+  ["named:eagle whistle|tftyp", { charges: 3, recharge: "dawn" }],
+]);
 
 const TYPE_CATEGORIES: Record<string, ItemCategory> = {
   M: "melee weapon", R: "ranged weapon", A: "ammunition", AF: "ammunition",
@@ -111,6 +116,7 @@ interface Lookups {
   propertiesByCode: Map<string, string>; // "rld" -> "Reload", first definition
   masteries: Map<string, string>;    // "sap|xphb" -> "Sap"
   entryTemplates: Map<string, unknown[]>; // "armor of resistance|dmg" -> entriesTemplate
+  bundles: Map<string, ItemBundle>;  // "bolt|xphb" -> the pack of one item it is sold in
 }
 
 interface PlanState {
@@ -474,7 +480,15 @@ function buildLookups(baseJson: Record<string, unknown>, failures: ItemImportIss
     const name = asString(entry.name);
     if (name) entryTemplates.set(itemUid(name, asString(entry.source) ?? DEFAULT_REF_SOURCE), asArray(entry.entriesTemplate));
   }
-  return { properties, propertiesByCode, masteries, entryTemplates };
+  const bundles = new Map<string, ItemBundle>();
+  for (const pack of records(baseJson.baseitem, "baseitem", [])) {
+    const [content, ...others] = asArray(pack.packContents);
+    const valueCp = asNumber(pack.value);
+    if (others.length || valueCp === undefined || !isRecord(content) || typeof content.item !== "string") continue;
+    const quantity = asNumber(content.quantity);
+    if (quantity !== undefined && quantity > 1) bundles.set(refUid(content.item), { quantity, valueCp });
+  }
+  return { properties, propertiesByCode, masteries, entryTemplates, bundles };
 }
 
 const firstEntryName = (value: unknown): string | undefined => {
@@ -595,7 +609,7 @@ function normalizeAttunement(value: unknown, unsupported: (message: string) => v
     if (value.trim().toLowerCase() === "optional") {
       return { requires: false, note: OPTIONAL_ITEM_ATTUNEMENT };
     }
-    return { requires: true, note: value };
+    return { requires: true, note: render5eToolsText(value) };
   }
   unsupported(`Attunement ${JSON.stringify(value)} imported as required.`);
   return { requires: true };
@@ -624,19 +638,27 @@ function buildDetails(
 ): ItemDetails {
   const entries = [...expandItemEntries(state, record, asArray(record.entries)), ...asArray(record.additionalEntries)];
   const description = renderSpellEntries(entries, warnings);
+  // Effects are judged on the prose alone, without the footnotes, nested tables and lines added for the reader.
+  const rules = renderEntryBlocks(entries, { text: DESCRIPTION_TEXT_OPTIONS, label: { keepTags: ["spell"] }, warnings: [] });
   if (/\{@(?!(?:spell|item)(?:\s|\}))/i.test(description)) unsupported("Description has unrendered inline markup.");
   const qualifiers: string[] = [];
-  const properties = asArray(record.property).map(property => propertyName(state, property, unsupported, qualifiers));
+  const properties = asArray(record.property).map(property => propertyName(state, record, property, unsupported, qualifiers));
   const mastery = asArray(record.mastery).map(value => masteryName(state, value, unsupported, qualifiers));
-  const fullDescription = [description, ...qualifiers].filter(Boolean).join("\n\n");
+  const bundle = state.lookups.bundles.get(uidOf(record));
+  const facts = Object.values(printedFacts(record, description, bundle));
+  const fullDescription = [description, ...qualifiers, ...facts].filter(Boolean).join("\n\n");
   const text = (value: unknown) => {
     const raw = asString(value);
     return raw === undefined ? undefined : render5eToolsText(raw, ITEM_TEXT_OPTIONS) || undefined;
   };
   const dice = text(record.dmg1);
   const weaponCategory = asString(record.weaponCategory)?.toLowerCase();
-  const effects = itemEffects(record, description, effectKey);
-  const charges = typeof record.charges === "number" ? record.charges : text(record.charges);
+  const effects = itemEffects(record, rules, effectKey);
+  // Spells that share one use spend the item's only charge.
+  const sharedUse = reviewedSpells.get(effectKey)?.sharedUse;
+  const proseUses = PROSE_USES.get(effectKey);
+  const charges = sharedUse ? 1 : proseUses?.charges ?? (typeof record.charges === "number" ? record.charges : text(record.charges));
+  const recharge = sharedUse?.recharge ?? proseUses?.recharge ?? asString(record.recharge);
 
   return {
     ...(fullDescription ? { description: fullDescription } : {}),
@@ -658,7 +680,7 @@ function buildDetails(
     ...(asString(record.bonusWeapon) ? { bonusWeapon: asString(record.bonusWeapon) } : {}),
     ...(asString(record.bonusAc) ? { bonusAc: asString(record.bonusAc) } : {}),
     ...(charges !== undefined ? { charges } : {}),
-    ...(asString(record.recharge) ? { recharge: asString(record.recharge) } : {}),
+    ...(recharge ? { recharge } : {}),
     ...(text(record.rechargeAmount) ? { rechargeAmount: text(record.rechargeAmount) } : {}),
     ...listField("spells", attachedSpells(record.attachedSpells)),
     ...(effects.length > 0 ? { effects } : {}),
@@ -671,7 +693,7 @@ function listField<K extends string, T>(key: K, values: Array<T | undefined>): P
   return unique.length > 0 ? { [key]: unique } as Partial<Record<K, T[]>> : {};
 }
 
-function propertyName(state: PlanState, value: unknown, unsupported: (message: string) => void, qualifiers: string[]): string | undefined {
+function propertyName(state: PlanState, record: UpstreamRecord, value: unknown, unsupported: (message: string) => void, qualifiers: string[]): string | undefined {
   const uid = isRecord(value) ? asString(value.uid) : asString(value);
   if (!uid) return undefined;
   const [abbreviation = "", source = "PHB"] = uid.split("|");
@@ -684,7 +706,8 @@ function propertyName(state: PlanState, value: unknown, unsupported: (message: s
     unsupported(`Item property "${uid}" has no name in items-base.json.`);
     return abbreviation;
   }
-  return withNote(name, value, qualifiers);
+  const detail = propertyDetail(name, record);
+  return withNote(detail ? `${name} (${detail})` : name, value, qualifiers);
 }
 
 function masteryName(state: PlanState, value: unknown, unsupported: (message: string) => void, qualifiers: string[]): string | undefined {
@@ -722,7 +745,8 @@ function attachedSpells(value: unknown): SpellRef[] {
 }
 
 function spellRef(ref: string): SpellRef[] {
-  const [name = "", source = ""] = ref.split("|").map(part => part.trim());
+  // "fireball#5": the level is the effect's, not part of the name or book.
+  const [name = "", source = ""] = ref.replace(/#\w+/g, "").split("|").map(part => part.trim());
   if (!name) return [];
   return [source ? { name, source: source.toUpperCase() } : { name }];
 }
@@ -818,7 +842,7 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
         if (typeof ref !== "string") continue;
         // "fireball#5": cast at level 5.
         const level = /#(\d)/.exec(ref)?.[1];
-        effects.push(...spellRef(ref.replace(/#\w+/, "")).map((spell): ItemEffect =>
+        effects.push(...spellRef(ref).map((spell): ItemEffect =>
           ({ kind: "spell", ...spell, ...(level ? { level: Number(level) } : {}), cost })));
       }
     };
@@ -834,12 +858,13 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
     eachAmount(daily, uses => ({ kind: "perRest", uses, rest: "dawn" }));
     eachAmount(rest, uses => ({ kind: "perRest", uses, rest: "short" }));
   }
-  const review = reviewedPassives.get(key);
-  if (!review) return effects;
+  const passiveReview = reviewedPassives.get(key);
+  const spellReview = reviewedSpells.get(key);
   return effects.flatMap((effect): ItemEffect[] => {
-    if (effect.kind === "spell") return [effect];
-    const passive = review(effect);
-    return passive ? [passive] : [];
+    const reviewed = effect.kind === "spell"
+      ? spellReview ? reviewSpell(spellReview, effect) : effect
+      : passiveReview ? passiveReview(effect) : effect;
+    return reviewed ? [reviewed] : [];
   });
 }
 

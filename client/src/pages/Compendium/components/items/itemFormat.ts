@@ -54,6 +54,8 @@ export function formatItemType(item: Pick<ItemSummary, "kind" | "category" | "ra
   const category = item.category === undefined ? undefined : customLabel("itemCategory", item.category) ?? capitalize(item.category);
   const type = item.kind === "concrete" ? category ?? "Item" : KIND_LABELS[item.kind];
   if (item.rarity === "none" || item.rarity === "unknown") return type;
+  // The type of a variant already says magic; its book gives no rarity (the AI book's Vicious +1 weapons).
+  if (item.kind === "family" && item.rarity === "unknown (magic)") return `${type}, rarity not stated`;
   const rarity = customLabel("itemRarity", item.rarity);
   return `${type}, ${rarity ? rarity.charAt(0).toLowerCase() + rarity.slice(1) : item.rarity}`;
 }
@@ -105,6 +107,12 @@ export function formatSpellCost(cost: ItemSpellCost): string {
   }
 }
 
+/** The numbers an item prints for its own spell, cast with those instead of the character's. */
+export const fixedSpellRolls = ({ saveDc, attackBonus }: { saveDc?: number; attackBonus?: number }): string[] => [
+  ...(attackBonus !== undefined ? [`attack ${signed(attackBonus)}`] : []),
+  ...(saveDc !== undefined ? [`save DC ${saveDc}`] : []),
+];
+
 /**
  * An effect in the sheet's words: "+1 to Armor Class", "Armor Class 13 + Dex (max 2)", "Resistance to
  * fire", "Fireball (5th level), 3 charges". Without the requirement; see `effectRequirement`.
@@ -143,7 +151,7 @@ export function describeEffect(effect: ItemEffect): string {
     case "speed": return `${SPEED_NAMES[effect.mode] ?? capitalize(effect.mode)} speed ${effect.value} ft.`;
     case "spell": {
       const level = effect.level ? ` (${ordinal(effect.level)} level)` : "";
-      return `${effect.name}${level}, ${formatSpellCost(effect.cost)}`;
+      return [`${effect.name}${level}`, ...fixedSpellRolls(effect), formatSpellCost(effect.cost)].join(", ");
     }
   }
   return "";

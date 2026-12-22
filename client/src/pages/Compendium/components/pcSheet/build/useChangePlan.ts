@@ -56,6 +56,8 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
   const base = {
     build: released.build, entity: { ...sheet.entity, ...planned?.entity, abilityScores: released.scores },
     stored: sheet.build, previous: change?.kind === "class" ? sheet.build : undefined,
+    // The change preview draws no package question, so a substitute grant stays open for the stop that does.
+    defaults: false,
   };
   const { preview, refresh } = useAcquirePreview(catalog, base, items, NO_ANSWERS, { takeIncreases: true });
   const saved = useSavedVitals(sheet, { ...released, unread: released.unread || !!planned?.pending.some(row => row.what === "feature") }, preview, answers, { hp: planned?.entity.hp });

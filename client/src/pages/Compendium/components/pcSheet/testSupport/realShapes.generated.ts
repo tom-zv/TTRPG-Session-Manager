@@ -115,6 +115,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
       "value": "cha"
      }
     ],
+    "ceiling": 20,
     "distributions": [
      [
       2,
@@ -1712,12 +1713,10 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "key": "featProgression-1-19",
     "kind": "feat",
     "count": 1,
-    "label": "Epic Boon",
+    "label": "Epic Boon or another feat",
     "level": 19,
     "filter": {
-     "families": [
-      "EB"
-     ]
+     "families": []
     }
    }
   ],
@@ -1979,12 +1978,10 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "key": "featProgression-1-19",
     "kind": "feat",
     "count": 1,
-    "label": "Epic Boon",
+    "label": "Epic Boon or another feat",
     "level": 19,
     "filter": {
-     "families": [
-      "EB"
-     ]
+     "families": []
     }
    }
   ],

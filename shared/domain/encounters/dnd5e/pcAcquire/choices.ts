@@ -8,7 +8,7 @@ import {
 } from "./origins.js";
 import { autoPicked, inSelected, pcBranchChoices, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
 import { speciesReplaced } from "./lineage.js";
-import { dragonmarkAbility, spellOffered } from "./casting.js";
+import { dragonmarkAbility, pcDefaultPackage, pcGivenCopy, spellOffered } from "./casting.js";
 import { hasGrantMark } from "./marks.js";
 
 // ─── Asked choices ────────────────────────────────────────────────────────────
@@ -76,8 +76,14 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const selected = selectedBranches(option, context);
   const replaced = option.kind === "species" ? speciesReplaced(option, context) : undefined;
   const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !replaced?.has(choice.key));
+  // A character granted the named spell before the grant had packages, and holding it from nothing else, was granted
+  // rightly: the question stays closed.
+  const holder = pcAcquireOwner(option, context);
+  const fitting = pcGivenCopy(option, context.build, holder).length > 0 ? pcDefaultPackage(option, context.build, holder) : undefined;
+  const settled = fitting && !fitting.substitute && !selected.has(fitting.groupId) ? fitting.key : undefined;
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
   const reached = [...pcBranchChoices(option), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
+    && choice.key !== settled
     && !(custom && pcChoiceReplacedByCustom(option, choice, custom))
     && (choice.kind === "spell" ? spellOffered(option, choice, selected, context, limit) : choice.level === undefined || choice.level <= limit)
     && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));

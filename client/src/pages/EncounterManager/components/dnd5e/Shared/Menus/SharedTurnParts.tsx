@@ -58,7 +58,11 @@ export function Outcome({ board, turns, moving, pending }: { board: SharingBoard
     </div>
     {turns.map(turn => <div key={turn.key} className={styles.part} role="row">
       <span role="cell">{turn.members.length > 1 ? turnName(turn) : nameOf(turn.members[0])}</span>
-      <span role="cell" className={styles.numbers}>{turn.members.map(member =>
+      <span role="cell" className={styles.numbers}>
+        {/* Numbers alone say nothing under a group name that is not the creature's. */}
+        {turn.members.length > 1 && alike(turn.members) && !turnName(turn).includes(turn.members[0].name) &&
+          <span>{turn.members[0].name}</span>}
+        {turn.members.map(member =>
         <span key={member.instanceId} data-moving={moving.includes(member.instanceId) || undefined}>
           {alike(turn.members) ? numberOf(member) : nameOf(member)}</span>)}</span>
       <span role="cell">{turn.members.some(member => member.instanceId === pending) ? "?" : showScore(turn.score)}</span>

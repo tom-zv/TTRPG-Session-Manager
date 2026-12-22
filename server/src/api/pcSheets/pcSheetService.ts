@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { dnd5ePool, withReadSnapshot, withTransaction } from "src/db.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
-  PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSpellId,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcBuildSave, PcClassId, PcFeatureId, PcFieldIssue, PcInventoryRow, PcPartyLevelGrant, PcPartyLevels, PcSheet, PcSheetCommand, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eIdentifiedInventory, DnD5eIdentifiedInventoryItem, DnD5eStoredInventoryItem } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -162,8 +162,11 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered }, drafted);
     const lost = await resolver.lostIncreaseOptions(locked.row.build, state.build);
     if (previous) state = pcReleaseSavedIncreases(previous, state, lost, decrease);
-    const heldCon = currentDomain.abilityScores.con;
-    const constitution = pcCountedScore(locked.row.build, state.build, "con", heldCon, patch.abilityScores?.con ?? heldCon, lost);
+    const heldScores = currentDomain.abilityScores;
+    const released = state.build;
+    const counted = (ability: PcAbility) => pcCountedScore(locked.row.build, released, ability, heldScores[ability], patch.abilityScores?.[ability] ?? heldScores[ability], lost);
+    resolver.refuseCustomOverCap(locked.row.build, released, counted, state.entity.abilityScores);
+    const constitution = counted("con");
     state = pcReconcileTraits(locked.row.build, state);
     picks.see(state.build);
     for (const [index, request] of (save.acquire ?? []).entries()) {

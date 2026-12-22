@@ -12,9 +12,9 @@ import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
   pcGrantClassId, pcOriginAt, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark } from "./marks.js";
+import { pcCappedPoints, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
-import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, spellGroup, spellLine, type SpellOffer, spellOffered } from "./casting.js";
+import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered } from "./casting.js";
 import { pcDefenseValue, pcTraitLabel, readTrait, sameTrait, titleCase, type Trait } from "./traits.js";
 import {
   autoPicked, type Branched, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcChoiceDefinition, pcReplacedByCustom,
@@ -240,17 +240,21 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     if (inSelected(selected)(grant)) addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${index + 1}`);
   }
 
-  const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
-    apply: { kind: "abilityIncrease", ability, amount, mark }, present: applied.includes(mark), unticked: "abilityIncrease", level,
+  const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number, capped = false) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
+    apply: { kind: "abilityIncrease", ability, amount, mark, ...(capped ? { capped } : {}) }, present: applied.includes(mark), unticked: "abilityIncrease", level,
   });
   for (const ability of custom?.abilities ? [] : ABILITY_KEYS) {
     const fixed = kept(metadata.abilityIncreases, parentGrants?.increases.length === metadata.abilityIncreases?.length ? parentGrants?.increases : undefined)
       .filter(increase => abilityOf(increase.ability) === ability);
-    const amount = fixed.reduce((sum, increase) => sum + increase.amount, 0);
-    if (amount === 0) continue;
+    const printed = fixed.reduce((sum, increase) => sum + increase.amount, 0);
     const mark = `fixed.${ability}`;
-    if (!context.answered && !applied.includes(mark) && entity && fixed.some(entry => entry.ceiling && entity.abilityScores[ability] + amount > entry.ceiling)) continue;
-    addIncrease(ability, amount, mark);
+    // A held increase is the points it gave. One not held yet gives what fits under its maximum, and is left out at it.
+    const amount = applied.includes(mark) ? pcCappedPoints(applied, ability) ?? printed
+      : context.answered || !entity ? printed
+        : fixed.reduce((sum, increase) => sum + (increase.ceiling
+          ? Math.min(increase.amount, Math.max(0, increase.ceiling - entity.abilityScores[ability] - sum)) : increase.amount), 0);
+    if (printed === 0 || amount === 0) continue;
+    addIncrease(ability, amount, mark, undefined, amount !== printed);
   }
 
   // Options offered by a choice are links of the option too, but only a pick grants one.
@@ -305,6 +309,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     const present = spell.choice && spell.spellId !== undefined && isPcBookChoice(pcChoiceDefinition(option, spell.choice))
       ? pcBookChoiceOwns(marks, sources, spell.choice, spell.spellId)
       : marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
+      // A school's named cantrip held from before its packages has another line: it is this one.
+      || (grant.branch !== undefined && pcSubstitutePackages(option)?.named === grant.branch.alternativeId && pcGivenCopy(option, build, owner).length > 0)
       || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
         spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
           : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));

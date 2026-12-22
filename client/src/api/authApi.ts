@@ -35,8 +35,12 @@ export async function registerUser(userData: UserRegistrationDTO): Promise<User>
   });
 }
 
+/** A server that takes the request and never answers counts as unreachable. */
+const SESSION_CHECK_TIMEOUT_MS = 10_000;
+
 export async function getCurrentUser(token: string) {
   const response = await send(`${AUTH_API_URL}/user-session`, {
+    signal: AbortSignal.timeout(SESSION_CHECK_TIMEOUT_MS),
     headers: { 'Authorization': `Bearer ${token}` },
   });
 

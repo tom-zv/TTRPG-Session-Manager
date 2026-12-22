@@ -64,11 +64,11 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
   return (
     <header className={styles.strip}>
       <div className={styles.identity}>
-        <HeaderArt />
         <h1 ref={headingRef} tabIndex={-1}>
           {(controller.unavailable ? undefined : encounter?.name)
             || (controller.unavailable && !hasDataError ? "Encounter unavailable" : encounterEnded ? "Encounter Deleted" : hasDataError ? "Error Loading Encounter" : "Loading Encounter...")}
         </h1>
+        <HeaderArt />
         {isRunning && encounter && !controller.unavailable && <span className={styles.round}>Round <b>{encounter.currentRound}</b></span>}
       </div>
       {/* An open sheet carries the line itself, so End Turn beside its profile does not move. */}
@@ -157,6 +157,7 @@ function MobileBoard({ controller }: ViewProps) {
         targets={board.targets}
         entities={visibleEntities}
         initiativeOrder={encounter.initiativeOrder}
+        encounter={encounter}
         playerActiveIds={controller.activeIds}
         mode="live"
         actions={actions}

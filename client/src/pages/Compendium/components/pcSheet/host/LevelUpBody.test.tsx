@@ -125,3 +125,51 @@ test("changing the feat at this stop removes its extra cantrip and invalidates a
   expect(await screen.findByText(/Eldritch Blast could not be read/)).toBeVisible();
   expect(recorder.saves).toHaveLength(0);
 });
+
+// C3b-R2: a class cantrip picked at this stop is one the character holds when the package default is judged.
+test("a substitute grant follows the Minor Illusion picked among the class cantrips, before or after the grant", async () => {
+  const user = userEvent.setup();
+  const base = realSheet("humanBard");
+  const asi = catalogOption({ id: 971, name: "Ability Score Improvement", kind: "feat", source: "IRONVALE", origin: "homebrew" });
+  const feature = catalogOption({ ...asi, id: 972, kind: "classFeature", level: 2, references: [{ relation: "mention", option: asi }] });
+  const caster = catalogOption({ ...warlock, choices: [], references: [{ relation: "progression", option: feature, level: 2 }] });
+  const branch = (alternativeId: string) => ({ groupId: "granted-cantrip", alternativeId });
+  const feat = catalogOption({
+    ...asi, id: 973, name: "Illusion Gift",
+    metadata: {
+      groups: [{ id: "granted-cantrip", label: "Cantrip", alternatives: [{ id: "named", label: "Minor Illusion" }, { id: "other", label: "A different cantrip" }] }],
+      spellGroups: [{ id: "named", label: "Minor Illusion", branch: branch("named") }, { id: "other", label: "Other", branch: branch("other") }],
+      spellSuggestions: [{ name: "minor illusion", source: "xphb", mode: "known", spellGrant: { groupId: "named" } }],
+    },
+    choices: [{ kind: "spell", key: "other-known", label: "Different cantrip", count: 1, mode: "known", filter: { levels: [0] }, branch: branch("other"), spellGrant: { groupId: "other" } }],
+  });
+  const build: PcBuild = {
+    ...base.build, startingClassId: WARLOCK, features: [], pools: [], spellSources: [],
+    classes: [{ id: WARLOCK, origin: pcBuildOrigin(caster), level: 1, hitDie: 8, rules: { spellcasting: casting } }],
+    levels: [{ level: 1, classId: WARLOCK, spells: [], hp: { method: "max", value: 8 } }],
+  };
+  const sheet = withGrantedLevel(reprojectSheet(base, { build }), 2);
+  const catalog = createFakeCatalog({
+    options: [caster, feature, asi, feat], spells: [...SPELLS, cantrip(705, "Minor Illusion")], spellLists: { [caster.id]: [701, 705] },
+  });
+  renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet });
+  await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+  const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+  const ordinary = async () => {
+    await user.click(stop.getByRole("button", { name: "Spells" }));
+    await user.click(within(stop.getByRole("group", { name: "Cantrips" })).getByRole("checkbox", { name: "Minor Illusion" }));
+  };
+  const other = () => stop.queryByRole("button", { name: "Different cantrip" });
+
+  // The pick first, then the grant.
+  await ordinary();
+  await user.click(within(stop.getByRole("listitem", { name: "Choose a feat" })).getByRole("button", { name: "Change…" }));
+  await user.click(await stop.findByRole("option", { name: /^Illusion Gift/ }));
+  await user.click(await stop.findByRole("button", { name: "Select Illusion Gift" }));
+  await waitFor(() => expect(other()).toBeVisible());
+  // Cleared again, the grant goes back to the named cantrip; picked again, away from it.
+  await ordinary();
+  await waitFor(() => expect(other()).toBeNull());
+  await ordinary();
+  await waitFor(() => expect(other()).toBeVisible());
+});

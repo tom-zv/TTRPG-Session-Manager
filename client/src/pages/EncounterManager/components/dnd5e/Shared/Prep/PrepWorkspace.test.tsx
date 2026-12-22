@@ -43,7 +43,7 @@ const noAdditions: Parameters<typeof PrepWorkspace>[0]["additions"] = { attribut
 function render(encounter: DnD5eEncounter, extra: Partial<Parameters<typeof PrepWorkspace>[0]> = {}) {
   return renderWithProviders(<PrepWorkspace encounter={encounter} name="Ford" actions={actions()} userId={1} campaignId={1}
     editable addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false}
-    addCombatants={() => undefined} onRenamed={() => undefined} {...extra} />, { user: testUser({ id: 1, isGm: true }) });
+    addCombatants={() => undefined} {...extra} />, { user: testUser({ id: 1, isGm: true }) });
 }
 
 const templates = (rows: object[]) => server.use(
@@ -66,8 +66,8 @@ test("opening combatants group by side with the party first, reserves stay out, 
   expect(within(sides[1]).getByText("Copy 2")).toBeInTheDocument();
   expect(within(sides[1]).getByText("Hidden")).toBeInTheDocument();
   expect(await screen.findByText("Level 4")).toBeInTheDocument();
-  expect(screen.queryByText("Hound")).toBeNull();
-  expect(screen.getByRole("button", { name: /Reserves · 1/ })).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Opening roster" })).queryByText("Hound")).toBeNull();
+  expect(screen.getByRole("button", { name: "Reserves 1" })).toBeInTheDocument();
   for (const control of [/pin/i, /damage/i, /heal/i, /next turn/i, /Initiative · \d+ missing/]) {
     expect(screen.queryByRole("button", { name: control })).toBeNull();
   }
@@ -83,7 +83,7 @@ test("an empty board has one starting point, and Reserves stays reachable at zer
   await user.click(screen.getByRole("button", { name: "Add combatants" }));
   expect(addCombatants).toHaveBeenCalled();
   expect(screen.queryByText(/Opening estimate/)).toBeNull();
-  await user.click(screen.getByRole("button", { name: /Reserves · 0/ }));
+  await user.click(screen.getByRole("button", { name: "Reserves 0" }));
   expect(screen.getByText("No reserves waiting.")).toBeInTheDocument();
 });
 
@@ -97,7 +97,7 @@ test("the estimate groups unknown XP and missing levels once, counts hidden enem
     { templateId: 1, name: "Mira", role: "pc", affiliation: "party" },
     { templateId: 5, name: "Orin", role: "pc", affiliation: "party" },
     { templateId: 2, name: "Scout", role: "creature", affiliation: "enemy", hidden: true },
-    ...Array.from({ length: 9 }, () => ({ templateId: 6, name: "Wraith", role: "creature" as const, affiliation: "enemy" })),
+    ...Array.from({ length: 9 }, (_, i) => ({ templateId: 6, name: `Wraith ${i + 1}`, role: "creature" as const, affiliation: "enemy", copy: i + 1 })),
   ]));
   const estimate = await screen.findByRole("region", { name: "Opening estimate" });
   await waitFor(() => expect(estimate).toHaveTextContent(/Unknown XP: Wraith ×9/));
@@ -105,12 +105,18 @@ test("the estimate groups unknown XP and missing levels once, counts hidden enem
   expect(estimate).toHaveTextContent(/50 XP known · Unrated/);
   expect(estimate.textContent?.match(/Wraith/g)).toHaveLength(1);
   await user.click(within(estimate).getByRole("button", { name: "Details" }));
-  const dialog = within(screen.getByRole("dialog"));
-  await user.click(dialog.getByLabelText(/Scout/));
-  expect(dialog.getByText("Selected").parentElement).toHaveTextContent(/No enemies|0 XP/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "Mira" })).toBeInTheDocument();
+  const budget = () => within(screen.getByRole("region", { name: "Advisory XP budget" }));
+  await user.click(budget().getByLabelText(/Scout/));
+  expect(budget().getByRole("group", { name: /^Selected · 9/ })).toHaveTextContent("0 XP knownUnrated");
   await user.keyboard("{Escape}");
-  await user.click(within(screen.getByRole("region", { name: "Opening estimate" })).getByRole("button", { name: "Details" }));
-  expect(within(screen.getByRole("dialog")).getByLabelText(/Scout/)).toBeChecked();
+  const details = within(screen.getByRole("region", { name: "Opening estimate" })).getByRole("button", { name: "Details" });
+  expect(details).toHaveFocus();
+  await user.click(details);
+  expect(budget().getByLabelText(/Scout/)).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Overview" }));
+  expect(screen.queryByRole("region", { name: "Advisory XP budget" })).toBeNull();
 });
 
 test("a failed estimate read shows at the estimate with a retry, and the roster stays usable", async () => {
@@ -126,25 +132,42 @@ test("a failed estimate read shows at the estimate with a retry, and the roster 
   await waitFor(() => expect(within(estimate).queryByRole("alert")).toBeNull());
 });
 
-test("inspect and return keep the roster, notes show an excerpt and a rename saves once", async () => {
+test("inspect and return keep the roster and focus, and the notes excerpt opens the one notes editor", async () => {
   const user = userEvent.setup();
+  installLayoutApis();
   templates([{ templateId: 1, role: "pc", pcLevel: 4 }]);
-  let renamed: unknown;
-  server.use(http.put("/api/dnd5e/encounters/9", async ({ request }) => { renamed = await request.json(); return json({}); }));
-  const onRenamed = vi.fn();
-  render(board([{ templateId: 1, name: "Mira", role: "pc", affiliation: "party" }]), { onRenamed });
-  expect(await screen.findByText(/Ambush from the east wall\./)).toHaveTextContent(/…$/);
+  render(board([
+    { templateId: 1, name: "Mira", role: "pc", affiliation: "party" },
+    { templateId: 2, name: "Scout 1", role: "creature", affiliation: "enemy", copy: 1, hidden: true },
+    { templateId: 2, name: "Scout 2", role: "creature", affiliation: "enemy", copy: 2, hidden: true },
+    { templateId: 3, name: "Hound", role: "creature", affiliation: "enemy", reserve: true },
+  ]));
+  expect(await screen.findByText(/Ambush from the east wall\./)).toBeInTheDocument();
+  expect(screen.getByText("Hidden at the start").nextSibling).toHaveTextContent("Scout ×2");
+  expect(screen.getByText("In reserve").nextSibling).toHaveTextContent("Hound");
   await user.click(screen.getByRole("button", { name: "Mira" }));
-  expect(screen.getByRole("button", { name: "← Overview" })).toBeInTheDocument();
+  const reader = within(screen.getByRole("region", { name: "Combatant reader" }));
+  expect(reader.getByRole("heading", { name: "Mira" })).toBeInTheDocument();
+  expect(reader.queryByRole("table", { name: "Abilities and saves" })).toBeNull();
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("button", { name: "← Overview" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Mira" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Rename" }));
-  const input = screen.getByLabelText("Encounter name");
-  await user.clear(input);
-  await user.type(input, "  Ford at dawn {Enter}");
-  await waitFor(() => expect(onRenamed).toHaveBeenCalledWith("Ford at dawn"));
-  expect(renamed).toEqual({ data: { name: "Ford at dawn" } });
+  expect(screen.queryByRole("region", { name: "Combatant reader" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Mira" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Scout 1" }));
+  expect(screen.getByRole("table", { name: "Abilities and saves" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Overview" }));
+  expect(screen.getByRole("button", { name: "Scout 1" })).toHaveFocus();
+  const openNotes = screen.getByRole("button", { name: "Open notes" });
+  await user.click(openNotes);
+  const tray = () => within(screen.getByRole("dialog", { name: "GM notes" }));
+  expect(screen.getAllByRole("textbox", { name: /notes/i })).toHaveLength(1);
+  expect(tray().getByRole("textbox")).toHaveFocus();
+  await user.keyboard(" More.");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(openNotes).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Notes •" }));
+  expect(screen.getAllByRole("textbox", { name: /notes/i })).toHaveLength(1);
+  expect((tray().getByRole("textbox") as HTMLTextAreaElement).value).toContain("More.");
 });
 
 test("Remove added PCs without a record leaves every PC to the GM's own choice", async () => {
@@ -317,7 +340,7 @@ test("Manage members previews the resulting turns, moves two scouts to a blank t
 
   const after = board([scout(1, 14), scout(2), scout(3)], shared({ name: "Scout", memberIds: [0], score: 14 }, { name: "Scout C", memberIds: [1, 2] }));
   rerender(<PrepWorkspace encounter={after} name="Ford" actions={sent} userId={1} campaignId={1} editable addingParty={false}
-    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />);
+    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />);
   expect(screen.queryByRole("group", { name: "Shared turn · Scout" })).toBeNull();
   expect(memberRow(0).parentElement).toHaveTextContent(/14.*Scout/);
 });
@@ -354,7 +377,7 @@ test("a companion with 16 joining a blank party PC explains the cleared roll, an
 
   const joined = board([mira, { ...hound, score: undefined }], shared({ name: "Group 1", memberIds: [0, 1], rollerId: 1 }));
   rerender(<PrepWorkspace encounter={joined} name="Ford" actions={sent} userId={1} campaignId={1} editable addingParty={false}
-    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />);
+    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />);
   const party = within(screen.getByRole("region", { name: "Party" }));
   expect(party.getByText("Hound")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Enemies" })).toBeNull();
@@ -408,7 +431,7 @@ test("taking one member of a turn along shows what is left of it, with its own s
   render(patrols());
   await screen.findByText("CR 4");
   const joined = await pickRows(user, 0, 3, 4);
-  expect(outcome(joined)).toEqual([["Vanguard", "#1#2", "14"], ["Scout", "CaptainScout #3Scout #4", "7"]]);
+  expect(outcome(joined)).toEqual([["Vanguard", "Scout#1#2", "14"], ["Scout", "CaptainScout #3Scout #4", "7"]]);
   const notices = joined.getByRole("status");
   expect(notices).toHaveTextContent(/Captain’s 14 is replaced/);
   expect(notices).not.toHaveTextContent(/Vanguard’s 14/);
@@ -421,7 +444,7 @@ test("taking one member of a turn along shows what is left of it, with its own s
   memberRow(3).focus();
   await user.keyboard("{Escape}");
   const formed = await pickRows(user, 0, 5);
-  expect(outcome(formed)).toEqual([["Vanguard", "#1#2", "14"], ["Group 1", "CaptainScout #5", "14"]]);
+  expect(outcome(formed)).toEqual([["Vanguard", "Scout#1#2", "14"], ["Group 1", "CaptainScout #5", "14"]]);
   expect(formed.getByRole("status")).toHaveTextContent(/credit for Vanguard will change from individual to group/);
 });
 
@@ -495,7 +518,7 @@ test("a member who arrived during the review is named too when a later refresh f
   const at = (version: number, copies: number) => ({ ...board([1, 2, 3, 4].slice(0, copies).map(copy => scout(copy, 9)),
     shared({ name: "Patrol", memberIds: [0, 1, 2, 3].slice(0, copies), score: 9 })), version });
   const host = (encounter: DnD5eEncounter) => <PrepWorkspace encounter={encounter} name="Ford" actions={sent} userId={1} campaignId={1} editable
-    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />;
+    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
   const { rerender } = render(at(1, 3), { actions: sent });
   const review = await manage(user, "Patrol");
   await user.click(review.getByRole("button", { name: /^Scout #1/ }));
@@ -510,6 +533,32 @@ test("a member who arrived during the review is named too when a later refresh f
   expect(review.getByRole("button", { name: "Move 1 member" })).toBeEnabled();
 });
 
+test("a reserve who joins the review later is reported by the placement they joined from", async () => {
+  patrolTemplates();
+  const user = userEvent.setup();
+  const sent = actions();
+  sent.roster.apply = vi.fn(async () => false);
+  const at = (version: number, joined: boolean) => ({ ...board([scout(1, 9), scout(2, 9), { ...scout(3, 9), reserve: !joined }],
+    shared({ name: "Watch", memberIds: joined ? [0, 1, 2] : [0, 1], score: 9 })), version });
+  const host = (encounter: DnD5eEncounter) => <PrepWorkspace encounter={encounter} name="Ford" actions={sent} userId={1} campaignId={1} editable
+    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
+  const { rerender } = render(at(1, false), { actions: sent });
+  await screen.findAllByText("CR 1/2");
+  const review = await manage(user, "Watch");
+  const outcomeNames = () => within(review.getByRole("table", { name: "Resulting turns" })).getAllByRole("row")[1];
+  await user.click(review.getByRole("button", { name: /^Scout #1/ }));
+  // The group's name says nothing about the creature, so the creature is named before the numbers.
+  expect(outcomeNames()).toHaveTextContent(/Scout/);
+  rerender(host(at(2, true)));
+  await user.click(review.getByRole("button", { name: "Move 1 member" }));
+  await user.click(await review.findByRole("button", { name: "Use the latest board" }));
+  rerender(host(at(3, false)));
+  await user.click(review.getByRole("button", { name: /^Scout #2/ }));
+  await user.click(review.getByRole("button", { name: /^Move \d members?$/ }));
+  await user.click(await review.findByRole("button", { name: "Use the latest board" }));
+  expect(review.getByText("Scout #3 is in reserve now.")).toBeInTheDocument();
+});
+
 test("a review outlives an emptied roster with its text and version, and names who left once the board is refreshed", async () => {
   patrolTemplates();
   const user = userEvent.setup();
@@ -518,7 +567,7 @@ test("a review outlives an emptied roster with its text and version, and names w
   sent.roster.apply = apply;
   const encounter = board([scout(1), scout(2)]);
   const host = (at: DnD5eEncounter) => <PrepWorkspace encounter={at} name="Ford" actions={sent} userId={1} campaignId={1} editable
-    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />;
+    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
   const { rerender } = render(encounter, { actions: sent });
   const review = await pickRows(user, 0, 1);
   await user.type(review.getByLabelText(/^Group name/), "Night watch");
@@ -545,7 +594,7 @@ test("a review opened on an older board is refused with its entries kept, and go
   sent.roster.apply = apply;
   const encounter = board([scout(1), scout(2)]);
   const host = (at: DnD5eEncounter) => <PrepWorkspace encounter={at} name="Ford" actions={sent} userId={1} campaignId={1} editable
-    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} onRenamed={() => undefined} />;
+    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
   const { rerender } = render(encounter, { actions: sent });
   for (const id of [0, 1]) {
     memberRow(id).focus();
@@ -561,4 +610,65 @@ test("a review opened on an older board is refused with its entries kept, and go
   expect(review.getByLabelText(/^Group name/)).toHaveValue("Night watch");
   await user.click(review.getByRole("button", { name: "Create group" }));
   expect(apply.mock.calls.map(([version]: unknown[]) => version)).toEqual([encounter.version, encounter.version + 1]);
+});
+
+test("Remove sits in the row's menu, is confirmed by name and works from the keyboard", async () => {
+  const user = userEvent.setup();
+  templates([]);
+  const spy = actions();
+  render(board([{ templateId: 1, name: "Mira", role: "pc", affiliation: "party" }]), { actions: spy });
+  expect(screen.queryByRole("button", { name: /Remove Mira/ })).toBeNull();
+  screen.getByRole("button", { name: "More actions for Mira" }).focus();
+  await user.keyboard("{Enter}");
+  const menu = within(await screen.findByRole("dialog", { name: "Actions for Mira" }));
+  menu.getByRole("button", { name: "Remove Mira from encounter" }).focus();
+  await user.keyboard("{Enter}");
+  // Focus starts on Cancel, so a repeated Enter removes nothing.
+  expect(menu.getByRole("button", { name: "Cancel remove Mira" })).toHaveFocus();
+  await user.click(menu.getByRole("button", { name: "Confirm remove Mira" }));
+  expect(spy.global.removeEntity).toHaveBeenCalledWith(0);
+});
+
+test("HP opens one editor beside the roster for current, maximum and temporary HP, and Escape returns to the overview", async () => {
+  const user = userEvent.setup();
+  templates([]);
+  const spy = actions();
+  render(board([
+    { templateId: 1, name: "Mira", role: "pc", affiliation: "party" }, { templateId: 2, name: "Scout", role: "creature", affiliation: "enemy" },
+  ]), { actions: spy });
+  const hp = () => screen.getByRole("button", { name: "Scout · Edit starting HP · 10 of 10" });
+  await user.click(hp());
+  const panel = within(screen.getByRole("complementary", { name: "Overview and inspector" }));
+  expect(panel.getByRole("button", { name: "Temporary HP: 0" })).toBeInTheDocument();
+  await user.dblClick(panel.getByRole("button", { name: "Current HP: 10" }));
+  await user.keyboard("{Control>}a{/Control}4{Enter}");
+  expect(spy.hp.setCurrentHp).toHaveBeenCalledWith(1, 4);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("button", { name: /Current HP/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Mira · Edit starting HP/ }));
+  expect(panel.getByRole("button", { name: "Maximum HP: 10" })).toBeInTheDocument();
+  expect(panel.queryByRole("button", { name: /Temporary HP/ })).toBeNull();
+});
+
+test("a shared turn shows AC and level only when every member agrees, and says how many are hidden", async () => {
+  templates([{ templateId: 2, role: "creature", cr: "1/4" }, { templateId: 3, role: "creature", cr: "1/4" }]);
+  const encounter = board([
+    { templateId: 2, name: "Scout", role: "creature", affiliation: "enemy", hidden: true },
+    { templateId: 3, name: "Hound", role: "creature", affiliation: "enemy" },
+  ], shared({ name: "Pack", memberIds: [0, 1] }));
+  encounter.entities[1] = { ...encounter.entities[1], ac: 12 };
+  render(encounter);
+  const header = within(screen.getByRole("group", { name: "Shared turn · Pack" })).getByRole("button", { expanded: true, name: /Pack/ }).parentElement!;
+  await waitFor(() => expect(header).toHaveTextContent("CR 1/4"));
+  expect(header).toHaveTextContent("1 hidden");
+  expect(header).toHaveTextContent("20 / 20");
+  expect(within(header).queryByText("15")).toBeNull();
+});
+
+test("without roster edit rights the roster reads as usual and offers no change", async () => {
+  templates([]);
+  render(board([{ templateId: 2, name: "Scout", role: "creature", affiliation: "enemy" }]), { editable: false, canAdd: false });
+  expect(screen.getByRole("button", { name: "Add combatants" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Scout · Edit starting HP · 10 of 10" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Scout" })).toBeEnabled();
 });

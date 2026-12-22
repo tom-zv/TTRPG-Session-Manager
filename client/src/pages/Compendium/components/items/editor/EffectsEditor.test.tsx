@@ -146,4 +146,22 @@ describe("Item effects in the item editor", () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].details.effects).toEqual([]);
   });
+
+  test("editing a spell's cost keeps the save DC and attack bonus its item prints", async () => {
+    const user = userEvent.setup();
+    const fireball = { kind: "spell", name: "Fireball", source: "XPHB", saveDc: 15, attackBonus: 5, cost: { kind: "charges", amount: 3 } } as const;
+    const wand: Item = { ...runeBlade, details: { ...runeBlade.details, effects: [fireball] } };
+    const writes = serveItem(wand);
+    renderItem(wand);
+    const fields = await startEditing("Rune Blade");
+
+    await user.click(fields.getByRole("button", { name: /^Edit Effect, Fireball, attack \+5, save DC 15, 3 charges/ }));
+    const editor = within(screen.getByRole("dialog", { name: /^Edit Effect, Fireball/ }));
+    await user.clear(editor.getByRole("textbox", { name: "Charges per cast" }));
+    await user.type(editor.getByRole("textbox", { name: "Charges per cast" }), "2");
+    await user.click(editor.getByRole("button", { name: "Done" }));
+    await user.click(toolbar().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].details.effects).toEqual([{ ...fireball, cost: { kind: "charges", amount: 2 } }]);
+  });
 });

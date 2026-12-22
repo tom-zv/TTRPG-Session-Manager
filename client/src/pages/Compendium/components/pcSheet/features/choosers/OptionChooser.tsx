@@ -53,6 +53,8 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
   const explicit = "options" in definition;
   const families = explicit ? [] : definition.filter.families;
   const sources = explicit ? [] : definition.filter.sources ?? [];
+  // Any feat: the Epic Boons lead. Below level 19 they are unmet, so the group shows only when searched.
+  const leading = firstGroup ?? (!explicit && definition.kind === "feat" && !families.length ? "EB" : undefined);
   const [q, setQ] = useState("");
   const [family, setFamily] = useState<ReadonlySet<string>>(new Set());
   const [source, setSource] = useState<ReadonlySet<string>>(new Set());
@@ -100,7 +102,7 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
       pick,
       name: pick.label,
       group: group === "Chosen" || group === "Other" ? group : familyName(group),
-      groupOrder: group === "Chosen" ? "" : group === firstGroup ? " " : familyName(group),
+      groupOrder: group === "Chosen" ? "" : group === leading ? " " : familyName(group),
       facts: match || unmet ? <>{match && <span>{match.source}</span>}{unmet && <span>{UNMET}</span>}</> : undefined,
       detail: id === undefined ? undefined : () => <OptionDetail id={id} unmet={unmet} />,
     };

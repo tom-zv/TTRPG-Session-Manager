@@ -10,10 +10,11 @@ import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { RosterMember, RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { isDeepStrictEqual } from "node:util";
-import { advanceTurn, currentSlot, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { mergedAfterActing } from "shared/domain/encounters/dnd5e/combat/roster.js";
+import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { hasExtraTurn, mergedAfterActing } from "shared/domain/encounters/dnd5e/combat/roster.js";
+import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { replaceRepresentatives, resolveMembership, type MembershipRefusal } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
@@ -261,6 +262,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 throw new Error("The encounter changed. Review starting HP before starting combat.");
             }
         }
+        // The GM chose this return by the timing on that board, which nothing else in the request names.
+        if (events.some(event => event.type === "restoreFromGrave" && event.values.expectedVersion !== undefined &&
+            event.values.expectedVersion !== this.state.version)) {
+            throw new Error("The encounter changed. Review when this combatant acts and restore it again.");
+        }
         const history = events.find(event => event.type === "history");
         if (history) {
             if (events.length !== 1 || !this.transaction) throw new Error("History requires a separate request");
@@ -327,8 +333,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const linked = !!this.state.roster?.groups.length || !!this.state.effects?.applications.length;
         const needsRoster = !this.isGm || !!effect || roster.length > 0 || events.some(event =>
             event.type === "startCombat" || event.type === "endCombat" || event.type === "advanceTurn" ||
-            (linked && (event.type === "reviewDamage" || event.type === "setInitiative" || event.type === "removeEntity" ||
-                event.type === "moveToGrave" || event.type === "restoreFromGrave" || isCombatRecordingEvent(event))));
+            // Dexterity places a new score or a returning turn among everyone it ties with.
+            event.type === "setInitiative" || event.type === "restoreFromGrave" ||
+            (linked && (event.type === "reviewDamage" || event.type === "removeEntity" ||
+                event.type === "moveToGrave" || isCombatRecordingEvent(event))));
         for (const entity of this.state.entityStates) {
             if (needsRoster || instanceIds.has(entity.instanceId)) templateIds.add(entity.templateId);
         }
@@ -487,6 +495,20 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
 
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
+        const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
+        const applied = this.applyRequested(requested);
+        // A total typed in preparation is saved with its place. A manual order is already the GM's own.
+        const order = opening && !(requested.type === "roster" && requested.values.command.type === "order") &&
+            openingPlacement(opening, rosterState(this.state), this.profiles);
+        if (order) {
+            const event: DnD5eEncounterEvent = { type: "rosterChange", values: order };
+            this.applyEvent(event);
+            applied.push(event);
+        }
+        return applied;
+    }
+
+    private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         if (requested.type === "effect") {
             if (!this.effect) throw new Error("Missing resolved effect");
             const replay: DnD5eEncounterEvent = { type: "effectChange", values: this.effect };
@@ -525,6 +547,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             }
             return applied;
         }
+        if (requested.type === "roster") this.checkSecondTurn(requested.values.command);
         if (requested.type === "roster" && this.state.phase === "setup") {
             const { command } = requested.values;
             if (command.type === "group" || command.type === "join" || command.type === "split") {
@@ -597,7 +620,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (entity && hpEvents.has(event.type) && previousHp !== undefined && previousHp > 0 && entity.currentHp === 0 &&
             !entity.inGrave && this.state.settings.automation.zeroHpTransfer === "auto" &&
             profile && !usesDeathSaves(profile) && (profile.role === "npc" || profile.role === "creature")) {
-            const burial: DnD5eEncounterEvent = { type: "moveToGrave", values: { targetId: entity.instanceId } };
+            const burial = this.resolveFromTemplate({ type: "moveToGrave", values: { targetId: entity.instanceId } });
             const living = { ...rosterState(this.state) };
             this.applyEvent(burial);
             applied.push(burial);
@@ -682,6 +705,32 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         applied.push(replay);
     }
 
+    private names(members: readonly RosterMember[]) {
+        return members.map(member => member.privateLabel || member.displayName ||
+            this.profiles.get(member.templateId)?.name || `#${member.instanceId}`).join(", ");
+    }
+
+    /** Only someone on their own turn can take two, and neither of the two can be shared or inserted. */
+    private checkSecondTurn(command: RosterRequest) {
+        const board = rosterState(this.state);
+        const named = (ids: readonly number[]) => this.names(board.entityStates.filter(member => ids.includes(member.instanceId)));
+        if (command.type === "addTurn") {
+            const { instanceId } = command;
+            const group = board.roster.groups.find(entry => entry.memberIds.includes(instanceId));
+            if (group) throw new Error(`${named([instanceId])} shares a turn with ${group.name}. Split them before adding a second turn.`);
+            if (hasExtraTurn(board, [instanceId])) throw new Error(`${named([instanceId])} already has a second turn.`);
+        }
+        if (command.type === "removeTurn" && currentSlot(board)?.id === extraSlotId(command.instanceId)) {
+            throw new Error(`Finish the turn of ${named([command.instanceId])} first. Then remove it.`);
+        }
+        if (command.type === "group" || command.type === "join" || (command.type === "deploy" && command.timing === "actNext")) {
+            const twice = command.memberIds.filter(id => hasExtraTurn(board, [id]));
+            if (twice.length) throw new Error(command.type === "deploy"
+                ? `Act next is unavailable for two turns: ${named(twice)}. Deploy in the normal order.`
+                : `Two turns each round: ${named(twice)}. Remove the second turn before sharing one.`);
+        }
+    }
+
     private resolveRoster(command: RosterRequest): ResolvedRosterChange {
         if (command.type === "applyComposition") throw new Error("Missing resolved composition");
         if (command.type === "split" && !command.memberIds.every(id =>
@@ -690,9 +739,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         }
         if (command.type === "join" || command.type === "group") {
             if (command.initiative !== undefined) throw new Error("Choose a shared initiative during preparation");
-            const acted = mergedAfterActing(rosterState(this.state), command).map(member =>
-                member.privateLabel || member.displayName || this.profiles.get(member.templateId)?.name);
-            if (acted.length) throw new Error(`Already acted this round: ${acted.join(", ")}. Group them after the round ends.`);
+            const acted = mergedAfterActing(rosterState(this.state), command);
+            if (acted.length) throw new Error(`Already acted this round: ${this.names(acted)}. Group them after the round ends.`);
         }
         if (command.type === "identity") {
             const { type, instanceId, ...edit } = command;
@@ -701,6 +749,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (!change) throw new Error("This name or disguise does not fit the combatant. Refresh the encounter and try again.");
             return change;
         }
+        if (command.type === "initiative" || command.type === "addTurn") {
+            if ("roll" in command) throw new Error("Missing resolved roll");
+            return placeChange(rosterState(this.state), command, this.profiles);
+        }
+        if (command.type === "deploy" || command.type === "park") return placeChange(rosterState(this.state), command, this.profiles);
         if (command.type !== "add") return command;
         const { templateId, hidden, inReserve } = command;
         const profile = this.profiles.get(templateId);
@@ -761,6 +814,16 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
      * character also brings the HP it left its last combat with.
      */
     private resolveFromTemplate(event: DnD5eEncounterEvent): DnD5eEncounterEvent {
+        if (event.type === "restoreFromGrave") {
+            const { targetId, hp } = event.values;
+            const { positions } = placeChange(rosterState(this.state), { type: "restore", instanceId: targetId }, this.profiles);
+            return { type: event.type, values: { targetId, hp, ...(positions && { positions }) } };
+        }
+        if (event.type === "moveToGrave") {
+            const { targetId } = event.values;
+            const { shown } = placeChange(rosterState(this.state), { type: "bury", instanceId: targetId }, this.profiles);
+            return { type: event.type, values: { targetId, ...(shown && { shown }) } };
+        }
         if (event.type !== "addEntity") return event;
         const profile = this.profiles.get(event.values.templateId);
         if (!profile) throw new Error(`Entity template ${event.values.templateId} not found`);

@@ -69,6 +69,11 @@ const rosterLabel = (value: unknown) => typeof value === "string" && !!value.tri
 const rosterIds = (value: unknown) => Array.isArray(value) && value.length > 0 && value.length <= PC_LIMITS.entries &&
   value.every(rosterId) && new Set(value).size === value.length;
 
+const SLOT_ID = /^(actor|extra|group):\d{1,15}$/;
+/** Everyone's main turn and second one. */
+const slotIds = (value: unknown) => Array.isArray(value) && value.length > 0 && value.length <= 2 * PC_LIMITS.entries &&
+  value.every(id => typeof id === "string" && SLOT_ID.test(id)) && new Set(value).size === value.length;
+
 export function isOrdinaryRosterCommand(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const command = value as Record<string, unknown>;
@@ -92,7 +97,12 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
         (name == null || rosterLabel(name)) && (disguised === undefined || typeof disguised === "boolean") &&
         (icon == null || isPublicIconKey(icon));
     case "initiative":
+      return only("instanceId", "initiative", "extra") && rosterId(instanceId) && (initiative === null || finite(initiative)) &&
+        (command.extra === undefined || command.extra === true);
+    case "addTurn":
       return only("instanceId", "initiative") && rosterId(instanceId) && (initiative === null || finite(initiative));
+    case "removeTurn":
+      return only("instanceId") && rosterId(instanceId);
     case "group":
       return only("memberIds", "name", "rollerId", "initiative") && rosterIds(memberIds) && rosterLabel(name) &&
         rosterId(rollerId) && (initiative === undefined || initiative === null || finite(initiative));
@@ -111,7 +121,8 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
       return only("memberIds", "hidden", "timing") && rosterIds(memberIds) && typeof hidden === "boolean" &&
         (timing === "normal" || timing === "actNext");
     case "order":
-      return only("initiativeOrder") && rosterIds(command.initiativeOrder);
+      return command.positions === undefined ? only("initiativeOrder") && rosterIds(command.initiativeOrder)
+        : only("positions") && slotIds(command.positions);
     default: return false;
   }
 }
@@ -283,8 +294,10 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "endCombat":
     case "resetEncounter": return Object.keys(e).length === 2 && (Object.keys(values).length === 0 ||
       (Object.keys(values).length === 1 && typeof values.review === "string" && /^[a-f0-9]{64}$/.test(values.review)));
-    case "moveToGrave": return id(values.targetId);
-    case "restoreFromGrave": return id(values.targetId) && hpAmount(values.hp);
+    case "moveToGrave": return id(values.targetId) && values.shown === undefined;
+    // The server alone resolves the place it returns to.
+    case "restoreFromGrave": return id(values.targetId) && hpAmount(values.hp) && values.positions === undefined &&
+      (values.expectedVersion === undefined || id(values.expectedVersion));
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
     case "setReactionUsed": return Object.keys(values).length === 2 && id(values.targetId) && typeof values.used === "boolean";
     case "updateEncounterSettings":

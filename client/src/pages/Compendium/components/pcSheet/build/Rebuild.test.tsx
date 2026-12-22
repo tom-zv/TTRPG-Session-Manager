@@ -43,7 +43,18 @@ const performer: PcCatalogOptionDetail = {
   ...realOption("background", "Entertainer"), id: 9514, name: "Performer", choices: [], references: [],
   metadata: { proficiencies: [{ kind: "skill", value: "performance", label: "Performance" }] },
 };
-const options = [...realCatalog(), song, verse, chorus, refrain, performer];
+const branch = (alternativeId: string) => ({ groupId: "granted-cantrip", alternativeId });
+const glamer: PcCatalogOptionDetail = {
+  ...lore, id: 9520, name: "College of Glamer", references: [],
+  metadata: {
+    ...lore.metadata,
+    groups: [{ id: "granted-cantrip", label: "Cantrip", alternatives: [{ id: "named", label: "Minor Illusion" }, { id: "other", label: "A different cantrip" }] }],
+    spellGroups: [{ id: "named", label: "Minor Illusion", branch: branch("named") }, { id: "other", label: "Other", branch: branch("other") }],
+    spellSuggestions: [{ name: "minor illusion", source: "xphb", mode: "known", spellGrant: { groupId: "named" } }],
+  },
+  choices: [{ kind: "spell", key: "other-known", label: "Different cantrip", count: 1, mode: "known", filter: { levels: [0] }, branch: branch("other"), spellGrant: { groupId: "other" } }],
+};
+const options = [...realCatalog(), song, verse, chorus, refrain, performer, glamer];
 const bard = "class-1" as PcClassId;
 const monk = "class-2" as PcClassId;
 const pool = "pool-verse" as PcManualPoolId;
@@ -257,7 +268,7 @@ test("the starting class cannot move, moving the second level rewrites its recor
   await user.click(button("Change class…"));
   await user.click(button("Bard"));
   await user.click(await screen.findByRole("button", { name: "Confirm change" }));
-  expect(recorder.saves[0].build.levels?.[1]).toEqual({ level: 2, classId: bard, spells: [] });
+  expect(recorder.saves[0].build.levels?.[1]).toEqual({ level: 2, classId: bard, spells: [], rollOwed: true });
   expect(recorder.saves[0].entity!.hp).toBeLessThan(18);
   expect(button("Hit points")).toHaveAccessibleDescription(/Not recorded/);
   await user.click(button("Hit points"));
@@ -379,3 +390,25 @@ test("a newer last level cannot turn one undo into two", async () => {
   expect(button("Confirm change")).toBeDisabled();
   expect(recorder.saves).toHaveLength(1);
 });
+
+// C3b-R3: the change preview has no control for a grant's package, so no default is applied there.
+test.each([["held already", "Minor Illusion"], ["not held", "Dancing Lights"]])(
+  "a subclass changed to a substitute grant, the cantrip %s, saves the package unanswered and asks it at the level", async (_case, held) => {
+    const sheet = singer();
+    const mine = { id: "own" as PcSpellSourceId, origin: { name: "Mine" }, spells: [{ id: "held" as PcSpellId, name: held, level: 0, availability: "learned" as const }] };
+    const { user, recorder } = renderBuild(reprojectSheet(sheet, { build: { ...sheet.build, spellSources: [...sheet.build.spellSources, mine] } }));
+    await pick(user, "Level 3", "subclass", glamer.name);
+    await user.click(button("Confirm change"));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect((recorder.saves[0].acquire ?? []).flatMap(request => request.selections ?? [])).toEqual([]);
+    await user.click(track("Level 3"));
+    const stop = within(await screen.findByRole("form", { name: /Level 3$/ }));
+    await user.click(await stop.findByRole("button", { name: "Cantrip" }));
+    await user.click(await stop.findByText("A different cantrip"));
+    // The pick is asked at once, and stays open when the answers are saved without it.
+    expect(await stop.findByRole("button", { name: "Different cantrip" })).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(2));
+    expect(await stop.findByRole("button", { name: "Different cantrip" })).toBeVisible();
+    expect(track("Level 3")).toHaveAccessibleDescription(/open/);
+  });

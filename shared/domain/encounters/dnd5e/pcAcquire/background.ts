@@ -5,7 +5,7 @@ import { isStartingClass, markOf, replaceWhere, same } from "./origins.js";
 import { pcAcquireChoices, skillOf } from "./choices.js";
 import { inSelected, isPcToolChoice, pcReplacedByCustom, pcSelectedBranches, valueCategory } from "./branches.js";
 import { clampScore, standardIncreases } from "./scores.js";
-import { fixedLineKey, pcLineMark, pcPriorTraining } from "./marks.js";
+import { fixedLineKey, isPcCappedMarkOf, pcLineMark, pcPriorTraining } from "./marks.js";
 import { withoutFeature } from "./refresh.js";
 
 // ─── A background's custom parts ──────────────────────────────────────────────
@@ -159,7 +159,7 @@ export function applyPcBackgroundCustom(
   if (now && standard && next.abilities && !was.abilities) {
     const gone = standardIncreases(now, standard);
     gone.forEach(({ ability, amount }) => bump(ability, -amount));
-    const marks = (now.applied ?? []).filter(mark => !gone.some(entry => entry.mark === mark));
+    const marks = (now.applied ?? []).filter(mark => !gone.some(entry => entry.mark === mark || isPcCappedMarkOf(mark, entry.mark)));
     const background: PcBuildOrigin = { ...now, applied: marks };
     if (marks.length === 0) delete background.applied;
     result = { ...result, background };

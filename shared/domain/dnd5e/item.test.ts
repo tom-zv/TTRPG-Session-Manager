@@ -209,6 +209,7 @@ describe('item effects', () => {
       { kind: 'speed', mode: 'fly', value: 60 },
       { kind: 'spell', spellId: 4, name: 'Fireball', source: 'XPHB', level: 5, cost: { kind: 'charges', amount: 3 } },
       { kind: 'spell', name: 'Light', cost: { kind: 'perRest', uses: 1, rest: 'dawn' } },
+      { kind: 'spell', name: 'Skull Call', level: 6, saveDc: 17, attackBonus: 9, cost: { kind: 'atWill' } },
     ];
     const result = withEffects([{ ...effects[0], extra: 1 }, ...effects.slice(1, 4), { ...effects[4], value: ' FIRE ' }, ...effects.slice(5)]);
     expect(result.ok && result.value.details.effects).toEqual(effects);
@@ -219,10 +220,12 @@ describe('item effects', () => {
     const result = withEffects([
       { kind: 'curse' }, { kind: 'armorClass', mode: 'bonus' }, { kind: 'attack' }, { kind: 'defense', mode: 'conditionImmune', value: 'fire' },
       { kind: 'spell', name: 'Light', cost: { kind: 'charges', amount: 0 } }, { kind: 'saves', bonus: 1, requires: 'worn' },
+      { kind: 'spell', name: 'Light', saveDc: 14.5, attackBonus: 99, cost: { kind: 'atWill' } }, { kind: 'spell', name: 'Light', saveDc: 0, cost: { kind: 'atWill' } },
     ]);
     expect(result.ok ? [] : result.issues.map(issue => issue.path)).toEqual([
       'details.effects.0.kind', 'details.effects.1.value', 'details.effects.2.attackBonus', 'details.effects.3.value',
       'details.effects.4.cost.amount', 'details.effects.5.requires',
+      'details.effects.6.saveDc', 'details.effects.6.attackBonus', 'details.effects.7.saveDc',
     ]);
   });
 

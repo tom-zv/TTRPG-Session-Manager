@@ -48,7 +48,9 @@ function lostBy(ref: PcOriginRef, before: PcBuild, after: PcBuild, ability: PcAb
       .reduce((sum, entry) => entry.ability === ability ? sum + entry.amount : sum, 0);
   };
   const was = given(before);
-  return was < 0 ? Math.min(0, was - given(after)) : Math.max(0, was - given(after));
+  // Another typed background links no entry either: its increases are new, not what the first one keeps.
+  const now = ref === "background" && !sameBackground(before.background, after.background) ? 0 : given(after);
+  return was < 0 ? Math.min(0, was - now) : Math.max(0, was - now);
 }
 
 /**

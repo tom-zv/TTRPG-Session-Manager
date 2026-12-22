@@ -19,6 +19,8 @@ interface Props {
   /** What the board holds: null while the turn is blank. */
   value: number | null;
   disabled: boolean;
+  /** The quieter field of a second turn. */
+  extra?: boolean;
   /** Whether the board took the change. A refusal leaves the typed total in the field. */
   save: (value: number | null) => Promise<boolean>;
   /** Enter on a field asks the host to go to the next blank turn. */
@@ -32,7 +34,7 @@ interface Props {
  * The draft survives board updates that do not change this turn's score, and survives a refusal until
  * the GM sends it again with Enter or edits it. Enter never moves on from text that is not a number.
  */
-export function ScoreInput({ label, fieldId, value, disabled, save, next, report }: Props) {
+export function ScoreInput({ label, fieldId, value, disabled, extra, save, next, report }: Props) {
   const saved = value === null ? "" : String(value);
   const [draft, setDraft] = useState<string>();
   // The last total sent for this saved value. Enter followed by a blur sends once, and a refusal
@@ -69,7 +71,7 @@ export function ScoreInput({ label, fieldId, value, disabled, save, next, report
       tick(count => count + 1);
     });
   }
-  return <input type="text" inputMode="decimal" data-score-input className={styles.score} aria-label={label}
+  return <input type="text" inputMode="decimal" data-score-input data-extra={extra || undefined} className={styles.score} aria-label={label}
     placeholder="—" value={text} disabled={disabled} aria-invalid={status === "invalid" || status === "refused" || undefined}
     title={status === "invalid" ? "Enter a number such as 12, −1 or 2.5, or leave it blank"
       : status === "refused" ? "The board did not take this score. Press Enter to send it again or Escape to drop it" : undefined}

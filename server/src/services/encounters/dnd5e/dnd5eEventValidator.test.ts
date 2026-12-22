@@ -73,8 +73,15 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["NaN", event("setInitiative", { targetId: 1, initiative: Number.NaN })],
     ["a string", event("setInitiative", { targetId: 1, initiative: "12" })],
   ] },
-  { type: "moveToGrave", valid: event("moveToGrave", { targetId: 1 }), invalid: [["a missing target", event("moveToGrave", {})]] },
-  { type: "restoreFromGrave", valid: event("restoreFromGrave", { targetId: 1, hp: 4 }), invalid: [["a negative HP", event("restoreFromGrave", { targetId: 1, hp: -4 })]] },
+  { type: "moveToGrave", valid: event("moveToGrave", { targetId: 1 }), invalid: [
+    ["a missing target", event("moveToGrave", {})],
+    ["a mark only the server makes", event("moveToGrave", { targetId: 1, shown: true })],
+  ] },
+  { type: "restoreFromGrave", valid: event("restoreFromGrave", { targetId: 1, hp: 4 }), invalid: [
+    ["a negative HP", event("restoreFromGrave", { targetId: 1, hp: -4 })],
+    ["a place only the server resolves", event("restoreFromGrave", { targetId: 1, hp: 4, positions: ["actor:1"] })],
+    ["a version that is not one", event("restoreFromGrave", { targetId: 1, hp: 4, expectedVersion: -1 })],
+  ] },
   { type: "setDeathSaves", valid: event("setDeathSaves", { targetId: 1, successes: 3, failures: 0 }), invalid: [
     ["a fourth success", event("setDeathSaves", { targetId: 1, successes: 4, failures: 0 })],
     ["a negative failure", event("setDeathSaves", { targetId: 1, successes: 0, failures: -1 })],

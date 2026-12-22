@@ -211,7 +211,9 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   ] : [];
   // An Ability Score Improvement level: its class feature links the feat of that name, so the stop asks "Choose a
   // feat" in place of the class-feature line (work item 6). The line is read from a first pass of the preview.
-  const first = useAcquirePreview(catalog, { build: givenBuild, entity: sheet.entity, previous }, items, state.answers).preview;
+  // The class spells picked here join the build after the preview: a package default counts them by name.
+  const spells = nextEntry ? classSpellAdditions(state.spells?.[nextEntry.id] ?? NO_CLASS_SPELLS).map(pick => pick.label) : [];
+  const first = useAcquirePreview(catalog, { build: givenBuild, entity: sheet.entity, previous, spells }, items, state.answers).preview;
   const asi = (() => {
     for (const node of first.nodes) {
       const link = asiFeatOf(node.option);
@@ -232,7 +234,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // The class-feature line is taken out of the plan while the decision stands in for it; not a mark of its own.
   const answers = asi ? { ...state.answers, ticks: { ...state.answers.ticks, [asi.lineId]: false } } : state.answers;
   // What a pick made here gives is taken by default (p4d-R1): a new feat's or subclass's fixed ability increase.
-  const { preview, refresh } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous }, [...items, ...featItems], answers);
+  const { preview, refresh } = useStandardPreview(catalog, { build: next, entity: sheet.entity, previous, spells }, [...items, ...featItems], answers);
   // A Compendium feature named like one the player typed waits for their word, on a tick row of its own.
   const twins = ready ? typedTwins(preview.nodes, previous) : [];
   // The held options, for the features taken with the origin (below).
@@ -327,11 +329,13 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
         ? [typedTotal ? `Enter a maximum from ${PLAYER_CHARACTER_LIMITS.hp[0]} to ${PLAYER_CHARACTER_LIMITS.hp[1]}.`
           : faces ? `Enter hit points from 1 to ${faces}.` : "Enter the hit points gained."] : []),
     ];
-    // The level as it was taken (design §3.1). Without hit points while an encounter controls them.
+    // The level as it was taken (design §3.1). Without hit points while an encounter controls them: its roll is then owed,
+    // unless the first level keeps the maximum.
     // The class spells picked here are the level's own, so its finished stop can list them (10-r7).
     const record: PcLevelRecord | undefined = nextEntry && {
       level: newLevel, classId: nextEntry.id,
       ...(!bound && validRoll && hpMethod && rolled !== undefined ? { hp: { method: hpMethod, value: rolled } } : {}),
+      ...(bound && !keepMaximum ? { rollOwed: true as const } : {}),
       spells: addedSpellIds,
     };
     // Custom answers of this stop are part of its one save (design §5): a note is written here and

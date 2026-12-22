@@ -200,7 +200,9 @@ test("HP controls reject fractions before sending and accept whole damage, heali
   snapshot = state(2, { id: encounter.id, phase: "setup", currentRound: 0 });
   renderBoard();
   await screen.findByRole("button", { name: "Open initiative" });
-  const ariaRow = within(screen.getByText("Aria").closest<HTMLElement>("[data-roster-member]")!);
+  // Setup edits HP from the row's HP button, in the panel beside the roster.
+  await user.click(screen.getByRole("button", { name: /^Aria · Edit starting HP/ }));
+  const ariaRow = within(screen.getByRole("complementary", { name: "Overview and inspector" }));
 
   for (const [label, type] of [["Maximum HP", "setHp"], ["Current HP", "setCurrentHp"]] as const) {
     fireEvent.keyDown(ariaRow.getByRole("button", { name: `${label}: 10` }), { key: "Enter" });

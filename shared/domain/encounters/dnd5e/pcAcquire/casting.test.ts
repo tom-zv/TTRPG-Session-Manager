@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import { pcSiblingNamedSpells } from "./casting.js";
-import { option } from "./fixtures.testSupport.js";
+import type { PcBuild, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import { pcSpellKey, pcSpellMark } from "../pcSpellGrants.js";
+import { pcDefaultPackage, pcSiblingNamedSpells, pcGivenCopy } from "./casting.js";
+import { pcAcquireChoices } from "./choices.js";
+import { pcReconcileSpellGrants } from "./grants.js";
+import { classOf, entity, ID, option, withClass } from "./fixtures.testSupport.js";
+import { refreshPcOrigin } from "./refresh.js";
+import { pcWithoutDisplacedBranches } from "./replacements.js";
 
 describe("pcSiblingNamedSpells: a package's \"a different spell\" pick (Q72)", () => {
   const pkg = (id: string) => ({ groupId: "spell-package", alternativeId: id });
@@ -32,5 +38,110 @@ describe("pcSiblingNamedSpells: a package's \"a different spell\" pick (Q72)", (
 
   test("a choice outside any package excludes nothing", () => {
     expect(pcSiblingNamedSpells(coldCaster, { ...ask("spells-2"), branch: undefined }).size).toBe(0);
+  });
+});
+
+describe("a grant with a substitute: \"if you already know it, a different cantrip\" (C3b)", () => {
+  const key = "branch.granted-cantrip";
+  const branch = (alternativeId: string) => ({ groupId: "granted-cantrip", alternativeId });
+  const illusion = option(700, "subclass", "Illusionist", {
+    metadata: {
+      groups: [{ id: "granted-cantrip", label: "Minor Illusion", alternatives: [{ id: "named", label: "Minor Illusion" }, { id: "other", label: "A different Wizard cantrip" }] }],
+      spellGroups: [{ id: "named", label: "Minor Illusion", branch: branch("named") }, { id: "other", label: "Other", branch: branch("other") }],
+      spellSuggestions: [{ name: "minor illusion", source: "xphb", mode: "known", level: 3, spellGrant: { groupId: "named", levelBasis: "classLevel" } }],
+    },
+    choices: [{
+      kind: "spell", key: "other-known", label: "Choose spells", count: 1, level: 3, mode: "known", filter: { levels: [0], classes: ["Wizard"] },
+      branch: branch("other"), spellGrant: { groupId: "other", levelBasis: "classLevel" },
+    }],
+  });
+  const owner = `subclass:${ID}` as const;
+  const spell = (id: string, name = "Minor Illusion"): PcSpell => ({ id: id as PcSpellId, name, level: 0, availability: "learned" });
+  /** A Wizard 3 holding these spells; `granted` ids carry the subclass's mark from before the packages. */
+  function wizard(spells: PcSpell[], granted: string[] = []): PcBuild {
+    const line = pcSpellKey(`${illusion.id}:spell:minor`, "spells-1", undefined, undefined);
+    const entry = classOf({ subclass: {
+      name: "Illusionist", catalogId: illusion.id, choices: [],
+      applied: granted.map(id => pcSpellMark(id as PcSpellId, line, 3, "classLevel")),
+    } });
+    return withClass(entry, {
+      spellSources: [{ id: "class" as PcSpellSourceId, classId: ID, origin: { name: "Wizard" }, spells }],
+    });
+  }
+
+  test.each<[string, PcBuild, string]>([
+    ["nothing holds it", wizard([spell("a", "Fire Bolt")]), "named"],
+    ["another source holds it", wizard([spell("a")]), "other"],
+    ["another printing is held in another case", wizard([spell("a", "MINOR ILLUSION")]), "other"],
+    ["only this subclass's own grant holds it", wizard([spell("a")], ["a"]), "named"],
+    ["its own grant and another copy", wizard([spell("a"), spell("b")], ["a"]), "other"],
+  ])("the package when %s", (_, build, alternativeId) => {
+    expect(pcDefaultPackage(illusion, build, owner)).toMatchObject({ key, alternativeId });
+  });
+
+  test("an option with no substitute has no default", () => {
+    expect(pcDefaultPackage(option(701, "subclass", "Plain"), wizard([]), owner)).toBeUndefined();
+  });
+
+  const context = (build: PcBuild) => ({ build, entity, characterLevel: 3, classId: ID });
+  const asked = (build: PcBuild) => pcAcquireChoices(illusion, context(build)).map(choice => choice.key);
+
+  test("a right grant made before the packages opens no question; a doubled one can be switched", () => {
+    expect(pcGivenCopy(illusion, wizard([spell("a")], ["a"]), owner)).toEqual(["a"]);
+    expect(asked(wizard([spell("a")], ["a"]))).not.toContain(key);
+    expect(asked(wizard([spell("a"), spell("b")], ["a"]))).toContain(key);
+    expect(asked(wizard([]))).toContain(key);
+  });
+
+  const answered = (build: PcBuild, alternative: string): PcBuild => ({ ...build, classes: build.classes.map(entry => ({
+    ...entry, subclass: { ...entry.subclass!, choices: [{ key, selections: [{ key: alternative, label: alternative }] }] },
+  })) });
+
+  const reconciled = (build: PcBuild) => pcReconcileSpellGrants(build, build, { ref: owner, option: illusion });
+
+  test("another cantrip keeps the given copy until its pick is held, then gives up only that copy, once", () => {
+    const pending = answered(wizard([spell("a"), spell("b")], ["a"]), "other");
+    expect(reconciled(pending).spellSources).toEqual(pending.spellSources);
+    const pick = pcSpellMark("c" as PcSpellId, "pick", 3, "classLevel", "other-known", branch("other"));
+    const held = pending.spellSources[0].spells;
+    const picked: PcBuild = {
+      ...pending, spellSources: [{ ...pending.spellSources[0], spells: [...held, { ...spell("c", "Fire Bolt"), spellId: 5 }] }],
+      classes: pending.classes.map(entry => ({ ...entry, subclass: {
+        ...entry.subclass!, applied: [...entry.subclass!.applied!, pick],
+        choices: [...entry.subclass!.choices!, { key: "other-known", selections: [{ key: "pick-5", label: "Fire Bolt", spellId: 5 }] }],
+      } })),
+    };
+    const next = reconciled(picked);
+    expect(next.spellSources[0].spells.map(entry => entry.id)).toEqual(["b", "c"]);
+    expect(next.classes[0].subclass?.applied).toEqual([pick]);
+    expect(reconciled(next)).toEqual(next);
+  });
+
+  test("a class with the same packages has no old copy: its own level pick stays under either answer", () => {
+    const mimic = option(702, "class", "Mimic", { metadata: illusion.metadata, choices: illusion.choices });
+    const ref = `class:${ID}` as const;
+    const marks = [pcSpellMark("a" as PcSpellId, "level", 1, "classLevel"), pcSpellMark("b" as PcSpellId, "pick", 3, "classLevel", "other-known", branch("other"))];
+    for (const alternative of ["named", "other"]) {
+      const entry = classOf({ origin: { name: "Mimic", catalogId: mimic.id, applied: marks, choices: [
+        { key, selections: [{ key: alternative, label: alternative }] },
+        { key: "other-known", selections: [{ key: "pick-5", label: "Fire Bolt", spellId: 5 }] },
+      ] } });
+      const build = withClass(entry, {
+        levels: [{ level: 1, classId: ID, spells: [4] }],
+        spellSources: [{ id: "class" as PcSpellSourceId, classId: ID, origin: { name: "Mimic" }, spells: [{ ...spell("a"), spellId: 4 }, { ...spell("b", "Fire Bolt"), spellId: 5 }] }],
+      });
+      const released = pcWithoutDisplacedBranches({ build, entity }, ref, mimic, new Map([["granted-cantrip", alternative]])).build;
+      const next = pcReconcileSpellGrants(released, released, { ref, option: mimic });
+      expect(next.spellSources[0].spells.map(held => held.id)).toContain("a");
+      expect(next.classes[0].origin.applied).toContain(marks[0]);
+      expect(next.levels).toEqual(build.levels);
+    }
+  });
+
+  test("refreshing the subclass keeps the old grant and its mark", () => {
+    const build = wizard([spell("a")], ["a"]);
+    const refreshed = refreshPcOrigin(build, owner, illusion)!;
+    expect(refreshed.spellSources[0].spells.map(held => held.id)).toEqual(["a"]);
+    expect(refreshed.classes[0].subclass?.applied).toEqual(build.classes[0].subclass?.applied);
   });
 });

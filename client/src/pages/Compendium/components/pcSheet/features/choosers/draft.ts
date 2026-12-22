@@ -13,6 +13,8 @@ export type ChoiceDraft = {
   text?: string;
   /** Changed since the form opened (an untouched answer is sent back exactly as received). */
   dirty?: boolean;
+  /** A default the preview drafted, not the player's answer: it follows the rule until the player picks. */
+  fallback?: boolean;
 };
 
 export type ChoiceDrafts = Record<string, ChoiceDraft>;

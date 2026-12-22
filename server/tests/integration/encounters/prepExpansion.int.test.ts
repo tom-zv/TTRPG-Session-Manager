@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { PrepCommand } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
@@ -157,6 +158,65 @@ test("Missing rolls skip entered zero and PC slots, and a turn a PC shares refus
   await actions.add((await read()).version, [{ templateId: mira, group: { kind: "existing", groupId: rolled.roster.groups[0].id } }]);
   expect((await read()).entityStates.filter(row => [pc, guard, mira].includes(row.templateId)).map(row => row.initiativeEntered && row.initiative))
     .toEqual([0, 0, 0, 0]);
+});
+
+test("Every blank position rolls once in one batch: both turns of one creature, either one alone, and a reserve", async () => {
+  const { scout, read, dice, actions, send } = await table();
+  await actions.add((await read()).version, [{ templateId: scout, quantity: 3 }, { templateId: scout, inReserve: true }]);
+  await withTransaction(corePool, async db => {
+    const state = (await snapshots.getSnapshot((await read()).id, db))!;
+    // 0 has both turns blank, 1 only its second, 2 only its main one. 3 waits in reserve with both blank.
+    for (const values of [
+      { type: "addTurn", instanceId: 0, initiative: null }, { type: "initiative", instanceId: 1, initiative: 0 },
+      { type: "addTurn", instanceId: 1, initiative: null }, { type: "addTurn", instanceId: 2, initiative: 0 },
+      { type: "addTurn", instanceId: 3, initiative: null },
+    ] as const) DnD5eEventProcessor.applyEvent(state, { type: "rosterChange", values });
+    state.version++;
+    await snapshots.saveSnapshot(state.id, state, db);
+  });
+  const scores = async () => {
+    const { entityStates, roster } = await read();
+    return entityStates.map(({ instanceId, initiative, initiativeEntered }) => {
+      const second = roster.extraTurns!.find(turn => turn.instanceId === instanceId)!;
+      return [initiativeEntered ? initiative : null, second.initiativeEntered ? second.initiative : null];
+    });
+  };
+  expect(await scores()).toEqual([[null, null], [0, null], [null, 0], [null, null]]);
+  // One d20 per blank position with DEX 14, in roster order. An entered 0 is not blank.
+  dice.push(1, 2, 3, 4, 5, 6);
+  await actions.rollMissing(await read());
+  expect(dice).toEqual([]);
+  const filled = await scores();
+  expect(filled).toEqual([[3, 4], [0, 5], [6, 0], [7, 8]]);
+  const { version } = await read();
+  const second = { type: "initiative", instanceId: 0, initiative: null, extra: true } as const;
+  await expect(send(version, [{ ...second, roll: "missing" }, { ...second, roll: "missing" }])).rejects.toThrow(/distinct/i);
+  dice.push(18);
+  await actions.reroll(version, 0, true);
+  expect((await scores())[0]).toEqual([3, 20]);
+});
+
+test("Rolled totals and added copies are stored with their place in the tie, and an equal reroll keeps the order the GM gave", async () => {
+  const { scout, guard, read, events, dice, actions } = await table();
+  const order = async () => turnSlots(await read()).map(slot => slot.id);
+  // DEX 8 rolls 13 for 12, DEX 14 rolls 10 for the same.
+  dice.push(13, 10);
+  await actions.add((await read()).version, [{ templateId: guard, initiative: "roll" }, { templateId: scout, initiative: "roll" }]);
+  expect(await order()).toEqual(["actor:1", "actor:0"]);
+  await actions.add((await read()).version, [{ templateId: guard }, { templateId: scout }]);
+  dice.push(13, 10);
+  await actions.rollMissing(await read());
+  expect(await order()).toEqual(["actor:1", "actor:3", "actor:0", "actor:2"]);
+  const opening = await read();
+  await withTransaction(corePool, async db => {
+    DnD5eEventProcessor.applyEvent(opening, { type: "rosterChange", values: { type: "order", positions: ["actor:0", "actor:1", "actor:3", "actor:2"] } });
+    opening.version++;
+    await snapshots.saveSnapshot(opening.id, opening, db);
+  });
+  events.length = 0;
+  dice.push(10);
+  await actions.reroll(opening.version, 1);
+  expect([await order(), events.length]).toEqual([["actor:0", "actor:1", "actor:3", "actor:2"], 1]);
 });
 
 test("A bad later pick, forged identity or excessive total cannot leave a partial roster", async () => {

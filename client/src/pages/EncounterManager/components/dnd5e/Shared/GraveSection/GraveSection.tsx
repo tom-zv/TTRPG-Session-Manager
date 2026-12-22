@@ -2,12 +2,15 @@ import React, { useCallback, useId, useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
 import { GiTombstone } from "react-icons/gi";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { GraveEntityRow } from "../DnD5eEntityRow/GraveEntityRow.js";
 import styles from "./GraveSection.module.css";
 
 type GraveSectionProps = {
+  /** The running fight, for the GM to see when a combatant with two turns would act again. */
+  encounter?: DnD5eEncounter;
   encounterId: number;
   entities: DnD5eEntity[];
   actions: DnD5eEncounterActions;
@@ -43,6 +46,7 @@ function writeCollapsed(encounterId: number, collapsed: boolean): void {
  * Hidden while empty. Collapsed state is remembered per viewer and encounter.
  */
 export const GraveSection: React.FC<GraveSectionProps> = ({
+  encounter,
   encounterId,
   entities,
   actions,
@@ -70,9 +74,8 @@ export const GraveSection: React.FC<GraveSectionProps> = ({
     });
   };
 
-  const handleRestore = useCallback((entityId: number, hp: number) => {
-    actions.combat.restoreFromGrave(entityId, hp);
-  }, [actions.combat]);
+  const handleRestore = useCallback((entityId: number, hp: number, expectedVersion?: number) =>
+    actions.combat.restoreFromGrave(entityId, hp, expectedVersion), [actions.combat]);
 
   const handleRemove = useCallback((entityId: number) => {
     actions.global.removeEntity(entityId);
@@ -108,6 +111,7 @@ export const GraveSection: React.FC<GraveSectionProps> = ({
               <GraveEntityRow
                 key={entity.instanceId}
                 entity={entity}
+                encounter={encounter}
                 canMutate={canMutate}
                 hpDisplay={hpDisplayFor(entity)}
                 isSelected={isSelected}

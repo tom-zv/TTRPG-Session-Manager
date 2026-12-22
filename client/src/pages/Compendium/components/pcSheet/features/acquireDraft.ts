@@ -1,15 +1,15 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpell,
+  PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcArmorId, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcOrigin, PcOriginRef, PcPoolId, PcSkill, PcSpell, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireOwner, pcOriginAt, pcOwningClassId, pcWithOriginAnswers,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
-import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcBranchChoices, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
-import { pcFeatureChoiceAnswered, pcDragonmarkSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcDefaultPackage, pcDragonmarkSources, pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import {
   pcAcquireChoices, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills,
 } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
@@ -26,6 +26,7 @@ import {
   calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS, pcGrantedEffects, pcJackOfAllTrades,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { newLocalId } from "./buildChanges.js";
+import type { AcquirePreviewBase } from "./useAcquirePreview.js";
 import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
 import { castingText, scalingFor, scalingText } from "./rulesText.js";
@@ -184,8 +185,31 @@ function previewLinks(build: PcBuild, stored: PcBuild, catalog: AcquireCatalog):
 
 /** `previous`: the build before the change. What a held option offered to it starts unticked. */
 export function previewAcquire(
-  base: { build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild; stored?: PcBuild }, items: readonly AcquireItem[], answers: AcquireAnswers, catalog: AcquireCatalog,
+  base: AcquirePreviewBase, items: readonly AcquireItem[], answers: AcquireAnswers, catalog: AcquireCatalog,
 ): AcquirePreview {
+  const first = planAcquire(base, items, answers, catalog, new Map());
+  // A package default is judged again on everything the save takes, so the order of the grants does not matter. What the
+  // grant itself gives is no evidence.
+  const moved = new Map(first.drafted.flatMap(({ id, option, owner, alternativeId, own }, index) => {
+    const others = { ...first.preview.build, spellSources: first.preview.build.spellSources.map(source => ({ ...source, spells: source.spells.filter(spell => !own.has(spell.id)) })) };
+    // A spell granted by name joins the build only at the save, so the plan's lines name it. Of two grants that would
+    // each start on a substitute for the other, the earlier keeps the named spell.
+    const skipped = new Set([id, ...first.drafted.slice(index + 1).map(entry => entry.id)]);
+    const granted = first.preview.nodes.filter(node => !skipped.has(node.id)).flatMap(node => node.lines.flatMap(view =>
+      view.ticked && view.line.apply?.kind === "spell" ? [view.line.apply.spell.name] : []));
+    const wanted = pcDefaultPackage(option, others, owner, [...base.spells ?? [], ...granted])?.alternativeId;
+    return wanted !== undefined && wanted !== alternativeId ? [[id, wanted] as const] : [];
+  }));
+  return moved.size > 0 ? planAcquire(base, items, answers, catalog, moved).preview : first.preview;
+}
+
+/** A node whose package was drafted by the rules: which, and the spells the node itself added. */
+type DraftedPackage = { id: string; option: PcCatalogOptionDetail; owner: PcOriginRef | undefined; alternativeId: string; own: Set<PcSpellId> };
+
+function planAcquire(
+  base: AcquirePreviewBase, items: readonly AcquireItem[], answers: AcquireAnswers, catalog: AcquireCatalog, packages: ReadonlyMap<string, string>,
+): { preview: AcquirePreview; drafted: DraftedPackage[] } {
+  const drafts: DraftedPackage[] = [];
   const stored = base.stored ?? base.previous;
   // What the sheet holds saved: its answers are replayed, never an answer only drafted here.
   const savedBuild = stored ?? base.build;
@@ -233,7 +257,24 @@ export function previewAcquire(
     // A class, species or background stores its answers on itself (10-r7), but not free text: its typed (manual) choices
     // are asked, and the answer is kept as a mark on the origin, not sent to the server.
     for (const source of pcDragonmarkSources(option, build)) needed.add(source);
-    const typed = answers.choices[id] ?? {};
+    // A grant that reads "if you already know it, a different spell", taken now, starts on the package the rules give. The
+    // player can switch. One the character holds already is left as it is.
+    const taken = feature ? savedBuild.features.some(entry => entry.id === feature.id && entry.source.catalogId === option.id)
+      : owner !== undefined && pcOriginAt(savedBuild, owner)?.catalogId === option.id;
+    const fallback = taken || base.defaults === false ? undefined : pcDefaultPackage(option, build, owner, base.spells);
+    // An untouched default is worked out again, not read back as the player's answer.
+    const typed: ChoiceDrafts = Object.fromEntries(Object.entries(answers.choices[id] ?? {}).filter(([, draft]) => !draft.fallback));
+    let draftedPackage: DraftedPackage | undefined;
+    if (fallback && !typed[fallback.key] && !feature?.choices.some(entry => entry.key === fallback.key)) {
+      const alternativeId = packages.get(id) ?? fallback.alternativeId;
+      const question = pcBranchChoices(option).find(choice => choice.key === fallback.key);
+      const label = question?.kind === "proficiency" ? question.values.find(entry => entry.value === alternativeId)?.label : undefined;
+      if (label) {
+        typed[fallback.key] = { picks: [{ key: alternativeId, label }], dirty: true, fallback: true };
+        draftedPackage = { id, option, owner, alternativeId, own: new Set() };
+        drafts.push(draftedPackage);
+      }
+    }
     const reachedWith = (drafted?: PcFeatureChoice[]) => askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted },
       pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted })).choices
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
@@ -407,11 +448,14 @@ export function previewAcquire(
       const spells = new Map(group.flatMap(({ key, apply }) => apply?.kind === "spell"
         ? [[key, { name: apply.spell.name, level: 1, ...(apply.spell.spellId !== undefined ? { spellId: apply.spell.spellId } : {}) } as Omit<PcSpell, "id" | "availability">] as const] : []));
       const next = applyAcquireLines(option, { ...context, build, entity: { ...base.entity, ...entity } }, group, { options, spells, newId: prefix => `preview-${prefix}-${++ids}`, stored: base.previous });
+      const had = new Set(build.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
+      for (const spell of next.build.spellSources.flatMap(source => source.spells)) if (!had.has(spell.id)) draftedPackage?.own.add(spell.id);
       build = next.build;
       entity = pcAcquireEntity(next.entity);
       if (depth >= MAX_DEPTH) continue;
       const added = new Map(build.features.filter(entry => !before.has(entry.id)).map(entry => [entry.source.catalogId, entry]));
-      for (const { key, apply } of group) {
+      // By level, so a save that takes an earlier level's pick with a later feature reaches the scores two saves would.
+      for (const { key, apply } of group.toSorted((a, b) => (a.level ?? 0) - (b.level ?? 0))) {
         if (apply?.kind !== "feature") continue;
         const granted = added.get(apply.optionId);
         if (!granted) continue;
@@ -438,10 +482,10 @@ export function previewAcquire(
   }
   // As the save does: a selected formula whose last owner a displaced pick took goes, unless a new pick grants it (02-R2).
   build = pcWithoutLostArmorFormula(stored ?? base.build, build);
-  return {
+  return { drafted: drafts, preview: {
     nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
     invalid: nodes.some(node => Object.keys(node.errors).length > 0),
-  };
+  } };
 }
 
 /** The mark an origin keeps for a typed answer: `choice.<key>.<text>`, beside the increases it marked as applied. */

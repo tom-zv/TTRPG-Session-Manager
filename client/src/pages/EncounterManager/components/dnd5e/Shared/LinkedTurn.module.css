@@ -1,0 +1,225 @@
+/* The second turn of a combatant: a link to its one full row. GM values from study 06-initiative
+ * (.boardLine.linked), player values from 07-player-board (.entry.linked). */
+.linked {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 7px;
+  min-height: 38px;
+  padding: 4px 12px 4px 16px;
+  color: var(--enc-muted);
+  background: #151e29;
+  border-bottom: 1px solid var(--enc-line);
+  font-size: var(--fs-sm);
+}
+
+.linked [data-score] {
+  min-height: 28px;
+  font-size: var(--fs-md);
+  font-weight: 400;
+}
+
+/* The score whose editor is open keeps its own colour, here and on the acting turn. */
+.linked [data-score]:not([aria-expanded="true"]) {
+  color: #ccdff6;
+}
+
+.linked > span {
+  text-align: center;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  color: #b0c2d7;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.link > svg:first-child {
+  box-sizing: border-box;
+  flex: none;
+  width: 30px;
+  height: 28px;
+  padding: 4.5px 5.5px;
+}
+
+.link strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link small {
+  flex: none;
+  font-size: var(--fs-sm);
+}
+
+.link:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.linked[data-active] {
+  background: var(--enc-live);
+  box-shadow: inset 4px 0 var(--enc-live-stripe);
+}
+
+.linked[data-active] [data-score]:not([aria-expanded="true"]) {
+  color: #c1ddff;
+}
+
+.linked[data-active]::before {
+  position: absolute;
+  inset-block-start: calc(50% - 5px);
+  inset-inline-start: 10px;
+  border-block: 5px solid transparent;
+  border-inline-start: 6px solid var(--enc-live-arrow);
+  content: "";
+}
+
+/* A narrow pane moves the full rows' score and name to the left; the link stays in their columns. */
+@container (max-width: 700px) {
+  .linked {
+    column-gap: 4px;
+    padding-inline: 4px 2px;
+  }
+
+  .linked[data-active]::before {
+    inset-inline-start: 4px;
+  }
+}
+
+.player {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 5px 13px 5px 10px;
+  color: #edf3fc;
+  text-align: left;
+  background: #18212d;
+  border: 0;
+  border-bottom: 1px solid #303d4f;
+  border-radius: 0;
+  font-size: var(--fs-lead);
+  font-weight: 400;
+  line-height: 1.32;
+  cursor: pointer;
+}
+
+.player > b {
+  flex: none;
+  width: 25px;
+  color: #b6c8de;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  text-align: center;
+}
+
+.player > svg {
+  flex: none;
+}
+
+.player > svg:first-of-type {
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  padding: 5.5px;
+  color: #ffa9a4;
+}
+
+.player[data-role="pc"] > svg:first-of-type {
+  color: #a3ccff;
+}
+
+.player > svg:last-child {
+  width: 16px;
+  height: 16px;
+  color: #a3ccff;
+}
+
+.copy {
+  flex: auto;
+  min-width: 0;
+}
+
+.copy strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.copy small {
+  display: block;
+  margin-top: 2px;
+  color: #a3ccff;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+}
+
+.player:hover {
+  background: #93b6e522;
+}
+
+.player[data-active] {
+  background: #243e5c;
+  box-shadow: inset 3px 0 #98c8ff;
+}
+
+.player[data-active] > b {
+  color: #a3ccff;
+}
+
+.player[data-active]::before {
+  position: absolute;
+  left: 4px;
+  border: 5px solid transparent;
+  border-left-color: #a7d0ff;
+  content: "";
+}
+
+@container (min-width: 480px) {
+  .player {
+    gap: 14px;
+    padding-inline: 18px;
+    font-size: var(--fs-base);
+  }
+
+  .player > b,
+  .copy strong {
+    font-size: var(--fs-base);
+  }
+
+  .copy {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .copy small {
+    margin: 0 16px 0 0;
+    font-size: var(--fs-md);
+  }
+}

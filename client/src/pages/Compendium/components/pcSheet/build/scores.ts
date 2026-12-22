@@ -1,5 +1,6 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcOrigin, PcOriginScores } from "shared/DTO/pcSheets/types.js";
+import { pcCappedPoints } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { PC_POINT_BUY_BUDGET, PC_POINT_BUY_MAX, PC_POINT_BUY_MIN, PC_STANDARD_ARRAY, pointBuyCost } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 
@@ -138,7 +139,8 @@ function addMarkedIncreases(increases: Scores, origin: PcOrigin, option: PcCatal
     const fixed = /^fixed\.(\w+)$/.exec(mark);
     if (fixed) {
       const ability = abilityOf(fixed[1]);
-      if (ability) increases[ability] += (option.metadata.abilityIncreases ?? []).reduce((sum, entry) => abilityOf(entry.ability) === ability ? sum + entry.amount : sum, 0);
+      if (ability) increases[ability] += pcCappedPoints(marks, ability)
+        ?? (option.metadata.abilityIncreases ?? []).reduce((sum, entry) => abilityOf(entry.ability) === ability ? sum + entry.amount : sum, 0);
       continue;
     }
     const picked = /^choice\.(.+)\.(\w+)$/.exec(mark);
@@ -156,7 +158,8 @@ function addMarkedIncreases(increases: Scores, origin: PcOrigin, option: PcCatal
 
 /**
  * The increases the build's origins and features applied, read from their `applied` marks and the
- * catalog options that gave them (`needed`). A fixed increase has its amount in the option; a split
+ * catalog options that gave them (`needed`). A fixed increase has its amount in the option, or beside its mark when a
+ * maximum cut it short; a split
  * gives its weights in the order the abilities were chosen. An option not read yet counts nothing.
  * A background's custom increases are counted once, from the background itself (they have no mark).
  */

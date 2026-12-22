@@ -3,7 +3,8 @@ import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { entity } from "shared/domain/encounters/dnd5e/testSupport.js";
+import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { DnD5eEntityList } from "./DnD5eEntityList.js";
@@ -44,15 +45,19 @@ test("a tile's HP button inspects that member alone, and tiles show no detail ro
   expect(screen.queryByText("Guard 8")).toBeNull();
 });
 
-test("moving a group past an equal initiative sends the complete instance order and preserves the opened version", async () => {
+test("moving a group past an equal initiative sends every position in order and preserves the opened version", async () => {
   const { user, transmit, props, rerender } = board();
+  const encounter = { ...state(10, { version: 12, initiativeOrder: props.initiativeOrder, roster: { version: 1, groups: props.groups,
+    nextGroupId: 2, lastCopyNumber: {}, schedule: { actNext: [], remaining: [] } } }), phase: "setup",
+  entities: props.entities.map(row => ({ ...row, initiative: 20, initiativeEntered: true })) } as unknown as DnD5eEncounter;
+  rerender(<DnD5eEntityList {...props} encounter={encounter} />);
   await user.click(screen.getByLabelText("More actions for Guard 4"));
   await user.click(screen.getByRole("button", { name: "Edit combatant" }));
   await user.click(screen.getByRole("button", { name: "Group membership" }));
-  rerender(<DnD5eEntityList {...props} rosterVersion={13} />);
+  rerender(<DnD5eEntityList {...props} encounter={encounter} rosterVersion={13} />);
   await user.click(screen.getByText("Move group later in tie"));
   expect(transmit).toHaveBeenCalledWith({ type: "roster", values: {
-    expectedVersion: 12, command: { type: "order", initiativeOrder: [9, 4, 7] },
+    expectedVersion: 12, command: { type: "order", positions: ["actor:9", "group:1"] },
   } });
 });
 

@@ -344,7 +344,7 @@ describe("who may take a level, and when", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 7" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity).toBeUndefined();
-    expect(recorder.saves[0].build.levels).toEqual([...boundNeris.build.levels!, { level: 7, classId: NERIS_IDS.wizard, spells: [] }]);
+    expect(recorder.saves[0].build.levels).toEqual([...boundNeris.build.levels!, { level: 7, classId: NERIS_IDS.wizard, spells: [], rollOwed: true }]);
   });
 });
 

@@ -827,6 +827,33 @@ describe("Item effects on gear rows", () => {
     expect(within(row("Wand of Fire")).getByRole("button", { name: "Cast Burning Hands from Wand of Fire" })).toBeEnabled();
   });
 
+  test("an item's own save DC and attack bonus stand on their spells, and the character's numbers cover only the rest", () => {
+    const own = effectsSheet([wand]).calculated.itemSpells[0];
+    const attack = `attack +${own.attack}`;
+    const atWill = { cost: { kind: "atWill" }, requires: "carried" } as const;
+    const holding = (rowId: string, name: string, effects: NonNullable<PcInventoryRow["rules"]>["effects"]): PcInventoryRow =>
+      ({ rowId, name, quantity: 1, itemId: 47, item: { name, source: "IRONVALE", category: "staff", rarity: "rare" }, rules: { category: "staff", effects } });
+    renderGear(effectsSheet([
+      wand,
+      holding("r-mixed", "Mixed Staff", [
+        { kind: "spell", name: "Hold Person", saveDc: 12, ...atWill }, { kind: "spell", name: "Ray of Frost", ...atWill },
+      ]),
+      holding("r-fixed", "Fixed Staff", [{ kind: "spell", name: "Ice Knife", saveDc: 13, attackBonus: 5, ...atWill }]),
+      holding("r-waiting", "Waiting Staff", [{ kind: "spell", name: "Banishment", saveDc: 20, cost: { kind: "atWill" }, requires: "equipped" }]),
+    ]));
+    const spells = (item: string) => within(row(item)).getByRole("region", { name: `Spells from ${item}` });
+    const line = (item: string, spell: string) => within(spells(item)).getByText(spell).closest("li");
+
+    expect(within(spells("Wand of Fire")).getByText(`· ${attack}, save DC ${own.dc}`)).toBeVisible();
+    expect(within(spells("Mixed Staff")).getByText(`· ${attack}, save DC ${own.dc} unless noted`)).toBeVisible();
+    expect(line("Mixed Staff", "Hold Person")).toHaveTextContent("save DC 12 · at will");
+    expect(line("Mixed Staff", "Ray of Frost")).not.toHaveTextContent("DC");
+    expect(line("Fixed Staff", "Ice Knife")).toHaveTextContent("attack +5 · save DC 13");
+    expect(spells("Fixed Staff")).not.toHaveTextContent(`DC ${own.dc}`);
+    expect(spells("Fixed Staff")).not.toHaveTextContent(attack);
+    expect(line("Waiting Staff", "Banishment")).toHaveTextContent("save DC 20");
+  });
+
   test("an item in a category the GM registered groups under that term's label", async () => {
     server.use(http.get("/api/dnd5e/vocabulary", () => json({
       terms: [{ kind: "itemCategory", code: "focus", label: "Spellcasting focus", builtIn: false, position: 30 }],

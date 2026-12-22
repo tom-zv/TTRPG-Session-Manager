@@ -1568,8 +1568,22 @@
   }
 }
 
+/* Public health words from study 07-player-board (.healthy, .bloodied): regular weight on the name's line. */
+.playerRow .hpStatus {
+  font-weight: 400;
+  line-height: 1.32;
+}
+
 .playerRow .hpStatus[data-status="healthy"] {
-  color: var(--success);
+  color: #94dfc4;
+}
+
+.playerRow .hpStatus[data-status="bloodied"] {
+  color: #ffb4a5;
+}
+
+.playerRow .statItemHp:has(.hpStatus) {
+  padding-bottom: 0;
 }
 
 @container (max-width: 480px) {
@@ -1695,3 +1709,18 @@
 /* The player's Grave keeps its compact 25px leading column. */
 .graveTab [data-creature-mark] { display: grid; place-items: center; width: 24px; height: 24px; }
 .graveTab [data-creature-mark] :is(svg, img) { width: 18px; height: 18px; }
+
+/* When a combatant with two turns acts again, from study 06-second-initiative. */
+.restoreTurns {
+  margin: 6px 0;
+  color: #cfdbed;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.restoreTurns strong {
+  display: block;
+  color: #a6cdff;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}

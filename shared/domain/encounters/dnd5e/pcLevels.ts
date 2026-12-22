@@ -1,4 +1,4 @@
-import type { PcAbility, PcBuild, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcLevelRecord, PcPlayState } from "shared/DTO/pcSheets/types.js";
 
 /** 2024 rules: the XP a character needs for each level, index = level - 1. */
 export const PC_XP_THRESHOLDS: readonly number[] = [
@@ -39,6 +39,13 @@ export function reconcilePcLevels(build: PcBuild): boolean {
     remaining.set(classId, left - 1);
     return true;
   });
+}
+
+/** A level record without its mark for a roll still owed: its hit points are recorded, or counted in a typed maximum. */
+export function pcSettledLevel(record: PcLevelRecord): PcLevelRecord {
+  const settled = { ...record };
+  delete settled.rollOwed;
+  return settled;
 }
 
 /** The Constitution-free hit points of every level, or undefined when a level has no record or no `hp`. */

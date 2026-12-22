@@ -8,15 +8,18 @@ import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { EntityProvenanceWrite } from "./5eToolsEntityImportModel.js";
 import { sha256 } from "./fidelity/digest.js";
 
-/** Offline reviewer output keyed by entity id. Omit each category until independently approved.
- * Evidence quotes the reviewed block. Raw pilot rows (including their legacy digest) are never input. */
+/** `cites` is the exact name, description, speed or spell in the block that supports the role. `evidence` is the reason the GM reads. */
+export interface ReviewedRole extends RoleEvidence { cites: string }
+
+/** Offline reviewer output keyed by import key. Omit each category until independently approved.
+ * Every role cites the reviewed block. Raw pilot rows (including their legacy digest) are never input. */
 export interface CatalogReview {
   importKey: string;
   source: string;
   importRevision: string;
   statBlockHash: string;
   approvedIcon?: string;
-  approvedRoles?: RoleEvidence[];
+  approvedRoles?: ReviewedRole[];
 }
 
 // Live reads sort senses and add local spell IDs. Keep spell names, sources and list order
@@ -30,7 +33,8 @@ export function statBlockHash(block: UpdateEntityRequest): string {
   }));
 }
 
-function citations(block: UpdateEntityRequest) {
+/** The texts of a stat block that a role may cite. */
+export function citations(block: UpdateEntityRequest) {
   return new Set([
     ...[...(block.actions ?? []), ...(block.traits ?? [])].flatMap(entry => [entry.name, entry.description]),
     ...Object.entries(block.speeds ?? {}).map(([mode, speed]) => `${mode} ${speed}`),
@@ -52,10 +56,10 @@ function suggestions(review: CatalogReview, live: DnD5eEntityDB, provenance: Ent
   const binding = { kind: "suggested", importKey, source, importRevision, statBlockHash: hash } as const;
   const result: Omit<CreatureCatalog, "revision"> = {};
   if (isPublicIconKey(approvedIcon) && catalogIcons.has(approvedIcon)) result.icon = { ...binding, value: approvedIcon };
-  if (validRoles(approvedRoles)) {
+  const value = approvedRoles?.map(({ role, evidence }) => ({ role, evidence: evidence.trim() }));
+  if (approvedRoles && validRoles(value)) {
     const quotes = citations(provenance.official);
-    const value = approvedRoles.map(({ role, evidence }) => ({ role, evidence: evidence.trim() }));
-    if (value.every(entry => quotes.has(entry.evidence))) result.roles = { ...binding, value };
+    if (approvedRoles.every(({ cites }) => quotes.has(cites))) result.roles = { ...binding, value };
   }
   return result;
 }

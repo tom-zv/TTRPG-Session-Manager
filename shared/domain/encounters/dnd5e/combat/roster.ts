@@ -1,8 +1,10 @@
 import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
 import type { RosterEdit } from "./rosterRequest.js";
-import type { Roster, RosterChange, RosterMember, RosterState, TurnGroup } from "./rosterTypes.js";
-import { currentSlot, expandedOrder, normalizeTurns, reconcileTurns, sortByRank, turnSlots, turnStatus } from "./turnSlots.js";
+import type { Roster, RosterChange, RosterMember, RosterState, SlotId, TurnGroup } from "./rosterTypes.js";
+import {
+  currentSlot, expandedOrder, extraSlotId, normalizeTurns, placeTurns, reconcileTurns, slotRank, sortByRank, turnSlots, turnStatus,
+} from "./turnSlots.js";
 
 interface StoredState extends DnD5eEncounterState {
   entityStates: (DnD5eEntityState & Partial<RosterMember>)[];
@@ -45,7 +47,7 @@ function synchronizeGroups(state: RosterState) {
 }
 
 /** A combatant with two turns is always on its own, so neither turn can be shared. */
-function hasExtraTurn(state: RosterState, memberIds: number[]) {
+export function hasExtraTurn(state: RosterState, memberIds: readonly number[]) {
   return !!state.roster.extraTurns?.some(turn => memberIds.includes(turn.instanceId));
 }
 
@@ -173,11 +175,37 @@ function changeMembership(state: RosterState, change: Extract<RosterChange, { me
   return true;
 }
 
+/** Move a newly scored turn to its recorded place in the tie. False when that place is not in the tie. */
+function placeInTie(state: RosterState, id: SlotId, before: SlotId | null | undefined): boolean {
+  if (before === undefined) return true;
+  const slots = sortByRank(state, turnSlots(state));
+  const moving = slots.find(slot => slot.id === id);
+  if (!moving) return false;
+  const rest = slots.filter(slot => slot !== moving);
+  const tied = rest.filter(slot => slotRank(state, slot) === slotRank(state, moving));
+  if (!tied.length) return before === null;
+  const at = before === null ? rest.indexOf(tied[tied.length - 1]) + 1 : rest.findIndex(slot => slot.id === before && tied.includes(slot));
+  if (at < 0) return false;
+  rest.splice(at, 0, moving);
+  Object.assign(state, placeTurns(state, rest));
+  return true;
+}
+
+function orderPositions(state: RosterState, positions: readonly SlotId[]) {
+  const slots = new Map(turnSlots(state).map(slot => [slot.id, slot]));
+  const order = positions.flatMap(id => slots.get(id) ?? []);
+  if (order.length !== positions.length || order.length !== slots.size || new Set(positions).size !== slots.size) return false;
+  if (sortByRank(state, [...order]).some((slot, index) => slot !== order[index])) return false;
+  Object.assign(state, placeTurns(state, order));
+  return true;
+}
+
 function edit(state: RosterState, change: RosterEdit): boolean {
   switch (change.type) {
     case "add": {
       const instanceId = state.nextInstanceId;
       addMember(state, change);
+      if (!placeInTie(state, `actor:${instanceId}`, change.before)) return false;
       // The new member has no previous occurrence to merge into the destination.
       return change.groupId === undefined || changeMembership(state, {
         type: "join", groupId: change.groupId, memberIds: [instanceId],
@@ -187,8 +215,9 @@ function edit(state: RosterState, change: RosterEdit): boolean {
     case "join":
     case "split":
     case "park":
-    case "deploy":
       return changeMembership(state, change);
+    case "deploy":
+      return changeMembership(state, change) && (!change.positions || orderPositions(state, change.positions));
     case "editGroup": {
       const group = state.roster.groups.find(item => item.id === change.groupId);
       if (!group || change.name?.trim() === "") return false;
@@ -202,6 +231,7 @@ function edit(state: RosterState, change: RosterEdit): boolean {
       return true;
     }
     case "order": {
+      if ("positions" in change) return orderPositions(state, change.positions);
       const order = change.initiativeOrder;
       if (!sameMembers(order, state.initiativeOrder)) return false;
       state.initiativeOrder = [...order];
@@ -224,11 +254,28 @@ function edit(state: RosterState, change: RosterEdit): boolean {
     case "restore":
       if (!member.inGrave) return false;
       member.inGrave = false;
-      return true;
+      return !change.positions || orderPositions(state, change.positions);
     case "initiative": {
-      const target = group ?? member;
+      const target = change.extra ? state.roster.extraTurns?.find(turn => turn.instanceId === member.instanceId) : group ?? member;
+      if (!target) return false;
       target.initiative = change.initiative ?? 0;
       target.initiativeEntered = change.initiative !== null;
+      return placeInTie(state, change.extra ? extraSlotId(member.instanceId) : group ? `group:${group.id}` : `actor:${member.instanceId}`,
+        change.before);
+    }
+    case "addTurn": {
+      const { instanceId } = member;
+      if (group || member.inGrave || hasExtraTurn(state, [instanceId])) return false;
+      state.roster.extraTurns = [...state.roster.extraTurns ?? [],
+        { instanceId, initiative: change.initiative ?? 0, initiativeEntered: change.initiative !== null }];
+      return placeInTie(state, extraSlotId(instanceId), change.before);
+    }
+    case "removeTurn": {
+      const { instanceId } = member;
+      // The turn being taken has to finish first, so its end is counted at its own position.
+      if (member.inGrave || !hasExtraTurn(state, [instanceId]) || currentSlot(state)?.id === extraSlotId(instanceId)) return false;
+      state.roster.extraTurns = state.roster.extraTurns!.filter(turn => turn.instanceId !== instanceId);
+      if (!state.roster.extraTurns.length) delete state.roster.extraTurns;
       return true;
     }
     case "identity":
@@ -266,7 +313,7 @@ export function applyRosterChange(state: RosterState, change: RosterEdit): Roste
   const draft = structuredClone(state);
   if (!edit(draft, change)) return null;
   synchronizeGroups(draft);
-  return reconcileTurns(state, draft, insert ? change.memberIds[0] : undefined);
+  return reconcileTurns(state, draft, insert ? change.memberIds[0] : undefined, "shown" in change && change.shown);
 }
 
 /** Members whose turn this round has begun or passed, and whom this join or group would combine

@@ -532,7 +532,9 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
       if ("groupId" in change) groupId = change.groupId;
       if ("instanceId" in change) ids.add(change.instanceId);
       if ("memberIds" in change) for (const id of change.memberIds ?? []) ids.add(id);
-      if (change.type === "order") for (const id of change.initiativeOrder) ids.add(id);
+      if (change.type === "order") {
+        for (const id of "positions" in change ? state.initiativeOrder : change.initiativeOrder) ids.add(id);
+      }
     } else if (event.type === "setInitiative" || event.type === "moveToGrave" || event.type === "restoreFromGrave") {
       ids.add(event.values.targetId);
     } else if (event.type === "removeEntity") ids.add(event.values.instanceId);

@@ -1,4 +1,4 @@
-@Gift of Gab|AI	38cc0e6c
+@Gift of Gab|AI	9a7f00d1
 0001	S	v:name	gift of gab
 0002	S	d:kind	level 2 enchantment
 0003	S	d:casting	reaction which you take when you speak to another creature
@@ -13,7 +13,7 @@
 0012	S	t:6.ba9a99a0+6.21d238fd~jim darkmagic is	yes
 0013	S	t:6.9d050872+6.aef0c0c9~when you cast	yes
 0014	B	pin	as printed	with the record	not-kept-on-purpose
-@Motivational Speech|AI	52fee9f3
+@Motivational Speech|AI	2fd2a1e2
 0015	S	v:name	motivational speech
 0016	S	d:kind	level 3 enchantment
 0017	S	d:casting	1 minute

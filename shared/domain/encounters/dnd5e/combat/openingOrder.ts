@@ -1,6 +1,8 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
-import { expandedOrder, slotEntered, turnSlots } from "./turnSlots.js";
-import type { RosterState, TurnSlot } from "./rosterTypes.js";
+import { applyRosterChange } from "./roster.js";
+import { arrivedTurns, extraSlotId, slotEntered, slotRank, sortByRank, turnKeys, turnSlots } from "./turnSlots.js";
+import type { RosterEdit, ScoreRequest } from "./rosterRequest.js";
+import type { ArrivalPlace, DeparturePlace, RosterChange, RosterState, SlotId, TiePlace, TurnSlot } from "./rosterTypes.js";
 
 export interface OpeningTurn {
   slot: TurnSlot;
@@ -29,7 +31,7 @@ export function tieRuns(turns: readonly OpeningTurn[]): OpeningTurn[][] {
   return runs.filter(run => run.length > 1 && run[0].entered);
 }
 
-type Dexterity = Pick<EncounterPrepTemplate, "dexterity">;
+type Dexterity = Partial<Pick<EncounterPrepTemplate, "dexterity">>;
 
 /** The full Dexterity score of whoever rolls for the turn. Null while it is unknown. */
 export function slotDexterity(
@@ -46,16 +48,16 @@ export function slotDexterity(
  * own order and the new turn joins it before the first one with a lower score, or before an equal
  * one that already stood after it. Those turns then fill the same places in the stored order, so a
  * turn with an unknown score, any other turn and a deliberate order among equals stay where they
- * are. An unknown score for the turn itself holds it in place. Returns the expanded stored order.
+ * are. An unknown score for the turn itself holds it in place. Returns every position in stored order.
  * The stored order stays sorted by the numeric total, so the server accepts it only as a swap
  * among turns that share a total. */
 export function placeByDexterity(
   state: RosterState, slotId: TurnSlot["id"], templates: ReadonlyMap<number, Dexterity>,
-): number[] {
+): SlotId[] {
   const slots = turnSlots(state);
   const moving = slots.find(slot => slot.id === slotId);
   const dex = moving && slotEntered(state, moving) ? slotDexterity(state, moving, templates) : null;
-  if (!moving || dex === null) return expandedOrder(slots);
+  if (!moving || dex === null) return slots.map(slot => slot.id);
   const known = slots.flatMap((slot, position) => {
     if (slot !== moving && !(slot.initiative === moving.initiative && slotEntered(state, slot))) return [];
     const score = slotDexterity(state, slot, templates);
@@ -68,11 +70,114 @@ export function placeByDexterity(
   sequence.splice(at < 0 ? sequence.length : at, 0, moving);
   const next = [...slots];
   known.map(entry => entry.position).sort((left, right) => left - right).forEach((position, index) => { next[position] = sequence[index]; });
-  return expandedOrder(next);
+  return next.map(slot => slot.id);
+}
+
+/** Preparation gives every turn with a new entered total its place in the tie. Null when the stored order
+ * already has it. A turn whose total did not change, whoever joined it, and the order the GM gave
+ * the others stay as they are. It is recorded as an ordinary order beside the score. */
+export function openingPlacement(
+  before: RosterState, after: RosterState, templates: ReadonlyMap<number, Dexterity>,
+): Extract<RosterChange, { positions: SlotId[] }> | null {
+  if (before.phase !== "setup" || after.phase !== "setup") return null;
+  const old = turnSlots(before);
+  const slots = turnSlots(after);
+  // Where a turn stood that keeps its total. A new group stands where the first of its members did.
+  const kept = new Map<SlotId, number>();
+  for (const slot of slots) {
+    const same = old.findIndex(entry => entry.id === slot.id);
+    const at = same >= 0 ? same : old.findIndex(entry => turnKeys(entry).some(key => turnKeys(slot).includes(key)));
+    if (at >= 0 && slotEntered(after, slot) && slotEntered(before, old[at]) && old[at].initiative === slot.initiative) kept.set(slot.id, at);
+  }
+  // Someone who joins from an earlier turn must not pull the group up with them.
+  const stood = slots.filter(slot => kept.has(slot.id)).sort((left, right) => kept.get(left.id)! - kept.get(right.id)!);
+  let board = applyRosterChange(after, { type: "order", positions: slots.map(slot => kept.has(slot.id) ? stood.shift()!.id : slot.id) }) ?? after;
+  for (const slot of slots) {
+    if (kept.has(slot.id) || !slotEntered(after, slot)) continue;
+    board = applyRosterChange(board, { type: "order", positions: placeByDexterity(board, slot.id, templates) }) ?? board;
+  }
+  const positions = turnSlots(board).map(slot => slot.id);
+  return slots.some((slot, index) => slot.id !== positions[index]) ? { type: "order", positions } : null;
+}
+
+/** Where a turn that takes `initiative` goes among those already at that count: before the first with a
+ * lower Dexterity, else after the last known one. A deliberate order among them stays as it is, and an
+ * unknown score leaves the place to the stored order. `id` is left out for a turn that is not there yet. */
+export function tiePlace(state: RosterState, turn: { id?: SlotId; initiative: number | null; dexterity: number | null },
+  templates: ReadonlyMap<number, Dexterity>, slots = turnSlots(state)): SlotId | null | undefined {
+  if (turn.initiative === null || turn.dexterity === null) return undefined;
+  const tied = slots.filter(slot => slot.id !== turn.id && slot.initiative === turn.initiative && slotEntered(state, slot));
+  const scores = tied.map(slot => slotDexterity(state, slot, templates));
+  const lower = scores.findIndex(score => score !== null && score < turn.dexterity!);
+  if (lower >= 0) return tied[lower].id;
+  const last = scores.reduce<number>((found, score, index) => score === null ? found : index, -1);
+  return last < 0 ? undefined : tied[last + 1]?.id ?? null;
+}
+
+/** A score as it is recorded: with its place in the tie it arrives in, once the fight runs. Preparation
+ * orders its own ties, and a turn out of play has no place yet. */
+export function placeScore<T extends ScoreRequest>(state: RosterState, change: T, templates: ReadonlyMap<number, Dexterity>): T & TiePlace {
+  const { instanceId, initiative } = change;
+  const member = state.entityStates.find(row => row.instanceId === instanceId);
+  if (state.phase !== "running" || !member || member.inGrave || member.inReserve) return change;
+  const extra = change.type === "addTurn" || change.extra;
+  const group = state.roster.groups.find(entry => entry.memberIds.includes(instanceId));
+  const id: SlotId = extra ? extraSlotId(instanceId) : group ? `group:${group.id}` : `actor:${instanceId}`;
+  const slot = turnSlots(state).find(entry => entry.id === id) ?? { id, memberIds: [instanceId], initiative: 0 };
+  const before = tiePlace(state, { id, initiative, dexterity: slotDexterity(state, slot, templates) }, templates);
+  return before === undefined ? change : { ...change, before };
+}
+
+/** Where the turns that a deployment or a restoration brings back stand. A place in a tie that a turn kept
+ * is taken again, behind whoever came first when it left. Any other goes in by Dexterity, or last while
+ * that is unknown. Undefined when nobody it ties with is there, so the scores alone decide. */
+function arrivalOrder(before: RosterState, change: RosterEdit, templates: ReadonlyMap<number, Dexterity>): SlotId[] | undefined {
+  const after = applyRosterChange(before, change);
+  if (!after) return undefined;
+  const { arrived, ahead } = arrivedTurns(before, after);
+  const order = sortByRank(after, turnSlots(after).filter(slot => !arrived.some(entry => entry.id === slot.id)));
+  const insert = (slot: TurnSlot, at: number) => {
+    const higher = order.findIndex(other => slotRank(after, other) <= slotRank(after, slot));
+    order.splice(at < 0 ? higher < 0 ? order.length : higher : at, 0, slot);
+  };
+  const tiedWith = (slot: TurnSlot) => order.filter(other => slotRank(after, other) === slotRank(after, slot));
+  let tied = false;
+  for (const slot of arrived.filter(entry => ahead(entry))) {
+    const run = tiedWith(slot);
+    tied ||= run.length > 0;
+    const last = run.filter(other => turnKeys(other).some(key => ahead(slot)!.includes(key))).at(-1);
+    insert(slot, last ? order.indexOf(last) + 1 : -1);
+  }
+  for (const slot of arrived.filter(entry => !ahead(entry))) {
+    const run = tiedWith(slot);
+    tied ||= run.length > 0;
+    const place = tiePlace(after, { id: slot.id, initiative: slotEntered(after, slot) ? slot.initiative : null,
+      dexterity: slotDexterity(after, slot, templates) }, templates, order);
+    insert(slot, place ? order.findIndex(other => other.id === place) : run.length ? order.indexOf(run[run.length - 1]) + 1 : -1);
+  }
+  return tied ? order.map(slot => slot.id) : undefined;
+}
+
+/** A change to a running fight as it is recorded: with the place in the tie that its turns take. The
+ * server and every preview resolve it here, before anything decides whether those turns still act. */
+export function placeChange<T extends RosterEdit | ScoreRequest>(
+  state: RosterState, change: T, templates: ReadonlyMap<number, Dexterity>): T & TiePlace & ArrivalPlace & DeparturePlace;
+export function placeChange(
+  state: RosterState, change: RosterEdit | ScoreRequest, templates: ReadonlyMap<number, Dexterity>): RosterEdit | ScoreRequest {
+  if (state.phase !== "running" || "before" in change || "positions" in change) return change;
+  if (change.type === "initiative" || change.type === "addTurn") return placeScore(state, change, templates);
+  if (change.type === "bury" || change.type === "park") {
+    const marked = { ...change, shown: true as const };
+    return applyRosterChange(state, marked)?.roster.schedule.away?.some(turn => turn.shown && !state.roster.schedule.away?.some(({ key }) => key === turn.key))
+      ? marked : change;
+  }
+  if (change.type !== "deploy" && change.type !== "restore") return change;
+  const positions = arrivalOrder(state, change, templates);
+  return positions ? { ...change, positions } : change;
 }
 
 /** Move one turn within its tie of entered totals, past `delta` neighbours. Null when it has none there. */
-export function moveInTie(state: RosterState, slotId: TurnSlot["id"], delta: number): number[] | null {
+export function moveInTie(state: RosterState, slotId: TurnSlot["id"], delta: number): SlotId[] | null {
   const run = tieRuns(openingTurns(state)).find(entries => entries.some(turn => turn.slot.id === slotId));
   const at = run?.findIndex(turn => turn.slot.id === slotId) ?? -1;
   const neighbour = at + delta >= 0 ? run?.[at + delta]?.slot : undefined;
@@ -81,13 +186,13 @@ export function moveInTie(state: RosterState, slotId: TurnSlot["id"], delta: num
   const moving = slots.find(slot => slot.id === slotId)!;
   const rest = slots.filter(slot => slot !== moving);
   rest.splice(rest.findIndex(slot => slot.id === neighbour.id) + (delta > 0 ? 1 : 0), 0, moving);
-  return expandedOrder(rest);
+  return rest.map(slot => slot.id);
 }
 
 /** Sort one tie by full Dexterity again. Turns with an unknown score keep their positions. */
 export function resetTie(
   state: RosterState, slotId: TurnSlot["id"], templates: ReadonlyMap<number, Dexterity>,
-): number[] | null {
+): SlotId[] | null {
   const run = tieRuns(openingTurns(state)).find(entries => entries.some(turn => turn.slot.id === slotId));
   if (!run) return null;
   const slots = turnSlots(state);
@@ -97,5 +202,5 @@ export function resetTie(
     slotDexterity(state, b, templates)! - slotDexterity(state, a, templates)!);
   const next = [...slots];
   places.forEach((place, index) => { next[place] = sorted[index]; });
-  return expandedOrder(next);
+  return next.map(slot => slot.id);
 }

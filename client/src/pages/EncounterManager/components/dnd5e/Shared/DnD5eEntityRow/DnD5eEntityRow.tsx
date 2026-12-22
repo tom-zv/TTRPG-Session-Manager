@@ -29,6 +29,8 @@ import styles from "./DnD5eEntityRow.module.css";
 type DnD5eEntityRowProps = {
   entity: DnD5eEntity;
   roster?: RosterContext;
+  /** The score of a turn in the running fight, with its editor. */
+  score?: React.ReactNode;
   targets?: CombatTargets;
   tempEditor?: Pick<CombatTargets, "scope" | "version" | "editTempHp">;
   isActive: boolean;
@@ -61,6 +63,7 @@ type DnD5eEntityRowProps = {
 const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   entity,
   roster,
+  score,
   targets,
   tempEditor,
   isActive,
@@ -220,7 +223,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     >
       {targets && (!canMutate || targets.draft) && <TargetToggle member={entity} targets={targets} />}
       <div inert={!!targets?.draft} className={styles.initiativeTab} aria-label="Initiative value">
-        {canControl && actions ? (
+        {score ? score : canControl && actions ? (
           <EditableField
             key={roster?.version}
             type="number"

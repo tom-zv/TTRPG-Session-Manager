@@ -2,6 +2,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcBuild, PcFeatureChoiceSelection, PcFeatureId, PcOriginRef, PcSpell } from "shared/DTO/pcSheets/types.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSlotRank, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { parsePcOriginRef, pcOriginAt, pcTrainingOwners, replaceWhere, updateOwnerOrigin } from "./origins.js";
+import { pcReplacedCopy } from "./casting.js";
 import { withoutPoolLinks } from "./pools.js";
 
 // ─── Picks and grants ─────────────────────────────────────────────────────────
@@ -146,7 +147,9 @@ export const protectedSpell = (spell: PcSpell) => spell.binding !== undefined ||
 
 /** Remove only the local copies the lost owner, gate or answer actually awarded. Use the same
  * evidence in Change, on a direct save and on refresh. A hidden owner is settled on the locked build. */
-export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): PcBuild {
+export function pcReconcileSpellGrants(
+  before: PcBuild | null, next: PcBuild, acquired?: { ref: PcOriginRef; option: PcCatalogOptionDetail },
+): PcBuild {
   const previous = before ? pcTrainingOwners(before) : [];
   const owners = pcTrainingOwners(next);
   const prior = new Map(previous.flatMap(owner => pcSpellMarks(owner.origin).map(mark => [mark.id, owner] as const)));
@@ -157,6 +160,7 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
   for (const { ref, origin, selections, classId } of owners) {
     const entry = next.classes.find(candidate => candidate.id === classId);
     const lost = new Set<string>();
+    const replaced = new Set(acquired?.ref === ref ? pcReplacedCopy(acquired.option, next, ref) : []);
     for (const grant of pcSpellMarks(origin)) {
       const spell = spells.get(grant.id);
       const record = grant.line === "fixed" || grant.line === "level";
@@ -166,7 +170,7 @@ export function pcReconcileSpellGrants(before: PcBuild | null, next: PcBuild): P
       const was = prior.get(grant.id);
       const moved = spell?.binding && was?.classId !== undefined && (was.classId !== classId
         || before?.classes.find(old => old.id === classId)?.origin.catalogId !== entry?.origin.catalogId);
-      const fits = spell && reached && !moved
+      const fits = spell && reached && !moved && !replaced.has(grant.id)
         && (grant.line !== "book" || !before?.classes.some(old => old.id === classId && old.origin.catalogId !== entry?.origin.catalogId
           && pcSpellMarks(old.subclass).some(mark => mark.id === grant.id)))
         && (!record || next.levels?.some(row => row.classId === classId && row.spells.includes(spell.spellId!)))

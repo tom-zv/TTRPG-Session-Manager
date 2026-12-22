@@ -1,17 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
+import { rosterSlots } from "../GroupRow.js";
+import { dexterityOf } from "../Menus/sharedTurns.js";
+import { shownScore, turnLabel } from "../turnText.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { openingTurns } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
-import { Button } from "src/components/Button/Button.js";
+import { FiArrowRight, FiFileText, FiUsers } from "react-icons/fi";
+import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
-import { DnD5eEntityCard } from "../DnD5eEntityCard/DnD5eEntityCard.js";
-import { memberLabel } from "../Effects/useEffectPicker.js";
+import { CreatureReader } from "../../LiveEncounter/CreatureReader/CreatureReader.js";
+import { EffectBoard, memberLabel } from "../Effects/useEffectPicker.js";
 import { Reserves } from "../../LiveEncounter/Console/Reserves.js";
 import { EncounterNotes } from "../../LiveEncounter/Console/EncounterNotes.js";
 import { PrepOverview } from "./PrepOverview.js";
 import { PrepEstimate } from "./PrepEstimate.js";
-import { PrepRoster, turnLabel } from "./PrepRoster.js";
+import { Budget } from "./Budget.js";
+import { PrepRoster } from "./PrepRoster.js";
+import { PrepPanel } from "./PrepPanel.js";
+import { PrepTray } from "./PrepTray.js";
+import { useEncounterNotes } from "src/pages/EncounterManager/api/dnd5e/encounters/libraryApi.js";
+import { EntityHpStats } from "../DnD5eEntityRow/EntityHpStats.js";
 import { RoundOrder } from "./RoundOrder.js";
 import { StartingHp } from "./StartingHp.js";
 import { StartPanel } from "./StartPanel.js";
@@ -35,7 +44,11 @@ interface Props {
   playersSee: { id: number; name: string } | null;
   unanswered: () => boolean;
   addCombatants: () => void;
-  onRenamed: (name: string) => void;
+  /** Whether this GM can add now. Search stays open while the party arrives. */
+  canAdd?: boolean;
+  librarySlot?: (node: HTMLSpanElement | null) => void;
+  /** Notices about the roster, shown under its heading. */
+  banner?: ReactNode;
 }
 
 /**
@@ -47,8 +60,18 @@ export function PrepWorkspace(props: Props) {
   const { encounter, name, actions, userId, campaignId, editable, addingParty, additions, playersSee, unanswered } = props;
   const [view, setView] = useState<"prep" | "initiative">("prep");
   const [inspectedId, setInspectedId] = useState<number>();
-  const [bar, setBar] = useState<"Reserves" | "GM notes">();
+  const [hpId, setHpId] = useState<number>();
+  const [budget, setBudget] = useState(false);
+  // Where focus goes when the overview comes back: the control that opened the panel.
+  const opener = useRef<HTMLElement | "details" | "open">(null);
+  const [returned, setReturned] = useState(0);
+  const side = useRef<HTMLElement>(null);
+  const [bar, setBar] = useState<"Reserves" | "Notes">();
+  const barOpener = useRef<HTMLElement | null>(null);
+  const notes = useEncounterNotes(userId, campaignId, encounter.id);
+  const unsavedNotes = !!notes.draft && notes.draft.text !== notes.saved.data?.text;
   const main = useRef<HTMLDivElement>(null);
+  const effects = useContext(EffectBoard);
   const prep = usePrepFacts(campaignId, userId);
   const entry = useInitiativeEntry({ encounter, actions, facts: prep.facts, unanswered });
   const board = rosterState({ ...encounter, entityStates: encounter.entities });
@@ -64,8 +87,56 @@ export function PrepWorkspace(props: Props) {
   });
   const inspected = encounter.entities.find(member => member.instanceId === inspectedId);
   useEffect(() => { if (inspectedId !== undefined && !inspected) setInspectedId(undefined); }, [inspected, inspectedId]);
+  const hpMember = encounter.entities.find(member => member.instanceId === hpId);
+  const open = (panel: { inspect?: number; hp?: number; budget?: boolean }) => {
+    opener.current = panel.budget ? "details" : document.activeElement as HTMLElement | null;
+    setInspectedId(panel.inspect);
+    setHpId(panel.hp);
+    setBudget(!!panel.budget);
+  };
+  const close = () => {
+    setInspectedId(undefined);
+    setHpId(undefined);
+    setBudget(false);
+    setReturned(count => count + 1);
+  };
+  // Leaving initiative brings the overview back with focus on the button that left it.
+  const leaveInitiative = () => {
+    opener.current = "open";
+    setView("prep");
+    setReturned(count => count + 1);
+  };
+  const openTray = (tool: "Reserves" | "Notes") => {
+    barOpener.current = document.activeElement as HTMLElement | null;
+    setBar(tool);
+  };
+  const closeTray = () => {
+    setBar(undefined);
+    if (barOpener.current?.isConnected) barOpener.current.focus();
+  };
+  const inspect = (id: number) => open({ inspect: id });
+  const editHp = (id: number) => open({ hp: id });
+  const panelOpen = inspectedId !== undefined || hpId !== undefined || budget;
+  useEffect(() => {
+    if (!returned) return;
+    const target = typeof opener.current === "string"
+      ? side.current?.querySelector<HTMLElement>(`[data-${opener.current}]`) : opener.current;
+    if (target?.isConnected) target.focus();
+  }, [returned]);
+  // A committed field or a removed row leaves focus on the page, where Escape still has to work.
+  useEffect(() => {
+    if (!panelOpen && !bar) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.target !== document.body || event.defaultPrevented) return;
+      if (bar) closeTray();
+      else close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [panelOpen, bar]);
   const canRoll = board.entityStates.some(member => {
-    if (member.inGrave || member.initiativeEntered) return false;
+    if (member.inGrave || (member.initiativeEntered &&
+      !board.roster.extraTurns?.some(turn => turn.instanceId === member.instanceId && !turn.initiativeEntered))) return false;
     const group = board.roster.groups.find(item => item.memberIds.includes(member.instanceId));
     return !(group?.memberIds ?? [member.instanceId]).some(id => encounter.entities.find(other => other.instanceId === id)?.role === "pc");
   });
@@ -75,53 +146,108 @@ export function PrepWorkspace(props: Props) {
   const unsaved = entry.unsaved;
   const reserves = encounter.entities.filter(member => !member.inGrave && member.inReserve).length;
   const showInitiative = view === "initiative";
+  // A reserve takes a roll with the others and holds nothing up. Both scores of one combatant stay together.
+  const waiting = rosterSlots(encounter.entities.filter(member => !member.inGrave && member.inReserve), board.roster.groups).map(({ group, members }) => {
+    const [first] = members;
+    const shared = !!group && members.length > 1;
+    const second = board.roster.extraTurns?.find(turn => turn.instanceId === first.instanceId);
+    const turns = [first, ...(second ? [second] : [])];
+    const scores = turns.filter(turn => turn.initiativeEntered !== false).map(turn => shownScore(turn.initiative));
+    // Roll missing skips a turn a PC shares, and needs the Dexterity of whoever rolls.
+    const roller = encounter.entities.find(member => member.instanceId === (group?.rollerId ?? first.instanceId));
+    const rolls = !!prep.facts && !!roller && dexterityOf(roller, prep.facts) !== null &&
+      !encounter.entities.some(member => member.role === "pc" && (group?.memberIds ?? [first.instanceId]).includes(member.instanceId));
+    const text = [
+      scores.length > 0 && `${shared ? "Shared turn" : scores.length > 1 ? "Turns" : "Turn"} at ${scores.join(" and ")}`,
+      scores.length < turns.length && (rolls ? "Included in NPC rolls" : "No score yet") + (scores.length ? " for the other turn" : ""),
+    ].filter(Boolean).join(" · ");
+    return { id: first.instanceId, name: shared ? `${group.name} × ${members.length}` : memberLabel(first, true), text };
+  });
+  /** What a temporary panel returns to. */
+  const underneath = showInitiative ? "At the table" : "Overview";
 
-  return <div className={styles.workspace} onKeyDown={event => {
-    if (event.key === "Escape" && inspectedId !== undefined && !event.defaultPrevented &&
-      !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement)) setInspectedId(undefined);
+  const roster = <PrepRoster {...{ encounter, actions, inspect, editHp, playersSee }} inspectedId={inspectedId ?? hpId} facts={prep.facts}
+    entry={showInitiative ? entry : undefined} disabled={showInitiative ? frozen : disabled}
+    add={props.addCombatants} canAdd={props.canAdd ?? true} librarySlot={props.librarySlot} banner={props.banner} openReserves={() => openTray("Reserves")} />;
+  const populated = encounter.entities.some(member => !member.inGrave);
+
+  return <div className={styles.workspace} data-blank={!populated || undefined} onKeyDown={event => {
+    // Escape in a text field, a dialog or a menu belongs to that control.
+    if (event.key === "Escape" && panelOpen && !event.defaultPrevented &&
+      !(event.target as Element).closest('textarea, select, input:not([type="checkbox"]), [role="dialog"], [role="menu"]')) close();
   }}>
     <div ref={main} className={styles.main}>
-      <div className={styles.toolbar}>
-        <h2>{showInitiative ? "Initiative" : "Preparation"}</h2>
-        {showInitiative
-          ? <Button size="sm" onClick={() => setView("prep")}>← Back to preparation</Button>
-          : <Button size="sm" disabled={!turns.length && !encounter.entities.length} onClick={() => setView("initiative")}
-            title="Collect scores. Opening it changes nothing for the players.">Open initiative</Button>}
-        {showInitiative && <>
-          <Button size="sm" disabled={frozen || !canRoll || entry.busy || unsaved.size > 0} onClick={() => void entry.rollMissing()}
-            title="Rolls each blank NPC turn once. PC turns are never rolled.">Roll missing NPCs</Button>
-          {entry.busy && <small role="status">Saving…</small>}
-        </>}
-      </div>
-      {entry.failure && <p role="alert">{entry.failure === "unanswered" ? NO_ANSWER_NOTICE
-        : "Change refused. Check the board and enter it again."}</p>}
-      {showInitiative ? <div className={styles.initiative}>
-        <PrepRoster {...{ encounter, actions }} facts={prep.facts} inspectedId={inspectedId} inspect={setInspectedId} entry={entry} disabled={frozen} />
-        <RoundOrder encounter={encounter} facts={prep.facts} entry={entry} disabled={frozen} />
-      </div> : <PrepRoster {...{ encounter, actions }} facts={prep.facts} inspectedId={inspectedId} inspect={setInspectedId} disabled={disabled} />}
-      {showInitiative && <>
-        <StartingHp encounter={encounter} hp={flow.hp} disabled={frozen} />
-        <StartPanel flow={flow} playersSee={playersSee} thisName={name} encounterId={encounter.id} blanks={blanks}
-          openingTurns={turns.length} busy={frozen || entry.busy} unsaved={unsaved} editScores={() => [...main.current?.querySelectorAll<HTMLInputElement>("input[data-score-input]") ?? []]
-            .find(field => field.value.trim() === "" && !field.disabled)?.focus()} />
-      </>}
-      <div className={styles.bar} role="toolbar" aria-label="Preparation tools">
-        {(["Reserves", "GM notes"] as const).map(tab => <Button key={tab} size="sm" aria-pressed={bar === tab}
-          onClick={() => setBar(bar === tab ? undefined : tab)}>{tab === "Reserves" ? `Reserves · ${reserves}` : tab}</Button>)}
-      </div>
-      {bar === "Reserves" && <Reserves encounter={encounter} unanswered={unanswered}
-        apply={(version, command) => actions.roster.apply(version, command)} />}
-      {bar === "GM notes" && <EncounterNotes userId={userId} campaignId={campaignId} encounterId={encounter.id} />}
+      {roster}
     </div>
-    <aside className={styles.side} aria-label="Overview and inspector">
-      {inspected ? <>
-        <Button size="sm" onClick={() => setInspectedId(undefined)}>← Overview</Button>
-        <DnD5eEntityCard entity={{ ...inspected, name: memberLabel(inspected, true) }} />
-      </> : <PrepOverview encounter={encounter} name={name} userId={userId} campaignId={campaignId} disabled={disabled}
-        onRenamed={props.onRenamed} addCombatants={props.addCombatants}
-        estimate={<PrepEstimate encounter={encounter} userId={userId} templates={prep.templates} error={prep.error}
-          fetching={prep.fetching} retry={prep.retry} />}
+    {populated && <aside ref={side} className={styles.side} aria-label="Overview and inspector">
+      {hpMember ? <PrepPanel title="Starting HP" back={{ label: underneath, go: close }}>
+        <div className={styles.hpEditor} inert={disabled}>
+          <h3>{memberLabel(hpMember, true)}</h3>
+          <EntityHpStats entity={hpMember} mode="edit" canMutate canControl onMaxHpChange={hp => actions.hp.setHp(hpMember.instanceId, hp)}
+            onCurrentHpChange={hp => actions.hp.setCurrentHp(hpMember.instanceId, hp)}
+            // A player character's temporary HP stays on its sheet.
+            onPrepTempHpChange={hpMember.role === "pc" ? undefined : tempHp => actions.hp.setPrepTempHp(hpMember.instanceId, tempHp)} />
+          <p>Double-click current or maximum HP, or press Enter on it, to change it.
+            {hpMember.role === "pc" && " Temporary HP stays on the character sheet."}</p>
+        </div>
+      </PrepPanel> : inspected ? <PrepPanel key={inspected.instanceId} title="Inspect" back={{ label: underneath, go: close }}
+        bodyLabel="Combatant reader">
+        {/* The live board's reader, told which combatant setup is looking at. */}
+        <EffectBoard value={effects && { ...effects, selected: inspected }}>
+          <CreatureReader entity={{ ...inspected, affiliation: inspected.affiliation ?? (inspected.role === "pc" ? "party" : "enemy") }} />
+        </EffectBoard>
+      </PrepPanel> : budget ? <PrepPanel title="XP budget" back={{ label: underneath, go: close }} flush>
+        <Budget encounter={encounter} userId={userId} />
+      </PrepPanel> : showInitiative ? <PrepPanel title="At the table" back={{ label: "Overview", go: leaveInitiative }} flush
+        foot={<StartPanel flow={flow} playersSee={playersSee} thisName={name} encounterId={encounter.id} blanks={blanks}
+          openingTurns={turns.length} busy={frozen || entry.busy} unsaved={unsaved} editScores={() => [...main.current?.querySelectorAll<HTMLInputElement>("input[data-score-input]") ?? []]
+            .find(field => field.value.trim() === "" && !field.disabled)?.focus()} />}>
+        <div className={styles.table}>
+          <div className={styles.tableHead}>
+            <h3>Round 1 order</h3>
+            <small>{turns.length} {turns.length === 1 ? "turn" : "turns"}</small>
+            {entry.busy && <small role="status">Saving…</small>}
+            <button type="button" className={styles.roll} disabled={frozen || !canRoll || entry.busy || unsaved.size > 0} onClick={() => void entry.rollMissing()}
+              title="Rolls each blank NPC turn once, including reserves. PC turns are never rolled."><GiDiceTwentyFacesTwenty aria-hidden="true" /> Roll missing NPCs</button>
+          </div>
+          {entry.failure && <p role="alert">{entry.failure === "unanswered" ? NO_ANSWER_NOTICE
+            : "Change refused. Check the board and enter it again."}</p>}
+          <RoundOrder encounter={encounter} facts={prep.facts} entry={entry} disabled={frozen} />
+          {waiting.length > 0 && <div className={styles.waiting}>
+            {waiting.map(({ id, name: who, text }) => <p key={id}><strong>Reserve · {who}</strong> · {text}</p>)}
+          </div>}
+          <StartingHp encounter={encounter} hp={flow.hp} disabled={frozen} />
+        </div>
+      </PrepPanel> : <PrepOverview encounter={encounter} userId={userId} campaignId={campaignId}
+        foot={<div className={styles.handoff}>
+          <div>
+            <strong>{turns.length ? "At the table" : "No opening turns"}</strong>
+            <p>{!turns.length ? "Add a combatant to the opening roster to begin."
+              : playersSee?.id === encounter.id ? "Players already see this encounter."
+                : playersSee ? `Players stay on ${playersSee.name} until round 1.` : "Players wait until round 1."}</p>
+          </div>
+          <button type="button" className={styles.control} data-open disabled={!turns.length && !encounter.entities.length}
+            title="Collect scores. Opening it changes nothing for the players." onClick={() => setView("initiative")}>
+            Open initiative <FiArrowRight aria-hidden="true" />
+          </button>
+        </div>}
+        openNotes={() => openTray("Notes")}
+        estimate={<PrepEstimate encounter={encounter} templates={prep.templates} error={prep.error}
+          fetching={prep.fetching} retry={prep.retry} showDetails={() => open({ budget: true })} />}
         removal={<RemoveAddedPcs review={additions.review} attribution={additions.attribution} actions={actions} disabled={disabled} />} />}
-    </aside>
+    </aside>}
+    <div className={styles.foot} role="toolbar" aria-label="Preparation tools">
+      {([["Reserves", FiUsers], ["Notes", FiFileText]] as const).map(([tool, Icon]) => <button key={tool} type="button"
+        className={styles.tool} data-tool={tool} aria-expanded={bar === tool}
+        onClick={() => bar === tool ? closeTray() : openTray(tool)}>
+        <Icon aria-hidden="true" /> {tool}{" "}
+        {tool === "Reserves" ? <span className={styles.count}>{reserves}</span> : unsavedNotes && <span title="Unsaved draft">•</span>}
+      </button>)}
+    </div>
+    {bar && <PrepTray key={bar} title={bar === "Notes" ? "GM notes" : "Reserves"} close={closeTray}>
+      {bar === "Reserves" ? <div className={styles.reserves}><Reserves encounter={encounter} unanswered={unanswered}
+        apply={(version, command) => actions.roster.apply(version, command)} /></div>
+        : <div className={styles.notesEditor}><EncounterNotes userId={userId} campaignId={campaignId} encounterId={encounter.id} /></div>}
+    </PrepTray>}
   </div>;
 }

@@ -8,7 +8,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguard, runeguardCatalog, runeSight, runeWard, runicSurge } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { newPc, reprojectSheet } from "../testSupport/fixtures.js";
+import { boundNeris, newPc, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { BuildChip } from "./BuildChip.js";
 import { BuildView } from "./BuildView.js";
@@ -137,6 +137,17 @@ describe("a character without a class takes Level 1 in Build", () => {
     const [save] = recorder.saves;
     expect(save.entity).toBeUndefined();
     expect(save.build.levels).toEqual([{ level: 1, classId: save.build.classes[0].id, spells: [] }]);
+  });
+
+  test.each([[31, {}], [10, { rollOwed: true }]])("in an encounter, a first level at %i hit points owes its roll only when the maximum would not be kept", async (hp, mark) => {
+    const user = userEvent.setup();
+    const { recorder } = renderLevelOne(reprojectSheet(classless(hp), { context: boundNeris.context }));
+    const stop = await pickRuneguard(user);
+    await user.click(stop.getByRole("button", { name: "Confirm Level 1" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.entity).toBeUndefined();
+    expect(save.build.levels).toEqual([{ level: 1, classId: save.build.classes[0].id, spells: [], ...mark }]);
   });
 
   test("the class maximum can still be chosen over a kept maximum", async () => {

@@ -4,11 +4,12 @@ import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FiBookOpen, FiList } from "react-icons/fi";
+import { FiBookOpen, FiList, FiLock } from "react-icons/fi";
 import { FiCrosshair, FiMaximize } from "react-icons/fi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { PrepWorkspace } from "../Shared/Prep/PrepWorkspace.js";
 import { usePartyAdditions } from "../Shared/Prep/usePartyAdditions.js";
+import { PrepRename } from "../Shared/Prep/PrepRename.js";
 import { Reserves } from "./Console/Reserves.js";
 import { InspectorReferences } from "./InspectorReferences.js";
 import { TurnDock } from "./TurnDock.js";
@@ -152,11 +153,18 @@ const DesktopEncounter = ({ controller, visitName }: {
     }
   }, [isPlayerBoard, controller.sheetAdmitted, quickSheet.openable, places]);
   const [renamed, setRenamed] = useState<{ id: number; name: string }>();
+  // Setup places the encounter library's button in its roster.
+  const [librarySlot, setLibrarySlot] = useState<HTMLSpanElement | null>(null);
   const name = (renamed?.id === encounterId ? renamed.name : undefined) || encounter?.name || (encounterEnded ? visitName : undefined);
   // Kept here, not in setup, so a rejoin that remounts the setup board does not lose which copies the party action brought.
   const additions = usePartyAdditions(encounter, controller.partyRecord);
   const effectBoard = useEffectPicker(controller);
   const { targets } = effectBoard;
+
+  // Setup has its own roster heading, so the header gives up the controls that move there.
+  const prepShown = !!(gmBoard && phase === "setup" && encounter && actions && currentUser) && !hasDataError &&
+    !(addingParty && encounter?.entities.length === 0) && !(isBootstrapping && !connectionLost) &&
+    !controller.unavailable && !encounterEnded && !isHistory;
 
   const statsButton = canViewStats && (
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
@@ -194,6 +202,7 @@ const DesktopEncounter = ({ controller, visitName }: {
 
   const grave = actions && (
     <GraveSection
+      encounter={gmBoard && isRunning && encounter ? encounter : undefined}
       encounterId={encounterId}
       entities={graveEntities}
       actions={actions}
@@ -283,15 +292,21 @@ const DesktopEncounter = ({ controller, visitName }: {
   const shellRef = useRef<HTMLDivElement>(null);
   useBoardFocus(gmBoard && sheetRoute.boardActive, encounterEnded, shellRef, headingRef);
 
+  // Setup shows these in the roster panel, where they belong to what they are about.
+  const partyNotices = <>
+    {addingParty && <p role="status">Adding campaign party…</p>}
+    {gmBoard && phase === "setup" && retryPartyLookup && <p role="alert">Could not load the party. Retry the lookup before adding PCs.</p>}
+    {partyFailed && !addingParty && phase === "setup" && <p role="alert">Party addition failed or was unconfirmed. Check the roster and use Add party for missing PCs.</p>}
+  </>;
+
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <EffectBoard value={effectBoard}>
     <PlayerActionNoticeProvider epoch={controller.syncs}>
     {phase !== "ended" && !encounterEnded && saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">
-      <div ref={shellRef} data-gm-board={gmBoard || undefined} data-focus={focusMode || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
+      <div ref={shellRef} data-gm-board={gmBoard || undefined} data-focus={focusMode || undefined} data-prep={prepShown || undefined} className={`${layoutStyles.encounterShell} ${styles.liveEncounterShell}`}>
         <div className={`${layoutStyles.encounterHeader} ${styles.stickyEncounterHeader}`}>
-          <HeaderArt />
           <div className={layoutStyles.encounterTitle}>
             {onExit && !gmBoard && <button type="button" className={`btn btn-ghost ${styles.backToList}`} onClick={onExit}>← Encounters</button>}
             {gmBoard && <HeaderShield />}
@@ -301,14 +316,18 @@ const DesktopEncounter = ({ controller, visitName }: {
                   ? "Error Loading Encounter"
                   : "Loading Encounter...")}
             </h1>
+            {prepShown && <PrepRename key={encounterId} encounterId={encounterId} name={name ?? ""}
+              disabled={!canMutate || isBootstrapping || addingParty} onRenamed={next => setRenamed({ id: encounterId, name: next })} />}
+            {prepShown && <span className={styles.prepChip}><FiLock aria-hidden="true" /> Preparation · GM only</span>}
             {players && players.id !== encounterId && (
               <Link className={styles.players} title={`Open as GM · ${players.name}`}
                 to={encounterPaths.encounter(campaignId, players.id)}>Players see · {players.name}</Link>
             )}
           </div>
+          <HeaderArt />
           <div className={layoutStyles.encounterHeaderActions}>
                 {isPlayerBoard && isRunning && !controller.unavailable && <span className={styles.round}>Round <b>{encounter?.currentRound}</b></span>}
-            {canMutate && phase !== "ended" && encounter && actions && (
+            {canMutate && phase !== "ended" && encounter && actions && !prepShown && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
                 + Add combatants
               </button>
@@ -329,6 +348,7 @@ const DesktopEncounter = ({ controller, visitName }: {
             {gmBoard && currentUser && actions && !encounterEnded && !hasDataError && (!phase || phase === "setup") && (
               <SetupLibrary key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
                 campaignId={campaignId} userId={currentUser.id} encounter={encounter}
+                slot={prepShown ? librarySlot : undefined}
                 prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping} />
             )}
             {gmBoard && actions && encounter && (canReset || (currentUser && !encounterEnded && phase !== "ended")) && (
@@ -373,9 +393,7 @@ const DesktopEncounter = ({ controller, visitName }: {
             {controller.lifecycleRead === "done" && <button type="button" className="btn btn-ghost" onClick={controller.dismissLifecycle}>Dismiss</button>}
           </p>
         )}
-        {addingParty && <p role="status">Adding campaign party…</p>}
-        {gmBoard && phase === "setup" && retryPartyLookup && <p role="alert">Could not load the party. Retry the lookup before adding PCs.</p>}
-        {partyFailed && !addingParty && phase === "setup" && <p role="alert">Party addition failed or was unconfirmed. Check the roster and use Add party for missing PCs.</p>}
+        {!prepShown && partyNotices}
         {commandError && (
           <p role="alert" className={styles.liveMessageError}>
             {commandError}
@@ -438,8 +456,8 @@ const DesktopEncounter = ({ controller, visitName }: {
             ) : gmBoard && phase === "setup" && encounter && actions && currentUser ? (
               <PrepWorkspace key={`${controller.boardScope}/${encounterId}`} encounter={encounter} name={name ?? ""} actions={actions}
                 userId={currentUser.id} campaignId={campaignId} editable={canMutate && !isBootstrapping} addingParty={addingParty}
-                additions={additions} unanswered={lastSendUnconfirmed} onRenamed={next => setRenamed({ id: encounterId, name: next })}
-                addCombatants={openPicker}
+                additions={additions} unanswered={lastSendUnconfirmed}
+                addCombatants={openPicker} canAdd={canMutate} librarySlot={setLibrarySlot} banner={partyNotices}
                 playersSee={controller.selection?.status === "selected"
                   ? { id: controller.selection.encounter.id, name: controller.selection.encounter.name } : null} />
             ) : (
@@ -464,10 +482,12 @@ const DesktopEncounter = ({ controller, visitName }: {
                       nominateSource={gmBoard && isRunning ? id => setSourceOverride({ scope: sourceScope, key: String(id) }) : undefined}
                       key={`${controller.boardScope}/${phase}`}
                       rosterVersion={gmBoard && canMutate && !addingParty ? encounter!.version : undefined}
+                      scoresHeld={gmBoard && isRunning && !canMutate}
                       gmView={gmBoard}
                       groups={gmBoard ? encounter!.roster?.groups : undefined}
                       entities={visibleEntities}
                       initiativeOrder={encounter!.initiativeOrder}
+                      encounter={encounter!}
                       currentTurn={controller.activeTurnIndex}
                       playerActiveIds={isPlayerBoard ? controller.activeIds : undefined}
                       mode={phase === "setup" && !isPlayerBoard ? "edit" : "live"}

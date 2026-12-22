@@ -1,6 +1,8 @@
 import { IconPicker } from "src/pages/Compendium/components/entities/art/IconPicker.js";
 import React from "react";
 import { FiArrowLeft, FiUsers } from "react-icons/fi";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { moveInTie } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import type { Affiliation } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
@@ -203,16 +205,15 @@ export function MembershipPage({ entity, roster, actions, openedVersion, done, b
   const [groupName, setGroupName] = React.useState("");
   const [partner, setPartner] = React.useState("");
   const others = slots.filter(slot => slot.group && slot.group !== group);
-  const move = (destination: number) => {
-    const ordered = [...slots];
-    ordered.splice(index, 1);
-    ordered.splice(destination, 0, slots[index]);
-    void send.send([{ type: "order", initiativeOrder: ordered.flatMap(slot => slot.members.map(member => member.instanceId)) }]);
-  };
+  // A tie is moved by whole positions, so a second turn keeps its own place beside its main turn or another.
+  const board = roster.encounter && rosterState({ ...roster.encounter, entityStates: roster.encounter.entities });
+  const ties = board ? ([-1, 1] as const).flatMap(delta => {
+    const positions = moveInTie(board, group ? `group:${group.id}` : `actor:${instanceId}`, delta);
+    return positions ? [{ delta, positions }] : [];
+  }) : [];
   const { prep } = roster;
   // Preparation reviews the whole change first. A turn of one is no group to leave.
   const open = (request: SharedTurnRequest) => { done(); prep?.share(request); };
-  const tied = [-1, 1].filter(delta => slots[index + delta]?.members[0].initiative === entity.initiative);
 
   return <Page>
     <Title back={back}>Group membership</Title>
@@ -257,10 +258,10 @@ export function MembershipPage({ entity, roster, actions, openedVersion, done, b
           }])}>Merge active group into {other.name}</button>}
         </React.Fragment>)}
       </div>}
-      {tied.length > 0 && <>
+      {ties.length > 0 && <>
         <small className={styles.quiet}>Equal initiative</small>
         <div className={styles.actions}>
-          {tied.map(delta => <button type="button" key={delta} disabled={send.busy} onClick={() => move(index + delta)}>
+          {ties.map(({ delta, positions }) => <button type="button" key={delta} disabled={send.busy} onClick={() => void send.send([{ type: "order", positions }])}>
             Move {group ? "group" : "member"} {delta < 0 ? "earlier" : "later"} in tie
           </button>)}
         </div>

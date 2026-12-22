@@ -3,9 +3,10 @@ import type { ScoreStatus } from "./ScoreInput.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { expandedOrder, slotEntered, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { moveInTie, placeByDexterity, resetTie } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
+import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { moveInTie, resetTie } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import { secondTurnCommands } from "../Menus/sharedTurns.js";
 
 export interface UnsavedField { label: string; status: ScoreStatus }
 export type EntryFailure = "refused" | "unanswered";
@@ -23,8 +24,7 @@ const SETTLE_MS = 4000;
 
 /**
  * Score entry for the opening turns. Every request goes out one at a time against the version the
- * board had when it was sent. After a total is accepted, the turn takes its place in its tie by
- * full Dexterity, and a deliberate order of the other turns is left alone.
+ * board had when it was sent. The server saves a total together with its place in a tie.
  */
 export function useInitiativeEntry({ encounter, actions, facts, unanswered }: Options) {
   const latest = useRef(encounter);
@@ -59,7 +59,7 @@ export function useInitiativeEntry({ encounter, actions, facts, unanswered }: Op
   const board = () => rosterState({ ...latest.current, entityStates: latest.current.entities });
 
   /** The caller sees whether the change was accepted. A refusal or silence never retries on its own. */
-  const run = useCallback((work: () => Promise<boolean>, quiet = false): Promise<boolean> => {
+  const run = useCallback((work: () => Promise<boolean>): Promise<boolean> => {
     setPending(count => count + 1);
     setFailure(undefined);
     const next = queue.current.then(async () => {
@@ -69,89 +69,42 @@ export function useInitiativeEntry({ encounter, actions, facts, unanswered }: Op
       } finally {
         setPending(count => count - 1);
       }
-      if (!accepted && !quiet) setFailure(unanswered?.() ? "unanswered" : "refused");
+      if (!accepted) setFailure(unanswered?.() ? "unanswered" : "refused");
       return accepted;
     });
     queue.current = next.catch(() => false);
     return next;
   }, [unanswered]);
 
-  const placeAll = async (slotIds: readonly string[], sent: number) => {
-    await settled(sent);
-    let current = board();
-    let accepted = true;
-    for (const id of slotIds) {
-      const order = placeByDexterity(current, id as never, facts ?? new Map());
-      const stored = expandedOrder(turnSlots(current));
-      if (order.some((member, index) => member !== stored[index])) {
-        accepted = await actions.roster.apply(current.version, { type: "order", initiativeOrder: order });
-        if (!accepted) break;
-        await settled(current.version);
-        current = board();
-      }
-    }
+  /** Send against the board as it is now. An accepted change holds the queue until it arrives here. */
+  const send = (request: (state: ReturnType<typeof board>) => Promise<boolean>) => async () => {
+    const state = board();
+    const accepted = await request(state);
+    if (accepted) await settled(state.version);
     return accepted;
   };
+  /** A total, or null to leave the turn blank. `extra` is the second turn of this combatant. */
+  const save = (instanceId: number, initiative: number | null, extra?: true) => run(send(({ version }) =>
+    actions.roster.apply(version, { type: "initiative", instanceId, initiative, ...(extra && { extra }) })));
+  const rollMissing = () => run(send(state => actions.prep.rollMissing(state)));
+  const reroll = (instanceId: number, extra?: true) => run(send(({ version }) => actions.prep.reroll(version, instanceId, extra)));
 
-  // A score that arrives by another route, such as the builder, a Library receipt or another GM, takes
-  // its place in its tie the same way. Scores already on the board when it opened were arranged by someone.
-  const seen = useRef<Map<number, number>>(undefined);
-  useEffect(() => {
-    const state = rosterState({ ...encounter, entityStates: encounter.entities });
-    const now = new Map(state.entityStates.filter(member => member.initiativeEntered && !member.inGrave)
-      .map(member => [member.instanceId, member.initiative]));
-    const before = seen.current;
-    if (before && !facts) return;
-    seen.current = now;
-    if (!before) return;
-    const fresh = turnSlots(state).filter(slot => slotEntered(state, slot) &&
-      slot.memberIds.some(id => now.has(id) && before.get(id) !== now.get(id))).map(slot => slot.id);
-    if (fresh.length) void run(() => placeAll(fresh, 0), true);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- placeAll and run read the latest board through refs
-  }, [encounter, facts]);
-
-  const slotOf = (instanceId: number) => {
+  const reorder = (build: (state: ReturnType<typeof board>) => SlotId[] | null) => run(async () => {
     const state = board();
-    return turnSlots(state).find(slot => slot.memberIds.includes(instanceId))?.id;
-  };
-
-  /** A total, or null to leave the turn blank. */
-  const save = (instanceId: number, initiative: number | null) => run(async () => {
-    const sent = board().version;
-    if (!await actions.roster.apply(sent, { type: "initiative", instanceId, initiative })) return false;
-    const slot = initiative === null ? undefined : slotOf(instanceId);
-    return slot ? placeAll([slot], sent) : true;
+    const positions = build(state);
+    return !positions || actions.roster.apply(state.version, { type: "order", positions });
   });
-
-  const rollMissing = () => run(async () => {
-    const before = board();
-    const blanks = new Set(turnSlots(before).filter(slot => slot.memberIds.every(id =>
-      !before.entityStates.find(member => member.instanceId === id)?.initiativeEntered)).map(slot => slot.id));
-    if (!await actions.prep.rollMissing(before)) return false;
-    await settled(before.version);
-    const after = board();
-    const filled = turnSlots(after).filter(slot => blanks.has(slot.id) && slot.memberIds.some(id =>
-      after.entityStates.find(member => member.instanceId === id)?.initiativeEntered)).map(slot => slot.id);
-    return placeAll(filled, before.version);
-  });
-
-  const reroll = (instanceId: number) => run(async () => {
-    const sent = board().version;
-    if (!await actions.prep.reroll(sent, instanceId)) return false;
-    const slot = slotOf(instanceId);
-    return slot ? placeAll([slot], sent) : true;
-  });
-
-  const reorder = (build: (state: ReturnType<typeof board>) => number[] | null) => run(async () => {
-    const state = board();
-    const order = build(state);
-    return !order || actions.roster.apply(state.version, { type: "order", initiativeOrder: order });
-  });
-  const move = (slotId: string, delta: number) => reorder(state => moveInTie(state, slotId as never, delta));
-  const useDexterity = (slotId: string) => reorder(state => resetTie(state, slotId as never, facts ?? new Map()));
+  const move = (slotId: SlotId, delta: number) => reorder(state => moveInTie(state, slotId, delta));
+  const useDexterity = (slotId: SlotId) => reorder(state => resetTie(state, slotId, facts ?? new Map()));
+  /** Adds the second turn blank, or takes it away with its score. */
+  const setSecondTurn = (instanceId: number, second: boolean) => run(send(async ({ version, roster }) => {
+    if (!second) return actions.roster.apply(version, { type: "removeTurn", instanceId });
+    const commands = secondTurnCommands(roster.groups, instanceId, null);
+    return !!commands && actions.applyRosterBatch(version, commands);
+  }));
 
   return {
-    busy: pending > 0, failure, clearFailure: () => setFailure(undefined), save, rollMissing, reroll, move, useDexterity,
+    busy: pending > 0, failure, clearFailure: () => setFailure(undefined), save, rollMissing, reroll, move, useDexterity, setSecondTurn,
     /** The turns whose typed score the board does not hold yet, by field ID, and why. */
     unsaved: fields, report,
   };

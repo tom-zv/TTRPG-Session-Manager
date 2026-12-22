@@ -5,6 +5,7 @@ import type {
   PcAbility, PcBuild, PcBuildSave, PcCalculatedModifier, PcModifierInput, PcCustomNote, PcRank, PcSheet, PcSkill,
 } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet, PC_LIMITS, PC_SKILL_ABILITIES, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcSettledLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -254,6 +255,8 @@ function buildChange(base: PcSheet, fields: BuildFields): PcBuildSave {
       training: Object.fromEntries((Object.keys(TRAINING) as Training[]).map(key =>
         [key, training[key].map(value => value.trim()).filter(Boolean)],
       )) as PcBuild["training"],
+      // The whole maximum counts every level, so none owes its roll.
+      ...(entity.hp !== undefined && base.build.levels ? { levels: base.build.levels.map(pcSettledLevel) } : {}),
     }, notes),
     ...(Object.keys(entity).length > 0 ? { entity } : {}),
     // The typed number is the whole maximum: the server books any owed catalog bonus inside it (catalog-vitals D1).

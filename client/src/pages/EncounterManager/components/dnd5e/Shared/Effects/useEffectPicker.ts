@@ -170,7 +170,10 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
     }] : [],
   });
   return {
-    targets, editor, setEditor, open, lastSendUnconfirmed, selected: controller.selectedEntity, members: controller.visibleEntities,
+    targets, editor, setEditor, open, lastSendUnconfirmed,
+    // How often the board was read whole, for a send without an answer to be compared with it, and in which run.
+    reads: { count: controller.syncs, run: controller.run?.runId, failed: controller.readFailed, again: () => { void Promise.resolve(controller.refreshBoard()).catch(() => {}); } },
+    selected: controller.selectedEntity, members: controller.visibleEntities,
     actors: sourceCombatants, effects: encounter?.effects,
     impliedConditions: encounter?.settings.automation.impliedConditions !== false,
     viewer: { userId, isGm, campaignId },

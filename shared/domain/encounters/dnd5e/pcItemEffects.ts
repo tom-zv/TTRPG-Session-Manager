@@ -256,16 +256,20 @@ export function itemSpellPools(spells: PcItemProjection["spells"]): Omit<PcPoolV
   });
 }
 
-/** One spell source per item. Attack and DC use the character's best spellcasting ability, or none. */
+/**
+ * One spell source per item. Attack and DC use the character's best spellcasting ability, or none; a
+ * spell the item casts with a number of its own carries that number.
+ */
 export function itemSpellSources(
   spells: PcItemProjection["spells"], rolls: { attack: number; dc: number },
 ): PcItemSpellSource[] {
   const sources = new Map<string, PcItemSpellSource>();
   for (const { row, effect } of spells) {
     const source = sources.get(row.rowId) ?? { rowId: row.rowId, item: row.name, ...rolls, spells: [] };
-    const { name, spellId, source: book, level, cost } = effect;
+    const { name, spellId, source: book, level, saveDc, attackBonus, cost } = effect;
     const spell: PcItemSpell = {
-      name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}), cost,
+      name, ...(spellId !== undefined ? { spellId } : {}), ...(book ? { source: book } : {}), ...(level ? { level } : {}),
+      ...(saveDc !== undefined ? { saveDc } : {}), ...(attackBonus !== undefined ? { attackBonus } : {}), cost,
       ...(cost.kind === "perRest" ? { poolId: poolId(row, effect) } : {}),
     };
     source.spells.push(spell);

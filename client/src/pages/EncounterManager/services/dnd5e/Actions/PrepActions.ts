@@ -30,8 +30,9 @@ export class PrepActions {
     return this.send(openingVersion, picks.map(pick => ({ ...pick, type: "add", quantity: pick.quantity ?? 1 })));
   }
 
-  reroll(openingVersion: number, instanceId: number): Promise<boolean> {
-    return this.send(openingVersion, [{ type: "initiative", instanceId, initiative: null, roll: "reroll" }]);
+  /** `extra` rolls the second turn of this combatant. */
+  reroll(openingVersion: number, instanceId: number, extra?: boolean): Promise<boolean> {
+    return this.send(openingVersion, [{ type: "initiative", instanceId, initiative: null, roll: "reroll", ...(extra && { extra }) }]);
   }
 
   /** Include staged reserves. Only the server knows which slots may still roll. */
@@ -41,10 +42,13 @@ export class PrepActions {
     const commands: PrepCommand[] = [];
     for (const member of state.entityStates) {
       const { instanceId } = member;
-      if (member.inGrave || member.initiativeEntered || seen.has(instanceId)) continue;
+      if (member.inGrave || seen.has(instanceId)) continue;
+      const roll = { type: "initiative", instanceId, initiative: null, roll: "missing" } as const;
       const group = state.roster.groups.find(entry => entry.memberIds.includes(instanceId));
       group?.memberIds.forEach(id => seen.add(id));
-      commands.push({ type: "initiative", instanceId, initiative: null, roll: "missing" });
+      if (!member.initiativeEntered) commands.push(roll);
+      // The two turns of one combatant are blank or entered apart from each other.
+      if (state.roster.extraTurns?.some(turn => turn.instanceId === instanceId && !turn.initiativeEntered)) commands.push({ ...roll, extra: true });
     }
     return this.send(board.version, commands);
   }

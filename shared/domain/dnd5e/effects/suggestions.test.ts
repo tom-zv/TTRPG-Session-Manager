@@ -81,6 +81,29 @@ test("active copies follow the sheet's attunement and explicit carried rules, in
   expect(sources(build, [carried]).grants.has("local:item:7")).toBe(true);
 });
 
+test("an item's printed save DC replaces the wearer's, even with several abilities, and still conflicts with other grants", () => {
+  const holding = (rowId: string, saveDc?: number, spellId = 99): PcInventoryRow => ({ rowId, itemId: 7, name: "Staff", quantity: 1, equipped: true,
+    item: { name: "Staff", source: "HB" }, rules: { effects: [
+      { kind: "spell", name: "Hold", spellId, ...(saveDc ? { saveDc } : {}), cost: { kind: "atWill" } },
+    ] } });
+  const held = (value: PcBuild, ...items: PcInventoryRow[]) => sources(value, items).grants.get("local:spell:99");
+  const two: PcBuild = { ...build, spellSources: [...build.spellSources,
+    { id: "gift" as PcSpellSourceId, origin: { name: "Gift" }, ability: "cha", spells: [] }] };
+  expect(held(build, holding("own"))?.dc).toBe(14);
+  expect(held(build, holding("staff", 12))?.dc).toBe(12);
+  expect(held(two, holding("staff", 12))?.dc).toBe(12);
+  expect(held(two, holding("own"))).toBeUndefined();
+
+  // The class grants spell 20 at DC 14. Another item can cast with the wearer's own DC.
+  expect(sources(build, [holding("staff", 12, 20)]).grants.get("local:spell:20")).toBeNull();
+  for (const wearer of [build, two]) {
+    expect(held(wearer, holding("staff", 12), holding("own"))).toBeNull();
+    expect(held(wearer, holding("own"), holding("staff", 12))).toBeNull();
+  }
+  expect(held(build, holding("staff", 12), holding("other", 13))).toBeNull();
+  expect(held(build, { ...holding("staff", 12), equipped: false })).toBeUndefined();
+});
+
 test("a hidden casting subclass cannot supply class or wand DCs, but base casting still can", () => {
   const item: PcInventoryRow = { rowId: "wand", itemId: 7, name: "Wand", quantity: 1, equipped: true,
     item: { name: "Wand", source: "HB" }, rules: { effects: [

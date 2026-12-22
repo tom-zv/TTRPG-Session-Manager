@@ -1,10 +1,10 @@
-@base:antimatter rifle|xdmg	bee48e35
+@base:antimatter rifle|xdmg	d0dddb88
 0001	S	v:name	antimatter rifle
 0002	S	d:cite	xdmg 73
 0003	S	v:category	ranged weapon
 0004	S	v:details.weaponCategory	martial
 0005	M				paraphrase
-0006	L	t:1.64f3831d~futuristic	yes	no	subtype
+0006	S	t:1.64f3831d~futuristic	yes
 0007	S	v:rarity	none
 0008	M				not checkable: the one stored field already holds another statement of this record
 0009	S	v:weightLb	10
@@ -32,14 +32,14 @@
 0030	S	d:damage	1d8 slashing
 0031	S	d:versatile	1d10 slashing
 0032	M				audit cross-check, not one stored fact
-@base:birdpipes|scag	2a5f0dd2
+@base:birdpipes|scag	26787f53
 0033	S	v:name	birdpipes
 0034	S	d:cite	scag 124
 0035	L	v:category	instrument	tool	subtype
 0036	S	v:rarity	none
 0037	S	t:6.53f6dccb+6.da0420b1~pan pipes or	yes
 0038	L	r:deity:1.0701cc5a:scag:1.0701cc5a~deity lliira	link	words only	inline-target
-@base:bolt|xphb	9066ff82
+@base:bolt|xphb	35557c01
 0039	S	v:name	bolt
 0040	S	d:cite	xphb 222
 0041	S	v:category	ammunition
@@ -79,14 +79,14 @@
 0073	S	v:details.range	20 60
 0074	S	d:damage	1d4 piercing
 0075	M				audit cross-check, not one stored fact
-@base:energy cell|xdmg	553dca79
+@base:energy cell|xdmg	658fe2cd
 0076	S	v:name	energy cell
 0077	S	d:cite	xdmg 72
 0078	L	v:category	firearm ammunition	ammunition	subtype
-0079	L	t:1.64f3831d~futuristic	yes	no	subtype
+0079	S	t:1.64f3831d~futuristic	yes
 0080	S	v:rarity	none
 0081	S	v:weightLb	0 5
-@base:firearm bullet|xphb	4bbd4cb2
+@base:firearm bullet|xphb	8f2ec637
 0082	S	v:name	firearm bullet
 0083	S	d:cite	xphb 222
 0084	S	v:category	ammunition
@@ -110,7 +110,7 @@
 0101	S	has:details.mastery:1.9086d046~mastery graze	yes
 0102	S	d:damage	1d10 slashing
 0103	M				audit cross-check, not one stored fact
-@base:hand crossbow|xphb	6a0720fd
+@base:hand crossbow|xphb	a25e8653
 0104	S	v:name	hand crossbow
 0105	S	d:cite	xphb 215
 0106	S	v:category	ranged weapon
@@ -173,7 +173,7 @@
 0160	S	v:details.range	20 60
 0161	S	d:damage	1d4 bludgeoning
 0162	M				audit cross-check, not one stored fact
-@base:longbow|xphb	96d7330a
+@base:longbow|xphb	bb977304
 0163	S	v:name	longbow
 0164	S	d:cite	xphb 215
 0165	S	v:category	ranged weapon
@@ -202,7 +202,7 @@
 0187	S	has:details.mastery:1.d21c8c8b~mastery sap	yes
 0188	S	d:damage	1d6 bludgeoning
 0189	M				audit cross-check, not one stored fact
-@base:needle|xphb	b74b108c
+@base:needle|xphb	96af6024
 0190	S	v:name	needle
 0191	S	d:cite	xphb 222
 0192	S	v:category	ammunition
@@ -236,7 +236,7 @@
 0218	S	v:details.armorClass	14
 0219	S	v:details.stealthDisadvantage	true
 0220	M				paraphrase
-@base:sling bullet|xphb	c3b7ac1c
+@base:sling bullet|xphb	a3f93b3b
 0221	S	v:name	sling bullet
 0222	S	d:cite	xphb 222
 0223	S	v:category	ammunition
@@ -324,11 +324,11 @@
 0299	S	t:6.48786f48+7.d81ea2c6~this metal band	yes
 0300	S	t:53.9f37325c~while wearing this	yes
 0301	M				no stored effect says this; it is description prose
-@named:assassin's blood|xdmg	62440a91
+@named:assassin's blood|xdmg	1312e4b8
 0302	S	v:name	assassin's blood
 0303	S	d:cite	xdmg 90
 0304	S	v:category	gear
-0305	L	t:1.603bff14~ingested	yes	no	poison-route
+0305	S	t:1.603bff14~ingested	yes
 0306	S	v:rarity	none
 0307	S	v:valueCp	15000
 0308	S	t:44.1e012e38~a creature subjected	yes
@@ -354,12 +354,12 @@
 0326	S	t:1.340ca71c+5.210154a6~1	yes
 0327	S	t:1.330ca589+5.42d54c91~6	yes
 0328	S	hc:99364fef~bejeweled conclave trinkets	yes
-@named:blast scepter|wdmm	c84f9b3b
+@named:blast scepter|wdmm	21eeb5b1
 0329	S	v:name	blast scepter
 0330	S	d:cite	wdmm 310
 0331	S	v:category	rod
 0332	S	t:10.6a83d71f~the blast scepter	yes
-0333	L	t:3.2af05cd0~sorcerer warlock wizard	yes	no	focus-classes
+0333	S	t:3.2af05cd0~sorcerer warlock wizard	yes
 0334	S	v:rarity	very rare
 0335	S	d:attunement	requires attunement
 0336	S	t:37.68e9f4cc~whoever is attuned	yes
@@ -368,7 +368,7 @@
 0339	S	t:6.77dfbcc0+6.a47921ed~whoever is attuned	yes
 0340	S	r:spell:1.43d4e618:phb:1.43d4e618~spell thunderwave	link
 0341	S	t:37.68e9f4cc~whoever is attuned	yes
-@named:bombard|aag	55d74d34
+@named:bombard|aag	24e32b15
 0342	S	v:name	bombard
 0343	S	d:cite	aag 26
 0344	L	v:category	spelljammer vessel	vehicle	subtype
@@ -513,7 +513,7 @@
 0476	S	t:6.6778e6dc+6.9856a949~once per turn	yes
 0477	S	t:6.4c0a1445+6.bb10128e~your weapon attacks	yes
 0478	M				no stored effect says this; it is description prose
-@named:camel|xphb	78461757
+@named:camel|xphb	08ff013d
 0479	S	v:name	camel
 0480	S	d:cite	xphb 229
 0481	B	t:6.a74bafa0~also printed in	yes	no	not-kept-on-purpose
@@ -553,13 +553,13 @@
 0513	S	t:6.4c1811c8+6.078fe016~while wearing this	yes
 0514	L	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link	words only	inline-target
 0515	M				audit cross-check, not one stored fact
-@named:copper zib|ggr	f22fe4d0
+@named:copper zib|ggr	96f78ebc
 0516	S	v:name	copper zib
 0517	S	d:cite	ggr 9
 0518	L	v:category	coin treasure	treasure	subtype
 0519	S	v:rarity	none
 0520	S	v:valueCp	1
-@named:deck of many more things|bmt	5daf7e48
+@named:deck of many more things|bmt	5f801b56
 0521	S	v:name	deck of many more things
 0522	S	d:cite	bmt 51
 0523	S	v:category	wondrous item
@@ -693,8 +693,8 @@
 0651	L	r:card:8.a179faf7:bmt:1.48b5725f~card void	link	words only	inline-target
 0652	L	r:card:8.74aa4cc5:bmt:1.59596f09~card warrior	link	words only	inline-target
 0653	L	r:card:8.70a869c5:bmt:1.f4b57e09~card well	link	words only	inline-target
-0654	L	r:item:4.032a6731:dmg:4.032a6731~item deck of many	link	words only	footnote
-0655	L	r:book:3.eaeb051b:dmg:3.eaeb051b~book dungeon master's guide	link	absent	footnote
+0654	S	r:item:4.032a6731:dmg:4.032a6731~item deck of many	link
+0655	L	r:book:3.eaeb051b:dmg:3.eaeb051b~book dungeon master's guide	link	words only	inline-target
 0656	M				no selector
 0657	S	r:spell:1.0a57c736:phb:1.0a57c736~spell wish	link
 0658	S	r:spell:2.6f0690c4:phb:2.6f0690c4~spell time stop	link
@@ -720,7 +720,7 @@
 0678	S	r:spell:2.0adda20c:phb:2.0adda20c~spell true resurrection	link
 0679	L	r:creature:1.d88ace3a:mm:1.d88ace3a~creature revenant	link	words only	inline-target
 0680	M				no selector
-@named:deck of many things|xdmg	90a726c1
+@named:deck of many things|xdmg	e990d7ad
 0681	S	v:name	deck of many things
 0682	S	d:cite	xdmg 250
 0683	S	v:category	wondrous item
@@ -822,7 +822,7 @@
 0778	S	r:item:1.714fe8f6:phb:1.714fe8f6~item shovel	link
 0779	S	r:item:2.16c2386f:phb:2.16c2386f~item light hammer	link
 0780	S	r:item:1.84542686:phb:1.457953af~item arrows	link
-@named:deck of several things|llk	ced65d8c
+@named:deck of several things|llk	b23e21cb
 0781	S	v:name	deck of several things
 0782	S	d:cite	llk 53
 0783	S	v:category	wondrous item
@@ -940,7 +940,7 @@
 0894	L	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	inline-target
 0895	M				no stored effect says this; it is description prose
 0896	M				no selector
-@named:eagle whistle|tftyp	938eab46
+@named:eagle whistle|tftyp	519a4d67
 0897	S	v:name	eagle whistle
 0898	S	d:cite	tftyp 228
 0899	S	v:category	wondrous item
@@ -958,7 +958,7 @@
 0910	S	v:rarity	common
 0911	S	t:51.415a5661~this small metal	yes
 0912	S	t:26.398c42de~when you fall	yes
-@named:goblin trike|wow	7ab58558
+@named:goblin trike|wow	3965faef
 0913	S	v:name	goblin trike
 0914	S	d:cite	wow 105
 0915	S	v:category	vehicle
@@ -976,7 +976,7 @@
 0927	S	t:7.da92d450~prerequisite renown 10+	yes
 0928	L	r:book:1.8686725c:wow:1.8686725c~book alchemy	link	words only	inline-target
 0929	S	t:7.da92d450~prerequisite renown 10+	yes
-@named:gold bar (5-pound)|xdmg	c201d03d
+@named:gold bar (5-pound)|xdmg	5aeefd0f
 0930	S	v:name	gold bar 5 pound
 0931	S	d:cite	xdmg 213
 0932	L	v:category	trade bar treasure	treasure	subtype
@@ -984,7 +984,7 @@
 0934	S	v:weightLb	5
 0935	S	v:valueCp	25000
 0936	M				paraphrase
-@named:grovelthrash (exalted)|egw	50f25f23
+@named:grovelthrash (exalted)|egw	5310bd15
 0937	S	v:name	grovelthrash exalted
 0938	S	d:cite	egw 275
 0939	S	v:category	melee weapon
@@ -1082,7 +1082,7 @@
 1028	S	t:84.15baa6c3~while holding this	yes
 1029	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
 1030	M				no stored effect says this; it is description prose
-@named:iggwilv's cauldron|wbtw	06b83c86
+@named:iggwilv's cauldron|wbtw	92156553
 1031	S	v:name	iggwilv's cauldron
 1032	S	d:cite	wbtw 209
 1033	S	v:category	wondrous item
@@ -1335,7 +1335,7 @@
 1271	L	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	inline-target
 1272	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	inline-target
 1273	M				no stored effect says this; it is description prose
-@named:luba's tarokka of souls|tce	43e88eea
+@named:luba's tarokka of souls|tce	c5b54271
 1274	S	v:name	luba's tarokka of souls
 1275	S	d:cite	tce 129
 1276	S	v:category	wondrous item
@@ -1463,7 +1463,7 @@
 1393	S	tn:16facf14:6::~d6 trinket	yes
 1394	M				no passage can be tied to the statement
 1395	M				no passage can be tied to the statement
-@named:pouch|xphb	15792754
+@named:pouch|xphb	69bdf141
 1396	S	v:name	pouch
 1397	S	d:cite	xphb 228
 1398	S	v:category	gear
@@ -1474,11 +1474,11 @@
 1403	M				paraphrase
 1404	S	t:6.bf7d2139+7.bf6fa523~a pouch holds	yes
 1405	M				audit cross-check, not one stored fact
-@named:powered armor|llk	3ebe4243
+@named:powered armor|llk	4cb12436
 1406	S	v:name	powered armor
 1407	S	d:cite	llk 56
 1408	S	v:category	heavy armor
-1409	L	t:1.64f3831d~futuristic	yes	no	subtype
+1409	S	t:1.64f3831d~futuristic	yes
 1410	M				judge and record disagree: the stored base is the other printing
 1411	S	v:rarity	legendary
 1412	S	d:attunement	requires attunement
@@ -1623,7 +1623,7 @@
 1545	L	r:table:5.3eee7fe0:xdmg:2.05c3e212~table minor beneficial	link	words only	inline-target
 1546	L	r:table:5.f6d68c2c:xdmg:2.9e28def6~table major beneficial	link	words only	inline-target
 1547	M				no selector
-@named:shield of the silver dragon|cos	a06ee3a7
+@named:shield of the silver dragon|cos	bc938983
 1548	S	v:name	shield of the silver dragon
 1549	S	d:cite	cos 68
 1550	M				summary of the name; no stored field holds it
@@ -1636,10 +1636,10 @@
 1557	S	t:23.14850643~while holding this	yes
 1558	M				cannot see raw-markup
 1559	S	t:33.99aebb47~a shield is	yes
-1560	L	r:adventure:5.4e48163c:cos:5.4e48163c~adventure curse of strahd	link	absent	raw-markup
+1560	L	r:adventure:5.4e48163c:cos:5.4e48163c~adventure curse of strahd	link	words only	inline-target
 1561	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	inline-target
 1562	M				summary of the armor; no stored field holds it
-@named:skyship|egw	c767972a
+@named:skyship|egw	1974c8a4
 1563	S	v:name	skyship
 1564	S	d:cite	egw 72
 1565	L	v:category	airship	vehicle	subtype
@@ -1698,7 +1698,7 @@
 1614	B	pin	as printed	with the record	not-kept-on-purpose
 1615	S	t:19.4c900a19~while this polished	yes
 1616	M				audit cross-check, not one stored fact
-@named:sword of zariel|bgdia	3bd2265e
+@named:sword of zariel|bgdia	69fca1d3
 1617	S	v:name	sword of zariel
 1618	S	d:cite	bgdia 226
 1619	S	v:category	melee weapon
@@ -1732,16 +1732,16 @@
 1647	S	t:6.c773fd8f+6.953827bf~your eyes become	yes
 1648	M				no selector
 1649	S	t:6.a5cc00c1+6.6cdb8672~you gain new	yes
-1650	L	tn:53a5d999:8::~d8 personality trait	yes	no	nested-table
+1650	S	tn:53a5d999:8::~d8 personality trait	yes
 1651	S	t:1.340ca71c+5.609c5017~1	yes
 1652	S	t:1.3d0cb547+5.427abe24~8	yes
-1653	L	tn:210b74a6:6::~d6 ideal	yes	no	nested-table
+1653	S	tn:210b74a6:6::~d6 ideal	yes
 1654	M				number not held: a stated number can change and the row still passes
 1655	M				number not held: a stated number can change and the row still passes
-1656	L	tn:8608d018:6::~d6 bond	yes	no	nested-table
+1656	S	tn:8608d018:6::~d6 bond	yes
 1657	M				number not held: a stated number can change and the row still passes
 1658	M				number not held: a stated number can change and the row still passes
-1659	L	tn:415bcdd3:6::~d6 flaw	yes	no	nested-table
+1659	S	tn:415bcdd3:6::~d6 flaw	yes
 1660	M				number not held: a stated number can change and the row still passes
 1661	M				number not held: a stated number can change and the row still passes
 1662	S	t:46.13389621~the sword sheds	yes
@@ -1753,7 +1753,7 @@
 1668	S	t:12.eb372d04~while holding the	yes
 1669	S	t:78.86401f99~zariel can destroy	yes
 1670	S	t:26.d81d16b5~if zariel is	yes
-1671	L	t:1.aaec1e46+2.6a9ecd9c+1.e7f89423+1.a10fee1d+1.9c901c9c+2.855e4847+2.d7ee85f3+2.a8462f2f+1.b99ab989+2.72712f7d+3.a7bc41f9~attunement	yes	no	nested-table
+1671	S	t:1.aaec1e46+2.6a9ecd9c+1.e7f89423+1.a10fee1d+1.9c901c9c+2.855e4847+2.d7ee85f3+2.a8462f2f+1.b99ab989+2.72712f7d+3.a7bc41f9~attunement	yes
 1672	L	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	inline-target
 1673	L	r:table:5.3eee7fe0:dmg:3.1e5e2fc3~table minor beneficial properties	link	words only	inline-target
 1674	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	inline-target
@@ -1778,7 +1778,7 @@
 1692	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
 1693	L	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	inline-target
 1694	M				audit cross-check, not one stored fact
-@named:the infernal machine of lum the mad|imr	e9821e1b
+@named:the infernal machine of lum the mad|imr	68702a33
 1695	S	v:name	the infernal machine of lum the mad
 1696	S	d:cite	imr 96
 1697	S	v:category	wondrous item
@@ -1889,7 +1889,7 @@
 1802	M				no selector
 1803	M				no stored effect says this; it is description prose
 1804	M				no stored effect says this; it is description prose
-@named:wand of wonder|xdmg	75ea190a
+@named:wand of wonder|xdmg	53034063
 1805	S	v:name	wand of wonder
 1806	S	d:cite	xdmg 322
 1807	S	v:category	wand
@@ -2394,7 +2394,7 @@
 2277	S	hc:8d4041f5+0e08f30e~curse	yes
 2278	S	r:spell:2.0f6703d7:phb:2.0f6703d7~spell remove curse	link
 2279	L	r:adventure:3.c8477a52:coa:3.c8477a52~adventure infernal item corruption	link	words only	inline-target
-@family:vicious +1 weapon|ai	49e0f1f6
+@family:vicious +1 weapon|ai	a47c4c34
 2280	S	v:name	vicious +1 weapon
 2281	S	d:cite	ai 149
 2282	M				summary of the rarity; no stored field holds it
@@ -2426,7 +2426,7 @@
 2307	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	inline-target
 2308	M				no selector
 2309	S	ef:kind=defense,mode=resist,value=acid~resistance to acid	yes
-@specific:enspelled weapon (level 2)|xdmg>musket|xphb	85125b86
+@specific:enspelled weapon (level 2)|xdmg>musket|xphb	c9a2ae66
 2310	S	v:name	enspelled level 2 musket
 2311	S	d:cite	xdmg 258
 2312	S	v:category	ranged weapon
@@ -2453,7 +2453,7 @@
 2333	M				no selector
 2334	M				no selector
 2335	M				no stored effect says this; it is description prose
-@specific:enspelled weapon (level 3)|xdmg>laser pistol|xdmg	9e5a0090
+@specific:enspelled weapon (level 3)|xdmg>laser pistol|xdmg	e6c7ac39
 2336	S	v:name	enspelled level 3 laser pistol
 2337	S	d:cite	xdmg 258
 2338	S	v:category	ranged weapon
@@ -2553,7 +2553,7 @@
 2429	M				no selector
 2430	M				no selector
 2431	M				no stored effect says this; it is description prose
-@specific:feywrought armor|bmt>hide armor|xphb	1cbedc2c
+@specific:feywrought armor|bmt>hide armor|xphb	6b23b8b9
 2432	S	v:name	feywrought hide armor
 2433	S	d:cite	bmt 67
 2434	S	v:category	medium armor
@@ -2574,7 +2574,7 @@
 2449	S	r:spell:1.1bf8cee6:phb:1.1bf8cee6~spell compulsion	link
 2450	M				no selector
 2451	M				summary of the armor; no stored field holds it
-@specific:hellfire weapon|bgdia>blowgun|xphb	3335fc7e
+@specific:hellfire weapon|bgdia>blowgun|xphb	90833cfd
 2452	S	v:name	hellfire blowgun
 2453	S	d:cite	bgdia 223
 2454	S	v:category	ranged weapon
@@ -2700,7 +2700,7 @@
 2569	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
 2570	M				no selector
 2571	M				audit cross-check, not one stored fact
-@specific:stirring dragon's wrath weapon|ftd>musket|xphb	b0b20717
+@specific:stirring dragon's wrath weapon|ftd>musket|xphb	65cb9cd5
 2572	S	v:name	stirring dragon's wrath musket
 2573	S	d:cite	ftd 25
 2574	S	v:category	ranged weapon

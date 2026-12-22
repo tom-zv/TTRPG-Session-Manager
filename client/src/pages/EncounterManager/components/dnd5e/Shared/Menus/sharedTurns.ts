@@ -24,6 +24,18 @@ export interface PrepTurn { key: string; group?: TurnGroup; members: DnD5eEntity
 export const dexterityOf = (member: DnD5eEntity, prep: PrepFacts | undefined): number | null =>
   (prep?.has(member.templateId) ? prep.get(member.templateId)?.dexterity : member.abilityScores?.dex) ?? null;
 
+/** Every Dexterity the board itself knows, as the server places a tie by. */
+export const boardFacts = (entities: readonly DnD5eEntity[]) =>
+  new Map(entities.map(member => [member.templateId, { dexterity: dexterityOf(member, undefined) }]));
+
+/** Adds a second turn. The last member of a turn that was shared leaves it in the same request, with its
+ * score and place. Null while anyone else is in it, the dead included. */
+export function secondTurnCommands(groups: readonly TurnGroup[], instanceId: number, initiative: number | null) {
+  const group = groups.find(entry => entry.memberIds.includes(instanceId));
+  if (group && group.memberIds.length > 1) return null;
+  return [...(group ? [{ type: "split" as const, memberIds: [instanceId] }] : []), { type: "addTurn" as const, instanceId, initiative }];
+}
+
 /** The creature, with its stable number while the board holds another copy. Neither a public name nor a GM label replaces it. */
 export function copyNames(entities: readonly DnD5eEntity[]) {
   const copies = new Map<number, number>();

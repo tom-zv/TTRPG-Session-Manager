@@ -151,7 +151,7 @@ const KindFields: React.FC<{ form: EffectForm; errors: Errors; set: (patch: Part
             {id => form.spellName ? (
               <span id={id} className={effectStyles.spell}>
                 {form.spellSource ? `${form.spellName} (${form.spellSource})` : form.spellName}{" "}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ spellName: "", spellSource: "", spellId: undefined })}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ spellName: "", spellSource: "", spellId: undefined, fixedRolls: undefined })}>
                   Change
                 </button>
               </span>

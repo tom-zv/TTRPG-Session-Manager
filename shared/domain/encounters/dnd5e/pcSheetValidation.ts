@@ -271,6 +271,15 @@ const playChoiceMap: Check = (value, path) => {
     if (error) return error;
   }
 };
+const levelFields = object<PcLevelRecord>({
+  level: integer(1, PC_LIMITS.level), classId: id,
+  hp: optional(object<NonNullable<PcLevelRecord["hp"]>>({ method: choices("max", "average", "roll", "manual"), value: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
+  rollOwed: optional(confirmed), spells: list(catalogId),
+});
+/** A recorded gain is in the maximum, so its level cannot owe a roll as well. */
+const levelRecord: Check = (value, path) => levelFields(value, path)
+  ?? (isInput(value) && value.hp !== undefined && value.rollOwed !== undefined
+    ? issue(`${path}.rollOwed`, "A level with recorded hit points owes no roll.") : undefined);
 const build = object<PcBuild>({
   version: choices(PC_SHEET_VERSION), startingClassId: optional(id), classes: list(pcClass, PC_LIMITS.level),
   species: optional(buildOrigin), lineage: optional(shortText), background: optional(buildOrigin),
@@ -303,11 +312,7 @@ const build = object<PcBuild>({
   rest: optional(object({ keepExhaustion: optional(flag), keepTempHp: optional(flag) })),
   featurePlacements: optional(list(object({ key: text(PC_LIMITS.text, true), hidden: optional(flag), level: optional(integer(1, PC_LIMITS.level)) }))),
   playChoices: optional(object({ actions: optional(playChoiceMap), limitedUses: optional(playChoiceMap) })),
-  levels: optional(list(object<PcLevelRecord>({
-    level: integer(1, PC_LIMITS.level), classId: id,
-    hp: optional(object<NonNullable<PcLevelRecord["hp"]>>({ method: choices("max", "average", "roll", "manual"), value: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
-    spells: list(catalogId),
-  }), PC_LIMITS.level)),
+  levels: optional(list(levelRecord, PC_LIMITS.level)),
   originScores: optional(object<PcOriginScores>({
     method: choices("array", "pointBuy", "manual"),
     base: object<PcOriginScores["base"]>(Object.fromEntries(ABILITY_KEYS.map(key => [key, integer(1, 30)])) as Record<PcAbility, Check>),

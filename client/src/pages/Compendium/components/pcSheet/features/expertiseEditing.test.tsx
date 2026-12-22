@@ -109,7 +109,7 @@ describe("F3-R2: Expertise edited in Features", () => {
 });
 
 // 02-R5/R6: a changed skill or tool answer in Features is acquired with its new pick's line, so the save grants and judges
-// it like Expertise; the server releases what the replaced pick gave (pcAcquire.int.test.ts).
+// it like Expertise; the server releases what the replaced pick gave (pcAcquireTraining.int.test.ts).
 describe("02-R5: a changed proficiency answer edited in Features", () => {
   const SKILLED = realOption("feat", "Skilled");
   const SKILLED_FEATURE = "feature-skilled" as PcFeatureId;

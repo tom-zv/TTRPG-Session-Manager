@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { state } from "../testSupport.js";
+import { state, withExtraTurn } from "../testSupport.js";
 import { rollPrepHp, rollPrepInitiative } from "./prep.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
 
@@ -54,6 +54,18 @@ test("Missing initiative never assumes a default modifier or rolls for a PC", ()
   for (const template of [{ role: "npc", dexterity: null }, { role: "pc", dexterity: 18 }] as const) {
     expect(rollPrepInitiative(board, 0, new Map([[100, template]]), "missing", noRoll)).toBeNull();
   }
+});
+
+test("Each blank turn of one combatant rolls on its own, and an entered one keeps its total", () => {
+  const templates = new Map([[100, { role: "creature", dexterity: 14 }]] as const);
+  let board = withExtraTurn(normalizeRoster(state(1, { phase: "setup" })), 0, null);
+  expect(rollPrepInitiative(board, 0, templates, "missing", noRoll)).toBe(20);
+  expect(rollPrepInitiative(board, 0, templates, "missing", () => 5, true)).toBe(7);
+  board = applyRosterChange(board, { type: "initiative", instanceId: 0, initiative: null })!;
+  board = applyRosterChange(board, { type: "initiative", instanceId: 0, initiative: 0, extra: true })!;
+  expect(rollPrepInitiative(board, 0, templates, "missing", noRoll, true)).toBe(0);
+  expect(rollPrepInitiative(board, 0, templates, "missing", () => 5)).toBe(7);
+  expect(rollPrepInitiative(normalizeRoster(state(1)), 0, templates, "missing", noRoll, true)).toBeNull();
 });
 
 test("A PC sharing an NPC's turn keeps the group out of missing rolls and deliberate rerolls", () => {

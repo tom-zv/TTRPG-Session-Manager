@@ -4,6 +4,9 @@
    ============================================================ */
 
 .audioItemListView {
+    /* Playlist covers grow with the window: about six rows fit the panel before it scrolls. */
+    --playlist-cover-size: clamp(3.5rem, 10vh, 7rem);
+
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
@@ -93,7 +96,7 @@
    The cover is the playlist's image or its hue gradient. An overlay darkens it to carry bouncing
    bars while the playlist plays, and the play or pause glyph on hover and keyboard focus. */
 .colArt {
-    width: 3.75rem;
+    width: calc(var(--playlist-cover-size) + 1rem);
 }
 
 .playlistArt {
@@ -111,8 +114,9 @@
 }
 
 .playlistArtTile {
-    --playlist-art-size: 2.75rem;
+    --playlist-art-size: var(--playlist-cover-size);
 
+    border-radius: inherit;
     box-shadow:
         inset 0 0 0 1px rgb(255 255 255 / 0.08),
         0 2px 6px rgb(0 0 0 / 0.3);
@@ -126,7 +130,7 @@
     border-radius: inherit;
     background: color-mix(in srgb, var(--bg-deep) 55%, transparent);
     color: var(--text-primary);
-    font-size: var(--fs-lg);
+    font-size: var(--fs-2xl);
     opacity: 0;
     transition: opacity var(--transition-fast) ease;
 }
@@ -137,7 +141,7 @@
 
 .playlistArtEqualizer {
     color: var(--playlist-highlight);
-    font-size: var(--fs-lg);
+    font-size: var(--fs-2xl);
 }
 
 .playlistArt:is([data-playing], :focus-visible) .playlistArtOverlay {
@@ -204,7 +208,7 @@
     padding: 0;
     border-radius: var(--radius-sm);
     color: var(--text-primary);
-    font-size: var(--fs-md);
+    font-size: var(--fs-lg);
     font-weight: var(--fw-medium);
     line-height: var(--lh-tight);
     text-align: start;

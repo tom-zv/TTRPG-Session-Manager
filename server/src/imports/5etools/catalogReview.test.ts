@@ -13,7 +13,7 @@ const official = dnd5eEntityWriteDbToOfficial(live);
 const provenance = { official, page: null, source: live.source, importKey: live.import_key, revision: live.import_revision };
 const review: CatalogReview = {
   importKey: live.import_key, importRevision: "a", source: live.source, statBlockHash: statBlockHash(official),
-  approvedIcon: "GiHolySymbol", approvedRoles: [{ role: "Support", evidence: " Divine Aid " }],
+  approvedIcon: "GiHolySymbol", approvedRoles: [{ role: "Support", evidence: " Divine Aid ", cites: "Divine Aid" }],
 };
 
 test("a matching official snapshot cannot authorize a different live block or an excluded creature", () => {
@@ -30,9 +30,9 @@ test("a matching official snapshot cannot authorize a different live block or an
 
 test("invalid secondary evidence or a repeated role withdraws the pair without losing reviewed art", () => {
   for (const approvedRoles of [
-    [{ role: "Support", evidence: "Divine Aid" }, { role: "Controller", evidence: "Gaze" }],
-    [{ role: "Support", evidence: "Divine Aid" }, { role: "Support", evidence: "Heal an ally." }],
-    [{ role: "Support", evidence: " " }],
+    [{ role: "Support", evidence: "Divine Aid", cites: "Divine Aid" }, { role: "Controller", evidence: "Gaze", cites: "Gaze" }],
+    [{ role: "Support", evidence: "Divine Aid", cites: "Divine Aid" }, { role: "Support", evidence: "Heal an ally.", cites: "Heal an ally." }],
+    [{ role: "Support", evidence: " ", cites: "" }],
   ] satisfies CatalogReview["approvedRoles"][]) {
     expect(catalogChange(null, provenance, { ...review, approvedRoles }, live)).toEqual({
       revision: 1, icon: expect.objectContaining({ value: "GiHolySymbol" }),

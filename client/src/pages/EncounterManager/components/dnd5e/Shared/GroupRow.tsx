@@ -9,6 +9,7 @@ import { CreatureMark } from "./DnD5eEntityRow/CreatureMark.js";
 // Keep roster styles before the menus and trays, independent of the mark shared with Compendium.
 import "./DnD5eEntityRow/DnD5eEntityRow.module.css";
 import { EditableField } from "src/components/FormControls/index.js";
+import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
@@ -23,6 +24,8 @@ type Slot = { group?: TurnGroup; members: DnD5eEntity[] };
 /** `share` opens the reviewed changes of preparation in place of the live board's direct ones. */
 export type RosterContext = {
   version: number; slots: Slot[]; index: number;
+  /** The board itself, for changes that move whole turns or show what they lead to. */
+  encounter?: DnD5eEncounter;
   prep?: { facts: PrepFacts | undefined; share: (request: SharedTurnRequest) => void };
 };
 
@@ -58,9 +61,11 @@ type Props = {
   hpControls?: boolean;
   /** GM only: with the roster's version, the menus of the group and of each tile. */
   menus?: { actions: DnD5eEncounterActions; roster: RosterContext };
+  /** The shared score in the running fight, with its editor. */
+  score?: ReactNode;
 };
 
-export function GroupRow({ group, members, active, targets, selectedId, onSelect, renderRow, onMoveToGrave, onMarkReaction, hpControls, menus }: Props) {
+export function GroupRow({ group, members, active, targets, selectedId, onSelect, renderRow, onMoveToGrave, onMarkReaction, hpControls, menus, score }: Props) {
   const board = useContext(EffectBoard);
   const [layout, setLayout] = useState<"Tiles" | "Rows">();
   const [folded, setFolded] = useState(false);
@@ -82,8 +87,8 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
   return (
     <section data-turn-group={group.id} aria-label={group.name} className={styles.group} data-active={active || undefined}>
       <div ref={headerRef} className={styles.header}>
-        <span className={styles.initiative} aria-label="Group initiative">
-          {menus ? <EditableField type="number" value={group.initiative} min={-10} max={50} compact
+        <span className={styles.initiative} aria-label="Group initiative" inert={!!targets?.draft}>
+          {score ? score : menus ? <EditableField type="number" value={group.initiative} min={-10} max={50} compact
             key={menus.roster.version} aria-label="Group initiative"
             displayClassName={styles.initiativeDisplay} inputClassName={styles.initiativeInput}
             onChange={initiative => void menus.actions.roster.apply(menus.roster.version, { type: "initiative", instanceId: members[0].instanceId, initiative })} />

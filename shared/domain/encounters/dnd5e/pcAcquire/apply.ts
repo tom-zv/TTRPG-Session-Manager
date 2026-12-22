@@ -8,11 +8,11 @@ import {
   pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
   updateOwnerOrigin,
 } from "./origins.js";
-import { bindSpell, castingAbility, castsWithClass, grantedSpell, ownSource, pcClassSpellSources, selectedCastingChoice, spellLine, withRules } from "./casting.js";
+import { bindSpell, castingAbility, castsWithClass, grantedSpell, ownSource, pcClassSpellSources, pcGivenBranch, selectedCastingChoice, spellLine, withRules } from "./casting.js";
 import { pcChoiceDefinition, selectedBranches } from "./branches.js";
 import { pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { fixedLineKey, PC_AWARD_MARK, PC_RANK_MARK, pcGrantMark, pcTrainingMark, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
+import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcTrainingMark, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
 import { pcReconcileTraits, recordTrait } from "./traits.js";
 import { linkCosts, pcManualClassPool, pcWithFeatureMarks, withoutLostPoolLinks } from "./pools.js";
 import { pcSpeciesLineageIds, speciesLineage } from "./lineage.js";
@@ -155,7 +155,10 @@ export function applyAcquireLines(
         entity = { ...entity, abilityScores: {
           ...entity.abilityScores, [apply.ability]: Math.min(30, Math.max(1, entity.abilityScores[apply.ability] + apply.amount)),
         } };
-        build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], apply.mark] }));
+        build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [
+          ...(origin.applied ?? []).filter(mark => !isPcCappedMarkOf(mark, apply.mark)), apply.mark,
+          ...(apply.capped ? [pcCappedMark(apply.ability, apply.amount)] : []),
+        ] }));
         break;
       case "feature": {
         const detail = data.options.get(apply.optionId);
@@ -210,7 +213,7 @@ export function applyAcquireLines(
         const added: PcSpell = book ? { ...copy, availability: "preparable", inSpellbook: true } : grantedSpell(copy, apply.spell, source, entry);
         build = bindSpell(build, owner, option, added, line, apply.spell, entry);
         const basis = apply.spell.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
-        const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, apply.spell.branch);
+        const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, pcGivenBranch(option, owner, apply.spell.branch));
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], mark] }));
         build = { ...build, spellSources: replaceWhere(build.spellSources, entry => entry.id === sourceId, entry => ({
           ...entry, ...(book ? { ritualFromSpellbook: true } : {}), spells: [...entry.spells, added],
@@ -285,7 +288,7 @@ export function applyAcquireLines(
       feature => ({ ...feature, choices: feature.choices.filter(keep) })) };
   }
   if (owner && (option.metadata.spellGroups?.length || option.choices.some(isPcBookChoice))) {
-    build = pcReconcileSpellGrants(context.build, build);
+    build = pcReconcileSpellGrants(context.build, build, { ref: owner, option });
   }
   return pcReconcileTraits(context.build, { build: linkCosts(context.build, withoutLostPoolLinks(context.build, build)), entity });
 }

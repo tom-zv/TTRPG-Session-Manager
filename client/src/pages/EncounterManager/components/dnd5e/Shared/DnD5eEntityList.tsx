@@ -2,12 +2,18 @@ import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { useOrderedEntities } from "../../../hooks/dnd5e/useOrderedEntities.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { currentSlot, isExtraTurn, slotEntered, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { LinkedTurn } from "./LinkedTurn.js";
+import { ScoreButton } from "./ScoreEditor.js";
+import { shownScore } from "./turnText.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { DnD5eEntityRow } from "./DnD5eEntityRow/DnD5eEntityRow.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { GroupRow, rosterSlots, type RosterContext } from "./GroupRow.js";
-import type { TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { SlotId, TurnGroup, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import styles from "./DnD5eEntityList.module.css";
 
 type EntityListProps = {
@@ -18,7 +24,11 @@ type EntityListProps = {
   nominateSource?: (id: number) => void;
   groups?: TurnGroup[];
   rosterVersion?: number;
+  /** The GM's scores stay in place while the board cannot be changed, so an open editor keeps its draft. */
+  scoresHeld?: boolean;
   initiativeOrder: number[];
+  /** The board behind these rows, for second turns, the acting position and live score edits. */
+  encounter?: DnD5eEncounter;
   currentTurn?: number;
   mode: "edit" | "live";
   actions: DnD5eEncounterActions;
@@ -44,6 +54,9 @@ type EntityListProps = {
   bottomAdornment?: React.ReactNode;
 };
 
+/** A full row or group, or the link that stands for a second turn. */
+type Line = { slot: ReturnType<typeof rosterSlots>[number]; index: number } | { turn: TurnSlot; member: DnD5eEntity };
+
 // Tiles can also have an expanded detail row. Count each visible instance once.
 function visibleOrder(root: HTMLElement) {
   return [...new Set([...root.querySelectorAll<HTMLElement>("[data-roster-target]")]
@@ -58,7 +71,9 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   nominateSource,
   groups,
   rosterVersion,
+  scoresHeld = false,
   initiativeOrder,
+  encounter,
   currentTurn,
   mode,
   actions,
@@ -109,6 +124,29 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   const targets = readOnly ? undefined : boardTargets;
   const slots = React.useMemo(() => rosterSlots(orderedEntities, gmView ? groups : undefined),
     [orderedEntities, gmView, groups]);
+  const board = React.useMemo(() => mode === "live" && encounter
+    ? rosterState({ ...encounter, entityStates: encounter.entities }) : undefined, [mode, encounter]);
+  const acting = board && currentSlot(board);
+  // Second turns stand between the rows at their own place in the order. A member's row is never repeated.
+  const lines = React.useMemo((): Line[] => {
+    const full: Line[] = slots.map((slot, index) => ({ slot, index }));
+    if (!board?.roster.extraTurns?.length) return full;
+    const visible = new Map(orderedEntities.map(member => [member.instanceId, member]));
+    const placed = turnSlots(board).flatMap((turn): Line[] => {
+      if (!isExtraTurn(turn.id)) return full.filter(line => "slot" in line && line.slot.members.some(member => turn.memberIds.includes(member.instanceId)));
+      const member = visible.get(turn.memberIds[0]);
+      return member ? [{ turn, member }] : [];
+    });
+    return [...placed, ...full.filter(line => !placed.includes(line))];
+  }, [slots, board, orderedEntities]);
+  const editable = canMutate && rosterVersion !== undefined;
+  const scoreOf = (slotId: SlotId, member?: DnD5eEntity) => encounter?.phase === "running" && mode === "live" && (editable || scoresHeld)
+    ? <ScoreButton encounter={encounter} slotId={slotId} member={member} actions={actions} held={!editable} /> : undefined;
+  const locate = useCallback((id: number) => {
+    const row = rowsRef.current?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`);
+    row?.scrollIntoView?.({ block: "nearest" });
+    (row?.querySelector<HTMLElement>("[data-roster-target]") ?? row)?.focus({ preventScroll: true });
+  }, []);
 
   return (
     <div className={styles.entityList}>
@@ -149,18 +187,29 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
               {entities.length ? "No entities remain in initiative." : "No entities in this encounter yet."}
             </p>
           )}
-          {slots.map((slot, index) => {
-            const active = currentTurn !== undefined && slot.members.some(member => member.instanceId === initiativeOrder[currentTurn]);
-            const roster: RosterContext | undefined = canMutate && rosterVersion !== undefined
-              ? { version: rosterVersion, slots, index } : undefined;
+          {lines.map(line => {
+            if ("turn" in line) {
+              const { turn, member } = line;
+              const score = scoreOf(turn.id, member);
+              return <LinkedTurn key={turn.id} slotId={turn.id} member={member} gm={gmView} active={acting?.id === turn.id}
+                scoreText={shownScore(slotEntered(board!, turn) ? turn.initiative : null)} locate={locate}
+                score={score && <span inert={!!targets?.draft}>{score}</span>} />;
+            }
+            const { slot, index } = line;
+            // During a second turn the link is the acting position, and the full row is not.
+            const second = !!acting && isExtraTurn(acting.id);
+            const active = !second && currentTurn !== undefined && slot.members.some(member => member.instanceId === initiativeOrder[currentTurn]);
+            const roster: RosterContext | undefined = editable
+              ? { version: rosterVersion, slots, index, encounter } : undefined;
             const renderRow = (entity: DnD5eEntity, select = onSelectEntity) => (
               <DnD5eEntityRow
                 key={entity.instanceId}
                 targets={targets}
                 tempEditor={targets}
                 entity={entity}
-                isActive={playerActiveIds?.includes(entity.instanceId) ?? active}
+                isActive={playerActiveIds ? !second && playerActiveIds.includes(entity.instanceId) : active}
                 roster={roster}
+                score={scoreOf(slot.group ? `group:${slot.group.id}` : `actor:${entity.instanceId}`, entity)}
                 isSelected={entity.instanceId === selectedEntityId}
                 mode={mode}
                 actions={actions}
@@ -183,7 +232,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
             return slot.group
               ? <GroupRow key={`group:${slot.group.id}`} group={slot.group} members={slot.members}
                   targets={targets} active={active} selectedId={selectedEntityId}
-                  onSelect={onSelectEntity} renderRow={renderRow}
+                  onSelect={onSelectEntity} renderRow={renderRow} score={scoreOf(`group:${slot.group.id}`)}
                   onMoveToGrave={gmView && canMutate && mode === "live" && !readOnly ? id => actions.combat.moveToGrave(id) : undefined}
                   onMarkReaction={gmView && mode === "live" && !readOnly ? (id, used) => actions.combat.setReactionUsed(id, used) : undefined}
                   hpControls={gmView && canMutate && mode === "live" && !readOnly}

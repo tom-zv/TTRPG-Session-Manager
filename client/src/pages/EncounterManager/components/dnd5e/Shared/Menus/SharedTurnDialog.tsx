@@ -22,7 +22,7 @@ export function SharedTurnDialog({ request, encounter, facts, actions, applied, 
   cancel: () => void;
 }) {
   const [opened, setOpened] = useState(encounter);
-  // Everyone as first reviewed, including those who arrived on a later board, by the name they had then.
+  // Members of the review by the name and placement they had when they first belonged to it.
   const first = useRef(new Map<number, { name: string; inReserve: boolean }>());
   const reviewed = useRef(new Set<number>());
   const [gone, setGone] = useState<ReadonlyMap<number, string>>(new Map());
@@ -32,9 +32,9 @@ export function SharedTurnDialog({ request, encounter, facts, actions, applied, 
     for (const id of ids) reviewed.current.add(id);
     const { nameOf } = copyNames(opened.entities);
     for (const member of opened.entities) {
-      if (!first.current.has(member.instanceId)) first.current.set(member.instanceId, { name: nameOf(member), inReserve: !!member.inReserve });
+      if (reviewed.current.has(member.instanceId) && !first.current.has(member.instanceId)) first.current.set(member.instanceId, { name: nameOf(member), inReserve: !!member.inReserve });
     }
-    setGone(new Map([...first.current].filter(([id]) => reviewed.current.has(id)).flatMap(([id, member]) => {
+    setGone(new Map([...first.current].flatMap(([id, member]) => {
       const now = encounter.entities.find(other => other.instanceId === id);
       const where = !now ? "was removed" : now.inGrave ? "is in the grave now"
         : !!now.inReserve === member.inReserve ? undefined : now.inReserve ? "is in reserve now" : "is on the opening board now";

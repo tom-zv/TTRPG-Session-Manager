@@ -8,7 +8,7 @@ import { pcBuildOrigin, pcCatalogOrigin } from 'shared/domain/encounters/dnd5e/p
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
-import { pcTotalLevel } from 'shared/domain/encounters/dnd5e/pcLevels.js';
+import { asiFeatId, pcTotalLevel } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
@@ -989,4 +989,395 @@ test('a WoW-only import hides a Demon Hunter style paragraph naming a filtered f
   const heading = await detail(idOf('classFeature', 'Fighting Style'));
   expect(heading.sections.map(section => section.text)).toEqual(['Choose a style.']);
   expect(JSON.stringify(heading)).not.toContain('Druidic Warrior');
+});
+
+// Entries trimmed to what the importer reads, with the pinned 5etools improvement texts (01b77a4f).
+const IMPROVE = 'you can increase one ability score of your choice by 2, or you can increase two ability scores of your choice by 1. As normal, you can\'t increase an ability score above 20 using this feature.';
+const awardInputs = () => {
+  const asi = (className: string, classSource: string, levels: number[], entries: (level: number) => string[], source = classSource) =>
+    levels.map(level => ({ name: 'Ability Score Improvement', source, className, classSource, level, entries: entries(level) }));
+  const classOf = (name: string, source: string, levels: number[], extra: Record<string, unknown> = {}) => ({
+    name, source, hd: { number: 1, faces: 8 }, classFeatures: levels.map(level => `Ability Score Improvement|${name}|${source}|${level}`), ...extra,
+  });
+  const from = ['str', 'dex', 'con'];
+  return {
+    optionalFeatures: { optionalfeature: [] }, itemsBase: { baseitem: [] }, items: { item: [] },
+    races: { race: [{ name: 'Dwarf', source: 'XPHB', edition: 'one', size: ['M'], speed: 30, entries: [{ name: 'Dwarven Toughness', entries: ['Hardy.'] }] }] },
+    backgrounds: { background: [{ name: 'Soldier', source: 'XPHB', edition: 'one', ability: [{ choose: { weighted: { from, weights: [2, 1] } } }] }] },
+    feats: { feat: [
+      { name: 'Ability Score Improvement', source: 'XPHB', category: 'G', entries: ['Increase your scores.'] },
+      { name: 'Actor', source: 'XPHB', category: 'G', ability: [{ cha: 1 }], entries: ['Mimicry.'] },
+      { name: 'Boon of Fate', source: 'XPHB', category: 'EB', ability: [{ choose: { from }, max: 30 }], entries: ['Fate.'] },
+    ] },
+    classFiles: [
+      { file: 'class/cleric.json', data: {
+        class: [
+          classOf('Cleric', 'PHB', [4, 8]),
+          classOf('Cleric', 'XPHB', [4], { edition: 'one',
+            classFeatures: ['Ability Score Improvement|Cleric|XPHB|4', 'Epic Boon|Cleric|XPHB|19'],
+            featProgression: [{ name: 'Epic Boon', category: ['EB'], progression: { 19: 1 } }] }),
+        ],
+        classFeature: [
+          ...asi('Cleric', 'PHB', [4, 8], level => [`When you reach ${level}th level, ${IMPROVE}`, 'If your DM allows the use of feats, you may instead take a {@5etools feat|feats.html}.']),
+          ...asi('Cleric', 'XPHB', [4], () => ['You gain the {@feat Ability Score Improvement|XPHB} feat or another feat of your choice for which you qualify.']),
+          { name: 'Epic Boon', source: 'XPHB', className: 'Cleric', classSource: 'XPHB', level: 19, entries: ['You gain an Epic Boon feat or another feat of your choice for which you qualify.'] },
+        ],
+      } },
+      { file: 'class/sidekick.json', data: {
+        class: [classOf('Expert Sidekick', 'TCE', [4])],
+        classFeature: asi('Expert Sidekick', 'TCE', [4], level => [`{@i ${level}th-level Expert feature}`,
+          'At 4th level and again at 8th, 10th, 12th, 16th, and 19th level, the sidekick increases one ability score of your choice by 2.']),
+      } },
+      { file: 'class/mystic.json', data: {
+        class: [classOf('Mystic', 'UATheMysticClass', [4])],
+        classFeature: asi('Mystic', 'UATheMysticClass', [4], () => [`When you reach 4th level, and again at 8th, 12th, 16th, and 19th level, ${IMPROVE}`]),
+      } },
+    ],
+  };
+};
+
+describe('score awards through the real import, build save and reload', () => {
+  type Raise = Partial<Record<'str' | 'dex' | 'con' | 'wis', number>>;
+
+  async function awards(scores: Partial<DnD5eEntityDetails['abilityScores']> = {}) {
+    const plan = buildPcCatalogImportPlan(awardInputs(), createSourceFilter({ exclude: [], includeReprinted: true }));
+    const made = await setup(plan);
+    const { http, gm, player, campaign, detail, sorted } = made;
+    const optionOf = (kind: string, name: string, source: string) => {
+      const row = sorted.find(entry => entry.kind === kind && entry.name === name && entry.source === source)!;
+      return detail(row.id as number);
+    };
+    const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name: 'Oren', size: 'medium', ac: 18, hp: 10, speed: 30, imageUrl: null,
+      abilityScores: { str: 15, dex: 10, con: 15, int: 8, wis: 15, cha: 12, ...scores },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const read = async () => (await asToken(http.get(url()), gm.token).expect(200)).body as PcSheet;
+    let sheet = await read();
+    const put = (body: object) => asToken(http.put(url('/build')), gm.token).send({ expectedRevision: sheet.revisions.build, ...body });
+    const save = async (body: object) => {
+      const response = await put(body);
+      expect(response.body.details ?? []).toEqual([]);
+      expect(response.status).toBe(200);
+      sheet = await read();
+      return sheet;
+    };
+    const feat = await optionOf('feat', 'Ability Score Improvement', 'XPHB');
+    const catalog = new Map<number, PcCatalogOptionDetail>();
+    for (const row of sorted) catalog.set(row.id as number, await detail(row.id as number));
+    /** Whether the level's feature links the feat, which makes the Level stop ask for one in its place. */
+    const linksFeat = (optionId: number) => catalog.get(optionId)?.references.some(reference => reference.option.id === feat.id) ?? false;
+
+    /** One level as the Level stop saves it: the class line and everything it gives but the improvement itself. */
+    const levelUp = async (option: PcCatalogOptionDetail) => {
+      const classes = sheet.build.classes;
+      const held = classes.find(entry => entry.origin.catalogId === option.id);
+      const classId = held?.id ?? `class-${classes.length + 1}` as PcBuild['classes'][number]['id'];
+      const total = pcTotalLevel(sheet.build) + 1;
+      const level = (held?.level ?? 0) + 1;
+      const build: PcBuild = {
+        ...sheet.build, startingClassId: sheet.build.startingClassId ?? classId,
+        classes: held ? classes.map(entry => entry.id === classId ? { ...entry, level } : entry)
+          : [...classes, { id: classId, origin: pcBuildOrigin(option), level, hitDie: 8 }],
+        levels: [...sheet.build.levels ?? [], { level: total, classId, hp: total === 1 ? { method: 'max', value: 8 } : { method: 'average', value: 5 }, spells: [] }],
+      };
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, classId, characterLevel: total })
+        .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked
+          && !(line.apply.kind === 'feature' && linksFeat(line.apply.optionId))).map(line => line.key);
+      const con = Math.floor((sheet.entity.abilityScores.con - 10) / 2);
+      await save({ build, entity: { hp: total === 1 ? 8 + con : sheet.entity.hp + 5 + con }, acquire: [{ optionId: option.id, classId, classLevel: level, keys }] });
+    };
+    /** The improvement taken at the level just reached, as the "Choose a feat" row saves it. */
+    const improve = async (raise: Raise) => {
+      const total = pcTotalLevel(sheet.build);
+      const featureId = asiFeatId(total) as PcBuild['features'][number]['id'];
+      const selections = [{ key: 'ability-1', distribution: Object.values(raise), selections: Object.entries(raise).map(([key, weight]) => ({ key, label: key, weight })) }];
+      const build: PcBuild = { ...sheet.build, features: [...sheet.build.features,
+        { id: featureId, name: feat.name, source: pcCatalogOrigin(feat), category: 'feat', paragraphs: [], choices: [], acquiredAtLevel: total }] };
+      const keys = resolveAcquirePlan(feat, { build, entity: sheet.entity, characterLevel: total, featureId, selections })
+        .lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      await save({ build, acquire: [{ optionId: feat.id, featureId, selections, keys }] });
+    };
+    const undo = async (fromLevel: number) => {
+      const plan = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel }, catalog);
+      await save({ build: plan.build, entity: plan.entity });
+    };
+    const hide = (optionId: number) => asToken(http.put(`/api/dnd5e/pc-options/${optionId}/visibility?campaignId=${campaign.id}`), gm.token)
+      .send({ scope: 'campaign', hidden: true }).expect(200);
+    return { sheet: () => sheet, read, put, save, levelUp, improve, undo, linksFeat, optionOf, hide };
+  }
+
+  test('Oren, a 2014 Cleric, takes it at 4 and 8, keeps each increase through a reload, and Undo takes back only the latest', async () => {
+    const made = await awards();
+    const [cleric, dwarf] = [await made.optionOf('class', 'Cleric', 'PHB'), await made.optionOf('species', 'Dwarf', 'XPHB')];
+    await made.save({ build: { ...made.sheet().build, species: pcBuildOrigin(dwarf) }, acquire: [{ optionId: dwarf.id, keys: resolveAcquirePlan(dwarf,
+      { build: { ...made.sheet().build, species: pcBuildOrigin(dwarf) }, entity: made.sheet().entity, characterLevel: 1 }).lines.filter(line => line.apply && !line.unticked).map(line => line.key) }] });
+    for (let level = 1; level <= 4; level++) await made.levelUp(cleric);
+
+    await made.improve({ con: 1, wis: 1 });
+    // d8: 8 + 3 × 5 = 23, Constitution 16 gives +3 at 4 levels = 12, Dwarven Toughness +4.
+    expect((await made.read()).entity).toMatchObject({ hp: 39, abilityScores: { con: 16, wis: 16 } });
+
+    for (let level = 5; level <= 8; level++) await made.levelUp(cleric);
+    await made.improve({ wis: 2 });
+    expect((await made.read()).entity.abilityScores).toMatchObject({ con: 16, wis: 18 });
+
+    await made.undo(8);
+    expect(made.sheet().entity.abilityScores).toMatchObject({ con: 16, wis: 16 });
+    await made.undo(4);
+    expect(made.sheet().entity).toMatchObject({ hp: 27, abilityScores: { con: 15, wis: 15 } });
+  });
+
+  test('two classes reaching their improvement at different character levels keep an increase each', async () => {
+    const made = await awards();
+    const [cleric, sidekick] = [await made.optionOf('class', 'Cleric', 'PHB'), await made.optionOf('class', 'Expert Sidekick', 'TCE')];
+    for (let level = 1; level <= 4; level++) await made.levelUp(cleric);
+    await made.improve({ str: 2 });
+    for (let level = 1; level <= 4; level++) await made.levelUp(sidekick);
+    await made.improve({ str: 1, dex: 1 });
+    expect((await made.read()).entity.abilityScores).toMatchObject({ str: 18, dex: 11 });
+    await made.undo(8);
+    expect(made.sheet().entity.abilityScores).toMatchObject({ str: 17, dex: 10 });
+  });
+
+  test('the sidekick\'s and Mystic\'s features link the feat', async () => {
+    const made = await awards();
+    const mystic = await made.optionOf('class', 'Mystic', 'UATheMysticClass');
+    const link = async (name: string, source: string) => (await made.optionOf('classFeature', name, source)).id;
+    for (const source of ['PHB', 'TCE', 'UATheMysticClass']) expect(made.linksFeat(await link('Ability Score Improvement', source))).toBe(true);
+    for (let level = 1; level <= 4; level++) await made.levelUp(mystic);
+    await made.improve({ wis: 2 });
+    expect((await made.read()).entity.abilityScores.wis).toBe(17);
+    // Hidden from the campaign, the feat is neither linked nor named to the player.
+    const feat = await made.optionOf('feat', 'Ability Score Improvement', 'XPHB');
+    await made.hide(feat.id);
+    const seen = await made.optionOf('classFeature', 'Ability Score Improvement', 'PHB');
+    expect(seen.references).toEqual([]);
+  });
+
+  test('a character already holding the improvement as a class feature keeps its raised score through later levels', async () => {
+    const made = await awards({ wis: 18 });
+    const cleric = await made.optionOf('class', 'Cleric', 'PHB');
+    for (let level = 1; level <= 4; level++) await made.levelUp(cleric);
+    // What an older Level stop saved: the class feature itself, the scores raised by hand.
+    const line = resolveAcquirePlan(cleric, { build: made.sheet().build, entity: made.sheet().entity, classId: made.sheet().build.classes[0].id, characterLevel: 4 })
+      .lines.find(entry => entry.apply?.kind === 'feature' && !entry.alreadyPresent)!;
+    await made.save({ build: made.sheet().build, acquire: [{ optionId: cleric.id, classId: made.sheet().build.classes[0].id, classLevel: 4, keys: [line.key] }] });
+    for (let level = 5; level <= 8; level++) await made.levelUp(cleric);
+    expect(made.sheet().entity.abilityScores.wis).toBe(18);
+  });
+
+  test('a background +2 that would pass 20 is refused and the soldier takes it on a lower score', async () => {
+    const made = await awards({ str: 19 });
+    const soldier = await made.optionOf('background', 'Soldier', 'XPHB');
+    const origin = (first: string, second: string) => {
+      const build = { ...made.sheet().build, background: pcBuildOrigin(soldier) };
+      const selections = [{ key: soldier.choices[0].key, distribution: [2, 1], selections: [{ key: first, label: first, weight: 2 }, { key: second, label: second, weight: 1 }] }];
+      return { build, acquire: [{ optionId: soldier.id, selections, keys: resolveAcquirePlan(soldier, { build, entity: made.sheet().entity, characterLevel: 1, selections })
+        .lines.filter(entry => entry.apply).map(entry => entry.key).concat(`${soldier.id}:abilityIncrease:choice.${soldier.choices[0].key}.${first}`) }] };
+    };
+    const refused = await made.put(origin('str', 'con'));
+    expect(refused.status).toBe(400);
+    const saved = await made.save(origin('con', 'str'));
+    expect(saved.entity.abilityScores).toMatchObject({ str: 20, con: 17 });
+  });
+
+  test('Bruna at 19 takes an ordinary feat at the Epic Boon award, and it holds through a reload and Undo', async () => {
+    const made = await awards({ cha: 12 });
+    const cleric = await made.optionOf('class', 'Cleric', 'XPHB');
+    const actor = await made.optionOf('feat', 'Actor', 'XPHB');
+    for (let level = 1; level <= 19; level++) await made.levelUp(cleric);
+    const classId = made.sheet().build.classes[0].id;
+    const award = cleric.choices.find(choice => choice.kind === 'feat')!;
+    const selections = [{ key: award.key, selections: [{ key: `new-${actor.id}`, label: actor.name, catalogId: actor.id }] }];
+    const keys = resolveAcquirePlan(cleric, { build: made.sheet().build, entity: made.sheet().entity, classId, characterLevel: 19, selections })
+      .lines.filter(entry => entry.apply && !entry.alreadyPresent && entry.key.includes(`choice.${award.key}`)).map(entry => entry.key);
+    await made.save({ build: made.sheet().build, acquire: [{ optionId: cleric.id, classId, classLevel: 19, selections, keys }] });
+    const reloaded = await made.read();
+    expect(reloaded.build.features.find(feature => feature.source.catalogId === actor.id)).toBeDefined();
+    expect(reloaded.build.classes[0].origin.choices).toEqual([expect.objectContaining({ key: award.key })]);
+    await made.undo(19);
+    expect(made.sheet().build.features.some(feature => feature.source.catalogId === actor.id)).toBe(false);
+  });
+});
+
+/** The pinned level 20 capstones on three classes and the Shaman, which refers to the Barbarian's own record. */
+const capstoneInputs = () => {
+  const capstone = (name: string, className: string, source: string, entries: string[]) => ({ name, source, className, classSource: source, level: 20, entries });
+  const classOf = (name: string, source: string, faces: number, feature: string, extra: Record<string, unknown> = {}) =>
+    ({ name, source, hd: { number: 1, faces }, classFeatures: [feature], ...(source === 'PHB' ? {} : { edition: 'one' }), ...extra });
+  const boon = { featProgression: [{ name: 'Epic Boon', category: ['EB'], progression: { 19: 1 } }] };
+  return {
+    optionalFeatures: { optionalfeature: [] }, itemsBase: { baseitem: [] }, items: { item: [] }, races: { race: [] }, backgrounds: { background: [] },
+    feats: { feat: [{ name: 'Boon of Fate', source: 'XPHB', category: 'EB', ability: [{ choose: { from: ['str', 'dex', 'con'] }, max: 30 }], entries: ['Fate.'] }] },
+    classFiles: [{ file: 'class/capstones.json', data: {
+      class: [
+        classOf('Barbarian', 'XPHB', 12, 'Primal Champion|Barbarian|XPHB|20', boon), classOf('Barbarian', 'PHB', 12, 'Primal Champion|Barbarian||20'),
+        classOf('Monk', 'XPHB', 8, 'Body and Mind|Monk|XPHB|20'), classOf('Shaman', 'WoW', 12, 'Primal Champion|Barbarian|XPHB|20|XPHB'),
+      ],
+      classFeature: [
+        capstone('Primal Champion', 'Barbarian', 'XPHB', ['Your Strength and Constitution scores increase by 4, to a maximum of 25.']),
+        capstone('Primal Champion', 'Barbarian', 'PHB', ['Your Strength and Constitution scores increase by 4. Your maximum for those scores is now 24.']),
+        capstone('Body and Mind', 'Monk', 'XPHB', ['Your Dexterity and Wisdom scores increase by 4, to a maximum of 25.']),
+      ],
+    } }],
+  };
+};
+
+describe('level 20 score capstones through the real import, build save, reload and Undo', () => {
+  type Scores = Partial<DnD5eEntityDetails['abilityScores']>;
+  /** An unarmored defense: 10 + Dexterity + this ability. */
+  const unarmored = (scores: DnD5eEntityDetails['abilityScores'], second: 'con' | 'wis') =>
+    10 + Math.floor((scores.dex - 10) / 2) + Math.floor((scores[second] - 10) / 2);
+
+  /** A character at level 19 of one class: the average of every die after the first, at the Constitution held. */
+  async function nineteen(name: string, source: string, faces: 8 | 12, scores: Scores, level = 19) {
+    const made = await setup(buildPcCatalogImportPlan(capstoneInputs(), createSourceFilter({ exclude: [], includeReprinted: true })));
+    const { http, gm, player, campaign, detail, sorted } = made;
+    const optionOf = (kind: string, wanted: string, from: string) => detail(sorted.find(row => row.kind === kind && row.name === wanted && row.source === from)!.id as number);
+    const { templateId: id } = ((await asToken(http.post(`/api/dnd5e/entities/mine?campaignId=${campaign.id}`), player.token).send({
+      name: 'Korg', size: 'medium', ac: 10, hp: 10, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 10, con: 10, int: 8, wis: 10, cha: 10, ...scores },
+    }).expect(201)).body as { entity: DnD5eEntityDetails }).entity;
+    const url = (path = '') => `/api/dnd5e/entities/${id}/pc-sheet${path}?campaignId=${campaign.id}`;
+    const read = async () => (await asToken(http.get(url()), gm.token).expect(200)).body as PcSheet;
+    const put = (sheet: PcSheet, body: object) => asToken(http.put(url('/build')), gm.token).send({ expectedRevision: sheet.revisions.build, ...body });
+    /** Saves, then answers what a reload reads. */
+    const save = async (sheet: PcSheet, body: object) => {
+      const response = await put(sheet, body);
+      expect([response.status, response.body.details ?? []]).toEqual([200, []]);
+      return read();
+    };
+    const klass = await optionOf('class', name, source);
+    const classId = 'main' as PcBuild['classes'][number]['id'];
+    const average = faces / 2 + 1;
+    const levels = (count: number) => Array.from({ length: count }, (_, index) =>
+      ({ level: index + 1, classId, spells: [], hp: index === 0 ? { method: 'max' as const, value: faces } : { method: 'average' as const, value: average } }));
+    const atLevel = (build: PcBuild, count: number): PcBuild => ({ ...build, startingClassId: classId, levels: levels(count),
+      classes: [{ ...(build.classes[0] ?? { id: classId, origin: pcBuildOrigin(klass), hitDie: faces }), level: count }] });
+    const start = await read();
+    const con = Math.floor((start.entity.abilityScores.con - 10) / 2);
+    const sheet = await save(start, { build: atLevel(start.build, level), entity: { hp: faces + (level - 1) * average + level * con } });
+    const feature = await optionOf('classFeature', name === 'Monk' ? 'Body and Mind' : 'Primal Champion', name === 'Shaman' ? 'XPHB' : source);
+    const catalog = new Map([klass, feature].map(entry => [entry.id, entry]));
+
+    /** The capstone's lines on top of `build` and the scores it will find, as the preview ticks them. */
+    const increase = (build: PcBuild, entity: DnD5eEntityDetails) => {
+      const keys = resolveAcquirePlan(feature, { build, entity, classId, characterLevel: 20 }).lines
+        .filter(line => line.kind === 'abilityIncrease').map(line => line.key);
+      return { optionId: feature.id, classId, keys };
+    };
+    const grant = { optionId: klass.id, classId, classLevel: 20, keys: [`${klass.id}:feature:${feature.id}`] };
+    /** Level 20 as the Level stop saves it: its die at the Constitution held, the capstone and its increases. */
+    const twenty = (from: PcSheet) => {
+      const build = atLevel(from.build, 20);
+      const mod = Math.floor((from.entity.abilityScores.con - 10) / 2);
+      return save(from, { build, entity: { hp: from.entity.hp + average + mod }, acquire: [grant, increase(build, from.entity)] });
+    };
+    const undo = (from: PcSheet, fromLevel = 20) => {
+      const plan = resolveChangePlan(from, { kind: 'removeLevels', fromLevel }, catalog);
+      return save(from, { build: plan.build, entity: plan.entity });
+    };
+    /** The GM edits the capstone's rules after the character took it. */
+    const edit = async (metadata: PcCatalogOptionDetail['metadata']) => {
+      await asToken(http.put(`/api/dnd5e/pc-options/${feature.id}`), gm.token).send({ kind: 'classFeature', name: feature.name, level: 20, description: 'Edited.', metadata }).expect(200);
+      const edited = await detail(feature.id);
+      expect(edited.metadata).toEqual(metadata);
+      catalog.set(feature.id, edited);
+    };
+    const marks = (of: PcSheet) => of.build.features.filter(entry => entry.source.catalogId === feature.id).map(entry => entry.source.applied?.filter(mark => /^(fixed|capped)\./.test(mark)));
+    return { edit, sheet, feature, klass, classId, atLevel, read, put, save, twenty, undo, marks, increase, grant, optionOf, average };
+  }
+
+  // Maximum HP: the first die whole, 19 averages, 20 times the new modifier.
+  test.each([
+    // 12 + 19 × 7 = 145, and 20 × 7 = 140. At 19: 138 + 19 × 5 = 233.
+    { who: 'Korg, a 2024 Barbarian', name: 'Barbarian', source: 'XPHB', faces: 12, second: 'con', scores: { str: 21, dex: 13, con: 20 }, was: [233, 16], hp: 285, ac: 18, after: { str: 25, con: 24 } },
+    // 145 + 20 × 6. At 19: 138 + 19 × 4 = 214.
+    { who: 'Rok, a Shaman', name: 'Shaman', source: 'WoW', faces: 12, second: 'con', scores: { str: 21, dex: 14, con: 18 }, was: [214, 16], hp: 265, ac: 18, after: { str: 25, con: 22 } },
+    // 145 + 20 × 5. At 19: 138 + 19 × 3 = 195. The 2014 maximum is 24.
+    { who: 'Atlas14, a 2014 Barbarian', name: 'Barbarian', source: 'PHB', faces: 12, second: 'con', scores: { str: 20, dex: 13, con: 16 }, was: [195, 14], hp: 245, ac: 16, after: { str: 24, con: 20 } },
+    // 8 + 19 × 5 = 103, and 20 × 3. At 19: 98 + 57 = 155. No Constitution moves.
+    { who: 'Kiri, a 2024 Monk', name: 'Monk', source: 'XPHB', faces: 8, second: 'wis', scores: { dex: 20, con: 16, wis: 19 }, was: [155, 19], hp: 163, ac: 23, after: { dex: 24, wis: 23 } },
+  ] as const)('$who gains 4 in both scores at 20, keeps them through a reload and an unrelated save, and Undo returns level 19', async ({ name, source, faces, second, scores, was, hp, ac, after }) => {
+    const made = await nineteen(name, source, faces, scores);
+    const shown = (sheet: PcSheet) => [sheet.vitals.maxHp, unarmored(sheet.entity.abilityScores, second)];
+    expect(shown(made.sheet)).toEqual(was);
+    const raised = await made.twenty(made.sheet);
+    expect(shown(raised)).toEqual([hp, ac]);
+    expect(raised.entity.abilityScores).toMatchObject(after);
+    expect(made.marks(raised)).toEqual([Object.keys(after).map(ability => `fixed.${ability}`)]);
+    const saved = await made.save(raised, { build: { ...raised.build, progressionNotes: 'Rests at the ford.' } });
+    expect([shown(saved), saved.entity.abilityScores]).toEqual([[hp, ac], raised.entity.abilityScores]);
+    const undone = await made.undo(saved);
+    expect(shown(undone)).toEqual(was);
+    expect(undone.entity.abilityScores).toEqual(made.sheet.entity.abilityScores);
+    expect(made.marks(undone)).toEqual([]);
+  });
+
+  test('Strength 23 stops at 25 and Undo returns 23; the record of it is the server\'s, also after the GM edits the increase', async () => {
+    const made = await nineteen('Barbarian', 'XPHB', 12, { str: 23, dex: 13, con: 20 });
+    const raised = await made.twenty(made.sheet);
+    expect(raised.entity.abilityScores).toMatchObject({ str: 25, con: 24 });
+    expect(made.marks(raised)).toEqual([['fixed.str', 'capped.str=2', 'fixed.con']]);
+
+    // A request can neither drop the record nor write another one.
+    const forged = (applied: string[]) => ({ ...raised.build, features: raised.build.features.map(entry =>
+      entry.source.catalogId === made.feature.id ? { ...entry, source: { ...entry.source, applied } } : entry) });
+    for (const applied of [['fixed.str', 'fixed.con'], ['fixed.str', 'fixed.con', 'capped.str=2', 'capped.con=1']]) {
+      const kept = await made.save(await made.read(), { build: forged(applied) });
+      expect(made.marks(kept)[0]?.filter(mark => mark.startsWith('capped.'))).toEqual(['capped.str=2']);
+    }
+
+    await made.edit({ abilityIncreases: [{ ability: 'str', amount: 6, ceiling: 30 }, { ability: 'con', amount: 4, ceiling: 25 }] });
+    const held = await made.save(await made.read(), { build: { ...(await made.read()).build, progressionNotes: 'Unchanged.' } });
+    expect(held.entity.abilityScores).toMatchObject({ str: 25, con: 24 });
+    const undone = await made.undo(held);
+    expect(undone.entity.abilityScores).toMatchObject({ str: 23, con: 20 });
+    expect(undone.vitals.maxHp).toBe(233);
+  });
+
+  test('a score already at the maximum gains nothing and one raised above it by hand is not lowered, while the other still rises', async () => {
+    for (const str of [25, 27]) {
+      const made = await nineteen('Barbarian', 'XPHB', 12, { str, dex: 13, con: 22 });
+      const raised = await made.twenty(made.sheet);
+      expect(raised.entity.abilityScores).toMatchObject({ str, con: 25 });
+      expect(made.marks(raised)).toEqual([['fixed.con', 'capped.con=3']]);
+      // Constitution 22 to 25 is +6 to +7: 145 + 140, and 138 + 19 × 6 again after Undo.
+      expect(raised.vitals.maxHp).toBe(285);
+      const undone = await made.undo(raised);
+      expect([undone.vitals.maxHp, undone.entity.abilityScores.str, undone.entity.abilityScores.con]).toEqual([252, str, 22]);
+    }
+  });
+
+  test('the Epic Boon left open at 19 and the capstone taken in one save reach the scores of two saves', async () => {
+    const boonOf = async (made: Awaited<ReturnType<typeof nineteen>>) => {
+      const boon = await made.optionOf('feat', 'Boon of Fate', 'XPHB');
+      const award = made.klass.choices.find(choice => choice.kind === 'feat')!;
+      const selections = [{ key: award.key, selections: [{ key: `new-${boon.id}`, label: boon.name, catalogId: boon.id }] }];
+      const pick = [{ key: boon.choices[0].key, selections: [{ key: 'str', label: 'Strength' }] }];
+      return { selections, key: `${made.klass.id}:feature:choice.${award.key}.${boon.id}`,
+        raise: { optionId: boon.id, classId: made.classId, selections: pick, keys: [`${boon.id}:abilityIncrease:choice.${boon.choices[0].key}.str`] } };
+    };
+    const base = { str: 22, dex: 13, con: 20 };
+    const two = await nineteen('Barbarian', 'XPHB', 12, base);
+    const first = await boonOf(two);
+    const nine = await two.save(two.sheet, { build: two.sheet.build, acquire: [
+      { optionId: two.klass.id, classId: two.classId, classLevel: 19, selections: first.selections, keys: [first.key] }, first.raise,
+    ] });
+    expect(nine.entity.abilityScores.str).toBe(23);
+    const apart = await two.twenty(nine);
+
+    const one = await nineteen('Barbarian', 'XPHB', 12, base);
+    const both = await boonOf(one);
+    const build = one.atLevel(one.sheet.build, 20);
+    const boosted = { ...one.sheet.entity, abilityScores: { ...one.sheet.entity.abilityScores, str: 23 } };
+    const together = await one.save(one.sheet, { build, entity: { hp: one.sheet.entity.hp + one.average + 5 }, acquire: [
+      { ...one.grant, selections: both.selections, keys: [...one.grant.keys, both.key] }, both.raise, one.increase(build, boosted),
+    ] });
+    for (const sheet of [apart, together]) {
+      expect(sheet.entity.abilityScores).toMatchObject({ str: 25, con: 24 });
+      expect(sheet.vitals.maxHp).toBe(285);
+    }
+    expect(one.marks(together)).toEqual(two.marks(apart));
+  });
 });

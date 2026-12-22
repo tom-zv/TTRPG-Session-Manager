@@ -126,18 +126,30 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
     if (!element.isConnected || document.activeElement === document.body) heading.current?.focus();
   }, [active, draft, heading]);
 
+  /**
+   * Changes the open draft as it is when the change lands. An effect can run after a later keystroke with
+   * the draft of its own render, and must not write that older draft back. A sent draft no longer changes.
+   */
+  const change = (patch: (latest: Draft) => Partial<Draft> | undefined) => setDraft(latest => {
+    const changes = latest && !latest.pending ? patch(latest) : undefined;
+    return changes ? { ...latest!, ...changes } : latest;
+  });
   const current = draft ?? board;
   const ids = current.ids;
   const missing = ids.filter(id => !eligible.has(id));
   const replace = (next: number[], anchor = next.at(-1)) => {
     if (draft?.pending) return;
     const selection = { ids: [...new Set(next)], anchor };
-    // A player's amounts belong to the targets they were entered for, so a removed target takes its answer along.
-    const answers = draft?.damage?.answers;
-    const kept = !gm && answers ? { damage: { ...draft.damage, answers: Object.fromEntries(
-      Object.entries(answers).filter(([id]) => selection.ids.includes(Number(id)))) } } : {};
-    if (draft) setDraft({ ...draft, dirty: true, ...selection, ...kept });
-    else setBoard(selection);
+    if (!draft) {
+      setBoard(selection);
+      return;
+    }
+    change(({ damage }) => ({
+      dirty: true, ...selection,
+      // A player's amounts belong to the targets they were entered for, so a removed target takes its answer along.
+      ...(!gm && damage?.answers && { damage: { ...damage, answers: Object.fromEntries(
+        Object.entries(damage.answers).filter(([id]) => selection.ids.includes(Number(id)))) } }),
+    }));
   };
   const toggle = (id: number, range = false, additive = true, visible?: number[]) => {
     if (!eligible.has(id)) return;
@@ -245,18 +257,17 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
     scope: `${scope}/${phase}`, phase, members: members ?? [], selected, ids, draft, missing,
     version, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
     toggle, replace, begin, submit, editTempHp,
-    rememberFacts: (reviewedFacts: Record<number, string>) => {
-      if (draft && !draft.pending) setDraft({ ...draft, reviewedFacts });
-    },
+    rememberFacts: (reviewedFacts: Record<number, string>) => change(() => ({ reviewedFacts })),
     revoke: () => {
       setDraft(undefined);
       setHeld(undefined);
       nominate(undefined);
       setBoard(empty);
     },
-    edit: (patch: Partial<Pick<Draft, "roller" | "input" | "source" | "damage" | "guard">>) => {
-      if (draft && !draft.pending) setDraft({ ...draft, dirty: true, ...patch });
-    },
+    edit: (patch: Partial<Pick<Draft, "roller" | "input" | "source" | "damage" | "guard">>) => change(() => ({ dirty: true, ...patch })),
+    /** Answers recalculated from this render's draft. Dropped if the draft has changed since, which recalculates them. */
+    settleAnswers: (answers: DamageEdits["answers"]) =>
+      change(latest => latest === draft ? { dirty: true, damage: { ...latest.damage, answers } } : undefined),
     cancel: () => {
       if (!draft) setBoard(empty);
       else if (!draft.pending) setDraft(undefined);

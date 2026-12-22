@@ -112,8 +112,14 @@ type ItemEffectRule =
   | { kind: "defense"; mode: typeof ITEM_DEFENSE_MODES[number]; value: string }
   /** The item grants this speed in feet; a higher own speed stays. */
   | { kind: "speed"; mode: string; value: number }
-  /** `level`: the item casts the spell at this level instead of its own. */
-  | { kind: "spell"; spellId?: number; name: string; source?: string; level?: number; cost: ItemSpellCost };
+  /**
+   * `level`: the item casts the spell at this level instead of its own. `saveDc` and `attackBonus`: the
+   * item's own numbers for the spell, instead of the character's.
+   */
+  | {
+    kind: "spell"; spellId?: number; name: string; source?: string; level?: number;
+    saveDc?: number; attackBonus?: number; cost: ItemSpellCost;
+  };
 
 /** `requires` defaults to `attuned` on an item that requires attunement, else to `equipped`. */
 export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement };
@@ -427,6 +433,7 @@ export const ITEM_LIMITS = {
   list: 50,
   effects: 100,
   bonus: 30,
+  saveDc: 40,
   speed: 1000,
   spellUses: 99,
   armorClass: 99,
@@ -662,8 +669,11 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
         const spellName = text(entry, "name", "Spell", ITEM_LIMITS.name, true, prefix);
         const spellSource = text(entry, "source", "Spell source", ITEM_LIMITS.source, false, prefix);
         const level = whole(entry, "level", "Cast level", 1, 9, prefix);
+        const saveDc = whole(entry, "saveDc", "Save DC", 1, ITEM_LIMITS.saveDc, prefix);
+        const attackBonus = whole(entry, "attackBonus", "Spell attack bonus", -bonusLimit, bonusLimit, prefix);
         const cost = readCost(entry.cost, `${prefix}cost.`);
-        return spellName && cost ? dropUndefined({ kind, spellId, name: spellName, source: spellSource, level, cost }) : undefined;
+        return spellName && cost
+          ? dropUndefined({ kind, spellId, name: spellName, source: spellSource, level, saveDc, attackBonus, cost }) : undefined;
       }
     }
   };

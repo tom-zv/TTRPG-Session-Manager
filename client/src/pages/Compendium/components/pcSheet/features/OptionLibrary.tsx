@@ -107,7 +107,8 @@ function choiceSummary(choice: PcCatalogChoice): string {
       return `Choose ${choice.count}: ${choice.options.map(option => option.name).join(", ") || "none visible"}`;
     case "feat":
     case "optionalFeature":
-      return `Choose ${choice.count} from ${[...new Set(choice.filter.families.map(familyName))].join(", ")}`;
+      return choice.kind === "feat" && !choice.filter.families.length ? `Choose ${choice.count} of any feat`
+        : `Choose ${choice.count} from ${[...new Set(choice.filter.families.map(familyName))].join(", ")}`;
     case "spell":
       return `Choose ${choice.count} spell${choice.count === 1 ? "" : "s"}${choice.filter.levels ? ` of level ${choice.filter.levels.join(", ")}` : ""}${choice.filter.classes ? ` from the ${choice.filter.classes.join(", ")} list` : ""}`;
     case "manual":

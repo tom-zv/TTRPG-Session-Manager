@@ -124,6 +124,7 @@ const CLASS_KINDS = ["class", "subclass", "classFeature", "subclassFeature"] as 
  * gain it. Other repeated features (Extra Attack) keep one option per class and level.
  */
 const SHARED_CLASS_FEATURES: ReadonlySet<string> = new Set(["ability score improvement", "epic boon"]);
+const ASI_FEAT = "feat:ability score improvement|xphb";
 const KIND_BY_TAG: ReadonlyMap<string, PcCatalogKind> = new Map([
   ...PC_CATALOG_KINDS.map(kind => [kind.toLowerCase(), kind] as const),
   ["race", "species"], ["subrace", "lineage"], ["optfeature", "optionalFeature"],
@@ -364,7 +365,10 @@ function mergeSharedFeature(printings: InputRow[], keepsClass: (owner: Identity)
   const order = (row: InputRow) => `${row.owner?.key ?? ""}|${String(row.identity.level ?? 0).padStart(2, "0")}`;
   const sorted = [...printings].sort((a, b) => order(a).localeCompare(order(b)));
   const kept = sorted.filter(row => !row.owner || keepsClass(row.owner));
-  const candidates = kept.length ? kept : sorted;
+  const pool = kept.length ? kept : sorted;
+  // A sidekick's printing speaks of "the sidekick": any other class's sentence serves both.
+  const neutral = pool.filter(row => !JSON.stringify(row.normalized.entries ?? []).match(/\bsidekick\b/i));
+  const candidates = neutral.length ? neutral : pool;
   const texts = candidates.map(row => JSON.stringify(classNeutralEntries(row.normalized.entries)));
   const counts = new Map<string, number>();
   for (const value of texts) counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -375,7 +379,7 @@ function mergeSharedFeature(printings: InputRow[], keepsClass: (owner: Identity)
   for (const field of ["className", "classSource", "level", "page"]) delete normalized[field];
   return {
     identity: { ...chosen.identity, level: undefined },
-    raw: { name: chosen.identity.name, source: chosen.identity.source, printings: candidates.map(row => row.raw) },
+    raw: { name: chosen.identity.name, source: chosen.identity.source, printings: pool.map(row => row.raw) },
     owners: sorted.flatMap(row => row.owner ?? []),
     normalized,
   };
@@ -538,7 +542,7 @@ function resilientSave(raw: UpstreamRecord, row: PcCatalogImportRow) {
 
 function abilityChoices(raw: UpstreamRecord, context: NormalizeContext): void {
   const { row } = context;
-  if (row.key === "feat:ability score improvement|xphb") {
+  if (row.key === ASI_FEAT) {
     // The two unweighted forms on this feat are alternatives, just like a background's weighted ones.
     row.content.choices.push({
       kind: "weightedAbility", key: "ability-1", label: "Ability score increases", values: valuesOf(Object.keys(ABILITY_NAMES), ABILITY_NAMES),
@@ -547,13 +551,15 @@ function abilityChoices(raw: UpstreamRecord, context: NormalizeContext): void {
     return;
   }
   const linkedSave = resilientSave(raw, row);
+  // A feat or background increase stops at 20 unless it prints its own maximum (an Epic Boon's 30).
+  const printedDefault = row.kind === "feat" || row.kind === "background" ? 20 : undefined;
   const dragonmark = row.key === "feat:potent dragonmark|efa";
   const weighted = new Map<string, Extract<PcCatalogChoice, { kind: "weightedAbility" }>>();
   const fixed: NonNullable<PcCatalogMetadata["abilityIncreases"]> = [];
   records(raw.ability).forEach((entry, index) => {
     const choice = isRecord(entry.choose) ? entry.choose : undefined;
     const key = dragonmark ? "dragonmark-ability" : `ability-${index + 1}`;
-    const ceiling = linkedSave || dragonmark ? 20 : integer(entry.max, 1, 30);
+    const ceiling = linkedSave || dragonmark ? 20 : integer(entry.max, 1, 30) ?? printedDefault;
     const limit = ceiling ? { ceiling } : {};
     if (choice) {
       const distribution = isRecord(choice.weighted) ? choice.weighted : undefined;
@@ -1158,6 +1164,16 @@ const CALCULATED_EFFECTS: Readonly<Record<string, Pick<PcCatalogMetadata, "initi
   "classFeature:jack of all trades|bard|phb|2|phb": { jackOfAllTrades: "skillsAndInitiative" },
 };
 
+/**
+ * Level 20 features whose printed text raises two scores, by catalog key. The 2024 records also serve the WoW Shaman and
+ * Monk, whose classes refer to them.
+ */
+const FEATURE_INCREASES: Readonly<Record<string, { abilities: readonly string[]; amount: number; ceiling: number }>> = {
+  "classFeature:primal champion|barbarian|xphb|20|xphb": { abilities: ["str", "con"], amount: 4, ceiling: 25 },
+  "classFeature:primal champion|barbarian|phb|20|phb": { abilities: ["str", "con"], amount: 4, ceiling: 24 },
+  "classFeature:body and mind|monk|xphb|20|xphb": { abilities: ["dex", "wis"], amount: 4, ceiling: 25 },
+};
+
 /** A flying speed equal to the walking speed that its printing bars in medium or heavy armor (08), by catalog key. */
 const WALKING_SPEED_RESTRICTIONS: Readonly<Record<string, NonNullable<PcCatalogMetadata["walkingSpeeds"]>[number]["restriction"]>> = {
   "species:aarakocra|mpmm": "noMediumOrHeavyArmor",
@@ -1191,6 +1207,8 @@ function bonusSpeedTable(raw: UpstreamRecord): number[] | undefined {
 function calculatedEffects({ row, unsupported }: NormalizeContext, raw: UpstreamRecord): void {
   const { metadata } = row.content;
   Object.assign(metadata, CALCULATED_EFFECTS[row.key]);
+  const increases = FEATURE_INCREASES[row.key];
+  if (increases) metadata.abilityIncreases = increases.abilities.map(ability => ({ ability, amount: increases.amount, ceiling: increases.ceiling }));
   if (row.kind !== "class" || !UNARMORED_MOVEMENT_CLASSES.has(row.key)) return;
   const table = bonusSpeedTable(raw);
   if (table) metadata.unarmoredMovementByLevel = table;
@@ -1405,6 +1423,29 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
     }
   });
   if (suggestions.length) row.content.metadata.spellSuggestions = uniqueBy(suggestions, value => JSON.stringify(value));
+  if (row.kind === "subclass" && raw.className === "Wizard" && (raw.source === "PHB" || raw.source === "XPHB")) substituteCantrip(row.content, "minor illusion");
+}
+
+/**
+ * The Illusionist's Minor Illusion reads "if you already know it, you learn a different Wizard cantrip" (PHB p. 118, XPHB
+ * p. 175), which upstream keeps as a plain grant. It becomes the two packages the feats with that wording have (Cold
+ * Caster): one names the cantrip, the other asks for one. The subclass's other spells stay outside them.
+ */
+function substituteCantrip({ metadata, choices }: PcCatalogImportRow["content"], cantrip: string): void {
+  const grant = metadata.spellSuggestions?.find(entry => entry.name.toLowerCase() === cantrip && entry.mode === "known");
+  if (!grant?.spellGrant) return;
+  const groupId = "granted-cantrip";
+  const alternatives = [{ id: "spells-named-cantrip", label: "Minor Illusion" }, { id: "spells-other-cantrip", label: "A different Wizard cantrip" }];
+  const [named, other] = alternatives;
+  (metadata.groups ??= []).push({ id: groupId, label: "Minor Illusion, or another cantrip if you know it", alternatives });
+  metadata.spellGroups = [...metadata.spellGroups ?? [], ...alternatives.map(({ id, label }) => ({ id, label, branch: { groupId, alternativeId: id } }))];
+  grant.spellGrant = { ...grant.spellGrant, groupId: named.id };
+  choices.push({
+    kind: "spell", key: `${other.id}-known`, label: "Choose spells", count: 1, filter: { levels: [0], classes: ["Wizard"] }, mode: "known",
+    // No level of its own, so no level basis: the pick is asked with the package, where the school arrives (the 2014 grant is
+    // keyed at level 1).
+    branch: { groupId, alternativeId: other.id }, spellGrant: { groupId: other.id },
+  });
 }
 
 /** Upstream's `equipmentType` keys: gear the player picks from a kind, not one item. */
@@ -1534,7 +1575,10 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?
       if (row.key === "class:demon hunter|wow" && kind === "feat" && families.includes("FS:R") && families.includes("FS")) {
         families.push(DEMON_HUNTER_STYLE);
       }
-      const label = text(group.name) ?? (kind === "feat" ? "Choose feats" : "Choose optional features");
+      // The level 19 award reads "an Epic Boon or another feat of your choice for which you qualify": any feat answers it.
+      const boonAward = kind === "feat" && families.length === 1 && families[0] === "EB";
+      const label = boonAward ? "Epic Boon or another feat"
+        : text(group.name) ?? (kind === "feat" ? "Choose feats" : "Choose optional features");
       // A required optional feature is granted at its level and counts towards that level's total.
       const required = kind === "optionalFeature" ? requiredByLevel(group) : new Map<number, string[]>();
       for (const [level, uids] of required) for (const uid of uids) context.reference("grant", "optionalFeature", uid, { level });
@@ -1546,7 +1590,7 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?
         }
         const gained = atLevel === "*" ? total : total - previous - (required.get(level!)?.length ?? 0);
         if (atLevel !== "*") previous = total;
-        if (gained > 0) row.content.choices.push({ kind, key: `${field}-${index + 1}-${atLevel}`, label, count: gained, filter: { families }, level });
+        if (gained > 0) row.content.choices.push({ kind, key: `${field}-${index + 1}-${atLevel}`, label, count: gained, filter: { families: boonAward ? [] : families }, level });
       }
     });
   }
@@ -2233,6 +2277,11 @@ function normalizeRow(
       : []),
   ];
   row.content.sections = normalizeSections(entries, context);
+  // The 2014, sidekick and Mystic improvement prints no feat link, but is the same rule as the feat: the link makes
+  // the Level stop ask for it. A hidden XPHB feat is left out of a player's read with the link.
+  if (row.key.startsWith("classFeature:ability score improvement|") && !row.references.some(reference => reference.target.key === ASI_FEAT)) {
+    context.reference("mention", "feat", "ability score improvement|xphb");
+  }
   const prerequisites = normalizePrerequisites(raw.prerequisite, context);
   row.content.prerequisites = prerequisites.sections;
   // Only voluntary picks are judged. A row without prerequisites states that it has none.

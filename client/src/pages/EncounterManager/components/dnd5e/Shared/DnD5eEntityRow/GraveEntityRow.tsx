@@ -4,6 +4,11 @@ import React, { useCallback, useId, useRef, useState } from "react";
 import { GiHeartBeats, GiTombstone } from "react-icons/gi";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
+import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { forecastChange } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
+import { boardFacts } from "../Menus/sharedTurns.js";
+import { secondTurnReturn } from "../turnText.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { EntityHpStats } from "./EntityHpStats.js";
 import { DeathSaveTracker } from "./DeathSaveTracker.js";
@@ -15,6 +20,7 @@ import { isFromNestedControl } from "./rowEvents.js";
 import styles from "./DnD5eEntityRow.module.css";
 
 type GraveEntityRowProps = {
+  encounter?: DnD5eEncounter;
   entity: DnD5eEntity;
   canMutate: boolean;
   hpDisplay: HpDisplay;
@@ -22,7 +28,7 @@ type GraveEntityRowProps = {
   isPinned?: boolean;
   onTogglePin?: () => void;
   onSelect?: (entityId: number) => void;
-  onRestore: (entityId: number, hp: number) => void;
+  onRestore: (entityId: number, hp: number, expectedVersion?: number) => Promise<boolean>;
   onRemove: (entityId: number) => void;
 };
 
@@ -30,6 +36,7 @@ const noop = () => {};
 
 /** An entity row as it appears in the grave: muted, out of initiative, restorable. */
 const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
+  encounter,
   entity,
   canMutate,
   hpDisplay,
@@ -51,6 +58,12 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
   const handleSelectRow = useCallback(() => {
     onSelect?.(entity.instanceId);
   }, [onSelect, entity.instanceId]);
+
+  const returning = React.useMemo(() => {
+    if (!encounter || panel !== "restore") return null;
+    const board = rosterState({ ...encounter, entityStates: encounter.entities });
+    return secondTurnReturn(board, forecastChange(board, { type: "restore", instanceId: entity.instanceId }, boardFacts(encounter.entities)), entity.instanceId);
+  }, [encounter, panel, entity.instanceId]);
 
   // The confirmation's controls unmount on close; keep keyboard focus on the row.
   const closePanel = useCallback(() => {
@@ -173,10 +186,10 @@ const GraveEntityRowComponent: React.FC<GraveEntityRowProps> = ({
           <RestoreFromGraveControl
             entityName={entityName}
             maxHp={entity.maxHp}
-            onRestore={(hp) => {
-              setPanel("none");
-              onRestore(entity.instanceId, hp);
-            }}
+            returning={returning}
+            // The timing shown holds for this board alone. Anyone else returns on whatever board there is.
+            onRestore={hp => onRestore(entity.instanceId, hp, returning ? encounter?.version : undefined)}
+            onRestored={() => setPanel("none")}
             onCancel={() => closeRestore(true)}
           />
         </RowTray>

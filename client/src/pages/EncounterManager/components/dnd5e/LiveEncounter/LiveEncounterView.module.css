@@ -153,7 +153,22 @@
 
 [data-gm-board].liveEncounterShell {
   --focus-ring: var(--enc-blue);
-  padding: 4px var(--spacing-sm);
+  padding: 0 0 4px;
+}
+
+/* Focus has no title bar, so its turn bar keeps the gap under the app's navigation. */
+[data-gm-board][data-focus].liveEncounterShell {
+  padding-top: 4px;
+}
+
+/* The title bar is flush with the window; only the workspace under it keeps the page inset. */
+:global(.page-container):has(> [data-gm-board]) {
+  max-width: none;
+  padding-inline: 0;
+}
+
+[data-gm-board]:not([data-prep]) > :not(.stickyEncounterHeader, :global(.visually-hidden)) {
+  margin-inline: calc(var(--spacing-md) + var(--spacing-sm));
 }
 
 /* Row, condition and HP-editor controls name an accent token for their ring; the GM board uses the study's blue for all of them. */
@@ -178,7 +193,6 @@
   gap: 13px;
   background: #151e2a;
   border-bottom: 1px solid var(--enc-line);
-  border-radius: 9px;
   backdrop-filter: none;
 }
 
@@ -200,16 +214,53 @@
   gap: 8px;
 }
 
+/* The art is the flexible item between the title and the controls: it takes only the space they leave, and its
+   scene runs a little behind both so it fades out under their edges instead of stopping short. */
 .headerArt {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 26%;
-  inline-size: 44%;
-  block-size: 100%;
+  position: relative;
   z-index: -1;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 32%, #000 70%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 32%, #000 70%, transparent);
+  flex: 1 1 0;
+  align-self: stretch;
+  min-width: 0;
+  margin-inline-end: calc(-1 * var(--spacing-md));
+  container-type: inline-size;
   pointer-events: none;
+}
+
+[data-gm-board] .headerArt {
+  margin-inline-end: -13px;
+}
+
+.headerScene {
+  --header-art-fade: clamp(24px, calc(50% - 70px), 110px);
+  position: absolute;
+  inset: 0 var(--header-art-end, -32px) 0 var(--header-art-start, -32px);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--header-art-fade), #000 calc(100% - var(--header-art-fade)), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--header-art-fade), #000 calc(100% - var(--header-art-fade)), transparent);
+}
+
+.headerScene svg {
+  position: absolute;
+  left: 50%;
+  height: 100%;
+  aspect-ratio: 4800 / 75;
+  overflow: visible;
+  transform: translateX(-50%);
+}
+
+/* Too narrow for the moon and castle: the art leaves rather than show a slice of them. */
+@container (max-width: 96px) {
+  .headerScene {
+    display: none;
+  }
+}
+
+/* The stacked header has no row to fill. */
+@media (max-width: 980px) {
+  .stickyEncounterHeader .headerArt {
+    display: none;
+  }
 }
 
 .headerShield {
@@ -244,6 +295,28 @@
   background: transparent;
   border-color: transparent;
   color: var(--enc-muted);
+}
+
+/* Setup is study 06-preparation: a full-width title bar, the two panes and a bottom bar. */
+[data-gm-board][data-prep].liveEncounterShell {
+  padding: 0;
+}
+
+[data-gm-board][data-prep] .stickyEncounterHeader {
+  flex: none;
+  min-height: 62px;
+  margin: 0;
+}
+
+.prepChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 16px;
+  color: var(--enc-muted);
+  border-left: 1px solid #445164;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
 }
 
 .liveEncounterShell[data-focus] .stickyEncounterHeader {
@@ -345,9 +418,11 @@
   font-size: var(--fs-sm);
 }
 
+/* It shortens only when the header runs out of room, after the art has given way. */
 .players {
-  flex: 0 0 auto;
-  max-width: min(18em, 42%);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
 }
 
 .references {
@@ -427,13 +502,17 @@
   isolation: isolate;
 }
 
-.liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader > svg {
-  inline-size: 480px;
-  inset-inline-start: 50%;
-  transform: translateX(-50%);
+.liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader > div:first-of-type {
+  min-width: 0;
 }
 
+/* A long name takes two lines at most, and one without spaces breaks rather than push the round out. */
 .liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font: 600 1.5rem var(--enc-serif);
   text-shadow: 1px 2px 4px var(--bg-deep);
 }
@@ -455,6 +534,11 @@
 .liveEncounterShell:not([data-gm-board]) [data-separator] {
   margin-inline: 0;
   width: 12px;
+}
+
+/* The round stays on one line; a long name wraps instead. */
+.liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader > div:last-child {
+  flex: none;
 }
 
 .round b {

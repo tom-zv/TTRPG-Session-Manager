@@ -9,6 +9,9 @@ import snapshotModel from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel
 import encounterModel from "src/api/encounters/encounterModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import { readPcCurrentHp, readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
+import actionModel from "src/api/encounters/history/actionModel.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { corePool, dnd5ePool, withTransaction } from "src/db.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
 import { addEntity, damage, encounterEntity, encounterRequest, encounterState } from "../../fixtures/encounters.js";
@@ -140,6 +143,70 @@ test("a read claims nothing, and after the sheet changes a fresh read is what St
   await board.apply(startWith(fresh, choices, true));
   expect((await board.stored()).entityStates).toMatchObject([{ currentHp: 24, tempHp: 0 }, { currentHp: 15, tempHp: 3 }]);
   expect((await f.persisted()).selected).toBe(board.id);
+});
+
+test("HP that went from 7 to 14 and back since the read is refused by its revision alone, and a fresh read is accepted", async () => {
+  const f = await table();
+  const former = await f.board("Blackwater Ford");
+  await former.deploy(f.wolf);
+  await former.apply(start);
+  const board = await f.board("Bridge Patrol");
+  await board.deploy(f.mira, f.orin);
+  const review = await board.read();
+  await f.sheet(f.mira, "setHp", 14);
+  await f.sheet(f.mira, "setHp", 7);
+  const settled = await f.persisted(former.id, board.id);
+  expect(settled.hp[0]).toBe(7);
+  const fresh = await board.read();
+  // Every number the GM reviewed is the same again. Only the sheet's revision tells the two reads apart.
+  expect(fresh).toEqual({ ...review, party: [{ instanceId: 0, reviewed: {
+    ...review.party[0].reviewed, carryRevision: review.party[0].reviewed.carryRevision + 2 } }, review.party[1]] });
+  const choices = { 0: "full", 1: 15 } as const;
+  await expect(board.apply(startWith(review, choices, true))).rejects.toThrow("Starting HP changed for Mira.");
+  expect(await f.persisted(former.id, board.id)).toEqual(settled);
+  expect(await actionModel.currentRun(board.id, dnd5ePool)).toBeNull();
+
+  await board.apply(startWith(fresh, choices, true));
+  expect((await board.stored()).entityStates).toMatchObject([{ currentHp: 24 }, { currentHp: 15, tempHp: 3 }]);
+});
+
+test("a PC with two turns opens once at the chosen HP, beside a secondary, a reserve and one who starts at 0, and End carries one pool", async () => {
+  const f = await table();
+  const board = await f.board("Bridge Patrol");
+  const edit = async (command: Extract<DnD5eEncounterEvent, { type: "roster" }>["values"]["command"]) =>
+    board.apply({ type: "roster", values: { expectedVersion: (await board.stored()).version, command } });
+  // 0 Orin takes two turns, 1 Mira, 2 a second copy of Orin, 3 a reserve wolf.
+  await board.deploy(f.orin, f.mira, f.orin);
+  await edit({ type: "add", templateId: f.wolf, inReserve: true });
+  for (const [instanceId, initiative] of [[0, 18], [1, 14]]) await edit({ type: "initiative", instanceId, initiative });
+  await edit({ type: "addTurn", instanceId: 0, initiative: 9 });
+  await board.apply({ type: "effect", values: { type: "apply", source: 1, targets: [{ instanceId: 2 }],
+    preset: { name: "Bless", concentration: true, duration: { kind: "manual" } } } });
+  const before = await f.persisted(board.id);
+  const review = await board.read();
+  expect(review.party.map(entry => entry.instanceId)).toEqual([0, 1]);
+  // Preparing and reading claim nobody and open no statistics.
+  expect(await f.persisted(board.id)).toEqual(before);
+  expect(before.sheets.map(sheet => sheet.binding)).toEqual([null, null]);
+  expect(await actionModel.currentRun(board.id, dnd5ePool)).toBeNull();
+
+  await board.apply(startWith(review, { 0: 15, 1: 0 }, true));
+  const live = await board.stored();
+  expect(live.entityStates).toMatchObject([
+    { currentHp: 15, tempHp: 3 }, { currentHp: 0 }, { currentHp: 18, tempHp: 3 }, { currentHp: 9, inReserve: true },
+  ]);
+  expect(turnSlots(rosterState(live)).map(slot => slot.id)).toEqual(["actor:0", "actor:1", "extra:0", "actor:2"]);
+  // Starting Mira at 0 crosses it, so what she concentrated on ends.
+  expect(live.effects!.applications).toEqual([]);
+  expect((await readPcSheetRow(dnd5ePool, f.orin)).binding).toEqual({ encounterId: board.id, instanceId: 0 });
+
+  // One HP pool takes hits at either position, and End carries what is left of it.
+  await board.apply(damage(0, 5));
+  expect((await board.stored()).entityStates[0]).toMatchObject({ currentHp: 13, tempHp: 0 });
+  await board.apply(end);
+  const ended = await f.persisted(board.id);
+  expect(ended.hp).toEqual([0, 13]);
+  expect(ended.sheets.map(sheet => sheet.binding)).toEqual([null, null]);
 });
 
 test("the read follows the fight being replaced: a claim at the same HP, then a hit on temporary HP", async () => {

@@ -14,9 +14,9 @@ export class DnD5eCombatActions {
     this.emitEvent({ type: "moveToGrave", values: { targetId } });
   };
 
-  restoreFromGrave = (targetId: number, hp: number): void => {
-    this.emitEvent({ type: "restoreFromGrave", values: { targetId, hp } });
-  };
+  /** Resolves whether the server accepted it. `expectedVersion` is the board whose turn timing the GM saw. */
+  restoreFromGrave = (targetId: number, hp: number, expectedVersion?: number): Promise<boolean> =>
+    this.sendEvent({ type: "restoreFromGrave", values: { targetId, hp, ...(expectedVersion !== undefined && { expectedVersion }) } });
 
   setHidden = (targetId: number, hidden: boolean): void => {
     this.emitEvent({ type: "setHidden", values: { targetId, hidden } });

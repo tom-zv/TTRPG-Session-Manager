@@ -31,15 +31,20 @@ test("excluding hidden and unknown enemies changes only Selected, even when no e
     { templateId: 12, role: "creature", cr: "0" },
   ] })));
   renderWithProviders(<Budget encounter={board} userId={1} />);
-  expect(await screen.findByText(/Missing levels for Elara/)).toBeInTheDocument();
+  expect(await screen.findByText(/Unknown XP: Archer · Missing level: Elara/)).toBeInTheDocument();
   expect(screen.getByText(/Allies excluded.*Guide/)).toBeInTheDocument();
-  const comparison = screen.getByText("Selected").parentElement;
-  expect(comparison).toHaveTextContent(/50 XP known.*Unknown XP for Archer/);
-  await user.click(screen.getByLabelText(/Archer/));
-  expect(comparison).toHaveTextContent(/50 XP · unrated/);
-  await user.click(screen.getByLabelText(/Scout/));
-  expect(comparison).toHaveTextContent("No enemies");
-  expect(screen.getByText("Whole fight").parentElement).toHaveTextContent(/50 XP known.*Unknown XP for Archer/);
+  const row = (name: string | RegExp) => screen.getByRole("group", { name });
+  expect(row("Selected · 2")).toHaveTextContent(/50 XP knownUnrated/);
+  expect(screen.getByRole("checkbox", { name: "Scout Hidden 50 XP" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Archer Reserve Unknown XP" })).toBeChecked();
+  await user.click(screen.getByRole("checkbox", { name: /Archer/ }));
+  expect(row("Selected · 1")).toHaveTextContent(/50 XPUnrated/);
+  await user.click(screen.getByRole("button", { name: "Clear" }));
+  expect(row("Selected · 0")).toHaveTextContent("No enemies");
+  expect(row("Whole fight")).toHaveTextContent(/50 XP knownUnrated/);
+  expect(row("Reserve · Archer")).toHaveTextContent(/0 XP known/);
+  await user.click(screen.getByRole("button", { name: "Restore all" }));
+  expect(row("Selected · 2")).toBeInTheDocument();
   expect(board).toEqual(original);
 });
 
@@ -62,14 +67,14 @@ test("keeps its rows while the prep data is read again after a change", async ()
     return json({ templates: [{ templateId: 10, role: "pc", pcLevel: level }] });
   }));
   const { queryClient } = renderWithProviders(<Budget encounter={board} userId={1} />);
-  expect(await screen.findByText(/Advisory XP budget · Opening party/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 opening PC · Level 3/)).toBeInTheDocument();
   level = 4;
   act(() => { void queryClient.invalidateQueries({ queryKey: PREP_KEYS.all }); });
   await waitFor(() => expect(reads).toBe(2));
-  expect(screen.getByText(/Advisory XP budget · Opening party/)).toBeInTheDocument();
+  expect(screen.getByText(/1 opening PC · Level 3/)).toBeInTheDocument();
   expect(screen.queryByText("Loading budget…")).toBeNull();
   second.resolve();
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await waitFor(() => expect(screen.getByText(/1 opening PC · Level 4/)).toBeInTheDocument());
 });
 
 test("a failed refresh keeps the rows with a notice, and a retry recovers; an initial failure shows only the error", async () => {
@@ -88,15 +93,15 @@ test("a failed refresh keeps the rows with a notice, and a retry recovers; an in
   server.use(http.get("/api/dnd5e/encounters/prep", () => failing ? apiError(500, "Prep down") :
     json({ templates: [{ templateId: 10, role: "pc", pcLevel: 3 }] })));
   const { queryClient } = renderWithProviders(<Budget encounter={board} userId={1} />);
-  expect(await screen.findByText(/Advisory XP budget · Opening party/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 opening PC · Level 3/)).toBeInTheDocument();
   failing = true;
   await act(async () => { await queryClient.invalidateQueries({ queryKey: PREP_KEYS.all }); });
   expect(await screen.findByRole("alert")).toHaveTextContent(/out of date/);
-  expect(screen.getByText(/Advisory XP budget · Opening party/)).toBeInTheDocument();
+  expect(screen.getByText(/1 opening PC · Level 3/)).toBeInTheDocument();
   failing = false;
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  expect(screen.getByText(/Advisory XP budget · Opening party/)).toBeInTheDocument();
+  expect(screen.getByText(/1 opening PC · Level 3/)).toBeInTheDocument();
 });
 
 test("a budget that never loaded shows only the error", async () => {
@@ -104,4 +109,31 @@ test("a budget that never loaded shows only the error", async () => {
   renderWithProviders(<Budget encounter={{ ...state(0), campaignId: 1, entities: [] } as unknown as DnD5eEncounter} userId={1} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Budget unavailable.");
   expect(screen.queryByLabelText("Advisory XP budget")).toBeNull();
+});
+
+test("a known party rates each part of the fight, and only colliding names keep their numbers", async () => {
+  const board: DnD5eEncounter = {
+    ...state(4), phase: "setup", campaignId: 1, name: "Ford", description: "", status: "planned",
+    location: "", difficulty: "medium", createdAt: "", initiativeOrder: [0, 1, 2],
+    entities: ["Elara", "Blackthorn Scout 1", "Hound 1", "Hound 2"].map((name, instanceId) => ({
+      ...entity({ instanceId, templateId: 10 + Math.min(instanceId, 2), inReserve: instanceId > 1 }),
+      affiliation: instanceId === 0 ? "party" : "enemy", name, copyNumber: instanceId === 3 ? 2 : 1,
+      role: instanceId === 0 ? "pc" : "creature", controllerUserIds: [], controllerRevision: 1,
+      createdAt: "", source: "homebrew", imported: false, locallyEdited: false, ac: 15, hp: 10,
+      speeds: { walk: 30 }, size: "medium", alignment: "neutral",
+      abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+    })),
+  };
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [
+    { templateId: 10, role: "pc", pcLevel: 1 }, { templateId: 11, role: "creature", cr: "1/4" },
+    { templateId: 12, role: "creature", cr: "1/2" },
+  ] })));
+  renderWithProviders(<Budget encounter={board} userId={1} />);
+  const opening = await screen.findByRole("group", { name: "Opening" });
+  expect(opening).toHaveTextContent("50 XPLow");
+  expect(screen.getByRole("group", { name: "Whole fight" })).toHaveTextContent("250 XPAbove high");
+  expect(screen.getByText("High ≤ 100")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Blackthorn Scout 50 XP" })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Hound 1 Reserve 100 XP" })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Hound 2 Reserve 100 XP" })).toBeInTheDocument();
 });

@@ -125,7 +125,10 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
   const textId = useId();
   const catalog = usePcCatalogAdapter();
   const stopPicks = useContext(StopSpellPicksContext);
-  const setPicks = (picks: Pick[]) => onChange({ ...draft, picks, dirty: true });
+  // A pick by hand is the player's answer, no longer the preview's default.
+  const setPicks = (picks: Pick[]) => {
+    onChange({ ...draft, fallback: false, picks, dirty: true });
+  };
   let body;
   switch (definition.kind) {
     case "weightedAbility":

@@ -32,6 +32,23 @@ export const PC_SUBCLASS_MARK = "subclass.";
 
 export const PC_REPLACED_MARK = "replaced.";
 
+/**
+ * Beside a `fixed.<ability>` mark whose increase met its maximum: `capped.<ability>=<points>`, the points it really gave.
+ * Without one the increase gave its full printed amount.
+ */
+export const PC_CAPPED_MARK = "capped.";
+export const pcCappedMark = (ability: PcAbility, points: number): string => `${PC_CAPPED_MARK}${ability}=${points}`;
+/** Whether `mark` is the capped mark that goes with `increase`, a `fixed.<ability>` mark. */
+export const isPcCappedMarkOf = (mark: string, increase: string): boolean =>
+  increase.startsWith("fixed.") && mark.startsWith(`${PC_CAPPED_MARK}${increase.slice("fixed.".length)}=`);
+
+/** The points a held `fixed.<ability>` increase gave when its maximum cut it short. Undefined: its full printed amount. */
+export function pcCappedPoints(marks: readonly string[] | undefined, ability: PcAbility): number | undefined {
+  const mark = marks?.find(entry => isPcCappedMarkOf(entry, `fixed.${ability}`));
+  const points = mark === undefined ? NaN : Number(mark.slice(mark.indexOf("=") + 1));
+  return Number.isInteger(points) ? points : undefined;
+}
+
 /** The identity of a training line: `skill:perception`, `save:wis`, `tool:smith-s-tools`, with `expertise.` for a rank. */
 export function pcTrainingMark(apply: PcBuildPatch | undefined): string | undefined {
   if (apply?.kind === "skill") return `${apply.rank ? "expertise." : ""}skill:${apply.skill}`;
@@ -67,7 +84,7 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
-  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
+  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(PC_CAPPED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
   || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */

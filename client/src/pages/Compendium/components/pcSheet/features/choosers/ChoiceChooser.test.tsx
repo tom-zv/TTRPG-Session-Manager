@@ -277,6 +277,14 @@ describe("the feat chooser", () => {
     expect(screen.getByRole("checkbox", { name: "Magic Initiate (Cleric)" })).not.toBeChecked();
   });
 
+  test("a choice of any feat lists the Epic Boons before the other families", async () => {
+    const feat = (id: number, name: string, family: string) =>
+      catalogOption({ id, kind: "feat", name, source: "XPHB", origin: "imported", edition: "2024", families: [family], sections: [{ text: name }] });
+    renderChooser({ kind: "feat", key: "boon", label: "Epic Boon or another feat", count: 1, filter: { families: [] } },
+      { catalog: { options: [feat(971, "Alert", "O"), feat(972, "Athlete", "G"), feat(973, "Boon of Fortitude", "EB")] } });
+    expect((await screen.findAllByRole("checkbox")).map(box => box.getAttribute("aria-label"))).toEqual(["Boon of Fortitude", "Athlete", "Alert"]);
+  });
+
   test("a feat choice with one family and one source asks for that family and source, so every match is listed without a pager", async () => {
     const generals = Array.from({ length: 120 }, (_, index) =>
       catalogOption({ id: 900 + index, kind: "feat", name: `General ${String(index).padStart(3, "0")}`, source: index < 30 ? "XPHB" : "PHB", origin: "imported", edition: "2024", families: ["G"], sections: [{ text: "x" }] }));

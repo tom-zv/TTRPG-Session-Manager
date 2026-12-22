@@ -5,7 +5,6 @@ import type { ExtraTurn, RosterState } from "shared/domain/encounters/dnd5e/comb
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { currentSlot, turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -18,8 +17,7 @@ import { emitWithAck, startSocketServer } from "../support/socket.js";
 import { addEntity, encounterRequest, turnRequest } from "./encounters.js";
 
 /** A running fight of one-member turns at these counts, where combatant 0 also acts at `extra`.
- * No command sets a second turn yet, so it is stored in the setup snapshot. Everything after that,
- * Start included, is an ordinary socket request. */
+ * Its second turn, Start and everything after are ordinary socket requests. */
 export async function twoTurnTable(counts: number[], extra: ExtraTurn["initiative"]) {
   const host = await createGm();
   const player = await createPlayer();
@@ -38,7 +36,6 @@ export async function twoTurnTable(counts: number[], extra: ExtraTurn["initiativ
     ...counts.map((initiative, targetId): DnD5eEncounterEvent => ({ type: "setInitiative", values: { targetId, initiative } })),
   ], { encounterId: id }), host.user);
   const stored = async () => rosterState((await snapshots.getSnapshot(id))!);
-  await snapshots.saveSnapshot(id, withExtraTurn(await stored(), 0, extra));
 
   async function connect() {
     const server = await startSocketServer();
@@ -47,6 +44,7 @@ export async function twoTurnTable(counts: number[], extra: ExtraTurn["initiativ
   }
   const join = await connect();
   const gm = await join(host);
+  await gm.send({ type: "roster", values: { expectedVersion: gm.state.version, command: { type: "addTurn", instanceId: 0, initiative: extra } } });
   await gm.send({ type: "startCombat", values: {} });
   const member = await join(player);
   const run = (await actionModel.currentRun(id, dnd5ePool))!;

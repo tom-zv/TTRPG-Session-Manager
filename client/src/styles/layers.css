@@ -1,0 +1,9 @@
+/*
+ * Cascade layer order, lowest first. A rule outside every layer beats any layered rule, whatever
+ * the selectors weigh and whichever sheet loads first; `shared` likewise beats `reset`.
+ *
+ * main.tsx imports this before anything else: a layer takes its place where the built CSS first
+ * names it, so a component sheet loaded ahead of this statement would put `shared` below `reset`
+ * and the reset would strip its padding.
+ */
+@layer reset, shared;

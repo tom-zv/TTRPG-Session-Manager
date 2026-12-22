@@ -14,7 +14,7 @@ import {
   withoutSubmittedSharedLinks,
 } from "./pools.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
+import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, pcGivenBranch, pcGivenCopy, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
 
@@ -79,7 +79,7 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
       const offer = offers.get(mark.line);
       if (!offer) return spell;
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
-      retained.set(mark.mark, pcSpellMark(spell.id, mark.line, offer.level, basis, offer.choice, offer.branch));
+      retained.set(mark.mark, pcSpellMark(spell.id, mark.line, offer.level, basis, offer.choice, pcGivenBranch(option, ref, offer.branch)));
       const copy = { ...spell };
       delete copy.freeUsePoolId;
       delete copy.withSlot;
@@ -91,7 +91,10 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
     });
     return { ...source, spells, ...(ownSource(option, ref)(source) ? { ability } : {}) };
   });
-  const old = new Set(marks.filter(mark => mark.line !== "level" && mark.line !== "fixed").map(mark => mark.mark));
+  // A school's named cantrip stays as it was when no line grants it now: another package answered, or a grant from before them.
+  const given = new Set(pcGivenCopy(option, updated, ref));
+  const old = new Set(marks.filter(mark => mark.line !== "level" && mark.line !== "fixed" && (retained.has(mark.mark) || !given.has(mark.id)))
+    .map(mark => mark.mark));
   next = updateOwnerOrigin({ ...next, spellSources }, ref, origin => ({
     ...origin, applied: origin.applied?.flatMap(mark => old.has(mark) ? retained.get(mark) ?? [] : mark),
   }));

@@ -33,7 +33,7 @@ const titleCase = (value: string) => value.replace(/\b\w/g, letter => letter.toU
 /** The increases any background takes when they are its own: +2/+1 or +1/+1/+1 on any of the six. */
 const ANY_ABILITY: Extract<PcCatalogChoice, { kind: "weightedAbility" }> = {
   kind: "weightedAbility", key: "custom-abilities", label: "Ability score increases",
-  values: ABILITY_KEYS.map(ability => ({ value: ability, label: ABILITY_NAMES[ability] })), distributions: [[2, 1], [1, 1, 1]],
+  values: ABILITY_KEYS.map(ability => ({ value: ability, label: ABILITY_NAMES[ability] })), distributions: [[2, 1], [1, 1, 1]], ceiling: 20,
 };
 const ANY_FEAT: FamilyChoice = { kind: "feat", key: "custom-feat", label: "Feat", count: 1, filter: { families: [] } };
 

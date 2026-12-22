@@ -29,7 +29,7 @@ import { saveRows } from "./Console/Pending.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { currentSlot, scheduledSuccessor, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { currentSlot, isExtraTurn, scheduledSuccessor, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { PlayerSelectionState } from "../../../api/dnd5e/encounters/query/useEncounterListState.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { UNCONFIRMED_ACTION } from "../../../hooks/useGenericLiveEncounter.js";
@@ -72,6 +72,9 @@ export type LiveEncounterProps = {
 
 // Player copies already carry their public ordinals from encounter composition.
 const memberName = (entity: DnD5eEntity) => entity.privateLabel || entity.displayName || entity.name;
+
+/** Which of a combatant's turns this is, for the row that stands for it. */
+const turnRef = (turn: { slot: TurnSlot; extra: boolean } | undefined) => turn && { slotId: turn.slot.id, extra: turn.extra };
 
 export function useLiveEncounterController({
   system,
@@ -274,11 +277,14 @@ export function useLiveEncounterController({
       if (!slot) return;
       const members = slot.memberIds.flatMap(memberId => visible.get(memberId) ?? []);
       const group = isGm && board.roster.groups.find(candidate => `group:${candidate.id}` === slot.id);
-      const names = members.map(memberName).join(", ") || "Hidden combatant";
+      const who = members.map(memberName).join(", ") || "Hidden combatant";
+      // A hidden combatant's second turn says no more than any other hidden turn.
+      const extra = members.length > 0 && isExtraTurn(slot.id);
+      const names = extra ? `${who} (extra turn)` : who;
       // Partial deployments keep the original group name on both slots.
       const duplicate = group && board.roster.groups.some(other => other.id !== group.id && other.name === group.name);
       const label = duplicate ? `${group.name} · ${names}` : group ? group.name : names;
-      return { slot, members, label };
+      return { slot, members, label, extra };
     };
     return { active: describe(currentSlot(board)), next: describe(scheduledSuccessor(board)) };
   }, [board, orderedEntities, isGm]);
@@ -917,7 +923,12 @@ export function useLiveEncounterController({
               bindings: [{ key: "a" }],
               label: "Add entity to encounter",
               section: "view" as const,
-              action: openPicker,
+              // Setup has popups that are not modal, and "a" must not open search over one.
+              action: () => {
+                if (phase === "setup" && [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')]
+                  .some(popup => !popup.closest("[hidden], [inert]"))) return;
+                openPicker();
+              },
             },
           ]
         : []),
@@ -957,7 +968,7 @@ export function useLiveEncounterController({
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
     playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, runsEntity, outOfDate, controlsHeld, reconnecting, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    observer, targets, saves, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
+    observer, targets, saves, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeIds: active?.members.map(member => member.instanceId) ?? [], activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,

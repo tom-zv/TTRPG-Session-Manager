@@ -8,6 +8,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { clockForecast, forecastChange, positionForecast } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { addEntity, damage, encounterRequest, turnRequest } from "../../fixtures/encounters.js";
 import { twoTurnTable } from "../../fixtures/twoTurnTable.js";
@@ -196,7 +197,7 @@ test("Two clients ending the first of back-to-back turns of one actor leave the 
   const began = occurrence();
   const results = await Promise.all([submit(gm, request(first)), submit(member, request(first))]);
   expect(results).toEqual(expect.arrayContaining([{ success: true }, expect.objectContaining({ success: false })]));
-  await Promise.all([gm.waitForVersion(3), member.waitForVersion(3)]);
+  await Promise.all([gm.waitForVersion(4), member.waitForVersion(4)]);
   expect(acting(member.state)).toEqual([1, "extra:0"]);
   expect(occurrence()).toBeGreaterThan(began);
   expect(await stored()).toEqual(gm.state);
@@ -204,7 +205,7 @@ test("Two clients ending the first of back-to-back turns of one actor leave the 
   wrongPosition.values.token.slotId = "actor:0";
   await expect(submit(gm, request(wrongPosition))).resolves.toMatchObject({ success: false });
   await member.send(advance());
-  await gm.waitForVersion(4);
+  await gm.waitForVersion(5);
   expect(acting()).toEqual([1, "actor:1"]);
 });
 
@@ -271,7 +272,7 @@ test("A delayed advance is refused when a score edit put someone else next, but 
   const delayed = request(advance());
   await gm.send({ type: "setInitiative", values: { targetId: 2, initiative: 9 } });
   expect(await submit(member, delayed)).toEqual({ success: true });
-  await gm.waitForVersion(4);
+  await gm.waitForVersion(5);
   expect(acting()).toEqual([1, "actor:1"]);
   const moved = request(advance());
   await gm.send({ type: "setInitiative", values: { targetId: 2, initiative: 14 } });
@@ -376,4 +377,59 @@ test("Bringing the last combatant back starts the turn it is still owed, once an
   // The retry answers without another turn.
   expect(await submit(fresh, back)).toEqual({ success: true });
   expect((await stored()).version).toBe(version);
+});
+
+test("A live correction keeps the acting turn and the waiting ones, and what the preview names is what then happens", async () => {
+  const { gm, member, advance, request, submit, acting, stored, occurrence } = await twoTurnTable([22, 14, 8], 12);
+  const roster = (command: RosterRequest, expectedVersion = gm.state.version): DnD5eEncounterEvent =>
+    ({ type: "roster", values: { expectedVersion, command } });
+  await gm.send(advance());
+  expect(acting()).toEqual([1, "actor:1"]);
+  await gm.send({ type: "setReactionUsed", values: { targetId: 1, used: true } });
+  await gm.send({ type: "effect", values: { type: "apply", source: 1, targets: [{ instanceId: 2 }],
+    preset: { name: "Frost Mark", duration: { kind: "nextTurn", anchor: { instanceId: 0 }, boundary: "end" } } } });
+  const began = occurrence();
+  const openedAt = gm.state.version;
+  // At 14 a waiting 8 goes to 19, the spent 22 to 7 and the acting 14 to 3.
+  for (const [instanceId, initiative] of [[2, 19], [0, 7], [1, 3]]) await gm.send(roster({ type: "initiative", instanceId, initiative }));
+  expect([acting(), occurrence(), gm.state.entityStates[1].reactionUsed, gm.state.effects!.applications.length]).toEqual([[1, "actor:1"], began, true, 1]);
+  expect(await submit(member, request(roster({ type: "initiative", instanceId: 2, initiative: 1 })))).toMatchObject({ success: false });
+  expect(await submit(gm, request(roster({ type: "initiative", instanceId: 2, initiative: 1 }, openedAt)))).toMatchObject({ success: false });
+
+  // Frost Mark waits for the naga's next turn, which removing the one at 12 puts off to the next round.
+  const board = rosterState(gm.state);
+  const removed = forecastChange(board, { type: "removeTurn", instanceId: 0 }, new Map())!;
+  expect(clockForecast(board, removed, 0)).toMatchObject([{ name: "Frost Mark",
+    before: { slot: { id: "extra:0" }, round: 1 }, after: { slot: { id: "actor:0" }, round: 2 } }]);
+  const marked = () => gm.state.effects!.applications.length;
+  await gm.send(advance());
+  expect(acting()).toEqual([1, "actor:2"]);
+  await gm.send(advance());
+  expect([acting(), marked()]).toEqual([[1, "extra:0"], 1]);
+  expect(await submit(gm, request(roster({ type: "removeTurn", instanceId: 0 })))).toMatchObject({ success: false, error: expect.stringMatching(/Finish/) });
+  await gm.send(advance());
+  // The spent 22 that became 7 does not act again, so the round turns over.
+  expect([acting(), marked()]).toEqual([[2, "actor:2"], 0]);
+  await member.waitForVersion(gm.state.version);
+  expect(member.state).toEqual(gm.state);
+  expect(await stored()).toEqual(gm.state);
+});
+
+test("A second turn taken this round, removed and added again waits for the next one", async () => {
+  const { gm, member, advance, acting, stored } = await twoTurnTable([17, 8], 22);
+  const roster = (command: RosterRequest): DnD5eEncounterEvent => ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
+  expect(acting()).toEqual([1, "extra:0"]);
+  await gm.send(advance());
+  await gm.send(roster({ type: "removeTurn", instanceId: 0 }));
+  await gm.send(roster({ type: "addTurn", instanceId: 0, initiative: 2 }));
+  expect(positionForecast(rosterState(gm.state), "extra:0")!.thisRound).toEqual({ status: "spent" });
+  const order = [acting()];
+  while (order.length < 5) {
+    await gm.send(advance());
+    order.push(acting());
+  }
+  expect(order).toEqual([[1, "actor:0"], [1, "actor:1"], [2, "actor:0"], [2, "actor:1"], [2, "extra:0"]]);
+  await member.waitForVersion(gm.state.version);
+  expect(member.state).toEqual(gm.state);
+  expect(await stored()).toEqual(gm.state);
 });

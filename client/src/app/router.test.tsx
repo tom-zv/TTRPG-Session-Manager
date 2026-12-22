@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -7,7 +7,7 @@ import type { User } from "src/api/types.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { getSocket } from "src/services/SocketService/socket.js";
 import { FakeHowl, resetFakeHowls } from "src/test/fakes/howler.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { playlistModule } from "src/pages/SoundManager/services/AudioService/playback.js";
@@ -59,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.mocked(getSocket).mockClear();
   resetFakeSockets();
   resetFakeHowls();
@@ -177,5 +178,160 @@ describe("GM audio workspace", () => {
       expect(compendium).toHaveAttribute("aria-hidden", "false");
       expect(compendium?.inert).toBe(false);
     });
+  });
+});
+
+describe("checking a stored session on load", () => {
+  const stored = () => localStorage.getItem("sessionToken");
+  const failed = () => new HttpResponse(null, { status: 500 });
+  const nextRetry = () => act(() => { vi.advanceTimersByTime(3000); });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Opens as the player with a failing check, then holds the next retry until `answer` is called. */
+  async function openWithRetryPending() {
+    renderWithProviders(<AppRoutes />, { route: "/compendium", user: player });
+    let answer: (response: Response) => void = () => {};
+    let asked = false;
+    server.use(
+      http.get("/api/auth/user-session", ({ request }) => {
+        if (request.headers.get("Authorization") === "Bearer fresh") return session(gm, "fresh");
+        asked = true;
+        return new Promise<Response>(resolve => { answer = resolve; });
+      }),
+    );
+    // The most recent handler answers first, so the single failure has to be registered last.
+    server.use(http.get("/api/auth/user-session", failed, { once: true }));
+    await screen.findByRole("heading", { name: "Can’t reach the server" });
+    nextRetry();
+    await waitFor(() => expect(asked).toBe(true));
+    return { answer: async (response: Response) => { await act(async () => { answer(response); await new Promise(resolve => setImmediate(resolve)); }); } };
+  }
+
+  async function submitLogin(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("link", { name: "Log in again" }));
+    await user.type(await screen.findByLabelText("Username"), "table-gm");
+    await user.type(screen.getByLabelText("Password"), "secret");
+    await user.click(screen.getByRole("button", { name: "Log in" }));
+  }
+
+  test.each([
+    ["the server fails", failed],
+    ["the server cannot be reached", () => HttpResponse.error()],
+  ])("when %s the login is kept, and the page opens once the server answers", async (_case, failure) => {
+    renderWithProviders(<AppRoutes />, { route: "/compendium", user: player });
+    server.use(http.get("/api/auth/user-session", failure, { once: true }));
+
+    expect(await screen.findByRole("heading", { name: "Can’t reach the server" })).toBeInTheDocument();
+    expect(stored()).toBe("test-session-token");
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+
+    nextRetry();
+    expect(await screen.findByText("Compendium section at /compendium")).toBeInTheDocument();
+    expect(stored()).toBe("test-session-token");
+  });
+
+  test("a session the server rejects is dropped and the login form opens", async () => {
+    renderWithProviders(<AppRoutes />, { route: "/compendium", user: player });
+    server.use(http.get("/api/auth/user-session", () => apiError(401, "Authentication failed")));
+
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+    expect(stored()).toBeNull();
+  });
+
+  test("the old account does not open while another login is being sent, or after it is refused", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const retry = await openWithRetryPending();
+    let refuse: () => void = () => {};
+    server.use(http.post("/api/auth/login", () => new Promise<Response>(resolve => { refuse = () => resolve(apiError(401, "Wrong password")); })));
+    await submitLogin(user);
+
+    await retry.answer(session(player, "test-session-token"));
+    expect(screen.queryByText(/Compendium section/)).not.toBeInTheDocument();
+    await act(async () => { refuse(); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wrong password");
+    nextRetry();
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+  });
+
+  test("a late rejection of the old session leaves the new login alone", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const retry = await openWithRetryPending();
+    server.use(http.post("/api/auth/login", () => session(gm, "fresh")));
+    await submitLogin(user);
+    await screen.findByRole("navigation");
+
+    await retry.answer(apiError(401, "Authentication failed"));
+    expect(stored()).toBe("fresh");
+    expect(within(nav()).getByRole("link", { name: "Notes" })).toBeInTheDocument();
+  });
+
+  test("a rejection that arrives after another tab signed in opens that tab's account", async () => {
+    const retry = await openWithRetryPending();
+    localStorage.setItem("sessionToken", "fresh");
+
+    await retry.answer(apiError(401, "Authentication failed"));
+    expect(await screen.findByRole("link", { name: "Notes" })).toBeInTheDocument();
+    expect(stored()).toBe("fresh");
+  });
+
+  test("the old account does not open behind the login form when its retry succeeds before anything is sent", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const retry = await openWithRetryPending();
+    await user.click(screen.getByRole("link", { name: "Log in again" }));
+    await user.type(await screen.findByLabelText("Username"), "table-gm");
+
+    await retry.answer(session(player, "test-session-token"));
+    expect(screen.getByLabelText("Username")).toHaveValue("table-gm");
+    expect(stored()).toBe("test-session-token");
+  });
+});
+
+describe("another tab changes the login", () => {
+  const stored = () => localStorage.getItem("sessionToken");
+  /** What another tab does: the storage changes first, then this tab hears about it. */
+  const otherTab = (token: string | null) => act(() => {
+    if (token === null) localStorage.removeItem("sessionToken");
+    else localStorage.setItem("sessionToken", token);
+    window.dispatchEvent(new StorageEvent("storage", { key: "sessionToken", newValue: token }));
+  });
+
+  test("signing out there closes the workspace here", async () => {
+    renderWithProviders(<AppRoutes />, { route: "/campaigns", user: gm });
+    await screen.findByRole("heading", { name: "Campaigns" });
+
+    otherTab(null);
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+  });
+
+  test("signing in there as someone else opens that account here", async () => {
+    renderWithProviders(<AppRoutes />, { route: "/campaigns", user: gm });
+    await screen.findByRole("heading", { name: "Campaigns" });
+    server.use(http.get("/api/auth/user-session", () => session(player, "fresh")));
+
+    otherTab("fresh");
+    expect(screen.queryByRole("heading", { name: "Campaigns" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Compendium section at /compendium")).toBeInTheDocument();
+    expect(within(nav()).queryByRole("link", { name: "Notes" })).not.toBeInTheDocument();
+    expect(stored()).toBe("fresh");
+  });
+
+  test("logging out here leaves a newer login from another tab stored", async () => {
+    const user = userEvent.setup();
+    server.use(http.post("/api/auth/logout", () => json({})));
+    renderWithProviders(<AppRoutes />, { route: "/campaigns", user: gm });
+    await screen.findByRole("heading", { name: "Campaigns" });
+    await user.click(within(nav()).getByRole("button", { name: /table-gm/ }));
+
+    // The other tab's change has not reached this one yet.
+    localStorage.setItem("sessionToken", "fresh");
+    await user.click(await screen.findByRole("button", { name: "Logout" }));
+    await screen.findByLabelText("Password");
+    expect(stored()).toBe("fresh");
   });
 });

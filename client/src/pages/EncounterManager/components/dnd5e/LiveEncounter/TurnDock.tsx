@@ -186,12 +186,14 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
   const { playerRows: rows, activeMembers, nextMembers, sourceCombatants, quickSheetShown, sourceScope } = controller;
   const [following, setFollowing] = useState(true);
   const expected = useRef<number | undefined>(undefined);
-  const { activeIds } = controller;
-  const visibleTurn = activeIds.join(",");
+  const { activeIds, activeTurn, nextTurn } = controller;
+  const visibleTurn = `${activeTurn?.slotId}/${activeIds.join(",")}`;
   const own = sourceCombatants.length === 1 ? sourceCombatants[0] : undefined;
-  const jump = React.useCallback((ids: readonly number[]) => {
+  const jump = React.useCallback((ids: readonly number[], turn?: { slotId: string; extra: boolean }) => {
     if (!rows || !ids.length) return;
-    const bounds = ids.flatMap(id =>
+    // A second turn stands in the order as its own link.
+    const link = turn?.extra ? rows.querySelector<HTMLElement>(`[data-turn-slot="${turn.slotId}"]`) : null;
+    const bounds = link ? [link.getBoundingClientRect()] : ids.flatMap(id =>
       rows.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`)?.getBoundingClientRect() ?? []);
     if (!bounds.length) return;
     const box = rows.getBoundingClientRect();
@@ -242,24 +244,24 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
   const advance = React.useEffectEvent(() => {
     if (!following || covered || !activeIds.length || !controller.sheetRoute.boardActive ||
         rows?.querySelector("[data-targeted]") || document.querySelector('[role="dialog"]:not([data-quick-sheet])')) return;
-    jump(activeIds);
+    jump(activeIds, activeTurn);
   });
   React.useLayoutEffect(() => { advance(); }, [visibleTurn, sourceScope, rows]);
   // A chosen name on the phone's sheet returns to Board first; the row is located once the roster shows again.
-  const pending = useRef<number | undefined>(undefined);
+  const pending = useRef<{ id: number; turn?: { slotId: string; extra: boolean } } | undefined>(undefined);
   React.useLayoutEffect(() => {
-    const id = pending.current;
-    if (covered || id === undefined) return;
+    const target = pending.current;
+    if (covered || !target) return;
     pending.current = undefined;
-    jump([id]);
-    rows?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`)?.focus({ preventScroll: true });
+    jump([target.id], target.turn);
+    rows?.querySelector<HTMLElement>(target.turn?.extra ? `[data-turn-slot="${target.turn.slotId}"]` : `[data-entity-instance-id="${target.id}"]`)?.focus({ preventScroll: true });
   }, [covered, rows, jump]);
-  const locate = (id: number) => {
+  const locate = (id: number, turn?: { slotId: string; extra: boolean }) => {
     setFollowing(false);
     if (covered) {
-      pending.current = id;
+      pending.current = { id, turn };
       controller.sheetRoute.close();
-    } else jump([id]);
+    } else jump([id], turn);
   };
   const mine = (member: typeof activeMembers[number]) => sourceCombatants.some(pc => pc.instanceId === member.instanceId);
   // The phone's sheet has no board to orient: with End Turn beside its profile, the band would be empty.
@@ -268,7 +270,7 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
       {!nextButton && !controller.observer && <strong className={styles.desktopRound}>Initiative</strong>}
       {toolbar && nextButton}
       {!covered && own && <button type="button" onClick={() => locate(own.instanceId)}><FiUser aria-hidden="true" /> Find me</button>}
-      {!covered && !own && sourceCombatants.length > 1 && <PersonList label="Find on board" icon="locate" onChoose={locate} phone={!toolbar}
+      {!covered && !own && sourceCombatants.length > 1 && <PersonList label="Find on board" icon="locate" onChoose={id => locate(id)} phone={!toolbar}
         people={sourceCombatants.map(entity => ({
           id: entity.instanceId, name: entity.displayName ?? entity.name, note: initiativeNote(entity), acting: activeIds.includes(entity.instanceId),
         }))}
@@ -276,13 +278,15 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
           <FiUser aria-hidden="true" /> Find me</button>} />}
       {!covered && <button type="button" aria-pressed={following} onClick={() => {
         setFollowing(!following);
-        if (!following) jump(activeIds);
+        if (!following) jump(activeIds, activeTurn);
       }}>{following ? <><FiCheck aria-hidden="true" /> Following</> : <><FiCrosshair aria-hidden="true" /> Follow turn</>}</button>}
     </div>;
   return <>
     {toolbar ? createPortal(controls, toolbar) : controls}
-    {!controller.hasActiveSlot ? <span className={styles.turnLabel}>{controller.activeEntityName}</span> : <TurnLabel label="Current turn" cue={activeMembers.some(mine) ? "Your turn" : undefined} members={activeMembers} locate={locate} />}
-    {controller.nextEntityName && <TurnLabel label="Up next" cue={nextMembers.some(mine) ? "You're next" : undefined} members={nextMembers} locate={locate} />}
+    {!controller.hasActiveSlot ? <span className={styles.turnLabel}>{controller.activeEntityName}</span> : <TurnLabel label={activeTurn?.extra ? "Current · Extra turn" : "Current turn"}
+      cue={activeMembers.some(mine) ? `Your turn${activeTurn?.extra ? " · Extra turn" : ""}` : undefined} members={activeMembers} locate={id => locate(id, activeTurn)} />}
+    {controller.nextEntityName && <TurnLabel label={nextTurn?.extra ? "Up next · Extra turn" : "Up next"}
+      cue={nextMembers.some(mine) ? `You're next${nextTurn?.extra ? " · Extra turn" : ""}` : undefined} members={nextMembers} locate={id => locate(id, nextTurn)} />}
   </>;
 }
 
@@ -307,7 +311,7 @@ function TurnLabel({ label, members, locate, cue }: {
       aria-haspopup={shared ? "dialog" : undefined} aria-controls={shared && open ? id : undefined}
       aria-expanded={shared ? open : undefined}
       onClick={() => shared ? setOpen(!open) : locate(first.instanceId)}>
-      {cue ?? label}{"\n"}{text}
+      <span>{cue ?? label}{"\n"}{text}</span>
       {shared ? <FiChevronDown aria-hidden="true" /> : <FiCrosshair aria-hidden="true" />}
     </button>
     {shared && open && <Popover id={id} label={label} anchorRef={anchor} onClose={() => setOpen(false)}>

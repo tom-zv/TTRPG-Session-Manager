@@ -1,0 +1,163 @@
+/* The round 1 order beside the score fields, from study 06-initiative (.slot, .tie, .grip, .orderNote). */
+.order {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-md);
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 43px;
+  padding: 6px 5px;
+  border-bottom: 1px solid #2b3b50;
+}
+
+.slot:last-child {
+  border-bottom-color: transparent;
+}
+
+.value {
+  flex: none;
+  width: 38px;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  text-align: center;
+}
+
+.slot[data-blank] .value {
+  color: #9bafc6;
+  font-weight: 400;
+}
+
+/* The whole name shows, since a number at its end may be all that tells two copies apart. */
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.name small {
+  margin-left: 5px;
+  color: #b0c2d7;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.slot[data-tied] {
+  gap: 7px;
+  padding: 6px 5px 6px 3px;
+  background: #292a2f;
+  border-bottom-color: #51483b;
+  border-left: 2px solid #d5af66;
+  cursor: grab;
+}
+
+.slot[data-first] {
+  border-radius: 6px 6px 0 0;
+}
+
+.slot[data-last] {
+  border-bottom-color: transparent;
+  border-radius: 0 0 6px 6px;
+}
+
+.slot[data-over] {
+  outline: 2px dashed #f2ce8c;
+  outline-offset: -2px;
+}
+
+.slot[data-tied] .value {
+  color: #f2ce8c;
+}
+
+.dex {
+  color: #decaab;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.grip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 29px;
+  padding: 0;
+  color: #e8cd99;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: grab;
+}
+
+.grip svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 3.5;
+}
+
+.grip:hover:not(:disabled),
+.grip[aria-expanded="true"] {
+  background: #574934;
+}
+
+.grip:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px 0;
+}
+
+.options button,
+.note button {
+  padding: 3px 7px;
+  color: #acd1ff;
+  background: none;
+  border: 1px solid #48607a;
+  border-radius: 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.options button:hover:not(:disabled),
+.note button:hover:not(:disabled) {
+  background: #2c415c;
+}
+
+.options button:disabled,
+.note button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.note {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  color: #b0c2d7;
+  font-size: var(--fs-sm);
+}
+
+.note b {
+  color: #f2ce8c;
+  font-weight: 500;
+}
+
+.note button {
+  margin-left: 5px;
+}

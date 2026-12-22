@@ -34,7 +34,7 @@ export function TileMenu({ member, name, open, onOpen, onClose, actions, roster,
 }
 
 /** The group header's ⋯ and its settings. Usable while the group is collapsed. */
-export function GroupSettingsButton({ group, members, roster, actions, open, onOpen, onClose, anchorRef, disabled }: {
+export function GroupSettingsButton({ group, members, roster, actions, open, onOpen, onClose, anchorRef, disabled, glyph = "⋯" }: {
   group: TurnGroup;
   members: DnD5eEntity[];
   roster: RosterContext;
@@ -44,13 +44,15 @@ export function GroupSettingsButton({ group, members, roster, actions, open, onO
   onClose: () => void;
   anchorRef: React.RefObject<HTMLElement | null>;
   disabled?: boolean;
+  /** Setup draws the same dots as its combatant rows. */
+  glyph?: string;
 }) {
   const button = React.useRef<HTMLButtonElement>(null);
   return <>
     <button ref={button} type="button" className={styles.groupMenuButton} aria-haspopup="dialog" aria-expanded={open}
       aria-controls={open ? `group-menu-${group.id}` : undefined} disabled={disabled}
       aria-label={`Group settings for ${group.name}`} title="Group settings"
-      onClick={() => { if (open) onClose(); else onOpen(); }}>⋯</button>
+      onClick={() => { if (open) onClose(); else onOpen(); }}>{glyph}</button>
     {open && <GroupMenu id={`group-menu-${group.id}`} group={group} members={members} roster={roster} actions={actions}
       anchorRef={anchorRef} triggerRef={button} onClose={onClose} />}
   </>;

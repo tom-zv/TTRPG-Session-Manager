@@ -84,6 +84,9 @@ export interface AwayTurn {
   key: TurnKey;
   /** Turns at the same count that came first when it left. Absent once rescored: it then ties last. */
   ahead?: TurnKey[];
+  /** Turns the board showed ahead of it at that count, where that is not what `ahead` says. `ahead` decides
+   * whether a turn is still owed, this one the order it returns to. */
+  shown?: TurnKey[];
   /** Taken or passed this round. Returning does not give it another. */
   spent?: true;
 }
@@ -108,23 +111,49 @@ export interface RosterState extends DnD5eEncounterState {
   turnGeneration: number;
 }
 
+/** Where a new score goes among the turns already at that count, as decided by Dexterity when it was
+ * recorded: ahead of this position, or null for after them all. Without it the stored order stands. */
+export interface TiePlace {
+  before?: SlotId | null;
+}
+
+/** The whole order that turns coming back into play leave, with their place in a tie decided when it was
+ * recorded. Without it they come last at their count, as every older record has them. */
+export interface ArrivalPlace {
+  positions?: SlotId[];
+}
+
+/** Keeps the place in a tie that the board showed, where the turn still owed says otherwise. Older records
+ * have no such mark and return as they always did. */
+export interface DeparturePlace {
+  shown?: true;
+}
+
 /** Deterministic domain edits after template, carry, permission and request validation. */
 export type RosterChange =
   | { type: "add"; member: Omit<DnD5eEntityState, "instanceId">; name: string; partyMember: boolean;
-      inReserve?: boolean; initiativeEntered?: boolean }
-  | { type: "remove" | "bury" | "restore"; instanceId: number }
+      inReserve?: boolean; initiativeEntered?: boolean } & TiePlace
+  | { type: "remove"; instanceId: number }
+  | { type: "bury"; instanceId: number } & DeparturePlace
+  | { type: "restore"; instanceId: number } & ArrivalPlace
   | { type: "edit"; instanceId: number; displayName?: string; privateLabel?: string | null;
       affiliation?: Affiliation; hidden?: boolean }
   /** Resolved by `resolvePublicIdentity`. Null clears the saved field. */
   | { type: "identity"; instanceId: number; displayName: string | null;
       displayNameSource: "automatic" | "explicit" | null; publicIdentity: PublicIdentityChoice | null }
-  | { type: "initiative"; instanceId: number; initiative: number | null }
+  /** `extra` edits the score of the second turn. */
+  | { type: "initiative"; instanceId: number; initiative: number | null; extra?: true } & TiePlace
+  /** A second turn each round, for this encounter only. */
+  | { type: "addTurn"; instanceId: number; initiative: number | null } & TiePlace
+  | { type: "removeTurn"; instanceId: number }
   | { type: "group"; memberIds: number[]; name: string; rollerId: number }
   | { type: "join"; memberIds: number[]; groupId: number }
   | { type: "split"; memberIds: number[] }
   | { type: "editGroup"; groupId: number; name?: string; rollerId?: number; memberIds?: number[];
       /** Null returns to the default. */
       credit?: GroupCredit | null }
+  /** Members alone, as recorded before second turns. `positions` orders main and extra turns apart. */
   | { type: "order"; initiativeOrder: number[] }
-  | { type: "park"; memberIds: number[] }
-  | { type: "deploy"; memberIds: number[]; hidden: boolean; timing: "normal" | "actNext" };
+  | { type: "order"; positions: SlotId[] }
+  | { type: "park"; memberIds: number[] } & DeparturePlace
+  | { type: "deploy"; memberIds: number[]; hidden: boolean; timing: "normal" | "actNext" } & ArrivalPlace;

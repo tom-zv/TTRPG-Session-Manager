@@ -143,6 +143,9 @@ export interface PcItemSpell {
   source?: string;
   /** Cast at this level instead of the spell's own. */
   level?: number;
+  /** The item's own numbers for this spell. They stand in for the source's `dc` and `attack`. */
+  saveDc?: number;
+  attackBonus?: number;
   /** Charges are the row's (`spendCharge`); uses per rest are `poolId`'s (`spendPool`). */
   cost: ItemSpellCost;
   poolId?: PcItemPoolId;
@@ -408,6 +411,11 @@ export interface PcLevelRecord {
    * points (the character was in a live encounter).
    */
   hp?: { method: "max" | "average" | "roll" | "manual"; value: number };
+  /**
+   * The level's hit points are not in the maximum yet: it was taken during an encounter, or moved to another class and
+   * gave its roll up. Never beside `hp`. A level with neither (an older record, a maximum kept or typed) counts as in it.
+   */
+  rollOwed?: true;
   /** The class spells picked at this level (compendium spell IDs), written by the save that takes the level: `[]` when it picked none. */
   spells: number[];
 }
@@ -714,7 +722,8 @@ export type PcBuildPatch =
   | { kind: "speed"; mode: PcWalkingSpeed["mode"]; relativeTo: "walk"; restriction?: PcWalkingSpeed["restriction"] }
   | { kind: "sense"; sense: string; distance: number; mode?: "absolute" | "add"; grantId?: string; conditionNote?: string }
   | { kind: "defense"; category: PcCatalogDefense; value: string; conditionNote?: string; grantId?: string; choice?: string; branch?: PcCatalogBranch }
-  | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string }
+  /** `capped`: a fixed increase whose maximum leaves only `amount` of its printed points. */
+  | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string; capped?: boolean }
   | { kind: "spellSource" }
   | { kind: "spell"; spell: {
     name: string; source?: string; spellId?: number; mode: "known" | "innate" | "prepared";

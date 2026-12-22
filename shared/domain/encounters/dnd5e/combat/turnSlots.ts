@@ -233,7 +233,7 @@ function successor(state: RosterState, slots: TurnSlot[], schedule: TurnSchedule
   const count = countOf(state, slot);
   const begun: StoredOccurrence = { id: state.turnGeneration + 1, position: slot.id, reached: count };
   if (!next) return { slot, wrap: true, schedule: settleAway(state, { ...restOfRound(slots, slot),
-    ...newRound(schedule.away), occurrence: begun }) };
+    ...newRound(state, schedule.away), occurrence: begun }) };
   const { id, initiative } = schedule.interrupted ?? outgoing;
   // An insert crosses no count of its own, nor does a turn still owed from above the reached one.
   const occurrence = !insert && rankOfCount(count) <= rankOfCount(cursor.reached) ? begun
@@ -244,9 +244,10 @@ function successor(state: RosterState, slots: TurnSlot[], schedule: TurnSchedule
       : { actNext: [], remaining, occurrence, ...(away && { away }) }) };
 }
 
-/** Everyone out of play is still to be passed again. */
-function newRound(away?: AwayTurn[]): Pick<TurnSchedule, "away"> {
-  return away ? { away: away.map(({ spent: _spent, ...turn }) => turn) } : {};
+/** Everyone out of play is still to be passed again. A removed second turn is forgotten by now. */
+function newRound(state: RosterState, away?: AwayTurn[]): Pick<TurnSchedule, "away"> {
+  const kept = away?.filter(({ key }) => rankOfKey(state, key) !== undefined).map(({ spent: _spent, ...turn }) => turn);
+  return kept && (kept.length || !away?.length) ? { away: kept } : {};
 }
 
 /** The members or extra turn a position stands for, the dead of a group included. */
@@ -335,10 +336,10 @@ function followsCursor(state: RosterState, slots: TurnSlot[], slot: TurnSlot, pr
 
 /** The tied turns already out of play that come before this position, by the places they kept. A dead
  * member whose group still acts has the group's place among the living. */
-function tiedAway(board: RosterState, slots: TurnSlot[], slot: TurnSlot): TurnKey[] {
+function tiedAway(board: RosterState, slots: TurnSlot[], slot: TurnSlot, asShown = false): TurnKey[] {
   const living = new Set(slots.flatMap(other => positionKeys(board, other.id)));
-  const tied = new Map((board.roster.schedule.away ?? []).flatMap(({ key, ahead }) =>
-    ahead && !living.has(key) && rankOfKey(board, key) === slotRank(board, slot) ? [[key, ahead] as const] : []));
+  const tied = new Map((board.roster.schedule.away ?? []).flatMap(({ key, ahead, shown }) =>
+    ahead && !living.has(key) && rankOfKey(board, key) === slotRank(board, slot) ? [[key, asShown && shown || ahead] as const] : []));
   const keys = turnKeys(slot);
   return [...tied].flatMap(([key, ahead]) => {
     // A Set also visits the turns added while it is being read.
@@ -348,28 +349,58 @@ function tiedAway(board: RosterState, slots: TurnSlot[], slot: TurnSlot): TurnKe
   });
 }
 
+/** A second turn that was taken and then removed. Adding one again this round must not grant another. */
+function takenBefore(state: RosterState, { key, spent }: AwayTurn) {
+  return !!spent && typeof key === "string" && state.entityStates.some(member => extraSlotId(member.instanceId) === key);
+}
+
 /** The places of everyone now out of play. One removed for good is forgotten. */
-function awayTurns(before: RosterState, after: RosterState, previousSlots: TurnSlot[], slots: TurnSlot[], cursor?: TurnCursor) {
+function awayTurns(before: RosterState, after: RosterState, previousSlots: TurnSlot[], slots: TurnSlot[], cursor?: TurnCursor,
+  keepShown = false) {
   const { away = [], actNext, remaining } = before.roster.schedule;
   const present = new Set(slots.flatMap(turnKeys));
-  const kept = away.map(({ ahead, ...turn }): AwayTurn =>
-    ahead && rankOfKey(before, turn.key) === rankOfKey(after, turn.key) ? { ...turn, ahead } : turn);
+  const kept = away.map(({ ahead, shown, ...turn }): AwayTurn =>
+    ahead && rankOfKey(before, turn.key) === rankOfKey(after, turn.key) ? { ...turn, ahead, ...(shown && { shown }) } : turn);
   const left = previousSlots.flatMap((slot, index) => {
     const spent = !actNext.includes(slot.id) && !remaining.includes(slot.id);
     const ahead = previousSlots.slice(0, index).filter(other => slotRank(before, other) === slotRank(before, slot)).flatMap(turnKeys);
-    if (turnKeys(slot).some(key => !present.has(key))) ahead.push(...tiedAway(before, previousSlots, slot));
+    const leaves = turnKeys(slot).some(key => !present.has(key));
+    const shown = leaves && keepShown ? [...ahead, ...tiedAway(before, previousSlots, slot, true)] : [];
+    if (leaves) ahead.push(...tiedAway(before, previousSlots, slot));
     // Whoever reached the count comes before a turn still waiting, even after leaving.
     if (!spent && cursor) ahead.push(...positionKeys(before, cursor.id).filter(key => !ahead.includes(key)));
-    return turnKeys(slot).map((key): AwayTurn => ({ key, ahead, ...(spent && { spent }) }));
+    const tied = ahead.filter(key => rankOfKey(before, key) === slotRank(before, slot));
+    const differs = keepShown && leaves && (tied.length !== shown.length || tied.some(key => !shown.includes(key)));
+    return turnKeys(slot).map((key): AwayTurn => ({ key, ahead, ...(differs && { shown }), ...(spent && { spent }) }));
   });
-  return [...kept, ...left].filter(({ key }) => !present.has(key) && rankOfKey(after, key) !== undefined);
+  return [...kept, ...left].filter(turn => !present.has(turn.key) &&
+    (rankOfKey(after, turn.key) !== undefined || takenBefore(after, turn)));
+}
+
+/** The positions a change brings into play, main turns first, and for one that kept its place in a tie the
+ * turns that came first there. A new score while it was away gives that place up. */
+export function arrivedTurns(before: RosterState, after: RosterState) {
+  const present = new Set(turnSlots(before).flatMap(turnKeys));
+  const places = awayTurns(before, after, [], []);
+  // A turn still owed when it left ends its list with the one that had reached the count, even where that
+  // one stood behind it. If each lists the other, the one that lists it so gives way.
+  const appended = (turn: AwayTurn, other: AwayTurn) => turn.ahead?.at(-1) === other.key && !!other.ahead?.includes(turn.key) &&
+    (!turn.spent || other.ahead.at(-1) !== turn.key);
+  // A newer departure says what was shown instead.
+  const kept = places.map(turn => turn.shown ? { ...turn, ahead: turn.shown }
+    : turn.ahead && places.some(other => !other.shown && appended(turn, other)) ? { ...turn, ahead: turn.ahead.slice(0, -1) } : turn);
+  return {
+    arrived: turnSlots(after).filter(slot => !turnKeys(slot).some(key => present.has(key)))
+      .sort((a, b) => Number(isExtraTurn(a.id)) - Number(isExtraTurn(b.id))),
+    ahead: (slot: TurnSlot) => kept.find(turn => turn.ahead && turnKeys(slot).includes(turn.key))?.ahead,
+  };
 }
 
 /** Transfer pending turns by position through splits and merges. A spent or current member
  * must not get another ordinary turn just because its slot moved or changed identity. */
 function reschedule(before: RosterState, state: RosterState, previousSlots: TurnSlot[], slots: TurnSlot[],
-  current: TurnSlot | undefined, cursor: TurnCursor, insert?: number): TurnSchedule {
-  const away = awayTurns(before, state, previousSlots, slots, cursor);
+  current: TurnSlot | undefined, cursor: TurnCursor, insert?: number, keepShown?: boolean): TurnSchedule {
+  const away = awayTurns(before, state, previousSlots, slots, cursor, keepShown);
   // A new score while out of play gives up the place in a tie.
   const previous = { ...before.roster.schedule, away: awayTurns(before, state, [], []) };
   const old = new Map<TurnKey, SlotId>();
@@ -418,12 +449,12 @@ function resumeTurns(before: RosterState, draft: RosterState, slots: TurnSlot[])
   const places = { ...previous, away: awayTurns(before, draft, [], []) };
   const [current, ...remaining] = slots.filter(slot => followsCursor(draft, slots, slot, places, cursor));
   return current ? begin(current, before.currentRound, { actNext: [], remaining: remaining.map(slot => slot.id), away })
-    : begin(slots[0], before.currentRound + 1, { ...restOfRound(slots, slots[0]), ...newRound(away) });
+    : begin(slots[0], before.currentRound + 1, { ...restOfRound(slots, slots[0]), ...newRound(draft, away) });
 }
 
 /** Reconcile a roster edit without running end/start effects. The only elapsed boundary here
  * is loss of the entire active slot. A changed grant alone advances the guard, not the clock. */
-export function reconcileTurns(before: RosterState, draft: RosterState, insert?: number): RosterState {
+export function reconcileTurns(before: RosterState, draft: RosterState, insert?: number, keepShown?: boolean): RosterState {
   const previous = turnSlots(before);
   const rolls = new Map(previous.flatMap(slot => turnKeys(slot).map(key => [key, slotRank(before, slot)] as const)));
   const slots = turnSlots(draft);
@@ -436,7 +467,7 @@ export function reconcileTurns(before: RosterState, draft: RosterState, insert?:
   // An extra turn that is gone has ended. Only a shared turn can pass to other members.
   const current = slots.find(slot => slot.id === outgoing.id)
     ?? turnKeys(outgoing).map(key => slots.find(slot => turnKeys(slot).includes(key))).find(slot => slot !== undefined);
-  const schedule = reschedule(before, draft, previous, slots, current, cursor, insert);
+  const schedule = reschedule(before, draft, previous, slots, current, cursor, insert, keepShown);
   if (!slots.length) return noTurn({ ...draft, turnGeneration: before.turnGeneration + 1 }, slots, schedule);
   const next = current ? { slot: current, wrap: false, schedule }
     : successor({ ...draft, turnGeneration: before.turnGeneration }, slots, schedule, outgoing, cursor);

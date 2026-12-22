@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { FiBook } from "react-icons/fi";
 import { encounterNameError } from "src/pages/EncounterManager/encounterName.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -32,14 +34,18 @@ interface Board extends Scope {
 }
 
 // The header stays mounted for one GM and board while a join or template read completes.
-export function SetupLibrary({ encounter, ...props }: Omit<Board, "encounter"> & { encounter: DnD5eEncounter | null }) {
+export function SetupLibrary({ encounter, ...props }: Omit<Board, "encounter"> & {
+  encounter: DnD5eEncounter | null;
+  /** Where the button goes when the host places it elsewhere; null while that place is not ready. */
+  slot?: HTMLElement | null;
+}) {
   const [held, setHeld] = useState(encounter);
   if (encounter && encounter !== held) setHeld(encounter);
   const board = encounter ?? held;
   return board && <BoardLibrary {...props} encounter={board} disabled={props.disabled || !encounter} />;
 }
 
-export function BoardLibrary(props: Board) {
+export function BoardLibrary(props: Board & { slot?: HTMLElement | null }) {
   const { pending, remember } = usePendingComposition(props.userId, props.campaignId);
   const resume = !props.afterApply && pending?.encounterId === props.encounter.id ? pending : null;
   const [open, setOpen] = useState(!!resume);
@@ -60,8 +66,16 @@ export function BoardLibrary(props: Board) {
     finally { setBusy(false); }
   }
 
+  // In the roster strip the study calls it Library, and on an empty board Open library.
+  const place = props.slot?.dataset.slot;
+  const button = <Button disabled={props.disabled} onClick={() => setOpen(true)}
+    aria-label={place === "strip" && !resume ? "Encounter library" : undefined}>
+    {resume ? "Resume creation" : place ? <><FiBook aria-hidden="true" /> {place === "strip" ? "Library" : "Open library"}</> : "Encounter library"}
+  </Button>;
+
+  // Only the button moves: the open dialog and its review stay here.
   return <>
-    <Button disabled={props.disabled} onClick={() => setOpen(true)}>{resume ? "Resume creation" : "Encounter library"}</Button>
+    {props.slot === undefined ? button : props.slot && createPortal(button, props.slot)}
     {open && (resume
       ? <Dialog isOpen title="Finish encounter setup" onClose={() => !busy && setOpen(false)}>
         <p>{props.encounter.name} · encounter #{props.encounter.id} · version {props.encounter.version}</p>

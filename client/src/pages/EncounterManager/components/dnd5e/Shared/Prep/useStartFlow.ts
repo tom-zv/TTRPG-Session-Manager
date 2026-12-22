@@ -99,6 +99,13 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
     setChoices(choose(choices, review, instanceId, hp));
   };
 
+  /** Back to carried HP for everyone: only the local choices, nothing is sent. */
+  const clear = () => {
+    if (working) return;
+    setNotes([]);
+    setChoices(noChoices);
+  };
+
   // The party moved while the review is open: look again and keep the choices that still hold.
   const lastParty = useRef(partyKey);
   useEffect(() => {
@@ -195,6 +202,6 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
     state, begin, startWithBlanks, cancel, recheck,
     /** Sending or waiting for the board: nothing that Start reads may change meanwhile. */
     locked: working,
-    hp: { open, toggle, review, reading, choices, notes, setAll, pick, reread: () => void read().catch(() => undefined) },
+    hp: { open, toggle, review, reading, choices, notes, setAll, pick, clear, reread: () => void read().catch(() => undefined) },
   };
 }

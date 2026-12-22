@@ -67,6 +67,16 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(reset.entity.abilityScores).toEqual(BASE);
   });
 
+  test("Any ability takes off only the points a standard increase gave under its maximum, and its record", () => {
+    const stern = option(43, "background", "Stern", { metadata: { abilityIncreases: [{ ability: "str", amount: 2, ceiling: 20 }] } });
+    const of = (patch: object): PcBuild => ({ ...withClass(), background: { name: "Stern", catalogId: 43, choices: [], ...patch } });
+    const applied = ["fixed.str", "capped.str=1"];
+    const result = applyPcBackgroundCustom(of({ applied }), of({ applied, custom: { abilities: [{ ability: "dex", amount: 2 }] } }),
+      { ...entity, abilityScores: { ...BASE, str: 20 } }, stern);
+    expect(result.entity.abilityScores).toEqual({ ...BASE, str: 19, dex: BASE.dex + 2 });
+    expect(result.build.background?.applied).toBeUndefined();
+  });
+
   test("Other proficiencies on a held background swaps its skills and tool for the custom ones", () => {
     const stored: PcBuild = { ...held(), skills: { arcana: { rank: "proficient" }, history: { rank: "proficient" } }, training: { ...held().training, tools: ["Calligrapher's Supplies"] } };
     const next: PcBuild = { ...stored, background: { ...stored.background!, custom: { skills: ["stealth", "athletics"], tools: ["Thieves' Tools"] } } };

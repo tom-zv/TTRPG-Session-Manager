@@ -741,6 +741,39 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
   expect(saves[0].typedMaximum).toBe(true);
 });
 
+test("a maximum typed in Details counts every level, so none owes its roll; another edit keeps the mark", async () => {
+  const user = userEvent.setup();
+  const levels = nerisVoss.build.classes.flatMap(entry => Array.from({ length: entry.level }, () => entry.id))
+    .map((classId, index) => ({ level: index + 1, classId, spells: [], rollOwed: true as const }));
+  const owing = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, levels } });
+  const path = `/api/dnd5e/entities/${owing.entity.templateId}/pc-sheet`;
+  const saves: PcBuildSave[] = [];
+  let current = owing;
+  server.use(
+    http.get(path, () => json(current)),
+    http.put(`${path}/build`, async ({ request }) => {
+      const save = await request.json() as PcBuildSave;
+      saves.push(save);
+      current = reprojectSheet(current, { build: save.build, entity: { ...current.entity, ...save.entity } });
+      return json(current);
+    }),
+  );
+  openHost(owing.entity.templateId);
+  const form = await openDetails("Basics");
+  const enter = async (label: string, value: string) => {
+    await user.clear(form.getByLabelText(label));
+    await user.type(form.getByLabelText(label), value);
+    await waitFor(() => expect(form.getByRole("button", { name: "Save" })).toBeEnabled());
+    await user.click(form.getByRole("button", { name: "Save" }));
+  };
+  await enter("Fly speed", "30");
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saves[0].build.levels).toEqual(levels);
+  await enter("Maximum HP", "46");
+  await waitFor(() => expect(saves).toHaveLength(2));
+  expect(saves[1].build.levels).toEqual(levels.map(({ level, classId, spells }) => ({ level, classId, spells })));
+});
+
 test("clearing the Armor Class override sends a cleared override, so the sheet uses its calculated Armor Class again", async () => {
   const user = userEvent.setup();
   const overridden = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, armor: { ...nerisVoss.build.armor, manual: 17 } } });

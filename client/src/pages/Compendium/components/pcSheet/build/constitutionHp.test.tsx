@@ -99,6 +99,54 @@ describe("an increase answered on a finished stop", () => {
   });
 });
 
+describe("a level taken during an encounter owes its roll", () => {
+  async function openStop(sheet: PcSheet, name: string) {
+    const user = userEvent.setup();
+    const { recorder, unmount } = renderSheet(catalogued(<Build />), { sheet, saveBuild: serverSave });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    const track = within(await screen.findByRole("navigation", { name: "Build track" }));
+    await user.click(track.getByRole("button", { name: /^Level 4/ }));
+    return { user, recorder, unmount, stop: within(await screen.findByRole("form", { name })) };
+  }
+  const free = (sheet: PcSheet) => reprojectSheet(sheet, { context: runeguardTamsin.context });
+
+  test("the increase answered later shows and confirms 34, the roll after it 44, and Undo returns 31", async () => {
+    const taking = await openStop(withGrantedLevel(reprojectSheet(tamsin(), { context: boundNeris.context }), 4), "Level 4");
+    await taking.user.click(taking.stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(taking.recorder.saves).toHaveLength(1));
+    const [taken] = taking.recorder.saves;
+    expect(taken.entity?.hp).toBeUndefined();
+    expect(taken.build.levels?.at(-1)).toMatchObject({ level: 4, rollOwed: true });
+    expect(taken.build.levels?.at(-1)?.hp).toBeUndefined();
+    taking.unmount();
+
+    // The stop's own feat stays unanswered in this journey: the level stands with its improvement open.
+    const open = tamsin("open");
+    const waiting = reprojectSheet(open, { build: { ...open.build, levels: [...open.build.levels!.slice(0, 3), { level: 4, classId: RUNE_IDS.classId, spells: [], rollOwed: true }] } });
+    const raising = await openStop(free(waiting), "Finished Level 4");
+    await raising.user.click(raising.stop.getByRole("button", { name: /^Ability Score Improvement/ }));
+    await raising.user.click(raising.stop.getByRole("button", { name: "Choose a feat" }));
+    expect((await screen.findAllByText(/Max HP 31 → 34/)).at(-1)).toBeVisible();
+    await raising.user.click(raising.stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(raising.recorder.saves).toHaveLength(1));
+    expect(raising.recorder.saves[0].confirmedMaximum).toEqual({ maximum: 34, credit: 0 });
+    const raised = after(waiting, raising.recorder.saves[0]);
+    expect(raised.build.levels?.at(-1)?.rollOwed).toBe(true);
+    raising.unmount();
+
+    const rolling = await openStop(raised, "Finished Level 4");
+    await rolling.user.click(rolling.stop.getByRole("button", { name: /^Hit points/ }));
+    await rolling.user.click(rolling.stop.getByRole("radio", { name: /^Average/ }));
+    expect((await screen.findAllByText(/Max HP 34 → 44/)).at(-1)).toBeVisible();
+    await rolling.user.click(rolling.stop.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(rolling.recorder.saves).toHaveLength(1));
+    expect(rolling.recorder.saves[0]).toMatchObject({ entity: { hp: 44 }, confirmedMaximum: { maximum: 44, credit: 0 } });
+    expect(rolling.recorder.saves[0].build.levels?.at(-1)).toEqual({ level: 4, classId: RUNE_IDS.classId, spells: [], hp: { method: "average", value: 7 } });
+    const rolled = after(raised, rolling.recorder.saves[0]);
+    expect(undone(rolled, { kind: "removeLevels", fromLevel: 4 })).toMatchObject({ hp: 31, abilityScores: { con: 15 } });
+  });
+});
+
 describe("an increase taken where a level sits at its floor of 1", () => {
   // d8 at CON 9: 7 + 1 + 4 = 12. At CON 10 the level that rolled 1 still gives 1.
   const frail = () => {

@@ -218,8 +218,42 @@ describe("one answer for the whole feat award", () => {
   });
 });
 
+describe("an earlier level's pick taken in one save with a later feature's increase", () => {
+  const classId = "titan" as PcClassId;
+  const row = (id: number, kind: PcCatalogOptionDetail["kind"], name: string, patch: Partial<PcCatalogOptionDetail>): PcCatalogOptionDetail =>
+    ({ id, kind, name, source: "XPHB", origin: "imported", sections: [{ text: `${name} rules.` }], metadata: {}, choices: [], references: [], ...patch });
+  const capstone = row(401, "classFeature", "Titan Within", { level: 20, metadata: { abilityIncreases: [{ ability: "str", amount: 4, ceiling: 25 }] } });
+  const boon = row(402, "feat", "Boon of Might", { choices: [{ kind: "ability", key: "boost", label: "Increase", count: 1, amount: 1, ceiling: 30, values: [{ value: "str", label: "Strength" }] }] });
+  const titan = row(400, "class", "Titan", {
+    references: [{ relation: "progression", level: 20, option: capstone }],
+    choices: [{ kind: "feat", key: "award", label: "Epic Boon", count: 1, level: 19, filter: { families: [] } }],
+  });
+  const options = new Map([titan, capstone, boon].map(entry => [entry.id, entry]));
+  const at = (level: number, patch: Partial<PcBuild> = {}): PcBuild => ({ ...emptyCaster.build, startingClassId: classId,
+    classes: [{ id: classId, origin: { name: titan.name, catalogId: titan.id, choices: [] }, level, hitDie: 12 }],
+    levels: Array.from({ length: level }, (_, i) => ({ level: i + 1, classId, spells: [] })), ...patch });
+  const root = `400@${classId}`;
+  const pickBoon: AcquireAnswers["choices"] = { [root]: { award: { picks: [{ key: "boon", label: boon.name, catalogId: boon.id }], dirty: true } },
+    [`${root}>400:feature:choice.award.402`]: { boost: { picks: [{ key: "str", label: "Strength" }], dirty: true } } };
+  const run = (build: PcBuild, previous: PcBuild, str: number, choices: AcquireAnswers["choices"] = {}) => previewAcquire(
+    { build, previous, entity: { ...emptyCaster.entity, abilityScores: { ...emptyCaster.entity.abilityScores, str } } }, [{ optionId: 400, classId }],
+    { ticks: { [`${root}>400:feature:401|401:abilityIncrease:fixed.str`]: true }, choices }, { options, failed: new Set() });
+
+  test.each([{ str: 20, total: 25 }, { str: 22, total: 25 }, { str: 18, total: 23 }])("Strength $str reaches $total in one save as in two", ({ str, total }) => {
+    const together = run(at(20), at(18), str, pickBoon);
+    expect(together.entity.abilityScores.str).toBe(total);
+    expect(together.requests.map(request => request.optionId)).toEqual([400, 402, 401]);
+    const first = run(at(19), at(18), str, pickBoon);
+    expect(first.entity.abilityScores.str).toBe(str + 1);
+    // Saved, the boon has an ID of its own, not the preview's stand-in.
+    const saved = { ...first.build, features: first.build.features.map(entry => ({ ...entry, id: `saved-${entry.id}` as PcFeatureId })) };
+    const second = run({ ...saved, classes: saved.classes.map(entry => ({ ...entry, level: 20 })), levels: at(20).levels }, saved, str + 1);
+    expect(second.entity.abilityScores.str).toBe(total);
+  });
+});
+
 // 15-R1, R2: a level that grants a feature with no line of its own left sends only the parent's request. The server must
-// stamp and settle that feature itself (pcAcquire.int.test.ts proves it with these requests).
+// stamp and settle that feature itself (pcAcquireBenefits.int.test.ts proves it with these requests).
 describe("a granted feature with nothing left to add gets no request of its own", () => {
   const classId = "vanguard" as PcClassId;
   const grantedAt2 = (granted: PcCatalogOptionDetail): PcCatalogOptionDetail => ({
@@ -643,7 +677,7 @@ describe("a feat's spell packages are one question answered by ID (12)", () => {
 });
 
 // 02-R2: a pick replaced in the preview takes the selected formula with its last owner, as the save does, unless the new
-// pick grants it again (pcAcquire.int.test.ts proves the save).
+// pick grants it again (pcAcquireCounters.int.test.ts proves the save).
 describe("a replaced pick and the selected armor formula (catalog-vitals 02-R2)", () => {
   const classId = "boonguard" as PcClassId;
   const feat = (id: number, name: string, metadata: PcCatalogOptionDetail["metadata"] = {}): PcCatalogOptionDetail =>
@@ -954,5 +988,74 @@ describe("previewing paid spell awards", () => {
     const removed = removeFeature(build, feature.id);
     expect(removed.pools).toEqual([pool]);
     expect(removed.spellSources.flatMap(source => source.spells)).toEqual([]);
+  });
+});
+
+describe("a granted cantrip with a substitute starts on the package the rules give (C3b)", () => {
+  const branch = (alternativeId: string) => ({ groupId: "granted-cantrip", alternativeId });
+  const key = "branch.granted-cantrip";
+  const feat: PcCatalogOptionDetail = {
+    id: 95, kind: "feat", name: "Frost Gift", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: "Frost." }], references: [],
+    metadata: {
+      groups: [{ id: "granted-cantrip", label: "Cantrip", alternatives: [{ id: "named", label: "Minor Illusion" }, { id: "other", label: "A different cantrip" }] }],
+      spellGroups: [{ id: "named", label: "Minor Illusion", branch: branch("named") }, { id: "other", label: "Other", branch: branch("other") }],
+      spellSuggestions: [{ name: "minor illusion", source: "xphb", mode: "known", spellGrant: { groupId: "named" } }],
+    },
+    choices: [{ kind: "spell", key: "other-known", label: "Choose spells", count: 1, mode: "known", filter: { levels: [0] }, branch: branch("other"), spellGrant: { groupId: "other" } }],
+  };
+  const holding = (spells: PcSpell[]): PcBuild => ({ ...emptyCaster.build, spellSources: [{ id: "own" as PcSpellSourceId, origin: { name: "Mine" }, spells }] });
+  const run = (spells: PcSpell[], typed?: string) => previewAcquire(
+    { build: holding(spells), entity: emptyCaster.entity }, [{ optionId: feat.id }],
+    { ticks: {}, choices: typed === undefined ? {} : { [String(feat.id)]: { [key]: { picks: [{ key: typed, label: typed }], dirty: true } } } },
+    { options: new Map([[feat.id, feat]]), failed: new Set<number>() },
+  ).nodes[0];
+  const minor: PcSpell = { id: "m" as PcSpellId, name: "Minor Illusion", level: 0, availability: "learned" };
+
+  test("the named package when nothing holds the cantrip, the substitute when something does, and the player can switch", () => {
+    expect(run([]).drafts[key].picks).toEqual([{ key: "named", label: "Minor Illusion" }]);
+    expect(run([]).lines.some(view => view.line.apply?.kind === "spell" && view.ticked)).toBe(true);
+    const other = run([minor]);
+    expect(other.drafts[key].picks).toEqual([{ key: "other", label: "A different cantrip" }]);
+    expect(other.choices.map(choice => choice.key)).toContain("other-known");
+    expect(run([minor], "named").drafts[key].picks.map(pick => pick.key)).toEqual(["named"]);
+  });
+
+  test("another owner's grant in the same save counts in either order, and a package switched by hand stays", () => {
+    const teacher: PcCatalogOptionDetail = {
+      id: 96, kind: "feat", name: "Illusion Lesson", source: "IRONVALE", origin: "homebrew", revision: 1, sections: [{ text: "Lesson." }], references: [], choices: [],
+      metadata: { spellGroups: [{ id: "lesson", label: "Lesson" }], spellSuggestions: [{ name: "Minor Illusion", source: "PHB", mode: "known", spellGrant: { groupId: "lesson" } }] },
+    };
+    const options = new Map([[feat.id, feat], [teacher.id, teacher]]);
+    const taken = (ids: number[], typed?: string, spells?: string[]) => previewAcquire(
+      { build: holding([]), entity: emptyCaster.entity, spells }, ids.map(optionId => ({ optionId })),
+      { ticks: {}, choices: typed === undefined ? {} : { [String(feat.id)]: { [key]: { picks: [{ key: typed, label: typed }], dirty: true } } } },
+      { options, failed: new Set<number>() },
+    ).nodes.find(node => node.option.id === feat.id)!.drafts[key].picks.map(pick => pick.key);
+    expect(taken([feat.id, teacher.id])).toEqual(["other"]);
+    expect(taken([teacher.id, feat.id])).toEqual(["other"]);
+    expect(taken([feat.id, teacher.id], "named")).toEqual(["named"]);
+    // A pick the save takes, in another printing's casing, counts the same; without it the named package returns.
+    expect(taken([feat.id], undefined, ["minor illusion"])).toEqual(["other"]);
+    expect(taken([feat.id])).toEqual(["named"]);
+  });
+
+  test("a feature added from the catalog, whose answers ride its own request, starts on the same package", () => {
+    const node = previewAcquire({ build: holding([minor]), entity: emptyCaster.entity }, [{ optionId: feat.id, answered: true }],
+      { ticks: {}, choices: {} }, { options: new Map([[feat.id, feat]]), failed: new Set<number>() }).nodes[0];
+    expect(node.drafts[key].picks.map(pick => pick.key)).toEqual(["other"]);
+  });
+
+  test("an answer the character holds is not replaced when the cantrip is learned later", () => {
+    const held: PcBuild = { ...holding([minor]), features: [{
+      id: "feature-gift" as PcFeatureId, category: "feat", name: feat.name, source: { name: feat.name, catalogId: feat.id }, paragraphs: [],
+      choices: [{ key, selections: [{ key: "named", label: "Minor Illusion" }] }],
+    }] };
+    const node = previewAcquire({ build: held, entity: emptyCaster.entity, previous: held }, [{ optionId: feat.id, featureId: "feature-gift" as PcFeatureId }],
+      { ticks: {}, choices: {} }, { options: new Map([[feat.id, feat]]), failed: new Set<number>() }).nodes[0];
+    expect(node.drafts[key]?.picks.map(pick => pick.key) ?? ["named"]).toEqual(["named"]);
+    // Unanswered and held already, it stays unanswered.
+    const open = { ...held, features: [{ ...held.features[0], choices: [] }] };
+    expect(previewAcquire({ build: open, entity: emptyCaster.entity, previous: open }, [{ optionId: feat.id, featureId: "feature-gift" as PcFeatureId }],
+      { ticks: {}, choices: {} }, { options: new Map([[feat.id, feat]]), failed: new Set<number>() }).nodes[0].drafts[key]).toBeUndefined();
   });
 });

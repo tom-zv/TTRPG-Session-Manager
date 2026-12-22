@@ -4,6 +4,8 @@ import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/nor
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { SqlExecutor } from "src/db.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import {
@@ -409,6 +411,29 @@ test("Membership, HP and initiative edits are available in setup and running pha
     expect(engine.memberships).toEqual([new Map([[100, 1], [102, 1]])]);
     expect((await engine.dispatch(encounterRequest([reset]), gm)).appliedEvents).toEqual([reset]);
     expect(engine.snapshot()).toMatchObject({ phase: "setup", currentRound: 0, currentTurn: 0, version: 2 });
+  }
+});
+
+test("A total typed in setup is saved with its Dexterity place, and an equal or unknown score leaves the stored order alone.", async () => {
+  const cases: { scores: (number | null)[]; stored: string[] }[] = [
+    { scores: [10, 12, 18], stored: ["actor:2", "actor:0", "actor:1"] },
+    { scores: [10, 12, 10], stored: ["actor:0", "actor:1", "actor:2"] },
+    { scores: [10, 12, null], stored: ["actor:0", "actor:1", "actor:2"] },
+  ];
+  // The two that already tie stand in the order the GM gave them, against their Dexterity.
+  const members = [encounterEntity(0, { initiative: 15 }), encounterEntity(1, { initiative: 15 }), encounterEntity(2, { initiative: 4 })];
+  for (const { scores, stored } of cases) {
+    for (const legacy of [true, false]) {
+      const engine = new RecordingEncounterEngine(encounterState(structuredClone(members), { phase: "setup" }),
+        async ids => ids.map(id => combatProfile(id, { dexterity: scores[id - 100] })));
+      const typed: DnD5eEncounterEvent = legacy ? { type: "setInitiative", values: { targetId: 2, initiative: 15 } }
+        : { type: "roster", values: { expectedVersion: 0, command: { type: "initiative", instanceId: 2, initiative: 15 } } };
+      const { appliedEvents } = await engine.dispatch(encounterRequest([typed]), gm);
+      expect(turnSlots(rosterState(engine.snapshot())).map(slot => slot.id)).toEqual(stored);
+      expect(appliedEvents.slice(1)).toEqual(stored.at(-1) === "actor:2" ? []
+        : [{ type: "rosterChange", values: { type: "order", positions: stored } }]);
+      expect(engine.snapshot().version).toBe(1);
+    }
   }
 });
 

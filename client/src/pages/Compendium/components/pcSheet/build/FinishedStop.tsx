@@ -7,6 +7,9 @@ import { FiPlus } from "react-icons/fi";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureId, PcLevelRecord, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
+import { isPcBranchChoice, PC_BRANCH_CHOICE } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcSettledLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -248,7 +251,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   // The roll is sent at the Constitution held. The save then moves every level once for an increase answered with it.
   const baseHp = gained === undefined ? undefined : Math.min(PLAYER_CHARACTER_LIMITS.hp[1], sheet.entity.hp + gained);
   const levels = hpAnswered && record && roll !== undefined && hp.method
-    ? previous.levels?.map(entry => entry.level === record.level ? { ...entry, hp: { method: hp.method!, value: roll } } : entry)
+    ? previous.levels?.map(entry => entry.level === record.level ? { ...pcSettledLevel(entry), hp: { method: hp.method!, value: roll } } : entry)
     : undefined;
   const { vitals, loading: vitalsLoading } = useSavedVitals(sheet, dropped, preview, answers, { hp: baseHp, levels });
 
@@ -312,6 +315,23 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
         { preview, answers, onAnswers: setAnswers, disabled: command.locked }),
       ...twinRows(twins.filter(twin => own.nodes.includes(twin.node)), answers, setAnswers, command.locked),
     ];
+  };
+
+  /**
+   * The rows a package picked here opens (the substitute cantrip), so one Confirm answers both. Only those without a row
+   * of their own.
+   */
+  const openedBy = (decision: Extract<OpenDecision, { kind: "line" | "manual" }>) => {
+    const question = decision.choice?.key;
+    const node = nodeOf(decision.item);
+    if (!question || !node || !isPcBranchChoice(question) || !answers.choices[node.id]?.[question]?.dirty) return [];
+    const own = new Set(active.flatMap(other => (other.kind === "line" || other.kind === "manual") && other.choice
+      && acquireItemId(other.item) === acquireItemId(decision.item) ? [other.choice.key] : []));
+    return choiceDecisions({
+      preview: previewOf(preview, decision.item), answers, onAnswers: setAnswers, scores: sheet.entity.abilityScores, disabled: command.locked,
+      keep: (choice, holder) => holder.id === node.id && !own.has(choice.key)
+        && `${PC_BRANCH_CHOICE}${pcChoiceBranch(holder.option, choice)?.groupId}` === question,
+    });
   };
 
   /** A row for one open decision of a held option: its chooser, or the line to add. */
@@ -569,7 +589,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   }
   for (const decision of active) {
     if (decision.kind !== "line" && decision.kind !== "manual") continue;
-    rows.push(openRow(decision));
+    rows.push(openRow(decision), ...openedBy(decision));
     const feat = asiFeatures.find(taken => taken.decision.key === decision.key)?.feature;
     rows.push(...choiceRowsOf(feat?.source.catalogId === undefined ? undefined : { optionId: feat.source.catalogId, featureId: feat.id }));
   }

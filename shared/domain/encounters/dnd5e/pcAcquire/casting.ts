@@ -1,12 +1,12 @@
-import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcClass, PcFeature, PcFeatureChoice, PcOriginRef, PcSpell, PcSpellSource } from "shared/DTO/pcSheets/types.js";
-import { isPcBookChoice, type PcGrantSpell, pcSlotRank, pcSpellKey, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
+import type { PcCatalogBranch, PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcBuild, PcClass, PcFeature, PcFeatureChoice, PcOriginRef, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
+import { isPcBookChoice, type PcGrantSpell, pcSlotRank, pcSpellKey, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
 import { classCasting } from "../pcClassRules.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { pcTypedAnswer } from "../pcTraining.js";
-import { inSelected, isCastingAbilityChoice, pcSelectedBranches } from "./branches.js";
-import { abilityOf, CLASS_KINDS, owningClass, type PcAcquireContext, pcCatalogOrigin, same, selectionsOf } from "./origins.js";
+import { inSelected, isCastingAbilityChoice, PC_BRANCH_CHOICE, pcSelectedBranches } from "./branches.js";
+import { abilityOf, CLASS_KINDS, owningClass, type PcAcquireContext, pcCatalogOrigin, pcOriginAt, same, selectionsOf } from "./origins.js";
 
 // ─── Class rules ──────────────────────────────────────────────────────────────
 
@@ -131,6 +131,72 @@ export function pcSiblingNamedSpells(option: Pick<PcCatalogOptionDetail, "metada
   const asks = option.choices.some(entry => entry.kind === "spell" && entry.branch?.groupId === branch.groupId && entry.branch.alternativeId !== branch.alternativeId);
   if (asks || named(packages(true)).length > 0) return new Set();
   return new Set(named(packages(false)).map(spell => spell.name.toLowerCase()));
+}
+
+/**
+ * The two packages of a grant that reads "if you already know it, a different spell" (`pcSiblingNamedSpells`): the one
+ * that names the spell and the one that asks for another. Undefined for any other shape.
+ */
+export function pcSubstitutePackages(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">) {
+  for (const choice of option.choices) {
+    const names = pcSiblingNamedSpells(option, choice);
+    if (names.size === 0) continue;
+    const { groupId, alternativeId } = choice.branch!;
+    const named = option.metadata.groups!.find(group => group.id === groupId)!.alternatives.find(entry => entry.id !== alternativeId)!;
+    return { groupId, named: named.id, other: alternativeId, names };
+  }
+  return undefined;
+}
+
+/**
+ * The mark's package. A school's named cantrip is marked with none, as one granted before the grant had packages was:
+ * which package is answered later never removes it (`pcReplacedCopy`).
+ */
+export function pcGivenBranch(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, owner: PcOriginRef, branch: PcCatalogBranch | undefined) {
+  if (!branch || !owner.startsWith("subclass:")) return branch;
+  const packages = pcSubstitutePackages(option);
+  return packages?.groupId === branch.groupId && packages.named === branch.alternativeId ? undefined : branch;
+}
+
+/** The local copies of the named cantrip a school gave: marked by no choice or package, and no level or award's pick. */
+export function pcGivenCopy(option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, build: PcBuild, owner: PcOriginRef | undefined): PcSpellId[] {
+  const packages = owner?.startsWith("subclass:") ? pcSubstitutePackages(option) : undefined;
+  if (!packages) return [];
+  const ids = new Set(pcSpellMarks(pcOriginAt(build, owner!))
+    .filter(mark => !mark.choice && !mark.branch && !["level", "fixed", "book"].includes(mark.line)).map(mark => mark.id));
+  return build.spellSources.flatMap(source => source.spells.flatMap(spell => ids.has(spell.id) && packages.names.has(spell.name.toLowerCase()) ? [spell.id] : []));
+}
+
+/** That copy once a pick of the substitute is held: besides the school going, the only thing that removes it. */
+export function pcReplacedCopy(option: PcCatalogOptionDetail, build: PcBuild, owner: PcOriginRef): PcSpellId[] {
+  const given = pcGivenCopy(option, build, owner);
+  if (given.length === 0) return [];
+  const { groupId, other } = pcSubstitutePackages(option)!;
+  const origin = pcOriginAt(build, owner)!;
+  const answers = origin.choices ?? [];
+  if (pcSelectedBranches(option, answers).get(groupId) !== other) return [];
+  const spells = build.spellSources.flatMap(source => source.spells);
+  const branch = pcSpellKey(`${PC_BRANCH_CHOICE}${groupId}`, other);
+  const picked = pcSpellMarks(origin).some(mark => mark.branch === branch && answers.some(answer => pcSpellKey(answer.key) === mark.choice
+    && answer.selections.some(pick => spells.some(spell => spell.id === mark.id && spell.spellId === pick.spellId))));
+  return picked ? given : [];
+}
+
+/**
+ * The package the rules give: the one asking for a different spell when something other than this owner holds the named
+ * spell, in any printing, else the one that names it. What the owner granted itself is never evidence. `also` names spells
+ * the same save takes that the build does not hold yet.
+ */
+export function pcDefaultPackage(
+  option: Pick<PcCatalogOptionDetail, "metadata" | "choices">, build: PcBuild, owner: PcOriginRef | undefined, also: readonly string[] = [],
+): { key: string; groupId: string; alternativeId: string; substitute: boolean } | undefined {
+  const packages = pcSubstitutePackages(option);
+  if (!packages) return undefined;
+  const own = new Set(owner ? pcSpellMarks(pcOriginAt(build, owner)).map(mark => mark.id) : []);
+  const held = [...build.spellSources.flatMap(source => source.spells.flatMap(spell => own.has(spell.id) ? [] : spell.name)), ...also]
+    .some(name => packages.names.has(name.toLowerCase()));
+  const { groupId, named, other } = packages;
+  return { key: `${PC_BRANCH_CHOICE}${groupId}`, groupId, alternativeId: held ? other : named, substitute: held };
 }
 
 /** Whether the option's spells belong to its class's own spell source. */

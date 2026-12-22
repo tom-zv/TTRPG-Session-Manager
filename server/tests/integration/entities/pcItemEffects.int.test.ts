@@ -166,7 +166,49 @@ test('a long rest that spans a dawn recharges a wand with rolled charges, and th
   expect(rested.inventory.items[0].equipped).toBe(true);
 });
 
+test('spells that share one use spend it together: the second is refused until the next dawn', async () => {
+  const { read, command, carry, createItem } = await setup();
+  const cost = { kind: 'charges', amount: 1 } as const;
+  const staff = await createItem({
+    name: 'Rooted Staff', category: 'staff',
+    details: {
+      charges: 1, recharge: 'dawn',
+      effects: [{ kind: 'spell', name: 'Hold Person', saveDc: 12, cost }, { kind: 'spell', name: 'Speak with Plants', cost }],
+    },
+  });
+  const [{ rowId }] = await carry([{ name: 'Staff', quantity: 1, itemId: staff.id, equipped: true }]);
+  expect((await read()).calculated.itemSpells[0].spells).toEqual([
+    { name: 'Hold Person', saveDc: 12, cost }, { name: 'Speak with Plants', cost },
+  ]);
+
+  const charges = (sheet: PcSheet) => sheet.inventory.items[0].copy?.charges?.current;
+  expect(charges(await command({ kind: 'spendCharge', rowId, amount: 1 }))).toBe(0);
+  await command({ kind: 'spendCharge', rowId, amount: 1 }, 409);
+  expect(charges(await read())).toBe(0);
+  await command({ kind: 'rest', rest: { kind: 'long', completed: true, dawn: true } });
+  // A full item stores no count.
+  expect(charges(await read()) ?? 1).toBe(1);
+  expect(charges(await command({ kind: 'spendCharge', rowId, amount: 1 }))).toBe(0);
+});
+
 describe('stored effects', () => {
+  test('a spell keeps its fixed save DC and attack bonus through a read, an edit and a save', async () => {
+    const { http, gm, itemInput, createItem } = await setup();
+    const effects: ItemDetails['effects'] = [
+      { kind: 'spell', name: 'Banishment', saveDc: 20, cost: { kind: 'perRest', uses: 1, rest: 'dawn' } },
+      { kind: 'spell', name: 'Ray of Frost', attackBonus: 5, cost: { kind: 'atWill' } },
+    ];
+    const { id } = await createItem({ name: 'Chime', details: { effects } });
+    const get = async () => ((await asToken(http.get(`/api/dnd5e/items/${id}`), gm.token).expect(200)).body as { item: Item }).item.details;
+    const stored = await get();
+    expect(stored.effects).toEqual(effects);
+    await asToken(http.put(`/api/dnd5e/items/${id}`), gm.token)
+      .send(itemInput({ name: 'Chime', details: { ...stored, description: 'Brass.' } })).expect(200);
+    expect(await get()).toMatchObject({ description: 'Brass.', effects });
+    const refused = { ...stored, effects: [{ ...effects[0], saveDc: 0 }] };
+    await asToken(http.put(`/api/dnd5e/items/${id}`), gm.token).send(itemInput({ name: 'Chime', details: refused })).expect(400);
+  });
+
   test('an item save without effects keeps them and an empty list removes them', async () => {
     const { http, gm, itemInput, createItem } = await setup();
     const { id } = await createItem(SHIELD);

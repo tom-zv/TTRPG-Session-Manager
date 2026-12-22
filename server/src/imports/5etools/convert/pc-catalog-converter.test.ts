@@ -9,7 +9,7 @@ import { recoverPcInitiative } from "shared/domain/encounters/dnd5e/pcInitiative
 import { initialPcBuild, initialPcPlayState, pcActiveRecovery, pcCapacityContext, reconcilePcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCatalogFixtureInputs } from "../../../../tests/fixtures/5eToolsPcCatalog.js";
 import { pcBuilderGhostwiseInputs, pcBuilderRealInputs } from "../../../../tests/fixtures/5eToolsPcBuilder.js";
-import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
@@ -20,6 +20,7 @@ import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import {
   decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, type PcPrerequisiteClass,
 } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
+import { pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 
 const plan2024 = () => buildPcCatalogImportPlan(pcCatalogFixtureInputs(), createSourceFilter({ only: ["XPHB"] }));
 
@@ -56,6 +57,35 @@ describe("PC option import planning", () => {
       expect(prepared?.[0].spellGrant?.terms).toBeUndefined();
       expect(unsupported).toContainEqual(expect.objectContaining({ label: "subclass:shadow|monk|xphb|xphb", message: expect.stringContaining("resource") }));
       expect(unsupported).toContainEqual(expect.objectContaining({ label: "subclass:archfey|warlock|xphb|xphb", message: expect.stringContaining("daily") }));
+    }
+  });
+
+  test("an Illusion school's Minor Illusion is one package and a different Wizard cantrip the other, in both printings", () => {
+    const school = (name: string, shortName: string, source: string, known: object) => ({
+      name, shortName, source, className: "Wizard", classSource: source, additionalSpells: [{ known }],
+    });
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/test.json", data: {
+        class: [{ name: "Wizard", source: "PHB" }, { name: "Wizard", source: "XPHB" }],
+        subclass: [
+          school("School of Illusion", "Illusion", "PHB", { 1: ["minor illusion#c"] }),
+          school("Illusionist", "Illusionist", "XPHB", { 3: ["minor illusion|xphb#c", { choose: "level=0;1;2|class=Wizard|school=I" }] }),
+        ],
+      } }],
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    for (const [name, level] of [["School of Illusion", 1], ["Illusionist", 3]] as const) {
+      const { metadata, choices } = byName(rows, name, "subclass").content;
+      const branch = (alternativeId: string) => ({ groupId: "granted-cantrip", alternativeId });
+      expect(metadata.groups).toMatchObject([{ id: "granted-cantrip", alternatives: [{ id: "spells-named-cantrip" }, { id: "spells-other-cantrip" }] }]);
+      expect(metadata.spellSuggestions).toMatchObject([{ name: "minor illusion", level, spellGrant: { groupId: "spells-named-cantrip" } }]);
+      const asked = choices.filter(choice => choice.kind === "spell" && choice.branch);
+      expect(asked).toMatchObject([{ count: 1, mode: "known", filter: { levels: [0], classes: ["Wizard"] }, branch: branch("spells-other-cantrip") }]);
+      // The pick is asked with the package, where the school arrives.
+      expect(asked[0].level).toBeUndefined();
+      const option = { metadata, choices: choices as PcCatalogChoice[] };
+      expect([...pcSiblingNamedSpells(option, asked[0] as PcCatalogChoice)]).toEqual(["minor illusion"]);
+      // The school's other picks stay outside both packages.
+      expect(choices.filter(choice => !choice.branch)).toHaveLength(name === "Illusionist" ? 1 : 0);
     }
   });
 
@@ -488,7 +518,7 @@ describe("PC option import planning", () => {
   });
 
   test("imports Ability Score Improvement and Epic Boon once per source, referenced by every kept class at each of its levels", () => {
-    const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } };
+    const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [{ name: "Ability Score Improvement", source: "XPHB", entries: ["Improve."] }] }, optionalFeatures: { optionalfeature: [] } };
     const asi = (className: string, classSource: string, levels: number[], text: (level: number) => string[], source = classSource) =>
       levels.map(level => ({ name: "Ability Score Improvement", source, page: level, className, classSource, level, entries: text(level) }));
     const ordinal = (level: number) => `${level}th`;
@@ -511,7 +541,7 @@ describe("PC option import planning", () => {
       {
         file: "class/fighter.json",
         data: {
-          class: [classOf("Fighter", "XPHB", [4, 6]), classOf("Fighter", "PHB", [4, 6, 8], { reprintedAs: ["Fighter|XPHB"] })],
+          class: [classOf("Fighter", "XPHB", [4, 6], { featProgression: [{ name: "Epic Boon", category: ["EB"], progression: { 19: 1 } }] }), classOf("Fighter", "PHB", [4, 6, 8], { reprintedAs: ["Fighter|XPHB"] })],
           classFeature: [
             ...asi("Fighter", "XPHB", [4, 6], xphb("Fighter", "6, 8, 12, 14, and 16")),
             ...asi("Fighter", "PHB", [4, 6, 8], level => [`When you reach ${ordinal(level)} level, the fighter improves.`]),
@@ -550,7 +580,7 @@ describe("PC option import planning", () => {
     const filter = createSourceFilter({ exclude: [] });
     const plan = buildPcCatalogImportPlan({ ...empty, classFiles: files }, filter);
     expect(plan.invalid).toEqual([]);
-    const shared = plan.rows.filter(row => row.name === "Ability Score Improvement");
+    const shared = plan.rows.filter(row => row.name === "Ability Score Improvement" && row.kind === "classFeature");
     expect(shared.map(row => [row.key, row.source])).toEqual([
       ["classFeature:ability score improvement|xphb", "XPHB"], ["classFeature:ability score improvement|phb", "PHB"],
       ["classFeature:ability score improvement|tce", "TCE"],
@@ -565,8 +595,12 @@ describe("PC option import planning", () => {
     ]);
     // Only the printings of kept classes count: the reprinted 2014 Fighter's text is not used.
     expect(forPhb.content.sections.map(section => section.text)).toEqual(["You can increase one ability score."]);
-    // Printings that still differ without their class and level parts: the most common text wins.
-    expect(forTce.content.sections.map(section => section.text)).toEqual(["The sidekick improves."]);
+    // The Artificer's printing names no sidekick, so its sentence serves every class of the source.
+    expect(forTce.content.sections.map(section => section.text)).toEqual(["You can increase one ability score."]);
+    // A printing with no feat link is linked to the feat, which is the same rule; a mention grants nothing.
+    for (const row of [forPhb, forTce]) {
+      expect(row.references).toEqual([expect.objectContaining({ relation: "mention", target: { kind: "feat", key: "feat:ability score improvement|xphb" } })]);
+    }
     // The UA Mystic's class was left out, so its source's shared option goes with it.
     expect(plan.excluded).toContainEqual({ label: "classFeature:ability score improvement|ua", message: "excluded classes" });
 
@@ -592,8 +626,11 @@ describe("PC option import planning", () => {
     // The class files and their printings in another order give the same options.
     const reversed = [...files].reverse().map(({ file, data }) => ({ file, data: { ...data, classFeature: [...data.classFeature].reverse() } }));
     const again = buildPcCatalogImportPlan({ ...empty, classFiles: reversed }, filter).rows
-      .filter(row => row.name === "Ability Score Improvement" || row.name === "Epic Boon");
+      .filter(row => row.kind === "classFeature" && (row.name === "Ability Score Improvement" || row.name === "Epic Boon"));
     expect(new Map(again.map(row => [row.key, row]))).toEqual(new Map([...shared, ...boons].map(row => [row.key, row])));
+      // The award keeps the key a held Epic Boon answers, and takes any feat.
+    expect(plan.rows.find(row => row.kind === "class" && row.name === "Fighter" && row.source === "XPHB")?.content.choices)
+      .toContainEqual(expect.objectContaining({ kind: "feat", key: "featProgression-1-19", label: "Epic Boon or another feat", level: 19, filter: { families: [] } }));
   });
 
   test("both Wizard and Warlock printings and resolved WoW copies retain their separate spell awards", () => {
@@ -2059,8 +2096,11 @@ describe("exclusive and linked feat increases", () => {
     })),
     { name: "Potent Dragonmark", source: "EFA", ability: [{ choose: { from, amount: 1 } }] },
     { name: "Boon of Fortitude", source: "XPHB", ability: [{ choose: { from }, max: 30 }] },
+    { name: "Athlete", source: "XPHB", ability: [{ choose: { from: ["str", "dex"] } }] },
+    { name: "Actor", source: "XPHB", ability: [{ cha: 1 }] },
   ].map(entry => ({ ...entry, entries: [entry.name] }));
-  const plan = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), feats: { feat } }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  const background = [{ name: "Soldier", source: "XPHB", entries: ["Soldier"], ability: [{ choose: { weighted: { from, weights: [2, 1] } } }] }];
+  const plan = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), feats: { feat }, backgrounds: { background } }, createSourceFilter({ exclude: [], includeReprinted: true }));
 
   test("ASI offers one distribution capped at 20 while an epic boon can reach 30", () => {
     expect(plan.invalid).toEqual([]);
@@ -2069,6 +2109,12 @@ describe("exclusive and linked feat increases", () => {
     ]);
     expect(byName(plan.rows, "Boon of Fortitude").content.choices).toMatchObject([{ kind: "ability", ceiling: 30 }]);
     expect(byName(plan.rows, "Potent Dragonmark").content.choices).toMatchObject([{ kind: "ability", key: "dragonmark-ability", ceiling: 20 }]);
+  });
+
+  test("a feat or background increase with no printed maximum stops at 20, chosen, weighted or fixed", () => {
+    expect(byName(plan.rows, "Athlete").content.choices).toMatchObject([{ kind: "ability", ceiling: 20 }]);
+    expect(byName(plan.rows, "Actor").content.metadata.abilityIncreases).toEqual([{ ability: "cha", amount: 1, ceiling: 20 }]);
+    expect(byName(plan.rows, "Soldier", "background").content.choices).toContainEqual(expect.objectContaining({ kind: "weightedAbility", ceiling: 20 }));
   });
 
   test.each([["XPHB", "untrained"], ["PHB", "any"]])("Resilient (%s) asks once for both benefits", (source, linkedSave) => {
@@ -3041,6 +3087,31 @@ describe("calculated initiative, Jack of All Trades and movement (08)", () => {
     rows.forEach(valid);
   });
 
+  test("the level 20 features that raise two scores carry the increase and maximum of their printing, once per class that refers to them", () => {
+    const capstone = (name: string, className: string, source: string) => ({ name, source, className, classSource: source, level: 20, entries: ["Two scores increase."] });
+    const { rows, invalid } = plan({ classFiles: [{ file: "class/capstones.json", data: {
+      class: [
+        { name: "Barbarian", source: "XPHB", hd: { number: 1, faces: 12 }, classFeatures: ["Primal Champion|Barbarian|XPHB|20"] },
+        { name: "Shaman", source: "WoW", hd: { number: 1, faces: 10 }, classFeatures: ["Primal Champion|Barbarian|XPHB|20|XPHB"] },
+      ],
+      classFeature: [capstone("Primal Champion", "Barbarian", "PHB"), capstone("Primal Champion", "Barbarian", "XPHB"), capstone("Body and Mind", "Monk", "XPHB"), capstone("Perfect Self", "Monk", "PHB")],
+    } }] });
+    expect(invalid).toEqual([]);
+    const both = (abilities: string[], ceiling: number) => abilities.map(ability => ({ ability, amount: 4, ceiling }));
+    expect(Object.fromEntries(rows.filter(row => row.kind === "classFeature").map(row => [row.key, row.content.metadata.abilityIncreases]))).toEqual({
+      "classFeature:primal champion|barbarian|phb|20|phb": both(["str", "con"], 24),
+      "classFeature:primal champion|barbarian|xphb|20|xphb": both(["str", "con"], 25),
+      "classFeature:body and mind|monk|xphb|20|xphb": both(["dex", "wis"], 25),
+      "classFeature:perfect self|monk|phb|20|phb": undefined,
+    });
+    for (const name of ["Barbarian", "Shaman"]) {
+      const owner = byName(rows, name, "class");
+      expect(owner.references.map(reference => [reference.relation, reference.target.key, reference.level])).toEqual([["progression", "classFeature:primal champion|barbarian|xphb|20|xphb", 20]]);
+      expect(owner.content.metadata.abilityIncreases).toBeUndefined();
+    }
+    rows.forEach(valid);
+  });
+
   test("a speed equal to the walking speed is a relation with its printing's restriction, never a copied number", () => {
     const { rows, invalid } = plan({ races: {
       race: [
@@ -3501,12 +3572,14 @@ describe("weapon mastery and school book awards through the converter (catalog-e
     }
   });
 
-  test("the Illusionist keeps Minor Illusion as an ordinary fixed grant", () => {
+  test("the Illusionist keeps Minor Illusion as a named grant beside its substitute, outside the book picks", () => {
     const { rows } = planOf();
     const illusionist = row(rows, "subclass:illusionist|wizard|xphb|xphb");
     expect(savantPicks(illusionist)).toEqual(GROUPED);
     expect(illusionist.content.metadata.spellSuggestions).toEqual([expect.objectContaining({ name: "minor illusion", source: "xphb", level: 3, mode: "known" })]);
-    expect(illusionist.content.choices.filter(choice => choice.kind !== "spell" || choice.destination !== "book")).toEqual([]);
+    expect(illusionist.content.choices.filter(choice => choice.kind !== "spell" || choice.destination !== "book")).toEqual([expect.objectContaining({
+      kind: "spell", key: "spells-other-cantrip-known", branch: { groupId: "granted-cantrip", alternativeId: "spells-other-cantrip" },
+    })]);
   });
 
   test("the imported Mage's Evoker pairs beside the Wizard's, sharing one suppressed Savant row", () => {

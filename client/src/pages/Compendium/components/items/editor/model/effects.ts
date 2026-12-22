@@ -30,6 +30,8 @@ export type EffectForm = {
   spellSource: string;
   spellId?: number;
   level: string;
+  /** The item's own numbers for the spell. Not edited here, only kept while the spell stays. */
+  fixedRolls?: { saveDc?: number; attackBonus?: number };
   cost: "charges" | "perRest" | "atWill";
   costAmount: string;
   costUses: string;
@@ -127,6 +129,7 @@ export function effectToForm(effect: ItemEffect): EffectForm {
         spellSource: effect.source ?? "",
         spellId: effect.spellId,
         level: text(effect.level),
+        fixedRolls: { saveDc: effect.saveDc, attackBonus: effect.attackBonus },
         cost: effect.cost.kind,
         costAmount: effect.cost.kind === "charges" ? String(effect.cost.amount) : form.costAmount,
         costUses: effect.cost.kind === "perRest" ? String(effect.cost.uses) : form.costUses,
@@ -172,7 +175,7 @@ export function formToEffect(form: EffectForm): ItemEffect {
             : { kind: "atWill" };
         const name = form.spellName.trim();
         const source = form.spellSource.trim() || undefined;
-        return { kind: form.kind, spellId: form.spellId, name, source, level: number(form.level), cost: compact(cost) };
+        return { kind: form.kind, spellId: form.spellId, name, source, level: number(form.level), ...form.fixedRolls, cost: compact(cost) };
       }
     }
   })();

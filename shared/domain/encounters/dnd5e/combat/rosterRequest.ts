@@ -1,6 +1,6 @@
 import type { CompositionDefinition } from "shared/DTO/encounterLibrary.js";
 import type { PublicIdentityEdit } from "../publicIdentity.js";
-import type { Affiliation, RosterChange } from "./rosterTypes.js";
+import type { Affiliation, ArrivalPlace, DeparturePlace, RosterChange, TiePlace } from "./rosterTypes.js";
 
 /** POST to the GM library. Only authored starting effects use these local keys.
  * The server reads labels, placement and groups from the indicated board version. */
@@ -36,11 +36,11 @@ export interface PrepPick {
 }
 
 /** A roll targets one slot by any member. Null means no client-supplied total.
- * Only a plain initiative command without a roll clears an entry. */
+ * Only a plain initiative command without a roll clears an entry. `extra` rolls the member's second turn. */
 export type PrepCommand =
   | { type: "applyComposition"; id: number; revision: number }
   | ({ type: "add" } & PrepPick)
-  | { type: "initiative"; instanceId: number; initiative: null; roll: "missing" | "reroll" };
+  | { type: "initiative"; instanceId: number; initiative: null; roll: "missing" | "reroll"; extra?: true };
 
 /** What players may know of one copy. Omitted fields stay as saved, so send `name` only when the GM changed it. */
 export type IdentityCommand = { type: "identity"; instanceId: number } & PublicIdentityEdit;
@@ -49,13 +49,19 @@ export type IdentityCommand = { type: "identity"; instanceId: number } & PublicI
  * turn keeps, or null to leave it blank. The server resolves everything else itself. */
 export type ShareRequest = Extract<RosterChange, { type: "group" | "join" }> & { initiative?: number | null };
 
+type Unplaced<T> = T extends unknown ? Omit<T, keyof TiePlace | keyof ArrivalPlace | keyof DeparturePlace> : never;
+/** The server decides the place in a tie. */
+export type ScoreRequest = Unplaced<Extract<RosterChange, { type: "initiative" | "addTurn" }>>;
+
 /** The server fills in template, party and carry facts. Removal and grave commands
  * keep their existing event shapes and authority hooks. */
 export type RosterRequest =
   | PrepCommand
   | IdentityCommand
   | ShareRequest
-  | Extract<RosterChange, { type: "edit" | "initiative" | "split" | "editGroup" | "order" | "park" | "deploy" }>;
+  | ScoreRequest
+  | Extract<RosterChange, { type: "edit" | "removeTurn" | "split" | "editGroup" | "order" }>
+  | Unplaced<Extract<RosterChange, { type: "park" | "deploy" }>>;
 
 /** A fresh copy may enter an existing group directly. Only resolved events
  * carry this destination, never an ordinary add request. */

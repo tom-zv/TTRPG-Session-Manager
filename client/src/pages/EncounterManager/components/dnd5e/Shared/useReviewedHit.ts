@@ -61,7 +61,7 @@ export function useReviewedHit(targets: CombatTargets, player?: PlayerReview) {
     }
     if (!draft?.damage?.answers) return;
     const answers = Object.fromEntries(hit.rows.filter(row => draft.damage?.answers?.[row.id]).map(row => [row.id, row.review]));
-    if (JSON.stringify(answers) !== JSON.stringify(draft.damage.answers)) targets.edit({ damage: { ...draft.damage, answers } });
+    if (JSON.stringify(answers) !== JSON.stringify(draft.damage.answers)) targets.settleAnswers(answers);
   }, [changed, draft, facts, hit, preview, targets]);
 
   // A gear change can alter defenses without moving the board version.

@@ -38,7 +38,7 @@ import {
   pcDisplacedFeatures, pcWithLineageReplacement, pcWithoutDisplacedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import {
-  applyPcBackgroundCustom, NO_OTHER_GRANTS, pcBackgroundCustomTakes, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
+  applyPcBackgroundCustom, NO_OTHER_GRANTS, sameBackground, pcBackgroundCustomTakes, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
 import { pcWithoutLostAwards, pcWithoutReleasedTraining, pcWithRestoredTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -514,6 +514,18 @@ export class BuildResolver {
     const others = pcBackgroundCustomTakes(stored, state.build) ? await this.otherGrants(state.build) : NO_OTHER_GRANTS;
     const applied = applyPcBackgroundCustom(stored, state.build, state.entity, option ?? undefined, others);
     return this.restoredPackageFeat(stored, withAsidePicks(stored, state.build, applied));
+  }
+
+  /**
+   * A custom increase this save places or raises stops at 20, as the standard one does. `counted` is the score it is
+   * judged against (`pcCountedScore`): the held one, moved only by what the request typed. One the background leaves at
+   * or below that is left alone, above 20 too.
+   */
+  refuseCustomOverCap(stored: PcBuild | null, build: PcBuild, counted: (ability: PcAbility) => number, scores: PcAcquireEntity["abilityScores"]): void {
+    const was = sameBackground(stored?.background, build.background) ? stored?.background?.custom?.abilities ?? [] : [];
+    const over = build.background?.custom?.abilities?.some(({ ability, amount }) => scores[ability] > 20 && scores[ability] > counted(ability)
+      && !was.some(entry => entry.ability === ability && entry.amount === amount));
+    if (over) throw buildIssue("build.background.custom.abilities", "The increase cannot take a score above 20.");
   }
 
   /**

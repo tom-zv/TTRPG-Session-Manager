@@ -7,7 +7,7 @@ import {
   isPcOriginKind, pcGrantClassId, pcNewBuildOrigin, pcTrainingOwners, type PcAcquireContext,
 } from "./pcAcquire/origins.js";
 import {
-  PC_AWARD_MARK, isPcPriorMarkOf, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark, pcPriorRanks,
+  PC_AWARD_MARK, isPcPriorMarkOf, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
 } from "./pcAcquire/marks.js";
 import { withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
 import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
@@ -219,7 +219,9 @@ export function resolveChangePlan(
       // The hit points were rolled on the old class's die: the stop asks for them again.
       loseHitPoints(draft, record.hp);
       if (record.hp) draft.lastRemoves.push({ what: "level", id: String(record.level), label: `Hit points of level ${record.level}` });
-      draft.build = { ...draft.build, levels: records.map(entry => entry === record ? { level: entry.level, classId: change.toClassId, spells: [] } : entry) };
+      draft.build = { ...draft.build, levels: records.map(entry => entry === record ? {
+        level: entry.level, classId: change.toClassId, spells: [], ...(record.hp || record.rollOwed ? { rollOwed: true } : {}),
+      } : entry) };
       draft.touched.add(change.level);
       records.filter(entry => entry.level > change.level && (entry.classId === record.classId || entry.classId === change.toClassId))
         .forEach(entry => draft.touched.add(entry.level));
@@ -251,8 +253,8 @@ function loseHitPoints(draft: Draft, hp: { value: number } | undefined) {
 /**
  * `hp`, a maximum that counts the levels of `after` at the Constitution score `from`, once that score is `to`. A level with
  * recorded hit points follows its die and gives at least 1. One `before` already held without them moves by the whole
- * difference of the modifiers. One that arrives without them, or gives them up to be asked again, is not in `hp`, so it
- * moves nothing. The rest of the maximum stays as it was.
+ * difference of the modifiers. One that arrives without them, gives them up to be asked again, or still owes its roll
+ * is not in `hp`, so it moves nothing. The rest of the maximum stays as it was.
  */
 export function pcConstitutionHitPoints(hp: number, before: PcBuild, after: PcBuild, from: number, to: number): number {
   const [held, next] = [modifier(from), modifier(to)];
@@ -260,11 +262,12 @@ export function pcConstitutionHitPoints(hp: number, before: PcBuild, after: PcBu
   const dice = (build: PcBuild) => new Map(build.levels?.flatMap(({ level, hp: gain }) => gain ? [[level, gain.value] as const] : []));
   const [was, now] = [dice(before), dice(after)];
   const heldLevels = pcTotalLevel(before);
+  const owed = new Set(before.levels?.flatMap(({ level, rollOwed }) => rollOwed ? [level] : []));
   let moved = hp;
   for (let level = 1; level <= pcTotalLevel(after); level++) {
     const die = now.get(level);
     if (die !== undefined) moved += Math.max(1, die + next) - Math.max(1, die + held);
-    else if (level <= heldLevels && !was.has(level)) moved += next - held;
+    else if (level <= heldLevels && !was.has(level) && !owed.has(level)) moved += next - held;
   }
   return Math.min(PLAYER_CHARACTER_LIMITS.hp[1], Math.max(PLAYER_CHARACTER_LIMITS.hp[0], moved));
 }
@@ -1206,8 +1209,14 @@ function subtractMarks(
   const marks = origin.applied ?? [];
   if (marks.length === 0) return undefined;
   const named = option ? namedIncreases(draft, origin, option, context, true) : new Map<string, Increase>();
-  // A stored answer names its own points, as the save releases them, though the option no longer asks it (B-R8).
-  const answered = new Map(option && aboveLevel === undefined ? pcAnsweredIncreases(origin, answers, option).map(entry => [entry.mark, entry] as const) : []);
+  // A stored answer names its own points, as the save releases them, though the option no longer asks it (B-R8). So does a
+  // fixed increase its maximum cut short.
+  const cut = ABILITY_KEYS.flatMap(ability => {
+    const [mark, amount] = [`fixed.${ability}`, pcCappedPoints(marks, ability)];
+    return amount !== undefined && marks.includes(mark) ? [{ mark, ability, amount }] : [];
+  });
+  const answered = new Map(option && aboveLevel === undefined
+    ? [...cut, ...pcAnsweredIncreases(origin, answers, option)].map(entry => [entry.mark, entry] as const) : []);
   const left: string[] = [];
   for (const mark of marks) {
     const stored = answered.get(mark);

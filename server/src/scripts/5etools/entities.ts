@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { prepareBestiary, type BestiaryIssue } from "src/imports/5etools/convert/bestiary.js";
 import { parse5eToolsMonsters, transform5eToolsMonster } from "src/imports/5etools/convert/monster-converter.js";
 import type { FiveEToolsEntityImportPayload, FiveEToolsMonster } from "src/imports/5etools/convert/types.js";
 import type { FiveEToolsImportItemResult } from "src/imports/5etools/5eToolsEntityImportService.js";
+import { FiveEToolsMirror } from "src/imports/5etools/5eToolsMirror.js";
 import {
   COMMON_USAGE,
   indexedFiles,
@@ -54,7 +56,7 @@ ${COMMON_USAGE}
 };
 
 async function runEntityImport(options: EntityOptions, context: RunContext): Promise<boolean> {
-  const { monsters: all, templateJson, origin } = await loadMonsters(options, context);
+  const { monsters: all, templateJson, revision, origin } = await loadMonsters(options, context);
   const prepared = prepareBestiary(all, context.filter, templateJson);
 
   console.log(`Monsters read: ${all.length} from ${origin}.`);
@@ -85,14 +87,17 @@ async function runEntityImport(options: EntityOptions, context: RunContext): Pro
 
   context.usesDatabase();
   const { import5eToolsEntities, ENTITY_SKIP_REASONS } = await import("src/imports/5etools/5eToolsEntityImportService.js");
+  const catalogReviews = await reviewedCatalog(monsters, revision, options, context);
   const result = await import5eToolsEntities(monsters, {
     mode: options.mode,
     continueOnError: options.continueOnError,
     force: options.force,
+    revision,
+    catalogReviews,
   });
 
   console.log(`Imported ${result.total} monster(s).`);
-  console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; skipped: ${result.skipped}; failed: ${result.failed}.`);
+  console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed}.`);
   printSkips(result.results.filter(item => item.status === "skipped" && !(options.mode === "skip" && item.reason === ENTITY_SKIP_REASONS.exists)), options.verbose);
   printList(result.results.flatMap(item => item.warnings.map(warning => `warning: ${item.name}: ${warning}`)), options.verbose, "warning(s)");
   for (const failure of result.results.filter(item => item.status === "failed")) {
@@ -102,19 +107,57 @@ async function runEntityImport(options: EntityOptions, context: RunContext): Pro
   return result.failed === 0;
 }
 
-async function loadMonsters(options: EntityOptions, context: RunContext): Promise<{ monsters: FiveEToolsMonster[]; templateJson?: unknown; origin: string }> {
+interface LoadedMonsters {
+  monsters: FiveEToolsMonster[];
+  templateJson?: unknown;
+  /** The upstream commit, or a hash of the input files. */
+  revision: string;
+  origin: string;
+}
+
+const hashOf = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
+
+async function loadMonsters(options: EntityOptions, context: RunContext): Promise<LoadedMonsters> {
   if (options.file) {
     const filePath = path.resolve(process.cwd(), options.file);
-    const monsters = parse5eToolsMonsters(await readJson(filePath));
+    const content = await readJson(filePath);
     const templateJson = options.templates ? await readJson(path.resolve(process.cwd(), options.templates)) : undefined;
-    return { monsters, templateJson, origin: filePath };
+    return { monsters: parse5eToolsMonsters(content), templateJson, revision: hashOf([content, templateJson]), origin: filePath };
   }
-  const mirror = await context.mirror();
+  return readBestiary(await context.mirror());
+}
+
+async function readBestiary(mirror: FiveEToolsMirror): Promise<LoadedMonsters> {
   // Every book: a left-out book can still be the parent of a kept copy.
   const files = await indexedFiles(mirror, "bestiary", () => true);
   const [templateJson, ...contents] = await mirror.readAll(["bestiary/template.json", ...files.map(entry => entry.file)]);
   const monsters = contents.flatMap(parse5eToolsMonsters);
-  return { monsters, templateJson, origin: `${files.length} bestiary file(s)` };
+  const revision = mirror.revision ?? hashOf([templateJson, ...contents]);
+  return { monsters, templateJson, revision, origin: `${files.length} bestiary file(s)` };
+}
+
+// Icons and roles were reviewed against one upstream commit, so that commit is read beside a run of any other.
+async function reviewedCatalog(monsters: FiveEToolsMonster[], revision: string, options: EntityOptions, context: RunContext) {
+  const { catalogReviews, readCreatureCatalog } = await import("src/imports/5etools/creatureCatalog.js");
+  const { revision: reviewedRevision, creatures } = await readCreatureCatalog();
+  const current = catalogReviews(creatures, monsters, revision);
+  let reviewed = current;
+  if (current.reviews.size > 0 && revision !== reviewedRevision) {
+    console.log(`Encounter icons and roles were reviewed at commit ${reviewedRevision}; comparing stat blocks with it.`);
+    const mirror = await FiveEToolsMirror.open({
+      ref: reviewedRevision, cacheDir: options.cacheDir, offline: options.offline, log: message => console.log(message),
+    });
+    const { monsters: all, templateJson } = await readBestiary(mirror);
+    reviewed = catalogReviews(creatures, prepareBestiary(all, context.filter, templateJson).monsters, revision);
+    const changed = [...current.reviews.values()].filter(({ importKey, statBlockHash }) => reviewed.reviews.get(importKey)?.statBlockHash !== statBlockHash);
+    console.log(`Encounter icons and roles withheld from ${changed.length} creature(s) whose stat block changed since the review.`);
+    printList(changed.map(({ importKey }) => `  withheld: ${importKey}`), options.verbose, "creature(s)");
+  }
+  if (reviewed.uncited.length) {
+    console.log(`Roles withheld from ${reviewed.uncited.length} creature(s) whose cited ability was not found.`);
+    printList(reviewed.uncited.map(importKey => `  no roles: ${importKey}`), options.verbose, "creature(s)");
+  }
+  return reviewed.reviews;
 }
 
 // Counts per reason, then the skipped monsters, as the item import reports them.

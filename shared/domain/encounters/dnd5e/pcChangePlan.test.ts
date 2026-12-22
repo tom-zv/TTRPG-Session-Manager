@@ -639,6 +639,24 @@ describe("replacing a background or species", () => {
     expect(labels(result.removes)).toEqual(["Stoneborn: STR +2"]);
   });
 
+  test("an increase cut short by its maximum gives back the points it gave, also once its option no longer names it", () => {
+    const titan = option(461, "classFeature", "Titan Within", { level: 3, metadata: { abilityIncreases: ["str", "con"].map(ability => ({ ability, amount: 4, ceiling: 25 })) } });
+    const state: State = {
+      build: withClasses([{ id: RG, origin: pcBuildOrigin(runeguard), level: 3, hitDie: 12 }], { features: [{
+        id: "titan" as PcFeatureId, name: titan.name, category: "class", level: 3, acquiredAtLevel: 3, classId: RG, paragraphs: [], choices: [],
+        source: { ...pcCatalogOrigin(titan), applied: ["fixed.str", "capped.str=2", "fixed.con"] },
+      }] }),
+      entity: { ...ENTITY, abilityScores: { ...BASE, str: 25, con: 24 } }, play: initialPcPlayState(),
+    };
+    const gone = (detail: PcCatalogOptionDetail) => plan(state, { kind: "removeLevels", fromLevel: 3 }, new Map([[runeguard.id, runeguard], [detail.id, detail]]));
+    const result = gone(titan);
+    expect(result.entity.abilityScores).toMatchObject({ str: 23, con: 20 });
+    expect(labels(result.removes, "abilityIncrease")).toEqual(["Titan Within: STR +2", "Titan Within: CON +4"]);
+    const edited = gone({ ...titan, metadata: { abilityIncreases: [{ ability: "con", amount: 4, ceiling: 25 }] } });
+    expect(edited.entity.abilityScores).toMatchObject({ str: 23, con: 20 });
+    expect(edited.keeps).toEqual([]);
+  });
+
   test("fixed proficiencies go when no other answer grants them", () => {
     const quarry = quarryTamsin();
     const state = { ...quarry, build: { ...quarry.build, skills: { athletics: { rank: "proficient" as const } }, training: { ...quarry.build.training, tools: ["Mason's Tools"] } } };
@@ -1184,7 +1202,7 @@ describe("a feature two classes hold, such as Ability Score Improvement", () => 
   test("moving level 8 to the Fighter takes the Wizard's 4th level, keeps the record without its hit points, and flags the level", () => {
     const result = plan(fighterWizard(), { kind: "class", level: 8, toClassId: FIGHTER }, catalog);
     expect(result.build.classes.map(entry => [entry.id, entry.level])).toEqual([[FIGHTER, 5], [WIZARD, 3]]);
-    expect(result.build.levels?.at(-1)).toEqual({ level: 8, classId: FIGHTER, spells: [] });
+    expect(result.build.levels?.at(-1)).toEqual({ level: 8, classId: FIGHTER, spells: [], rollOwed: true });
     expect(result.entity.hp).toBe(ENTITY.hp - 6);
     expect(result.build.features.map(entry => entry.id)).toEqual(["feature-f-asi"]);
     expect(result.touchedLevels).toEqual([8]);
@@ -2775,6 +2793,37 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
       { levels: [...levels.slice(0, 2), { ...levels[2], hp: { method: "roll", value: 6 } }] });
     expect(pcConstitutionHitPoints(20, two, three, 15, 16)).toBe(22);
     expect(pcConstitutionHitPoints(20, rolled, three, 15, 16)).toBe(22);
+  });
+
+  // Dice 8 / 9 / 8 at +2 are 31. The fourth level's 7 is not in that until it is recorded.
+  test("a level that owes its roll moves nothing until the roll is recorded; one without the mark moves with the modifier", () => {
+    const four = (last: Partial<PcLevelRecord>) => withClasses([{ id: FIGHTING, origin: { name: "Fighter" }, level: 4, hitDie: 10 }], {
+      levels: [...[8, 9, 8].map((value, index) => ({ level: index + 1, classId: FIGHTING, spells: [], hp: { method: "roll" as const, value } })),
+        { level: 4, classId: FIGHTING, spells: [], ...last }],
+    });
+    const [owed, unmarked, rolled] = [four({ rollOwed: true }), four({}), four({ hp: { method: "roll", value: 7 } })];
+    expect(pcConstitutionHitPoints(31, owed, owed, 15, 16)).toBe(34);
+    expect(pcConstitutionHitPoints(34, owed, owed, 16, 15)).toBe(31);
+    expect(pcConstitutionHitPoints(31, unmarked, unmarked, 15, 16)).toBe(35);
+    // The roll and the increase in one save: 31 + 7 + 2, then 1 on each of the four.
+    expect(pcConstitutionHitPoints(40, owed, rolled, 15, 16)).toBe(44);
+  });
+
+  test("a moved level owes its roll when it gives one up, and a further move keeps the mark; an older open level gets none", () => {
+    const built = (last: Partial<PcLevelRecord>) => ({ entity: { ...ENTITY, hp: 40 }, play: initialPcPlayState(), build: withClasses([
+      { id: FIGHTING, origin: { name: "Fighter" }, level: 2, hitDie: 10 }, { id: WIZARDRY, origin: { name: "Wizard" }, level: 1, hitDie: 6 },
+    ], { startingClassId: FIGHTING, levels: [
+      { level: 1, classId: FIGHTING, spells: [], hp: { method: "max", value: 10 } }, { level: 2, classId: FIGHTING, spells: [], ...last },
+      { level: 3, classId: WIZARDRY, spells: [], hp: { method: "average", value: 4 } },
+    ] }) });
+    const move = (input: PcChangeInput, toClassId: PcClassId) => plan(input, { kind: "class", level: 2, toClassId });
+    const start = built({ hp: { method: "roll", value: 7 } });
+    const moved = move(start, WIZARDRY);
+    expect(moved.build.levels?.[1]).toEqual({ level: 2, classId: WIZARDRY, spells: [], rollOwed: true });
+    const back = move({ ...start, build: moved.build, entity: { ...start.entity, hp: moved.entity.hp } }, FIGHTING);
+    expect(back.build.levels?.[1]).toEqual({ level: 2, classId: FIGHTING, spells: [], rollOwed: true });
+    expect(back.entity.hp).toBe(moved.entity.hp);
+    expect(move(built({}), WIZARDRY).build.levels?.[1]).toEqual({ level: 2, classId: WIZARDRY, spells: [] });
   });
 
   test("another class's level going takes the modifier from the levels of both that stay", () => {

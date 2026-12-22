@@ -1,0 +1,174 @@
+/* The XP comparison in setup's right pane, from study 06-preparation. */
+.note, .legend, .gaps {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--enc-muted);
+  line-height: 1.48;
+}
+
+.note + .note {
+  margin-top: 4px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 13px;
+  font-size: var(--fs-xs);
+}
+
+.gaps {
+  margin-top: 16px;
+  padding: 7px 9px;
+  color: #f3cf95;
+  background: #322d29;
+  border-left: 2px solid #ce9a58;
+}
+
+.estimate {
+  margin-top: 17px;
+}
+
+.compare, .between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.compare strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-lead);
+}
+
+.value, .chip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+}
+
+.xp {
+  font-weight: 600;
+}
+
+.chip {
+  margin-left: 5px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.chip i {
+  width: 8px;
+  height: 8px;
+  background: var(--tone);
+  border-radius: 2px;
+}
+
+.estimate {
+  --tone: #89b9f4;
+}
+
+.estimate[data-part] {
+  --tone: #b7a1d9;
+}
+
+.meter {
+  position: relative;
+  height: 8px;
+  margin-top: 9px;
+  overflow: hidden;
+  background: #303e4e;
+  border-radius: 3px;
+}
+
+.meter em {
+  display: block;
+  height: 100%;
+  background: var(--tone);
+  border-radius: 3px;
+}
+
+.meter i {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-left: 2px solid var(--enc-panel);
+}
+
+/* The mix's total stays in view while a long list of enemies scrolls under it. */
+.selected {
+  position: sticky;
+  /* Past the panel body's top padding, so no row shows above the total. */
+  top: -10px;
+  z-index: 1;
+  margin-top: 6px;
+  padding: 10px 0;
+  background: var(--enc-panel);
+  border-bottom: 1px solid #354251;
+}
+
+.selected .estimate {
+  margin-top: 0;
+}
+
+.between {
+  padding-top: 10px;
+}
+
+.link {
+  padding: 5px 7px;
+  color: var(--enc-blue);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.link:hover {
+  background: #ffffff10;
+}
+
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 5px;
+  border-bottom: 1px solid var(--enc-line);
+  cursor: pointer;
+}
+
+.choice input {
+  margin: 0;
+  /* Keyboard focus must not land underneath the sticky total. */
+  scroll-margin-top: 88px;
+}
+
+.choice:has(input:focus-visible) {
+  outline: 1px solid var(--enc-blue);
+  outline-offset: -1px;
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.choice small {
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.right {
+  margin-left: auto;
+}
+
+.choice + .note {
+  margin-top: 10px;
+}

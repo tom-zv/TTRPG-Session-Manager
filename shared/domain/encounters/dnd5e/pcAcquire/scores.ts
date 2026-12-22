@@ -4,6 +4,7 @@ import { pcSaveOf } from "../pcTraining.js";
 import { inSelected, isCastingAbilityChoice, pcSelectedBranches } from "./branches.js";
 import { abilityOf, updateOwnerOrigin } from "./origins.js";
 import { pcParentGrants, replacedMark } from "./lineage.js";
+import { isPcCappedMarkOf, pcCappedPoints } from "./marks.js";
 
 // ─── Ability scores ───────────────────────────────────────────────────────────
 
@@ -61,14 +62,15 @@ export function pcAppliedIncreases(origin: PcOrigin, answers: readonly PcFeature
   return [...pcAnsweredIncreases(origin, answers, option), ...standardIncreases(origin, option).filter(({ mark }) => !named.has(mark))];
 }
 
-/** `state` less these increases of `owner`, their marks with them. */
+/** `state` less these increases of `owner`, their marks (and what a maximum left of them) with them. */
 function releaseIncreases(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin, increases: readonly AppliedIncrease[], decrease?: PcScoreDecrease,
 ) {
   if (!increases.length) return state;
   const abilityScores = { ...state.entity.abilityScores };
   for (const { ability, amount } of increases) releasePoints(abilityScores, state.build, ability, amount, decrease);
-  const remove = new Set(increases.flatMap(({ mark }) => [mark, `prior.save:${mark}`]));
+  const remove = new Set(increases.flatMap(({ mark }) => [mark, `prior.save:${mark}`,
+    ...(origin.applied ?? []).filter(entry => isPcCappedMarkOf(entry, mark))]));
   return { build: withoutMarks(state.build, owner, origin, remove), entity: { ...state.entity, abilityScores } };
 }
 
@@ -161,6 +163,9 @@ export function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetai
     const fixed = /^fixed\.(\w+)$/.exec(mark);
     if (fixed) {
       const ability = abilityOf(fixed[1]);
+      // The points a maximum left of it are recorded, whatever the option says now.
+      const capped = ability && pcCappedPoints(marks, ability);
+      if (ability && capped !== undefined) return [{ mark, ability, amount: capped }];
       // Less what a lineage replaced and what another alternative holds (14b).
       const replaced = new Set(marks.flatMap(entry => replacedMark(entry)?.id ?? []));
       const selected = pcSelectedBranches(option, [], origin.choices ?? []);

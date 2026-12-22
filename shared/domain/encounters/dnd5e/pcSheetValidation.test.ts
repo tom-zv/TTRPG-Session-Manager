@@ -216,6 +216,13 @@ describe("PC sheet write decoding", () => {
       .toMatchObject({ ok: false });
   });
 
+  test("a level may say its roll is owed, only as true and only without recorded hit points", () => {
+    const levels = (patch: object) => validatePcBuildSave({ ...save, build: { ...build, levels: [{ level: 1, classId: "wizard", spells: [], ...patch }] } });
+    expect(levels({ rollOwed: true })).toMatchObject({ ok: true, value: { build: { levels: [{ level: 1, classId: "wizard", spells: [], rollOwed: true }] } } });
+    expect(levels({ rollOwed: false })).toMatchObject({ ok: false, issues: [{ path: "build.levels.0.rollOwed" }] });
+    expect(levels({ rollOwed: true, hp: { method: "max", value: 6 } })).toMatchObject({ ok: false, issues: [{ path: "build.levels.0.rollOwed" }] });
+  });
+
   test("decodes an origin's stored answers, a feature's choice link and a level's spells; a linked origin or a level record without them is refused", () => {
     const answered = {
       ...build,

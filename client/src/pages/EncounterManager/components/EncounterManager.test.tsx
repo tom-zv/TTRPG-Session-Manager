@@ -4,6 +4,7 @@ import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import "src/test/preloadPrepSections.js";
 import { AppRoutes } from "src/app/router.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
