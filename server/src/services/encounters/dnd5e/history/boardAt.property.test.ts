@@ -5,6 +5,10 @@ import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/ar
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { play } from "../propertyHarness.testSupport.js";
 import { boardAt } from "./boardAt.js";
+import { recordOlderWithdrawals } from "../../../../../tests/support/olderWithdrawals.js";
+
+// Old combat holds returns to reserve that a new request may no longer make.
+recordOlderWithdrawals();
 
 vi.mock("src/api/campaigns/campaignModel.js", async original => ({
   ...await original<object>(), getEncounterPartyIds: async () => [],

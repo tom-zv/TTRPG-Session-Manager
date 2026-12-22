@@ -1,12 +1,13 @@
 import type { PcAcquireEntity, PcBuild, PcLevelRecord, PcSheet } from "shared/DTO/pcSheets/types.js";
 import {
-  pcCountedScore, pcDropsReplacingLineage, pcLostIncreaseIds, pcReleaseSavedIncreases, pcScoreDecrease,
+  pcCountedScore, pcDropsReplacingLineage, pcLostIncreaseIds, pcReleaseSavedIncreases, pcScoreDecrease, pcTakenIncreases,
 } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
+import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { isBound } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import type { AcquireAnswers, AcquirePreview } from "../features/acquireDraft.js";
-import { previewVitals } from "./VitalsPreview.js";
+import { holdsHiddenOrigin, previewVitals } from "./VitalsPreview.js";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
@@ -39,12 +40,20 @@ export function useReleasedIncreases(sheet: PcSheet, { build, scores, sent = she
   };
 }
 
-/** Whether `next`, the build after its acquisitions, lost something whose points this viewer cannot tell: the save settles them. */
+/**
+ * Whether `next`, the build after its acquisitions, lost something whose points this viewer cannot tell, or took an
+ * increase of its species while what decides whether the species gives any cannot be read: the save settles both.
+ */
 export function useUnreadLoss(sheet: PcSheet, next: PcBuild): { loading: boolean; unread: boolean } {
   const catalog = usePcCatalogAdapter();
-  const ids = pcLostIncreaseIds(sheet.build, next);
-  const { options, loading } = (catalog?.useDetails ?? noDetails)(ids);
-  return { loading, unread: pcDropsReplacingLineage(sheet.build, next) || (!loading && ids.some(id => !options.has(id))) };
+  const lost = pcLostIncreaseIds(sheet.build, next);
+  const taken = pcTakenIncreases(sheet.build, next);
+  const deciding = taken.length > 0 ? pcOriginPackageIds(next) : [];
+  const { options, loading } = (catalog?.useDetails ?? noDetails)([...new Set([...lost, ...deciding])]);
+  const missing = (ids: readonly number[]) => ids.some(id => !options.has(id));
+  const ofSpecies = !loading && taken.some(({ ref, catalogId }) => ref === "species" || options.get(catalogId)?.kind === "lineage");
+  return { loading, unread: pcDropsReplacingLineage(sheet.build, next) || (!loading && missing(lost))
+    || (ofSpecies && (missing(deciding) || holdsHiddenOrigin(sheet, next))) };
 }
 
 /** `previewVitals` of `hp`, the maximum the save works out from a Constitution change. An encounter that holds the hit points keeps it as it is. */

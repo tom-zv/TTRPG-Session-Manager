@@ -1,10 +1,11 @@
 /* ============================================================
    Deck.module.css — the parts every deck shares: the root,
-   the one-row header, the body (the tab panel and drop target),
+   the one-row header, the body (the collection list beside the
+   tab panel, which is the drop target), what is playing,
    loading/empty states and the edge-fading sideways scroller.
    `data-type` on the root maps --audio-type-color(-highlight)
-   (sound-manager.css). --deck-accent is the colour used for
-   fills, borders and glows on the dark surfaces.
+   (sound-manager.css). --deck-accent marks what is playing and
+   where a drag would land; everything else stays neutral.
    ============================================================ */
 
 @property --deck-fade-start {
@@ -46,7 +47,7 @@
   background: color-mix(in srgb, var(--audio-type-color) 4%, var(--bg-secondary));
 }
 
-/* The item count after a soundboard tab's name. */
+/* The item count after a board's name. */
 .tabCount {
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
@@ -63,9 +64,10 @@
 }
 
 .volume {
-  --range-fill: var(--deck-accent);
+  --range-fill: var(--text-secondary);
 
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--spacing-xs);
   inline-size: calc(140px + 1.5rem);
@@ -80,10 +82,45 @@
   flex: none;
 }
 
-/* Header menus stay visible: unlike a row's, they are not tied to a hover. The repeated class
-   outranks the hover-reveal rule in ItemActions.module.css. */
-.controls .headerMenu.headerMenu {
+/* A collection's menu stays visible beside its title: unlike a row's, it is not tied to a hover. The
+   repeated class outranks the hover-reveal rule in ItemActions.module.css. */
+.headerMenu.headerMenu {
   opacity: 1;
+}
+
+/* === What is playing out of sight === */
+.live {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.liveMark,
+.stopIcon {
+  flex: none;
+  color: var(--deck-accent);
+}
+
+.liveMark {
+  font-size: var(--fs-sm);
+}
+
+.liveName {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.liveName:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .iconButton {
@@ -119,12 +156,20 @@
   outline-offset: 2px;
 }
 
-/* === Body: the tab panel, also the drop target of the selected collection === */
+/* === Body: the collection list beside the selected collection === */
+.body {
+  display: grid;
+  flex: 1 1 0;
+  grid-template: minmax(0, 1fr) / 13.5rem minmax(0, 1fr);
+  min-block-size: 0;
+}
+
+/* The tab panel, also the drop target of the selected collection. */
 .bodyFrame {
   position: relative;
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
+  min-inline-size: 0;
   min-block-size: 0;
 }
 
@@ -135,27 +180,54 @@
   overflow-y: auto;
 }
 
-/* + Add stays in the panel's corner while the sounds scroll; the last row can scroll clear of it.
-   The doubled class outranks the global button rules. */
-.addCorner.addCorner {
-  position: absolute;
-  inset-block-end: var(--spacing-md);
-  inset-inline-end: calc(var(--spacing-md) + 0.5rem);
-  z-index: 1;
-  border-color: color-mix(in srgb, var(--deck-accent) 45%, var(--border-color));
-  background: color-mix(in srgb, var(--deck-accent) 14%, var(--bg-secondary));
-  box-shadow: var(--shadow-md);
+/* === A board: title row over its pads === */
+.titleRow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-block-size: calc(var(--control-h-sm) + 1.25rem);
+  padding-inline: 1.25rem var(--spacing-md);
 }
 
-.addCorner.addCorner:hover {
-  background: color-mix(in srgb, var(--deck-accent) 26%, var(--bg-secondary));
+.title {
+  flex: none;
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.015em;
 }
 
-.bodyFrame:has(> .addCorner) > .bodyScroll {
-  padding-block-end: calc(var(--control-h-sm) + 2 * var(--spacing-md));
+.description {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  margin: 0 var(--spacing-md) 0 var(--spacing-xs);
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Switching tabs remounts the body content, which eases in. */
+/* The pads sit in the middle of the space (usePadLayout.ts sizes them); `safe` keeps the first row in
+   reach when a long board scrolls. */
+.bank {
+  display: grid;
+  flex: 1 1 0;
+  place-content: safe center;
+  min-block-size: 0;
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xl);
+  overflow-y: auto;
+}
+
+.pads,
+.padSkeletons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Switching collections remounts the body content, which eases in. */
 .bodyContent {
   animation: deck-panel-in var(--transition-fast) ease-out;
 }
@@ -198,27 +270,32 @@
 }
 
 /* === States === */
-.padGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  align-content: start;
+.padSkeletons {
   gap: 10px;
+  max-inline-size: calc(4 * 196px + 3 * 10px);
 }
 
 .skeletonPad {
-  block-size: 72px;
-  border-radius: var(--radius-lg);
+  inline-size: 196px;
+  block-size: 76px;
+  border-radius: var(--radius-sm);
 }
 
-.skeletonScene {
-  inline-size: min(18rem, 60%);
-  block-size: var(--control-h-lg);
-  margin-block-end: var(--spacing-md);
+.layerSkeletons {
+  display: grid;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) 0.75rem;
 }
 
 .skeletonLayer {
-  block-size: 76px;
-  border-radius: var(--radius-lg);
+  block-size: 1.5rem;
+  border-radius: var(--radius-sm);
+}
+
+.skeletonScene {
+  display: block;
+  inline-size: min(18rem, 60%);
+  block-size: var(--control-h-lg);
 }
 
 .state {

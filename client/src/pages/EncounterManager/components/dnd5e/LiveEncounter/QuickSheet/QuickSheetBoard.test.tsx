@@ -9,6 +9,7 @@ import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/e
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { turnLabel } from "src/test/turnLabel.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
@@ -153,7 +154,7 @@ async function openPlayerBoard(route = `/encounter-manager/${ashes.id}`, beside?
   const rendered = renderWithProviders(<><AppRoutes /><RouterProbe />{beside}</>, { route, user: player, sessionToken: "player-token" });
   await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
   expect(await page().findByRole("heading", { name: ambush.name })).toBeInTheDocument();
-  expect(await page().findByText("Current turn Goblin")).toBeInTheDocument();
+  expect(await page().findByText(turnLabel("Current turn", "Goblin"))).toBeInTheDocument();
   return rendered;
 }
 /** The panel's Limited uses section (Actions repeats a pinned counter). */
@@ -179,7 +180,7 @@ describe("encounter quick sheet", () => {
     expect(limitedUses().getByRole("button", { name: "Spend one Magical Cunning use (pip 1)" })).toBeInTheDocument();
     await waitFor(() => expect(sheet.getByRole("heading", { name: "Neris Voss", level: 2 })).toHaveFocus());
     // The board stays mounted underneath.
-    expect(page().getByText("Current turn Goblin")).toBeInTheDocument();
+    expect(page().getByText(turnLabel("Current turn", "Goblin"))).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
@@ -1236,7 +1237,7 @@ describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 re
     // A later join that commits brings the board back, and the result is not revived with it.
     socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(joinState) }));
     await user.click(await screen.findByRole("button", { name: "Reconnect" }));
-    await screen.findByText("Current turn Goblin");
+    await screen.findByText(turnLabel("Current turn", "Goblin"));
     expect(screen.queryByText(/no longer available to you/)).toBeNull();
     expect(screen.queryByText(/33 → 38/)).toBeNull();
     gate.resolve();

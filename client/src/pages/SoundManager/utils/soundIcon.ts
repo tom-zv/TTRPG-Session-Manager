@@ -1,0 +1,220 @@
+import { NO_SOUND_ICON } from "shared/audio/types.js";
+
+/**
+ * Picks a pad's icon from the sound's name, so new sounds get one without anybody choosing it. Only
+ * English words for things with a clear silhouette are listed; any other name gets no icon, which
+ * reads better than a wrong one.
+ *
+ * The first rule that matches wins. A rule for two words together sits above the rules for either
+ * word: "Iron key turns" is a key and "Hooves on stone" is a hoof. Words match from their start, so
+ * "bubbl" covers bubbles and bubbling; a trailing `\b` asks for the whole word.
+ */
+const RULES: readonly (readonly [words: string, icon: string])[] = [
+  // Spells, by their full name.
+  ["fire ?bolt", "GiFireRay"],
+  ["magic missile", "GiMissileSwarm"],
+  ["fire ?ball", "GiFireball"],
+  ["healing word|heal\\b|heals\\b", "GiHeartPlus"],
+  ["cure wounds", "GiBandageRoll"],
+  ["restoration", "GiHealing"],
+  ["counterspell", "GiShieldReflect"],
+  ["ice (knife|spear|bolt)", "GiIceSpear"],
+  ["acid", "GiChemicalArrow"],
+  ["thorn whip|vine", "GiThornyVine"],
+  ["eldritch blast", "GiBeamWake"],
+  ["spiritual weapon", "GiWingedSword"],
+  ["hex\\b|curse", "GiVoodooDoll"],
+  ["mirror", "GiBackup"],
+  ["polymorph|frog|toad", "GiFrog"],
+  ["find traps", "GiWolfTrap"],
+  ["knock spell|unlock", "GiPadlockOpen"],
+  ["passwall", "GiDoorway"],
+  ["misty step", "GiFog"],
+  ["teleport", "GiTeleport"],
+  ["fey crossing", "GiMagicGate"],
+  ["water gate|waterfall", "GiWaterfall"],
+  ["portal|breach|rift", "GiPortal"],
+  ["summon|ritual", "GiPentacle"],
+  ["time\\b", "GiBackwardTime"],
+  ["darkness", "GiEvilMoon"],
+  ["petrif", "GiStoneBust"],
+  ["prismatic|rainbow", "GiPrism"],
+  ["thunderwave", "GiSonicBoom"],
+  ["mind|psychic|psionic", "GiBrainstorm"],
+  ["banish|disintegrat", "GiVortex"],
+  ["sunburst|radian", "GiSun"],
+  ["raise dead", "GiRaiseZombie"],
+
+  // Creatures.
+  ["dragon breath", "GiDragonBreath"],
+  ["dragon descends|dragon flies", "GiWyvern"],
+  ["dragon|wyrm|drake", "GiDragonHead"],
+  ["goblin", "GiGoblinHead"],
+  ["kobold", "GiSpikedDragonHead"],
+  ["orc\\b|orcs\\b", "GiOrcHead"],
+  ["ogre|troll|giant", "GiOgre"],
+  ["bones", "GiCrossedBones"],
+  ["skeleton", "GiSkeleton"],
+  ["ghoul|zombie|undead", "GiFangedSkull"],
+  ["ghost|spirit|wraith|banshee", "GiGhost"],
+  ["redcap|imp\\b|cackl", "GiImpLaugh"],
+  ["web\\b|webs\\b", "GiWebSpit"],
+  ["spider", "GiAngularSpider"],
+  ["golem|construct", "GiGolemHead"],
+  ["treant", "GiTreeFace"],
+  ["demon|devil|fiend", "GiDaemonSkull"],
+  ["teeth", "GiFrontTeeth"],
+  ["tail\\b", "GiReptileTail"],
+  ["cult|chant", "GiCultist"],
+  ["raven|crow\\b|crows\\b", "GiRaven"],
+  ["seagull|gull", "GiSeagull"],
+  ["owl\\b|owls\\b", "GiOwl"],
+  ["bat\\b|bats\\b", "GiBat"],
+  ["wings?\\b", "GiFeatheredWing"],
+  ["wolf|wolves|howl", "GiWolfHowl"],
+  ["coyote|jackal|hound|dogs?\\b", "GiSittingDog"],
+  ["elk|deer|stag\\b", "GiStagHead"],
+  ["rams?\\b|goat", "GiRamProfile"],
+  ["hens?\\b|chicken|rooster", "GiChicken"],
+  ["gator|alligator|crocodile", "GiCrocJaws"],
+  ["orca", "GiDolphin"],
+  ["whale", "GiWhaleTail"],
+  ["cicada|insect", "GiFly"],
+  ["cricket", "GiCricket"],
+
+  // Traps and mechanisms.
+  ["pressure plate", "GiBootStomp"],
+  ["ratchet", "GiGears"],
+  ["pit\\b", "GiFalling"],
+  ["dart", "GiStrikingArrows"],
+  ["gas\\b", "GiSmokingOrb"],
+  ["saw\\b", "GiCircularSaw"],
+  ["crusher", "GiCrush"],
+  ["gears?\\b", "GiGears"],
+  ["lever", "GiLever"],
+  ["manacle|shackle", "GiManacles"],
+  ["chains?\\b", "GiCrossedChains"],
+  ["hidden switch|button", "GiButtonFinger"],
+  ["(hidden|secret) door", "GiSecretDoor"],
+
+  // Doors, locks and what is behind them.
+  ["key\\b|keys\\b", "GiKey"],
+  ["latch", "GiDoorHandle"],
+  ["lock\\b|locks\\b|padlock", "GiPadlock"],
+  ["lid\\b|chest", "GiOpenChest"],
+  ["drawbridge", "GiDrawbridge"],
+  ["logs?\\b", "GiLog"],
+  ["knock", "GiFist"],
+  ["behind the door", "GiHumanEar"],
+  ["door|gate\\b", "GiDoor"],
+
+  // Movement.
+  ["carriage|wagon|cart\\b", "GiOldWagon"],
+  ["ho(of|ov)|horse|gallop", "GiHorseshoe"],
+  ["iron boot|metal leg", "GiMetalBoot"],
+  ["marching|patrol", "GiMeepleArmy"],
+  ["stomp", "GiBootStomp"],
+  ["puddle", "GiRubberBoot"],
+  ["snow", "GiSnowflake1"],
+  ["wade|wading|swim", "GiWaves"],
+  ["crawl", "GiHalfBodyCrawling"],
+  ["on gravel", "GiBootPrints"],
+  ["boots?\\b", "GiBoots"],
+  ["steps?\\b|footsteps?\\b|walk", "GiLeatherBoot"],
+  ["body falls", "GiFalling"],
+  ["grass", "GiHighGrass"],
+
+  // Weapons and blows.
+  ["draw sword|unsheathe sword", "GiSwordHilt"],
+  ["quiet draw", "GiPlainDagger"],
+  ["arrow (thud|hit)", "GiArcheryTarget"],
+  ["crossbow", "GiCrossbow"],
+  ["bowstring", "GiBowString"],
+  ["arrow|bow\\b", "GiBowman"],
+  ["clash|duel", "GiSwordClash"],
+  ["parry|deflect", "GiShieldReflect"],
+  ["shield (rings|hit)", "GiVibratingShield"],
+  ["shield", "GiMagicShield"],
+  ["armou?r", "GiBreastplate"],
+  ["sharpen", "GiStoneWheel"],
+  ["kni(fe|ves)", "GiBowieKnife"],
+  ["stab", "GiKnifeThrust"],
+  ["dagger", "GiDivingDagger"],
+  ["pull blade", "GiSwordInStone"],
+  ["blade drops", "GiBouncingSword"],
+  ["scrape", "GiBladeDrag"],
+  ["blade hits|sword hits", "GiBloodySword"],
+  ["sword|blade", "GiSaberSlash"],
+  ["pickaxe", "GiMining"],
+  ["chop|timber", "GiAxeInStump"],
+  ["axe\\b|axes\\b", "GiBattleAxe"],
+  ["hammer on|nails? hammer", "GiClawHammer"],
+  ["hammer", "GiHammerDrop"],
+  ["whip", "GiWhip"],
+  ["club\\b", "GiWoodClub"],
+  ["punch", "GiPunch"],
+  ["crate|barrel", "GiWoodenCrate"],
+  ["nails|claw|scratch", "GiTripleScratches"],
+
+  // Siege, storm and earth.
+  ["catapult|trebuchet", "GiCatapult"],
+  ["cannon", "GiCannon"],
+  ["volcan|eruption", "GiVolcano"],
+  ["lightning|electric|discharge", "GiFocusedLightning"],
+  ["thunder|storm", "GiLightningStorm"],
+  ["tremor|earthquake|quake|ominous impact", "GiEarthCrack"],
+  ["explosion|explode|blast", "GiSpikyExplosion"],
+  ["wall falls|collapse", "GiBrokenWall"],
+  ["rockslide|rocks tumble|avalanche", "GiFallingRocks"],
+  ["glass", "GiShatteredGlass"],
+
+  // Fire and water.
+  ["douse|extinguish", "GiSmokeBomb"],
+  ["torch", "GiTorch"],
+  ["candle|^light$", "GiCandleLight"],
+  ["cauldron", "GiCauldron"],
+  ["canteen", "GiWaterFlask"],
+  ["bubbl", "GiBubblingFlask"],
+  ["flask|potion|vial", "GiRoundBottomFlask"],
+  ["wine|bottle", "GiWineBottle"],
+  ["cups?\\b|goblet|chalice", "GiPouringChalice"],
+  ["ale\\b|beer|mug|tankard", "GiBeerStein"],
+  ["flame|fire", "GiSmallFire"],
+  ["water surge|big wave", "GiBigWave"],
+  ["waves?\\b", "GiWaveStrike"],
+  ["splash|hits water", "GiWaterSplash"],
+  ["drip", "GiDrippingStone"],
+  ["water|rain\\b", "GiWaterDrop"],
+
+  // Small things at hand.
+  ["coin pouch|purse", "GiSwapBag"],
+  ["coins\\b|gold\\b", "GiCoins"],
+  ["coin\\b", "GiCrownCoin"],
+  ["pages?\\b|book", "GiOpenBook"],
+  ["folio|tome", "GiBookCover"],
+  ["bells?\\b", "GiRingingBell"],
+  ["clock|tick", "GiPocketWatch"],
+  ["snor", "GiNightSleep"],
+  ["laugh", "GiDramaMasks"],
+  ["murmur|chatter", "GiConversation"],
+  ["applau|clap", "GiHighFive"],
+  ["cheer", "GiPartyPopper"],
+  ["boos?\\b", "GiThumbDown"],
+  ["scream|panic", "GiScreaming"],
+  ["gasp", "GiSurprised"],
+  ["shush", "GiSilenced"],
+  ["rock|stone|block\\b", "GiStoneBlock"],
+];
+
+/** Every icon a rule can pick. */
+export const SOUND_ICONS: readonly string[] = RULES.map(([, icon]) => icon);
+
+const MATCHERS = RULES.map(([words, icon]) => ({ pattern: new RegExp(`\\b(?:${words})`, "i"), icon }));
+
+/** The game-icons id for a sound's name, or undefined when no word in it has a picture. */
+export const soundIcon = (name: string): string | undefined =>
+  MATCHERS.find(({ pattern }) => pattern.test(name))?.icon;
+
+/** The icon a sound's pad shows: the stored one, else the one its name picks. */
+export const padIcon = ({ name, icon }: { name: string; icon?: string | null }): string | undefined =>
+  icon === NO_SOUND_ICON ? undefined : icon ?? soundIcon(name);

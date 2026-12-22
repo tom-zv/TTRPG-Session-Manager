@@ -4,6 +4,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTypedAnswer } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -12,6 +13,7 @@ import { subclassLevel } from "../../options/editor/classTableModel.js";
 import { isOutsideFeature, customMarks, outsideFeatureId, type DetachedCounter, type MarkSource, type CustomMark } from "./marks.js";
 import { NO_ANSWERS, isCastingAbilityChoice, previewAcquire, type AcquireCatalog, type AcquireItem, type AcquireNode } from "../features/acquireDraft.js";
 import type { Pick as ChoicePick } from "../features/choosers/draft.js";
+import { owedParts } from "./BackgroundCustom.js";
 import { openOriginRows } from "./originRows.js";
 import { scoresProgress } from "./scores.js";
 
@@ -81,6 +83,8 @@ export type OpenFound = {
   setAside: OpenDecision[];
   /** The class level of each recorded level, by stop key. */
   classLevels: Partial<Record<StopKey, number>>;
+  /** The parts the background prints none of (`metadata.owes`): its answers to them are no marks. */
+  owed?: readonly PcOwedPart[];
   loading: boolean;
   /** Every option read so far and those the previews asked for. */
   needed: number[];
@@ -154,7 +158,7 @@ export function buildStatus(build: PcBuild, play: PcPlayState, found?: OpenFound
   // Class levels are known from the records alone, so the typed marks show before the catalog is read.
   const classLevels = counted?.classLevels ?? recordClassLevels(build, records);
   const marks = customMarks({ build, ...source }, {
-    classLevels, subclassAt: counted?.subclassAt, detached: counted?.detached, awardLevels: counted?.awardLevels,
+    classLevels, subclassAt: counted?.subclassAt, detached: counted?.detached, awardLevels: counted?.awardLevels, owed: found?.owed,
     feats: new Set((counted?.setAside ?? []).flatMap(decision => decision.kind === "line" && decision.asiFeat ? [decision.key] : [])),
   });
   return {
@@ -355,8 +359,9 @@ export function isOriginFeature(build: PcBuild, feature: PcFeature, options: Rea
   if (feature.classId !== undefined) return false;
   if (feature.id === build.background?.custom?.feat) return true;
   if (feature.from) return feature.from.ref === "species" || feature.from.ref === "background";
-  if (feature.acquiredAtLevel !== undefined) return false;
+  // One picked outside a list names the decision it answers, whatever level the character had then.
   if (isOutsideFeature(feature)) return feature.id.startsWith(outsideFeatureId("origin:"));
+  if (feature.acquiredAtLevel !== undefined) return false;
   const held = (["background", "species"] as const).flatMap(kind => {
     const id = build[kind]?.catalogId;
     const option = id === undefined ? undefined : options.get(id);
@@ -624,7 +629,8 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
     const taken = build.features.some(feature => awardLevels.get(feature.id) === record.level);
     return !taken && !linesAt.has(stop) && record.level <= total ? [stop] : [];
   });
-  return { decisions, answered, awardLevels, holes, subclassAt, detached, setAside, classLevels, loading, needed: [...needed] };
+  const { owed } = owedParts(build, catalog.options);
+  return { decisions, answered, awardLevels, holes, subclassAt, detached, setAside, classLevels, owed, loading, needed: [...needed] };
 }
 
 /** The open decisions of one stop, in the order they were found. */

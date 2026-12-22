@@ -2,7 +2,7 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { inSelected, isLinkedChoice } from "./branches.js";
 import { pcChoiceBranch } from "./casting.js";
-import { isPcBuildOriginRef, markOf, pcOriginAt, replaceWhere, updateOwnerOrigin } from "./origins.js";
+import { isPcBuildOriginRef, markOf, ownerFeature, pcKeepsOwnText, pcOriginAt, pcPickedFrom, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
 import { clampScore, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease } from "./scores.js";
 import { withoutFeature } from "./refresh.js";
 import { pcReconcileTraits } from "./traits.js";
@@ -27,32 +27,39 @@ export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: R
  * a linked answer's previous picks when `answers` gives that answer anew without them. `option` names every choice's
  * alternative, hidden targets included, so a pick whose choice the campaign now hides is still known. `full`: `option`
  * is the server's read with every target, hidden ones included, so a selected package's own pick (no stored answer)
- * whose target the choice no longer names was replaced too (a catalog edit from one feat to another, 14b-R1).
+ * whose target the choice no longer names was replaced too (a catalog edit from one feat to another, 14b-R1), as was a
+ * feature's own pick whose choice the option no longer has.
  * `accepted`: the selected package's picks this acquisition takes, by choice key, with the targets its plan names for
- * that choice now. The owner's other copies of that choice are replaced, answered again or not (Q54).
+ * that choice now. The owner's other copies of that choice are replaced, answered again or not (Q54). A feature keeps
+ * one its stored answer still selects: the plan does not name a target the viewer cannot see, and does not fill a
+ * feature's answered slot by itself, as it may an origin's.
  */
 export function pcDisplacedFeatures(
   build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>, answers: readonly PcFeatureChoice[] = [],
   full = false, accepted?: ReadonlyMap<string, ReadonlySet<number>>,
 ): PcFeature[] {
-  if (!isPcBuildOriginRef(owner) || pcOriginAt(build, owner)?.catalogId !== option.id) return [];
+  if (pcOriginAt(build, owner)?.catalogId !== option.id) return [];
   const keys = pcDisplacedBranchKeys(option, selected);
   const linkedKeys = new Set(option.choices.filter(choice => PICKED_FEATURE_KINDS.has(choice.kind)).map(choice => choice.key));
-  const stored = pcOriginAt(build, owner)?.choices ?? [];
+  const stored = ownerFeature(build, owner)?.choices ?? pcOriginAt(build, owner)?.choices ?? [];
   const retargeted = (feature: PcFeature, key: string) => {
-    const choice = full ? option.choices.find(entry => entry.key === key) : undefined;
-    return choice !== undefined && choice.branch !== undefined && inSelected(selected)(choice) && isLinkedChoice(choice)
-      && !stored.some(answer => answer.key === key) && !answers.some(answer => answer.key === key)
+    if (!full || [...stored, ...answers].some(answer => answer.key === key)) return false;
+    const choice = option.choices.find(entry => entry.key === key);
+    if (!choice) return owner.startsWith("feature:");
+    return choice.branch !== undefined && inSelected(selected)(choice) && isLinkedChoice(choice)
       && !choice.options.some(target => target.id === feature.source.catalogId);
   };
+  const selects = (answer: PcFeatureChoice, feature: PcFeature) =>
+    answer.selections.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId);
   return build.features.filter(feature => {
     const { from } = feature;
     if (from?.ref !== owner) return false;
     if (keys.has(from.choice) || retargeted(feature, from.choice)) return true;
     const kept = accepted?.get(from.choice);
-    if (kept && (feature.source.catalogId === undefined || !kept.has(feature.source.catalogId))) return true;
+    if (kept && (feature.source.catalogId === undefined || !kept.has(feature.source.catalogId))
+      && !(owner.startsWith("feature:") && stored.some(answer => answer.key === from.choice && selects(answer, feature)))) return true;
     const answer = linkedKeys.has(from.choice) ? answers.find(entry => entry.key === from.choice) : undefined;
-    return answer !== undefined && !answer.selections.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId);
+    return answer !== undefined && !selects(answer, feature);
   });
 }
 
@@ -62,7 +69,8 @@ export function pcDisplacedFeatures(
  * the player wrote or whose text they changed stays as their own, no longer the choice's pick. Any other goes with its
  * pools and spells, and gives back the points it applied (`pcReleaseIncreaseMarks`, its option in `options`), less
  * what the save's `decrease` already took. Unrelated answers, marks and contributions stay. Training the dropped
- * features and answers gave is released by the caller's claims (`BuildResolver.released`).
+ * features and answers gave is released by the caller's claims (`BuildResolver.released`). A feature as the owner loses the
+ * features held for its picks alone: its own answers are its request's to change.
  */
 export function pcWithoutDisplacedBranches(
   state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>,
@@ -71,12 +79,12 @@ export function pcWithoutDisplacedBranches(
     accepted?: ReadonlyMap<string, ReadonlySet<number>>;
   } = {},
 ): { build: PcBuild; entity: PcAcquireEntity } {
-  if (!isPcBuildOriginRef(owner)) return state;
   const origin = pcOriginAt(state.build, owner);
   if (!origin || origin.catalogId !== option.id) return state;
   const keys = pcDisplacedBranchKeys(option, selected);
   const features = pcDisplacedFeatures(state.build, owner, option, selected, answers, full, accepted);
-  const answered = (origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys));
+  const answered = isPcBuildOriginRef(owner)
+    && ((origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys)));
   if (!answered && features.length === 0) return state;
   let build = !answered ? state.build : updateOwnerOrigin(state.build, owner, held => {
     const kept: typeof held = { ...held, applied: (held.applied ?? []).filter(mark => !markOf(mark, keys)) };
@@ -84,21 +92,32 @@ export function pcWithoutDisplacedBranches(
     if (kept.applied?.length === 0) delete kept.applied;
     return kept;
   });
-  let { entity } = state;
+  const { entity } = state;
+  return pcReconcileTraits(state.build, pcWithoutPickedFeatures({ build, entity }, features, options, decrease));
+}
+
+/**
+ * `state` without these features, held for a pick that is gone, by the normal removal rules (design §1): one the player
+ * wrote or changed stays as their own (`pcKeepsOwnText`), any other goes with what only it owned and the features held for
+ * its own picks, and each gives back the points it applied.
+ */
+export function pcWithoutPickedFeatures(
+  state: { build: PcBuild; entity: PcAcquireEntity }, features: readonly PcFeature[], options?: ReadonlyMap<number, PcCatalogOptionDetail>, decrease?: PcScoreDecrease,
+): { build: PcBuild; entity: PcAcquireEntity } {
+  let { build, entity } = state;
   for (const feature of features) {
-    if (feature.source.catalogId === undefined || feature.sourceParagraphs) {
-      build = { ...build, features: replaceWhere(build.features, entry => entry.id === feature.id, entry => {
-        const kept = { ...entry };
-        delete kept.from;
-        return kept;
-      }) };
+    if (!build.features.some(entry => entry.id === feature.id)) continue;
+    if (pcKeepsOwnText(feature)) {
+      build = pcWithoutPickLink(build, new Set([feature.id]));
       continue;
     }
-    const detail = options?.get(feature.source.catalogId);
-    if (detail) ({ build, entity } = pcReleaseIncreaseMarks({ build, entity }, `feature:${feature.id}`, feature.source, detail, feature.choices, decrease));
+    for (const gone of [feature, ...pcPickedFrom(build, feature.id).gone]) {
+      const detail = options?.get(gone.source.catalogId!);
+      if (detail) ({ build, entity } = pcReleaseIncreaseMarks({ build, entity }, `feature:${gone.id}`, gone.source, detail, gone.choices, decrease));
+    }
     build = withoutFeature(build, feature.id);
   }
-  return pcReconcileTraits(state.build, { build, entity });
+  return { build, entity };
 }
 
 /**

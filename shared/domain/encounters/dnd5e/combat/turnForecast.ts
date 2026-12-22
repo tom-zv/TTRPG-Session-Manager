@@ -1,16 +1,19 @@
 import { applyRosterChange } from "./roster.js";
 import { countsEveryTurn, scheduledBoundaries, type TurnBoundary } from "./timing.js";
 import { normalizeEffects } from "./legacyConditions.js";
-import { placeChange, type slotDexterity } from "./openingOrder.js";
+import { placeChange } from "./openingOrder.js";
 import { triggerBoundary } from "./triggers.js";
+import { resolveMembership, type RollFacts } from "./rosterSharing.js";
 import type { ScoreRequest, RosterEdit } from "./rosterRequest.js";
 import type { RosterState, SlotId, TurnSlot } from "./rosterTypes.js";
 import { currentSlot, replayTurn, slotEntered, turnOccurrence, turnSlots } from "./turnSlots.js";
 
-type Templates = Parameters<typeof slotDexterity>[2];
-
 /** The board a change would leave, decided by the transition the server runs and records. Null when it is refused. */
-export function forecastChange(state: RosterState, change: RosterEdit | ScoreRequest, templates: Templates): RosterState | null {
+export function forecastChange(state: RosterState, change: RosterEdit | ScoreRequest, templates: RollFacts): RosterState | null {
+  if (change.type === "split") {
+    const result = resolveMembership(state, change, templates);
+    return "board" in result ? result.board : null;
+  }
   return applyRosterChange(state, placeChange(state, change, templates));
 }
 

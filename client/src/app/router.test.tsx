@@ -184,7 +184,11 @@ describe("GM audio workspace", () => {
 describe("checking a stored session on load", () => {
   const stored = () => localStorage.getItem("sessionToken");
   const failed = () => new HttpResponse(null, { status: 500 });
-  const nextRetry = () => act(() => { vi.advanceTimersByTime(3000); });
+  /** The notice shows before its effect sets the retry timer, so the effect runs first. */
+  const nextRetry = async () => {
+    await act(() => new Promise<void>(resolve => { setImmediate(resolve); }));
+    act(() => { vi.advanceTimersByTime(3000); });
+  };
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
@@ -207,7 +211,7 @@ describe("checking a stored session on load", () => {
     // The most recent handler answers first, so the single failure has to be registered last.
     server.use(http.get("/api/auth/user-session", failed, { once: true }));
     await screen.findByRole("heading", { name: "Can’t reach the server" });
-    nextRetry();
+    await nextRetry();
     await waitFor(() => expect(asked).toBe(true));
     return { answer: async (response: Response) => { await act(async () => { answer(response); await new Promise(resolve => setImmediate(resolve)); }); } };
   }
@@ -230,7 +234,7 @@ describe("checking a stored session on load", () => {
     expect(stored()).toBe("test-session-token");
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
 
-    nextRetry();
+    await nextRetry();
     expect(await screen.findByText("Compendium section at /compendium")).toBeInTheDocument();
     expect(stored()).toBe("test-session-token");
   });
@@ -254,7 +258,7 @@ describe("checking a stored session on load", () => {
     expect(screen.queryByText(/Compendium section/)).not.toBeInTheDocument();
     await act(async () => { refuse(); });
     expect(await screen.findByRole("alert")).toHaveTextContent("Wrong password");
-    nextRetry();
+    await nextRetry();
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
   });
 

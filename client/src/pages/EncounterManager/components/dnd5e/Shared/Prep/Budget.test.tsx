@@ -137,3 +137,19 @@ test("a known party rates each part of the fight, and only colliding names keep 
   expect(screen.getByRole("checkbox", { name: "Hound 1 Reserve 100 XP" })).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "Hound 2 Reserve 100 XP" })).toBeInTheDocument();
 });
+
+test("waves of one group name and creatures of one name and number are told apart", async () => {
+  const board = {
+    ...state(4), phase: "setup", campaignId: 1, name: "Ford", initiativeOrder: [],
+    roster: { version: 1, nextGroupId: 3, lastCopyNumber: {}, schedule: { remaining: [], actNext: [] }, groups: [[0, 1], [2, 3]].map((memberIds, index) =>
+      ({ id: index + 1, memberIds, name: "Scouts", initiative: 0, initiativeEntered: false, rollerId: memberIds[0] })) },
+    entities: [["Hound", "MM", 1], ["Hound", "MM", 2], ["Hound", "Homebrew", 1], ["Wolf", "MM", 1]].map(([name, source, copyNumber], instanceId) => ({
+      ...entity({ instanceId, templateId: [10, 10, 11, 12][instanceId], inReserve: true }), affiliation: "enemy", role: "creature", name, source, copyNumber })),
+  } as unknown as DnD5eEncounter;
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [10, 11, 12].map(templateId => ({ templateId, role: "creature", cr: "1/4" })) })));
+  renderWithProviders(<Budget encounter={board} userId={1} />);
+  expect(await screen.findByRole("group", { name: "Reserve · Scouts #1, #2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Reserve · Scouts #1, #1" })).toBeInTheDocument();
+  expect(screen.getAllByRole("checkbox").map(box => box.closest("label")?.textContent)).toEqual([
+    expect.stringMatching(/^Hound #1 \(MM\)/), expect.stringMatching(/^Hound #2 /), expect.stringMatching(/^Hound #1 \(Homebrew\)/), expect.stringMatching(/^Wolf /)]);
+});

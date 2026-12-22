@@ -1041,3 +1041,58 @@ describe('one ability award per feat and owner', () => {
     expect(after.build.saves.wis?.rank).toBe('proficient');
   });
 });
+
+describe('a background that leaves its feat only some packages', () => {
+  const branch = (alternativeId: string) => ({ groupId: 'spell-package', alternativeId });
+  const answer = (key: string): PcFeatureChoice[] => [{ key: 'branch.spell-package', selections: [{ key, label: key }] }];
+
+  async function drifter(metadata: PcCatalogCreateInput['metadata']) {
+    const made = await setup();
+    const initiate = await made.create({ kind: 'feat', name: 'Initiate', description: 'Choose magic.', metadata: {
+      groups: [{ id: 'spell-package', label: 'List', alternatives: ['cleric', 'druid'].map(id => ({ id, label: id })) }],
+      proficiencies: [{ kind: 'skill', value: 'religion', label: 'Religion', branch: branch('cleric') }, { kind: 'skill', value: 'nature', label: 'Nature', branch: branch('druid') }],
+    } });
+    const background = await made.detail((await made.create({ kind: 'background', name: 'Drifter', description: 'Far away.', metadata,
+      references: [{ relation: 'grant', optionId: initiate.id }] })).id);
+    /** The background as Origin saves it, with its feat's package. */
+    const take = async (id: string) => {
+      const sheet = await made.read();
+      return made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, background: pcBuildOrigin(background) }, acquire: [
+        { optionId: background.id, keys: [`${background.id}:feature:${initiate.id}`] },
+        { optionId: initiate.id, selections: answer(id), keys: [`${initiate.id}:skill:${id === 'cleric' ? 'religion' : 'nature'}`] },
+      ] }, made.owner.token);
+    };
+    return { ...made, initiate, background, take };
+  }
+
+  test('the granted feat refuses another package and takes the one left; the same feat taken by itself has every one', async () => {
+    const made = await drifter({ grantedPackages: ['cleric'] });
+    const refused = await made.take('druid').then(response => response);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain("Not one of this choice's values.");
+    const taken = await made.take('cleric');
+    expect(taken.status).toBe(200);
+    const sheet = taken.body as PcSheet;
+    expect(sheet.build.features[0].choices).toEqual(answer('cleric'));
+    expect(sheet.build.skills.religion?.rank).toBe('proficient');
+    const id = 'elsewhere' as PcFeatureId;
+    const { name } = made.initiate;
+    const again = await made.save({ expectedRevision: sheet.revisions.build,
+      build: { ...sheet.build, features: [...sheet.build.features, { id, name, category: 'feat', source: { name, catalogId: made.initiate.id }, choices: [], paragraphs: [] }] },
+      acquire: [{ optionId: made.initiate.id, featureId: id, selections: answer('druid'), keys: [`${made.initiate.id}:skill:nature`] }] }, made.owner.token).expect(200);
+    expect((again.body as PcSheet).build.features[1].choices).toEqual(answer('druid'));
+  });
+
+  test('a package held from before the limit stays through an unchanged save and when sent again', async () => {
+    const made = await drifter({});
+    const sheet = (await made.take('druid')).body as PcSheet;
+    await made.edit(made.background.id, { metadata: { grantedPackages: ['cleric'] } });
+    const held = await made.read();
+    const unchanged = (await made.save({ expectedRevision: held.revisions.build, build: held.build }, made.owner.token).expect(200)).body as PcSheet;
+    expect(unchanged.revisions.build).toBe(sheet.revisions.build);
+    const [feature] = held.build.features;
+    const resent = await made.save({ expectedRevision: held.revisions.build, build: held.build,
+      acquire: [{ optionId: made.initiate.id, featureId: feature.id, selections: answer('druid'), keys: [] }] }, made.owner.token).expect(200);
+    expect((resent.body as PcSheet).build.features).toEqual(held.build.features);
+  });
+});

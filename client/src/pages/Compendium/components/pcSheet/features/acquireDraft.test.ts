@@ -274,7 +274,7 @@ describe("a granted feature with nothing left to add gets no request of its own"
   test("Magic Item Adept: the parent's request alone, and the preview's feature already holds the limit", () => {
     const preview = levelTwo(feature(301, "Magic Item Adept", { attunementLimit: 4 }));
     expect(preview.requests).toEqual([{ optionId: 300, classId, keys: ["300:feature:301"] }]);
-    expect(preview.build.features.map(entry => entry.source.applied)).toEqual([["attunement.4"]]);
+    expect(preview.build.features.map(entry => entry.source.applied)).toEqual([["attunement.4", `award.class:${classId}`]]);
     expect(pcAttunementLimit(preview.build)).toBe(4);
   });
 
@@ -1058,4 +1058,22 @@ describe("a granted cantrip with a substitute starts on the package the rules gi
     expect(previewAcquire({ build: open, entity: emptyCaster.entity, previous: open }, [{ optionId: feat.id, featureId: "feature-gift" as PcFeatureId }],
       { ticks: {}, choices: {} }, { options: new Map([[feat.id, feat]]), failed: new Set<number>() }).nodes[0].drafts[key]).toBeUndefined();
   });
+});
+
+test("a background's feat starts on the one package the background leaves it, and asks when it leaves two", () => {
+  const packages = ["cleric", "druid", "wizard"];
+  const base = { source: "IRONVALE", origin: "homebrew" as const, sections: [], references: [] };
+  const initiate: PcCatalogOptionDetail = { ...base, id: 1700, kind: "feat", name: "Initiate",
+    metadata: { groups: [{ id: "list", label: "Spell list", alternatives: packages.map(id => ({ id, label: id })) }] },
+    choices: packages.map(id => ({ key: `skill-${id}`, label: "Skill", kind: "skill" as const, count: 1, values: SKILLS, branch: { groupId: "list", alternativeId: id } })) };
+  const asked = (grantedPackages: string[]) => {
+    const drifter: PcCatalogOptionDetail = { ...base, id: 1701, kind: "background", name: "Drifter", metadata: { grantedPackages }, choices: [],
+      references: [{ relation: "grant", option: { id: initiate.id, kind: "feat", name: initiate.name, source: initiate.source, origin: initiate.origin } }] };
+    const taken: PcBuild = { ...emptyCaster.build, features: [], background: { name: "Drifter", catalogId: drifter.id, choices: [] } };
+    const { nodes } = previewAcquire({ build: taken, entity: emptyCaster.entity }, [{ optionId: drifter.id }], { ticks: {}, choices: {} },
+      { options: new Map([[drifter.id, drifter], [initiate.id, initiate]]), failed: new Set() });
+    return nodes.find(node => node.option.id === initiate.id)?.drafts["branch.list"]?.picks.map(pick => pick.key);
+  };
+  expect(asked(["cleric"])).toEqual(["cleric"]);
+  expect(asked(["cleric", "druid"])).toBeUndefined();
 });

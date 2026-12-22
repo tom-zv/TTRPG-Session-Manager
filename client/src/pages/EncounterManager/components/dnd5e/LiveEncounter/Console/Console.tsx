@@ -6,6 +6,7 @@ import { Activity, describeEntry, type Review } from "./Activity.js";
 import { ReversalPanel } from "./ReversalPanel.js";
 import { FiActivity, FiBell, FiCalendar, FiFileText, FiStar, FiUsers } from "react-icons/fi";
 import { GiTombstone } from "react-icons/gi";
+import { ToolClose } from "../../Shared/toolClose.js";
 import styles from "./Console.module.css";
 
 const TOOL_ICONS: Record<Tab, ReactNode> = {
@@ -172,8 +173,9 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
         </div>
       )}
       {expanded && <div key={active} className={styles.body} role="region" aria-label={active} data-tab={active} tabIndex={0}>
-        {isGm && <h2>{active}</h2>}
-        {active !== "Activity" ? slots[active] : failed ? (
+        {/* Reserves brings its own header, with the turn being taken and its close button. */}
+        {isGm && active !== "Reserves" && <h2>{active}</h2>}
+        {active !== "Activity" ? <ToolClose value={dismiss}>{slots[active]}</ToolClose> : failed ? (
           <p>Activity unavailable. <button type="button" onClick={retry}>Retry</button></p>
         ) : !entries ? <p>Loading activity…</p> : (
           <>

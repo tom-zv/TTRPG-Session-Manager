@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
-import { pcCatalogParagraphs } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcCatalogParagraphs, pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -135,12 +135,12 @@ export function replaceFeature(build: PcBuild, id: PcFeatureId, update: (feature
 }
 
 /**
- * Removes a feature with what only it owns: the spell sources it grants (and attacks that cast them)
- * and manual pools nothing else refers to. An attack linked to it stays, as an attack of its own.
+ * Removes a feature with what only it owns: the spell sources it grants (and attacks that cast them),
+ * manual pools nothing else refers to, and the features held for its picks. An attack linked to it stays, as an attack of its own.
  */
 export function removeFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   const next = withoutFeature(build, id);
-  return next === build ? build : relinkFeaturePreferences(next, new Set([id]));
+  return next === build ? build : relinkFeaturePreferences(next, new Set([id, ...pcPickedFrom(build, id).gone.map(feature => feature.id)]));
 }
 
 const toWriteIssues = (issues: { field: string; message: string }[]): WriteIssue[] =>

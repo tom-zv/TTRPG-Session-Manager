@@ -120,7 +120,9 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
       const result = choicesFromDrafts(definitions, drafts, feature.choices, canAuthor);
       const kept = option ? withoutLeftBehind(option, result.choices) : result.choices;
       // The answers travel in the saved feature; a request is sent only for what the change grants (a note or a bare answer is none).
-      const requests = preview.requests.filter(request => request.featureId === feature.id && request.keys.length > 0);
+      // A pick that is a feature of its own brings that feature's requests along.
+      const requests = preview.requests.filter((request, at) => request.keys.length > 0
+        && (request.featureId === feature.id || (node && preview.requestNodes[at]?.startsWith(`${node.id}>`))));
       // A changed ability award is confirmed whole: the server releases the old award before it judges the new one, so a point
       // that stays on the same ability (+2 DEX to +1 DEX and +1 CON) is sent again (12-R7).
       const award = option ? awardKeys(feature, option, kept) : [];

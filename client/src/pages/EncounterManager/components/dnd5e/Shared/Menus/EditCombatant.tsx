@@ -28,8 +28,6 @@ export type EditPageProps = {
   back: () => void;
 };
 
-const label = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
-
 /** Moves focus to the first control of a page, since the tray only does so when it opens. */
 function Page({ children }: { children: React.ReactNode }) {
   const ref = React.useRef<HTMLDivElement>(null);
@@ -196,68 +194,33 @@ export function EditPage({ entity, roster, actions, openedVersion, done, back, o
   </Page>;
 }
 
-/** Create, join, move and split groups, and the order among equal initiatives. */
+/** Opens the review of who this combatant shares a turn with, and moves its turn among equal initiatives. */
 export function MembershipPage({ entity, roster, actions, openedVersion, done, back }: EditPageProps & { roster: RosterContext }) {
   const send = useRosterSend(actions, openedVersion, roster.version, done);
   const { slots, index } = roster;
-  const { group, members } = slots[index];
+  const { group } = slots[index];
   const { instanceId } = entity;
-  const [groupName, setGroupName] = React.useState("");
-  const [partner, setPartner] = React.useState("");
-  const others = slots.filter(slot => slot.group && slot.group !== group);
+  // Everyone the group still holds counts, the dead included.
+  const others = (group?.memberIds.length ?? 1) - 1;
   // A tie is moved by whole positions, so a second turn keeps its own place beside its main turn or another.
   const board = roster.encounter && rosterState({ ...roster.encounter, entityStates: roster.encounter.entities });
   const ties = board ? ([-1, 1] as const).flatMap(delta => {
     const positions = moveInTie(board, group ? `group:${group.id}` : `actor:${instanceId}`, delta);
     return positions ? [{ delta, positions }] : [];
   }) : [];
-  const { prep } = roster;
-  // Preparation reviews the whole change first. A turn of one is no group to leave.
-  const open = (request: SharedTurnRequest) => { done(); prep?.share(request); };
+  // Every change is reviewed whole before it is saved. A turn of one is no group to leave.
+  const open = (request: SharedTurnRequest) => { done(); roster.share(request); };
 
   return <Page>
     <Title back={back}>Group membership</Title>
-    <p className={styles.note}>{prep ? "Review the change before it is saved. This affects the named combatant only." : group
-      ? "Split this member or move just this combatant to another group."
-      : "Create or join a group. This affects the named combatant only."}</p>
+    <p className={styles.note}>Review the change before it is saved. This affects the named combatant only.</p>
     <div className={styles.form}>
-      {prep ? <>
-        <p className={styles.quiet}>{group && members.length > 1 ? `In ${group.name} with ${members.length - 1} other ${members.length === 2 ? "member" : "members"}.` : "Takes its own turn."}</p>
-        <div className={styles.actions}>
-          {group && members.length > 1
-            ? <button type="button" onClick={() => open({ kind: "move", groupId: group.id, memberIds: [instanceId] })}>Move to another turn</button>
-            : <button type="button" onClick={() => open({ kind: "share", memberIds: [instanceId], pick: true })}>Share a turn</button>}
-        </div>
-      </> : group ? <p className={styles.quiet}>In {group.name} with {members.length - 1} other {members.length === 2 ? "member" : "members"}.</p> : <>
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="group-name-new">Group name</label>
-          <input id="group-name-new" maxLength={PC_LIMITS.label} value={groupName} onChange={event => setGroupName(event.target.value)} />
-        </div>
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="group-with">Group with</label>
-          <select id="group-with" value={partner} onChange={event => setPartner(event.target.value)}>
-            <option value="">Choose member</option>
-            {slots.filter(slot => !slot.group && slot.members[0] !== entity).map(({ members: [member] }) =>
-              <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
-          </select>
-        </div>
-      </>}
-      {!prep && <div className={styles.actions}>
-        {!group && <button type="button" disabled={!groupName.trim() || !partner || send.busy} onClick={() => void send.send([{
-          type: "group", name: groupName.trim(), memberIds: [instanceId, Number(partner)], rollerId: instanceId,
-        }])}>Create group</button>}
-        {group && <button type="button" disabled={send.busy} onClick={() => void send.send([{ type: "split", memberIds: [instanceId] }])}>
-          Split this member
-        </button>}
-        {others.map(({ group: other }) => other && <React.Fragment key={other.id}>
-          <button type="button" disabled={send.busy} onClick={() => void send.send([{ type: "join", groupId: other.id, memberIds: [instanceId] }])}>
-            Join {other.name}
-          </button>
-          {group && <button type="button" disabled={send.busy} onClick={() => void send.send([{
-            type: "join", groupId: other.id, memberIds: members.map(member => member.instanceId),
-          }])}>Merge active group into {other.name}</button>}
-        </React.Fragment>)}
-      </div>}
+      <p className={styles.quiet}>{group && others ? `In ${group.name} with ${others} other ${others === 1 ? "member" : "members"}.` : "Takes its own turn."}</p>
+      <div className={styles.actions}>
+        {group && others
+          ? <button type="button" onClick={() => open({ kind: "move", groupId: group.id, memberIds: [instanceId] })}>Move to another turn</button>
+          : <button type="button" onClick={() => open({ kind: "share", memberIds: [instanceId], pick: true })}>Share a turn</button>}
+      </div>
       {ties.length > 0 && <>
         <small className={styles.quiet}>Equal initiative</small>
         <div className={styles.actions}>

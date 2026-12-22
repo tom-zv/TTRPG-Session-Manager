@@ -247,10 +247,10 @@ const DesktopEncounter = ({ controller, visitName }: {
         ...(isRunning && isWritable ? {
           Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
           Effects: gmBoard && <Overview controller={controller} />,
-          Reserves: gmBoard && actions && encounter && <Reserves encounter={encounter}
-            apply={(version, command) => actions.roster.apply(version, command)}
-            unanswered={lastSendUnconfirmed} />,
         } : {}),
+        // It stays open and read-only while the board cannot be changed, so a draft outlives a short disconnect.
+        Reserves: gmBoard && isRunning && !isHistory && actions && encounter && <Reserves encounter={encounter} disabled={!isWritable}
+          apply={(version, command) => actions.roster.apply(version, command)} />,
       }}
       version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
         ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />

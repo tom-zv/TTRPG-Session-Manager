@@ -6,10 +6,11 @@ import {
   backgroundCustomOf, CLASS_KINDS, isPcBuildOriginRef, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner, pcBuildOrigins,
   pcOriginAt, selectionsOf,
 } from "./origins.js";
-import { autoPicked, inSelected, pcBranchChoices, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
+import { autoPicked, inSelected, isPcBranchChoice, pcBranchChoices, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
 import { speciesReplaced } from "./lineage.js";
+import { pcIgnoredIncreases } from "./originPackage.js";
 import { dragonmarkAbility, pcDefaultPackage, pcGivenCopy, spellOffered } from "./casting.js";
-import { hasGrantMark } from "./marks.js";
+import { hasGrantMark, PC_AWARD_MARK } from "./marks.js";
 
 // ─── Asked choices ────────────────────────────────────────────────────────────
 
@@ -63,6 +64,22 @@ export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<P
 }
 
 /**
+ * The packages a held feat may take when the background granted it and names only some (`grantedPackages`), by
+ * alternative id. Undefined when the feat came from elsewhere, or the background or its ids cannot be read: it offers
+ * every package.
+ */
+export function pcGrantedPackages(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] | undefined {
+  if (option.kind !== "feat" || !option.metadata.groups) return undefined;
+  const { background } = context.build;
+  const owner = pcAcquireOwner(option, context);
+  const source = owner && pcOriginAt(context.build, owner);
+  if (background?.catalogId === undefined || !source?.applied?.includes(`${PC_AWARD_MARK}background`)) return undefined;
+  const allowed = context.options?.get(background.catalogId)?.metadata.grantedPackages;
+  const named = option.metadata.groups.flatMap(group => group.alternatives.flatMap(({ id }) => allowed?.includes(id) ? [id] : []));
+  return named.length > 0 ? named : undefined;
+}
+
+/**
  * The choices that can be answered at the context's level. A class asks either its starting or its
  * multiclass questions.
  */
@@ -90,7 +107,13 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   if (context.answered) return reached;
   const owner = pcAcquireOwner(option, context);
   const marks = owner ? pcOriginAt(context.build, owner)?.applied : undefined;
-  return reached.map(choice => {
+  const ignored = pcIgnoredIncreases(option, context.build, context.options, marks);
+  const packages = pcGrantedPackages(option, context);
+  return reached.filter(choice => !ignored?.choice(choice)).map(choice => {
+    if (packages && choice.kind === "proficiency" && isPcBranchChoice(choice.key)) {
+      const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.key;
+      return { ...choice, values: choice.values.filter(({ value }) => packages.includes(value) || value === held) };
+    }
     if (choice.kind !== "ability") return choice;
     const dragonmark = option.kind === "feat" && choice.key === "dragonmark-ability";
     if (!dragonmark && choice.linkedSave !== "untrained") return choice;

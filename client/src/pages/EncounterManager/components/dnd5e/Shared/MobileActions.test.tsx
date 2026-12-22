@@ -6,6 +6,7 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { turnLabel } from "src/test/turnLabel.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -99,7 +100,7 @@ test("holding a row selects it once, suppresses the following click and leaves o
 
 test("changing recipients preserves the actor, selection and focus without showing concealed stats or granting a mixed turn", async () => {
   const user = await board();
-  expect(screen.getByText(/You're next Archer/)).toBeVisible();
+  expect(screen.getByText(turnLabel("You're next", "Archer"))).toBeVisible();
   await user.click(select("Seren"));
   await user.click(select("Archer"));
   const launch = button("Conditions & effects");
@@ -121,7 +122,7 @@ test("changing recipients preserves the actor, selection and focus without showi
   expect(document.body).not.toHaveTextContent(/Secret|93|105|26|27/);
   act(() => socket().serverEmit("encounter:operation", { encounterId: 7, operationId: "turn", version: 5,
     createdAt: details.createdAt, appliedEvents: [{ type: "nextTurn", values: {} }] }));
-  await screen.findByText("Your turn Archer");
+  await screen.findByText(turnLabel("Your turn", "Archer"));
   expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
 });
 

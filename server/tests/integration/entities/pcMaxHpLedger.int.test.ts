@@ -5,10 +5,11 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type {
-  PcAcquireRequest, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcSheet, PcSheetConflict,
+  PcAbility, PcAcquireRequest, PcBuild, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcLevelRecord, PcSheet, PcSheetConflict,
 } from 'shared/DTO/pcSheets/types.js';
 import { EncounterSocketEvents } from 'shared/sockets/encounters/socketEvents.js';
 import type { SocketAck } from 'shared/sockets/types.js';
+import { pcOriginPackage } from 'shared/domain/encounters/dnd5e/pcAcquire/originPackage.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { outsideFeatureId, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -1060,6 +1061,35 @@ describe('the server moves the maximum with every Constitution increase taken or
     expect(reloaded.build.customNotes).toBeUndefined();
   });
 
+  test.each([['a fixed increase', false], ['a choice of its own', true]] as const)(
+    'a feat from outside a species\' list with %s holds its point through a reload, an unchanged save and another outside feat', async (_, asks) => {
+      const { made, sheet } = await levelled(15, 31, [10, 8, 7]);
+      const boon = asks ? await made.create({ kind: 'feat', name: 'Temper', description: 'Tempered.',
+        choices: [{ key: 'ability', label: 'Increase', kind: 'weightedAbility', distributions: [[1]], values: conDex }] }) : await conFeat(made, 'Hardy Boon');
+      const plain = await made.create({ kind: 'feat', name: 'Lucky', description: 'Luck.' });
+      const versa = await made.create({ kind: 'species', name: 'Versa', description: 'Versatile.',
+        choices: [{ key: 'talent', kind: 'feat', label: 'Talent', count: 1, filter: { families: ['O'] } }] });
+      const decision = `origin:line:${versa.id}:feature:choice.talent`;
+      const outside = outsideFeatureId(decision);
+      const note = (name: string) => [{ decision, kind: 'outsideList' as const, label: `Talent: ${name} (outside the list)` }];
+      const build: PcBuild = { ...sheet.build, species: pcBuildOrigin(versa), features: [featureOf(boon, outside)], customNotes: note(boon.name) };
+      const selections = asks ? [{ ...pick('con', 1), distribution: [1] }] : undefined;
+      const taken = await made.ok({ expectedRevision: sheet.revisions.build, build, confirmedMaximum: { maximum: 34, credit: 0 },
+        acquire: [{ optionId: boon.id, featureId: outside, ...(selections && { selections }), keys: increaseKeys(boon, sheet, build, outside, selections) }] });
+      expect(shown(taken)).toEqual([34, 16]);
+      const reloaded = await made.read();
+      expect(reloaded.build.features.map(feature => [feature.name, feature.source.applied])).toEqual([[boon.name, [asks ? 'choice.ability.con' : 'fixed.con']]]);
+      expect(reloaded.build.species?.choices).toEqual([]);
+      const unchanged = await made.ok({ expectedRevision: reloaded.revisions.build, build: reloaded.build });
+      expect(unchanged.revisions.build).toBe(reloaded.revisions.build);
+      expect(shown(unchanged)).toEqual([34, 16]);
+      const other = await made.ok({ expectedRevision: unchanged.revisions.build, confirmedMaximum: { maximum: 31, credit: 0 },
+        build: { ...unchanged.build, features: [featureOf(plain, outside)], customNotes: note(plain.name) } });
+      expect(shown(other)).toEqual([31, 15]);
+      expect(other.build.features.map(feature => feature.name)).toEqual([plain.name]);
+      expect(other.build.customNotes).toEqual(note(plain.name));
+    });
+
   describe('B-R2: a level whose roll is marked as owed', () => {
     // Fighter 3 at CON 15: 8 + 2, 9 + 2 and 8 + 2 are 31, and 34 at +3. The fourth level's 7 gives 9 at +2 and 10 at +3.
     const owed: PcLevelRecord = { level: 4, classId: FIGHTER, spells: [], rollOwed: true };
@@ -1171,5 +1201,298 @@ describe('the server moves the maximum with every Constitution increase taken or
     expect(shown(rolled)).toEqual([45, 16]);
     const undo = resolveChangePlan(rolled, { kind: 'removeLevels', fromLevel: 4 }, new Map([[improvement.id, improvement]]));
     expect(shown(await made.ok({ expectedRevision: rolled.revisions.build, build: undo.build, entity: undo.entity }))).toEqual([32, 15]);
+  });
+});
+
+// The printed rule: an older background prints no ability increase and no feat, and asks for them; a species' increases
+// are ignored once the background gives or asks for its own.
+describe('one origin gives the ability increases', () => {
+  const physical = ['str', 'dex', 'con'].map(value => ({ value, label: value.toUpperCase() }));
+  const orcInput = { kind: 'species' as const, name: 'Orc', source: 'IRONVALE', edition: '2014' as const, description: 'Strong.',
+    metadata: { abilityIncreases: [{ ability: 'str', amount: 2 }, { ability: 'con', amount: 1 }], speeds: { swim: 20 } } };
+  const soldierInput = { kind: 'background' as const, name: 'Soldier', edition: '2024' as const, description: 'Drilled.',
+    choices: [{ key: 'ability-1', label: 'Increases', kind: 'weightedAbility' as const, values: physical, distributions: [[2, 1], [1, 1, 1]], ceiling: 20 }] };
+  const acolyteInput = { kind: 'background' as const, name: 'Acolyte', edition: '2014' as const, description: 'Devout.',
+    metadata: { owes: ['abilities' as const, 'feat' as const] } };
+  const split = (first: PcAbility, second: PcAbility): PcFeatureChoice[] => [{ key: 'ability-1', distribution: [2, 1],
+    selections: [{ key: first, label: first, weight: 2 }, { key: second, label: second, weight: 1 }] }];
+
+  /** A level 3 Fighter of the edition, with the catalog its client reads. */
+  async function table(edition: '2014' | '2024', scores: Partial<DnD5eEntityDetails['abilityScores']>, hp = 28) {
+    const made = await setup(scores, hp);
+    const options = new Map<number, PcCatalogOptionDetail>();
+    const add = async (input: PcCatalogCreateInput) => {
+      const option = await made.create(input);
+      options.set(option.id, option);
+      return option;
+    };
+    const fighterClass = await add({ kind: 'class', name: 'Fighter', edition, description: 'Fights.', metadata: { hitDie: { count: 1, faces: 10 } } });
+    const initial = await made.read();
+    const origin = { ...pcBuildOrigin(fighterClass), choices: [] };
+    const sheet = await made.ok({ expectedRevision: initial.revisions.build, build: { ...initial.build, startingClassId: FIGHTER,
+      classes: [{ id: FIGHTER, origin, level: 3, hitDie: 10 }], levels: [record(1, FIGHTER, 10, 'max'), record(2, FIGHTER, 6), record(3, FIGHTER, 6)] } });
+    /** What the Origin stop saves for a chosen species or background: its change plan, then every line of its preview. */
+    const choose = async (from: PcSheet, kind: 'species' | 'background', to: PcCatalogOptionDetail, selections: PcFeatureChoice[] = [], known: ReadonlyMap<number, PcCatalogOptionDetail> | undefined = options) => {
+      const plan = resolveChangePlan(from, { kind, to: pcBuildOrigin(to) }, options);
+      const keys = resolveAcquirePlan(to, { build: plan.build, entity: { ...from.entity, ...plan.entity }, characterLevel: 3, selections, options: known })
+        .lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      return made.ok({ expectedRevision: from.revisions.build, build: plan.build, entity: plan.entity, acquire: [{ optionId: to.id, keys, selections }] });
+    };
+    /** The background's own answer at Origin. */
+    const place = (from: PcSheet, abilities: { ability: PcAbility; amount: 1 | 2 }[] | undefined) => {
+      const background = { ...from.build.background! };
+      delete background.custom;
+      return made.ok({ expectedRevision: from.revisions.build, build: { ...from.build, background: abilities ? { ...background, custom: { abilities } } : background } });
+    };
+    const hide = (option: PcCatalogOptionDetail) =>
+      asToken(made.http.put(`/api/dnd5e/pc-options/${option.id}/visibility`), made.gm.token).send({ hidden: true }).expect(200);
+    return { made, options, add, sheet, choose, place, hide };
+  }
+  const read = ({ entity, vitals }: PcSheet) => ({ str: entity.abilityScores.str, con: entity.abilityScores.con, hp: vitals.maxHp });
+  /** An unchanged load and save writes nothing. */
+  const settled = async (made: Made, sheet: PcSheet) => {
+    const stored = await made.stored();
+    const again = await made.read();
+    expect(read(again)).toEqual(read(sheet));
+    await made.ok({ expectedRevision: again.revisions.build, build: again.build });
+    expect(await made.stored()).toEqual(stored);
+  };
+
+  test.each(['species first', 'background first'])('an older Orc with a 2024 Soldier takes the Soldier\'s increases only, %s: Strength 15 becomes 17', async order => {
+    const { made, add, sheet, choose } = await table('2024', { str: 15, con: 13 }, 25);
+    const [orc, soldier] = [await add(orcInput), await add(soldierInput)];
+    let next = order === 'species first' ? await choose(sheet, 'species', orc) : await choose(sheet, 'background', soldier, split('str', 'con'));
+    // Either origin alone gives its own +2 and +1.
+    expect(read(next)).toEqual({ str: 17, con: 14, hp: 28 });
+    next = order === 'species first' ? await choose(next, 'background', soldier, split('str', 'con')) : await choose(next, 'species', orc);
+    // Constitution 13 + 1 = 14: + 1 on three levels, over 25.
+    expect(read(next)).toEqual({ str: 17, con: 14, hp: 28 });
+    expect(next.entity.speeds.swim).toBe(20);
+    expect(next.build.species?.applied?.some(mark => /^fixed\.(str|con)$/.test(mark)) ?? false).toBe(false);
+    await settled(made, next);
+  });
+
+  test('changing the background over a held Orc releases its increases once, and an older background offers them again', async () => {
+    const { made, options, add, sheet, choose } = await table('2014', { str: 15, con: 13 }, 25);
+    const [orc, soldier, acolyte] = [await add(orcInput), await add(soldierInput), await add(acolyteInput)];
+    const orcish = await choose(await choose(sheet, 'species', orc), 'background', acolyte);
+    expect(read(orcish)).toEqual({ str: 17, con: 14, hp: 28 });
+    expect(pcOriginPackage(orcish.build, options)).toEqual({ increases: 'species', asks: { abilities: false, feat: false } });
+    await settled(made, orcish);
+    // A score the player typed since is theirs: only the Orc's own points leave it.
+    const typed = await made.ok({ expectedRevision: orcish.revisions.build, build: orcish.build, entity: { abilityScores: { ...orcish.entity.abilityScores, str: 18 } } });
+    const drilled = await choose(typed, 'background', soldier, split('dex', 'str'));
+    expect(read(drilled)).toEqual({ str: 17, con: 13, hp: 25 });
+    await settled(made, drilled);
+    const back = await choose(drilled, 'background', acolyte);
+    expect(read(back)).toEqual({ str: 16, con: 13, hp: 25 });
+    expect(resolveAcquirePlan(orc, { build: back.build, entity: back.entity, characterLevel: 3, options }).lines
+      .filter(line => line.apply?.kind === 'abilityIncrease' && !line.alreadyPresent).map(line => line.label)).toEqual(['STR +2', 'CON +1']);
+  });
+
+  test('a capped increase gives back only the points it gave', async () => {
+    const { made, add, sheet, choose } = await table('2014', { str: 19, con: 13 }, 25);
+    const orc = await add({ ...orcInput, metadata: { abilityIncreases: orcInput.metadata.abilityIncreases.map(entry => ({ ...entry, ceiling: 20 })) } });
+    const soldier = await add(soldierInput);
+    const orcish = await choose(sheet, 'species', orc);
+    expect(read(orcish)).toEqual({ str: 20, con: 14, hp: 28 });
+    const drilled = await choose(orcish, 'background', soldier, split('dex', 'con'));
+    expect(read(drilled)).toEqual({ str: 19, con: 14, hp: 28 });
+    await settled(made, drilled);
+  });
+
+  test('an unchanged save keeps a background\'s marks in their stored order: a capped one between two increases writes nothing', async () => {
+    const { made, add, sheet, choose } = await table('2024', { str: 19, con: 13 }, 25);
+    const veteran = await add({ kind: 'background', name: 'Veteran', edition: '2024', description: 'Scarred.',
+      metadata: { abilityIncreases: ['str', 'con'].map(ability => ({ ability: ability as PcAbility, amount: 2, ceiling: 20 })) } });
+    const taken = await choose(sheet, 'background', veteran);
+    expect(read(taken)).toEqual({ str: 20, con: 15, hp: 28 });
+    expect(taken.build.background?.applied).toEqual(['fixed.str', 'capped.str=1', 'fixed.con']);
+    await settled(made, taken);
+    expect((await made.read()).revisions.build).toBe(taken.revisions.build);
+  });
+
+  test('a species without increases beside an older background: Origin asks, the answer is saved once and can be taken back', async () => {
+    const { made, options, add, sheet, choose, place } = await table('2014', { str: 15, con: 13 }, 25);
+    const aarakocra = await add({ kind: 'species', name: 'Aarakocra', edition: '2014', description: 'Winged.' });
+    const acolyte = await add(acolyteInput);
+    const both = await choose(await choose(sheet, 'species', aarakocra), 'background', acolyte);
+    expect(pcOriginPackage(both.build, options)).toEqual({ increases: 'question', asks: { abilities: true, feat: false } });
+    const placed = await place(both, [{ ability: 'con', amount: 2 }, { ability: 'str', amount: 1 }]);
+    expect(read(placed)).toEqual({ str: 16, con: 15, hp: 28 });
+    expect(pcOriginPackage(placed.build, options)).toEqual({ increases: 'background', asks: { abilities: true, feat: false } });
+    await settled(made, placed);
+    expect(read(await place(placed, undefined))).toEqual({ str: 15, con: 13, hp: 25 });
+  });
+
+  test('a 2024 Fighter with an older Acolyte is asked its increases and an Origin feat, never the Orc\'s', async () => {
+    const { made, options, add, sheet, choose, place } = await table('2024', { str: 15, con: 13 }, 25);
+    const [orc, acolyte] = [await add(orcInput), await add(acolyteInput)];
+    const alert = await add({ kind: 'feat', name: 'Alert', edition: '2024', description: 'Watchful.' });
+    const both = await choose(await choose(sheet, 'species', orc), 'background', acolyte);
+    expect(read(both)).toEqual({ str: 15, con: 13, hp: 25 });
+    expect(pcOriginPackage(both.build, options)).toEqual({ increases: 'question', asks: { abilities: true, feat: true } });
+    const placed = await place(both, [{ ability: 'str', amount: 2 }, { ability: 'con', amount: 1 }]);
+    const id = 'alert' as PcFeatureId;
+    const feature: PcFeature = { id, name: alert.name, category: 'feat', source: { name: alert.name, catalogId: alert.id }, choices: [], paragraphs: [] };
+    const fed = await made.ok({ expectedRevision: placed.revisions.build, build: { ...placed.build, features: [...placed.build.features, feature],
+      background: { ...placed.build.background!, custom: { ...placed.build.background!.custom, feat: id } } } });
+    expect(read(fed)).toEqual({ str: 17, con: 14, hp: 28 });
+    expect(fed.build.background?.custom?.feat).toBe(id);
+    await settled(made, fed);
+  });
+
+  test('a character that already holds both origins\' increases keeps them through an unchanged save, until an origin changes', async () => {
+    const { made, add, sheet, choose } = await table('2024', { str: 15, con: 13 }, 25);
+    const [orc, soldier, acolyte] = [await add(orcInput), await add(soldierInput), await add(acolyteInput)];
+    const drilled = await choose(sheet, 'background', soldier, split('str', 'dex'));
+    // Written as earlier saves left it: the Orc's marks beside the Soldier's.
+    const applied = ['fixed.str', 'fixed.con', ...drilled.build.species?.applied ?? []];
+    const species = { ...pcBuildOrigin(orc), choices: [], applied };
+    await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = JSON_SET(build, "$.species", CAST(? AS JSON)) WHERE entity_id = ?', [JSON.stringify(species), made.id]);
+    await dnd5ePool.execute('UPDATE dnd5e.entities SET ability_scores = JSON_SET(ability_scores, "$.str", 19, "$.con", 14), hp = 28 WHERE id = ?', [made.id]);
+    const stacked = await made.read();
+    expect(read(stacked)).toEqual({ str: 19, con: 14, hp: 28 });
+    await settled(made, stacked);
+    const changed = await choose(stacked, 'background', acolyte);
+    expect(read(changed)).toEqual({ str: 15, con: 13, hp: 25 });
+  });
+
+  test('a client that could not see the background\'s increases saves the rest of the species', async () => {
+    const { made, add, sheet, choose } = await table('2024', { str: 15, con: 13 }, 25);
+    const [orc, soldier] = [await add(orcInput), await add(soldierInput)];
+    const drilled = await choose(sheet, 'background', soldier, split('str', 'dex'));
+    const both = await choose(drilled, 'species', orc, [], undefined);
+    expect(read(both)).toEqual({ str: 17, con: 13, hp: 25 });
+    expect(both.entity.speeds.swim).toBe(20);
+    await settled(made, both);
+  });
+
+  test('a feat the player filed under Species traits keeps its increase and answer when a new background comes', async () => {
+    const { made, add, sheet, choose } = await table('2014', { str: 15, con: 13 }, 25);
+    const soldier = await add(soldierInput);
+    const resilient = await add({ kind: 'feat', name: 'Resilient', description: 'Hardy.',
+      choices: [{ key: 'ability', label: 'Increase', kind: 'ability', count: 1, amount: 1, values: physical }] });
+    const id = 'feature-resilient' as PcFeatureId;
+    const feature: PcFeature = { id, name: resilient.name, category: 'feat', source: { name: resilient.name, catalogId: resilient.id }, choices: [], paragraphs: [] };
+    const taken = await made.ok({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: [feature] }, acquire: [{ optionId: resilient.id, featureId: id,
+      selections: [{ key: 'ability', selections: [{ key: 'con', label: 'CON' }] }], keys: [`${resilient.id}:abilityIncrease:choice.ability.con`] }] });
+    expect(read(taken)).toEqual({ str: 15, con: 14, hp: 28 });
+    await made.ok({ expectedRevision: taken.revisions.build, build: { ...taken.build, features: taken.build.features.map(entry => ({ ...entry, category: 'species' as const })) } });
+    const moved = await made.read();
+    expect(moved.build.features[0].category).toBe('species');
+    const drilled = await choose(moved, 'background', soldier, split('str', 'dex'));
+    expect(read(drilled)).toEqual({ str: 17, con: 14, hp: 28 });
+    expect(drilled.build.features[0]).toEqual(moved.build.features[0]);
+    await settled(made, drilled);
+  });
+
+  test('a lineage the player filed under another category still gives its increases to a new background', async () => {
+    const { made, add, sheet, choose } = await table('2014', { str: 15, con: 13 }, 25);
+    const [soldier, stone] = [await add(soldierInput), await add({ kind: 'lineage', name: 'Stone', edition: '2014', description: 'Stony.',
+      metadata: { abilityIncreases: [{ ability: 'con', amount: 1 }] } })];
+    const folk = await add({ kind: 'species', name: 'Folk', edition: '2014', description: 'Many.',
+      choices: [{ key: 'lineage', label: 'Lineage', kind: 'lineage', count: 1, optionIds: [stone.id] }] } as unknown as PcCatalogCreateInput);
+    const born = await choose(sheet, 'species', folk, [{ key: 'lineage', selections: [{ key: String(stone.id), label: stone.name, catalogId: stone.id }] }]);
+    const lineage = born.build.features.find(feature => feature.source.catalogId === stone.id)!;
+    const grown = lineage.source.applied?.includes('fixed.con') ? born : await made.ok({ expectedRevision: born.revisions.build, build: born.build,
+      acquire: [{ optionId: stone.id, featureId: lineage.id, keys: [`${stone.id}:abilityIncrease:fixed.con`] }] });
+    expect(read(grown)).toEqual({ str: 15, con: 14, hp: 28 });
+    await made.ok({ expectedRevision: grown.revisions.build, build: { ...grown.build, features: grown.build.features.map(entry => ({ ...entry, category: 'feat' as const })) } });
+    const moved = await made.read();
+    expect(moved.build.features[0].category).toBe('feat');
+    const drilled = await choose(moved, 'background', soldier, split('str', 'dex'));
+    expect(read(drilled)).toEqual({ str: 17, con: 13, hp: 25 });
+    expect(drilled.build.features[0].source.applied ?? []).not.toContain('fixed.con');
+    await settled(made, drilled);
+  });
+
+  test.each(['Another feat', 'Other proficiencies'])('a held stack stays when only %s changes, though the stored placements come back in another order', async part => {
+    const { made, add, sheet, choose, place } = await table('2024', { str: 15, con: 13 }, 25);
+    const [orc, alert] = [await add(orcInput), await add({ kind: 'feat', name: 'Alert', description: 'Watchful.' })];
+    const acolyte = await add({ ...acolyteInput, metadata: { ...acolyteInput.metadata,
+      proficiencies: [{ kind: 'skill', value: 'insight', label: 'Insight' }, { kind: 'skill', value: 'religion', label: 'Religion' }] } });
+    await place(await choose(sheet, 'background', acolyte), [{ ability: 'str', amount: 2 }, { ability: 'dex', amount: 1 }]);
+    // Written as earlier saves left it: the Orc's marks beside the background's own placements.
+    const species = { ...pcBuildOrigin(orc), choices: [], applied: ['fixed.str', 'fixed.con'] };
+    await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = JSON_SET(build, "$.species", CAST(? AS JSON)) WHERE entity_id = ?', [JSON.stringify(species), made.id]);
+    await dnd5ePool.execute('UPDATE dnd5e.entities SET ability_scores = JSON_SET(ability_scores, "$.str", 19, "$.con", 14), hp = 28 WHERE id = ?', [made.id]);
+    const stacked = await made.read();
+    expect(read(stacked)).toEqual({ str: 19, con: 14, hp: 28 });
+    // Origin builds the custom parts anew: the same placements, with other key and slot orders.
+    const abilities = [{ ability: 'dex', amount: 1 }, { ability: 'str', amount: 2 }];
+    expect(JSON.stringify(stacked.build.background?.custom?.abilities)).not.toBe(JSON.stringify(abilities));
+    const id = 'alert' as PcFeatureId;
+    const feat: PcFeature = { id, name: alert.name, category: 'feat', source: { name: alert.name, catalogId: alert.id }, choices: [], paragraphs: [] };
+    const custom = part === 'Another feat' ? { abilities, feat: id } : { abilities, skills: ['arcana', 'history'] };
+    const edited = await made.ok({ expectedRevision: stacked.revisions.build, build: { ...stacked.build,
+      features: part === 'Another feat' ? [feat] : [], background: { ...stacked.build.background!, custom } } });
+    expect(read(edited)).toEqual({ str: 19, con: 14, hp: 28 });
+    expect(edited.build.species?.applied).toEqual(expect.arrayContaining(['fixed.str', 'fixed.con']));
+    await settled(made, edited);
+  });
+
+  test('an Orc\'s increase ticked beside a Soldier hidden since is left out, and the edit sent with it is kept', async () => {
+    const { made, add, sheet, choose, hide } = await table('2024', { str: 15, con: 13 }, 25);
+    const [orc, soldier] = [await add(orcInput), await add(soldierInput)];
+    await choose(await choose(sheet, 'background', soldier, split('str', 'dex')), 'species', orc);
+    await hide(soldier);
+    const seen = await made.read();
+    const response = await made.save({ expectedRevision: seen.revisions.build, build: { ...seen.build, training: { ...seen.build.training, languages: ['Common', 'Orc'] } },
+      acquire: [{ optionId: orc.id, keys: [`${orc.id}:abilityIncrease:fixed.con`] }] }).expect(200);
+    const saved = response.body as PcSheet;
+    expect(read(saved)).toEqual({ str: 17, con: 13, hp: 25 });
+    expect(saved.build.training.languages).toEqual(['Common', 'Orc']);
+    await settled(made, saved);
+  });
+
+  describe('an origin the player cannot see is replaced', () => {
+    /** An older Orc beside an older Acolyte, then hidden: Strength 17, Constitution 14. */
+    async function hiddenOrc() {
+      const made = await table('2014', { str: 15, con: 13 }, 25);
+      const [orc, acolyte, plain] = [await made.add(orcInput), await made.add(acolyteInput), await made.add({ kind: 'species', name: 'Aarakocra', edition: '2014', description: 'Winged.' })];
+      expect(read(await made.choose(await made.choose(made.sheet, 'species', orc), 'background', acolyte))).toEqual({ str: 17, con: 14, hp: 28 });
+      await made.hide(orc);
+      const seen = await made.made.read();
+      expect(seen.build.species).not.toHaveProperty('catalogId');
+      return { ...made, plain, seen };
+    }
+
+    test('its points leave once, and the answer to the question it opens gives 17 again', async () => {
+      const { made, plain, seen, choose, place } = await hiddenOrc();
+      const swapped = await choose(seen, 'species', plain);
+      expect(read(swapped)).toEqual({ str: 15, con: 13, hp: 25 });
+      await settled(made, swapped);
+      expect(read(await place(swapped, [{ ability: 'str', amount: 2 }, { ability: 'dex', amount: 1 }]))).toEqual({ str: 17, con: 13, hp: 25 });
+    });
+
+    test('points the request already took are not taken again, and a score typed with it stays as typed', async () => {
+      const { made, plain, seen } = await hiddenOrc();
+      const swap = (abilityScores: object) => ({ expectedRevision: seen.revisions.build, build: { ...seen.build, species: pcBuildOrigin(plain) },
+        entity: { abilityScores: { ...seen.entity.abilityScores, ...abilityScores } } });
+      // One of Strength's two points came with the request; Constitution was typed up.
+      // A typed score brings its own maximum, which this request leaves.
+      expect(read(await made.ok(swap({ str: 16, con: 16 })))).toEqual({ str: 15, con: 16, hp: 28 });
+    });
+
+    test('the same name typed as a custom species gives its points back, and only the whole text keeps it', async () => {
+      const { made, seen } = await hiddenOrc();
+      const kept = await made.ok({ expectedRevision: seen.revisions.build, build: { ...seen.build, species: seen.build.species } });
+      expect(read(kept)).toEqual({ str: 17, con: 14, hp: 28 });
+      const plan = resolveChangePlan(kept, { kind: 'species', to: { name: 'Orc' } }, new Map());
+      const typed = await made.ok({ expectedRevision: kept.revisions.build, build: plan.build, entity: plan.entity });
+      expect(read(typed)).toEqual({ str: 15, con: 13, hp: 25 });
+      await settled(made, typed);
+    });
+
+    test('a hidden background gives its points back too', async () => {
+      const { made, add, sheet, choose, hide } = await table('2024', { str: 15, con: 13 }, 25);
+      const [soldier, lamplighter] = [await add(soldierInput), await add({ kind: 'background', name: 'Lamplighter', description: 'Lit.' })];
+      expect(read(await choose(sheet, 'background', soldier, split('str', 'con')))).toEqual({ str: 17, con: 14, hp: 28 });
+      await hide(soldier);
+      const swapped = await choose(await made.read(), 'background', lamplighter);
+      expect(read(swapped)).toEqual({ str: 15, con: 13, hp: 25 });
+      await settled(made, swapped);
+    });
   });
 });

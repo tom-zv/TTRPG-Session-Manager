@@ -30,6 +30,7 @@ import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.j
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { currentSlot, isExtraTurn, scheduledSuccessor, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { PlayerSelectionState } from "../../../api/dnd5e/encounters/query/useEncounterListState.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { UNCONFIRMED_ACTION } from "../../../hooks/useGenericLiveEncounter.js";
@@ -276,7 +277,7 @@ export function useLiveEncounterController({
     const describe = (slot: TurnSlot | undefined) => {
       if (!slot) return;
       const members = slot.memberIds.flatMap(memberId => visible.get(memberId) ?? []);
-      const group = isGm && board.roster.groups.find(candidate => `group:${candidate.id}` === slot.id);
+      const group = isGm && sharedTurn(board.roster.groups, slot.id);
       const who = members.map(memberName).join(", ") || "Hidden combatant";
       // A hidden combatant's second turn says no more than any other hidden turn.
       const extra = members.length > 0 && isExtraTurn(slot.id);
@@ -315,7 +316,7 @@ export function useLiveEncounterController({
   const pools = canMutate && board ? board.roster.groups.flatMap((group): SourceOption[] => {
     const source = { kind: "group", groupId: group.id } as const;
     const credit = creditAt({ members: board.entityStates, groups: board.roster.groups }, source, profiles);
-    return credit?.group?.memberIds.some(id => eligible.has(id))
+    return group.memberIds.length > 1 && credit?.group?.memberIds.some(id => eligible.has(id))
       ? [{ key: `group-${group.id}`, label: `${group.name} (group)`, source }] : [];
   }) : [];
   const pool = activeSources.length > 1 && pools.find(option => option.source.kind === "group" &&

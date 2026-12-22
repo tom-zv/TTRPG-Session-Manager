@@ -15,6 +15,8 @@ export interface AudioCollectionDTO {
 
 export interface AudioMacroDTO extends AudioCollectionDTO {
   type: 'macro';
+  /** As AudioFileDTO.icon. */
+  icon?: string;
   duration?: number;
   volume?: number;
 }

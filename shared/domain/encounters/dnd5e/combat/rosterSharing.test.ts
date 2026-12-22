@@ -1,12 +1,14 @@
 import { expect, test } from "vitest";
+import { DnD5eEventProcessor } from "../events/EventProcessor.js";
 import { entity, state, withExtraTurn } from "../testSupport.js";
 import { applyRosterChange, normalizeRoster } from "./roster.js";
 import type { ResolvedRosterChange } from "./rosterRequest.js";
 import {
-  defaultGroupName, modifierOptions, modifiersDiffer, resolveMembership, rollingModifier,
+  conflictText, defaultGroupName, modifierOptions, modifiersDiffer, resolveMembership, rollingModifier,
   type MembershipRequest, type SharingFacts,
 } from "./rosterSharing.js";
-import type { RosterState } from "./rosterTypes.js";
+import type { RosterState, SlotId } from "./rosterTypes.js";
+import { currentSlot, replayTurn, turnSlots, turnStatus } from "./turnSlots.js";
 
 const CAPTAIN = 1, SCOUT = 2, PC = 3, COMPANION = 4;
 const fact = (name: string, dexterity: number | null, role: "pc" | "creature" = "creature", source = "MM") => ({ name, dexterity, role, source });
@@ -142,4 +144,108 @@ test("a new shared turn takes the creature's name and then the next free letter,
   expect(defaultGroupName(named("Scout A", "Scout D", "Scouting party"), [2], facts)).toBe("Scout E");
   expect(defaultGroupName(named("Scout Z"), [2], facts)).toBe("Scout AA");
   expect(defaultGroupName(named("Group 3", "Scout"), [1, 2], facts)).toBe("Group 4");
+});
+
+/** The same rows in a running fight, on the first turn. */
+function fight(...rows: [templateId: number, score: number | null][]): RosterState {
+  const at = board(...rows);
+  DnD5eEventProcessor.applyEvent(at, { type: "startCombat", values: { blanksLast: true } });
+  return at;
+}
+const advance = (from: RosterState, turns: number): RosterState => turns ? advance(replayTurn(from)!.state, turns - 1) : from;
+const apply = (from: RosterState, ...changes: ResolvedRosterChange[]) => changes.reduce((at, change) => applyRosterChange(at, change)!, from);
+const places = (at: RosterState) => turnSlots(at).map(slot => slot.id);
+/** Everyone who takes any part of a turn from now to the end of the round. */
+function acting(at: RosterState) {
+  const members = new Set<number>();
+  for (let live = at; live.currentRound === at.currentRound; live = advance(live, 1)) for (const id of currentSlot(live)!.memberIds) members.add(id);
+  return [...members].sort();
+}
+
+test("in play members change turns only while every turn involved waits or all have finished, and nobody gains or loses one", () => {
+  const start = apply(fight([SCOUT, 20], [SCOUT, 18], [SCOUT, 14], [SCOUT, 14], [SCOUT, 7], [SCOUT, 7], [SCOUT, 5]),
+    { type: "group", memberIds: [2, 3], name: "A", rollerId: 2 }, { type: "group", memberIds: [4, 5], name: "B", rollerId: 4 });
+  const boards: RosterState[] = [];
+  for (let at = start; at.currentRound === 1; at = advance(at, 1)) {
+    boards.push(at);
+    // Someone who already went is queued to act next.
+    if (currentSlot(at)!.id !== "actor:0") boards.push(apply(at, { type: "park", memberIds: [0] }, { type: "deploy", memberIds: [0], hidden: false, timing: "actNext" }));
+  }
+  const ids = [0, 1, 2, 3, 4, 5, 6];
+  const requests: MembershipRequest[] = [...ids.flatMap(a => ids.filter(b => b > a).map(b => share([a, b]))),
+    ...ids.flatMap(id => [1, 2].map(groupId => ({ type: "join" as const, groupId, memberIds: [id] }))),
+    ...[2, 3, 4, 5].map(id => ({ type: "split" as const, memberIds: [id] })), { type: "split", memberIds: [2, 3] }];
+  const seen = { acting: 0, queued: 0, mixed: 0, moved: 0 };
+  for (const at of boards) for (const request of requests) {
+    const touched = turnSlots(at).filter(slot => slot.memberIds.some(id => request.memberIds.includes(id)) ||
+      request.type === "join" && slot.id === `group:${request.groupId}`).map(slot => turnStatus(at, slot.id));
+    const free = touched.every(status => status === "waiting") || touched.every(status => status === "spent");
+    const before = structuredClone(at);
+    const result = resolveMembership(at, request, facts);
+    expect(at).toEqual(before);
+    const conflict = "conflict" in result ? result.conflict.kind : undefined;
+    const board = "board" in result ? result.board : at;
+    expect(!conflict).toBe(free);
+    expect(acting(board)).toEqual(acting(at));
+    expect("changes" in result ? apply(at, ...result.changes) : at).toEqual(board);
+    seen[conflict ?? "moved"]++;
+  }
+  for (const count of Object.values(seen)) expect(count).toBeGreaterThan(0);
+});
+
+test("scouts sent from 14 to 7 act at 7 this round, and a refusal says who acts, waits or is queued", () => {
+  // Watch 18, Scout A 14, Rook 10, Scout B 7, Sable 6.
+  const start = apply(fight([CAPTAIN, 18], [SCOUT, 14], [SCOUT, 14], [SCOUT, 14], [CAPTAIN, 10], [SCOUT, 7], [SCOUT, 7], [CAPTAIN, 6]),
+    { type: "group", memberIds: [1, 2, 3], name: "Scout A", rollerId: 1 }, { type: "group", memberIds: [5, 6], name: "Scout B", rollerId: 5 },
+    { type: "editGroup", groupId: 1, credit: "individual" });
+  const move: MembershipRequest = { type: "join", groupId: 2, memberIds: [1, 3] };
+  const moved = resolve(start, move);
+  expect(scores(moved.board)).toEqual([18, 7, 14, 7, 10, 7, 7, 6]);
+  expect(places(moved.board)).toEqual(["actor:0", "group:1", "actor:4", "group:2", "actor:7"]);
+  expect(turnStatus(moved.board, "group:2")).toBe("waiting");
+  // The one who rolled for A left, so another scout does. A keeps its name and credit.
+  expect(moved.board.roster.groups[0]).toMatchObject({ name: "Scout A", memberIds: [2], rollerId: 2, credit: "individual" });
+  const say = (at: RosterState, request: MembershipRequest) => {
+    const result = resolveMembership(at, request, facts);
+    return "conflict" in result ? Object.values(conflictText(at, result.conflict, id => `#${id}`)).join(". ") : undefined;
+  };
+  expect(say(advance(start, 1), move)).toBe("Scout A is acting now. Finish Scout A’s turn before changing who shares it.");
+  expect(say(advance(start, 2), move)).toBe("Scout A has acted and Scout B is waiting. Changing who shares these turns now would cost Scout B a turn. Try again after Scout B acts.");
+  expect(say(advance(start, 3), move)).toBe("Scout B is acting now. Finish Scout B’s turn before changing who shares it.");
+  expect(say(advance(start, 4), move)).toBeUndefined();
+  const queued = apply(advance(start, 2), { type: "park", memberIds: [7] }, { type: "deploy", memberIds: [7], hidden: false, timing: "actNext" });
+  expect(say(queued, { type: "group", memberIds: [4, 7], name: "C", rollerId: 4 })).toBe("#4 is acting now. Finish #4’s turn before changing who shares it.");
+  expect(say(queued, { type: "join", groupId: 2, memberIds: [7] })).toBe("#7 is queued to act next. Try again after #7 acts.");
+  // The total of a running fight is never chosen in a review.
+  expect(resolveMembership(start, { ...move, initiative: 7 }, facts)).toEqual({ refusal: "score" });
+});
+
+test.each([10, 0, null])("a split keeps the score %s and stands right after its source in the tie, or in its place when nobody stays", score => {
+  const start = apply(fight([CAPTAIN, 18], [CAPTAIN, score], [SCOUT, score], [SCOUT, score], [SCOUT, score], [CAPTAIN, score]),
+    { type: "group", memberIds: [2, 3, 4], name: "A", rollerId: 2 });
+  const order: SlotId[] = ["actor:0", "actor:1", "group:1", "actor:5"];
+  expect(places(start)).toEqual(order);
+  for (const at of [start, advance(start, 3)]) {
+    const status = turnStatus(at, "group:1");
+    const first = resolve(at, { type: "split", memberIds: [2] }).board;
+    expect(places(first)).toEqual(["actor:0", "actor:1", "group:1", "actor:2", "actor:5"]);
+    expect(turnStatus(first, "actor:2")).toBe(status);
+    expect(scores(first)).toEqual(scores(at));
+    const apart = resolve(at, { type: "split", memberIds: [4, 2, 3] }).board;
+    expect(places(apart)).toEqual(["actor:0", "actor:1", "actor:2", "actor:3", "actor:4", "actor:5"]);
+    const pair = resolve(at, share([2, 4], { name: "B" })).board;
+    expect([places(pair), scores(pair)]).toEqual([["actor:0", "actor:1", "group:1", "group:2", "actor:5"], scores(at)]);
+  }
+});
+
+test("a turn that others join in play keeps its own place in a tie, wherever they came from", () => {
+  const start = apply(fight([CAPTAIN, 18], [SCOUT, 14], [CAPTAIN, 14], [SCOUT, 14], [SCOUT, 14], [SCOUT, 16]), { type: "group", memberIds: [3, 4], name: "A", rollerId: 3 });
+  for (const id of [1, 5]) {
+    const joined = resolve(start, { type: "join", groupId: 1, memberIds: [id] }).board;
+    expect(places(joined).filter(slot => slot === "actor:2" || slot === "group:1")).toEqual(["actor:2", "group:1"]);
+    expect(scores(joined)[id]).toBe(14);
+  }
+  // The place the GM reviewed is the one a player's result decides: whoever represents the new turn.
+  const pair = resolve(start, share([1, 5], { rollerId: 1 })).board;
+  expect([places(pair), scores(pair)]).toEqual([["actor:0", "group:2", "actor:2", "group:1"], [18, 14, 14, 14, 14, 14]]);
 });

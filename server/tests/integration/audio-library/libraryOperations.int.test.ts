@@ -78,6 +78,32 @@ test("an unchanged scanned name is a no-op and both edits return file DTOs", asy
   expect(await fs.readdir(libraryPath("music"))).toEqual(["Bell.wav"]);
 });
 
+test("a sound and a macro keep the icon chosen for them, through a rename and back to automatic", async () => {
+  const { agent, token, scan } = await session();
+  await writeAudio("sfx/Roll.wav");
+  await scan();
+  const [file] = await fileRows();
+  await audioPool.execute("INSERT INTO collections (id, name, type) VALUES (1, 'Deck', 'sfx')");
+  await audioPool.execute("INSERT INTO collection_files (collection_id, file_id, position) VALUES (1, ?, 0)", [file.id]);
+  await audioPool.execute("INSERT INTO sfx_macros (id, name) VALUES (1, 'Charge')");
+  await audioPool.execute("INSERT INTO collection_sfx_macros VALUES (1, 1, 1)");
+  const put = (url: string, body: object, status = 200) => asToken(agent.put(url), token).send(body).expect(status);
+  const icons = async () => (await asToken(agent.get("/api/audio/collections/sfx/1?includeFiles=true"), token).expect(200))
+    .body.items.map((item: { icon?: string }) => item.icon);
+
+  // The dialog sends an unchanged name along with the icon.
+  expect((await put(`${files}/${file.id}`, { name: "Roll", icon: "GiDrum" })).body).toMatchObject({ icon: "GiDrum" });
+  await put("/api/audio/macro/1", { icon: "none" });
+  expect(await icons()).toEqual(["GiDrum", "none"]);
+  await put(`${files}/${file.id}`, { icon: "GiNoSuchIcon" }, 400);
+  await put("/api/audio/macro/1", { icon: 7 }, 400);
+  await put(`${files}/${file.id}`, { name: "Thunder" });
+  expect(await icons()).toEqual(["GiDrum", "none"]);
+  await put(`${files}/${file.id}`, { icon: null });
+  await put("/api/audio/macro/1", { icon: null });
+  expect(await icons()).toEqual([undefined, undefined]);
+});
+
 test("file deletion commits before unlinking and closes gaps across files and macros", async () => {
   const { agent, token, scan } = await session();
   for (const name of ["a", "b", "c"]) await writeAudio(`music/${name}.wav`);

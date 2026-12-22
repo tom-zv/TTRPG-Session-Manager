@@ -4,7 +4,7 @@ import type {
   PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  isPcOriginKind, pcGrantClassId, pcNewBuildOrigin, pcTrainingOwners, type PcAcquireContext,
+  isPcOriginKind, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
 } from "./pcAcquire/origins.js";
 import {
   PC_AWARD_MARK, isPcPriorMarkOf, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
@@ -12,10 +12,12 @@ import {
 import { withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
 import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
 import { pcAnsweredIncreases } from "./pcAcquire/scores.js";
+import { pcSupersededIncreases } from "./pcAcquire/savedIncreases.js";
 import {
   pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, sensePattern,
 } from "./pcAcquire/traits.js";
 import { resolveAcquirePlan } from "./pcAcquire/plan.js";
+import { PC_BRANCH_CHOICE } from "./pcAcquire/branches.js";
 import { detachRemovedClasses, withoutFeature } from "./pcAcquire/refresh.js";
 import { pcOtherGrants, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
@@ -332,7 +334,8 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
     const grants = feature.from ? [] : progression.filter(grant => grant.option.id === feature.source.catalogId);
     const grant = grants.find(candidate => candidate.level === feature.level) ?? grants[0];
     const rule = linked ? owner?.choices.find(choice => choice.key === feature.from?.choice) : grant;
-    const nestedGrant = !feature.from && feature.source.catalogId !== undefined && nested.has(feature.source.catalogId);
+    // A class feature's pick follows it (`dropOrHold`) and its own level, wherever its record moved.
+    const nestedGrant = ref?.startsWith("feature:") || !feature.from && feature.source.catalogId !== undefined && nested.has(feature.source.catalogId);
     const lostRecord = !rule && !nestedGrant && removed.some(record => record.level === feature.acquiredAtLevel);
     if (level <= 0 || (rule?.level ?? feature.level ?? 0) > level || lostRecord) {
       dropOrHold(draft, feature);
@@ -469,11 +472,44 @@ export function pcWithoutLostAwards(
         if (copies.length <= reserved) continue;
       }
       removed.add(id);
+      pcPickedFrom(next, id).gone.forEach(gone => removed.add(gone.id));
       next = withoutFeature(next, id);
     }
     if (removed.size === count) break;
   }
   return relinkFeaturePreferences(next, removed);
+}
+
+/**
+ * `next`, a save of `stored`, without the features held for a class feature's pick it gave up: that feature is gone or
+ * links another option, or its stored answer named the pick and the new one does not. One whose text the player changed
+ * stays as their own. An answer that never made its feature loses nothing. `options`: the parents whose package question
+ * the save answers anew, hidden targets included, for the picks their packages made without an answer.
+ */
+export function pcWithoutLostFeaturePicks(stored: PcBuild, next: PcBuild, options?: ReadonlyMap<number, PcCatalogOptionDetail>): PcBuild {
+  const lost = pcLostFeaturePicks(stored, next, options);
+  if (!lost.length) return next;
+  const own = new Set<string>(lost.filter(pcKeepsOwnText).map(feature => feature.id));
+  const gone = lost.filter(feature => !own.has(feature.id));
+  const removed = new Set<string>(gone.flatMap(feature => [feature.id, ...pcPickedFrom(next, feature.id).gone.map(entry => entry.id)]));
+  return relinkFeaturePreferences(gone.reduce((build, feature) => withoutFeature(build, feature.id), pcWithoutPickLink(next, own)), removed);
+}
+
+/** The features `pcWithoutLostFeaturePicks` settles; those held for their own picks follow them. */
+export function pcLostFeaturePicks(stored: PcBuild, next: PcBuild, options?: ReadonlyMap<number, PcCatalogOptionDetail>): PcFeature[] {
+  const names = (parent: PcFeature, choice: string, id: number | undefined) => id !== undefined
+    && parent.choices.some(answer => answer.key === choice && answer.selections.some(pick => pick.catalogId === id));
+  const selects = (parent: PcFeature, { groupId, alternativeId }: { groupId: string; alternativeId: string }) =>
+    parent.choices.some(answer => answer.key === `${PC_BRANCH_CHOICE}${groupId}` && answer.selections[0]?.key === alternativeId);
+  return next.features.filter(({ from, source }) => {
+    if (!from?.ref.startsWith("feature:")) return false;
+    const was = stored.features.find(feature => `feature:${feature.id}` === from.ref);
+    const now = next.features.find(feature => `feature:${feature.id}` === from.ref);
+    if (!was || !now || now.source.catalogId !== was.source.catalogId) return true;
+    const branch = options?.get(was.source.catalogId ?? 0)?.choices.find(choice => choice.key === from.choice)?.branch;
+    if (branch && selects(was, branch) && !selects(now, branch)) return true;
+    return names(was, from.choice, source.catalogId) && !names(now, from.choice, source.catalogId);
+  });
 }
 
 /** How many copies of each option an option grants directly, as its acquire plan adds them. */
@@ -515,11 +551,14 @@ export function pcFeatureAwardLevel(build: PcBuild, feature: PcFeature, options:
     if (level) return Number(level);
   }
   const ref = feature.from?.ref;
-  const entry = build.classes.find(row => ref ? ref === `class:${row.id}` || ref === `subclass:${row.id}` : row.id === feature.classId);
+  // A class feature's pick belongs where that feature stands: it took its class and level (`resolveAcquirePlan`).
+  const nested = ref?.startsWith("feature:");
+  const entry = build.classes.find(row => ref && !nested ? ref === `class:${row.id}` || ref === `subclass:${row.id}` : row.id === feature.classId);
   if (!entry) return feature.acquiredAtLevel;
   const detail = (origin?: PcOrigin) => origin?.catalogId === undefined ? undefined : options.get(origin.catalogId);
   let rank: number | undefined;
-  if (feature.from) {
+  if (nested) rank = feature.level;
+  else if (feature.from) {
     const owner = detail(ref === `class:${entry.id}` ? entry.origin : entry.subclass);
     rank = owner?.choices.find(choice => choice.key === feature.from?.choice)?.level;
   } else {
@@ -663,9 +702,14 @@ function moveOutsidePicks(build: PcBuild, moves: ReadonlyMap<PcFeatureId, PcFeat
   const notes = build.customNotes ?? [];
   if (new Set(notes.map(note => note.decision)).size !== notes.length) return undefined;
   if (!moves.size) return build;
+  // The features held for a moved pick's own picks follow it.
+  const refs = new Map<string, PcFeatureId>([...moves].map(([from, to]) => [`feature:${from}`, to]));
   const features = build.features.map(feature => {
     const id = moves.get(feature.id);
-    return id ? { ...feature, id } : feature;
+    const parent = feature.from && refs.get(feature.from.ref);
+    return id || parent ? {
+      ...feature, ...(id && { id }), ...(feature.from && parent && { from: { ...feature.from, ref: `feature:${parent}` as const } }),
+    } : feature;
   });
   if (new Set(features.map(row => row.id)).size !== features.length) return undefined;
   const relink = <T extends { featureId?: PcFeatureId }>(row: T): T => {
@@ -678,6 +722,38 @@ function moveOutsidePicks(build: PcBuild, moves: ReadonlyMap<PcFeatureId, PcFeat
     ...build, features, attacks: build.attacks.map(relink), spellSources: build.spellSources.map(relink),
     ...(background && feat ? { background: { ...background, custom: { ...background.custom, feat } } } : {}),
   };
+}
+
+/**
+ * `stored` with its outside picks under the ids the levels of `next`, a save of it, give them, so the save compares each
+ * with itself. The move is read from the stored note: the same class level's record in `next`, whose note and feature
+ * must stand there. Nothing the save says of a child's link counts.
+ */
+export function pcWithMovedOutsidePicks(stored: PcBuild, next: PcBuild): PcBuild {
+  const moves = new Map<PcFeatureId, PcFeatureId>();
+  for (const { kind, decision } of stored.customNotes ?? []) {
+    const [, at, rest] = (kind === "outsideList" && /^level:(\d+)(:.+)$/.exec(decision)) || [];
+    const record = at === undefined ? undefined : stored.levels?.find(row => row.level === Number(at));
+    if (!record) continue;
+    const rank = stored.levels!.filter(row => row.classId === record.classId && row.level <= record.level).length;
+    const level = atClassLevel(next, record.classId, rank);
+    const placed = `level:${level}${rest}`;
+    if (level === undefined || level === record.level || !next.customNotes?.some(note => note.kind === kind && note.decision === placed)) continue;
+    const [from, to] = [outsideFeatureId(decision), outsideFeatureId(placed)];
+    const pick = stored.features.find(feature => feature.id === from);
+    const now = next.features.find(feature => feature.id === to);
+    // A link hidden from the sender is missing from what they send back.
+    if (pick && now && (now.source.catalogId === undefined || now.source.catalogId === pick.source.catalogId)) moves.set(from, to);
+  }
+  // A pick still standing at its old id did not move, unless another one took that id.
+  for (let count = -1; count !== moves.size;) {
+    count = moves.size;
+    const taken = new Set(moves.values());
+    for (const from of moves.keys()) if (!taken.has(from) && next.features.some(feature => feature.id === from)) moves.delete(from);
+  }
+  // A copy the save dropped from an id another one took stays apart from it.
+  for (const to of [...moves.values()]) if (!moves.has(to)) moves.set(to, `gone-${to}` as PcFeatureId);
+  return moveOutsidePicks(stored, moves) ?? stored;
 }
 
 /**
@@ -823,6 +899,7 @@ function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   draft.goneFeatures.add(feature.id);
   touchFeatureLevel(draft, feature);
   draft.goneOptions.push({ id: feature.source.catalogId, scope: feature.classId, heldAsFeature: true });
+  for (const picked of draft.input.build.features) if (picked.from?.ref === `feature:${feature.id}`) dropOrHold(draft, picked);
   const option = draft.options.get(feature.source.catalogId);
   subtractMarks(draft, feature.source, option, contextOf(draft, feature.classId, feature.id), { name: feature.name, answers: feature.choices });
   if (!option) return;
@@ -1111,6 +1188,14 @@ export function pcWithRestoredTraining(build: PcBuild, stored: PcBuild, identiti
 
 // ─── Ability increases ────────────────────────────────────────────────────────
 
+/**
+ * The increases of a kept species and its lineages that the new background replaces. The save releases them itself
+ * (`pcReleaseSavedIncreases`), so the plan's build and scores still hold them.
+ */
+const supersededRows = (before: PcBuild, after: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcChangeRemoval[] =>
+  pcSupersededIncreases(before, after, options).flatMap(({ ref, origin, increases }) => increases.map(({ mark, ability, amount }) =>
+    ({ what: "abilityIncrease" as const, id: `${ref}.${mark}`, label: `${origin.name}: ${ability.toUpperCase()} ${amount < 0 ? "" : "+"}${amount}` })));
+
 interface Increase { ability: PcAbility; amount: number; level?: number; label: string }
 
 /** `choice.<key>.<ability>` → key and ability. */
@@ -1321,7 +1406,7 @@ function settle(draft: Draft): ChangePlan {
     ...before.spellSources.filter(entry => !sourceIds.has(entry.id)).map(entry => ({ what: "spellSource" as const, id: entry.id, label: entry.origin.name })),
     ...spellsOf(before).filter(entry => !spellIds.has(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: entry.name })),
     ...spellsOf(build).filter(entry => unprepared.includes(entry.id)).map(entry => ({ what: "spell" as const, id: entry.id, label: `${entry.name} (no longer prepared)` })),
-    ...draft.increases, ...movement.removes, ...draft.lastRemoves,
+    ...draft.increases, ...supersededRows(before, build, draft.options), ...movement.removes, ...draft.lastRemoves,
   ];
   const drops = {
     preparedSpellIds: input.play.preparedSpellIds.filter((id: PcSpellId) => (spellsBefore.has(id) && !spellIds.has(id)) || unprepared.includes(id)),

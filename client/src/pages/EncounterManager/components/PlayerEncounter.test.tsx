@@ -10,6 +10,7 @@ import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encou
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
+import { turnLabel } from "src/test/turnLabel.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
@@ -209,7 +210,7 @@ describe("player board", () => {
     current[ashes.id] = ambush;
     await signal(ashes.id);
     expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
-    expect(await encounterPage().findByText("Current turn Hidden combatant")).toBeInTheDocument();
+    expect(await encounterPage().findByText(turnLabel("Current turn", "Hidden combatant"))).toBeInTheDocument();
 
     // Hidden rows stay off the board; the PC shows exact HP and the controlled NPC follows the setting.
     expect(encounterPage().queryByRole("button", { name: /Lurker/ })).not.toBeInTheDocument();
@@ -449,7 +450,7 @@ describe("player actions and history", () => {
     states[ambush.id] = fight(ambush.id, { version: 5, turnGeneration: 8 });
     act(() => fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Turn changed" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^End .*turn$/i })).toBeNull());
-    expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
+    expect(screen.getByText(turnLabel("Current turn", "Hidden combatant"))).toBeVisible();
     expect(requests()).toHaveLength(1);
   });
 

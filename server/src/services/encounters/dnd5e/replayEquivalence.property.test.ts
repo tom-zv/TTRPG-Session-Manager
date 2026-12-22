@@ -3,6 +3,10 @@ import { expect, test, vi } from "vitest";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import { newTally, play, reachFailures } from "./propertyHarness.testSupport.js";
+import { recordOlderWithdrawals } from "../../../../tests/support/olderWithdrawals.js";
+
+// Old combat holds returns to reserve that a new request may no longer make.
+recordOlderWithdrawals();
 
 vi.mock("src/api/campaigns/campaignModel.js", async original => ({
   ...await original<object>(), getEncounterPartyIds: async () => [],

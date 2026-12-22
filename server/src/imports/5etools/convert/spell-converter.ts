@@ -2,6 +2,7 @@ import type { SpellTagDB, SpellWriteDB } from "src/api/compendium/spells/types.j
 import type { SpellCastingUnit, SpellSchool } from "shared/domain/dnd5e/spell.js";
 import { SPELL_CASTING_UNITS } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, fitField, isRecord, unique } from "./primitives.js";
+import { replaceReferenceTags, type Replacements } from "./replacements.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type RenderOptions } from "./text-renderer.js";
 
 export type FiveEToolsSpell = Record<string, unknown>;
@@ -116,7 +117,8 @@ export function spellOwnLists(spell: FiveEToolsSpell): string[] | undefined {
 // Throws when a required field (name, level, school) is missing or invalid.
 export function transform5eToolsSpell(
   spell: FiveEToolsSpell,
-  classLookup?: SpellClassLookup
+  classLookup?: SpellClassLookup,
+  replacements: Replacements = {},
 ): FiveEToolsSpellImportPayload {
   const warnings: string[] = [];
   const rawName = asString(spell.name)?.trim();
@@ -136,6 +138,7 @@ export function transform5eToolsSpell(
   const components = normalizeComponents(spell.components, warnings);
   const durations = asArray(spell.duration).filter(isRecord);
   const meta = isRecord(spell.meta) ? spell.meta : {};
+  const moved = (text: string) => replaceReferenceTags(text, replacements);
 
   const row: SpellWriteDB = {
     name,
@@ -147,7 +150,7 @@ export function transform5eToolsSpell(
     concentration: durations.some(duration => duration.concentration === true),
     casting_time: fitField(casting.text, 64, "casting time", warnings),
     casting_unit: casting.unit,
-    casting_trigger: casting.trigger ? fitField(casting.trigger, 512, "casting trigger", warnings) : null,
+    casting_trigger: casting.trigger ? fitField(moved(casting.trigger), 512, "casting trigger", warnings) : null,
     range_text: fitField(range.text, 64, "range", warnings),
     range_feet: range.feet ?? null,
     comp_v: components.v,
@@ -157,8 +160,8 @@ export function transform5eToolsSpell(
     material_cost_cp: components.costCp ?? null,
     material_consumed: components.consumed,
     duration: fitField(normalizeDuration(durations, warnings), 64, "duration", warnings),
-    description: [components.royalty ? ROYALTY : "", renderSpellEntries(spell.entries, warnings)].filter(Boolean).join("\n\n"),
-    higher_levels: renderHigherLevels(spell.entriesHigherLevel, warnings) || null,
+    description: moved([components.royalty ? ROYALTY : "", renderSpellEntries(spell.entries, warnings)].filter(Boolean).join("\n\n")),
+    higher_levels: moved(renderHigherLevels(spell.entriesHigherLevel, warnings)) || null,
   };
 
   return { spell: row, tags: buildSpellTags(spell, row, classLookup, warnings), warnings };

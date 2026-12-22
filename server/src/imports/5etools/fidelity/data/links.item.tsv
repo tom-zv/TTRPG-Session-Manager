@@ -1,264 +1,31 @@
 @family:ruidium armor|crcotn
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @family:ruidium weapon|crcotn
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
-@named:+1 all-purpose tool|tce
-L	description {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
-@named:+1 rhythm-maker's drum|tce
-L	description {@item}	drum	PHB	broken		3	left-out book, kept under another source
-@named:+2 all-purpose tool|tce
-L	description {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
-@named:+2 rhythm-maker's drum|tce
-L	description {@item}	drum	PHB	broken		3	left-out book, kept under another source
-@named:+3 all-purpose tool|tce
-L	description {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
-@named:+3 rhythm-maker's drum|tce
-L	description {@item}	drum	PHB	broken		3	left-out book, kept under another source
-@named:akmon, hammer of purphoros|mot
-L	description {@item}	smith's tools	PHB	broken		1	left-out book, kept under another source
-@named:antigravity belt|qftis
-L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under another source
-@named:arcanaloth's music box|toa
-L	description {@item}	dulcimer	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	flute	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	lyre	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	musical instrument	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	viol	PHB	broken		1	left-out book, kept under another source
-@named:ascendant dragon vessel|ftd
-L	description {@item}	potion of climbing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of fire breath	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of flying	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of greater healing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of healing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of superior healing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of supreme healing	DMG	broken		1	left-out book, kept under another source
-@named:baba yaga's mortar and pestle|tce
-L	description {@item}	alchemist's supplies	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	brewer's supplies	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	cook's utensils	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	herbalism kit	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	poisoner's kit	PHB	broken		1	left-out book, kept under another source
-@named:badge of the watch|wdh
-L	description {@item}	shield	phb	broken		1	left-out book, kept under another source
-@named:balance of harmony|tftyp
-L	description {@item}	Holy Water (Flask)	PHB	broken		1	left-out book, kept under another name
-@named:blod stone|skt
-L	description {@item}	diamond	DMG	broken		1	left-out book, kept under another source
-@named:bracer of flying daggers|wdh
-L	description {@item}	dagger	phb	broken		1	left-out book, kept under another source
-@named:canoe|toa
-L	description {@item}	rowboat	DMG	broken		1	left-out book, kept under another source
-@named:chest of preserving|wdmm
-L	description {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
-@named:conch of safe rest|ttp
-L	description {@item}	horn	PHB	broken		1	left-out book, kept under another source
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @named:crusader's shortsword|cos
-L	description {@item}	+1 shortsword	DMG	broken		1	left-out book; generated variant
-@named:crystalline chronicle|tce
-L	description {@spell}	mind sliver	TCE	broken		1	reprinted, kept under another source
-L	details.spells	mind sliver	TCE	broken		1	reprinted, kept under another source
-@named:dawnbringer|oota
-L	description {@item}	longsword	phb	broken		1	left-out book, kept under another source
-L	description {@item}	shortsword	phb	broken		1	left-out book, kept under another source
-@named:deck of many more things|bmt
-L	description {@item}	Deck of Many Things	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
+B	description {@item}	+1 shortsword	DMG	broken		1	left-out generated variant; upstream names no reprint for it
 @named:deck of miscellany|bmt
-L	description {@item}	abacus	PHB	broken		1	left-out book; no kept reprint
-L	description {@item}	arrow	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	book	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Chain (10 feet)	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	crossbow bolt	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	crowbar	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	dagger	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Disguise kit	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	fine clothes	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Fishing tackle	PHB	broken		1	left-out book; no kept reprint
-L	description {@item}	Forgery kit	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Healer's kit	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Iron pot	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Lamp	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Light hammer	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Manacles	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Oil (flask)	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	Parchment (one sheet)	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	Perfume (vial)	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	pouch	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Quarterstaff	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Rations (1 day)	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	robes	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	sack	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Shovel	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Silk Rope (50 feet)	PHB	broken		1	left-out book; no kept reprint
-L	description {@item}	spear	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Steel mirror	PHB	broken		1	left-out book, kept under another name
-L	description {@item}	Two-Person Tent	PHB	broken		1	left-out book, kept under another name
-@named:deck of several things|llk
-L	description {@item}	spell scroll	DMG	broken		1	left-out book, kept under another source
-@named:documancy satchel|ai
-L	description {@item}	bag of holding	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	spell scroll	DMG	broken		2	left-out book, kept under another source
+B	description {@item}	abacus	PHB	broken		1	left-out book and upstream names no replacement; stays readable text
+B	description {@item}	Fishing tackle	PHB	broken		1	left-out book and upstream names no replacement; stays readable text
+B	description {@item}	Silk Rope (50 feet)	PHB	broken		1	left-out book and upstream names no replacement; stays readable text
 @named:dowsing dagger|xmts
-L	description {@item}	+1 dagger	DMG	broken		1	left-out book; generated variant
-@named:giant trinket|bgg
-L	description {@item}	blanket	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	dagger	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	iron pot	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	longsword	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	torch	PHB	broken		1	left-out book, kept under another source
-@named:gnomengarde grenade|dc
-L	description {@item}	wand of wonder	dmg	broken		1	left-out book, kept under another source
-@named:goose egg trinket|bgg
-L	description {@item}	brooch of shielding	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	Figurine of Wondrous Power, Silver Raven	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	pearl of power	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	Potion of Hill Giant Strength	DMG	broken		1	left-out book, kept under another source
-@named:gravenhollow compass ring|oota
-L	description {@item}	star ruby	DMG	broken		1	left-out book, kept under another source
-@named:heward's hireling armor|llk
-L	description {@item}	bag of holding	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	Heward's handy haversack	DMG	broken		1	left-out book, kept under another source
-@named:iggwilv's cauldron|wbtw
-L	description {@item}	wand of polymorph	DMG	broken		1	left-out book, kept under another source
-@named:infiltrator's key (awakened)|egw
-L	description {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	description {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
-@named:infiltrator's key (dormant)|egw
-L	description {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	description {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
-@named:infiltrator's key (exalted)|egw
-L	description {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	description {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
-@named:ironfang|pota
-L	description {@item}	war pick	phb	broken		1	left-out book, kept under another source
-@named:libram of souls and flesh|tce
-L	description {@spell}	summon undead	TCE	broken		1	reprinted, kept under another source
-L	details.spells	summon undead	TCE	broken		1	reprinted, kept under another source
-@named:living gloves|erlw
-L	description {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	musical instrument	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	Thieves' tools	PHB	broken		1	left-out book, kept under another source
-@named:living loot satchel|ai
-L	description {@item}	bag of holding	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	portable hole	DMG	broken		1	left-out book, kept under another source
-@named:lord's ensemble|wdh
-L	description {@item}	amulet of proof against detection and location	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	ring of free action	DMG	broken		1	left-out book, kept under another source
-@named:lorehold trinket|scc
-L	description {@item}	trinket	phb	broken		1	left-out book, kept under another source
-@named:lyre of building|tce
-L	description {@item}	lyre	PHB	broken		3	left-out book, kept under another source
-L	description {@spell}	summon construct	TCE	broken		1	reprinted, kept under another source
-L	details.effects spell	summon construct	TCE	broken		1	reprinted, kept under another source
-L	details.spells	summon construct	TCE	broken		1	reprinted, kept under another source
-@named:mighty servant of leuk-o|tce
-L	description {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
+B	description {@item}	+1 dagger	DMG	broken		1	left-out generated variant; upstream names no reprint for it
 @named:monster hunter's pack|vrgr
-L	description {@item}	chest	phb	broken		1	left-out book, kept under another source
-L	description {@item}	crowbar	phb	broken		1	left-out book, kept under another source
-L	description {@item}	hammer	phb	broken		1	left-out book; no kept reprint
-L	description {@item}	holy symbol	phb	broken		1	left-out book, kept under another source
-L	description {@item}	holy water (flask)	phb	broken		1	left-out book, kept under another name
-L	description {@item}	manacles	phb	broken		1	left-out book, kept under another source
-L	description {@item}	oil (flask)	phb	broken		1	left-out book, kept under another name
-L	description {@item}	steel mirror	phb	broken		1	left-out book, kept under another name
-L	description {@item}	tinderbox	phb	broken		1	left-out book, kept under another source
-L	description {@item}	torch	phb	broken		1	left-out book, kept under another source
-L	pack_content	hammer	phb	broken		1	left-out book; no kept reprint
-@named:needler pistol|qftis
-L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under another source
-@named:obviator's lenses|ai
-L	description {@item}	eyes of minute seeing	DMG	broken		2	left-out book, kept under another source
-L	description {@item}	eyes of the eagle	DMG	broken		2	left-out book, kept under another source
-@named:paralysis pistol|qftis
-L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under another source
+B	description {@item}	hammer	phb	broken		1	left-out book and upstream names no replacement; stays readable text
+B	pack_content	hammer	phb	broken		1	left-out book and upstream names no replacement; stays readable text
 @named:pirate's cutlass|xmts
-L	description {@item}	+1 shortsword	DMG	broken		1	left-out book; generated variant
-@named:piwafwi (cloak of elvenkind)|oota
-L	description {@item}	cloak of elvenkind	DMG	broken		1	left-out book, kept under another source
-@named:piwafwi of fire resistance|oota
-L	description {@item}	cloak of elvenkind	DMG	broken		1	left-out book, kept under another source
-@named:planecaller's codex|tce
-L	description {@spell}	summon elemental	TCE	broken		1	reprinted, kept under another source
-L	details.spells	summon elemental	TCE	broken		1	reprinted, kept under another source
+B	description {@item}	+1 shortsword	DMG	broken		1	left-out generated variant; upstream names no reprint for it
 @named:platinum scarf|ftd
-L	description {@item}	+1 shield	DMG	broken		1	left-out book; generated variant
-L	description {@item}	light hammer	phb	broken		1	left-out book, kept under another source
-@named:powered armor|llk
-L	description {@item}	energy cell	DMG	broken		1	left-out book, kept under another source
-@named:powered armor|qftis
-L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under another source
-@named:prismari trinket|scc
-L	description {@item}	trinket	phb	broken		1	left-out book, kept under another source
+B	description {@item}	+1 shield	DMG	broken		1	left-out generated variant; upstream names no reprint for it
 @named:prying blade|xmts
-L	description {@item}	+1 shortsword	DMG	broken		1	left-out book; generated variant
-@named:quandrix trinket|scc
-L	description {@item}	trinket	phb	broken		1	left-out book, kept under another source
-@named:ring of red fury|crcotn
-L	description {@item}	ring of free action	DMG	broken		1	left-out book, kept under another source
-@named:robot controller|qftis
-L	description {@item}	energy cell	DMG	broken		4	left-out book, kept under another source
+B	description {@item}	+1 shortsword	DMG	broken		1	left-out generated variant; upstream names no reprint for it
 @named:ruidium shield|crcotn
-L	description {@item}	+2 shield	DMG	broken		1	left-out book; generated variant
-@named:saint markovia's thighbone|cos
-L	description {@item}	mace of disruption	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	Mace of Disruption	DMG	broken		1	left-out book, kept under another source
-@named:silverquill trinket|scc
-L	description {@item}	trinket	phb	broken		1	left-out book, kept under another source
-@named:slumbering dragon vessel|ftd
-L	description {@item}	potion of climbing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of healing	DMG	broken		1	left-out book, kept under another source
-@named:sorcerous spyglass|xmts
-L	description {@item}	spyglass	phb	broken		1	left-out book, kept under another source
-@named:spyglass of clairvoyance|ai
-L	description {@item}	cartographer's tools	phb	broken		1	left-out book, kept under another source
-@named:stirring dragon vessel|ftd
-L	description {@item}	potion of climbing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of fire breath	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of greater healing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of healing	DMG	broken		1	left-out book, kept under another source
-@named:stone of creation|aitfr-avt
-L	description {@item}	mason's tools	PHB	broken		1	left-out book, kept under another source
-@named:stone of ill luck|tftyp
-L	description {@item}	stone of good luck	DMG	broken		1	left-out book, kept under another source
-@named:sunsword|cos
-L	description {@item}	sun blade	DMG	broken		1	left-out book, kept under another source
+B	description {@item}	+2 shield	DMG	broken		1	left-out generated variant; upstream names no reprint for it
 @named:tearulai|wdmm
-L	description {@item}	sword of sharpness	DMG	broken		1	left-out book; same name elsewhere
-@named:the incantations of iriolarthas|idrotf
-L	description {@spell}	blade of disaster	TCE	broken		1	reprinted, kept under another source
-@named:the infernal machine of lum the mad|imr
-L	description {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
-L	description {@item}	thieves' tools	PHB	broken		2	left-out book, kept under another source
-L	description {@item}	tinker's tools	PHB	broken		1	left-out book, kept under another source
-@named:topaz annihilator|ftd
-L	description {@item}	musket	DMG	broken		1	left-out book, kept under another source
-@named:travel alchemical kit|ai
-L	description {@item}	alchemist's supplies	phb	broken		1	left-out book, kept under another source
-L	description {@item}	poisoner's kit	phb	broken		2	left-out book, kept under another source
-@named:trinket|ai
-L	description {@item}	Trinket	phb	broken		1	left-out book, kept under another source
-@named:wakened dragon vessel|ftd
-L	description {@item}	potion of climbing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of fire breath	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of flying	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of greater healing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of healing	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	potion of superior healing	DMG	broken		1	left-out book, kept under another source
-@named:wand of viscid globs|oota
-L	description {@item}	oil of etherealness	DMG	broken		1	left-out book, kept under another source
-L	description {@item}	universal solvent	DMG	broken		1	left-out book, kept under another source
-@named:waythe|tftyp
-L	description {@item}	wand of enemy detection	DMG	broken		1	left-out book, kept under another source
-@named:whisper jar|ai
-L	description {@item}	wand of enemy detection	DMG	broken		1	left-out book, kept under another source
+B	description {@item}	sword of sharpness	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @named:winter's dark bite|hftt
-L	description {@item}	+1 greatsword	DMG	broken		1	left-out book; generated variant
-L	description {@item}	+3 greatsword	DMG	broken		1	left-out book; generated variant
-@named:witherbloom trinket|scc
-L	description {@item}	trinket	phb	broken		1	left-out book, kept under another source
-@named:wrought-iron tower|coa
-L	description {@item}	Rod of Rulership	DMG	broken		1	left-out book, kept under another source
+B	description {@item}	+1 greatsword	DMG	broken		1	left-out generated variant; upstream names no reprint for it
+B	description {@item}	+3 greatsword	DMG	broken		1	left-out generated variant; upstream names no reprint for it
 @specific:+1 weapon|xdmg>double-bladed scimitar|erlw
 B	baseKey	double-bladed scimitar	erlw	wrong edition	Double-Bladed Scimitar|ERLW	1	2024 text; only an older printing exists
 @specific:+1 weapon|xdmg>hooked shortspear|oota
@@ -290,19 +57,19 @@ B	baseKey	light repeating crossbow	oota	wrong edition	Light Repeating Crossbow|O
 @specific:+3 weapon|xdmg>yklwa|toa
 B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing exists
 @specific:adamantine weapon|xge>double-bladed scimitar|erlw
-L	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	a kept 2024 printing exists
+B	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:adamantine weapon|xge>hooked shortspear|oota
-L	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	a kept 2024 printing exists
+B	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:adamantine weapon|xge>hoopak|dsotdq
-L	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	a kept 2024 printing exists
+B	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:adamantine weapon|xge>light repeating crossbow|oota
-L	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	a kept 2024 printing exists
+B	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:adamantine weapon|xge>yklwa|toa
-L	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	a kept 2024 printing exists
+B	familyKey	adamantine weapon	xge	wrong edition	Adamantine Weapon|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:armor of gleaming|xge>spiked armor|scag
-L	familyKey	armor of gleaming	xge	wrong edition	Armor of Gleaming|XGE	1	a kept 2024 printing exists
+B	familyKey	armor of gleaming	xge	wrong edition	Armor of Gleaming|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:cast-off armor|xge>spiked armor|scag
-L	familyKey	cast-off armor	xge	wrong edition	Cast-Off Armor|XGE	1	a kept 2024 printing exists
+B	familyKey	cast-off armor	xge	wrong edition	Cast-Off Armor|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:dancing sword|xdmg>double-bladed scimitar|erlw
 B	baseKey	double-bladed scimitar	erlw	wrong edition	Double-Bladed Scimitar|ERLW	1	2024 text; only an older printing exists
 @specific:dazzling weapon|efa>double-bladed scimitar|erlw
@@ -438,7 +205,7 @@ B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing 
 @specific:moon-touched sword|xdmg>double-bladed scimitar|erlw
 B	baseKey	double-bladed scimitar	erlw	wrong edition	Double-Bladed Scimitar|ERLW	1	2024 text; only an older printing exists
 @specific:moon-touched sword|xge>double-bladed scimitar|erlw
-L	familyKey	moon-touched sword	xge	wrong edition	Moon-Touched Sword|XGE	1	a kept 2024 printing exists
+B	familyKey	moon-touched sword	xge	wrong edition	Moon-Touched Sword|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:nine lives stealer|xdmg>double-bladed scimitar|erlw
 B	baseKey	double-bladed scimitar	erlw	wrong edition	Double-Bladed Scimitar|ERLW	1	2024 text; only an older printing exists
 @specific:nine lives stealer|xdmg>hooked shortspear|oota
@@ -450,125 +217,125 @@ B	baseKey	light repeating crossbow	oota	wrong edition	Light Repeating Crossbow|O
 @specific:nine lives stealer|xdmg>yklwa|toa
 B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing exists
 @specific:ruidium armor|crcotn>breastplate|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>chain mail|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>chain shirt|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>half plate armor|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>plate armor|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>ring mail|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>scale mail|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>spiked armor|scag
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium armor|crcotn>splint armor|xphb
-L	description {@item}	+1 armor	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+1 armor	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>antimatter rifle|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>automatic rifle|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>battleaxe|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>blowgun|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>club|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>dagger|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>dart|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>double-bladed scimitar|erlw
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>flail|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>glaive|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>greataxe|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>greatclub|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>greatsword|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>halberd|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>hand crossbow|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>handaxe|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>heavy crossbow|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>hooked shortspear|oota
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>hoopak|dsotdq
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>hunting rifle|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>javelin|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>lance|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>laser pistol|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>laser rifle|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>light crossbow|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>light hammer|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>light repeating crossbow|oota
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>longbow|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>longsword|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>mace|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>maul|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>morningstar|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>musket|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>pike|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>pistol|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>quarterstaff|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>rapier|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>revolver|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>scimitar|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>semiautomatic pistol|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>shortbow|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>shortsword|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>shotgun|xdmg
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>sickle|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>sling|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>spear|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>trident|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>war pick|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>warhammer|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>whip|xphb
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:ruidium weapon|crcotn>yklwa|toa
-L	description {@item}	+2 weapon	DMG	broken		1	left-out book; same name elsewhere
+B	description {@item}	+2 weapon	DMG	broken		1	left-out book and upstream names no replacement; stays readable text
 @specific:silvered weapon|xdmg>double-bladed scimitar|erlw
 B	baseKey	double-bladed scimitar	erlw	wrong edition	Double-Bladed Scimitar|ERLW	1	2024 text; only an older printing exists
 @specific:silvered weapon|xdmg>hooked shortspear|oota
@@ -580,7 +347,7 @@ B	baseKey	light repeating crossbow	oota	wrong edition	Light Repeating Crossbow|O
 @specific:silvered weapon|xdmg>yklwa|toa
 B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing exists
 @specific:smoldering armor|xge>spiked armor|scag
-L	familyKey	smoldering armor	xge	wrong edition	Smoldering Armor|XGE	1	a kept 2024 printing exists
+B	familyKey	smoldering armor	xge	wrong edition	Smoldering Armor|XGE	1	Xanathar's family beside a 2024 namesake; upstream names no reprint
 @specific:vicious weapon|xdmg>double-bladed scimitar|erlw
 B	baseKey	double-bladed scimitar	erlw	wrong edition	Double-Bladed Scimitar|ERLW	1	2024 text; only an older printing exists
 @specific:vicious weapon|xdmg>hooked shortspear|oota
@@ -602,64 +369,64 @@ B	baseKey	light repeating crossbow	oota	wrong edition	Light Repeating Crossbow|O
 @specific:weapon of warning|xdmg>yklwa|toa
 B	baseKey	yklwa	toa	wrong edition	Yklwa|ToA	1	2024 text; only an older printing exists
 =AAG	1	c6ec1a5c
-=AI	215	fc181fbd
-=AitFR-AVT	20	b851c91a
+=AI	230	990dd1cd
+=AitFR-AVT	21	153b93ec
 =AitFR-THP	3	1f3c55a0
 =AU	335	73293d94
 =AUD	195	d6312ee6
 =AZfyT	2	e28da5c1
 =BGDIA	123	14f2eabf
-=BGG	139	e86cb326
-=BMT	1312	d1ac42c0
+=BGG	148	f82f2ae3
+=BMT	1340	ce4d2ee4
 =CM	15	b3d7490c
-=CoA	230	7e02b2f0
-=CoS	25	d5240ccf
-=CRCotN	139	07bc1839
-=DC	1	576e0350
+=CoA	231	b195b0cb
+=CoS	28	ba54b89e
+=CRCotN	140	7979cefd
+=DC	2	dcdd1947
 =DitLCoT	21	d6a663ad
 =EFA	135	05392034
-=EGW	590	edec4935
-=ERLW	246	0153e254
+=EGW	596	11f4a8a3
+=ERLW	249	1b0ba73d
 =FRAiF	36	dbb806fe
 =FRHoF	9	cb209d94
-=FTD	482	c0b19228
+=FTD	503	71d55a4a
 =GGR	113	f56623cb
 =GoS	3	9ab28f0a
 =HAT-LMI	6	4bfbdf7f
 =HftT	1	5fc867b4
 =HotDQ	22	115de9d1
 =ICC	95	b5dd656c
-=IDRotF	75	bd8c641e
-=IMR	102	e8dc5afb
+=IDRotF	76	cd78becd
+=IMR	106	cccbf028
 =JttRC	2	fe8260a1
 =KftGV	108	e18a605d
-=LLK	85	58323ae5
+=LLK	89	ed61597e
 =MCV2DC	1	52b46c01
-=MOT	84	07831d29
+=MOT	85	4dff3a5f
 =MTF	2	a3785d49
-=OotA	24	123e500a
+=OotA	31	7e2b72fd
 =PaBTSO	32	1e1a5cf1
-=PotA	58	79e4118c
-=QftIS	26	5e92e8be
+=PotA	59	82d91860
+=QftIS	46	c7cbdc45
 =RHW	2	f80db6e9
 =RoT	1	d77bd22a
 =SatO	3	445a1c1a
-=SCC	8	003973dc
+=SCC	13	cf0b16bc
 =SDW	1	c2fde7c9
-=SKT	39	184354a9
-=TCE	251	c64d6adf
-=TftYP	52	f30f8ce6
-=ToA	52	52f30fb1
-=TTP	1	8c54699c
+=SKT	40	ed8971e6
+=TCE	281	454cb32b
+=TftYP	55	0834a4e6
+=ToA	58	9914f971
+=TTP	2	b6e1073c
 =UtHftLH	4	4671d935
 =VEoR	31	31af527b
 =VGM	26	51bd36f3
-=VRGR	13	b82c5f91
-=WBtW	34	a45c820a
-=WDH	57	1d154746
-=WDMM	42	7bf98560
+=VRGR	22	08254173
+=WBtW	35	8f9ab5b5
+=WDH	61	20f78d6f
+=WDMM	43	7b991fa8
 =WoW	122	1ecb3e48
 =XDMG	4517	017d9b2b
 =XGE	26	7a537e29
-=XMtS	4	ea7f7518
+=XMtS	5	3e00f843
 =XPHB	304	5154a798

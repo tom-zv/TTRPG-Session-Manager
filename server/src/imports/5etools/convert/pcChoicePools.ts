@@ -31,7 +31,7 @@ const TOOL_TYPES = new Map<string, keyof ToolPools>([
 ]);
 const isToolPoolKey = (value: string): value is ToolPoolKey => value === "anyMusicalInstrument" || value === "anyArtisansTool" || value === "anyGamingSet";
 /** Languages a player may take: 2024 Player's Handbook "Standard" and "Rare", 2014 "Standard" and "Exotic". */
-const STANDARD_LANGUAGES: Editions<string[]> = {
+export const STANDARD_LANGUAGES: Editions<string[]> = {
   "2024": ["Common", "Common Sign Language", "Draconic", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
   "2014": ["Common", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc"],
 };

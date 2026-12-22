@@ -648,7 +648,13 @@
   transform: translateX(-50%);
 }
 
-.tray h2 {
+.tray[data-bare] {
+  max-height: min(560px, calc(100% - 50px));
+  padding: 0;
+  background: #192431;
+}
+
+.tray:not([data-bare]) h2 {
   margin: 0;
   font: 600 var(--fs-num)/1.12 var(--enc-serif);
 }
@@ -674,10 +680,6 @@
 .notesEditor > [role="alert"], .notesEditor > p {
   width: 100%;
   margin: 0;
-}
-
-.reserves {
-  margin-top: 10px;
 }
 
 /* The creature reader brings its own padding, and no pin or sheet switch sits over its corner here. */

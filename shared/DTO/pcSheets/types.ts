@@ -194,8 +194,8 @@ export interface PcFeature {
    */
   classId?: PcClassId;
   /**
-   * Server-owned: the class, subclass, species or background whose choice this feature was acquired to answer, and that
-   * choice's key. Unset on a feature acquired otherwise (a feat added from the Features tab), which answers no choice by
+   * Server-owned: the class, subclass, species, background or class feature whose choice this feature was acquired to
+   * answer, and that choice's key. Unset on a feature acquired otherwise (a feat added from the Features tab), which answers no choice by
    * itself. Dropped when that origin goes or links another option.
    */
   from?: { ref: PcOriginRef; choice: string };

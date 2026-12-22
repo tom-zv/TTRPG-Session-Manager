@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import FolderTree from "src/pages/SoundManager/components/FolderTree/index.js";
 import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
 import deckStyles from "../Deck/Deck.module.css";
-import tabStyles from "../Deck/CollectionTabs.module.css";
+import tabStyles from "../PillTabs/PillTabs.module.css";
 import styles from "./ItemDrawer.module.css";
 import { LIBRARY_ID, useItemDrawer } from "./ItemDrawerContext.js";
 import { MacrosPanel } from "./MacrosPanel.js";

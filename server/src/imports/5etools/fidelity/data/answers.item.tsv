@@ -335,7 +335,7 @@
 0309	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	inline-target
 0310	M				audit cross-check, not one stored fact
 0311	M				no selector
-@named:balance of harmony|tftyp	9d691461
+@named:balance of harmony|tftyp	d96887c2
 0312	S	v:name	balance of harmony
 0313	S	d:cite	tftyp 228
 0314	S	v:category	wondrous item
@@ -559,7 +559,7 @@
 0518	L	v:category	coin treasure	treasure	subtype
 0519	S	v:rarity	none
 0520	S	v:valueCp	1
-@named:deck of many more things|bmt	5f801b56
+@named:deck of many more things|bmt	6407f093
 0521	S	v:name	deck of many more things
 0522	S	d:cite	bmt 51
 0523	S	v:category	wondrous item
@@ -781,7 +781,7 @@
 0738	L	r:skill:1.6a0ff11e:xphb:1.6a0ff11e~skill intimidation	link	words only	inline-target
 0739	L	r:skill:1.c8e931a6:xphb:1.c8e931a6~skill persuasion	link	words only	inline-target
 0740	M				summary of the table; no stored field holds it
-@named:deck of miscellany|bmt	bbf58f13
+@named:deck of miscellany|bmt	8a4d0078
 0741	S	v:name	deck of miscellany
 0742	S	d:cite	bmt 41
 0743	S	v:category	wondrous item
@@ -822,7 +822,7 @@
 0778	S	r:item:1.714fe8f6:phb:1.714fe8f6~item shovel	link
 0779	S	r:item:2.16c2386f:phb:2.16c2386f~item light hammer	link
 0780	S	r:item:1.84542686:phb:1.457953af~item arrows	link
-@named:deck of several things|llk	b23e21cb
+@named:deck of several things|llk	63b9d82b
 0781	S	v:name	deck of several things
 0782	S	d:cite	llk 53
 0783	S	v:category	wondrous item
@@ -1082,7 +1082,7 @@
 1028	S	t:84.15baa6c3~while holding this	yes
 1029	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
 1030	M				no stored effect says this; it is description prose
-@named:iggwilv's cauldron|wbtw	92156553
+@named:iggwilv's cauldron|wbtw	09d7f938
 1031	S	v:name	iggwilv's cauldron
 1032	S	d:cite	wbtw 209
 1033	S	v:category	wondrous item
@@ -1474,7 +1474,7 @@
 1403	M				paraphrase
 1404	S	t:6.bf7d2139+7.bf6fa523~a pouch holds	yes
 1405	M				audit cross-check, not one stored fact
-@named:powered armor|llk	4cb12436
+@named:powered armor|llk	af958585
 1406	S	v:name	powered armor
 1407	S	d:cite	llk 56
 1408	S	v:category	heavy armor
@@ -1778,7 +1778,7 @@
 1692	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
 1693	L	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	inline-target
 1694	M				audit cross-check, not one stored fact
-@named:the infernal machine of lum the mad|imr	68702a33
+@named:the infernal machine of lum the mad|imr	67d0a739
 1695	S	v:name	the infernal machine of lum the mad
 1696	S	d:cite	imr 96
 1697	S	v:category	wondrous item
@@ -2809,7 +2809,7 @@
 2673	S	t:9.9b060908~arrows are typically	yes
 2674	S	r:item:1.ae9f5e67:xphb:1.ae9f5e67~item quiver	link
 2675	M				no selector
-@named:monster hunter's pack|vrgr	e915e822
+@named:monster hunter's pack|vrgr	25938c46
 2676	S	v:name	monster hunter's pack
 2677	S	d:cite	vrgr 34
 2678	B	t:6.502a711a~also printed in	yes	no	not-kept-on-purpose

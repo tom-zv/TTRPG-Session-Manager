@@ -1,4 +1,4 @@
-/* Reviews of who shares a turn in preparation, from study 06-groups. */
+/* Reviews of who shares a turn, from study 06-groups. */
 .dialog {
   --sub: #adbfd4;
   --edge: #36475c;
@@ -418,6 +418,52 @@
 .routing select {
   padding: 0 8px;
   border-color: #4b607a;
+}
+
+.live .routing {
+  margin-bottom: 10px;
+}
+
+.live .foot {
+  margin-top: 8px;
+}
+
+.forecast {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 12px 14px;
+  margin: 8px 0 14px;
+  color: #bddeff;
+  background: #1e3046;
+  border-radius: 7px;
+}
+
+.forecast svg {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+}
+
+.forecast strong {
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.forecast p {
+  margin: 3px 0 0;
+  color: #c6d6e8;
+  font-size: var(--fs-sm);
+}
+
+.forecast[data-blocked] {
+  color: #f4d39c;
+  background: #352f28;
+}
+
+.forecast[data-blocked] p {
+  color: #e4ded4;
 }
 
 .form > .list + .outcome,

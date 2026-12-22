@@ -11,11 +11,13 @@ import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { RosterMember, RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { hasExtraTurn, mergedAfterActing } from "shared/domain/encounters/dnd5e/combat/roster.js";
+import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
-import { replaceRepresentatives, resolveMembership, type MembershipRefusal } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
+import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { SqlExecutor } from "src/db.js";
@@ -548,10 +550,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             return applied;
         }
         if (requested.type === "roster") this.checkSecondTurn(requested.values.command);
-        if (requested.type === "roster" && this.state.phase === "setup") {
+        if (requested.type === "roster") {
             const { command } = requested.values;
+            const board = rosterState(this.state);
             if (command.type === "group" || command.type === "join" || command.type === "split") {
-                const resolved = resolveMembership(rosterState(this.state), command, this.profiles);
+                const resolved = resolveMembership(board, command, this.profiles);
+                if ("conflict" in resolved) throw this.timingRefusal(board, resolved.conflict);
                 if ("refusal" in resolved) throw new Error(membershipRefusals[resolved.refusal]);
                 return resolved.changes.map(values => {
                     const change: DnD5eEncounterEvent = { type: "rosterChange", values };
@@ -559,10 +563,18 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                     return change;
                 });
             }
+            // A shared turn lists its members in the order they act, so that is membership too.
+            const conflict = command.type === "editGroup" && command.memberIds &&
+                timingConflict(board, { type: "group", memberIds: command.memberIds, groupId: command.groupId });
+            if (conflict) throw this.timingRefusal(board, conflict);
         }
-        const event: DnD5eEncounterEvent = requested.type === "roster"
+        // What a move out of or into reserve needs first: part of a turn on its own, and its new score.
+        const lead = requested.type === "roster" ? this.resolvePlacement(requested.values.command) : [];
+        const placement = lead.pop();
+        for (const change of lead) this.applyEvent(change);
+        const event: DnD5eEncounterEvent = placement ?? (requested.type === "roster"
             ? { type: "rosterChange", values: this.resolveRoster(requested.values.command) }
-            : this.resolveFromTemplate(requested);
+            : this.resolveFromTemplate(requested));
         const entity = isEntityEvent(event) ? this.findEntity(event.values.targetId) : undefined;
         if (entity?.inReserve && event.type !== "setInitiative" && event.type !== "setHidden") {
             throw new Error("Deploy this member before targeting it");
@@ -601,7 +613,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         // Starting HP is resolved into the seeds, so the recorded Start stays the plain one.
         const recorded: DnD5eEncounterEvent = event.type === "startCombat" ? { type: "startCombat", values: { blanksLast: true } }
             : end || (event.type === "resetEncounter" ? { type: event.type, values: {} } : event);
-        const applied = [recorded, ...generated];
+        const applied = [...lead, recorded, ...generated];
         if (before && (isPlacement(event) || opensTurn(event, before, rosterState(this.state)))) {
             this.reconcilePlacement(before, event, applied);
         }
@@ -705,12 +717,17 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         applied.push(replay);
     }
 
+    private timingRefusal(board: RosterState, conflict: TimingConflict) {
+        const { title, reason } = conflictText(board, conflict, id => this.names(board.entityStates.filter(member => member.instanceId === id)));
+        return new Error(`${title}. ${reason}`);
+    }
+
     private names(members: readonly RosterMember[]) {
         return members.map(member => member.privateLabel || member.displayName ||
             this.profiles.get(member.templateId)?.name || `#${member.instanceId}`).join(", ");
     }
 
-    /** Only someone on their own turn can take two, and neither of the two can be shared or inserted. */
+    /** Only someone on their own turn can take two, and neither of the two can be shared. */
     private checkSecondTurn(command: RosterRequest) {
         const board = rosterState(this.state);
         const named = (ids: readonly number[]) => this.names(board.entityStates.filter(member => ids.includes(member.instanceId)));
@@ -723,25 +740,26 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (command.type === "removeTurn" && currentSlot(board)?.id === extraSlotId(command.instanceId)) {
             throw new Error(`Finish the turn of ${named([command.instanceId])} first. Then remove it.`);
         }
-        if (command.type === "group" || command.type === "join" || (command.type === "deploy" && command.timing === "actNext")) {
+        if (command.type === "group" || command.type === "join") {
             const twice = command.memberIds.filter(id => hasExtraTurn(board, [id]));
-            if (twice.length) throw new Error(command.type === "deploy"
-                ? `Act next is unavailable for two turns: ${named(twice)}. Deploy in the normal order.`
-                : `Two turns each round: ${named(twice)}. Remove the second turn before sharing one.`);
+            if (twice.length) throw new Error(`Two turns each round: ${named(twice)}. Remove the second turn before sharing one.`);
         }
+    }
+
+    /** One accepted move, with its dice rolled here once. Empty for every other command. */
+    private resolvePlacement(command: RosterRequest): DnD5eEncounterEvent[] {
+        if (command.type !== "deploy" && command.type !== "park") return [];
+        const board = rosterState(this.state);
+        const resolved = resolvePlacement(board, command, this.profiles,
+            sides => randomInt(1, sides + 1));
+        if ("refusal" in resolved) {
+            throw new Error(placementRefusalText(resolved.refusal, this.names(board.entityStates.filter(member => command.memberIds.includes(member.instanceId)))));
+        }
+        return resolved.changes.map(values => ({ type: "rosterChange", values }));
     }
 
     private resolveRoster(command: RosterRequest): ResolvedRosterChange {
         if (command.type === "applyComposition") throw new Error("Missing resolved composition");
-        if (command.type === "split" && !command.memberIds.every(id =>
-            this.state.roster?.groups.some(group => group.memberIds.includes(id)))) {
-            throw new Error("Only grouped members can split");
-        }
-        if (command.type === "join" || command.type === "group") {
-            if (command.initiative !== undefined) throw new Error("Choose a shared initiative during preparation");
-            const acted = mergedAfterActing(rosterState(this.state), command);
-            if (acted.length) throw new Error(`Already acted this round: ${this.names(acted)}. Group them after the round ends.`);
-        }
         if (command.type === "identity") {
             const { type, instanceId, ...edit } = command;
             void type;
@@ -753,7 +771,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if ("roll" in command) throw new Error("Missing resolved roll");
             return placeChange(rosterState(this.state), command, this.profiles);
         }
-        if (command.type === "deploy" || command.type === "park") return placeChange(rosterState(this.state), command, this.profiles);
+        if (command.type === "deploy" || command.type === "park") throw new Error("Missing resolved placement");
         if (command.type !== "add") return command;
         const { templateId, hidden, inReserve } = command;
         const profile = this.profiles.get(templateId);

@@ -1,5 +1,5 @@
 .playlistPanel {
-  /* Read by the shared "+" pill (CollectionTabs.module.css). */
+  /* Read by the shared "+" pill (PillTabs.module.css). */
   --deck-accent: var(--audio-type-color);
 
   display: flex;

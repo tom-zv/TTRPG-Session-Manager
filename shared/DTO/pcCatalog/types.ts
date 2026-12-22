@@ -347,6 +347,16 @@ export interface PcCatalogMetadata {
   spellcasting?: PcCatalogSpellcastingRules;
   resources?: PcCatalogResource[];
   primaryAbilities?: PcAbility[];
+  /**
+   * A background only: what its book prints none of, ability increases or a feat, so the 2024 rules have it ask for them.
+   * A printed feat this catalog leaves out is not owed.
+   */
+  owes?: Array<"abilities" | "feat">;
+  /**
+   * A background only: the packages its text leaves open in the feat it grants, by alternative id (Lorehold Student's
+   * Strixhaven Initiate). The same feat from anywhere else offers them all.
+   */
+  grantedPackages?: string[];
 }
 
 export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {

@@ -69,6 +69,8 @@ export async function insertAudioFiles(
 
 type AudioFileUpdate = {
   name?: string;
+  /** Null goes back to the icon the name picks. */
+  icon?: string | null;
   rel_path?: string;
   url?: string;
 };
@@ -79,10 +81,11 @@ export async function updateAudioFile(fileId: number, params: AudioFileUpdate): 
 }
 
 async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): Promise<AudioFileDB> {
-  const audioFileParams: { name?: string; rel_path?: string; url?: string | null } = {};
+  const audioFileParams: { name?: string; icon?: string | null; rel_path?: string; url?: string | null } = {};
   let originalPath: string | undefined;
   let renamedPath: string | undefined;
 
+  if (params.icon !== undefined) audioFileParams.icon = params.icon;
   // An empty URL clears it.
   if (params.url !== undefined) audioFileParams.url = params.url || null;
 
@@ -91,7 +94,7 @@ async function updateAudioFileLocked(fileId: number, params: AudioFileUpdate): P
     if (!currentFile) throw new NotFoundError();
     // A scanned display name may contain characters that sanitizeName would strip.
     if (params.name === currentFile.name && (params.rel_path === undefined || params.rel_path === currentFile.rel_path)) {
-      if (params.url === undefined || (params.url || null) === currentFile.url) return currentFile;
+      if (params.icon === undefined && (params.url === undefined || (params.url || null) === currentFile.url)) return currentFile;
     }
     let newRelativePath: string | undefined;
 

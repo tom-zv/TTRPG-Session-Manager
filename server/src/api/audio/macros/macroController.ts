@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import macroService from './macroService.js';
 import fileService from '../files/fileService.js';
+import { ValidationError } from '../../HttpErrors.js';
+import { isSoundIconChoice } from '../soundIcon.js';
 import { macroToDTO } from 'src/api/audio/audioTransformer.js';
 
 /**
@@ -108,6 +110,7 @@ const createMacro = async (req: Request, res: Response, next: NextFunction) => {
  * @param {string} [req.body.name] - New name for the macro
  * @param {string} [req.body.description] - New description for the macro
  * @param {number} [req.body.volume] - New volume (0-1)
+ * @param {string|null} [req.body.icon] - Soundboard icon key, "none", or null to follow the name
  * @returns {Object} 200 - Success message
  * @throws {ValidationError} 400 - Invalid parameters
  * @throws {NotFoundError} 404 - Macro not found
@@ -115,14 +118,14 @@ const createMacro = async (req: Request, res: Response, next: NextFunction) => {
  */
 const updateMacro = async (req: Request, res: Response, next: NextFunction) => {
   const id = parseInt(String(req.params.id));
-  const { name, description, volume } = req.body;
+  const { name, description, volume, icon } = req.body;
 
   if (isNaN(id)) {
     return res.status(400).json({ error: 'Invalid macro ID' });
   }
 
   // All fields are optional, but at least one must be provided
-  if (name === undefined && description === undefined && volume === undefined) {
+  if (name === undefined && description === undefined && volume === undefined && icon === undefined) {
     return res.status(400).json({ error: 'No update parameters provided' });
   }
 
@@ -134,7 +137,8 @@ const updateMacro = async (req: Request, res: Response, next: NextFunction) => {
   }
 
   try {
-    await macroService.updateMacro(id, name, description, volume);
+    if (icon !== undefined && !isSoundIconChoice(icon)) throw new ValidationError('Invalid icon');
+    await macroService.updateMacro(id, name, description, volume, icon);
     res.status(200).json({ message: 'Macro updated successfully' });
   } catch (error) {
     next(error);

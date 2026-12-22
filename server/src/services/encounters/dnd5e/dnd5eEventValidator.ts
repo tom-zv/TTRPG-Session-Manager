@@ -118,8 +118,8 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
     case "split": case "park":
       return only("memberIds") && rosterIds(memberIds);
     case "deploy":
-      return only("memberIds", "hidden", "timing") && rosterIds(memberIds) && typeof hidden === "boolean" &&
-        (timing === "normal" || timing === "actNext");
+      return only("memberIds", "hidden", "timing", "initiative") && rosterIds(memberIds) && (hidden === undefined || typeof hidden === "boolean") &&
+        (initiative === undefined || initiative === null || initiative === "roll" || finite(initiative)) && (timing === "normal" || timing === "actNext");
     case "order":
       return command.positions === undefined ? only("initiativeOrder") && rosterIds(command.initiativeOrder)
         : only("positions") && slotIds(command.positions);

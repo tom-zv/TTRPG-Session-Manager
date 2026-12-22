@@ -41,6 +41,12 @@ describe("option draft", () => {
     }
   });
 
+  test("a title edit keeps what a background does not print and the packages it leaves its feat", () => {
+    const input: PcCatalogOptionAuthoring = { ...runeWarden(), kind: "background", metadata: { owes: ["abilities", "feat"], grantedPackages: ["cleric"] }, choices: [] };
+    const state = reduce(createSheetDraftState(draftOf(input)), { type: "commit", patch: { name: "Renamed" } });
+    expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: { ...input, name: "Renamed" } });
+  });
+
   test("a prose edit keeps the same validated grants, package picks, guarded links and payment rules", () => {
     const original = runeWarden();
     const branch = { groupId: "rites", alternativeId: "book" };

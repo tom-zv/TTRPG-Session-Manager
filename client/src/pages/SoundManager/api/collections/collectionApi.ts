@@ -55,7 +55,7 @@ export interface CollectionApi {
     description?: string,
     imageUrl?: string,
     volume?: number,
-    active?: boolean
+    icon?: string | null
   ) => Promise<boolean>;
 
   deleteCollection: (id: number) => Promise<boolean>;
@@ -192,6 +192,7 @@ function createCollectionApi(
     description?: string,
     imageUrl?: string,
     volume?: number,
+    icon?: string | null,
   ): Promise<boolean> => {
     try {
       const body: {
@@ -199,11 +200,13 @@ function createCollectionApi(
         description?: string;
         imageUrl?: string;
         volume?: number;
+        icon?: string | null;
       } = {};
       if (name !== undefined) body.name = name;
       if (description !== undefined) body.description = description;
       if (imageUrl !== undefined) body.imageUrl = imageUrl;
       if (volume !== undefined) body.volume = volume;
+      if (icon !== undefined) body.icon = icon;
     
       if (Object.keys(body).length === 0) {
         throw new Error("No update parameters provided");

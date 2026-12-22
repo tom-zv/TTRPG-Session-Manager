@@ -11,6 +11,8 @@ import {
   type AudioCollection,
   type AudioItem,
 } from "../../types/AudioItem.js";
+import { padIcon } from "../../utils/soundIcon.js";
+import { SoundIcon } from "../SoundIcon/SoundIcon.js";
 import ItemActions from "../CollectionItemsDisplay/components/ItemActions.js";
 import { RangeSlider } from "../RangeSlider/RangeSlider.js";
 import { useVolumeDraft } from "./useVolumeDraft.js";
@@ -83,6 +85,7 @@ export const SoundPad: React.FC<SoundPadProps> = ({
         ? `${formatDuration(position)} / ${formatDuration(duration)}`
         : formatDuration(duration);
 
+  const icon = padIcon(item);
   const action = isPlaying ? "Stop" : "Play";
 
   return (
@@ -108,8 +111,12 @@ export const SoundPad: React.FC<SoundPadProps> = ({
       />
 
       <div className={styles.top}>
-        <span className={styles.name}>{item.name}</span>
-        {isMacro && <Badge className={styles.macroBadge}>Macro</Badge>}
+        {icon && (
+          <span className={styles.icon} aria-hidden="true">
+            <SoundIcon id={icon} />
+          </span>
+        )}
+        <span className={styles.name} title={item.name}>{item.name}</span>
         {isPlaying && <PiStopFill className={styles.stopIcon} aria-hidden="true" />}
         <ItemActions
           item={item}
@@ -123,6 +130,7 @@ export const SoundPad: React.FC<SoundPadProps> = ({
 
       <div className={styles.bottom}>
         <span className={styles.time}>{time}</span>
+        {isMacro && <Badge className={styles.macroBadge}>Macro</Badge>}
         {playable && (
           <RangeSlider
             className={styles.volume}

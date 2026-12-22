@@ -12,8 +12,8 @@ import { rosterSlots, type RosterContext } from "../GroupRow.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import groupStyles from "../GroupRow.module.css";
 import { GroupSettingsButton } from "../Menus/MenuButtons.js";
-import { SharedTurnDialog } from "../Menus/SharedTurnDialog.js";
-import { alike, dexterityOf, selectedNames, type SharedTurnRequest } from "../Menus/sharedTurns.js";
+import { useTurnReview } from "../Menus/useTurnReview.js";
+import { alike, dexterityOf, selectedNames } from "../Menus/sharedTurns.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
 import { extraSlotId } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { copyTag } from "../turnText.js";
@@ -61,9 +61,6 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, ed
   const reserves = encounter.entities.some(member => !member.inGrave && member.inReserve);
   const slots = rosterSlots(opening, board.roster.groups);
   const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
-  const [review, setReview] = useState<{ request: SharedTurnRequest; opened: number }>();
-  // Where focus goes once an accepted change has rebuilt the row it came from.
-  const [refocus, setRefocus] = useState<number>();
   const rank = (slot: (typeof slots)[number]) =>
     Math.min(...slot.members.map(member => SIDES.findIndex(entry => entry.side === (member.affiliation ?? "enemy"))));
   const listRef = useRef<HTMLDivElement>(null);
@@ -83,31 +80,16 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, ed
   const picks = entry || disabled ? undefined : selection;
   const oneTurn = slots.some(slot => isShared(slot) && slot.members.length === selection.ids.length &&
     slot.members.every(member => selection.ids.includes(member.instanceId)));
-  const share = (request: SharedTurnRequest) => setReview({ request, opened: Date.now() });
-  const prep = { facts, share };
-  useEffect(() => {
-    if (refocus === undefined || review) return;
-    const timer = setTimeout(() => {
-      const row = listRef.current?.querySelector<HTMLElement>(`[data-roster-member="${refocus}"] button[aria-pressed]`);
-      if (!row) return;
-      if (document.activeElement === document.body || !document.activeElement) row.focus();
-      setRefocus(undefined);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [refocus, review, encounter.version]);
-  const common = { board, slots, encounter, facts, actions, inspect, editHp, disabled, prep, picks };
+  // The review keeps its text and version while others change the board, even when they empty it.
+  const { share, dialog } = useTurnReview({ encounter, facts, actions, applied: selection.clear,
+    rowOf: id => listRef.current?.querySelector<HTMLElement>(`[data-roster-member="${id}"] button[aria-pressed]`) });
+  const prep = { facts };
+  const common = { board, slots, encounter, facts, actions, inspect, editHp, disabled, prep, share, picks };
   // The selection bar takes room from the rows, so the focused one is brought back into view.
   const gathered = !!picks?.ids.length;
   useEffect(() => {
     if (gathered && listRef.current?.contains(document.activeElement)) document.activeElement?.scrollIntoView?.({ block: "nearest" });
   }, [gathered]);
-  // The review keeps its text and version while others change the board, even when they empty it.
-  const dialog = review && <SharedTurnDialog key={review.opened} request={review.request} encounter={encounter} facts={facts} actions={actions}
-    cancel={() => setReview(undefined)} applied={() => {
-      setRefocus(review.request.memberIds[0] ?? board.roster.groups.find(group => group.id === review.request.groupId)?.memberIds[0]);
-      setReview(undefined);
-      selection.clear();
-    }} />;
   const count = opening.length;
   const turnCount = slots.length + opening.filter(member => extraOf(board, member.instanceId)).length;
   const addButton = <button type="button" className={roster.add} aria-keyshortcuts="a" title="Add combatants (a)"
@@ -190,7 +172,7 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, ed
                   // The narrow pane drops the word but keeps the count, which is what says only some are hidden.
                   : <><b>{hidden}</b><span> hidden</span></>}</>}</span>
               <PrepGroupSettings group={group} members={members} encounter={encounter} slots={slots}
-                index={slots.indexOf(slot)} actions={actions} disabled={disabled} prep={prep} />
+                index={slots.indexOf(slot)} actions={actions} disabled={disabled} prep={prep} share={share} />
             </div>
             {open && members.map(member => <Row key={member.instanceId} {...common} member={member} entry={entry} section={side}
               selected={member.instanceId === inspectedId} shared />)}
@@ -218,14 +200,14 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, ed
 }
 
 /** The group's name, roller and members, as on the live board. */
-function PrepGroupSettings({ group, members, encounter, slots, index, actions, disabled, prep }: {
+function PrepGroupSettings({ group, members, encounter, slots, index, actions, disabled, prep, share }: {
   group: TurnGroup; members: DnD5eEntity[]; encounter: DnD5eEncounter; slots: ReturnType<typeof rosterSlots>; index: number;
-  actions: DnD5eEncounterActions; disabled: boolean; prep: RosterContext["prep"];
+  actions: DnD5eEncounterActions; disabled: boolean; prep: RosterContext["prep"]; share: RosterContext["share"];
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   return <span ref={anchor} className={groupStyles.groupMenuAnchor}>
-    <GroupSettingsButton group={group} members={members} roster={{ version: encounter.version, slots, index, encounter, prep }} actions={actions}
+    <GroupSettingsButton group={group} members={members} roster={{ version: encounter.version, slots, index, encounter, prep, share }} actions={actions}
       open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)} anchorRef={anchor} disabled={disabled} glyph="•••" />
   </span>;
 }
@@ -272,12 +254,13 @@ interface RowProps extends Pick<Props, "encounter" | "facts" | "actions" | "insp
   /** The side this row is listed under. A shared turn can hold members of another. */
   section: Affiliation;
   prep: RosterContext["prep"];
+  share: RosterContext["share"];
   /** Absent where combatants cannot be selected. */
   picks?: ReturnType<typeof usePrepSelection>;
   goNext?: (field: HTMLInputElement) => void;
 }
 
-function Row({ member, board, slots, encounter, facts, actions, inspect, editHp, entry, disabled, selected, shared: child, goNext, section, prep, picks }: RowProps) {
+function Row({ member, board, slots, encounter, facts, actions, inspect, editHp, entry, disabled, selected, shared: child, goNext, section, prep, share, picks }: RowProps) {
   const [tray, setTray] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -335,7 +318,7 @@ function Row({ member, board, slots, encounter, facts, actions, inspect, editHp,
       aria-label={`More actions for ${name}`} title="More actions" disabled={disabled} onClick={() => setTray(open => !open)}>•••</button>
     {tray && <CombatantMenu id={`prep-actions-${member.instanceId}`} entity={member} actions={actions} showMoveToGrave={false}
       basis={{ entities: encounter.entities, lastCopyNumber: board.roster.lastCopyNumber }}
-      roster={{ version: encounter.version, slots, index: slotIndex, encounter, prep }} anchorRef={rowRef} triggerRef={moreRef}
+      roster={{ version: encounter.version, slots, index: slotIndex, encounter, prep, share }} anchorRef={rowRef} triggerRef={moreRef}
       onRemove={() => actions.global.removeEntity(member.instanceId)} secondTurn={secondTurn}
       onClose={() => setTray(false)} />}
   </div>

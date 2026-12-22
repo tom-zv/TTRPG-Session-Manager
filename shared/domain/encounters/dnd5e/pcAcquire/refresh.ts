@@ -5,7 +5,8 @@ import { isPcBookChoice, PC_SPELL_POOL, pcBookRankFits, pcSpellKey, pcSpellMark,
 import { pcVitalEffects } from "../pcVitals.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
 import {
-  abilityOf, CLASS_KINDS, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcCatalogParagraphs, pcOriginAt, pcTrainingOwners, replaceWhere,
+  abilityOf, CLASS_KINDS, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcCatalogParagraphs, pcOriginAt, pcPickedFrom,
+  pcTrainingOwners, pcWithoutPickLink, replaceWhere,
   updateOwnerOrigin,
 } from "./origins.js";
 import { pcWithOptionMarks } from "./marks.js";
@@ -232,10 +233,16 @@ export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, en
 }
 
 /**
- * A feature with what only it owns: the spell sources it grants and manual pools nothing else refers to
- * (the shared twin of the sheet's own removal, for a part the save takes away).
+ * A feature with what only it owns: the spell sources it grants, manual pools nothing else refers to and the features held
+ * for its picks (`pcPickedFrom`). The shared twin of the sheet's own removal, for a part the save takes away.
  */
 export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
+  const { gone, kept } = pcPickedFrom(build, id);
+  return [...gone].reverse().reduce((next, feature) => withoutOneFeature(next, feature.id),
+    withoutOneFeature(pcWithoutPickLink(build, new Set(kept.map(feature => feature.id))), id));
+}
+
+function withoutOneFeature(build: PcBuild, id: PcFeatureId): PcBuild {
   const feature = build.features.find(entry => entry.id === id);
   if (!feature) return build;
   const features = build.features.filter(entry => entry.id !== id);

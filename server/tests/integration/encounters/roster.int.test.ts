@@ -6,10 +6,11 @@ import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/roster
 import { publicIdentities, type PublicIdentityEdit } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { reserveEntries, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { forecastChange } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
-import { turnSlots, turnStatus } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { currentSlot, turnSlots, turnStatus } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -17,6 +18,7 @@ import { dnd5ePool } from "src/db.js";
 import { addEntity, damage, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { asOlderServer } from "../../support/olderWithdrawals.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
@@ -56,6 +58,12 @@ async function table({ start = true } = {}) {
   const member = await scriptedEncounterClient(await server.connect("/encounter", (start ? player : host).token), id, "Player");
   const stored = async () => (await snapshots.getSnapshot(id))!;
   const journal = async () => actionModel.listAfter((await actionModel.currentRun(id, dnd5ePool))!, 0, dnd5ePool);
+  /** The scout, instance 0, is the player's. Nobody controls anyone else here. */
+  const advance = async () => {
+    const [{ runId }] = await journal();
+    const { memberIds } = currentSlot(rosterState(gm.state))!;
+    await gm.send(turnRequest(gm.state, runId, memberIds.map(id => id ? { controllerUserIds: [], controllerRevision: 0 } : { controllerUserIds: [player.user.id], controllerRevision: 1 })));
+  };
   const membership = async () => (await dnd5ePool.execute<RowDataPacket[]>(
     "SELECT entity_id, copies FROM core.encounter_entities WHERE encounter_id = ? ORDER BY entity_id", [id],
   ))[0];
@@ -73,7 +81,7 @@ async function table({ start = true } = {}) {
     if (!correction?.ok) throw new Error(`Correction refused: ${correction?.reason}`);
     await gm.send({ type: "history", values: correction.preview });
   }
-  return { gm, member, player, archer, scout, roster, refuse, stored, journal, membership, correct, stats, host, template, foreignPc };
+  return { gm, member, player, archer, scout, advance, roster, refuse, stored, journal, membership, correct, stats, host, template, foreignPc };
 }
 
 test("Two players with different totals join only on a chosen one, over the socket and in either direction", async () => {
@@ -153,17 +161,20 @@ test("Twelve reserves deploy as one inserted turn, survive two automatic burials
 });
 
 test("A roller cannot write another member's initiative or act with only a reserve or hidden controller", async () => {
-  const { gm, member, archer, roster, refuse, stored, stats } = await table();
-  await gm.send([roster({ type: "add", templateId: archer }),
-    roster({ type: "edit", instanceId: 1, affiliation: "party" }),
-    roster({ type: "group", name: "Pair", memberIds: [0, 1], rollerId: 0 })]);
+  const { gm, member, archer, advance, roster, refuse, stored, stats } = await table();
+  await gm.send([roster({ type: "add", templateId: archer }), roster({ type: "add", templateId: archer }),
+    roster({ type: "edit", instanceId: 1, affiliation: "party" })]);
+  // Both have acted, so they may still come to share a turn in play.
+  await advance();
+  await advance();
+  await gm.send(roster({ type: "group", name: "Pair", memberIds: [0, 1], rollerId: 0 }));
   const roll = { type: "setInitiative", values: { targetId: 0, initiative: 22 } };
   const before = await stored();
   await refuse(member, roll);
   await refuse(member, roster({ type: "split", memberIds: [0] }));
   await refuse(member, { type: "nextTurn", values: {} });
   expect(await stored()).toEqual(before);
-  await gm.send(roster({ type: "park", memberIds: [0] }));
+  await asOlderServer(() => gm.send(roster({ type: "park", memberIds: [0] })));
   const parked = await stored();
   await refuse(member, damage(1, 1));
   await refuse(member, roll);
@@ -198,7 +209,7 @@ test("A parked PC listed elsewhere can redeploy while enrolled and not deleted",
   await gm.send(addEntity(templateId));
   const park = () => roster({ type: "park", memberIds: [1] });
   const deploy = () => roster({ type: "deploy", memberIds: [1], hidden: false, timing: "normal" });
-  await gm.send(park());
+  await asOlderServer(() => gm.send(park()));
   const parked = await stored();
   expect(parked.entityStates[1]).toMatchObject({ templateId, inReserve: true });
   await leave();
@@ -208,7 +219,7 @@ test("A parked PC listed elsewhere can redeploy while enrolled and not deleted",
   await gm.send(deploy());
   expect((await stored()).entityStates[1]).toMatchObject({ templateId, inReserve: false });
 
-  await gm.send(park());
+  await asOlderServer(() => gm.send(park()));
   await dnd5ePool.execute("UPDATE dnd5e.entities SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", [templateId]);
   const before = await Promise.all([stored(), journal(), membership()]);
   await refuse(gm, deploy());
@@ -259,6 +270,41 @@ test("Undoing a reserve group drops its membership without recycling the group, 
   ]);
 });
 
+test("Two scouts sent from 14 to 7 act at 7 this round and come back exactly, and a finished group splits without another turn", async () => {
+  const { gm, member, archer, advance, roster, refuse, stored, correct } = await table({ start: false });
+  // Watch 18, Scout A 14 (#2, #3 and #7), Elara 10, Scout B 7, Sable 6.
+  await gm.send([1, 2, 3, 4, 5, 6, 7].map(() => addEntity(archer)));
+  await gm.send([[0, 10], [1, 18], [2, 14], [3, 14], [4, 7], [5, 7], [6, 6], [7, 14]]
+    .map(([instanceId, initiative]) => roster({ type: "initiative", instanceId, initiative })));
+  await gm.send(roster({ type: "group", memberIds: [2, 3, 7], name: "Scout A", rollerId: 2 }));
+  await gm.send(roster({ type: "group", memberIds: [4, 5], name: "Scout B", rollerId: 4 }));
+  await gm.send({ type: "startCombat", values: {} });
+  const before = await stored();
+  await gm.send(roster({ type: "join", groupId: 2, memberIds: [2, 7] }));
+  const moved = rosterState(await stored());
+  expect(places(moved)).toEqual(["actor:1", "group:1", "actor:0", "group:2", "actor:6"]);
+  expect([moved.roster.groups.map(group => group.memberIds), moved.entityStates.map(row => row.initiative)])
+    .toEqual([[[3], [4, 5, 2, 7]], [10, 18, 7, 14, 7, 7, 6, 7]]);
+  expect(moved.roster.schedule.remaining).toEqual(["group:1", "actor:0", "group:2", "actor:6"]);
+  await member.waitForVersion(gm.state.version);
+  expect(member.state).toEqual(gm.state);
+  await correct(moved.version);
+  expect((await stored()).entityStates).toEqual(before.entityStates);
+  expect([places(await stored()), rosterState(await stored()).roster.schedule]).toEqual([places(before), rosterState(before).roster.schedule]);
+  await correct(moved.version);
+  expect((await stored()).entityStates).toEqual(moved.entityStates);
+  // Another session of the GM moved first, so a review of the older board changes nothing.
+  await refuse(gm, { type: "roster", values: { expectedVersion: before.version, command: { type: "split", memberIds: [4] } } });
+  expect((await stored()).version).toBe(gm.state.version);
+  for (let turn = 0; turn < 4; turn++) await advance();
+  expect(currentSlot(rosterState(gm.state))?.id).toBe("actor:6");
+  await gm.send(roster({ type: "split", memberIds: [4] }));
+  const split = rosterState(await stored());
+  expect(places(split)).toEqual(["actor:1", "group:1", "actor:0", "group:2", "actor:4", "actor:6"]);
+  expect(split.entityStates[4]).toMatchObject({ initiative: 7, initiativeEntered: true });
+  expect(turnStatus(split, "actor:4")).toBe("spent");
+});
+
 test("The GM is told who already acted when a merge would cost a waiting group its turn, and nothing changes", async () => {
   const { gm, player, archer, roster, stored, journal } = await table();
   await gm.send([1, 2, 3].map(() => roster({ type: "add", templateId: archer })));
@@ -272,7 +318,7 @@ test("The GM is told who already acted when a merge would cost a waiting group i
     encounterId: before.id, requestId: crypto.randomUUID(), baseVersion: before.version,
     requestedEvents: [roster({ type: "join", groupId: 1, memberIds: [0] })],
   });
-  expect(ack).toEqual({ success: false, error: "Already acted this round: Scout. Group them after the round ends." });
+  expect(ack).toEqual({ success: false, error: "Scout has acted and Pack is waiting. Changing who shares these turns now would cost Pack a turn. Try again after Pack acts." });
   expect(await stored()).toEqual(before);
   expect(await journal()).toHaveLength(actions);
 });
@@ -329,7 +375,7 @@ test("A second turn is added, reversed in its tie, corrected, undone and removed
   expect(await settled()).toEqual(["actor:1", "actor:0", "actor:2", "extra:1", "actor:3"]);
 
   // Both turns wait together and come back in the normal order only.
-  await gm.send(roster({ type: "park", memberIds: [1] }));
+  await asOlderServer(() => gm.send(roster({ type: "park", memberIds: [1] })));
   expect(await reasons({ type: "deploy", memberIds: [1], hidden: false, timing: "actNext" })).toContain("Captain");
   await gm.send(roster({ type: "deploy", memberIds: [1], hidden: false, timing: "normal" }));
   expect(await settled()).toEqual(["actor:1", "actor:0", "actor:2", "extra:1", "actor:3"]);
@@ -455,7 +501,7 @@ test("Tied arrivals are placed before their turns are decided, as the preview sh
   await gm.send([roster({ type: "initiative", instanceId: 1, initiative: 14 }), roster({ type: "initiative", instanceId: 2, initiative: 14 }),
     roster({ type: "addTurn", instanceId: 2, initiative: 14 }), { ...roster({ type: "initiative", instanceId: 0, initiative: 20 }) }]);
   await gm.send({ type: "startCombat", values: {} });
-  const facts = new Map([[iris, { dexterity: 14 }], [hound, { dexterity: 16 }]]);
+  const facts = new Map([[iris, { role: "creature" as const, dexterity: 14 }], [hound, { role: "creature" as const, dexterity: 16 }]]);
   const { runId } = (await actionModel.currentRun(gm.state.id, dnd5ePool))!;
   const next = () => gm.send(turnRequest(gm.state, runId, [{ controllerUserIds: [], controllerRevision: 0 }]));
   await gm.send(roster({ type: "initiative", instanceId: 0, initiative: 14 }));
@@ -544,7 +590,7 @@ test("A turn placed by hand ahead of the acting one keeps that place through the
     expect([places(gm.state), rosterState(gm.state).roster.schedule.remaining]).toEqual([order, remaining]);
     expect(left).toEqual({ type: "moveToGrave", values: { targetId: 1, shown: true } });
   }
-  await gm.send(roster({ type: "park", memberIds: [1] }));
+  await asOlderServer(() => gm.send(roster({ type: "park", memberIds: [1] })));
   await gm.send(roster({ type: "deploy", memberIds: [1], hidden: false, timing: "normal" }));
   expect([places(gm.state), rosterState(gm.state).roster.schedule.remaining]).toEqual([order, remaining]);
   // Only the server decides that a place is worth recording.
@@ -589,4 +635,190 @@ test.each([
   await gm.send(roster({ type: "join", memberIds: [3], groupId: id }));
   const board = await stored();
   expect([places(board), rosterState(board).roster.groups[0].memberIds]).toEqual([order, [1, 2, 3]]);
+});
+
+/** A fight between the player's scout at 10 and a guard at 6. Four archers at 18, the third hidden, and two riders at 15
+ * wait in reserve, each a shared turn. */
+async function besieged() {
+  const at = await table();
+  const { gm, archer, roster, template, stored } = at;
+  const rider = await template("Rider", undefined, "creature", 12);
+  const add = (templateId: number, inReserve = true) => roster({ type: "add", templateId, inReserve });
+  const score = (instanceId: number, initiative: number) => roster({ type: "initiative", instanceId, initiative });
+  await gm.send([add(rider, false), ...Array.from({ length: 4 }, () => add(archer)), add(rider), add(rider),
+    roster({ type: "group", memberIds: [2, 3, 4, 5], name: "East gate scouts", rollerId: 2 }), roster({ type: "group", memberIds: [6, 7], name: "Watch riders", rollerId: 6 }),
+    roster({ type: "edit", instanceId: 4, hidden: true }), score(1, 6), score(2, 18), score(6, 15)]);
+  const facts = new Map([[at.scout, { role: "creature" as const, dexterity: null }], [archer, { role: "creature" as const, dexterity: 10 }], [rider, { role: "creature" as const, dexterity: 12 }]]);
+  const turns = async () => {
+    const board = rosterState(await stored());
+    return [currentSlot(board)?.id, ...board.roster.schedule.actNext, ...board.roster.schedule.remaining];
+  };
+  type Deploy = Extract<RosterRequest, { type: "deploy" }>;
+  /** Sends a deployment and holds the server to what the GM was shown for it. */
+  const deploy = async (memberIds: number[], extra: Partial<Deploy> = {}) => {
+    const command: Deploy = { type: "deploy", memberIds, timing: "normal", ...extra };
+    const shown = resolvePlacement(rosterState(gm.state), command, facts);
+    if ("refusal" in shown) throw new Error(shown.refusal);
+    await gm.send(roster(command));
+    const saved = rosterState(await stored());
+    expect([saved.roster.groups, saved.roster.schedule, places(saved)]).toEqual([shown.board.roster.groups, shown.board.roster.schedule, places(shown.board)]);
+  };
+  return { ...at, turns, deploy };
+}
+
+test("Scouts 1 and 3 of four arrive once behind the riders, one seen and one hidden, and the whole move is one entry to take back", async () => {
+  const { gm, member, roster, refuse, stored, journal, correct, advance, turns, deploy } = await besieged();
+  await deploy([6, 7], { timing: "actNext" });
+  expect(await turns()).toEqual(["actor:0", "group:2", "actor:1"]);
+
+  const command: RosterRequest = { type: "deploy", memberIds: [2, 4], timing: "actNext" };
+  const stale = roster(command);
+  await gm.send(roster({ type: "edit", instanceId: 3, privateLabel: "Bell rope" }));
+  const before = await stored();
+  const count = (await journal()).length;
+  await refuse(gm, stale);
+  await refuse(member, roster(command));
+  // Nobody jumps the queue by regrouping it, and nobody returns to wait for a better place.
+  await refuse(gm, roster({ type: "group", memberIds: [6, 1], name: "Rush", rollerId: 6 }));
+  await refuse(gm, roster({ type: "join", memberIds: [2, 4], groupId: 2 }));
+  await refuse(gm, roster({ type: "park", memberIds: [6, 7] }));
+  await refuse(gm, roster({ ...command, before: "group:2" } as RosterRequest));
+  expect(await stored()).toEqual(before);
+
+  await deploy([2, 4], { timing: "actNext" });
+  const deployed = await stored();
+  const arrived = deployed.roster!.groups.find(group => group.memberIds.includes(2))!;
+  expect(arrived).toMatchObject({ name: "East gate scouts B", memberIds: [2, 4], initiative: 18 });
+  expect(await turns()).toEqual(["actor:0", "group:2", `group:${arrived.id}`, "actor:1"]);
+  expect(await journal()).toHaveLength(count + 1);
+  expect(reserveEntries(rosterState(deployed)).map(entry => [entry.group?.name, entry.members.map(row => row.instanceId), entry.scores])).toEqual([["East gate scouts", [3, 5], [18]]]);
+  expect([3, 5].map(id => deployed.entityStates[id])).toEqual([3, 5].map(id => before.entityStates[id]));
+  await member.waitForVersion(deployed.version);
+  expect(member.state).toEqual(deployed);
+  expect([2, 4].map(id => member.state.entityStates[id].hidden)).toEqual([false, true]);
+
+  await correct(deployed.version);
+  const undone = await stored();
+  // Only the numbers already given out stay given out.
+  expect({ ...undone.roster, nextGroupId: 0 }).toEqual({ ...before.roster, nextGroupId: 0 });
+  expect(undone.entityStates).toEqual(before.entityStates);
+  await correct(deployed.version);
+  expect((await stored()).roster).toEqual(deployed.roster);
+
+  await advance();
+  await advance();
+  expect((await turns())[0]).toBe(`group:${arrived.id}`);
+  member.socket.disconnect();
+  await member.reconnect();
+  expect(member.state).toEqual(await stored());
+  await advance();
+  expect(await turns()).toEqual(["actor:1"]);
+  await advance();
+  const next = await stored();
+  expect([next.currentRound, await turns()]).toEqual([2, [`group:${arrived.id}`, "group:2", "actor:0", "actor:1"]]);
+});
+
+test("An arrival during the last turn acts before the round ends, a roll falls once, and Undo returns it blank to reserve", async () => {
+  const { gm, archer, roster, stored, correct, advance, turns, refuse, foreignPc, journal } = await besieged();
+  await gm.send([roster({ type: "add", templateId: archer, inReserve: true }), roster({ type: "add", templateId: archer, inReserve: true })]);
+  await gm.send(roster({ type: "group", memberIds: [8, 9], name: "Bridge hounds", rollerId: 8 }));
+  const pc = await foreignPc();
+  await pc.enroll();
+  await gm.send(roster({ type: "add", templateId: pc.templateId, inReserve: true }));
+  await advance();
+  expect(await turns()).toEqual(["actor:1"]);
+  const before = await stored();
+  await refuse(gm, roster({ type: "deploy", memberIds: [8, 9], timing: "actNext" }));
+  await refuse(gm, roster({ type: "deploy", memberIds: [10], timing: "normal", initiative: "roll" }));
+  await refuse(gm, roster({ type: "deploy", memberIds: [10], timing: "actNext", initiative: 12 }));
+  expect(await stored()).toEqual(before);
+
+  const count = (await journal()).length;
+  await gm.send(roster({ type: "deploy", memberIds: [8, 9], timing: "actNext", initiative: "roll", hidden: true }));
+  const rolled = await stored();
+  const [first, second] = [rolled.entityStates[8], rolled.entityStates[9]];
+  expect(first).toMatchObject({ initiativeEntered: true, hidden: true, inReserve: false });
+  expect(second.initiative).toBe(first.initiative);
+  expect(first.initiative).toBeGreaterThan(0);
+  expect(await turns()).toEqual(["actor:1", "group:3"]);
+  expect(await journal()).toHaveLength(count + 1);
+  await correct(rolled.version);
+  expect((await stored()).entityStates).toEqual(before.entityStates);
+  await correct(rolled.version);
+  expect((await stored()).entityStates).toEqual(rolled.entityStates);
+  await advance();
+  expect([(await stored()).currentRound, (await turns())[0]]).toEqual([1, "group:3"]);
+  await advance();
+  expect((await stored()).currentRound).toBe(2);
+});
+
+test("Part of a waiting turn that ties one in play arrives where its preview put it, a typed zero and a blank included", async () => {
+  const { gm, roster, stored, deploy, turns } = await besieged();
+  await gm.send(roster({ type: "initiative", instanceId: 2, initiative: 6 }));
+  await deploy([2, 3]);
+  expect(places((await stored()))).toEqual(["actor:0", "actor:1", "group:3"]);
+  await deploy([4], { initiative: 0, hidden: false });
+  expect((await stored()).entityStates[4]).toMatchObject({ initiative: 0, initiativeEntered: true, hidden: false });
+  await deploy([5], { initiative: null });
+  await deploy([6, 7]);
+  // 15 has passed at the scout’s 10. The last archer keeps the turn it was in, and blank it waits behind everyone, zero included.
+  expect(await turns()).toEqual(["actor:0", "actor:1", "group:3", "actor:4", "group:1"]);
+});
+
+test("Preparation moves two of three scouts off the opening roster and back in, and they keep everything but the turn they shared", async () => {
+  const { gm, archer, roster, stored, refuse } = await table({ start: false });
+  await gm.send([addEntity(archer), addEntity(archer), addEntity(archer)]);
+  await gm.send([roster({ type: "group", memberIds: [1, 2, 3], name: "West gate scouts", rollerId: 1 }), roster({ type: "initiative", instanceId: 1, initiative: 12 }),
+    roster({ type: "edit", instanceId: 3, hidden: true, privateLabel: "Runner" })]);
+  const before = await stored();
+  await gm.send(roster({ type: "park", memberIds: [1, 3] }));
+  const moved = await stored();
+  expect(moved.entityStates).toEqual(before.entityStates.map(row => row.instanceId === 1 || row.instanceId === 3 ? { ...row, inReserve: true } : row));
+  expect(moved.initiativeOrder).toEqual([2, 0]);
+  expect(moved.roster!.groups).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: "West gate scouts", memberIds: [2], rollerId: 2, initiative: 12 }), expect.objectContaining({ name: "West gate scouts B", memberIds: [1, 3], rollerId: 1, initiative: 12 })]));
+  await gm.send(roster({ type: "deploy", memberIds: [1, 3], timing: "normal", initiative: 9 }));
+  expect((await stored()).entityStates.map(row => [row.inReserve ?? false, row.initiative, row.hidden])).toEqual([[false, 10, false], [false, 9, false], [false, 12, false], [false, 9, true]]);
+  await refuse(gm, roster({ type: "deploy", memberIds: [1], timing: "normal" }));
+  await gm.send({ type: "startCombat", values: {} });
+  const started = await stored();
+  await refuse(gm, roster({ type: "park", memberIds: [1, 3] }));
+  expect(await stored()).toEqual(started);
+});
+
+test("Scouts split up after their turn, with another turn inserted, and the turns still owed at their count are taken once", async () => {
+  const { gm, member, archer, advance, roster, refuse, stored, correct } = await table({ start: false });
+  // Elara 10, scouts A 8 (#1, #2), Hawk 8, Orin 6. A rider and a second hawk wait in reserve.
+  await gm.send([1, 2, 3, 4].map(() => addEntity(archer)));
+  await gm.send([roster({ type: "add", templateId: archer, inReserve: true }), roster({ type: "add", templateId: archer, inReserve: true })]);
+  await gm.send([[1, 8], [2, 8], [3, 8], [4, 6], [5, 15], [6, 8]].map(([instanceId, initiative]) => roster({ type: "initiative", instanceId, initiative })));
+  await gm.send(roster({ type: "group", memberIds: [1, 2], name: "Scouts A", rollerId: 1 }));
+  await gm.send({ type: "startCombat", values: {} });
+  await gm.send({ type: "moveToGrave", values: { targetId: 3 } });
+  await advance();
+  await gm.send(roster({ type: "deploy", memberIds: [5], timing: "actNext" }));
+  await advance();
+  const before = await stored();
+  const split: RosterRequest = { type: "split", memberIds: [1, 2] };
+  await refuse(gm, roster({ ...split, reachedBy: { members: [3] } } as RosterRequest));
+  expect(await stored()).toEqual(before);
+
+  await gm.send(roster(split));
+  const apart = await stored();
+  expect(apart.roster!.schedule.reachedBy).toEqual({ members: [1, 2] });
+  await correct(apart.version);
+  expect((await stored()).roster!.schedule).toEqual(before.roster!.schedule);
+  await correct(apart.version);
+  expect((await stored()).roster!.schedule).toEqual(apart.roster!.schedule);
+
+  await gm.send({ type: "restoreFromGrave", values: { targetId: 3, hp: 5 } });
+  await gm.send(roster({ type: "deploy", memberIds: [6], timing: "normal" }));
+  const taken: number[] = [];
+  while ((await stored()).currentRound === 1) {
+    await advance();
+    taken.push(...currentSlot(rosterState(await stored()))!.memberIds);
+  }
+  expect(taken).toEqual([3, 6, 4, 5]);
+  await member.waitForVersion(gm.state.version);
+  expect(member.state).toEqual(gm.state);
 });

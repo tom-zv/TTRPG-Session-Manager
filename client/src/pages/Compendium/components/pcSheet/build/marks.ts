@@ -88,6 +88,8 @@ export type MarkContext = {
   detached?: readonly DetachedCounter[];
   /** Set-aside decisions that are an Ability Score Improvement line: they are answered by a feat, never by adding the line. */
   feats?: ReadonlySet<string>;
+  /** The parts the background prints none of: an answer to one is the standard one. */
+  owed?: readonly BackgroundPart[];
 };
 
 /** A custom origin is typed: no link, and not a link the viewer cannot see (a redacted one keeps its book). */
@@ -159,7 +161,7 @@ export function customMarks(source: MarkSource, context: MarkContext): CustomMar
   const background = build.background;
   if (background && (background.catalogId !== undefined || background.book !== undefined)) {
     for (const part of ["abilities", "feat", "proficiencies"] as const) {
-      if (!hasCustomPart(background.custom, part)) continue;
+      if (!hasCustomPart(background.custom, part) || context.owed?.includes(part)) continue;
       marks.push({ decision: `origin:background:${part}`, kind: "customized", stop: "origin", label: customPartLabel(build, background, part), back: { kind: "standard", part } });
     }
   }

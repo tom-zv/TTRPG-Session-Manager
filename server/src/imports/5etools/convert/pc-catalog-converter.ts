@@ -22,9 +22,13 @@ import { embeddedStatblocks, type EmbeddedStatblock } from "./embeddedStatblocks
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntry, renderEntryBlocks, type RenderOptions } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { FEATURE_BENEFITS } from "./featureBenefits.js";
-import { applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, vitalGrants } from "./resourceGrants.js";
+import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
+import { FEATURE_BENEFITS, type FeaturePick, type PickPool } from "./featureBenefits.js";
+import {
+  applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, reviewedCost, vitalGrants, withPrintedClassPool,
+} from "./resourceGrants.js";
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
+import { printedUses } from "./printedUses.js";
 import { reviewedPayments } from "./spellPayments.js";
 import { initiateWithSlot, invocationCondition, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
@@ -666,6 +670,10 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
       proficiencies.push(...CURATED_LANGUAGES[context.row.key](context));
       continue;
     }
+    if (kind === "language" && !phase && printsBookLanguages(raw, context.row)) {
+      proficiencies.push(...commonAndOne(context));
+      continue;
+    }
     if (kind === "save" && !phase && resilientSave(raw, context.row)) continue;
     const entries = asArray(raw[field] ?? raw[alternate]);
     if (kind === "tool" && !phase && Object.hasOwn(TOOL_PACKAGES, context.row.key)) {
@@ -927,7 +935,7 @@ function skillList(text: string): string[] | undefined {
  * later level's own feature. A pick that may also take a tool or another benefit stays text.
  */
 function featureSkillChoices(raw: UpstreamRecord, context: NormalizeContext): void {
-  if (Object.hasOwn(CURATED_TRAINING, context.row.key) || Object.hasOwn(FEATURE_BENEFITS, context.row.key)) return;
+  if (Object.hasOwn(CURATED_TRAINING, context.row.key) || picksSkills(context.row.key)) return;
   const { choices } = context.row.content;
   let expertise = choices.some(choice => choice.kind === "expertise");
   let skillPick = choices.some(choice => choice.kind === "skill");
@@ -1040,9 +1048,50 @@ const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => v
   "classFeature:protector|cleric|xphb|1|xphb": context => addFixed(context, { kind: "weapon", value: "martial", label: "Martial" }, { kind: "armor", value: "heavy", label: "Heavy" }),
 };
 
+/** A reviewed skill pick replaces the one read from the text. */
+const picksSkills = (key: string): boolean => [...FEATURE_BENEFITS[key]?.picks ?? [], ...FEATURE_BENEFITS[key]?.instead ?? []]
+  .some(({ from }) => from.some(pool => pool === "anySkill" || (typeof pool === "object" && "skills" in pool)));
+
+const TOOL_POOLS = { anyArtisansTool: "artisan's tools", anyGamingSet: "gaming sets", anyTool: "tools" } as const;
+
+/** The typed values of one reviewed pool, in the option's edition. A list the edition lacks is reported. */
+function pickValues(pool: PickPool, context: NormalizeContext): PcCatalogValue[] {
+  if (pool === "anySkill") return skills.map(skill => typedSkill(skill));
+  if (typeof pool === "object") {
+    if ("languages" in pool) return pool.languages.map(label => ({ category: "language", value: `language:${pcTrainingKey(label)}`, label }));
+    return "skills" in pool ? pool.skills.map(skill => typedSkill(skill))
+      : pool.saves.map(ability => ({ category: "save", value: `save:${ability}`, label: ABILITY_NAMES[ability] }));
+  }
+  const values = pool === "anyLanguage" ? poolFor("language", "any", context)
+    : poolFor("tool", pool === "anyTool" ? "any" : pool, context);
+  if (!values?.length) context.unsupported(`No ${pool === "anyLanguage" ? "languages" : TOOL_POOLS[pool]} to choose from in this edition.`);
+  return values ?? [];
+}
+
+const typedIdentity = (value: PcCatalogValue): string => {
+  const kind = value.category as PcCatalogProficiency["kind"];
+  return pcFixedIdentity({ kind, value: value.value.slice(kind.length + 1), label: value.label });
+};
+
+/** One reviewed pick. A pick of skills alone stays a skill choice; any other is typed, each value with its destination. */
+function reviewedPick(
+  { key, label, count = 1, from, edition, untrained }: FeaturePick, own: ReadonlySet<string>, context: NormalizeContext,
+): PcCatalogImportRow["content"]["choices"][number] | undefined {
+  const [only] = from;
+  if (from.length === 1 && typeof only === "object" && "skills" in only) {
+    return { kind: "skill", key, label, count, values: valuesOf([...only.skills]) };
+  }
+  if (from.length === 1 && only === "anySkill") return { kind: "skill", key, label, count, values: valuesOf(skills) };
+  const scoped = edition ? { ...context, poolEdition: edition } : context;
+  const values = uniqueBy(from.flatMap(pool => pickValues(pool, scoped)), value => value.value)
+    .filter(value => !own.has(typedIdentity(value)))
+    .map(value => untrained ? { ...value, eligibility: "untrained" as const } : value);
+  return values.length < count ? undefined : { kind: "proficiency", key, label, count, values };
+}
+
 /**
  * A reviewed feature's benefits by catalog key (`featureBenefits.ts`, 15): fixed training, a substitute for each named
- * grant held before the option, picks in the option's edition, fixed defenses and an attunement limit. A pool that the
+ * grant held before the option, picks in the option's edition, permanent defenses and senses and an attunement limit. A pool that the
  * edition cannot list leaves its pick out and says so.
  */
 function featureBenefits(context: NormalizeContext): void {
@@ -1050,36 +1099,64 @@ function featureBenefits(context: NormalizeContext): void {
   if (!benefit) return;
   const { metadata, choices } = context.row.content;
   if (benefit.fixed) addFixed(context, ...benefit.fixed.map(entry => ({ ...entry })));
-  const artisan = () => {
-    const values = poolFor("tool", "anyArtisansTool", context);
-    if (!values?.length) context.unsupported("No artisan's tools to choose from in this edition.");
-    return values ?? [];
-  };
+  const own = new Set((benefit.fixed ?? []).map(pcFixedIdentity));
   for (const { grantId, key, label, from } of benefit.instead ?? []) {
     const primary = benefit.fixed?.find(entry => entry.grantId === grantId);
     if (!primary) continue;
-    const values = (from === "anyArtisansTool" ? artisan() : from.map(ability => ({ category: "save" as const, value: `save:${ability}`, label: ABILITY_NAMES[ability] })))
-      .filter(value => pcFixedIdentity({ kind: primary.kind, value: value.value.slice(primary.kind.length + 1), label: value.label }) !== pcFixedIdentity(primary))
+    const values = from.flatMap(pool => pickValues(pool, context))
+      .filter(value => typedIdentity(value) !== pcFixedIdentity(primary))
       .map(value => ({ ...value, eligibility: "untrained" as const }));
     if (values.length) choices.push({ kind: "proficiency", key, label, count: 1, substituteFor: grantId, values });
   }
-  if (benefit.toolPick) {
-    const values = artisan();
-    if (values.length) choices.push({ kind: "proficiency", key: benefit.toolPick.key, label: benefit.toolPick.label, count: 1, values });
+  for (const pick of benefit.picks ?? []) {
+    const choice = reviewedPick(pick, own, context);
+    if (choice) choices.push(choice);
   }
-  if (benefit.skillPick) {
-    const { key, label, from } = benefit.skillPick;
-    choices.push({ kind: "skill", key, label, count: 1, values: valuesOf([...from]) });
+  for (const key of benefit.expertisePicks ?? []) {
+    const choice = choices.find(entry => entry.key === key);
+    if (choice?.kind === "proficiency") choice.values = choice.values.map(value => ({ ...value, rank: "expertise" }));
+    else context.unsupported(`Reviewed Expertise names no choice "${key}".`);
   }
-  for (const { category, value } of benefit.defenses ?? []) {
+  for (const { category, value, conditionNote } of benefit.defenses ?? []) {
     const defenses = metadata.defenses ?? [];
     const grantId = `${category}-${pcTrainingKey(value)}`;
-    if (!defenses.some(entry => entry.grantId === grantId)) metadata.defenses = [...defenses, { category, value, grantId }];
+    if (!defenses.some(entry => entry.grantId === grantId)) {
+      metadata.defenses = [...defenses, { category, value, grantId, ...(conditionNote ? { conditionNote } : {}) }];
+    }
+  }
+  for (const sense of benefit.senses ?? []) {
+    (metadata.senseEffects ??= []).push({ ...sense, grantId: `${sense.sense}-${sense.mode}` });
   }
   if (benefit.attunementLimit !== undefined) metadata.attunementLimit = benefit.attunementLimit;
 }
 
 const COMMON: PcCatalogProficiency = { kind: "language", value: "common", label: "Common" };
+
+const college = (name: string) => [1, 2, 3].map(position => `spells-named-${name}-${position}`);
+
+/** What a background's text leaves open in the feat it grants, by catalog key (reviewed): the record only names the feat. */
+const GRANTED_PACKAGES: Readonly<Record<string, readonly string[]>> = {
+  "background:astral drifter|aag": ["spells-named-cleric-spells"],
+  "background:lorehold student|scc": college("lorehold"),
+  "background:prismari student|scc": college("prismari"),
+  "background:quandrix student|scc": college("quandrix"),
+  "background:silverquill student|scc": college("silverquill"),
+  "background:witherbloom student|scc": college("witherbloom"),
+};
+
+/** Common, and one standard language asked once. */
+function commonAndOne(context: NormalizeContext): PcCatalogProficiency[] {
+  const values = poolFor("language", "anyStandard", context);
+  if (values) context.row.content.choices.push({ kind: "proficiency", key: "language-1-anyStandard", label: "Choose language proficiencies", count: 1, values });
+  return [COMMON];
+}
+
+/**
+ * A species printed under the later books' shared rules (`lineage: "VRGR"`: Van Richten's, Fizban's, Monsters of the
+ * Multiverse) takes its languages from them: Common and one other. Its own record lists none.
+ */
+const printsBookLanguages = (raw: UpstreamRecord, row: PcCatalogImportRow) =>
+  row.kind === "species" && raw.lineage === "VRGR" && raw.languageProficiencies === undefined;
 
 /**
  * Languages the text reader cannot state, by catalog key (owner, Q38). Each replaces the row's language entries, so
@@ -1087,11 +1164,7 @@ const COMMON: PcCatalogProficiency = { kind: "language", value: "common", label:
  */
 const CURATED_LANGUAGES: Readonly<Record<string, (context: NormalizeContext) => PcCatalogProficiency[]>> = {
   // Common and one standard language, asked once. The national variant stays in the description for manual adjustment.
-  "species:human (ixalan)|psx": context => {
-    const values = poolFor("language", "anyStandard", context);
-    if (values) context.row.content.choices.push({ kind: "proficiency", key: "language-1-anyStandard", label: "Choose language proficiencies", count: 1, values });
-    return [COMMON];
-  },
+  "species:human (ixalan)|psx": commonAndOne,
   "species:kor|psz": () => [COMMON, { kind: "language", value: pcTrainingKey("Kor Silent Speech"), label: "Kor Silent Speech" }],
 };
 
@@ -1809,6 +1882,40 @@ function levelClause(value: unknown): PcPrerequisiteClause | undefined {
   };
 }
 
+/** What each spellcasting field's feats print. 2014 asks for a spell, 2024 for one of the two features. */
+const SPELLCASTING_PHRASES: Readonly<Record<string, string>> = {
+  spellcasting: "Ability to cast at least one spell",
+  spellcasting2020: "Spellcasting or Pact Magic",
+  spellcastingFeature: "Spellcasting feature",
+};
+
+/** A linked record's printed name. A third UID part is what the book prints, down to the choice it needs. */
+function prerequisiteName(uid: string, name: string): string {
+  return displayName(titleCase(uid.split("|")[2]?.trim() || name)).replace(SMALL_WORDS, word => word.toLowerCase());
+}
+
+/** Capital first letters, keeping the hyphen of "Half-Elf" that `titleCase` drops. */
+const capitalise = (value: string): string => value.replace(/\b\w/g, char => char.toUpperCase());
+
+/** A species or background requirement recorded as fields. Only a tagged display text names a printing. */
+function describedPrerequisite(kind: PcCatalogKind, entry: UpstreamRecord, addText: (value: string) => string): string | undefined {
+  const printed = text(entry.displayEntry);
+  const name = text(entry.name);
+  const subrace = text(entry.subrace);
+  const label = printed ? addText(printed)
+    : !name ? undefined
+    : subrace ? `${capitalise(subrace)} ${name.toLowerCase()}`
+    : capitalise(name);
+  return label && kind === "background" ? `${label} background` : label;
+}
+
+/** The feat category a pick needs, or forbids a second of. */
+function categoryPrerequisite(codes: string[], excluded: boolean): string {
+  const words = codes.map(code => FAMILY_WORDS[code] ?? code).join(" or ");
+  const feats = /feat$/i.test(words) ? words : `${words} feat`;
+  return excluded ? `no other ${feats}` : `requires ${/^[aeiou]/i.test(feats) ? "an" : "a"} ${feats}`;
+}
+
 /**
  * The rendered prerequisite sections and, beside them, one rule branch per original alternative,
  * built from the resolved upstream before any text is flattened. A branch keeps every reference
@@ -1861,14 +1968,17 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): { sect
         if (groups.length) parts.push(groups.join(" or "));
       } else if (key.toLowerCase().startsWith("spellcasting") || key === "pact") {
         guidance(key, value);
-        if (value) parts.push(key === "pact" ? `Pact of the ${titleCase(String(value))}` : "Spellcasting");
+        if (value) parts.push(key === "pact" ? `Pact of the ${titleCase(String(value))}` : SPELLCASTING_PHRASES[key] ?? "Spellcasting");
       } else if (kind && kind !== "lineage") {
         guidance(key, value);
-        const names = strings(value).flatMap(uid => {
-          const target = decodeUid(kind, uid);
+        const names = asArray(value).flatMap(entry => {
+          if (isRecord(entry)) return describedPrerequisite(kind, entry, addText) ?? [];
+          const uid = text(entry);
+          const target = uid ? decodeUid(kind, uid) : undefined;
+          if (!uid || !target) return [];
           const position = context.reference("mention", kind, uid);
-          if (target && position !== undefined) requires.push(position);
-          return target ? [displayName(titleCase(target.name)).replace(SMALL_WORDS, word => word.toLowerCase())] : [];
+          if (position !== undefined) requires.push(position);
+          return [prerequisiteName(uid, target.name)];
         });
         if (names.length) parts.push(names.join(" or "));
       } else if (key === "spell") {
@@ -1878,9 +1988,12 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): { sect
           return label ? [addText(label)] : [];
         });
         if (labels.length) parts.push(labels.join(" or "));
+      } else if ((key === "featCategory" || key === "exclusiveFeatCategory") && strings(value).length) {
+        guidance(key, value);
+        parts.push(categoryPrerequisite(strings(value), key === "exclusiveFeatCategory"));
       } else if (key === "proficiency") {
         guidance(key, value);
-        const labels = records(value).flatMap(group => Object.entries(group).map(([type, name]) => `${String(name)} ${type} proficiency`));
+        const labels = records(value).flatMap(group => Object.entries(group).map(([type, name]) => `${String(name)} ${type === "weaponGroup" ? "weapon" : type} proficiency`));
         if (labels.length) parts.push(labels.join(" or "));
       } else {
         const labels = asArray(value).flatMap(entry => {
@@ -2207,6 +2320,12 @@ function normalizeRow(
   }
 
   const { metadata } = row.content;
+  // Read from the record before any source is left out: a printed feat this catalog lacks is not owed.
+  if (row.kind === "background") {
+    const owes = [...(raw.ability === undefined ? ["abilities" as const] : []), ...(raw.feats === undefined ? ["feat" as const] : [])];
+    if (owes.length) metadata.owes = owes;
+    if (Object.hasOwn(GRANTED_PACKAGES, row.key)) metadata.grantedPackages = [...GRANTED_PACKAGES[row.key]];
+  }
   normalizeDefenses(raw, context);
   if (!variantPositions.length || records(raw.additionalSpells).length <= 1) normalizeSpells(raw, context);
   if (school) row.content.choices.push(...school.choices);
@@ -2225,9 +2344,10 @@ function normalizeRow(
     if (spellcastingAbility) metadata.spellcastingAbility = spellcastingAbility;
   }
   if (row.kind === "class") {
-    const resources = normalizeClassResources(raw);
     const progression = new Set(row.references.flatMap(ref =>
       ref.relation === "progression" && index.has(ref.target.key) ? [ref.target.key] : []));
+    const resources = withPrintedClassPool(
+      row.key, normalizeClassResources(raw), progression, key => index.has(key), context.unsupported);
     applyClassRecovery(row.key, resources, progression, context.unsupported);
     if (resources) metadata.resources = resources;
     const primaryAbilities = normalizePrimaryAbilities(raw);
@@ -2252,6 +2372,7 @@ function normalizeRow(
   CURATED_TRAINING[row.key]?.(context);
   featureBenefits(context);
   resourceGrants(row.key, metadata, raw.entries, context.unsupported);
+  printedUses({ key: row.key, kind: row.kind, name: row.name, entries: raw.entries }, metadata);
   const diceSource = FEATURE_DICE_COLUMNS[row.key];
   const diceConflict = awards.diceConflicts.get(row.key);
   if (diceSource && diceConflict) {
@@ -2569,7 +2690,10 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   const plan: PcCatalogImportPlan = { counts, rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [] };
   const raw = readRows(inputs, plan);
   resolveRows(raw, filter, plan);
-  const expanded = raw.flatMap(row => [row, ...expandVersions(row, plan, filter)]);
+  const expanded = raw.flatMap(row => [row, ...expandVersions(row, plan, filter)]).map(input => {
+    const correct = FIELD_CORRECTIONS[input.identity.key];
+    return correct ? { ...input, normalized: correct(input.normalized) } : input;
+  });
   const index = new Map<string, InputRow>();
   const kept = new Set<string>();
   const variants = new Map<string, InputRow[]>();
@@ -2732,12 +2856,29 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
 
   const classResources = plan.rows.flatMap(row => row.kind === "class" ? row.content.metadata.resources ?? [] : []);
+  // A kept subclass printing on another class reuses features written for a class this selection leaves out. Their Channel
+  // Divinity is that of the class the subclass is on.
+  const borrowedClass = (feature: string) => plan.rows.find(row => {
+    if (row.kind !== "subclass") return false;
+    const reached = new Set<string>();
+    const reaches = (from: PcCatalogImportRow): boolean => from.references.some(({ relation, target }) => {
+      if (relation !== "progression" && relation !== "feature") return false;
+      if (target.key === feature) return true;
+      const next = planned.get(target.key);
+      if (!next || reached.has(next.key)) return false;
+      reached.add(next.key);
+      return reaches(next);
+    });
+    return reaches(row);
+  })?.references.find(reference => reference.relation === "parent")?.target.key;
   for (const row of plan.rows) {
     const raw = index.get(row.key)?.normalized;
-    if (!raw?.consumes) continue;
-    const owner = parentOf("classFeature", raw);
-    const resources = owner ? planned.get(owner.key)?.content.metadata.resources : row.kind === "optionalFeature" ? classResources : undefined;
-    const links = consumption(row.key, raw.featureType, raw.consumes, resources ?? [],
+    const consumes = raw && reviewedCost(row.key, raw.consumes);
+    if (!raw || !consumes) continue;
+    let ownerKey = parentOf("classFeature", raw)?.key;
+    if (ownerKey && !planned.has(ownerKey) && isRecord(consumes) && consumes.name === "Channel Divinity") ownerKey = borrowedClass(row.key);
+    const resources = ownerKey !== undefined ? planned.get(ownerKey)?.content.metadata.resources : row.kind === "optionalFeature" ? classResources : undefined;
+    const links = consumption(row.key, raw.featureType, consumes, resources ?? [],
       provider => planned.get(provider)?.content.metadata.resources, message => plan.unsupported.push({ label: row.key, message }));
     if (links) row.content.metadata.consumes = links;
   }

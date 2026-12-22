@@ -1,7 +1,7 @@
 import type { EffectDuration, EffectTiming } from "shared/DTO/effects/types.js";
 import type { RosterState, TurnKey, TurnSlot } from "./rosterTypes.js";
 import {
-  currentSlot, extraSlotId, isExtraTurn, rankOfCount, replayTurn, slotEntered, slotRank, storedCursor, turnCursor, turnKeys, turnSlots, turnStatus,
+  currentSlot, cursorKeys, extraSlotId, isExtraTurn, rankOfCount, replayTurn, slotEntered, slotRank, storedCursor, turnCursor, turnKeys, turnSlots, turnStatus,
 } from "./turnSlots.js";
 
 export interface EffectClock {
@@ -102,6 +102,9 @@ export interface BuriedTurn {
   blank?: boolean;
   /** Turns at the same count that come first, including the dead and earlier group mates. */
   ahead: TurnKey[];
+  /** Who had reached this count before a turn still owed there, where `ahead` does not say so. It decides
+   * whether the round has passed the turn, never the order it is counted in. */
+  behind?: TurnKey[];
   round: number;
   boundary: EffectTiming["boundary"];
 }
@@ -144,11 +147,14 @@ export function roundCursor(board: RosterState) {
   const { interrupted, occurrence } = board.roster.schedule;
   const current = currentSlot(board);
   if (!current) return undefined;
-  const { id, reached } = turnCursor(board, current);
+  const { id, reached, place } = turnCursor(board, current);
   const slot = turnSlots(board).find(item => item.id === id);
-  if (occurrence) return { id, slot, initiative: reached ?? 0, rank: rankOfCount(reached) };
+  // Once that turn changed hands it is known by those who took it, while any of them is in play.
+  const held = place?.members.some(key => turnSlots(board).some(item => turnKeys(item).includes(key)));
+  const keys = place ? held ? place.members : undefined : slot && turnKeys(slot);
+  if (occurrence) return { id, slot, keys, initiative: reached ?? 0, rank: rankOfCount(reached) };
   const { initiative } = interrupted ?? current;
-  return { id, slot, initiative, rank: slot && slotRank(board, slot) === Number.NEGATIVE_INFINITY ? Number.NEGATIVE_INFINITY : initiative };
+  return { id, slot, keys, initiative, rank: slot && slotRank(board, slot) === Number.NEGATIVE_INFINITY ? Number.NEGATIVE_INFINITY : initiative };
 }
 
 /** The count to compare a new turn with. With nobody left to act, it is how far the round had come. */
@@ -169,7 +175,7 @@ function passed(turn: BuriedTurn, board: RosterState) {
   // A record from before blanks were marked compares the stored numbers, as it did then.
   const reached = turn.blank === undefined ? cursor.initiative : cursor.rank;
   if (reached !== rankOf(turn)) return reached < rankOf(turn);
-  return !!cursor.slot && !turnKeys(cursor.slot).some(key => turn.ahead.includes(key));
+  return !!cursor.keys && !cursor.keys.some(key => turn.ahead.includes(key) || turn.behind?.includes(key));
 }
 
 /** Everyone ahead in the tie, also through other dead members. */
@@ -214,6 +220,13 @@ export function buriedTurn(board: RosterState, key: TurnKey): BuriedTurn | null 
     ahead, round: board.currentRound, boundary: "start" };
   const status = slot && turnStatus(board, slot.id);
   if (status === "current") return { ...turn, boundary: "end" };
+  // As in the schedule, whoever took the turn that reached the count comes before one still owed there.
+  const current = status && status !== "spent" ? currentSlot(board) : undefined;
+  const cursor = current && turnCursor(board, current);
+  if (cursor && rankOfCount(cursor.reached) === slotRank(board, slot!)) {
+    const behind = cursorKeys(board, cursor).filter(member => !ahead.includes(member));
+    if (behind.length) turn.behind = behind;
+  }
   const waiting = status ? status !== "spent" : !board.roster.schedule.away?.some(item => item.key === key && item.spent) && !passed(turn, board);
   return waiting ? turn : { ...turn, round: turn.round + 1 };
 }

@@ -3,7 +3,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuildSave, PcFeature, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { clampScore, pcAbilityAward, pcReleaseAbilityAnswers, pcReleaseDroppedIncreases } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
-import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { pcConstitutionHitPoints, pcLostFeaturePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { constitutionVitals } from "../build/useConstitutionVitals.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -48,7 +48,8 @@ export function useHeldVitals(feature: PcFeature, option: PcCatalogOptionDetail 
     const hp = pcConstitutionHitPoints(sheet.entity.hp, sheet.build, next.build, sheet.entity.abilityScores.con, next.entity.abilityScores.con);
     if (hp === sheet.entity.hp) return undefined;
     const vitals = constitutionVitals(sheet, next, NO_ANSWERS, hp);
-    const scoresOnly = result.requests.every(request => request.keys.every(line => /^\d+:(abilityIncrease|save):/.test(line)));
+    // A feature held for an answer that goes can give points back, which only the save reads.
+    const scoresOnly = pcLostFeaturePicks(sheet.build, next.build).length === 0 && result.requests.every(request => request.keys.every(line => /^\d+:(abilityIncrease|save):/.test(line)));
     return { vitals, confirm: scoresOnly ? (change: PcBuildSave) => vitals.confirm(change) : undefined };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `result`
   }, [sheet, feature, option, key]);

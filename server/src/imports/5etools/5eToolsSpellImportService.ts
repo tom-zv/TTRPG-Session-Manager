@@ -24,6 +24,7 @@ import {
   type SpellClassLookup,
   type SpellListLookup,
 } from "src/imports/5etools/convert/spell-converter.js";
+import type { Replacements } from "./convert/replacements.js";
 import { spellDbToInput } from "src/api/compendium/spells/spellTransformer.js";
 import type { FiveEToolsImportMode } from "./5eToolsEntityImportService.js";
 
@@ -35,6 +36,8 @@ export interface FiveEToolsSpellImportOptions {
   classLookup?: SpellClassLookup;
   /** Without it, only spells that name their own classes get spell lists. */
   listLookup?: SpellListLookup;
+  /** Moves references to records the import leaves out. */
+  replacements?: Replacements;
   /** The upstream commit, or a hash of the input. */
   revision?: string;
 }
@@ -145,7 +148,7 @@ export async function import5eToolsSpells(
   for (const raw of spells) {
     const label = { name: typeof raw.name === "string" ? raw.name : "(unnamed)", source: typeof raw.source === "string" ? raw.source : undefined };
     try {
-      const payload = transform5eToolsSpell(raw, options.classLookup);
+      const payload = transform5eToolsSpell(raw, options.classLookup, options.replacements);
       const written = await retryRename(() =>
         withTransaction(dnd5ePool, connection => writeSpell(connection, raw, payload, options), "READ COMMITTED"));
       summary[written.status] += 1;

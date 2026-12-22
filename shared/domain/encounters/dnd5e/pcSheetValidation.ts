@@ -119,12 +119,12 @@ const origin = object<PcOrigin>({
 /** A class, subclass, species or background of the build: linked, it carries its stored answers, `[]` when none (10-cut). */
 const buildOrigin: Check = (value, path) => origin(value, path)
   ?? (isInput(value) && value.catalogId !== undefined && value.choices === undefined ? issue(`${path}.choices`, "Expected the answers this origin stores.") : undefined);
-/** A class, subclass, species or background of the build: what a feature acquired for a choice names. */
-const buildOriginRef = matches(value => {
+/** What a feature acquired for a choice names: a class, subclass, species, background or another feature. */
+const pickOwnerRef = matches(value => {
   if (value === "species" || value === "background") return true;
   const { kind, id } = typeof value === "string" ? parsePcOriginRef(value) : { kind: "", id: "" };
-  return (kind === "class" || kind === "subclass") && localId(id);
-}, "Expected a class, subclass, species or background.");
+  return (kind === "class" || kind === "subclass" || kind === "feature") && localId(id);
+}, "Expected a class, subclass, species, background or feature.");
 
 const byLevel = (check: Check) => list(check, PC_LIMITS.level, 1);
 const progressionTable = byLevel(amount);
@@ -181,7 +181,7 @@ const feature = object<PcFeature>({
   acquiredAtLevel: optional(integer(1, PC_LIMITS.level)),
   extra: optional(flag),
   classId: optional(id),
-  from: optional(object<NonNullable<PcFeature["from"]>>({ ref: buildOriginRef, choice: id })),
+  from: optional(object<NonNullable<PcFeature["from"]>>({ ref: pickOwnerRef, choice: id })),
   combatManeuver: optional(flag),
   choices: featureChoices,
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),

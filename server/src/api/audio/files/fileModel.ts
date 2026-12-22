@@ -58,6 +58,7 @@ export async function updateAudioFile(
   fileId: number,
   params: {
     name?: string;
+    icon?: string | null;
     rel_path?: string;
     url?: string | null;
     duration?: number;
@@ -69,6 +70,11 @@ export async function updateAudioFile(
   if (params.name !== undefined) {
     updateFields.push("name = ?");
     fields.push(params.name);
+  }
+
+  if (params.icon !== undefined) {
+    updateFields.push("icon = ?");
+    fields.push(params.icon);
   }
 
   if (params.rel_path !== undefined) {

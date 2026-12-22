@@ -1,0 +1,113 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { beforeEach, expect, it, vi } from "vitest";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { audioCollection, audioFile, controlSources, liveHowls, resolveAndLoad } from "src/test/audio.js";
+import { resetFakeHowls } from "src/test/fakes/howler.js";
+import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testUser } from "src/test/render.js";
+import { AudioProvider } from "../../services/AudioService/index.js";
+import { resolveAudioSource } from "../../services/AudioService/utils/pathResolvers.js";
+import SoundCollectionsPanel from "./SoundCollectionsPanel.js";
+
+vi.mock("howler", async () => (await import("src/test/fakes/howler.js")).howlerModule);
+vi.mock("../../services/AudioService/utils/pathResolvers.js", () => ({ resolveAudioSource: vi.fn() }));
+
+const sound = (id: number, name: string) => audioFile(id, { name, audioType: "sfx" });
+const layer = (id: number, name: string, active: boolean) => audioFile(id, { name, audioType: "ambience", active });
+const named = (name: string, collection: ReturnType<typeof audioCollection>) => ({ ...collection, name });
+
+const boards = [
+  named("Doors", audioCollection(1, "sfx", [sound(11, "Door creaks"), sound(12, "Latch clicks")])),
+  named("Beasts", audioCollection(2, "sfx", [sound(13, "Wolves howl")])),
+];
+const scenes = [
+  named("Forest", audioCollection(3, "ambience", [layer(21, "Birds", true), layer(22, "Brook", false)])),
+  named("Harbour", audioCollection(4, "ambience", [layer(23, "Gulls", true)])),
+];
+
+beforeEach(async () => {
+  localStorage.clear();
+  installLayoutApis();
+  resetFakeHowls();
+  controlSources(vi.mocked(resolveAudioSource));
+  server.use(
+    http.get("/api/audio/collections/:type", ({ params }) => json(params.type === "sfx" ? boards : scenes)),
+    http.get("/api/audio/collections/:type/:id", ({ params }) =>
+      json([...boards, ...scenes].find((collection) => collection.id === Number(params.id)))),
+  );
+  renderWithProviders(
+    <KeyboardShortcutsProvider><AudioProvider><SoundCollectionsPanel /></AudioProvider></KeyboardShortcutsProvider>,
+    { route: "/sound-manager", user: testUser() },
+  );
+  await screen.findByRole("button", { name: "Play Forest" });
+});
+
+const deck = (name: string) => within(screen.getByRole("region", { name }));
+
+it("keeps the running scene stoppable while another scene is on show", async () => {
+  const user = userEvent.setup();
+  const ambience = deck("Ambience");
+  await user.click(ambience.getByRole("button", { name: "Play Forest" }));
+  await act(resolveAndLoad);
+  expect(ambience.getByText("Playing 1 of 2 layers")).toBeVisible();
+
+  await user.click(ambience.getByRole("tab", { name: "Harbour" }));
+  expect(await ambience.findByText("Starts with 1 of 1 layer")).toBeVisible();
+  const running = within(ambience.getByRole("group", { name: "Running scene" }));
+  await user.click(running.getByRole("button", { name: "Stop Forest" }));
+  await waitFor(() => expect(ambience.queryByRole("group", { name: "Running scene" })).toBeNull());
+  expect(ambience.getByRole("button", { name: "Play Harbour" })).toBeVisible();
+});
+
+it("stops every sound, including those of a board no longer on show", async () => {
+  const user = userEvent.setup();
+  const soundboard = deck("Soundboard");
+  await user.click(await soundboard.findByRole("button", { name: "Play Door creaks" }));
+  await user.click(soundboard.getByRole("tab", { name: /Beasts/ }));
+  await user.click(await soundboard.findByRole("button", { name: "Play Wolves howl" }));
+  await act(resolveAndLoad);
+
+  await user.click(soundboard.getByRole("button", { name: "Stop 2 sounds" }));
+  expect(liveHowls()).toEqual([]);
+  expect(soundboard.queryByRole("button", { name: /^Stop \d/ })).toBeNull();
+});
+
+it("finds a scene by part of its name and opens it from the keyboard", async () => {
+  const user = userEvent.setup();
+  const ambience = deck("Ambience");
+  // Focused directly: in jsdom's zero-size layout the panel separator catches every press.
+  act(() => ambience.getByRole("searchbox", { name: "Find a scene" }).focus());
+  await user.keyboard("harb{Enter}");
+  expect(await ambience.findByRole("button", { name: "Play Harbour" })).toBeVisible();
+  expect(ambience.queryByRole("tab", { name: "Forest" })).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(ambience.getByRole("tab", { name: "Harbour" })).toHaveAttribute("aria-selected", "true");
+  await user.keyboard("{ArrowDown}{ArrowUp}");
+  expect(ambience.getByRole("tab", { name: "Forest" })).toHaveFocus();
+});
+
+it("saves a sound's icon as none, and as following the name again", async () => {
+  const user = userEvent.setup();
+  const sent: unknown[] = [];
+  server.use(http.put("/api/audio/files/11", async ({ request }) => {
+    const body = await request.json() as { icon: string | null };
+    sent.push(body);
+    boards[0].items![0] = { ...sound(11, "Door creaks"), position: 0, icon: body.icon ?? undefined };
+    return json({ ...boards[0].items![0], folderId: 1 });
+  }));
+  const choose = async (choice: string) => {
+    await user.click(await deck("Soundboard").findByRole("button", { name: "Actions for Door creaks" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: choice }));
+    await user.click(dialog.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  await choose("No icon");
+  await choose("Automatic");
+  expect(sent).toEqual([{ icon: "none" }, { icon: null }]);
+});

@@ -1,39 +1,33 @@
 /* A soundboard pad. Layers, bottom to top: the progress fill (0), the play/stop button stretched
    over the pad (1), and the content rows (2). The rows let clicks through to the button except on
-   the slider and the actions menu. */
+   the slider and the actions menu. Colour marks playing only; at rest a pad is a hairline box. */
 .pad {
-  --pad-accent: var(--deck-accent);
-
   position: relative;
   display: flex;
+  flex: none;
   flex-direction: column;
   justify-content: space-between;
-  block-size: 72px;
-  padding: 0.375rem 0.25rem 0.375rem 0.75rem;
+  inline-size: var(--pad-width);
+  block-size: var(--pad-height);
+  padding: 0.25rem 0.125rem 0.5rem 0.75rem;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
   isolation: isolate;
   transition:
     background-color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease,
-    box-shadow var(--transition-fast) ease,
-    transform var(--transition-fast) ease;
-}
-
-.pad[data-type="macro"] {
-  --pad-accent: var(--audio-type-color-highlight);
+    border-color var(--transition-fast) ease;
 }
 
 .pad:hover {
   border-color: var(--border-color);
-  background: var(--bg-hover);
+  background: var(--bg-tertiary);
 }
 
-/* Pressing the pad (not its slider or menu) gives it a little. */
+/* Pressing the pad, not its slider or menu. */
 .pad:has(.trigger:active) {
-  transform: scale(0.98);
+  background: var(--bg-hover);
 }
 
 .pad[data-selected] {
@@ -42,15 +36,16 @@
 }
 
 .pad[data-playing] {
-  border-color: color-mix(in srgb, var(--pad-accent) 75%, transparent);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--pad-accent) 28%, transparent);
+  border-color: var(--deck-accent);
+  background: color-mix(in srgb, var(--deck-accent) 12%, var(--bg-secondary));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--deck-accent) 16%, transparent);
 }
 
 .progress {
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: color-mix(in srgb, var(--pad-accent) 20%, transparent);
+  background: color-mix(in srgb, var(--deck-accent) 26%, transparent);
   opacity: 0;
   transform: scaleX(var(--pad-progress, 0));
   transform-origin: left;
@@ -91,14 +86,36 @@
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   min-inline-size: 0;
   pointer-events: none;
 }
 
-.top :global(.item-actions),
-.volume {
+/* The menu's place is kept on every pad, so names line up and never move on hover. */
+.top {
+  gap: 0.375rem;
+  min-block-size: var(--control-h-sm);
+}
+
+.top :global(.item-actions) {
   pointer-events: auto;
+}
+
+.icon {
+  flex: none;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  color: var(--text-tertiary);
+}
+
+.icon svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.pad[data-playing] .icon {
+  color: var(--audio-type-color-highlight);
 }
 
 .name {
@@ -113,8 +130,8 @@
   white-space: nowrap;
 }
 
-.pad .macroBadge {
-  --badge-color: var(--pad-accent);
+.macroBadge {
+  --badge-color: var(--macro-highlight);
 
   flex: none;
 }
@@ -122,13 +139,12 @@
 .stopIcon {
   display: block;
   flex: none;
-  color: var(--pad-accent);
+  color: var(--deck-accent);
   font-size: var(--fs-sm);
 }
 
 .bottom {
-  gap: var(--spacing-sm);
-  padding-inline-end: 0.5rem;
+  padding-inline-end: 0.625rem;
 }
 
 .time {
@@ -143,9 +159,17 @@
 }
 
 .volume {
-  --range-fill: var(--pad-accent);
+  --range-fill: var(--text-secondary);
 
   flex: 1 1 auto;
+  block-size: 1rem;
   margin-inline-start: auto;
-  max-inline-size: 7rem;
+  pointer-events: auto;
+}
+
+/* Volume is set now and then and read by ear, so it waits for the pointer or the keyboard. */
+@media (hover: hover) {
+  .pad:not(:hover, :has(:focus-visible)) .volume {
+    opacity: 0;
+  }
 }

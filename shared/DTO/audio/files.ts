@@ -14,6 +14,8 @@ export interface AudioFileDTO extends DownloadFileBase {
   type: "audio";
   folderId: number;
   audioType: AudioType;
+  /** Soundboard icon key or NO_SOUND_ICON; absent when it follows the name. */
+  icon?: string;
   duration: number;
   delay?: number;
   volume?: number;

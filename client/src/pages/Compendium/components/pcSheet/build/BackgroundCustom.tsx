@@ -5,6 +5,7 @@ import {
   isPcBranchChoice, isPcToolChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcInSelectedBranch,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcOtherGrantIds, pcOtherGrants, type PcOtherGrants } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
+import { pcOriginPackage, type PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { Button } from "src/components/Button/Button.js";
@@ -57,9 +58,25 @@ export type CustomDraft = {
   abilities?: ChoiceDraft;
   /** The feat chosen in place of the background's own; `null` while none is chosen yet. */
   feat?: { feature: PcFeature; optionId: number } | null;
+  /** The name of a stored feat this viewer cannot read from the Compendium. It is an answer, kept until another is chosen. */
+  unreadFeat?: string;
   skills?: string[];
   tools?: string[];
 };
+
+/** The parts a Compendium background prints none of, and those of them Origin asks now (`pcOriginPackage`). An answer to one is no customization. */
+export type OwedParts = { owed: readonly PcOwedPart[]; asked: readonly PcOwedPart[] };
+export const NONE_OWED: OwedParts = { owed: [], asked: [] };
+
+export function owedParts(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): OwedParts {
+  const owed = (build.background?.catalogId === undefined ? undefined : options.get(build.background.catalogId))?.metadata.owes ?? [];
+  if (owed.length === 0) return NONE_OWED;
+  const { asks } = pcOriginPackage(build, options);
+  return { owed, asked: owed.filter(part => asks[part]) };
+}
+
+const isOwed = ({ owed }: OwedParts, part: BackgroundPart) => part !== "proficiencies" && owed.includes(part);
+const isAsked = ({ asked }: OwedParts, part: PcOwedPart) => asked.includes(part);
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
@@ -138,6 +155,7 @@ export function customDraftOf(custom: PcOriginCustom | undefined, build: PcBuild
   if (custom.feat !== undefined) {
     const feature = build.features.find(entry => entry.id === custom.feat);
     draft.feat = feature?.source.catalogId !== undefined ? { feature, optionId: feature.source.catalogId } : null;
+    if (feature && !draft.feat) draft.unreadFeat = feature.name;
   }
   if (custom.skills || custom.tools) {
     draft.skills = [...custom.skills ?? []];
@@ -158,15 +176,16 @@ function placedIncreases(abilities: ChoiceDraft): { placed: NonNullable<PcOrigin
 
 /**
  * What a Compendium background's switched-on part still lacks, by part, in words for its row; a complete part
- * is absent. Such a part is not saved: the standard part stays as it was until it is complete (p4e-R2).
+ * is absent. Such a part is not saved: the standard part stays as it was until it is complete (p4e-R2). An owed part has
+ * no standard one.
  */
-function missingParts(draft: CustomDraft, counts: { skills: number; tools: number }): Partial<Record<BackgroundPart, string>> {
+function missingParts(draft: CustomDraft, counts: { skills: number; tools: number }, owed: OwedParts): Partial<Record<BackgroundPart, string>> {
   const missing: Partial<Record<BackgroundPart, string>> = {};
   const stays = "until then the background's own stay";
   if (draft.abilities && placedIncreases(draft.abilities).placed.length < placedIncreases(draft.abilities).wanted) {
-    missing.abilities = `Place the increases; ${stays}`;
+    missing.abilities = isOwed(owed, "abilities") ? "Place the increases" : `Place the increases; ${stays}`;
   }
-  if (draft.feat === null) missing.feat = "Choose a feat; until then the background's own stays";
+  if (draft.feat === null && draft.unreadFeat === undefined) missing.feat = isOwed(owed, "feat") ? "Choose a feat" : "Choose a feat; until then the background's own stays";
   if (draft.skills !== undefined || draft.tools !== undefined) {
     const lacks = [
       ...(counts.skills > (draft.skills?.length ?? 0) ? [`${counts.skills} ${counts.skills === 1 ? "skill" : "skills"}`] : []),
@@ -180,26 +199,26 @@ function missingParts(draft: CustomDraft, counts: { skills: number; tools: numbe
 /**
  * The parts to store, and what keeps them from being saved (an increase placed without the others). For a
  * Compendium background a part switched on but not complete keeps its stored state (`stored`): a blank part
- * is open, and the standard part it would replace is never taken away by it (p4e-R2). A typed background's
- * parts are its own, saved as far as they are answered.
+ * is open, and the standard part it would replace is never taken away by it (p4e-R2). A cleared answer to an owed part
+ * goes: its question is open again. A typed background's parts are its own, saved as far as they are answered.
  */
 export function customOf(
-  draft: CustomDraft, typed: boolean, counts = pcBackgroundGrantCounts(undefined), stored?: PcOriginCustom,
+  draft: CustomDraft, typed: boolean, counts = pcBackgroundGrantCounts(undefined), stored?: PcOriginCustom, owed = NONE_OWED,
 ): { custom?: PcOriginCustom; problem?: string } {
   const custom: PcOriginCustom = {};
   const problems: string[] = [];
-  const missing = typed ? {} : missingParts(draft, counts);
+  const missing = typed ? {} : missingParts(draft, counts, owed);
   const keep = (key: keyof PcOriginCustom) => {
     if (stored?.[key] !== undefined) Object.assign(custom, { [key]: stored[key] });
   };
   if (draft.abilities) {
     const { placed, wanted } = placedIncreases(draft.abilities);
     if (placed.length > 0 && placed.length < wanted) problems.push("Place every ability score increase, or clear them.");
-    if (missing.abilities) keep("abilities");
-    else if (placed.length > 0) custom.abilities = placed;
+    if (missing.abilities && !isOwed(owed, "abilities")) keep("abilities");
+    else if (placed.length > 0 && (typed || placed.length === wanted)) custom.abilities = placed;
   }
   if (draft.feat) custom.feat = draft.feat.feature.id;
-  else if (missing.feat) keep("feat");
+  else if (draft.unreadFeat !== undefined || (missing.feat && !isOwed(owed, "feat"))) keep("feat");
   if (missing.proficiencies) {
     keep("skills");
     keep("tools");
@@ -251,6 +270,7 @@ function switched(draft: CustomDraft, part: BackgroundPart, on: boolean): Custom
     if (on) next.abilities = { picks: [] };
     else delete next.abilities;
   } else if (part === "feat") {
+    delete next.unreadFeat;
     if (on) next.feat = null;
     else delete next.feat;
   } else if (on) {
@@ -265,13 +285,14 @@ function switched(draft: CustomDraft, part: BackgroundPart, on: boolean): Custom
 
 
 
-/** Which switches a Compendium background offers: only for a part it has. */
-export function partsOf(option: PcCatalogOptionDetail | undefined): BackgroundPart[] {
+/** Which switches a Compendium background offers: for a part it has, and for an owed one Origin does not ask. */
+export function partsOf(option: PcCatalogOptionDetail | undefined, owed: OwedParts): BackgroundPart[] {
   if (!option) return [];
+  const extra = (part: PcOwedPart) => isOwed(owed, part) && !isAsked(owed, part);
   const { metadata, choices, references } = option;
   const parts: BackgroundPart[] = [];
-  if ((metadata.abilityIncreases?.length ?? 0) > 0 || choices.some(choice => choice.kind === "weightedAbility" || (choice.kind === "ability" && choice.context !== "spellcasting"))) parts.push("abilities");
-  if (references.some(reference => reference.option.kind === "feat" && reference.relation !== "variant") || choices.some(choice => choice.kind === "feat")) parts.push("feat");
+  if (extra("abilities") || (metadata.abilityIncreases?.length ?? 0) > 0 || choices.some(choice => choice.kind === "weightedAbility" || (choice.kind === "ability" && choice.context !== "spellcasting"))) parts.push("abilities");
+  if (extra("feat") || references.some(reference => reference.option.kind === "feat" && reference.relation !== "variant") || choices.some(choice => choice.kind === "feat")) parts.push("feat");
   if (metadata.proficiencies?.some(entry => entry.kind === "skill" || entry.kind === "tool") || choices.some(choice => choice.kind === "skill" || isPcToolChoice(choice))) {
     parts.push("proficiencies");
   }
@@ -315,23 +336,32 @@ const SWITCHES: Record<BackgroundPart, { label: string; hint: string }> = {
   proficiencies: { label: "Other proficiencies", hint: "Skills and tools of your choice in place of the background's." },
 };
 
+/** The switch of a part the background prints none of. */
+const OWED_SWITCHES: Record<PcOwedPart, { label: string; hint: string }> = {
+  abilities: { label: "Any ability", hint: "This background's own increases, on any of the six abilities, in place of the species'." },
+  feat: { label: "A feat", hint: "A feat of your choice. This background gives none." },
+};
+const switchOf = (part: BackgroundPart, owed: OwedParts) => part !== "proficiencies" && isOwed(owed, part) ? OWED_SWITCHES[part] : SWITCHES[part];
+
 /**
  * What Confirm leaves out of the save (R8): a switched-on part that is not complete keeps the background's own
  * part, in words for after the save, or undefined when every part switched on is complete.
  */
-export function leftOutNote(draft: CustomDraft, counts: { skills: number; tools: number }): string | undefined {
-  const parts = (Object.keys(missingParts(draft, counts)) as BackgroundPart[]).map(part => SWITCHES[part].label);
+export function leftOutNote(draft: CustomDraft, counts: { skills: number; tools: number }, owed: OwedParts): string | undefined {
+  // An asked part is an open row of the stop, not a switch.
+  const parts = (Object.keys(missingParts(draft, counts, owed)) as BackgroundPart[]).filter(part => part === "proficiencies" || !isAsked(owed, part));
   if (parts.length === 0) return undefined;
   const one = parts.length === 1;
-  return `${parts.join(" and ")} ${one ? "is" : "are"} not complete, so ${one ? "it is" : "they are"} not saved: the background's own stay.`;
+  const stay = parts.some(part => !isOwed(owed, part)) ? ": the background's own stay" : "";
+  return `${parts.map(part => switchOf(part, owed).label).join(" and ")} ${one ? "is" : "are"} not complete, so ${one ? "it is" : "they are"} not saved${stay}.`;
 }
 
 /** The HTML `switch` attribute, which React's types do not list yet. */
 const SWITCH_ATTRIBUTE = { switch: "" } as Record<string, string>;
 
 /** "Customize…": the switches of a Compendium background, each off by default; one that is on is a custom choice. */
-export function CustomizeSwitches({ parts, draft, onChange, disabled }: {
-  parts: readonly BackgroundPart[]; draft: CustomDraft; onChange: (draft: CustomDraft) => void; disabled?: boolean;
+export function CustomizeSwitches({ parts, owed, draft, onChange, disabled }: {
+  parts: readonly BackgroundPart[]; owed: OwedParts; draft: CustomDraft; onChange: (draft: CustomDraft) => void; disabled?: boolean;
 }) {
   const anyOn = parts.some(part => draftHas(draft, part));
   const [open, setOpen] = useState(anyOn);
@@ -347,8 +377,8 @@ export function CustomizeSwitches({ parts, draft, onChange, disabled }: {
             <input type="checkbox" role="switch" {...SWITCH_ATTRIBUTE} checked={draftHas(draft, part)} disabled={disabled}
               onChange={event => onChange(switched(draft, part, event.target.checked))} />
             <span className={styles.switchText}>
-              <span>{SWITCHES[part].label}</span>
-              <span className={styles.muted}>{SWITCHES[part].hint}</span>
+              <span>{switchOf(part, owed).label}</span>
+              <span className={styles.muted}>{switchOf(part, owed).hint}</span>
             </span>
           </label>
         ))}
@@ -432,18 +462,22 @@ type CustomRowsOptions = {
   disabled?: boolean;
   /** The held background's answers: its selected package sets the quotas (14b-R5). */
   answers?: readonly PcFeatureChoice[];
+  owed?: OwedParts;
 };
 
 type CustomPartKey = "custom:abilities" | "custom:feat" | "custom:skills" | "custom:tools";
 
 /**
  * The rows a background's custom parts ask, and whether each is answered: every part of a typed background, the
- * switched-on parts of a Compendium one. One rule for the rows and for the build's open count (D17).
+ * switched-on parts of a Compendium one and the owed ones asked now. One rule for the rows and for the build's open
+ * count (D17).
  */
-export function customPartStates(draft: CustomDraft, typed: boolean, counts: { skills: number; tools: number }): { key: CustomPartKey; label: string; done: boolean }[] {
+export function customPartStates(draft: CustomDraft, typed: boolean, counts: { skills: number; tools: number }, owed: OwedParts): { key: CustomPartKey; label: string; done: boolean }[] {
   const parts: { key: CustomPartKey; label: string; done: boolean }[] = [];
-  if (typed || draft.abilities) parts.push({ key: "custom:abilities", label: ANY_ABILITY.label, done: describeAnswer(ANY_ABILITY, draft.abilities ?? { picks: [] }).done });
-  if (typed || draft.feat !== undefined) parts.push({ key: "custom:feat", label: "Feat", done: Boolean(draft.feat) });
+  if (typed || draft.abilities || isAsked(owed, "abilities")) parts.push({ key: "custom:abilities", label: ANY_ABILITY.label, done: describeAnswer(ANY_ABILITY, draft.abilities ?? { picks: [] }).done });
+  if (typed || draft.feat !== undefined || isAsked(owed, "feat")) {
+    parts.push({ key: "custom:feat", label: isAsked(owed, "feat") ? "Origin feat" : "Feat", done: Boolean(draft.feat ?? draft.unreadFeat) });
+  }
   const proficiencies = typed || draft.skills !== undefined || draft.tools !== undefined;
   if (proficiencies && counts.skills > 0) parts.push({ key: "custom:skills", label: "Skill proficiencies", done: (draft.skills ?? []).length >= counts.skills });
   if (proficiencies && counts.tools > 0) {
@@ -453,14 +487,16 @@ export function customPartStates(draft: CustomDraft, typed: boolean, counts: { s
 }
 
 /** One row per custom part: its chooser in the panel and nothing else (O9). */
-export function customDecisions({ draft, onChange, option, scores, typed, loaded, toolItems, held = { skills: [], tools: [] }, newFeatId, disabled, answers }: CustomRowsOptions): StopDecision[] {
+export function customDecisions({ draft, onChange, option, scores, typed, loaded, toolItems, held = { skills: [], tools: [] }, newFeatId, disabled, answers, owed = NONE_OWED }: CustomRowsOptions): StopDecision[] {
   const rows: StopDecision[] = [];
   const counts = pcBackgroundGrantCounts(option, answers);
-  const parts = customPartStates(draft, typed, counts);
+  const parts = customPartStates(draft, typed, counts, owed);
   const stateOf = (key: CustomPartKey) => parts.some(part => part.key === key && part.done) ? "done" as const : "open" as const;
-  const missing = typed ? {} : missingParts(draft, counts);
-  const note = (part: BackgroundPart) => typed ? undefined : missing[part] ?? "Custom";
-  if (typed || draft.abilities) {
+  const missing = typed ? {} : missingParts(draft, counts, owed);
+  const note = (part: BackgroundPart) => typed ? undefined
+    : !isOwed(owed, part) ? missing[part] ?? "Custom" : missing[part] ?? (draftHas(draft, part) ? undefined : "This background gives none of its own");
+  const featRow = parts.find(part => part.key === "custom:feat");
+  if (typed || draft.abilities || isAsked(owed, "abilities")) {
     const abilities = draft.abilities ?? { picks: [] };
     const answer = describeAnswer(ANY_ABILITY, abilities);
     rows.push({
@@ -469,11 +505,11 @@ export function customDecisions({ draft, onChange, option, scores, typed, loaded
         onChange={next => onChange({ ...draft, abilities: next })} />,
     });
   }
-  if (typed || draft.feat !== undefined) {
+  if (featRow) {
     const eligibility = held.build && eligibilityDraft(held.build);
     const picks: Pick[] = draft.feat ? [{ key: `new-${draft.feat.optionId}`, label: draft.feat.feature.name, catalogId: draft.feat.optionId }] : [];
     rows.push({
-      key: "custom:feat", label: "Feat", note: note("feat"), answer: draft.feat ? <>{draft.feat.feature.name}{eligibility && <PendingOptionTag eligibility={eligibility} picks={picks} />}</> : "Not chosen", state: stateOf("custom:feat"),
+      key: "custom:feat", label: featRow.label, note: note("feat"), answer: draft.feat ? <>{draft.feat.feature.name}{eligibility && <PendingOptionTag eligibility={eligibility} picks={picks} />}</> : draft.unreadFeat ?? "Not chosen", state: stateOf("custom:feat"),
       workspace: <OptionChooser definition={ANY_FEAT} eligibility={eligibility} picks={picks} firstGroup="O" disabled={disabled} onChange={next => {
         const pick = next.at(-1);
         if (!pick?.catalogId) {

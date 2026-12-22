@@ -16,6 +16,12 @@ export const pcCatalogOrigin = (option: PcCatalogOptionDetail): PcOrigin => ({
   ...(option.revision !== undefined ? { catalogRevision: option.revision } : {}),
 });
 
+/**
+ * Whether two origins read the same. A viewer who cannot see an entry gets its text without the link, and the save
+ * keeps the link only while all of that text comes back.
+ */
+export const pcSameOriginText = (a: PcOrigin, b: PcOrigin): boolean => a.name === b.name && a.book === b.book && a.page === b.page;
+
 /** A class, subclass, species or background newly linked to an option: it has answered none of its choices yet. */
 export const pcBuildOrigin = (option: PcCatalogOptionDetail): PcBuildOrigin => ({ ...pcCatalogOrigin(option), catalogId: option.id, choices: [] });
 
@@ -131,7 +137,10 @@ export interface PcAcquireContext {
    * all made, is read again for what it gave: the training it gave itself does not rule it out. Other picks are judged.
    */
   saved?: readonly PcFeatureChoice[];
-  /** Visible held feat details when resolving Potent Dragonmark. */
+  /**
+   * Other options the plan reads: the held feats of Potent Dragonmark, a species' lineages, and for a species or lineage
+   * both origins and the starting class (`pcOriginPackageIds`). Without those, its increases are offered as printed.
+   */
   options?: ReadonlyMap<number, PcCatalogOptionDetail>;
 }
 
@@ -140,6 +149,54 @@ const ORIGIN_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species", 
 
 /** Held as an origin of the build itself. Every other kind is held as a feature. */
 export const isPcOriginKind = (kind: PcCatalogKind) => ORIGIN_KINDS.includes(kind);
+
+const CLASS_FEATURE_KINDS: readonly PcCatalogKind[] = ["classFeature", "subclassFeature"];
+const isClassFeatureKind = (kind: PcCatalogKind) => CLASS_FEATURE_KINDS.includes(kind);
+
+/**
+ * Whether a pick of `owner`'s choice becomes a feature of its own. A class, subclass, species or background keeps no pick
+ * itself, so each does. A class feature's pick does when it is a class feature too (Divine Order's Protector, a totem's
+ * animal): that one has text, training and questions the parent's label cannot hold. Any other pick of a feature (a
+ * style, an invocation, a feat, a lineage) stays its answer.
+ */
+export const pcPickIsFeature = (owner: PcCatalogKind, target: PcCatalogKind) =>
+  isPcOriginKind(owner) || (isClassFeatureKind(owner) && isClassFeatureKind(target));
+
+/** A feature the player wrote, or whose text they changed: it outlives the pick it was held for. */
+export const pcKeepsOwnText = (feature: PcFeature) => feature.source.catalogId === undefined || feature.sourceParagraphs !== undefined;
+
+/**
+ * What the features held for this one's picks (`from`) do when it goes: `gone` with it, and theirs in turn, or `kept` as the
+ * player's own (`pcKeepsOwnText`), with whatever is held for that one.
+ */
+export function pcPickedFrom(build: Pick<PcBuild, "features">, id: PcFeatureId): { gone: PcFeature[]; kept: PcFeature[] } {
+  const seen = new Set<string>([id]);
+  const gone: PcFeature[] = [];
+  const kept: PcFeature[] = [];
+  const visit = (parent: PcFeatureId) => {
+    for (const feature of build.features) {
+      if (feature.from?.ref !== `feature:${parent}` || seen.has(feature.id)) continue;
+      seen.add(feature.id);
+      if (pcKeepsOwnText(feature)) kept.push(feature);
+      else {
+        gone.push(feature);
+        visit(feature.id);
+      }
+    }
+  };
+  visit(id);
+  return { gone, kept };
+}
+
+/** The build with these features no longer held for a choice. */
+export function pcWithoutPickLink(build: PcBuild, ids: ReadonlySet<string>): PcBuild {
+  if (ids.size === 0) return build;
+  return { ...build, features: replaceWhere(build.features, feature => ids.has(feature.id), feature => {
+    const own = { ...feature };
+    delete own.from;
+    return own;
+  }) };
+}
 
 export function pcAcquireOwner(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcOriginRef | undefined {
   const ref = option.kind === "class" || option.kind === "subclass" ? classId && `${option.kind}:${classId}` as const

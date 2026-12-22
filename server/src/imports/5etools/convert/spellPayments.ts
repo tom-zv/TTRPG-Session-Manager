@@ -12,7 +12,8 @@ export interface SpellPaymentRule extends SpellPayment {
   level: string;
   ability?: string | { choose: string[] };
   resourceName?: string;
-  bucket: "daily" | "resource" | "ritual" | "rest";
+  /** Absent when the level is a bare list of spells. */
+  bucket?: "daily" | "resource" | "ritual" | "rest";
   quantity?: string;
   spells: (string | { choose: string })[];
   mode?: "prepared";
@@ -29,10 +30,36 @@ const elements: SpellPaymentRule = {
   spells: ["daylight|xphb", "water walk|xphb", "wind wall|xphb"],
   terms: { kind: "resource", resourceKey: "rages", amount: 1 }, withSlot: false,
 };
+const onceLong = { ...once, recovery: "long" } as const;
+const anyMental = { choose: ["int", "wis", "cha"] };
+/** EFA pp. 39-42: each prepared spell of a Mark once per Long Rest, or with slots. */
+const markSpells = (level: string, ...spells: string[]): SpellPaymentRule => ({
+  level, mode: "prepared", ability: anyMental, bucket: "daily", quantity: "1", spells, terms: onceLong, withSlot: true,
+});
+// XGE p. 9: a bare list with one shared use, as the reprint's `rest` bucket has.
+const consult: SpellPaymentRule = { level: "10", spells: ["augury", "clairvoyance"], terms: guardian.terms, withSlot: false };
+// XGE p. 14 and XPHB p. 65. The slot the 2024 text names restores the use and is not a cast; its prepared Command is a sibling.
+const mantle = (spell: string): SpellPaymentRule => ({ level: "6", spells: [spell], terms: onceLong, withSlot: false });
 const ritual = { bucket: "ritual", terms: { kind: "ritual" }, withSlot: false } as const;
 const rules = new Map<string, SpellPaymentRule[]>([
   ["subclass:spiritual guardian|barbarian|xphb|wow", [guardian]],
   ["subclass:spiritual guardian|shaman|wow|wow", [guardian]],
+  ["subclass:ancestral guardian|barbarian|phb|xge", [consult]],
+  ["subclass:ancestral guardian|barbarian|xphb|xge", [consult]],
+  ["subclass:glamour|bard|phb|xge", [mantle("command")]],
+  ["subclass:glamour|bard|xphb|xge", [mantle("command")]],
+  ["subclass:glamour|bard|xphb|xphb", [mantle("command|xphb")]],
+  ["feat:fey teleportation|xge", [{
+    level: "_", ability: "int", bucket: "daily", quantity: "1", spells: ["misty step"], terms: once, withSlot: false,
+  }]],
+  ["feat:mark of handling|efa", [markSpells("_", "animal friendship|xphb", "speak with animals|xphb")]],
+  ["feat:mark of hospitality|efa", [
+    markSpells("_", "purify food and drink|xphb", "unseen servant|xphb"), markSpells("3", "calm emotions|xphb"),
+  ]],
+  ["feat:mark of warding|efa", [markSpells("_", "alarm|xphb", "mage armor|xphb"), markSpells("3", "arcane lock|xphb")]],
+  ["lineage:earth|genasi|mpmm|mpmm", [{
+    level: "5", ability: anyMental, spells: ["pass without trace"], terms: onceLong, withSlot: true,
+  }]],
   ["subclass:elements|barbarian|xphb|wow", [elements]],
   ["subclass:elements|shaman|wow|wow", [elements]],
   ["subclass:shadow|monk|xphb|xphb", [{
@@ -79,10 +106,11 @@ export function reviewedPayments(key: string, group: Record<string, unknown>): S
   if (group.name !== undefined) return [];
   return rules.get(key)?.filter(rule => {
     const levels = group[rule.mode ?? "innate"];
-    const entry = isRecord(levels) && levels[rule.level];
-    if (!isRecord(entry) || group.resourceName !== rule.resourceName || !isDeepStrictEqual(group.ability, rule.ability)) return false;
+    const entry = isRecord(levels) ? levels[rule.level] : undefined;
+    if (group.resourceName !== rule.resourceName || !isDeepStrictEqual(group.ability, rule.ability)) return false;
+    const listed = !rule.bucket ? entry : isRecord(entry) ? entry[rule.bucket] : undefined;
     const expected = rule.quantity ? { [rule.quantity]: rule.spells } : rule.spells;
-    if (!isDeepStrictEqual(entry[rule.bucket], expected)) return false;
+    if (!isDeepStrictEqual(listed, expected)) return false;
     if (!rule.mergePrepared) return true;
     const prepared = isRecord(group.prepared) && group.prepared[3];
     return Array.isArray(prepared) && prepared.filter(spell => spell === rule.mergePrepared).length === 1;

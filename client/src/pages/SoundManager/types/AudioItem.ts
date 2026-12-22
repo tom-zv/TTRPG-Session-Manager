@@ -18,6 +18,8 @@ export interface AudioFile extends AudioItemBase {
   url?: string;
   path?: string;
   folderId?: number;
+  /** Stored soundboard icon or NO_SOUND_ICON; without one the pad picks it from the name. */
+  icon?: string;
   addedAt?: string;
   active?: boolean; 
 }
@@ -35,6 +37,8 @@ export interface AudioCollection<T extends AudioItem = AudioItem> extends AudioI
 export interface AudioMacro extends AudioCollection {
   type: "macro";
   audioType: 'sfx';
+  /** As AudioFile.icon. */
+  icon?: string;
   duration: number; 
   volume: number; 
 }
@@ -53,6 +57,11 @@ export function isAudioCollection(item: AudioItem): item is AudioCollection {
 
 export function isAudioMacro(item: AudioItem): item is AudioMacro {
   return item.type === "macro";
+}
+
+/** Playlists show a cover, ambience scenes a backdrop. */
+export function hasCollectionImage(item: AudioItem): item is AudioCollection {
+  return isAudioCollection(item) && (item.audioType === "playlist" || item.audioType === "ambience");
 }
 
 export function isPlaylistCollection(item: AudioItem): item is AudioCollection {

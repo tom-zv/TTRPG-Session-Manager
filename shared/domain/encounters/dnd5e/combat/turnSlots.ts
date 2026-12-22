@@ -1,5 +1,5 @@
 import type {
-  AwayTurn, ExtraSlotId, ExtraTurn, RosterState, SlotId, StoredOccurrence, TurnKey, TurnSchedule, TurnSlot, TurnToken,
+  AwayTurn, ExtraSlotId, ExtraTurn, ReachedPlace, RosterState, SlotId, StoredOccurrence, TurnKey, TurnSchedule, TurnSlot, TurnToken,
 } from "./rosterTypes.js";
 
 export function isExtraTurn(id: SlotId): id is ExtraSlotId {
@@ -111,6 +111,7 @@ function countOf(state: RosterState, slot: TurnSlot): number | null {
 interface TurnCursor {
   id: SlotId;
   reached: number | null;
+  place?: ReachedPlace;
 }
 
 /** How far the round has come: its furthest count and the position that reached it, which orders a tie.
@@ -121,8 +122,25 @@ export function turnCursor(state: RosterState, slot: TurnSlot): TurnCursor {
   return { id: (interrupted ?? slot).id, reached: interrupted?.initiative ?? countOf(state, slot) };
 }
 
-export function storedCursor({ interrupted }: TurnSchedule, { at, position, reached }: StoredOccurrence): TurnCursor {
-  return { id: at ?? interrupted?.id ?? position, reached };
+export function storedCursor({ interrupted, reachedBy }: TurnSchedule, { at, position, reached }: StoredOccurrence): TurnCursor {
+  return { id: at ?? interrupted?.id ?? position, reached, ...(reachedBy && { place: reachedBy }) };
+}
+
+/** Which of these keys have a turn in play at the count the round has reached. */
+const standing = (state: RosterState, keys: readonly TurnKey[], reached: number | null) =>
+  turnSlots(state).filter(slot => slotRank(state, slot) === rankOfCount(reached)).flatMap(turnKeys).filter(key => keys.includes(key));
+
+/** Who took the turn that reached the count, once a regroup takes any of them out of it. A join into that
+ * turn takes nobody out, so the turn itself still marks the place. */
+export function regroupedPlace(before: RosterState, after: RosterState, memberIds: readonly number[]): ReachedPlace | undefined {
+  const { schedule } = before.roster;
+  if (!schedule.occurrence) return undefined;
+  const { id, reached, place } = storedCursor(schedule, schedule.occurrence);
+  const members = place?.members ?? positionKeys(before, id);
+  if (!place && (id === currentSlot(before)?.id || !members.some(key => memberIds.includes(Number(key))))) return undefined;
+  const still = standing(after, members, reached);
+  const moved = place?.moved || standing(before, members, reached).some(key => !still.includes(key));
+  return { members, ...(moved && { moved }) };
 }
 
 export function rankOfCount(reached: number | null) {
@@ -238,10 +256,10 @@ function successor(state: RosterState, slots: TurnSlot[], schedule: TurnSchedule
   // An insert crosses no count of its own, nor does a turn still owed from above the reached one.
   const occurrence = !insert && rankOfCount(count) <= rankOfCount(cursor.reached) ? begun
     : { ...begun, reached: cursor.reached, ...(!(insert && cursor.id === id) && { at: cursor.id }) };
-  const { away } = schedule;
+  const { away, reachedBy } = schedule;
   return { slot, wrap: false, schedule: settleAway(state,
     insert ? { ...schedule, actNext, interrupted: { id, initiative }, occurrence }
-      : { actNext: [], remaining, occurrence, ...(away && { away }) }) };
+      : { actNext: [], remaining, occurrence, ...(away && { away }), ...(occurrence !== begun && reachedBy && { reachedBy }) }) };
 }
 
 /** Everyone out of play is still to be passed again. A removed second turn is forgotten by now. */
@@ -257,6 +275,9 @@ function positionKeys(state: RosterState, id: SlotId): TurnKey[] {
   return id.startsWith("group:") ? state.roster.groups.find(group => group.id === number)?.memberIds ?? [] : [number];
 }
 
+/** Who took the turn that reached the count, the dead of a group included. */
+export const cursorKeys = (state: RosterState, { id, place }: TurnCursor) => place?.members ?? positionKeys(state, id);
+
 /** What a position out of play would sort by. A group's members repeat its score. */
 function rankOfKey(state: RosterState, key: TurnKey): number | undefined {
   const turn = typeof key === "number" ? state.entityStates.find(member => member.instanceId === key)
@@ -271,7 +292,7 @@ function settleAway(state: RosterState, schedule: TurnSchedule): TurnSchedule {
   if (!away || !occurrence) return schedule;
   const cursor = storedCursor(schedule, occurrence);
   const reached = rankOfCount(cursor.reached);
-  const acting = positionKeys(state, cursor.id);
+  const acting = cursorKeys(state, cursor);
   return { ...schedule, away: away.map(turn => {
     const rank = rankOfKey(state, turn.key) ?? reached;
     const { ahead } = turn;
@@ -330,7 +351,14 @@ function followsCursor(state: RosterState, slots: TurnSlot[], slot: TurnSlot, pr
   const reached = rankOfCount(cursor.reached);
   if (rank !== reached) return rank < reached;
   const ahead = left.find(turn => turn.ahead)?.ahead;
-  if (ahead) return positionKeys(state, cursor.id).some(key => ahead.includes(key));
+  if (ahead) return cursorKeys(state, cursor).some(key => ahead.includes(key));
+  if (cursor.place) {
+    // A regroup can change who orders a tie, so it no longer shows where that turn stood. During the same count
+    // any arrival there then acts this round, a faster one too, which would have waited without the regroup.
+    // Nobody acts twice and nobody loses a turn.
+    const { members, moved } = cursor.place;
+    return moved || standing(state, members, cursor.reached).length > 0;
+  }
   return index >= 0 && slotRank(state, slots[index]) === reached && slots.indexOf(slot) > index;
 }
 
@@ -368,7 +396,7 @@ function awayTurns(before: RosterState, after: RosterState, previousSlots: TurnS
     const shown = leaves && keepShown ? [...ahead, ...tiedAway(before, previousSlots, slot, true)] : [];
     if (leaves) ahead.push(...tiedAway(before, previousSlots, slot));
     // Whoever reached the count comes before a turn still waiting, even after leaving.
-    if (!spent && cursor) ahead.push(...positionKeys(before, cursor.id).filter(key => !ahead.includes(key)));
+    if (!spent && cursor) ahead.push(...cursorKeys(before, cursor).filter(key => !ahead.includes(key)));
     const tied = ahead.filter(key => rankOfKey(before, key) === slotRank(before, slot));
     const differs = keepShown && leaves && (tied.length !== shown.length || tied.some(key => !shown.includes(key)));
     return turnKeys(slot).map((key): AwayTurn => ({ key, ahead, ...(differs && { shown }), ...(spent && { spent }) }));
@@ -421,8 +449,8 @@ function reschedule(before: RosterState, state: RosterState, previousSlots: Turn
     else if (sources.length || followsCursor(state, slots, slot, previous, cursor)) remaining.push(slot.id);
   }
   const actNext = [...priority].sort((a, b) => a[1] - b[1]).map(([id]) => id);
-  const { occurrence, interrupted } = previous;
-  return { actNext, remaining, ...(interrupted && { interrupted }), ...(away.length && { away }),
+  const { occurrence, interrupted, reachedBy } = previous;
+  return { actNext, remaining, ...(interrupted && { interrupted }), ...(reachedBy && { reachedBy }), ...(away.length && { away }),
     ...(occurrence && { occurrence: current ? { ...occurrence, position: current.id } : occurrence }) };
 }
 

@@ -14,7 +14,7 @@ import {
 import CreateCollectionDialog from "../CreateCollectionDialog/CreateCollectionDialog.js";
 import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useCollectionActions.js";
 import { PanelTitle } from "../PanelTitle/PanelTitle.js";
-import tabStyles from "../Deck/CollectionTabs.module.css";
+import tabStyles from "../PillTabs/PillTabs.module.css";
 import styles from "./PlaylistPanel.module.css";
 import { isAudioCollection, type AudioItem } from "../CollectionItemsDisplay/types.js";
 import { usePlaylistPanel } from "./PlaylistPanelContext.js";

@@ -12,8 +12,10 @@ function iconMatches(query: string) {
   return entries.filter(entry => entry.search.includes(query)).map(entry => entry.key);
 }
 
-export function IconPicker({ value, onChange, compact }: {
+export function IconPicker({ value, onChange, compact, optional }: {
   value?: string; onChange: (key: string | null) => void; compact?: boolean;
+  /** No value means no icon, not the plain token. */
+  optional?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -28,7 +30,7 @@ export function IconPicker({ value, onChange, compact }: {
     {compact ? <span aria-hidden="true"><Glyph iconKey={key} /></span> : <><span aria-hidden="true" className={styles.glyph}><Glyph iconKey={key} /></span>{iconName(key)}</>}
   </button>;
   return <div className={styles.picker}>
-    <div className={styles.current}>
+    {(value || !optional) && <div className={styles.current}>
       <span className={styles.glyph} aria-hidden="true"><Glyph iconKey={value} /></span>
       <div>{iconName(value)}{credit && <div className={styles.credit}>
         {credit.includes("CC BY") ? <>
@@ -36,7 +38,7 @@ export function IconPicker({ value, onChange, compact }: {
           <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC BY 3.0</a>
         </> : credit}
       </div>}</div>
-    </div>
+    </div>}
     <input type="search" aria-label="Search icons" placeholder="Search icons" value={search}
       onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}
       onChange={event => { setSearch(event.target.value); setPage(0); }} />

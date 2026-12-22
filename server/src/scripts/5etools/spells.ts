@@ -11,6 +11,12 @@ import {
   type SpellListLookup,
 } from "src/imports/5etools/convert/spell-converter.js";
 import {
+  buildReplacementLookup,
+  itemReplacementRecords,
+  type Replacements,
+} from "src/imports/5etools/convert/replacements.js";
+import type { FiveEToolsMirror } from "src/imports/5etools/5eToolsMirror.js";
+import {
   COMMON_USAGE,
   indexedFiles,
   parseForce,
@@ -57,7 +63,7 @@ ${COMMON_USAGE}
 };
 
 async function runSpellImport(options: SpellOptions, context: RunContext): Promise<boolean> {
-  const { spells: all, classLookup, listLookup, revision, origin } = await loadSpells(options, context);
+  const { spells: all, classLookup, listLookup, replacements, revision, origin } = await loadSpells(options, context);
   if (!classLookup) console.log("No class lookup: spells are imported without class lists.");
 
   const reasons: string[] = [];
@@ -73,7 +79,7 @@ async function runSpellImport(options: SpellOptions, context: RunContext): Promi
   console.log(`Spells read: ${all.length} from ${origin}.`);
   printExclusions("spells", reasons, options.verbose, labels);
 
-  if (options.dryRun) return dryRun(spells, options.verbose, classLookup);
+  if (options.dryRun) return dryRun(spells, options.verbose, classLookup, replacements);
 
   context.usesDatabase();
   const { import5eToolsSpells } = await import("src/imports/5etools/5eToolsSpellImportService.js");
@@ -83,6 +89,7 @@ async function runSpellImport(options: SpellOptions, context: RunContext): Promi
     force: options.force,
     classLookup,
     listLookup,
+    replacements,
     revision,
   });
 
@@ -101,6 +108,8 @@ interface LoadedSpells {
   spells: FiveEToolsSpell[];
   classLookup?: SpellClassLookup;
   listLookup?: SpellListLookup;
+  /** Absent for --file, which has no other files to follow references through. */
+  replacements?: Replacements;
   revision: string;
   origin: string;
 }
@@ -120,10 +129,17 @@ async function loadSpells(options: SpellOptions, context: RunContext): Promise<L
     };
   }
   const mirror = await context.mirror();
-  // Spells do not copy each other, so books the selection leaves out are not downloaded.
+  // Spells do not copy each other, so only kept books are imported.
   const files = await indexedFiles(mirror, "spells", source => context.filter.keepsSource(source));
   const [lookup, ...contents] = await mirror.readAll([CLASS_LOOKUP_FILE, ...files.map(entry => entry.file)]);
+  // Left-out records name their replacement, so these are read whole.
+  const [items, base, variants] = await mirror.readAll(["items.json", "items-base.json", "magicvariants.json"]);
+  const replacements: Replacements = {
+    spell: buildReplacementLookup("spell", await readAllSpells(mirror), context.filter),
+    item: buildReplacementLookup("item", itemReplacementRecords(items, base, variants), context.filter),
+  };
   return {
+    replacements,
     spells: contents.flatMap(parse5eToolsSpells),
     classLookup: buildSpellClassLookup(lookup),
     listLookup: buildSpellListLookup(lookup),
@@ -132,12 +148,20 @@ async function loadSpells(options: SpellOptions, context: RunContext): Promise<L
   };
 }
 
-function dryRun(spells: FiveEToolsSpell[], verbose: boolean, classLookup?: SpellClassLookup): boolean {
+/** Every book's spells, including those the selection leaves out. */
+export async function readAllSpells(mirror: FiveEToolsMirror): Promise<FiveEToolsSpell[]> {
+  const files = await indexedFiles(mirror, "spells", () => true);
+  return (await mirror.readAll(files.map(entry => entry.file))).flatMap(parse5eToolsSpells);
+}
+
+function dryRun(
+  spells: FiveEToolsSpell[], verbose: boolean, classLookup?: SpellClassLookup, replacements?: Replacements,
+): boolean {
   const transformed: Array<ReturnType<typeof transform5eToolsSpell>> = [];
   const failures: string[] = [];
   for (const spell of spells) {
     try {
-      transformed.push(transform5eToolsSpell(spell, classLookup));
+      transformed.push(transform5eToolsSpell(spell, classLookup, replacements));
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }

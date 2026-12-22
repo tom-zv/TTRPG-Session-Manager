@@ -14,6 +14,7 @@ import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { GroupRow, rosterSlots, type RosterContext } from "./GroupRow.js";
 import type { SlotId, TurnGroup, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { useTurnReview } from "./Menus/useTurnReview.js";
 import styles from "./DnD5eEntityList.module.css";
 
 type EntityListProps = {
@@ -142,6 +143,8 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   const editable = canMutate && rosterVersion !== undefined;
   const scoreOf = (slotId: SlotId, member?: DnD5eEntity) => encounter?.phase === "running" && mode === "live" && (editable || scoresHeld)
     ? <ScoreButton encounter={encounter} slotId={slotId} member={member} actions={actions} held={!editable} /> : undefined;
+  const { share, dialog } = useTurnReview({ encounter: rosterVersion !== undefined || scoresHeld ? encounter : undefined, actions, held: !editable,
+    rowOf: id => rowsRef.current?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"] [data-roster-target], [data-roster-target="${id}"]`) });
   const locate = useCallback((id: number) => {
     const row = rowsRef.current?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`);
     row?.scrollIntoView?.({ block: "nearest" });
@@ -200,7 +203,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
             const second = !!acting && isExtraTurn(acting.id);
             const active = !second && currentTurn !== undefined && slot.members.some(member => member.instanceId === initiativeOrder[currentTurn]);
             const roster: RosterContext | undefined = editable
-              ? { version: rosterVersion, slots, index, encounter } : undefined;
+              ? { version: rosterVersion, slots, index, encounter, share } : undefined;
             const renderRow = (entity: DnD5eEntity, select = onSelectEntity) => (
               <DnD5eEntityRow
                 key={entity.instanceId}
@@ -229,7 +232,8 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
                 onTogglePin={entity.instanceId === selectedEntityId ? onTogglePin : undefined}
               />
             );
-            return slot.group
+            // The last member of a group is a row of its own. Its score still belongs to the stored position.
+            return slot.group && slot.group.memberIds.length > 1
               ? <GroupRow key={`group:${slot.group.id}`} group={slot.group} members={slot.members}
                   targets={targets} active={active} selectedId={selectedEntityId}
                   onSelect={onSelectEntity} renderRow={renderRow} score={scoreOf(`group:${slot.group.id}`)}
@@ -242,6 +246,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
           {bottomAdornment}
         </div>
       )}
+      {dialog}
     </div>
   );
 };

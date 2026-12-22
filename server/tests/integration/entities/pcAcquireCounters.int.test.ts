@@ -740,6 +740,216 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
   });
 });
 
+// character-rules C4-2: the printed 2014 Channel Divinity and the point and dice pools through the import, the build save,
+// commands and Undo. Excerpts of the pinned PHB Cleric and Paladin and the TCE Psi Warrior.
+describe('printed pools through the real save (character-rules C4-2)', () => {
+  const ROGUE = 'rogue' as PcClassId;
+  const feature = (name: string, className: string, level: number, extra: object = {}) =>
+    ({ name, className, level, classSource: 'PHB', source: 'PHB', entries: ['Rules.'], ...extra });
+  const channel = { consumes: { name: 'Channel Divinity' } };
+  const psi = { subclassShortName: 'Psi Warrior', subclassSource: 'TCE', source: 'TCE' };
+
+  async function catalog() {
+    const made = await setup();
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/pools.json', data: {
+        class: [
+          { name: 'Cleric', source: 'PHB', hd: { number: 1, faces: 8 },
+            classFeatures: [2, 6, 18].map(level => `Channel Divinity|Cleric||${level}`) },
+          { name: 'Paladin', source: 'PHB', hd: { number: 1, faces: 10 }, classFeatures: ['Lay on Hands|Paladin||1', 'Sacred Oath|Paladin||3'] },
+          { name: 'Fighter', source: 'PHB', hd: { number: 1, faces: 10 }, classFeatures: ['Indomitable|Fighter||9'] },
+          { name: 'Rogue', source: 'PHB', hd: { number: 1, faces: 8 } },
+        ],
+        subclass: [
+          { name: 'Light Domain', shortName: 'Light', className: 'Cleric', classSource: 'PHB', source: 'PHB',
+            subclassFeatures: ['Warding Flare|Cleric||Light||1'] },
+          { name: 'Life Domain', shortName: 'Life', className: 'Cleric', classSource: 'PHB', source: 'PHB',
+            subclassFeatures: ['Channel Divinity: Preserve Life|Cleric||Life||2'] },
+          { name: 'Oath of Devotion', shortName: 'Devotion', className: 'Paladin', classSource: 'PHB', source: 'PHB',
+            subclassFeatures: ['Sacred Weapon|Paladin||Devotion||3'] },
+          { name: 'Psi Warrior', shortName: 'Psi Warrior', className: 'Fighter', classSource: 'PHB', source: 'TCE',
+            subclassFeatures: ['Psionic Power|Fighter||Psi Warrior|TCE|3', 'Protective Field|Fighter||Psi Warrior|TCE|3'] },
+        ],
+        classFeature: [
+          ...[2, 6, 18].map(level => feature('Channel Divinity', 'Cleric', level)),
+          feature('Indomitable', 'Fighter', 9, { entries: ["You can't use this feature again until you finish a long rest."] }),
+          feature('Lay on Hands', 'Paladin', 1),
+          feature('Sacred Oath', 'Paladin', 3, { entries: [{ type: 'refClassFeature', classFeature: 'Channel Divinity|Paladin||3' }] }),
+          feature('Channel Divinity', 'Paladin', 3),
+        ],
+        subclassFeature: [
+          feature('Channel Divinity: Preserve Life', 'Cleric', 2, { ...channel, subclassShortName: 'Life', subclassSource: 'PHB' }),
+          feature('Sacred Weapon', 'Paladin', 3, { ...channel, subclassShortName: 'Devotion', subclassSource: 'PHB' }),
+          feature('Psionic Power', 'Fighter', 3, psi),
+          feature('Protective Field', 'Fighter', 3, { ...psi, consumes: { name: 'Psionic Energy Die' } }),
+          feature('Warding Flare', 'Cleric', 1, { subclassShortName: 'Light', subclassSource: 'PHB', entries: [
+            'You can use this feature a number of times equal to your Wisdom modifier (a minimum of once). You regain all expended uses when you finish a long rest.',
+          ] }),
+        ],
+      } }],
+      races: { race: [{ name: 'Orc', source: 'XPHB', entries: [
+        { type: 'entries', name: 'Adrenaline Rush', entries: ['You can use this trait a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Short or Long Rest.'] },
+        { type: 'entries', name: 'Relentless Endurance', entries: ["Once you use this trait, you can't do so again until you finish a Long Rest."] },
+      ] }] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(plan.invalid).toEqual([]);
+    expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options');
+    const byKey = (key: string) => made.detail(rows.find(row => row.import_key === key)!.id as number);
+    const current = async () => {
+      const sheet = await made.read();
+      const expected = { build: sheet.revisions.build, play: sheet.revisions.play };
+      const counts = Object.fromEntries(sheet.build.pools.map(pool => {
+        const view = sheet.calculated.pools.find(entry => entry.id === pool.id)!;
+        return [pool.resourceKey, [view.current, view.capacity]];
+      }));
+      const id = (key: string) => sheet.build.pools.find(pool => pool.resourceKey === key)!.id;
+      return { sheet, expected, counts, id };
+    };
+    const spend = async (key: string, amount: number) => {
+      const { expected, id } = await current();
+      await made.command({ kind: 'spendPool', expected, poolId: id(key), amount }).expect(200);
+    };
+    const rest = async (kind: 'short' | 'long') => {
+      const { expected } = await current();
+      await made.command({ kind: 'rest', expected, rest: { kind, completed: true } }).expect(200);
+    };
+    const undo = async (fromLevel: number, options: PcCatalogOptionDetail[]) => {
+      const { sheet } = await current();
+      const change = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel }, new Map(options.map(option => [option.id, option])));
+      await made.save({ expectedRevision: sheet.revisions.build, build: change.build }).expect(200);
+    };
+    /** The GM's save of one class at `level`, confirming the class's lines and each feature's, as Build's preview does. */
+    const climb = async (option: PcCatalogOptionDetail, subclass: PcCatalogOptionDetail, level: number, features: PcCatalogOptionDetail[]) => {
+      const body = made.levelTo(await made.read(), option, level);
+      body.build.classes[0].subclass = pcBuildOrigin(subclass);
+      const requests = features.map((target): PcAcquireRequest => ({ optionId: target.id, classId: ID, keys: resolveAcquirePlan(target,
+        { build: body.build, entity: (body as { entity?: DnD5eEntityDetails }).entity, classId: ID, characterLevel: level }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) }));
+      await made.save({ ...body, acquire: [...body.acquire, ...requests] }).expect(200);
+    };
+    const linked = async (option: PcCatalogOptionDetail) => (await made.read()).build.features.find(entry => entry.source.catalogId === option.id)?.poolIds;
+    return { ...made, byKey, current, spend, rest, undo, climb, linked };
+  }
+
+  test('Oren, a 2014 Cleric 6, spends both Channel Divinity uses, gets them back on a Short Rest and has one after Undo to 5', async () => {
+    const made = await catalog();
+    const [cleric, life, preserve] = await Promise.all(['class:cleric|phb', 'subclass:life|cleric|phb|phb',
+      'subclassFeature:channel divinity: preserve life|cleric|phb|life|phb|2|phb'].map(made.byKey));
+    await made.climb(cleric, life, 6, [preserve]);
+    const six = await made.current();
+    expect(six.counts).toEqual({ 'channel-divinity': [2, 2] });
+    expect(await made.linked(preserve)).toEqual([six.id('channel-divinity')]);
+    await made.spend('channel-divinity', 2);
+    expect((await made.current()).counts['channel-divinity']).toEqual([0, 2]);
+    await made.rest('short');
+    expect((await made.current()).counts['channel-divinity']).toEqual([2, 2]);
+    await made.undo(6, [cleric, life, preserve]);
+    expect((await made.current()).counts['channel-divinity']).toEqual([1, 1]);
+  });
+
+  test('a 2014 Paladin 5 pays Lay on Hands in points: only a Long Rest refills them and Undo to 4 leaves 20', async () => {
+    const made = await catalog();
+    const [paladin, devotion, hands, weapon] = await Promise.all(['class:paladin|phb', 'subclass:devotion|paladin|phb|phb',
+      'classFeature:lay on hands|paladin|phb|1|phb', 'subclassFeature:sacred weapon|paladin|phb|devotion|phb|3|phb'].map(made.byKey));
+    await made.climb(paladin, devotion, 5, [hands, weapon]);
+    const five = await made.current();
+    expect(five.counts).toEqual({ 'lay-on-hands': [25, 25], 'channel-divinity': [1, 1] });
+    expect(await made.linked(hands)).toEqual([five.id('lay-on-hands')]);
+    expect(await made.linked(weapon)).toEqual([five.id('channel-divinity')]);
+    await made.spend('lay-on-hands', 12);
+    await made.spend('channel-divinity', 1);
+    await made.rest('short');
+    expect((await made.current()).counts).toEqual({ 'lay-on-hands': [13, 25], 'channel-divinity': [1, 1] });
+    await made.rest('long');
+    expect((await made.current()).counts['lay-on-hands']).toEqual([25, 25]);
+    await made.undo(5, [paladin, devotion, hands, weapon]);
+    expect((await made.current()).counts['lay-on-hands']).toEqual([20, 20]);
+  });
+
+  test('a Psi Warrior 3 / Rogue 2 sizes its TCE dice by the character: six, Long Rest only, four after Undo to level 4', async () => {
+    const made = await catalog();
+    const [fighter, rogue, warrior, power, field] = await Promise.all(['class:fighter|phb', 'class:rogue|phb',
+      'subclass:psi warrior|fighter|phb|tce', 'subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce',
+      'subclassFeature:protective field|fighter|phb|psi warrior|tce|3|tce'].map(made.byKey));
+    const start = await made.read();
+    const classes: PcClass[] = [
+      { id: ID, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(warrior), level: 3, hitDie: 10 },
+      { id: ROGUE, origin: pcBuildOrigin(rogue), level: 2, hitDie: 8 },
+    ];
+    const build: PcBuild = { ...start.build, startingClassId: ID, classes,
+      levels: Array.from({ length: 5 }, (_, i) => ({ level: i + 1, classId: i < 3 ? ID : ROGUE, spells: [] })) };
+    const requests = [field, power].map((target): PcAcquireRequest => ({ optionId: target.id, classId: ID, keys: resolveAcquirePlan(target,
+      { build, entity: start.entity, classId: ID, characterLevel: 5 }).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) }));
+    await made.save({ expectedRevision: start.revisions.build, build, acquire: requests }).expect(200);
+    const five = await made.current();
+    expect(five.counts).toEqual({ 'psionic-energy-dice': [6, 6] });
+    expect(await made.linked(field)).toEqual([five.id('psionic-energy-dice')]);
+    await made.spend('psionic-energy-dice', 3);
+    await made.rest('short');
+    expect((await made.current()).counts['psionic-energy-dice']).toEqual([3, 6]);
+    await made.rest('long');
+    expect((await made.current()).counts['psionic-energy-dice']).toEqual([6, 6]);
+    await made.undo(5, [fighter, rogue, warrior, power, field]);
+    expect((await made.current()).counts['psionic-energy-dice']).toEqual([4, 4]);
+  });
+
+  test('an Orc 5 gets every Adrenaline Rush back on a Short Rest and Relentless Endurance only on a Long one; Undo to 4 keeps the spend', async () => {
+    const made = await catalog();
+    const [fighter, warrior, orc] = await Promise.all(['class:fighter|phb', 'subclass:psi warrior|fighter|phb|tce', 'species:orc|xphb'].map(made.byKey));
+    await made.climb(fighter, warrior, 5, []);
+    const leveled = await made.read();
+    const build = { ...leveled.build, species: pcBuildOrigin(orc) };
+    const keys = resolveAcquirePlan(orc, { build, entity: leveled.entity, characterLevel: 5 }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await made.save({ expectedRevision: leveled.revisions.build, build, acquire: [{ optionId: orc.id, keys }] }).expect(200);
+    expect((await made.current()).counts).toEqual({ 'adrenaline-rush': [3, 3], 'relentless-endurance': [1, 1] });
+    await made.spend('adrenaline-rush', 2);
+    await made.spend('relentless-endurance', 1);
+    await made.rest('short');
+    expect((await made.current()).counts).toEqual({ 'adrenaline-rush': [3, 3], 'relentless-endurance': [0, 1] });
+    await made.spend('adrenaline-rush', 2);
+    await made.undo(5, [fighter, warrior, orc]);
+    expect((await made.current()).counts['adrenaline-rush']).toEqual([0, 2]);
+  });
+
+  test('a 2014 Light Cleric flares as often as Wisdom allows and a Short Rest returns nothing', async () => {
+    const made = await catalog();
+    const [cleric, light, flare] = await Promise.all(['class:cleric|phb', 'subclass:light|cleric|phb|phb',
+      'subclassFeature:warding flare|cleric|phb|light|phb|1|phb'].map(made.byKey));
+    await made.climb(cleric, light, 1, [flare]);
+    expect((await made.current()).counts['warding-flare']).toEqual([3, 3]);
+    await made.spend('warding-flare', 3);
+    await made.rest('short');
+    expect((await made.current()).counts['warding-flare']).toEqual([0, 3]);
+    await made.rest('long');
+    expect((await made.current()).counts['warding-flare']).toEqual([3, 3]);
+    const wisdom = async (wis: number) => {
+      const sheet = await made.read();
+      await made.save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+        entity: { abilityScores: { ...sheet.entity.abilityScores, wis } } }).expect(200);
+      return (await made.current()).counts['warding-flare'];
+    };
+    expect(await wisdom(18)).toEqual([4, 4]);
+    expect(await wisdom(16)).toEqual([3, 3]);
+  });
+
+  test('a 2014 Fighter 13 has two uses of Indomitable, refilled by a Long Rest, and one after Undo to 12', async () => {
+    const made = await catalog();
+    const [fighter, warrior, indomitable] = await Promise.all(['class:fighter|phb', 'subclass:psi warrior|fighter|phb|tce',
+      'classFeature:indomitable|fighter|phb|9|phb'].map(made.byKey));
+    await made.climb(fighter, warrior, 13, [indomitable]);
+    expect((await made.current()).counts.indomitable).toEqual([2, 2]);
+    await made.spend('indomitable', 2);
+    await made.rest('short');
+    expect((await made.current()).counts.indomitable).toEqual([0, 2]);
+    await made.rest('long');
+    expect((await made.current()).counts.indomitable).toEqual([2, 2]);
+    await made.undo(13, [fighter, warrior, indomitable]);
+    expect((await made.current()).counts.indomitable).toEqual([1, 1]);
+  });
+});
+
 // catalog-resource-costs 02 (design §3, §4 case 4): a Psi Warrior 5 / Soulknife 9 each pay from their own subclass's Psionic
 // Power. A power of the other subclass, or a three-die cost, never links. GM-authored homebrew in the shape of the D2 rows.
 describe('Psionic Energy Dice per subclass instance (catalog-resource-costs 02)', () => {

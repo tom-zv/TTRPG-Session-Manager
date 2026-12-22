@@ -230,6 +230,29 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
     expect(total(confirmedElf(lineage))).toBe(0);
   });
 
+  test("what a background prints none of is open until answered, and an answer is not counted as custom", () => {
+    const HERMIT = 901;
+    const human = originOption({ id: 902, kind: "species", name: "Human", edition: "2024" });
+    const hermit = originOption({ id: HERMIT, kind: "background", name: "Hermit", edition: "2014", metadata: { owes: ["abilities", "feat"] } });
+    const catalogWith = catalogOf([human, hermit, lucky]);
+    const held = (custom?: NonNullable<PcBuild["background"]>["custom"]) => confirmedElf({
+      species: { name: "Human", catalogId: human.id, choices: [] }, background: { name: "Hermit", catalogId: HERMIT, choices: [], ...(custom ? { custom } : {}) },
+      training: { ...build.training, languages: ["Common", "Dwarvish", "Giant"] },
+      originScores: { method: "array", base: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 } },
+      ...(custom?.feat ? { features: [featHeld(lucky, custom.feat)] } : {}),
+    });
+    const status = (subject: PcBuild) => buildStatus(subject, play(), found(subject, catalogWith));
+    expect(named(held(), catalogWith)).toEqual(["custom:abilities", "custom:feat"]);
+    const abilities = [{ ability: "con" as const, amount: 2 as const }, { ability: "wis" as const, amount: 1 as const }];
+    expect(named(held({ abilities }), catalogWith)).toEqual(["custom:feat"]);
+    const answered = held({ abilities, feat: "feature-lucky" as PcFeatureId });
+    expect(status(answered).open).toBe(0);
+    expect(status(answered).marks).toEqual([]);
+    // Without the marker the entry says nothing, so nothing is asked.
+    const unmarked = catalogOf([human, { ...hermit, metadata: {} }]);
+    expect(named(held(), unmarked)).toEqual([]);
+  });
+
   test("P5c-R3: stored scores are judged as the stop's row judges them: point buy with points left stays open, spent it is done", () => {
     const pointBuy = (con: number) => confirmedElf({ originScores: { method: "pointBuy", base: { str: 15, dex: 15, con, int: 8, wis: 8, cha: 8 } } });
     expect(named(pointBuy(14))).toContain("scores");

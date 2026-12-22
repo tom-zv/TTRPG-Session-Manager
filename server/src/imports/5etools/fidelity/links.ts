@@ -6,9 +6,10 @@ import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
 import { itemAliasKey } from "shared/domain/dnd5e/item.js";
 import { parseInlineTags } from "shared/domain/dnd5e/richText.js";
 import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
-import { asRecord, KINDS, low, rawRecords, records, str, type Corpus, type Json, type Kind } from "./corpus.js";
+import { asRecord, filterOf, KINDS, low, rawRecords, records, str, type Corpus, type Json, type Kind } from "./corpus.js";
 import { digest, groupBy } from "./digest.js";
 import type { Files } from "./inputs.js";
+import type { Predecessors } from "./probes.js";
 import { emptyTally, STATE_CODES, type Finding, type Tally } from "./report.js";
 
 export interface Link {
@@ -37,6 +38,33 @@ const eachString = (value: unknown, visit: (text: string) => void): void => {
   else if (value && typeof value === "object") for (const entry of Object.values(value)) eachString(entry, visit);
 };
 const reprintOf = (raw: Json): string[] => list(raw.reprintedAs).map(entry => typeof entry === "string" ? entry : str(asRecord(entry).uid)).filter(Boolean);
+
+/**
+ * For each kept spell and item, the left-out records it alone replaces, read from the raw files. A record
+ * with two kept replacements has none: a link on either of them is not proved to stand for it.
+ */
+export function findPredecessors(files: Files): Predecessors {
+  const filter = filterOf("default");
+  const found = new Map<string, Array<{ name: string; source: string }>>();
+  for (const kind of ["spell", "item"] as const) {
+    const byKey = new Map(rawRecords(files, kind).filter(entry => ["spell", "item", "itemGroup", "baseitem", "magicvariant"].includes(entry.key))
+      .map(entry => [low(entry.id), entry.record]));
+    const reprints = (record: Json): string[] => list(record.reprintedAs)
+      .flatMap(entry => typeof entry === "string" ? entry : (asRecord(entry).tag ?? kind) === kind ? str(asRecord(entry).uid) : [])
+      .map(low).filter(uid => byKey.has(uid));
+    for (const [start, record] of byKey) {
+      if (!filter.reject(record)) continue;
+      const reached = new Set(reprints(record));
+      for (const uid of reached) if (filter.reject(byKey.get(uid)!)) reprints(byKey.get(uid)!).forEach(next => reached.add(next));
+      const kept = [...reached].filter(uid => !filter.reject(byKey.get(uid)!));
+      if (kept.length !== 1) continue;
+      const [name, source] = start.split("|");
+      const key = `${kind}|${kept[0]}`;
+      found.set(key, [...found.get(key) ?? [], { name, source }]);
+    }
+  }
+  return (tag, name, source) => found.get(`${tag}|${low(name)}|${low(source)}`) ?? [];
+}
 
 export function findLinks(files: Files, corpus: Corpus): Link[] {
   // 2024 books: a record says edition "one", or every core-book tag in the book names an X source.

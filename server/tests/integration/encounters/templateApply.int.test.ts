@@ -16,6 +16,7 @@ import { PrepActions } from "../../../../client/src/pages/EncounterManager/servi
 import { damage, encounterEntity, encounterState, removeEntity } from "../../fixtures/encounters.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createCampaign } from "../../support/factories.js";
+import { asOlderServer } from "../../support/olderWithdrawals.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
@@ -251,7 +252,7 @@ test("The first reinforcement starts its turn once through replay and correction
   const host = await join(await create());
   await host.prep.add(0, [{ templateId: scout.templateId }]);
   await host.start();
-  await host.send(roster(2, { type: "park", memberIds: [0] }));
+  await asOlderServer(() => host.send(roster(2, { type: "park", memberIds: [0] })));
   const peer = await join(host.id, player.token);
   expect(currentSlot(await host.stored())).toBeUndefined();
   expect(await host.prep.applyComposition(3, saved)).toBe(true);
@@ -291,7 +292,7 @@ test("A shared incoming turn triggers both members together after the PC seed an
   const host = await join(await create());
   await host.prep.add(0, [{ templateId: scout.templateId }]);
   await host.start();
-  await host.send(roster(2, { type: "park", memberIds: [0] }));
+  await asOlderServer(() => host.send(roster(2, { type: "park", memberIds: [0] })));
   expect(await host.prep.applyComposition(3, saved)).toBe(true);
   const board = await host.stored();
   expect(currentSlot(board)?.memberIds).toEqual([1, 2]);

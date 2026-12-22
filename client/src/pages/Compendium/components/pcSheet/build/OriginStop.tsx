@@ -9,6 +9,8 @@ import {
   isPcBranchChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { applyPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
+import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
+import { pcReleaseSavedIncreases } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -27,7 +29,7 @@ import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";
 import {
-  customDecisions, customDraftOf, customOf, CustomizeSwitches, draftHas, heldBesides, keptIncreases, leftOutNote, partOfChoice, partOfRow, partsOf, replacedByParts, switchedOn,
+  customDecisions, customDraftOf, customOf, CustomizeSwitches, draftHas, heldBesides, keptIncreases, leftOutNote, owedParts, partOfChoice, partOfRow, partsOf, replacedByParts, switchedOn,
   useOtherGrants, useStandardParts, type CustomDraft,
 } from "./BackgroundCustom.js";
 import { blankHint } from "./blankHint.js";
@@ -150,7 +152,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
 
   const heldIds = heldIncreases(previous, new Map()).needed;
   const details = (catalog?.useDetails ?? noDetails)([...new Set([
-    ...heldIds, ...(species?.catalogId !== undefined ? [species.catalogId] : []), ...(background?.catalogId !== undefined ? [background.catalogId] : []),
+    ...heldIds, ...pcOriginPackageIds(previous), ...(species?.catalogId !== undefined ? [species.catalogId] : []), ...(background?.catalogId !== undefined ? [background.catalogId] : []),
   ])]);
   const backgroundOption = background?.catalogId === undefined ? undefined : details.options.get(background.catalogId);
   // A species whose lineage is one of its choices (the 2024 Elf, Gnome, Tiefling) asks it once, as that choice's row: the
@@ -199,8 +201,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     .flatMap(([key, entry]): PcFeatureChoice[] => isPcBranchChoice(key) && entry.picks[0] ? [{ key, selections: [entry.picks[0]] }] : []);
   const packageAnswers = [...draftedPackages, ...heldAnswers ?? []];
   const grantCounts = pcBackgroundGrantCounts(backgroundOption, packageAnswers);
+  // What the background prints none of; what Origin asks of it also follows from what the plan below takes.
+  const { owed } = owedParts({ ...previous, background }, details.options);
   const { custom, problem: customProblem } = background
-    ? customOf(customDraft, typedBackground, grantCounts, previous.background?.custom) : {};
+    ? customOf(customDraft, typedBackground, grantCounts, previous.background?.custom, { owed, asked: [] }) : {};
   const customChanged = background !== undefined && !sameJson(background.custom, custom);
   const backgroundOut = background && (customChanged || newBackground) ? withCustomParts(background, custom) : undefined;
 
@@ -224,12 +228,13 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const customFeat = customDraft.feat ?? undefined;
   const withFeat = (() => {
     let build = next;
-    if (storedFeat !== undefined && storedFeat !== customFeat?.feature.id) build = removeFeature(build, storedFeat);
+    if (storedFeat !== undefined && storedFeat !== custom?.feat) build = removeFeature(build, storedFeat);
     if (customFeat && !build.features.some(feature => feature.id === customFeat.feature.id)) build = { ...build, features: [...build.features, customFeat.feature] };
     return build;
   })();
   const outsideFeatures = Object.values(state.outside ?? {});
-  const withOutside = outsideFeatures.reduce((build, entry) => addFeature(removeFeature(build, entry.feature.id), entry.feature), withFeat);
+  const withOutside = outsideFeatures.reduce((build, { feature }) =>
+    build.features.includes(feature) ? build : addFeature(removeFeature(build, feature.id), feature), withFeat);
   // The preview runs over the build as the save leaves it once the custom parts are applied, as the server applies them.
   const { others, options: otherOptions } = useOtherGrants(previous);
   const prepared = applyPcBackgroundCustom(previous, withOutside, { ...sheet.entity, abilityScores: before }, backgroundOption, others);
@@ -252,7 +257,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       const lines = openLines.filter(decision => acquireItemId(decision.item) === id);
       const item = lines[0]?.item;
       const feature = prepared.build.features.find(entry => entry.id === item?.featureId);
-      return item && feature ? [{ kind: "feature", origin: { name: feature.name }, optionId: item.optionId, item, id, lines }] : [];
+      return item && feature?.source.catalogId === item.optionId ? [{ kind: "feature", origin: { name: feature.name }, optionId: item.optionId, item, id, lines }] : [];
     });
   const heldOpen = [...heldOrigins, ...heldFeatures];
   const newFeatItem: AcquireItem[] = customFeat && customFeat.feature.id !== storedFeat ? [{ optionId: customFeat.optionId, featureId: customFeat.feature.id }] : [];
@@ -269,7 +274,8 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     catalog, { build: released.build, entity: { ...sheet.entity, abilityScores: released.scores }, previous }, items, answers,
   );
   // A stored part whose switch is turned off here is Reset to standard, in this same save (p4e-R5): its standard lines come back.
-  const resetParts = (["abilities", "feat", "proficiencies"] as const).filter(part => hasCustomPart(previous.background?.custom, part) && !draftHas(customDraft, part));
+  const resetParts = (["abilities", "feat", "proficiencies"] as const).filter(part => hasCustomPart(previous.background?.custom, part) && !draftHas(customDraft, part)
+    && !(part !== "proficiencies" && owed.includes(part)));
   const standard = useStandardParts(
     { build: prepared.build, entity: { ...sheet.entity, abilityScores: prepared.entity.abilityScores } }, previous.background?.catalogId, resetParts,
   );
@@ -350,8 +356,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     !loading && vitals.maximum !== sheet.entity.hp ? { label: "Max HP", was: String(sheet.entity.hp), now: String(vitals.maximum) } : { label: "Max HP", now: String(sheet.entity.hp) },
   ], !changing);
 
+  // The parts the background prints none of, as Origin asks them beside the species and lineage held or drafted here.
+  const owing = owedParts({ ...preview.build, background }, new Map([...details.options, ...preview.nodes.map(node => [node.option.id, node.option] as const)]));
   // A switched-on part that is not complete is not saved: the foot says so before Confirm, and the note after it (R8).
-  const leftOut = background && !typedBackground ? leftOutNote(customDraft, grantCounts) : undefined;
+  const leftOut = background && !typedBackground ? leftOutNote(customDraft, grantCounts, owing) : undefined;
 
   const submit = async () => {
     if (!changed || loading || command.locked || blocked || scoresWaiting) return;
@@ -397,12 +405,13 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
 
   /**
    * One row per choice of an option (O9): a new option's choices, or a held option's open ones. Its panel holds
-   * the chooser; a species' feat choice also offers a feat from outside its list.
+   * the chooser; a species' feat choice also offers a feat from outside its list. The ability tiles start from the scores
+   * this stop's changes leave, as the save adds the increases to those.
    */
   const choiceRows = (id: string, origin?: PcOrigin): StopDecision[] => {
     const part: AcquirePreview = { ...shown, nodes: nodesOf(shown, id) };
     return choiceDecisions({
-      preview: part, answers: state.answers, onAnswers: answers => update({ answers, outside: stillOutside(answers) }), scores: before, disabled: command.locked,
+      preview: part, answers: state.answers, onAnswers: answers => update({ answers, outside: stillOutside(answers) }), scores: released.scores, disabled: command.locked,
       // A background's choice its switched-on part stands in for is not asked, even before that part is complete.
       keep: (choice, node, earlier) => !(standsIn(node) && pcChoiceReplacedByCustom(node.option, choice, drafted))
         && (isHeld(node) ? asks(node, choice.key) : !earlier),
@@ -566,11 +575,16 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const speciesId = species?.catalogId === undefined ? undefined : String(species.catalogId);
   // A custom or swapped tool offers the Compendium's tool items, read once such a row is asked (R8).
   const toolItems = catalog?.useToolItems?.({ enabled: background !== undefined && (typedBackground || customDraft.tools !== undefined) }).data;
-  // Any ability's tiles preview from the scores without the held background's increases, which it replaces (N7).
+  // Any ability's tiles preview from the scores without the increases it replaces: the held background's (N7), and a held
+  // species' and its lineage's, which a completed answer gives back. A placement unlike the stored one stands for it.
   const heldBackground = previous.background ? backgroundIncreases(previous, details.options) : undefined;
-  const customScores = heldBackground ? mapScores(ability => before[ability] - heldBackground[ability]) : before;
+  const besides = mapScores(ability => before[ability] - (heldBackground?.[ability] ?? 0));
+  const customScores = background ? pcReleaseSavedIncreases(previous, {
+    build: { ...previous, background: { ...background, custom: { ...background.custom, abilities: [...previous.background?.custom?.abilities ?? [], { ability: "str", amount: 1 }] } } },
+    entity: { ...sheet.entity, abilityScores: besides },
+  }, details.options).entity.abilityScores : besides;
   const customRows = background ? customDecisions({
-    draft: customDraft, onChange: next => update({ custom: next }), option: backgroundOption, scores: customScores, typed: typedBackground, held: heldBesides(previous, backgroundOption), answers: packageAnswers,
+    draft: customDraft, owed: owing, onChange: next => update({ custom: next }), option: backgroundOption, scores: customScores, typed: typedBackground, held: heldBesides(previous, backgroundOption), answers: packageAnswers,
     loaded: [...details.options.values(), ...otherOptions.values()], toolItems,
     newFeatId: () => newLocalId("feature") as PcFeatureId, disabled: command.locked,
   }) : [];
@@ -630,7 +644,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
       setChanging(kind);
     }}>Change…</Button>
   );
-  const customizable = background !== undefined && !typedBackground && partsOf(backgroundOption).length > 0;
+  const customizable = background !== undefined && !typedBackground && partsOf(backgroundOption, owing).length > 0;
   const lineageGroup = species !== undefined && !lineageAsChoice && Boolean(previous.lineage || newLineage || species.catalogId === undefined || hasLineages);
   const decisions: StopDecision[] = [{
     key: "background",
@@ -652,7 +666,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
         {picker !== "background" && !background && <p className={styles.muted}>Choose a background; left blank, it stays open.</p>}
         {picker !== "background" && typedBackground && <p className={styles.muted}>A background of your own: its increases, feat and proficiencies are the rows below.</p>}
         {customizable && (
-          <CustomizeSwitches parts={partsOf(backgroundOption)} draft={customDraft} onChange={switchCustom} disabled={command.locked} />
+          <CustomizeSwitches parts={partsOf(backgroundOption, owing)} owed={owing} draft={customDraft} onChange={switchCustom} disabled={command.locked} />
         )}
       </>
     ),
@@ -711,6 +725,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     ),
   },
   ...(speciesId ? withLineageRows(choiceRows(speciesId, previous.species)) : []),
+  // A feat just picked from outside the species' list asks its own choices, as one from the list does.
+  ...outsideFeatures.filter(({ feature }) => !previous.features.includes(feature))
+    .flatMap(({ optionId, feature }) => choiceRows(acquireItemId({ optionId, featureId: feature.id })).map(row => ({ ...row, note: row.note ?? feature.name }))),
   ...lineRows("species"),
   ...answeredRows("species"),
   // An origin feature's open choices, the custom feat's aside (they follow its row).
@@ -828,12 +845,15 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           onPick={option => {
             const { decision, label, node, key } = outsidePick;
             const drafts = preview.nodes.find(entry => entry.id === node)?.drafts;
+            const id = outsideFeatureId(decision);
+            // The feat held for this choice, picked again, stays as it is with its answers and increases.
+            const same = previous.features.find(feature => feature.id === id && feature.source.catalogId === option.id);
             update({
               answers: { ...state.answers, choices: { ...state.answers.choices, [node]: { ...drafts, [key]: { picks: [], dirty: true } } } },
               outside: { ...state.outside, [decision]: {
                 optionId: option.id, label, name: option.name,
-                feature: {
-                  id: outsideFeatureId(decision), name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
+                feature: same ?? {
+                  id, name: option.name, source: catalogOrigin(option), category: PC_KIND_CATEGORY[option.kind],
                   ...(option.level !== undefined ? { level: option.level } : {}), choices: [], paragraphs: catalogParagraphs(option),
                 },
               } },

@@ -1001,6 +1001,20 @@ describe("Starting HP and Start", () => {
     expect(screen.getByLabelText("Starting HP for Bram")).toHaveValue("0");
   });
 
+  test("another number typed after a 0 withdraws the question about that 0", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Starting HP" }));
+    const bram = await screen.findByLabelText("Starting HP for Bram");
+    await user.clear(bram);
+    await user.type(bram, "0{Enter}");
+    expect(screen.getByRole("button", { name: "Confirm Bram starts at 0 HP" })).toBeInTheDocument();
+    await user.clear(bram);
+    await user.type(bram, "5");
+    expect(screen.queryByRole("button", { name: "Confirm Bram starts at 0 HP" })).toBeNull();
+    await user.tab();
+    expect(bram).toHaveValue("5");
+  });
+
   test("a lost reply on a board that has left setup is never sent again", async () => {
     server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => apiError(409, "The board has left setup")));
     const user = await open();

@@ -30,6 +30,7 @@ import encounterEngineManager from "src/services/encounters/encounterEngineManag
 import { addEntity, damage, encounterEntity, encounterRequest, encounterState, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { asOlderServer } from "../../support/olderWithdrawals.js";
 import { emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";
 
 const start: DnD5eEncounterEvent = { type: "startCombat", values: {} };
@@ -873,7 +874,7 @@ test("A reserve PC claims current carry on deployment, stays bound while parked 
   }
   const park = { type: "park", memberIds: [0] } satisfies RosterRequest;
   const deploy = { type: "deploy", memberIds: [0], hidden: false, timing: "normal" } satisfies RosterRequest;
-  await roster(park, { type: "add", templateId: wolf.entity.templateId });
+  await roster(park, { type: "add", templateId: wolf.entity.templateId }, { type: "add", templateId: wolf.entity.templateId });
   await board.apply(start);
   expect((await f.persistent()).binding).toBeNull();
   expect((await f.read()).context.authority).toEqual({ kind: "persistent" });
@@ -893,9 +894,9 @@ test("A reserve PC claims current carry on deployment, stays bound while parked 
   expect(bound).toMatchObject({ binding: { encounterId: board.id, instanceId: 0 }, play: { spent: { focus: 13, uses: 3 } } });
   expect(await hit()).toEqual({ success: true });
   await board.apply(damage(0, 5));
-  await roster({ type: "group", name: "Escort", memberIds: [0, 1], rollerId: 1 });
+  await roster({ type: "group", name: "Escort", memberIds: [0, 2], rollerId: 2 });
   const grouped = await board.stored();
-  await roster(park);
+  await asOlderServer(() => roster(park));
   expect(await f.persistent()).toEqual(bound);
   expect((await f.read()).context.authority).toEqual({ kind: "other-scope" });
   expect(await hit()).toMatchObject({ success: false });
@@ -903,16 +904,16 @@ test("A reserve PC claims current carry on deployment, stays bound while parked 
   await roster(deploy);
   expect((await board.stored()).entityStates[0]).toMatchObject({ currentHp: 11, tempHp: 0 });
   expect(await f.persistent()).toEqual(bound);
-  await roster(park);
+  await asOlderServer(() => roster(park));
   await board.apply(removeEntity(0));
   expect((await f.persistent()).binding).toBeNull();
   expect((await f.read()).vitals.currentHp).toBe(11);
   await f.command({ kind: "setHp", hp: 7, expected: (await f.read()).revisions }).expect(200);
   await roster({ type: "add", templateId: entityId });
   expect((await board.stored()).entityStates.at(-1)).toMatchObject({
-    instanceId: 2, copyNumber: 2, affiliation: "party", currentHp: 7,
+    instanceId: 3, copyNumber: 2, affiliation: "party", currentHp: 7,
   });
-  expect((await f.persistent()).binding).toEqual({ encounterId: board.id, instanceId: 2 });
+  expect((await f.persistent()).binding).toEqual({ encounterId: board.id, instanceId: 3 });
   const history = (await asToken(f.http.get(`/api/dnd5e/encounters/${board.id}/history`), f.gm.token).expect(200)).body as EncounterHistory;
   for (const version of [deployed.version, grouped.version, grouped.version + 1]) {
     expect(history.entries.find(entry => entry.version === version)?.correction).toMatchObject({ ok: false, reason: "handoff" });

@@ -7,6 +7,11 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { applyRosterChange } from "shared/domain/encounters/dnd5e/combat/roster.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { resolveMembership } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
+import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { turnStatus } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -283,6 +288,30 @@ test("the last member of a leftover group takes a second turn in one request, an
   await user.click(editor().getByRole("button", { name: "Add second turn" }));
   expect(sent()).toEqual([{ expectedVersion: 0, command: { type: "split", memberIds: [2] } },
     { expectedVersion: 0, command: { type: "addTurn", instanceId: 2, initiative: 5 } }]);
+});
+
+test("a second turn at the count its finished singleton reached is previewed where the server puts it, during an insert", async () => {
+  // Scout A is alone in its group and has finished at 8. Scout B, at 20, is inserted behind it, and Seren is still to act at 5.
+  const snapshot = fight();
+  delete snapshot.roster!.extraTurns;
+  Object.assign(snapshot.roster!.groups[0], { memberIds: [2] });
+  Object.assign(snapshot.entityStates[3], { inReserve: true, initiative: 20 });
+  Object.assign(snapshot, { initiativeOrder: [0, 2, 1], currentTurn: 1 });
+  snapshot.entityStates[1].initiative = 5;
+  snapshot.roster!.schedule = { actNext: [], remaining: ["actor:1"], occurrence: { id: snapshot.turnGeneration!, position: "group:1", reached: 8 } };
+  after(snapshot, { type: "rosterChange", values: { type: "deploy", memberIds: [3], timing: "actNext" } }, { type: "nextTurn", values: {} });
+  const { user } = board(snapshot);
+  await score("Warden");
+  await user.click(document.querySelector<HTMLElement>('[data-score="group:1"]')!);
+  await user.click(editor().getByRole("button", { name: "Add second turn" }));
+  await user.type(editor().getByRole("textbox"), "8");
+  const saved = ([{ type: "split", memberIds: [2] }, { type: "addTurn", instanceId: 2, initiative: 8 }] as const).reduce<RosterState | null>((at, command) => {
+    if (command.type === "addTurn") return at && applyRosterChange(at, command);
+    const result = resolveMembership(at!, { ...command, memberIds: [...command.memberIds] }, new Map());
+    return "board" in result ? result.board : null;
+  }, rosterState(structuredClone(snapshot)));
+  expect(turnStatus(saved!, "extra:2")).toBe("waiting");
+  expect(editor().getByText("First extra turn at 8 this round")).toBeVisible();
 });
 
 test("a shared turn whose other member is in the grave is still refused by name", async () => {

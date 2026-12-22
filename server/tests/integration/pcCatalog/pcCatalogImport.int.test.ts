@@ -384,6 +384,40 @@ describe("prerequisite rules on re-import", () => {
     expect(await importRows()).toMatchObject({ inserted: 0, updated: 0, unchanged: prior.length - 2, skipped: 2 });
     expect(await rows()).toEqual(settled);
   }, 30_000);
+  test("an unforced upsert rewords prerequisites, keeps an edited line and never names a hidden background", async () => {
+    const prerequisite = [
+      { proficiency: [{ weaponGroup: "martial" }] },
+      { background: [{ name: "Acolyte", displayEntry: "{@background Acolyte|XPHB}" }] },
+    ];
+    const extra = ["Giant Strike", "Edited Strike"].map(name => ({ name, source: "XPHB", entries: [`${name}.`], prerequisite }));
+    const run = async () => {
+      const { fighter, warlock, ...fixtures } = pcCatalogFixtures();
+      fixtures.feats.feat.push(...extra as unknown as typeof fixtures.feats.feat);
+      const plan = buildPcCatalogImportPlan({
+        ...fixtures, classFiles: [{ file: "class/fighter.json", data: fighter }, { file: "class/warlock.json", data: warlock }],
+      }, createSourceFilter({ only: ["XPHB"] }));
+      expect(plan.invalid).toEqual([]);
+      return import5eToolsPcCatalog(plan, { revision: "words-revision", mode: "upsert", continueOnError: false });
+    };
+    await run();
+    const [strike, edited] = [await option("feat:giant strike|xphb"), await option("feat:edited strike|xphb")];
+    // As the earlier import left both, with the background dropped from the line.
+    const old = JSON.stringify([{ text: "martial weaponGroup proficiency" }]);
+    await dnd5ePool.execute(`UPDATE dnd5e.pc_catalog_options
+      SET content = JSON_SET(content, '$.prerequisites', CAST(? AS JSON)), official = JSON_SET(official, '$.content.prerequisites', CAST(? AS JSON))
+      WHERE id IN (?, ?)`, [old, old, strike.id, edited.id]);
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET locally_edited = 1 WHERE id = ?", [edited.id]);
+
+    expect(await run()).toMatchObject({ inserted: 0, updated: 1, failed: [] });
+    const line = async (optionId: number, includeHidden: boolean) =>
+      (await readPcCatalogOption({ optionId, campaignId: null, includeHidden }))?.prerequisiteText;
+    expect(await line(strike.id, false)).toBe("martial weapon proficiency or Acolyte background");
+    expect(await line(edited.id, false)).toBe("martial weaponGroup proficiency");
+
+    await dnd5ePool.execute("UPDATE dnd5e.pc_catalog_options SET is_hidden = 1 WHERE id = ?", [(await option("background:acolyte|xphb")).id]);
+    expect(await line(strike.id, false)).toBe("martial weapon proficiency");
+    expect(await line(strike.id, true)).toBe("martial weapon proficiency or Acolyte background");
+  }, 30_000);
   test("the first upsert with rules keeps a renamed spell suggestion and guards the rules by the live links", async () => {
     // XPHB Ascendant Step as pinned: a Warlock 5 prerequisite and an at-will Levitate.
     const step = {

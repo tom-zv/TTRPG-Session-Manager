@@ -5,6 +5,7 @@ import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
 import { Button } from "src/components/Button/Button.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
+import { reserveNames, tellApart } from "../turnText.js";
 import { DIFFICULTY_WORDS } from "./difficultyWords.js";
 import { creatureNames, groupedNames } from "./groupedNames.js";
 import styles from "./Budget.module.css";
@@ -34,12 +35,16 @@ export function Budget({ encounter, userId }: { encounter: DnD5eEncounter; userI
   const enemyIds = combined.enemies.map(enemy => enemy.instanceId);
   const sharing = (names: Map<number, string>, name: string) => enemyIds.filter(id => names.get(id) === name).length;
   const full = new Map(encounter.entities.map(m => [m.instanceId, memberLabel(m, true)]));
-  const enemyName = (id: number) => {
+  const ownName = (id: number) => {
     const creature = creatures.get(id) ?? `#${id}`;
     if (sharing(creatures, creature) < 2) return creature;
     const label = full.get(id) ?? creature;
     return sharing(full, label) < 2 ? label : `${label} #${members.get(id)?.copyNumber ?? id}`;
   };
+  const names = tellApart(enemyIds, ownName, id => `(${members.get(id)?.source})`);
+  const enemyName = (id: number) => names.get(id) ?? ownName(id);
+  // Two waves can carry one group name. They read as they do in Reserves.
+  const waiting = reserveNames(board, encounter.entities);
 
   const partyLevels = partyIds.flatMap(id => templates.get(members.get(id)?.templateId ?? -1)?.pcLevel ?? []);
   const lowest = Math.min(...partyLevels);
@@ -85,8 +90,8 @@ export function Budget({ encounter, userId }: { encounter: DnD5eEncounter; userI
     {Object.entries(excluded).map(([key, ids]) => ids.length > 0 &&
       <p key={key} className={styles.note}>{exclusions[key as keyof typeof exclusions]} excluded · {labels(ids)}</p>)}
     {row("Opening", opening)}
-    {waves.map(wave => row(`Reserve · ${groups.find(g => `group:${g.id}` === wave.slotId)?.name
-      ?? enemyName(wave.enemies[0].instanceId)}`, wave, true))}
+    {waves.map(wave => row(`Reserve · ${groups.some(g => `group:${g.id}` === wave.slotId) && waiting.get(wave.slotId)
+      || enemyName(wave.enemies[0].instanceId)}`, wave, true))}
     {row("Whole fight", combined, true)}
     {enemyIds.length > 0 && <>
       <div aria-live="polite" className={styles.selected}>{row(`Selected · ${mix.enemies.length}`, mix)}</div>

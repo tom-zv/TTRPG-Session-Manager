@@ -1,4 +1,5 @@
 import type { PcCatalogDice, PcCatalogMetadata, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isRecord } from "./primitives.js";
@@ -109,6 +110,53 @@ export function applyClassRecovery(
   }
 }
 
+// PHB pp. 56 and 82 print 2014 Channel Divinity in prose, with no class table column: every use returns on a Short or Long Rest.
+// The Paladin's table names Sacred Oath, and the oath text holds the Channel Divinity rule.
+const PRINTED_CLASS_POOLS: Readonly<Record<string, { counts: number[]; progression: string[]; nested: string[] }>> = {
+  "class:cleric|phb": {
+    counts: steps([2, 1], [6, 2], [18, 3]),
+    progression: [2, 6, 18].map(level => `classFeature:channel divinity|cleric|phb|${level}|phb`), nested: [],
+  },
+  "class:paladin|phb": {
+    counts: steps([3, 1]), progression: ["classFeature:sacred oath|paladin|phb|3|phb"],
+    nested: ["classFeature:channel divinity|paladin|phb|3|phb"],
+  },
+};
+
+/** The class's columns plus its reviewed prose pool. A progression or column that no longer fits adds nothing. */
+export function withPrintedClassPool(
+  owner: string, resources: PcCatalogResource[] | undefined, progression: Set<string>, known: (key: string) => boolean,
+  unsupported: (message: string) => void,
+): PcCatalogResource[] | undefined {
+  if (!Object.hasOwn(PRINTED_CLASS_POOLS, owner)) return resources;
+  const pool = PRINTED_CLASS_POOLS[owner];
+  if (!pool.progression.every(key => progression.has(key)) || !pool.nested.every(known) || resources?.some(entry => entry.key === "channel-divinity")) {
+    unsupported("Changed channel-divinity feature progression or class column. Channel Divinity stays manual.");
+    return resources;
+  }
+  return [...resources ?? [], {
+    ...counter("channel-divinity", "Channel Divinity", { kind: "table", by: "classLevel", table: [...pool.counts] }), recovery: shortOrLong,
+  }];
+}
+
+// Printed text that spends a use although the record has no `consumes` field (PHB options of PSA pp. 24, 26 and DMG p. 97).
+const UNMARKED_COSTS: Readonly<Record<string, string>> = {
+  "subclassFeature:oketra's blessing|cleric|phb|solidarity (psa)|psa|6|psa": "Channel Divinity",
+  "subclassFeature:rhonas's blessing|cleric|phb|strength (psa)|psa|6|psa": "Channel Divinity",
+  "subclassFeature:control undead|paladin|phb|oathbreaker|dmg|3|dmg": "Channel Divinity",
+  "subclassFeature:dreadful aspect|paladin|phb|oathbreaker|dmg|3|dmg": "Channel Divinity",
+  // TCE p. 63 spends one die.
+  "subclassFeature:psychic teleportation|rogue|phb|soulknife|tce|9|tce": "Psionic Energy Die",
+};
+
+/** The record's cost as reviewed: an unmarked one added, a misprinted one corrected, otherwise the record's own. */
+export function reviewedCost(key: string, raw: unknown): unknown {
+  if (raw === undefined) return Object.hasOwn(UNMARKED_COSTS, key) ? { name: UNMARKED_COSTS[key] } : undefined;
+  // FRHoF p. 25 restores Crown of Spellfire for 5 Sorcery Points; the pinned field says 7.
+  return key === "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof" && isRecord(raw) && raw.amount === 7
+    ? { ...raw, amount: 5 } : raw;
+}
+
 /**
  * class/class-fighter.json Combat Superiority, both Battle Master printings: four d8 Superiority Dice, a
  * fifth at Fighter 7 and a sixth at 15; Improved Combat Superiority (10) makes them d10, Ultimate Combat Superiority (18)
@@ -122,10 +170,16 @@ const SUPERIORITY_DICE: PcCatalogDice[] = SUPERIORITY_FACES.map((faces, index) =
 
 const PSI_WARRIOR = "subclassFeature:psionic power|fighter|xphb|psi warrior|xphb|3|xphb";
 const SOULKNIFE = "subclassFeature:psionic power|rogue|xphb|soulknife|xphb|3|xphb";
+// TCE pp. 42 and 63 give no table: twice the proficiency bonus, in either class.
+const PSI_WARRIOR_TCE = "subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce";
+const SOULKNIFE_TCE = "subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce";
 const PSI_COSTS = new Map([
   ["subclassFeature:protective field|fighter|xphb|psi warrior|xphb|3|xphb", PSI_WARRIOR],
   ["subclassFeature:psionic strike|fighter|xphb|psi warrior|xphb|3|xphb", PSI_WARRIOR],
   ["subclassFeature:psychic teleportation|rogue|xphb|soulknife|xphb|9|xphb", SOULKNIFE],
+  ["subclassFeature:protective field|fighter|phb|psi warrior|tce|3|tce", PSI_WARRIOR_TCE],
+  ["subclassFeature:psionic strike|fighter|phb|psi warrior|tce|3|tce", PSI_WARRIOR_TCE],
+  ["subclassFeature:psychic teleportation|rogue|phb|soulknife|tce|9|tce", SOULKNIFE_TCE],
 ]);
 
 // Both XPHB tables change die size alone at 11. Only the Number column supplies capacity.
@@ -134,7 +188,8 @@ const PSI_ROWS = [
   ["11", "{@dice D10}", "8"], ["13", "{@dice D10}", "10"], ["17", "{@dice D12}", "12"],
 ];
 
-function psionicDice(key: string, entries: unknown): PcCatalogResource | undefined {
+/** The XPHB table as one counter and one die size per class level; levels 1 and 2 repeat level 3 as filler the reader never shows. */
+function psionicDice(key: string, entries: unknown): { resource: PcCatalogResource; dice: PcCatalogDice[] } | undefined {
   const tables = Array.isArray(entries) ? entries.filter(isRecord).filter(entry => entry.type === "table") : [];
   const [table] = tables;
   const fighter = key === PSI_WARRIOR;
@@ -143,17 +198,112 @@ function psionicDice(key: string, entries: unknown): PcCatalogResource | undefin
     || JSON.stringify(table.rows) !== JSON.stringify(PSI_ROWS)) return undefined;
   const counts = steps(...PSI_ROWS.map(([level, , count]): [number, number] => [Number(level), Number(count)]));
   while (counts.length < 20) counts.push(counts[counts.length - 1]);
+  const faces = steps(...PSI_ROWS.map(([level, die]): [number, number] => [Number(level), Number(die.slice("{@dice D".length, -1))]));
   return {
-    ...counter("psionic-energy-dice", "Psionic Energy Dice", { kind: "table", by: "classLevel", table: counts }),
-    recovery: oneOnShort,
+    resource: {
+      ...counter("psionic-energy-dice", "Psionic Energy Dice", { kind: "table", by: "classLevel", table: counts }),
+      recovery: oneOnShort,
+    },
+    dice: counts.map((count, index) => ({
+      count: count || Number(PSI_ROWS[0][2]), faces: (faces[Math.min(index, faces.length - 1)] || faces[2]) as PcCatalogDice["faces"],
+    })),
   };
 }
 
+const onLong: PcCatalogResource["recovery"] = [{ on: "long", kind: "all" }];
+const byClass = (...from: Array<[level: number, value: number]>): PcCatalogResource["capacity"] =>
+  ({ kind: "table", by: "classLevel", table: steps(...from) });
+const sized = (ability: PcAbility): PcCatalogResource["capacity"] => ({ kind: "formula", by: "proficiency", factor: 0, ability, minimum: 1 });
+const use = (
+  key: string, label: string, capacity: PcCatalogResource["capacity"] = once, recovery: PcCatalogResource["recovery"] = onLong,
+): PcCatalogResource => ({ key, label, capacity, recovery });
+// TCE p. 45: Master of Runes (Fighter 15) lets a Rune Knight invoke every rune twice.
+const rune = (key: string, label: string) => [use(key, label, byClass([1, 1], [15, 2]), shortOrLong)];
+
+// Printed limits the rest reader (printedUses) cannot state: level steps, several abilities, partial refills and wording.
+const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
+  // PHB p. 72: Action Surge twice from 17, Indomitable twice from 13 and three times from 17.
+  "classFeature:action surge|fighter|phb|2|phb": [use("action-surge", "Action Surge", byClass([2, 1], [17, 2]), shortOrLong)],
+  "classFeature:indomitable|fighter|phb|9|phb": [use("indomitable", "Indomitable", byClass([9, 1], [13, 2], [17, 3]))],
+  // TCE p. 143: the Warrior sidekick's second use comes at 20 and at 18.
+  "classFeature:second wind|warrior sidekick|tce|2|tce": [use("second-wind", "Second Wind", byClass([2, 1], [20, 2]), shortOrLong)],
+  "classFeature:indomitable|warrior sidekick|tce|11|tce": [use("indomitable", "Indomitable", byClass([11, 1], [18, 2]))],
+  // UATheMysticClass: once, twice from 13, three times from 15, four from 17.
+  "classFeature:psionic mastery (1/day)|mystic|uathemysticclass|11|uathemysticclass": [
+    use("psionic-mastery", "Psionic Mastery", byClass([11, 1], [13, 2], [15, 3], [17, 4])),
+  ],
+  "optionalFeature:cloud rune|tce": rune("cloud-rune", "Cloud Rune"),
+  "optionalFeature:fire rune|tce": rune("fire-rune", "Fire Rune"),
+  "optionalFeature:frost rune|tce": rune("frost-rune", "Frost Rune"),
+  "optionalFeature:hill rune|tce": rune("hill-rune", "Hill Rune"),
+  "optionalFeature:stone rune|tce": rune("stone-rune", "Stone Rune"),
+  "optionalFeature:storm rune|tce": rune("storm-rune", "Storm Rune"),
+  // PHB p. 84: 1 plus the Charisma modifier.
+  "classFeature:divine sense|paladin|phb|1|phb": [
+    use("divine-sense", "Divine Sense", { kind: "formula", by: "proficiency", factor: 0, plus: 1, ability: "cha" }),
+  ],
+  // TCE: its own uses, beside the Channel Divinity each one spends.
+  "classFeature:channel divinity: harness divine power|cleric|phb|2|tce": [
+    use("harness-divine-power", "Harness Divine Power", byClass([2, 1], [6, 2], [18, 3])),
+  ],
+  "classFeature:channel divinity: harness divine power|paladin|phb|3|tce": [
+    use("harness-divine-power", "Harness Divine Power", byClass([3, 1], [7, 2], [15, 3])),
+  ],
+  // EFA p. 10: Advanced Artifice (14) gives one use back on a Short Rest.
+  "classFeature:flash of genius|artificer|efa|7|efa": [
+    use("flash-of-genius", "Flash of Genius", sized("int"), [...onLong, { on: "short", kind: "fixed", amount: 1, fromLevel: 14 }]),
+  ],
+  // XPHB: Improved Warding Flare (6) gives every use back on a Short Rest.
+  "subclassFeature:warding flare|cleric|xphb|light|xphb|3|xphb": [
+    use("warding-flare", "Warding Flare", sized("wis"), [...onLong, { on: "short", kind: "all", fromLevel: 6 }]),
+  ],
+  // FRHoF: Dread Incarnate (Rogue 17) gives one Bloodthirst back on a Short Rest.
+  "subclassFeature:bloodthirst|rogue|xphb|scion of the three|frhof|3|frhof": [
+    use("bloodthirst", "Bloodthirst", sized("int"), [...onLong, { on: "short", kind: "fixed", amount: 1, fromLevel: 17 }]),
+  ],
+  // XPHB: Nature Magician. Evergreen Wild Shape beside it has no limit.
+  "classFeature:archdruid|druid|xphb|20|xphb": [use("nature-magician", "Nature Magician")],
+  // XPHB: the slot recovery. The free cast beside it belongs to spell payments.
+  "subclassFeature:natural recovery|druid|xphb|land|xphb|6|xphb": [use("natural-recovery", "Natural Recovery")],
+  // XPHB: any prepared spell, so no spell payment holds it.
+  "classFeature:divine intervention|cleric|xphb|10|xphb": [use("divine-intervention", "Divine Intervention")],
+  // PHB: the stolen spell, one theft per Long Rest.
+  "subclassFeature:spell thief|rogue|phb|arcane trickster|phb|17|phb": [use("spell-thief", "Spell Thief")],
+  // XGE: "can't capture another one" until a Short or Long Rest.
+  "subclassFeature:mantle of whispers|bard|phb|whispers|xge|6|xge": [use("mantle-of-whispers", "Mantle of Whispers", once, shortOrLong)],
+  // PHB: "until you finish a rest".
+  "subclassFeature:the third eye|wizard|phb|divination|phb|10|phb": [use("the-third-eye", "The Third Eye", once, shortOrLong)],
+  // XPHB: casting a spell with a slot also restores it, by hand.
+  "subclassFeature:tides of chaos|sorcerer|xphb|wild magic|xphb|3|xphb": [use("tides-of-chaos", "Tides of Chaos")],
+  // TCE p. 63: a soul trinket repeats it, by hand.
+  "subclassFeature:ghost walk|rogue|phb|phantom|tce|13|tce": [use("ghost-walk", "Ghost Walk")],
+  // DMG p. 97.
+  "subclassFeature:dread lord|paladin|phb|oathbreaker|dmg|20|dmg": [use("dread-lord", "Dread Lord")],
+  // DSotDQ: one use of each phase's benefit.
+  "subclassFeature:lunar phenomenon|sorcerer|phb|lunar|dsotdq|18|dsotdq": [
+    use("lunar-phenomenon-full-moon", "Lunar Phenomenon (Full Moon)"),
+    use("lunar-phenomenon-new-moon", "Lunar Phenomenon (New Moon)"),
+    use("lunar-phenomenon-crescent-moon", "Lunar Phenomenon (Crescent Moon)"),
+  ],
+  // TCE: conjuring the mind, and casting through it.
+  "subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce": [
+    use("manifest-mind", "Manifest Mind"), use("manifest-mind-spellcasting", "Manifest Mind Spellcasting", proficiency),
+  ],
+  // XPHB and TCE: one shared rescue per Long Rest, whoever is saved.
+  "optionalFeature:gift of the protectors|xphb": [use("gift-of-the-protectors", "Gift of the Protectors")],
+  "optionalFeature:gift of the protectors|tce": [use("gift-of-the-protectors", "Gift of the Protectors")],
+  // XPHB: Quick Ritual, one Ritual spell at its normal casting time.
+  "feat:ritual caster|xphb": [use("quick-ritual", "Quick Ritual")],
+};
+
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */
 export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries: unknown, unsupported: (message: string) => void): void {
+  if (Object.hasOwn(REVIEWED_USES, key)) metadata.resources = REVIEWED_USES[key].map(entry => ({ ...entry, recovery: entry.recovery.map(rule => ({ ...rule })) }));
   switch (key) {
     case "class:wizard|phb":
     case "class:wizard|xphb":
+    // WoW: the Mage is a copy of the XPHB Wizard and takes its Arcane Recovery feature.
+    case "class:mage|wow":
       metadata.arcaneRecovery = true;
       break;
     case "classFeature:arcane recovery|wizard|phb|1|phb":
@@ -163,6 +313,10 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
     case "feat:lucky|phb":
     case "feat:lucky|xphb":
       metadata.resources = [counter("luck-points", "Luck Points", key === "feat:lucky|phb" ? { kind: "fixed", amount: 3 } : proficiency)];
+      break;
+    // FRHoF p. 25: once per Long Rest. Paying Sorcery Points to restore it is by hand, at the cost the feature links.
+    case "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof":
+      metadata.resources = [counter("crown-of-spellfire", "Crown of Spellfire", once)];
       break;
     case "classFeature:persistent rage|barbarian|xphb|15|xphb":
       metadata.resources = [counter("persistent-rage", "Persistent Rage", once)];
@@ -187,11 +341,67 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       break;
     case PSI_WARRIOR:
     case SOULKNIFE: {
-      const dice = psionicDice(key, entries);
-      if (dice) metadata.resources = [dice];
-      else unsupported("Unrecognized Psionic Energy Dice table stays manual.");
+      const psi = psionicDice(key, entries);
+      if (psi) {
+        metadata.resources = [psi.resource];
+        metadata.featureDice = psi.dice;
+      } else unsupported("Unrecognized Psionic Energy Dice table stays manual.");
       break;
     }
+    // The die size stays in the text: a die by class level would print the wrong count for a multiclass character.
+    case PSI_WARRIOR_TCE:
+    case SOULKNIFE_TCE:
+      metadata.resources = [counter("psionic-energy-dice", "Psionic Energy Dice", { kind: "formula", by: "proficiency", factor: 2 })];
+      break;
+    // PHB p. 84 and XPHB p. 109: five points per Paladin level.
+    case "classFeature:lay on hands|paladin|phb|1|phb":
+    case "classFeature:lay on hands|paladin|xphb|1|xphb":
+      metadata.resources = [counter("lay-on-hands", "Lay on Hands", { kind: "formula", by: "classLevel", factor: 5 })];
+      break;
+    // XGE p. 54 and XPHB p. 160: d6s equal to 1 plus the Warlock level.
+    case "subclassFeature:healing light|warlock|phb|celestial|xge|1|xge":
+    case "subclassFeature:healing light|warlock|xphb|celestial|xphb|3|xphb":
+      metadata.resources = [counter("healing-light", "Healing Light Dice", { kind: "formula", by: "classLevel", factor: 1, plus: 1 })];
+      break;
+    // XGE p. 22: d6s equal to the Druid level.
+    case "subclassFeature:balm of the summer court|druid|phb|dreams|xge|2|xge":
+      metadata.resources = [counter("balm-of-the-summer-court", "Balm of the Summer Court Dice", { kind: "formula", by: "classLevel", factor: 1 })];
+      break;
+    // XPHB p. 57: four d12s, one more at Barbarian 6, 12 and 17.
+    case "subclassFeature:warrior of the gods|barbarian|xphb|zealot|xphb|3|xphb":
+      metadata.resources = [counter("warrior-of-the-gods", "Warrior of the Gods Dice",
+        { kind: "table", by: "classLevel", table: steps([3, 4], [6, 5], [12, 6], [17, 7]) })];
+      break;
+    // WoW p. 12: d8s equal to 1 plus the Charisma modifier, at least one.
+    case "classFeature:death coil|death knight|wow|1|wow":
+      metadata.resources = [counter("death-coil", "Death Coil Dice",
+        { kind: "formula", by: "classLevel", factor: 0, plus: 1, ability: "cha", minimum: 1 })];
+      break;
+    // WoW p. 44: Wisdom modifier plus half the Monk level in dice, in a beverage brewed anew on each rest.
+    case "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow":
+      metadata.resources = [{
+        ...counter("refreshing-dip", "Refreshing Dip Dice", { kind: "formula", by: "classLevel", factor: 0.5, ability: "wis" }),
+        recovery: shortOrLong,
+      }];
+      break;
+    // XPHB p. 211: ten d10s.
+    case "feat:boon of recovery|xphb":
+      metadata.resources = [counter("recover-vitality", "Recover Vitality Dice", { kind: "fixed", amount: 10 })];
+      break;
+    // PHB p. 168 and TCE p. 41: one more d6 superiority die. Its own key, so a Battle Master's maneuvers still find one pool.
+    case "feat:martial adept|phb":
+    case "optionalFeature:superior technique|tce":
+      metadata.resources = [{
+        ...key.startsWith("feat:")
+          ? counter("martial-adept-die", "Martial Adept Superiority Die", { kind: "fixed", amount: 1 })
+          : counter("superior-technique-die", "Superior Technique Superiority Die", { kind: "fixed", amount: 1 }),
+        recovery: shortOrLong,
+      }];
+      break;
+    // TCE p. 80: two sorcery points that pay for Metamagic only, so they stay apart from a Sorcerer's points.
+    case "feat:metamagic adept|tce":
+      metadata.resources = [counter("metamagic-adept-points", "Metamagic Adept Points", { kind: "fixed", amount: 2 })];
+      break;
     case "classFeature:bardic inspiration|bard|phb|1|phb":
     case "classFeature:bardic inspiration|bard|xphb|1|xphb":
       metadata.resources = [{

@@ -19,6 +19,7 @@ import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js
 import { turnRequest, addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { asOlderServer } from "../../support/olderWithdrawals.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -466,7 +467,7 @@ test("A combatant removed from reserve leaves a player's Activity on every page,
     (await read(token)).find(row => row.operationId === operationId)?.affected.map(row => row.name);
   expect(await named(player.token, hit)).toEqual(["Merchant"]);
 
-  await roster({ type: "park", memberIds: [1] });
+  await asOlderServer(() => roster({ type: "park", memberIds: [1] }));
   await roster({ type: "edit", instanceId: 1, displayName: "Vampire Lord" });
   const removal = await act(removeEntity(1));
   expect(await named(player.token, hit)).toBeUndefined();
@@ -677,7 +678,8 @@ test("A combatant parked or removed out of sight is named by no read, and what i
   await hitBy(chest, 6);
   await hitBy(known, 12);
   await act(damage(chest, 3));
-  await act({ type: "roster", values: { expectedVersion: (await snapshots.getSnapshot(id))!.version, command: { type: "park", memberIds: [chest] } } });
+  const { version: expectedVersion } = (await snapshots.getSnapshot(id))!;
+  await asOlderServer(() => act({ type: "roster", values: { expectedVersion, command: { type: "park", memberIds: [chest] } } }));
   await identity({ name: "Coffin" });
   await act(hidden(known, true));
   await act(removeEntity(known));

@@ -10,7 +10,7 @@ import { loadReviewed, main, report, runCheck, type Reviewed } from "./check.js"
 import { convertAll, KINDS, type Conversion } from "./corpus.js";
 import { digest } from "./digest.js";
 import type { Files } from "./inputs.js";
-import { bookDigests, findLinks } from "./links.js";
+import { bookDigests, findLinks, findPredecessors } from "./links.js";
 import { evaluate, hash, norm, phrase, view } from "./probes.js";
 import { formatFinding } from "./report.js";
 import { scanShapes } from "./shape.js";
@@ -263,5 +263,21 @@ describe("5etools drift check", () => {
     expect(read(heading, table)).toBe("yes");
     expect(read(table, heading)).toBe("no");
     expect(read(heading)).toBe("no");
+  });
+});
+
+describe("references moved to a reprint", () => {
+  it("counts only left-out records with one kept replacement of the same kind", () => {
+    const item = (name: string, source: string, ...reprintedAs: unknown[]) => ({ name, source, rarity: "none", ...(reprintedAs.length ? { reprintedAs } : {}) });
+    const files = synthetic();
+    files.set("items.json", { itemGroup: [], item: [
+      item("Net", "PHB", { uid: "Net|XPHB", tag: "item" }), item("Net", "XPHB"),
+      item("Twin", "PHB", "Left|XPHB", "Right|XPHB"), item("Left", "XPHB"), item("Right", "XPHB"),
+      item("Charm", "PHB", { uid: "Left|XPHB", tag: "spell" }),
+    ] });
+    const predecessors = findPredecessors(files);
+    expect(predecessors("item", "Net", "XPHB")).toEqual([{ name: "net", source: "phb" }]);
+    expect(predecessors("item", "Left", "XPHB")).toEqual([]);
+    expect(predecessors("item", "Right", "XPHB")).toEqual([]);
   });
 });

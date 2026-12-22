@@ -1,0 +1,21 @@
+.warning {
+  margin: 8px 0 0;
+  color: #f2ce8c;
+  font-size: var(--fs-sm);
+}
+
+:where(.warning) button {
+  padding: 6px 10px;
+  color: inherit;
+  background: none;
+  border: 1px solid #50657e;
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+:where(.warning) button:hover {
+  background: #2c415c;
+}

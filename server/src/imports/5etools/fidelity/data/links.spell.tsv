@@ -1,8 +1,3 @@
-@Ceremony|XGE
-L	description {@item}	Holy Water (flask)	phb	broken		1	left-out book, kept under another name
-L	description {@item}	vial	phb	broken		1	left-out book, kept under another source
-@Magic Stone|XGE
-L	description {@item}	sling	phb	broken		1	left-out book, kept under another source
 =AAG	1	fc41962a
 =AI	1	a9e6a2ae
 =AU	2	59bb4dd3
@@ -12,5 +7,5 @@ L	description {@item}	sling	phb	broken		1	left-out book, kept under another sour
 =IDRotF	1	1a7ff1aa
 =LLK	2	a2c96e58
 =SatO	2	2abc7e24
-=XGE	13	a2acd696
+=XGE	16	109a9461
 =XPHB	65	f591e345

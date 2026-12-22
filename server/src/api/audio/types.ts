@@ -3,6 +3,7 @@ import type { AudioType, FolderType } from "shared/audio/types.js"
 export interface AudioFileDB {
   id: number;
   name: string; 
+  icon?: string | null;
   audio_type: AudioType; 
   duration: number | null; 
   url: string | null;
@@ -27,6 +28,7 @@ export interface CollectionAudioFileDB extends AudioFileDB {
 export interface MacroDB {
   id: number;
   name: string;
+  icon: string | null;
   description: string | null;
   volume: number; 
   // Computed/aggregated fields

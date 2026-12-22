@@ -12,10 +12,11 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../catalogAdapter.js";
-import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
+import { runeguard, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 import { CATALOG_IDS, catalogOptions, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { boundNeris, reprojectSheet } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { saveAsServer } from "../testSupport/saveAsServer.js";
 import { openDecisions, type OpenDecision } from "./buildStatus.js";
 import { OriginStop } from "./OriginStop.js";
 
@@ -43,8 +44,11 @@ const fresh = () => own(reprojectSheet(runeguardTamsin, {
   build: { ...runeguardTamsin.build, species: undefined, background: undefined, lineage: undefined, originScores: undefined },
 }));
 
+/** The catalog of these tests by ID; `extra` adds to it and replaces its own entries. */
+const catalogMap = (extra: PcCatalogOptionDetail[]) => new Map([...runeguardCatalog(), ...catalogOptions(), gnomeling, ...extra].map(option => [option.id, option]));
+
 function renderOrigin(options: Partial<Parameters<typeof renderSheet>[1]> = {}, wrap = (adapter: PcCatalogAdapter) => adapter, extra: PcCatalogOptionDetail[] = []) {
-  const catalog = createFakeCatalog({ options: [...runeguardCatalog(), ...catalogOptions(), gnomeling, ...extra] });
+  const catalog = createFakeCatalog({ options: [...catalogMap(extra).values()] });
   const result = renderSheet(
     <PcCatalogAdapterContext.Provider value={wrap(catalog.adapter)}><OriginStop /></PcCatalogAdapterContext.Provider>,
     { sheet: fresh(), ...options },
@@ -677,6 +681,203 @@ describe("Customize… on a Compendium background (O6)", () => {
     const keys = save.acquire?.find(request => request.optionId === CATALOG_IDS.acolyte)?.keys ?? [];
     expect(keys.some(key => key.includes(":skill:"))).toBe(false);
   });
+});
+
+describe("a background that prints no increases or feat", () => {
+  const plain = { source: "IRONVALE", origin: "homebrew" as const, revision: 1, sections: [{ text: "Rules." }], choices: [], references: [] };
+  const HERMIT = 901, SOLDIER = 902, STONEBLOOD = 903, STURDY = 904;
+  const hermit: PcCatalogOptionDetail = { ...plain, id: HERMIT, kind: "background", name: "Hermit", edition: "2014", metadata: { owes: ["abilities", "feat"] } };
+  const soldier: PcCatalogOptionDetail = { ...plain, id: SOLDIER, kind: "background", name: "Soldier", edition: "2024", metadata: { abilityIncreases: [{ ability: "str", amount: 2 }] } };
+  const stoneblood: PcCatalogOptionDetail = { ...plain, id: STONEBLOOD, kind: "species", name: "Stoneblood", edition: "2014", metadata: { abilityIncreases: [{ ability: "con", amount: 1 }] } };
+  const sturdy: PcCatalogOptionDetail = { ...plain, id: STURDY, kind: "feat", name: "Sturdy", edition: "2024", families: ["O"], metadata: {} };
+  const extra = [hermit, soldier, stoneblood, sturdy];
+  const modern: PcCatalogOptionDetail = { ...runeguard, edition: "2024" };
+  const asServer = (options: PcCatalogOptionDetail[]): Partial<Parameters<typeof renderSheet>[1]> => ({ saveBuild: (change, current) => saveAsServer(change, current, catalogMap(options)) });
+  const place = async (user: User, stop: Stop, ...abilities: string[]) => {
+    await focusOn(user, stop, "Ability score increases");
+    const panel = decision(stop, "Ability score increases");
+    for (const ability of abilities) await user.click(panel.getByRole("button", { name: new RegExp(`^${ability}`) }));
+  };
+  const held = (build: Partial<PcSheet["build"]>, con = 15): PcSheet => {
+    const base = fresh();
+    return reprojectSheet(base, { build: { ...base.build, ...build }, entity: { ...base.entity, hp: 31, abilityScores: { ...base.entity.abilityScores, con } } });
+  };
+  const stonebloodHeld = { name: "Stoneblood", book: "IRONVALE", catalogId: STONEBLOOD, catalogRevision: 1, applied: ["fixed.con"], choices: [] };
+
+  test("beside a species that prints none, it asks the increases as its own row and stores them as no customization", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin(asServer(extra), adapter => adapter, extra);
+    await choose(user, stop, "Background", "Hermit");
+    await choose(user, stop, "Species", "Gnomeling");
+    const increases = await stop.findByRole("listitem", { name: "Ability score increases" });
+    expect(within(increases).getByText("Not chosen")).toBeVisible();
+    expect(within(increases).getByText("This background gives none of its own")).toBeVisible();
+    expect(stop.queryByRole("listitem", { name: "Origin feat" })).not.toBeInTheDocument();
+    await place(user, stop, "Constitution", "Wisdom");
+    expect(within(increases).queryByText("Custom")).not.toBeInTheDocument();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.background?.custom).toEqual({ abilities: [{ ability: "con", amount: 2 }, { ability: "wis", amount: 1 }] });
+  });
+
+  test("under the 2024 rules it asks an Origin feat too, and an older species' increases are not offered", async () => {
+    const user = userEvent.setup();
+    const options = [...extra, modern];
+    const { stop, recorder } = renderOrigin(asServer(options), adapter => adapter, options);
+    await choose(user, stop, "Background", "Hermit");
+    await choose(user, stop, "Species", "Stoneblood");
+    await stop.findByRole("listitem", { name: "Origin feat" });
+    await place(user, stop, "Strength", "Wisdom");
+    await focusOn(user, stop, "Origin feat");
+    await user.click(await stop.findByRole("checkbox", { name: /^Sturdy\b/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    const feat = save.build.features.find(feature => feature.id === save.build.background?.custom?.feat);
+    expect(feat).toMatchObject({ name: "Sturdy", source: { catalogId: STURDY } });
+    expect((save.acquire ?? []).flatMap(request => request.keys).filter(key => key.includes(":abilityIncrease:"))).toEqual([]);
+  });
+
+  test("with an older class and species, the species gives its increases and Customize… can place the background's instead", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderOrigin({}, adapter => adapter, extra);
+    await choose(user, stop, "Background", "Hermit");
+    await choose(user, stop, "Species", "Stoneblood");
+    expect(stop.queryByRole("listitem", { name: "Ability score increases" })).not.toBeInTheDocument();
+    await focusOn(user, stop, "Background");
+    await user.click(decision(stop, "Background").getByRole("button", { name: "Customize…" }));
+    expect(decision(stop, "Background").getByRole("switch", { name: /Any ability/ })).not.toBeChecked();
+    expect(decision(stop, "Background").getByRole("switch", { name: /A feat/ })).not.toBeChecked();
+    await user.click(decision(stop, "Background").getByRole("switch", { name: /Any ability/ }));
+    expect(await stop.findByRole("listitem", { name: "Ability score increases" })).toBeVisible();
+  });
+
+  test("taking a background with increases shows and saves the maximum without the held species' Constitution", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = renderOrigin({ sheet: held({ species: stonebloodHeld }, 14), ...asServer(extra) }, adapter => adapter, extra);
+    await choose(user, stop, "Background", "Soldier");
+    // 14 with the species' point, 13 without it: one less on each of the three levels.
+    expect(await stop.findByText(/Max HP 31 → 28/)).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].confirmedMaximum).toEqual({ maximum: 28, credit: 0 });
+    await waitFor(() => expect(stop.queryByText(/Max HP 31 → 28/)).not.toBeInTheDocument());
+  });
+
+  test("the tiles of the asked increases preview from the scores without the species' the answer gives back", async () => {
+    const user = userEvent.setup();
+    const options = [...extra, modern];
+    const { stop } = renderOrigin({ sheet: held({ species: stonebloodHeld }, 20) }, adapter => adapter, options);
+    await choose(user, stop, "Background", "Hermit");
+    await focusOn(user, stop, "Ability score increases");
+    expect(decision(stop, "Ability score increases").getByRole("button", { name: "Constitution, score 19" })).toBeVisible();
+  });
+
+  test("a held answer is a choice of the build, not a customization, and clearing it opens the question", async () => {
+    const user = userEvent.setup();
+    const background = { name: "Hermit", book: "IRONVALE", catalogId: HERMIT, catalogRevision: 1, choices: [], custom: { abilities: [{ ability: "con" as const, amount: 2 as const }, { ability: "wis" as const, amount: 1 as const }] } };
+    const { stop, recorder } = renderOrigin({
+      sheet: held({ background, species: { name: "Gnomeling", catalogId: GNOMELING, choices: [] } }), ...asServer(extra),
+    }, adapter => adapter, extra);
+    const increases = await stop.findByRole("listitem", { name: "Ability score increases" });
+    expect(within(increases).queryByText("Custom")).not.toBeInTheDocument();
+    await place(user, stop, "Constitution", "Wisdom");
+    expect(within(increases).getByText("Not chosen")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.background?.custom).toBeUndefined();
+  });
+
+  test("a stored feat this viewer cannot read stays when another part is answered", async () => {
+    const user = userEvent.setup();
+    const feat = { id: "feature-secret" as PcFeatureId, name: "Secret feat", category: "feat" as const, paragraphs: [], choices: [], source: { name: "Secret feat" } };
+    const background = { name: "Hermit", book: "IRONVALE", catalogId: HERMIT, catalogRevision: 1, choices: [], custom: { feat: feat.id } };
+    const options = [...extra, modern];
+    const base = held({ background, species: { name: "Gnomeling", catalogId: GNOMELING, choices: [] } });
+    const sheet = reprojectSheet(base, { build: { ...base.build, features: [...base.build.features, feat] } });
+    const { stop, recorder } = renderOrigin({ sheet, ...asServer(options) }, adapter => adapter, options);
+    expect(within(await stop.findByRole("listitem", { name: "Origin feat" })).getByText("Secret feat")).toBeVisible();
+    await place(user, stop, "Strength", "Wisdom");
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.background?.custom).toEqual({ abilities: [{ ability: "str", amount: 2 }, { ability: "wis", amount: 1 }], feat: feat.id });
+    expect(recorder.saves[0].build.features).toContainEqual(expect.objectContaining({ id: feat.id }));
+  });
+
+  test("beside a background this viewer cannot see, a new species' maximum is left to the save", async () => {
+    const user = userEvent.setup();
+    const sheet = held({ background: { name: "Hidden past", book: "IRONVALE", choices: [] } });
+    const { stop, recorder } = renderOrigin({ sheet: { ...sheet, catalogStates: { background: "current" } } }, adapter => adapter, extra);
+    await choose(user, stop, "Species", "Stoneblood");
+    expect(await stop.findByText("Maximum HP may change when this is saved.")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].confirmedMaximum).toBeUndefined();
+  });
+
+  test.each([["hidden from the player", true], ["readable", false]])("a held species' increase ticked beside a background %s confirms a maximum only when the rule can be read", async (_, hidden) => {
+    const user = userEvent.setup();
+    const background = hidden ? { name: "Hidden past", book: "IRONVALE", choices: [] } : { name: "Hermit", book: "IRONVALE", catalogId: HERMIT, catalogRevision: 1, choices: [] };
+    const base = held({ background, species: { ...stonebloodHeld, applied: [] } });
+    const sheet: PcSheet = hidden ? { ...base, catalogStates: { background: "current" } } : base;
+    const open = openDecisions(sheet.build, sheet.entity, { options: catalogMap(extra), failed: new Set() }).decisions.filter(entry => entry.stop === "origin");
+    const { recorder } = renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [...catalogMap(extra).values()] }).adapter}><OriginStop open={open} /></PcCatalogAdapterContext.Provider>, { sheet });
+    const stop = within(screen.getByRole("form", { name: "Origin" }));
+    await focusOn(user, stop, "CON +1");
+    await user.click(await stop.findByRole("checkbox", { name: /CON \+1/ }));
+    await user.click(stop.getByRole("button", { name: "Languages" }));
+    if (hidden) expect(await stop.findByText("Maximum HP may change when this is saved.")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.acquire).toEqual([{ optionId: STONEBLOOD, keys: [`${STONEBLOOD}:abilityIncrease:fixed.con`] }]);
+    expect(save.confirmedMaximum).toEqual(hidden ? undefined : { maximum: 34, credit: 0 });
+  });
+
+  describe("the tiles start from the scores the choice leaves", () => {
+    const anyThree = ["str", "dex", "con"].map(value => ({ value, label: { str: "Strength", dex: "Dexterity", con: "Constitution" }[value]! }));
+    const drill: PcCatalogOptionDetail = { ...soldier, metadata: {}, choices: [{ kind: "weightedAbility", key: "ability-1", label: "Increases", values: anyThree, distributions: [[2, 1], [1, 1, 1]], ceiling: 20 }] };
+    const orc: PcCatalogOptionDetail = { ...stoneblood, id: 905, name: "Orc", metadata: { abilityIncreases: [{ ability: "str", amount: 2 }] } };
+    const orcHeld = (applied = ["fixed.str"]) => ({ name: "Orc", book: "IRONVALE", catalogId: 905, catalogRevision: 1, applied, choices: [] });
+    const strong = (build: Partial<PcSheet["build"]>) => {
+      const sheet = held(build);
+      return reprojectSheet(sheet, { entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, str: 20 } } });
+    };
+    const options = [hermit, drill, orc];
+
+    test.each([["printed", ["fixed.str"], 18], ["capped at one", ["fixed.str", "capped.str=1"], 19]] as const)(
+      "a new background's +2 on Strength fits when the held Orc's increase, %s, goes", async (_, applied, base) => {
+        const user = userEvent.setup();
+        const { stop, recorder } = renderOrigin({ sheet: strong({ species: orcHeld([...applied]) }), ...asServer(options) }, adapter => adapter, options);
+        await choose(user, stop, "Background", "Soldier");
+        await focusOn(user, stop, "Ability score increases");
+        const tile = await decision(stop, "Ability score increases").findByRole("button", { name: `Strength, score ${base}` });
+        expect(tile.getAttribute("aria-disabled")).toBe(base === 18 ? null : "true");
+        if (base !== 18) return;
+        await place(user, stop, "Strength", "Dexterity");
+        await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+        await waitFor(() => expect(recorder.saves).toHaveLength(1));
+        const outcome = saveAsServer(recorder.saves[0], strong({ species: orcHeld() }), catalogMap(options));
+        expect(outcome).toMatchObject({ kind: "ok", sheet: { entity: { abilityScores: { str: 20 } } } });
+      });
+
+    test("Any ability on a held older background may put +2 where the Orc's goes", async () => {
+      const user = userEvent.setup();
+      const background = { name: "Hermit", book: "IRONVALE", catalogId: HERMIT, catalogRevision: 1, choices: [] };
+      const { stop, recorder } = renderOrigin({ sheet: strong({ species: orcHeld(), background }), ...asServer(options) }, adapter => adapter, options);
+      await focusOn(user, stop, "Background");
+      await user.click(decision(stop, "Background").getByRole("button", { name: "Customize…" }));
+      await user.click(decision(stop, "Background").getByRole("switch", { name: /Any ability/ }));
+      await place(user, stop, "Strength", "Dexterity");
+      expect(decision(stop, "Ability score increases").getByRole("button", { name: "Strength, +2, score 18 becomes 20" })).toBeVisible();
+      await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      const outcome = saveAsServer(recorder.saves[0], strong({ species: orcHeld(), background }), catalogMap(options));
+      expect(outcome).toMatchObject({ kind: "ok", sheet: { entity: { abilityScores: { str: 20 } } } });
+    });
+  });
+
 });
 
 describe("a typed background's own parts (O7)", () => {

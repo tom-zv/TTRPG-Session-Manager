@@ -9,6 +9,7 @@ import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/setting
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { turnLabel } from "src/test/turnLabel.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -106,7 +107,7 @@ async function board(phone: boolean, strict = false) {
   const page = <KeyboardShortcutsProvider><PlayerEncounter /></KeyboardShortcutsProvider>;
   renderWithProviders(strict ? <StrictMode>{page}</StrictMode> : page,
     { user: player, campaigns: [campaign], route: "/encounter-manager/1" });
-  await screen.findByText(/^(Your|Current) turn /);
+  await screen.findByText(turnLabel(/^(Your|Current) turn$/));
   return userEvent.setup();
 }
 
@@ -186,7 +187,7 @@ test("two controlled actors off turn start an outgoing hit without a source, and
   deliver(42, { type: "nextTurn", values: {} });
   deliver(43, { type: "nextTurn", values: {} });
   deliver(44, { type: "nextTurn", values: {} });
-  await screen.findByText(/Your turn Seren/);
+  await screen.findByText(turnLabel("Your turn", "Seren"));
   await start(user, "Ogre", "Damage");
   await user.keyboard("4");
   expect(await screen.findByRole("button", { name: "From Seren" })).toBeVisible();
@@ -208,7 +209,7 @@ test("the choice belongs to one action: a blank or named source survives a targe
   await user.click(screen.getByRole("button", { name: "Add source" }));
   await user.click(within(screen.getByRole("listbox", { name: "Source" })).getByRole("option", { name: "Hale" }));
   deliver(42, { type: "nextTurn", values: {} });
-  await screen.findByText(/Current turn Ogre/);
+  await screen.findByText(turnLabel("Current turn", "Ogre"));
   expect(screen.getByRole("button", { name: "From Hale" })).toBeVisible();
   await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled());
   // The hit is on both and Goblin needs the amount agreed at the table.
@@ -325,7 +326,7 @@ test("a preview refused for access revokes the open action instead of leaving it
 test("Hale acting alone is the source of an outgoing hit but never of an incoming 8", async () => {
   snapshot = fight(1);
   const user = await board(false);
-  await screen.findByText(/Your turn Hale/);
+  await screen.findByText(turnLabel("Your turn", "Hale"));
   await start(user, "Hale", "Damage");
   await user.keyboard("8");
   expect(await screen.findByRole("button", { name: "Add source" })).toBeVisible();
@@ -524,11 +525,11 @@ test("another combatant's turn leaves a spent reaction alone, and the member's o
   expect(await within(row("Seren")).findByRole("button", { name: "Reaction spent. Mark ready" })).toBeVisible();
   // Goblin finishes: Ogre's turn begins, then the hidden foe's. Neither is Seren's.
   deliver(43, { type: "nextTurn", values: {} });
-  await screen.findByText(/Current turn Ogre/);
+  await screen.findByText(turnLabel("Current turn", "Ogre"));
   expect(within(row("Seren")).getByRole("button", { name: "Reaction spent. Mark ready" })).toBeVisible();
   deliver(44, { type: "nextTurn", values: {} });
   deliver(45, { type: "nextTurn", values: {} });
-  await screen.findByText(/Your turn Seren/);
+  await screen.findByText(turnLabel("Your turn", "Seren"));
   expect(await within(row("Seren")).findByRole("button", { name: "Reaction ready. Mark used" })).toBeVisible();
   expect(user).toBeDefined();
 });

@@ -1,14 +1,17 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import { groupAt } from "shared/domain/encounters/dnd5e/combat/credit.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { additionChanges, rollingModifier, type MembershipRefusal, type ModifierOption, type SharingFacts } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
+import { additionChanges, conflictText, possessive, resolveMembership, rollingModifier, sharedTurn, type MembershipRefusal, type MembershipRequest, type ModifierOption, type SharingFacts } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { applyRosterChange } from "shared/domain/encounters/dnd5e/combat/roster.js";
-import type { RosterState, TurnGroup } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { firstTurn } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
+import { slotEntered, turnSlots, turnStatus } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { RosterState, TurnGroup, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { tellApart } from "../turnText.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 
-/** What the setup roster asks to review. Nothing is sent before the GM confirms it. */
+/** What a roster asks to review. Nothing is sent before the GM confirms it. */
 export type SharedTurnRequest =
   /** Give these combatants one turn, or add them to `groupId`. `pick` asks for the other turn first. */
   | { kind: "share"; memberIds: number[]; groupId?: number; pick?: boolean }
@@ -17,16 +20,16 @@ export type SharedTurnRequest =
 
 export type PrepFacts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "dexterity">>;
 
-/** One turn of the setup board: a shared one or a combatant on its own. */
+/** One turn of the board: a shared one or a combatant on its own. */
 export interface PrepTurn { key: string; group?: TurnGroup; members: DnD5eEntity[]; score: number | null }
 
 /** The score a creature rolls with. One this campaign is no longer offered still has its own sheet, as on the server. */
 export const dexterityOf = (member: DnD5eEntity, prep: PrepFacts | undefined): number | null =>
   (prep?.has(member.templateId) ? prep.get(member.templateId)?.dexterity : member.abilityScores?.dex) ?? null;
 
-/** Every Dexterity the board itself knows, as the server places a tie by. */
+/** What the board itself knows of each creature, as the server places a tie and picks a representative by. */
 export const boardFacts = (entities: readonly DnD5eEntity[]) =>
-  new Map(entities.map(member => [member.templateId, { dexterity: dexterityOf(member, undefined) }]));
+  new Map(entities.map(member => [member.templateId, { role: member.role, dexterity: dexterityOf(member, undefined) }]));
 
 /** Adds a second turn. The last member of a turn that was shared leaves it in the same request, with its
  * score and place. Null while anyone else is in it, the dead included. */
@@ -36,12 +39,15 @@ export function secondTurnCommands(groups: readonly TurnGroup[], instanceId: num
   return [...(group ? [{ type: "split" as const, memberIds: [instanceId] }] : []), { type: "addTurn" as const, instanceId, initiative }];
 }
 
-/** The creature, with its stable number while the board holds another copy. Neither a public name nor a GM label replaces it. */
+/** The creature, with its stable number while the board holds another copy, and its source beside another creature of
+ * that name and number. Neither a public name nor a GM label replaces it. */
 export function copyNames(entities: readonly DnD5eEntity[]) {
   const copies = new Map<number, number>();
   for (const { templateId } of entities) copies.set(templateId, (copies.get(templateId) ?? 0) + 1);
   const numberOf = (member: DnD5eEntity) => (copies.get(member.templateId) ?? 0) > 1 ? `#${member.copyNumber}` : "";
-  return { numberOf, nameOf: (member: DnD5eEntity) => `${member.name} ${numberOf(member)}`.trim() };
+  const byId = new Map(entities.map(member => [member.instanceId, member]));
+  const names = tellApart([...byId.keys()], id => byId.get(id)!.name, id => numberOf(byId.get(id)!), id => `(${byId.get(id)!.source})`);
+  return { numberOf, nameOf: (member: DnD5eEntity) => names.get(member.instanceId) ?? member.name };
 }
 
 /** What else the GM knows this combatant by. An automatic name only repeats the copy number. */
@@ -69,7 +75,7 @@ export function readBoard(encounter: DnD5eEncounter, prep: PrepFacts | undefined
   const state = rosterState({ ...encounter, entityStates: encounter.entities });
   const facts: SharingFacts = new Map(encounter.entities.map(member =>
     [member.templateId, { role: member.role, name: member.name, source: member.source, dexterity: dexterityOf(member, prep) }]));
-  return { encounter, state, facts, ...copyNames(encounter.entities),
+  return { encounter, version: encounter.version, state, facts, ...copyNames(encounter.entities),
     members: new Map(encounter.entities.filter(member => !gone.has(member.instanceId)).map(member => [member.instanceId, member])) };
 }
 export type SharingBoard = ReturnType<typeof readBoard>;
@@ -90,12 +96,13 @@ export function turnsOf({ members }: SharingBoard, state: RosterState): PrepTurn
 }
 
 export const gmName = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
+/** Whether somebody else belongs to this turn as well, the dead included. */
+export const isShared = ({ group }: Pick<PrepTurn, "group">) => !!group && !!sharedTurn([group], `group:${group.id}`);
 /** A turn of one is shown as its combatant, whatever group it once belonged to. */
-export const turnName = (turn: Pick<PrepTurn, "group" | "members">) =>
-  turn.group && turn.members.length > 1 ? turn.group.name : gmName(turn.members[0]);
+export const turnName = (turn: Pick<PrepTurn, "group" | "members">) => isShared(turn) ? turn.group!.name : gmName(turn.members[0]);
 export const showScore = (score: number | null) => score === null ? "—" : String(score);
 export const alike = (members: readonly DnD5eEntity[]) => members.every(member => member.templateId === members[0].templateId);
-export const possessive = (name: string) => `${name}’${/s$/i.test(name) ? "" : "s"}`;
+export { possessive };
 export const signed = (value: number) => value < 0 ? `−${-value}` : `+${value}`;
 export const modifierName = ({ name, source, modifier }: ModifierOption) => `${name}${source ? ` (${source})` : ""} ${signed(modifier)}`;
 
@@ -163,3 +170,52 @@ export const refusals: Record<MembershipRefusal, string> = {
   chooseScore: "Choose a total",
   score: "Choose a total",
 };
+
+export type MembershipResult = ReturnType<typeof resolveMembership>;
+
+/** What a change in a running fight does to the round, or why it cannot be made now. */
+export interface TurnTiming { blocked: boolean; title: string; reason: string }
+
+/** Read from the change the server would record, for the members who move and the turn they end up in. */
+export function turnTiming({ state, encounter }: SharingBoard, result: MembershipResult, request: MembershipRequest): TurnTiming | undefined {
+  if (state.phase !== "running") return undefined;
+  const name = (id: number) => { const member = encounter.entities.find(row => row.instanceId === id); return member ? gmName(member) : `#${id}`; };
+  if ("conflict" in result) return { blocked: true, ...conflictText(state, result.conflict, name) };
+  if (!("board" in result)) return undefined;
+  const { board } = result;
+  const touches = (slot: { memberIds: number[] }) => slot.memberIds.some(id => request.memberIds.includes(id));
+  const slots = turnSlots(board);
+  const mine = slots.filter(touches);
+  const start = firstTurn(state, board, mine.map(slot => slot.id));
+  const source = turnSlots(state).find(touches);
+  if (!start || !source) return undefined;
+  const label = (slot: TurnSlot, groups: readonly TurnGroup[]) => sharedTurn(groups, slot.id)?.name ?? name(slot.memberIds[0]);
+  const at = slotEntered(board, start.slot) ? `at initiative ${start.slot.initiative}` : "after every score";
+  const waiting = turnStatus(state, source.id) === "waiting";
+  const title = `${mine.length > 1 ? `${mine.length} separate turns` : label(start.slot, board.roster.groups)} · Round ${board.currentRound + (start.when === "nextRound" ? 1 : 0)} ${at}`;
+  if (request.type !== "split" && turnSlots(state).filter(slot => touches(slot) || slot.id === start.slot.id).length > 1) {
+    return { blocked: false, title, reason: waiting ? "These turns are waiting. Everyone in them still acts once this round."
+      : "These turns have finished. Nobody acts again this round." };
+  }
+  const index = slots.indexOf(mine[0]);
+  const stays = slots[index - 1] && slots[index - 1].memberIds.some(id => source.memberIds.includes(id)) ? slots[index - 1] : undefined;
+  const place = stays ? `right after ${label(stays, board.roster.groups)}` : `in ${possessive(label(source, state.roster.groups))} place`;
+  return { blocked: false, title, reason: `${label(source, state.roster.groups)} ${waiting ? "is waiting" : "has acted"}. ${mine.length > 1 ? "The new turns keep" : "The new turn keeps"} ${slotEntered(board, start.slot) ? start.slot.initiative : "no score"}, ${place}.` };
+}
+
+/** Whether the board already has the turns a request asked for. */
+export function sharingHolds({ state: { roster: { groups } } }: SharingBoard, requests: readonly MembershipRequest[]) {
+  return requests.every(request => {
+    const ids = request.memberIds;
+    if (request.type === "join") return groups.some(group => group.id === request.groupId && ids.every(id => group.memberIds.includes(id)));
+    if (request.type === "split") return !groups.some(group => group.memberIds.some(id => ids.includes(id)));
+    return groups.some(group => group.name === request.name && group.memberIds.length === ids.length && ids.every(id => group.memberIds.includes(id)));
+  });
+}
+
+/** What the GM reads in a review, to tell whether a newer board says something else. */
+export const reviewed = (board: SharingBoard, result: MembershipResult | undefined, request: MembershipRequest) => result && [
+  turnTiming(board, result, request),
+  "board" in result && turnsOf(board, result.board).filter(turn => turn.members.some(member => request.memberIds.includes(member.instanceId)))
+    .map(turn => [turn.key, turn.group?.name, turn.score, turn.members.map(member => member.instanceId)]),
+];

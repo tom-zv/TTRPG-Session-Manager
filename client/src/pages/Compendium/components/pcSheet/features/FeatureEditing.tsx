@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -179,11 +180,12 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
 export function RemoveConfirm({ feature, onClose, onRemoved }: { feature: PcFeature; onClose: () => void; onRemoved?: () => void }) {
   const save = useBuildSave();
   const { sheet } = usePcSheetAdapter();
+  const picked = pcPickedFrom(sheet.build, feature.id).gone.map(entry => entry.name);
   // A feature that raised Constitution gives back the hit points its levels got from it.
   const { vitals, changed, loading } = useConstitutionVitals(sheet, { build: removeFeature(sheet.build, feature.id) }, NO_ANSWERS);
   return (
     <div className={styles.confirm} role="group" aria-label={`Remove ${feature.name}`}>
-      <p>Remove {feature.name} from this character? Its uses and any spells it grants go with it.</p>
+      <p>Remove {feature.name} from this character? {picked.length > 0 ? `${picked.join(", ")}, its uses` : "Its uses"} and any spells it grants go with it.</p>
       {changed && !loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />}
       <SaveFeedback save={save} />
       <div className={styles.actions}>

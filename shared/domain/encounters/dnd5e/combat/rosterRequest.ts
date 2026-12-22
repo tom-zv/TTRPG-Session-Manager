@@ -1,6 +1,6 @@
 import type { CompositionDefinition } from "shared/DTO/encounterLibrary.js";
 import type { PublicIdentityEdit } from "../publicIdentity.js";
-import type { Affiliation, ArrivalPlace, DeparturePlace, RosterChange, TiePlace } from "./rosterTypes.js";
+import type { Affiliation, ArrivalPlace, DeparturePlace, RegroupPlace, RosterChange, TiePlace } from "./rosterTypes.js";
 
 /** POST to the GM library. Only authored starting effects use these local keys.
  * The server reads labels, placement and groups from the indicated board version. */
@@ -47,11 +47,17 @@ export type IdentityCommand = { type: "identity"; instanceId: number } & PublicI
 
 /** `initiative` answers members whose entered totals disagree, in preparation only: the total the shared
  * turn keeps, or null to leave it blank. The server resolves everything else itself. */
-export type ShareRequest = Extract<RosterChange, { type: "group" | "join" }> & { initiative?: number | null };
+export type ShareRequest = Unplaced<Extract<RosterChange, { type: "group" | "join" }>> & { initiative?: number | null };
 
-type Unplaced<T> = T extends unknown ? Omit<T, keyof TiePlace | keyof ArrivalPlace | keyof DeparturePlace> : never;
+type Unplaced<T> = T extends unknown ? Omit<T, keyof TiePlace | keyof ArrivalPlace | keyof DeparturePlace | keyof RegroupPlace> : never;
 /** The server decides the place in a tie. */
 export type ScoreRequest = Unplaced<Extract<RosterChange, { type: "initiative" | "addTurn" }>>;
+
+/** Into reserve in preparation only, or out of it. `initiative` gives the arriving turn a score, blanks it
+ * with null or asks the server for one roll per blank. Left out, the turn keeps what it was staged with. */
+export type PlacementRequest =
+  | Unplaced<Extract<RosterChange, { type: "park" }>>
+  | (Unplaced<Extract<RosterChange, { type: "deploy" }>> & { initiative?: number | null | "roll" });
 
 /** The server fills in template, party and carry facts. Removal and grave commands
  * keep their existing event shapes and authority hooks. */
@@ -60,8 +66,9 @@ export type RosterRequest =
   | IdentityCommand
   | ShareRequest
   | ScoreRequest
-  | Extract<RosterChange, { type: "edit" | "removeTurn" | "split" | "editGroup" | "order" }>
-  | Unplaced<Extract<RosterChange, { type: "park" | "deploy" }>>;
+  | Unplaced<Extract<RosterChange, { type: "split" }>>
+  | Extract<RosterChange, { type: "edit" | "removeTurn" | "editGroup" | "order" }>
+  | PlacementRequest;
 
 /** A fresh copy may enter an existing group directly. Only resolved events
  * carry this destination, never an ordinary add request. */

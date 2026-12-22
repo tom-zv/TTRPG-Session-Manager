@@ -10,6 +10,10 @@ import { gm, newTally, play, reachFailures, RUN_ID } from "../propertyHarness.te
 import { STEP_KINDS } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import type { ActionRecord } from "./actionRecord.js";
 import { planReversal, previewReversal, type ReversalContext } from "./planReversal.js";
+import { recordOlderWithdrawals } from "../../../../../tests/support/olderWithdrawals.js";
+
+// Old combat holds returns to reserve that a new request may no longer make.
+recordOlderWithdrawals();
 
 /** Allocation counters only grow, so undo is expected to leave them ahead of the start. */
 function withoutWatermarks(state: DnD5eEncounterState) {

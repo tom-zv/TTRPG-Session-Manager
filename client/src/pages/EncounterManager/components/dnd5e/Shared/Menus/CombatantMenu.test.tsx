@@ -30,7 +30,7 @@ function open(role: DnD5eEntity["role"]) {
   const trigger = document.createElement("button");
   document.body.append(anchor, trigger);
   renderWithProviders(<CombatantMenu id="menu" entity={wolf} actions={actions} showMoveToGrave={false}
-    roster={{ version: 4, slots: rosterSlots([wolf]), index: 0 }}
+    roster={{ version: 4, slots: rosterSlots([wolf]), index: 0, share: vi.fn() }}
     anchorRef={{ current: anchor }} triggerRef={{ current: trigger }} onClose={() => undefined} />);
   return { user: userEvent.setup(), transmit };
 }

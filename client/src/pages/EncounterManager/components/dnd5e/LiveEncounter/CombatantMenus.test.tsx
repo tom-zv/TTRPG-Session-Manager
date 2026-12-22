@@ -1,5 +1,5 @@
 import { fightId, previewHandler } from "../Shared/damagePreviewFixture.js";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
@@ -29,7 +29,7 @@ const scout: DnD5eEntityDetails = {
 };
 const seren = { ...scout, name: "Seren", templateId: 101, controllerUserIds: [] };
 const copy = (id: number) => entity({
-  instanceId: id, copyNumber: id, displayName: `Scout ${id}`, displayNameSource: "automatic",
+  instanceId: id, initiativeEntered: true, copyNumber: id, displayName: `Scout ${id}`, displayNameSource: "automatic",
   privateLabel: `Lookout ${id}`, inReserve: id === 5,
 });
 const fight = () => state(9, {
@@ -151,13 +151,150 @@ test("the group menu opens from a collapsed group and saves its settings", async
   expect(commands()).toHaveLength(1);
 });
 
-test("manage members splits one member out of the group", async () => {
+test("manage members in play waits for the group's turn to end, asks for another look and sends the reviewed members once", async () => {
   const { user } = board();
   await screen.findByText("Next: Seren");
   await user.click(screen.getByRole("button", { name: "Group settings for Scouts" }));
   await user.click(within(menu("Group settings for Scouts")).getByRole("button", { name: "Manage members" }));
-  await user.click(screen.getByRole("button", { name: "Split Lookout 8 from Scouts" }));
-  expect(commands()).toMatchObject([{ type: "roster", values: { command: { type: "split", memberIds: [8] } } }]);
+  const review = within(menu("Manage members"));
+  await user.click(review.getByRole("button", { name: /^Scout #8/ }));
+  expect(review.getByRole("status")).toHaveTextContent("Scouts is acting nowFinish Scouts’ turn before changing who shares it.");
+  expect(review.queryByRole("table")).toBeNull();
+  expect(review.getByRole("button", { name: "Move 1 member" })).toBeDisabled();
+
+  deliver(1, { type: "nextTurn", values: {} });
+  expect(review.getByRole("button", { name: /^Scout #8/ })).toHaveAttribute("aria-pressed", "true");
+  expect(review.getByRole("status")).toHaveTextContent("Lookout 8 · Round 2 at initiative 20Scouts is waiting. The new turn keeps 20, right after Scouts.");
+  expect(review.getByRole("button", { name: "Move 1 member" })).toBeDisabled();
+  await user.click(review.getByRole("button", { name: "Use this timing" }));
+  // The same outcome on a newer board needs no second look.
+  deliver(2, { type: "setReactionUsed", values: { targetId: 4, used: true } });
+  await user.click(review.getByRole("button", { name: "Move 1 member" }));
+  expect(requests()).toMatchObject([{ baseVersion: 2, requestedEvents: [{ values: { expectedVersion: 2, command: { type: "split", memberIds: [8] } } }] }]);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Manage members" })).toBeNull());
+});
+
+test("a review starts over when someone else moved the chosen member, and Escape returns to the group's settings button", async () => {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  snapshot.roster!.schedule.remaining = ["group:1"];
+  const { user } = board(snapshot);
+  const settings = await screen.findByRole("button", { name: "Group settings for Scouts" });
+  await user.click(settings);
+  await user.click(within(menu("Group settings for Scouts")).getByRole("button", { name: "Manage members" }));
+  const review = within(menu("Manage members"));
+  await user.click(review.getByRole("button", { name: /^Scout #8/ }));
+  deliver(1, { type: "rosterChange", values: { type: "split", memberIds: [8] } });
+  expect(review.getByRole("alert")).toHaveTextContent("These turns changed on the board. Choose the members again.");
+  expect(review.getByText("0 selected")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Group settings for Scouts" })).toHaveFocus();
+  expect(requests()).toHaveLength(0);
+});
+
+/** The Scouts with only #4 left alive. The others are dead, or gone for good. */
+function lastScout(dead: boolean) {
+  const snapshot = fight();
+  snapshot.initiativeOrder = [0, 4];
+  snapshot.entityStates = snapshot.entityStates.filter(member => dead || member.instanceId < 7)
+    .map(member => member.instanceId >= 7 ? { ...member, inGrave: true } : member);
+  if (!dead) snapshot.roster!.groups[0].memberIds = [4];
+  if (!dead) snapshot.roster!.groups[0].rollerId = 4;
+  return snapshot;
+}
+
+test("the last member of a shared turn is an ordinary row under its own name, and its score still goes to the stored turn", async () => {
+  const { user } = board(lastScout(false));
+  expect(await screen.findByText("Current turn: Lookout 4")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Acting as:/ })).toHaveTextContent("Lookout 4 (Turn)");
+  expect(screen.queryByRole("region", { name: "Scouts" })).toBeNull();
+  expect(document.body).not.toHaveTextContent(/Scouts/);
+  await user.click(screen.getByRole("button", { name: /^Edit initiative for Lookout 4/ }));
+  const popover = screen.getByRole("dialog", { name: /^Initiative for/ });
+  expect(popover).toHaveTextContent(/^Lookout 4Initiative/);
+  const total = within(popover).getByRole("textbox");
+  await user.clear(total);
+  await user.type(total, "12{Enter}");
+  expect(requests()).toMatchObject([{ requestedEvents: [{ values: { command: { type: "initiative", instanceId: 4, initiative: 12 } } }] }]);
+});
+
+test("a shared turn whose other members are in the grave stays a shared turn", async () => {
+  board(lastScout(true));
+  expect(await screen.findByText("Current turn: Scouts")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Scouts" })).toHaveTextContent("Scouts ×1");
+});
+
+test("in play a shared turn merges through Manage members alone", async () => {
+  const { user } = board();
+  await user.click(await screen.findByRole("button", { name: "Group settings for Scouts" }));
+  expect(within(menu("Group settings for Scouts")).queryByRole("button", { name: "Merge group" })).toBeNull();
+  expect(within(menu("Group settings for Scouts")).getByRole("button", { name: "Manage members" })).toBeVisible();
+});
+
+/** The review for moving Lookout 8 out of the scouts, whose turn waits. */
+async function moveLookout() {
+  const snapshot = fight();
+  snapshot.currentTurn = 0;
+  snapshot.roster!.schedule.remaining = ["group:1"];
+  const { user } = board(snapshot);
+  await user.click((await screen.findAllByLabelText(/^More actions for Lookout 8/))[0]);
+  await user.click(screen.getByRole("button", { name: "Edit combatant" }));
+  await user.click(screen.getByRole("button", { name: "Group membership" }));
+  await user.click(screen.getByRole("button", { name: "Move to another turn" }));
+  const review = within(menu("Manage members"));
+  expect(review.getByText(/^1 selected/)).toBeVisible();
+  return { user, review };
+}
+
+test("a preview names a shared turn by its group while a dead mate still belongs to it", async () => {
+  const { user, review } = await moveLookout();
+  deliver(1, grave(4));
+  await user.click(review.getByRole("button", { name: "Move 1 member" }));
+  expect(sent()).toEqual([{ type: "split", memberIds: [8] }]);
+  expect(review.getByRole("status")).toHaveTextContent("Scouts is waiting. The new turn keeps 20, right after Scouts.");
+  expect(within(review.getByRole("table")).getAllByRole("row").map(row => row.textContent)).toEqual([
+    "Resulting turnsMembersInitiative", "Scouts#720", "Scout #8#820"]);
+});
+
+const grave = (targetId: number): DnD5eEncounterEvent => ({ type: "moveToGrave", values: { targetId } });
+
+test.each<[string, DnD5eEncounterEvent]>([
+  ["split off", { type: "rosterChange", values: { type: "split", memberIds: [8] } }], ["buried", grave(8)],
+])("a review opened from one combatant survives that combatant being %s by someone else", async (_, event) => {
+  const { user, review } = await moveLookout();
+  deliver(1, event);
+  expect(review.getByRole("alert")).toHaveTextContent("These turns changed on the board. Choose the members again.");
+  expect(review.getByText("0 selected")).toBeVisible();
+  await user.click(review.getByRole("button", { name: /^Scout #7/ }));
+  expect(review.getByText(/^1 selected/)).toBeVisible();
+});
+
+test("a review says that nobody is left once someone else has buried the whole shared turn", async () => {
+  const { user, review } = await moveLookout();
+  [4, 7, 8].forEach((instanceId, index) => deliver(index + 1, grave(instanceId)));
+  expect(review.getByRole("alert")).toHaveTextContent("This shared turn is no longer on the board.");
+  await user.click(review.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "Manage members" })).toBeNull();
+});
+
+test("a combatant shares another's waiting turn at that turn's place and total", async () => {
+  const snapshot = fight();
+  snapshot.initiativeOrder = [0, 5, 4, 7, 8];
+  snapshot.entityStates = snapshot.entityStates.map(member => ({ ...member, inReserve: false, ...(member.instanceId === 5 && { initiative: 24 }) }));
+  snapshot.entityStates[0].initiative = 25;
+  snapshot.currentTurn = 0;
+  snapshot.roster!.schedule.remaining = ["actor:5", "group:1"];
+  const { user } = board(snapshot);
+  await user.click(await screen.findByRole("button", { name: "More actions for Lookout 5" }));
+  await user.click(within(menu("Actions for Lookout 5")).getByRole("button", { name: "Edit combatant" }));
+  await user.click(screen.getByRole("button", { name: "Group membership" }));
+  await user.click(screen.getByRole("button", { name: "Share a turn" }));
+  const review = within(menu("Share a turn"));
+  await user.selectOptions(review.getByLabelText("Share with"), "group:1");
+  expect(review.getByText(/^Scouts · Round 1 at initiative 20$/)).toBeVisible();
+  expect(review.getByText(/24 is replaced/)).toBeVisible();
+  await user.click(review.getByRole("button", { name: "Join group" }));
+  expect(sent()).toEqual([{ type: "join", groupId: 1, memberIds: [5] }]);
 });
 
 test("a custom public name says it starts the copy disguised and saves it as one identity command", async () => {

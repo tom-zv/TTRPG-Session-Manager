@@ -7,6 +7,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { turnLabel } from "src/test/turnLabel.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -139,13 +140,13 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   snapshot.entityStates[0].hidden = true;
   snapshot.entityStates[1].hidden = true;
   const { user } = board(snapshot, false, width);
-  await screen.findByText("Your turn Scout 1 + 1");
-  await user.click(screen.getByText("Your turn Scout 1 + 1"));
+  await screen.findByText(turnLabel("Your turn", "Scout 1 + 1"));
+  await user.click(screen.getByText(turnLabel("Your turn", "Scout 1 + 1")));
   const members = within(await screen.findByRole("dialog", { name: "Current turn" }));
   expect(members.getAllByRole("button").map(button => button.textContent)).toEqual(["Scout 1", "Scout 2"]);
   await user.click(members.getByRole("button", { name: "Scout 2" }));
   expect(screen.getByRole("button", { name: "Follow turn" })).toBeVisible();
-  expect(screen.getByText("Up next Hidden combatant")).toBeVisible();
+  expect(screen.getByText(turnLabel("Up next", "Hidden combatant"))).toBeVisible();
   expect(screen.queryByText(/Seren|Lookout|Scouts|Scout [4578]/)).toBeNull();
   expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull();
   expect(screen.getByRole("button", { name: /Scout 1/, pressed: true })).toBeVisible();
@@ -161,13 +162,13 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
     targetId: 7, amount: 5, source: { kind: "unknown" },
   } }] });
   deliver(1, { type: "nextTurn", values: {} });
-  await screen.findByText("Current turn Hidden combatant");
-  expect(screen.getByText("You're next Scout 1 + 1")).toBeVisible();
+  await screen.findByText(turnLabel("Current turn", "Hidden combatant"));
+  expect(screen.getByText(turnLabel("You're next", "Scout 1 + 1"))).toBeVisible();
   deliver(2, { type: "setHidden", values: { targetId: 7, hidden: true } });
-  await screen.findByText("You're next Scout");
+  await screen.findByText(turnLabel("You're next", "Scout"));
   expect(screen.queryByText(/Scout \d/)).toBeNull();
   deliver(3, { type: "setHidden", values: { targetId: 8, hidden: true } });
-  await screen.findByText("Up next Hidden combatant");
+  await screen.findByText(turnLabel("Up next", "Hidden combatant"));
   expect(screen.queryByText(/Scout|Lookout/)).toBeNull();
 });
 
@@ -402,7 +403,7 @@ test("hiding a combatant takes the rows naming it from a player while the next p
   await screen.findByText(/Struck/);
   hidden = true;
   deliver(1, { type: "setHidden", values: { targetId: 0, hidden: true } });
-  await screen.findByText("Up next Hidden combatant");
+  await screen.findByText(turnLabel("Up next", "Hidden combatant"));
   expect(document.body).not.toHaveTextContent(/Seren/);
   held.resolve();
 });
@@ -578,7 +579,7 @@ test.each([390, 1366])("at %i Following toggles and tracks the visible span of a
   }
   await user.click(toggle);
   expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await screen.findByText("Your turn Scout 1 + 1");
+  await screen.findByText(turnLabel("Your turn", "Scout 1 + 1"));
   expect(rows.scrollTop).toBe(0);
   expect(row(0)).not.toHaveClass("active");
   expect(row(7)).toHaveClass("active");

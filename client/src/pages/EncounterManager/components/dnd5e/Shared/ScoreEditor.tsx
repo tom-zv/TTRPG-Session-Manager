@@ -1,17 +1,19 @@
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { RosterState, SlotId, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { ScoreRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { moveInTie, slotDexterity } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { clockForecast, clockMoved, firstTurn, forecastChange, positionForecast, type ClockEnd } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
 import { extraSlotId, isExtraTurn, slotEntered, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
-import { EffectBoard, memberLabel } from "./Effects/useEffectPicker.js";
+import { memberLabel } from "./Effects/useEffectPicker.js";
 import { boardFacts, secondTurnCommands } from "./Menus/sharedTurns.js";
 import { parseScore } from "./Prep/ScoreInput.js";
+import { DraftDoubt, useBoardDraft } from "./useBoardDraft.js";
 import { countOf, scoresOf, shownScore, startText, turnLabel } from "./turnText.js";
 import styles from "./ScoreEditor.module.css";
 
@@ -128,7 +130,6 @@ function ScoreEditor({ encounter, board, slotId, member, actions, held: offline,
   const slot = turnSlots(board).find(entry => entry.id === slotId)!;
   const instanceId = slot.memberIds[0];
   const extra = isExtraTurn(slotId);
-  const group = slotId.startsWith("group:");
   const saved = slotEntered(board, slot) ? slot.initiative : null;
   const second = board.roster.extraTurns?.find(turn => turn.instanceId === instanceId);
   const [page, setPage] = useState<Page>("score");
@@ -140,14 +141,6 @@ function ScoreEditor({ encounter, board, slotId, member, actions, held: offline,
   const [order, setOrder] = useState<{ positions: SlotId[]; from: SlotId[] }>();
   const [told, setTold] = useState(notice);
   const [asked, setAsked] = useState(false);
-  const [failed, setFailed] = useState(false);
-  // The request that is out. Without an answer it may be saved, so the board is read again before anything else.
-  const [out, setOut] = useState<{ commands: Command[]; reads: number; unanswered?: true }>();
-  // The board could not be changed for a while. Whether its run was known tells whether it is still the same fight.
-  const [away, setAway] = useState<{ known: boolean }>();
-  const live = useContext(EffectBoard);
-  // The board whose timing the GM has seen. A newer one that changes the outcome has to be looked at first.
-  const [seen, setSeen] = useState(board);
   const input = useRef<HTMLInputElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const hintId = useId();
@@ -157,7 +150,6 @@ function ScoreEditor({ encounter, board, slotId, member, actions, held: offline,
     input.current?.select();
   }, [page]);
   const facts = useMemo(() => boardFacts(encounter.entities), [encounter.entities]);
-  if (offline && !away) setAway({ known: live?.reads.run !== undefined });
 
   const names = new Map(encounter.entities.map(row => [row.instanceId, memberLabel(row, true)]));
   const name = names.get(instanceId) ?? String(instanceId);
@@ -212,52 +204,17 @@ function ScoreEditor({ encounter, board, slotId, member, actions, held: offline,
   };
 
   const reading = read(board);
-  const steady = !out && !offline && !away;
-  const changed = steady && seen.version !== board.version && JSON.stringify(read(seen)) !== JSON.stringify(reading);
-  // The same outcome on a newer board needs no second look.
-  if (steady && seen.version !== board.version && !changed) setSeen(board);
-
-  const same = away?.known && seen.version === board.version;
-  const returned = away && !offline && !out;
-  if (returned && same) setAway(undefined);
-  const landed = !!out && holds(board, out.commands);
-  const moved = page === "score" && saved !== source || !!order && !sameOrder(order.from, orderOf(board));
-  const reread = !offline && out?.unanswered && live && live.reads.count > out.reads;
-  // The one way back from doubt: this draft ends, and the next one starts from the board shown.
-  const expired = !landed && (moved || reread || returned && !same);
-  useLayoutEffect(() => {
-    if (!expired) return;
-    const dirty = page !== "score" || order || text !== (source === null ? "" : String(source));
-    startOver(out?.unanswered ? `No answer came, so the change could not be confirmed. The board now shows ${scoresOf(board, instanceId).join(" and ")}.`
-      : !dirty ? undefined : !moved ? "The board may have changed while it was disconnected. Start again from what it shows now."
-      : order ? "The order changed on the board. Move this turn again." : "This score changed on the board. Enter it again.");
+  const draft = useBoardDraft<RosterState, Command>({
+    board, offline: !!offline, outcome: read, holds, done: leave,
+    moved: page === "score" && saved !== source || !!order && !sameOrder(order.from, orderOf(board)),
+    apply: (version, commands) => commands.length === 1 ? actions.roster.apply(version, commands[0]) : actions.applyRosterBatch(version, commands),
+    startOver: doubt => {
+      const dirty = page !== "score" || order || text !== (source === null ? "" : String(source));
+      startOver(doubt === "unanswered" ? `No answer came, so the change could not be confirmed. The board now shows ${scoresOf(board, instanceId).join(" and ")}.`
+        : !dirty ? undefined : doubt === "disconnected" ? "The board may have changed while it was disconnected. Start again from what it shows now."
+        : order ? "The order changed on the board. Move this turn again." : "This score changed on the board. Enter it again.");
+    },
   });
-  useEffect(() => {
-    if (landed && out?.unanswered) leave();
-  });
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
-
-  async function send() {
-    const { commands } = reading;
-    if (!commands || offline || out || changed || expired) return;
-    const request = { commands, reads: live?.reads.count ?? 0 };
-    setOut(request);
-    setFailed(false);
-    const accepted = commands.length === 1 ? await actions.roster.apply(board.version, commands[0])
-      : await actions.applyRosterBatch(board.version, commands);
-    if (!alive.current) return;
-    if (accepted) return leave();
-    if (!live?.lastSendUnconfirmed()) {
-      setOut(undefined);
-      return setFailed(true);
-    }
-    setOut({ ...request, unanswered: true });
-    live.reads.again();
-  }
 
   function leave() {
     // The removed row goes with its score, so focus moves to the turn that stays.
@@ -270,12 +227,12 @@ function ScoreEditor({ encounter, board, slotId, member, actions, held: offline,
     const state = order ? forecastChange(board, { type: "order", positions: order.positions }, facts) : board;
     return state && parsed.ok && parsed.value === saved ? moveInTie(state, slotId, delta) : null;
   };
-  const owner = group ? board.roster.groups.find(entry => `group:${entry.id}` === slotId)! : undefined;
+  const owner = sharedTurn(board.roster.groups, slotId);
   const kind = page === "second" ? "This encounter only" : owner ? "Shared turn" : extra ? "Extra turn" : second ? "Main turn" : "";
   const clear = () => {
     setOrder(undefined);
     setTold(undefined);
-    setFailed(false);
+    draft.edited();
   };
   const go = (next: Page) => {
     setPage(next);
@@ -294,9 +251,9 @@ function ScoreEditor({ encounter, board, slotId, member, actions, held: offline,
     {reading.lines.text.map((line, index) => <Line key={`${index}/${line}`} plain={!reading.lines.rows && !reading.lines.lead}>{line}</Line>)}
     {reading.lines.why && <p className={styles.why}>{reading.lines.why}</p>}
   </div>;
-  const held = !reading.commands || offline || !!out || changed;
+  const held = !reading.commands || draft.held;
 
-  return <form onSubmit={event => { event.preventDefault(); void send(); }}>
+  return <form onSubmit={event => { event.preventDefault(); void draft.send(reading.commands); }}>
     <header><b>{owner?.name ?? (page === "second" ? `Second turn for ${name}` : name)}</b>{kind && <small>{kind}</small>}</header>
     {page === "score" && <>
       <div className={styles.total}>
@@ -325,24 +282,17 @@ function ScoreEditor({ encounter, board, slotId, member, actions, held: offline,
         {reading.commands && <button type="submit" className={styles.danger} disabled={held}>Remove extra turn</button>}
       </div>
     </>}
-    {changed && <p role="alert" className={styles.warning}>The board changed while this was open. Check the timing above.{" "}
-      <button type="button" onClick={() => setSeen(board)}>Use this timing</button></p>}
-    {failed && <p role="alert" className={styles.warning}>Nothing was saved. Check the board and apply again.</p>}
-    {offline && !out && <p role="status" className={styles.warning}>The board cannot be changed right now. Your draft is kept unless the board changes.</p>}
-    {told && <p role="alert" className={styles.warning}>{told}</p>}
-    {out?.unanswered && !landed && <p role="alert" className={styles.warning}>{live?.reads.failed ? <>No answer, so it may have been saved. The board could not be read.{" "}
-      <button type="button" onClick={live.reads.again}>Read the board again</button></>
-      : "No answer, so it may have been saved. Reading the board again…"}</p>}
+    <DraftDoubt draft={draft} told={told} />
     {page === "score" && <More>
       {([-1, 1] as const).map(delta => {
         const positions = tie(delta);
-        return positions && <button key={delta} type="button" disabled={offline || !!out} onClick={() => {
+        return positions && <button key={delta} type="button" disabled={draft.offline || draft.out} onClick={() => {
           clear();
           setOrder({ positions, from: orderOf(board) });
         }}>{delta < 0 ? "Move earlier" : "Move later"}</button>;
       })}
       {extra ? <button type="button" className={styles.push} onClick={() => go("remove")}>Remove extra turn</button>
-        : owner && owner.memberIds.length > 1 ? member && (asked
+        : owner ? member && (asked
           ? <p role="alert" className={styles.warning}>{names.get(member.instanceId)} shares a turn with {owner.name}. Split {names.get(member.instanceId)} from {owner.name} before adding a second turn.</p>
           : <button type="button" className={styles.push} onClick={() => setAsked(true)}>Add second turn</button>)
           : !second && <button type="button" className={styles.push} onClick={() => go("second")}>Add second turn</button>}

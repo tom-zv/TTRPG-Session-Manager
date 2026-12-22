@@ -184,11 +184,12 @@ export async function getDownloadJobs(): Promise<DownloadJobDTO[]> {
  */
 export async function updateAudioFile(
   id: number,
-  audioData: Pick<Partial<AudioFileUI>, "name" | "url">
+  audioData: Pick<Partial<AudioFileUI>, "name" | "url"> & { /** Null follows the name. */ icon?: string | null }
 ): Promise<AudioFileUI> {
-  const params: Record<string, string> = {};
+  const params: Record<string, string | null> = {};
   if (audioData.name) params.name = audioData.name;
   if (audioData.url !== undefined) params.url = audioData.url;
+  if (audioData.icon !== undefined) params.icon = audioData.icon;
 
   return requestJson<AudioFileDTO>(`${API_URL}/files/${id}`, "Failed to save file", {
     method: "PUT",

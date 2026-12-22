@@ -5,7 +5,7 @@
 import { asRecord, records, str, type Conversion, type Kind } from "./corpus.js";
 import { digest, groupBy } from "./digest.js";
 import type { Link } from "./links.js";
-import { effectiveSource, evaluate, phrase, view, type View } from "./probes.js";
+import { effectiveSource, evaluate, phrase, view, type Predecessors, type View } from "./probes.js";
 import { emptyTally, STATE_CODES, type Finding, type Tally } from "./report.js";
 
 export interface Answer {
@@ -62,7 +62,8 @@ function closed(links: Link[], record: string, probe: string): string | undefine
   return shut && `says it is ${shut.status}`;
 }
 
-export function checkAnswers(kind: Kind, conversion: Conversion, { answers, outputs }: AnswerFile, links: Link[] = []): { findings: Finding[]; tally: Tally } {
+export function checkAnswers(kind: Kind, conversion: Conversion, { answers, outputs }: AnswerFile, links: Link[] = [],
+  predecessors?: Predecessors): { findings: Finding[]; tally: Tally } {
   const findings: Finding[] = [];
   const tally = emptyTally();
   const rows = new Map(conversion.rows.map(row => [row.id, row]));
@@ -81,7 +82,7 @@ export function checkAnswers(kind: Kind, conversion: Conversion, { answers, outp
       continue;
     }
     let subject = views.get(record);
-    if (!subject) views.set(record, subject = view(kind, found.out));
+    if (!subject) views.set(record, subject = { ...view(kind, found.out), predecessors });
     const now = evaluate(subject, probe);
     const label = probe.split("~")[1];
     const want = (value: string) => label ? `${value} for "${label}"` : value;

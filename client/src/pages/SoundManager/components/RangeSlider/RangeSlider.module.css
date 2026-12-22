@@ -1,8 +1,11 @@
 /* A slim rail filled up to --range-progress (set inline by RangeSlider).
-   Parents theme it through --range-fill, --range-fill-active and --range-rail. */
+   Parents theme it through --range-fill, --range-fill-active and --range-rail, and shape it through
+   --range-rail-size, --range-thumb-width, --range-thumb-height and --range-thumb-radius. */
 .range {
-  --range-track-size: 4px;
-  --range-thumb-size: 12px;
+  --range-track-size: var(--range-rail-size, 4px);
+  --range-thumb-inline: var(--range-thumb-width, 12px);
+  --range-thumb-block: var(--range-thumb-height, 12px);
+  --range-thumb-corner: var(--range-thumb-radius, var(--radius-pill));
   --range-thumb-scale: 0;
   --range-progress: 0%;
   --range-current-fill: var(--range-fill, var(--text-primary));
@@ -56,23 +59,23 @@
 }
 
 .range::-webkit-slider-thumb {
-  inline-size: var(--range-thumb-size);
-  block-size: var(--range-thumb-size);
-  margin-block-start: calc((var(--range-track-size) - var(--range-thumb-size)) / 2);
+  inline-size: var(--range-thumb-inline);
+  block-size: var(--range-thumb-block);
+  margin-block-start: calc((var(--range-track-size) - var(--range-thumb-block)) / 2);
   appearance: none;
-  border-radius: var(--radius-pill);
-  background: var(--text-primary);
+  border-radius: var(--range-thumb-corner);
+  background: var(--range-thumb-color, var(--text-primary));
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
   transform: scale(var(--range-thumb-scale));
   transition: transform var(--transition-fast);
 }
 
 .range::-moz-range-thumb {
-  inline-size: var(--range-thumb-size);
-  block-size: var(--range-thumb-size);
+  inline-size: var(--range-thumb-inline);
+  block-size: var(--range-thumb-block);
   border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--text-primary);
+  border-radius: var(--range-thumb-corner);
+  background: var(--range-thumb-color, var(--text-primary));
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
   transform: scale(var(--range-thumb-scale));
   transition: transform var(--transition-fast);

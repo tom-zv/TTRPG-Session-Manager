@@ -87,17 +87,18 @@ export const useUpdateCollectionFile = (
       collectionId: number;
       name?: string;
       url?: string;
+      icon?: string | null;
       active?: boolean;
       volume?: number;
       delay?: number;
       parentInfo?: ParentCollectionInfo;
     }) => {
-      const { collectionId, id: fileId, active, volume, delay, name, url } = vars;
+      const { collectionId, id: fileId, active, volume, delay, name, url, icon } = vars;
 
       const hasMembershipUpdate =
         active !== undefined || volume !== undefined || delay !== undefined;
       const hasGlobalUpdate =
-        name !== undefined || url !== undefined;
+        name !== undefined || url !== undefined || icon !== undefined;
 
       const results: boolean[] = [];
       let membershipCommitted = false;
@@ -121,6 +122,7 @@ export const useUpdateCollectionFile = (
           updatedFile = await updateAudioFile(fileId, {
             name,
             url,
+            icon,
           });
           results.push(!!updatedFile);
           globalCommitted = true;

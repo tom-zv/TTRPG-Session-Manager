@@ -36,6 +36,17 @@ describe("feat increases are one legal award", () => {
       selections: boost(["str"], [2]) }).entity.abilityScores.str).toBe(22);
   });
 
+  test("a chosen increase fits under its ceiling on top of the fixed one taken with it, and alone when that is declined", () => {
+    const titan = option(94, "feat", "Titan's Heir", { metadata: { abilityIncreases: [{ ability: "str", amount: 2, ceiling: 20 }] },
+      choices: [{ key: "boost", label: "Increase", kind: "ability", count: 1, amount: 1, values, ceiling: 20 }] });
+    const take = (str: number, include?: (key: string) => boolean) => acquire(titan, withClass(), {
+      entity: { ...base, abilityScores: { ...base.abilityScores, str } }, selections: boost(["str"]),
+    }, include).entity.abilityScores.str;
+    expect(take(17)).toBe(20);
+    expect(take(19)).toBe(19);
+    expect(take(19, key => !key.includes(":fixed."))).toBe(20);
+  });
+
   test("Resilient grants WIS 14 and the WIS save from one answer or neither, including after eligibility changes", () => {
     const context = { entity: base, selections: boost(["wis"]) };
     const split = [...boost(["str"]), { key: "save-1", selections: [{ key: "save:wis", label: "Wisdom" }] }];

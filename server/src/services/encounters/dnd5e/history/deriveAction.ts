@@ -416,7 +416,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
           // Deployment can drop the turns still counted from an earlier death.
           if (change.type === "deploy") read.add(`linkEdit:buried:${id}`);
           write.add(`reserve:${id}`);
-          if (change.type === "deploy") write.add(`hidden:${id}`);
+          // As prepared, an arrival leaves what players may see of each member alone.
+          if (change.type === "deploy" && change.hidden !== undefined) write.add(`hidden:${id}`);
         }
       }
       // Groups and the schedule restore as one slice. Even a tied roll reads

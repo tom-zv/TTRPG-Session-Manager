@@ -3,7 +3,7 @@ import type { DnD5eEntityState } from "../entity.js";
 import type { RosterEdit } from "./rosterRequest.js";
 import type { Roster, RosterChange, RosterMember, RosterState, SlotId, TurnGroup } from "./rosterTypes.js";
 import {
-  currentSlot, expandedOrder, extraSlotId, normalizeTurns, placeTurns, reconcileTurns, slotRank, sortByRank, turnSlots, turnStatus,
+  currentSlot, expandedOrder, extraSlotId, normalizeTurns, placeTurns, reconcileTurns, slotRank, sortByRank, turnSlots,
 } from "./turnSlots.js";
 
 interface StoredState extends DnD5eEncounterState {
@@ -140,7 +140,7 @@ function moveMembers(state: RosterState, members: RosterMember[], change: Extrac
   }
   for (const member of members) {
     member.inReserve = !deploy;
-    if (deploy) member.hidden = change.hidden;
+    if (deploy && change.hidden !== undefined) member.hidden = change.hidden;
   }
   return true;
 }
@@ -313,20 +313,7 @@ export function applyRosterChange(state: RosterState, change: RosterEdit): Roste
   const draft = structuredClone(state);
   if (!edit(draft, change)) return null;
   synchronizeGroups(draft);
-  return reconcileTurns(state, draft, insert ? change.memberIds[0] : undefined, "shown" in change && change.shown);
-}
-
-/** Members whose turn this round has begun or passed, and whom this join or group would combine
- * with members still waiting. The merged slot would be skipped until the next round, so a live
- * request is refused. Replay must keep accepting merges recorded before this rule. */
-export function mergedAfterActing(state: RosterState, change: Extract<RosterChange, { type: "join" | "group" }>): RosterMember[] {
-  const after = state.phase === "running" ? applyRosterChange(state, change) : null;
-  if (!after) return [];
-  const waiting = new Set(turnSlots(state).filter(slot => ["queued", "waiting"].includes(turnStatus(state, slot.id)))
-    .flatMap(slot => slot.memberIds));
-  const acting = currentSlot(after)?.id;
-  // The acting slot takes its turn now, whoever joins it.
-  const merged = turnSlots(after).find(slot => slot.id !== acting && slot.memberIds.some(id => waiting.has(id)) &&
-    slot.memberIds.some(id => !waiting.has(id)));
-  return state.entityStates.filter(member => merged?.memberIds.includes(member.instanceId) && !waiting.has(member.instanceId));
+  const next = reconcileTurns(state, draft, insert ? change.memberIds[0] : undefined, "shown" in change && change.shown);
+  if ("reachedBy" in change && change.reachedBy) next.roster.schedule.reachedBy = structuredClone(change.reachedBy);
+  return next;
 }

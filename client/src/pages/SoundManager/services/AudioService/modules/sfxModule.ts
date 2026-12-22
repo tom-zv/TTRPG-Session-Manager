@@ -149,7 +149,7 @@ export class SfxModule {
     setVolume("sfx", volume);
   }
 
-  /** The GM session ended: cancel and unload every file and macro, pending ones included. */
+  /** Stop all, or the GM session ended: cancel and unload every file and macro, pending ones included. */
   reset(): void {
     [...this.macros.keys()].forEach((id) => this.stopMacro(id));
     [...this.files.keys()].forEach((id) => this.stopFile(id));

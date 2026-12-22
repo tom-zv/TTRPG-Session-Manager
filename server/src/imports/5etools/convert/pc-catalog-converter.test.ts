@@ -151,6 +151,98 @@ describe("PC option import planning", () => {
     }
   });
 
+  test("reviewed free casts follow each printed limit, and a changed upstream shape falls back", () => {
+    const choose = { choose: ["int", "wis", "cha"] };
+    const mark = (name: string, first: string[], third?: string) => ({
+      name, source: "EFA", additionalSpells: [{ ability: choose, prepared: {
+        _: { daily: { 1: first } }, ...(third ? { 3: { daily: { 1: [third] } } } : {}),
+      }, expanded: { s1: ["sleep|xphb"] } }],
+    });
+    const subclass = (name: string, className: string, classSource: string, source: string, group: object) =>
+      ({ name, shortName: name, className, classSource, source, additionalSpells: [group] });
+    const consult = { innate: { 10: ["augury", "clairvoyance"] } };
+    const inputs = (changed: boolean) => ({
+      ...pcCatalogFixtureInputs(),
+      feats: { feat: [
+        { name: "Fey Teleportation", source: "XGE", additionalSpells: [{ ability: "int", innate: { _: { daily: { 1: ["misty step"] } } } }] },
+        mark("Mark of Handling", ["animal friendship|xphb", "speak with animals|xphb"]),
+        mark("Mark of Hospitality", ["purify food and drink|xphb", "unseen servant|xphb"], "calm emotions|xphb"),
+        mark("Mark of Warding", ["alarm|xphb", "mage armor|xphb"], "arcane lock|xphb"),
+      ].map(feat => changed ? { ...feat, additionalSpells: [{ ...feat.additionalSpells[0], resourceName: "Changed" }] } : feat) },
+      races: { race: [{ name: "Genasi", source: "MPMM" }], subrace: [{
+        name: "Earth", source: "MPMM", raceName: "Genasi", raceSource: "MPMM", additionalSpells: [{
+          ability: choose, known: { 1: ["blade ward#c"] }, innate: { [changed ? 6 : 5]: ["pass without trace"] },
+        }],
+      }] },
+      classFiles: [{ file: "class/test.json", data: {
+        class: [{ name: "Barbarian", source: "PHB" }, { name: "Bard", source: "PHB" }, { name: "Bard", source: "XPHB" }],
+        subclass: [
+          subclass("Ancestral Guardian", "Barbarian", "PHB", "XGE", changed ? { innate: { 10: ["augury"] } } : consult),
+          subclass("Glamour", "Bard", "PHB", "XGE", { innate: { 6: changed ? ["command", "sleep"] : ["command"] } }),
+          subclass("Glamour", "Bard", "XPHB", "XPHB", {
+            prepared: { 3: ["charm person|xphb"], 6: ["command|xphb"] }, innate: { 6: changed ? ["command"] : ["command|xphb"] },
+          }),
+        ],
+      } }],
+    });
+    const convert = (changed: boolean) => buildPcCatalogImportPlan(inputs(changed), createSourceFilter({ exclude: [], includeReprinted: true }));
+    const { rows, invalid } = convert(false);
+    expect(invalid).toEqual([]);
+    const spells = (key: string, from = rows) => from.find(row => row.key === key)!.content.metadata.spellSuggestions!
+      .filter(spell => spell.mode !== "expanded");
+    const free = (recovery: "short" | "long", withSlot: boolean, group?: string) => ({
+      terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery, ...(group ? { per: "group", bucketId: group } : { per: "spell" }) },
+      withSlot,
+    });
+    const paid = (key: string) => spells(key).map(spell => [spell.name, spell.mode, spell.level, spell.spellGrant?.terms && {
+      terms: spell.spellGrant.terms, withSlot: spell.spellGrant.withSlot,
+    }]);
+
+    // XGE p. 74: once per Short or Long Rest. The text gives no slot casting.
+    expect(paid("feat:fey teleportation|xge")).toEqual([["misty step", "innate", undefined, free("short", false)]]);
+    // EFA pp. 39, 40, 42: each spell once per Long Rest, and with slots.
+    const prepared = (name: string, level?: number) => [name, "prepared", level, free("long", true)];
+    expect(paid("feat:mark of handling|efa")).toEqual([prepared("animal friendship"), prepared("speak with animals")]);
+    expect(paid("feat:mark of hospitality|efa")).toEqual([prepared("calm emotions", 3), prepared("purify food and drink"), prepared("unseen servant")]);
+    expect(paid("feat:mark of warding|efa")).toEqual([prepared("arcane lock", 3), prepared("alarm"), prepared("mage armor")]);
+    // XGE p. 9: one use for either spell, per Short or Long Rest, with no slot.
+    expect(paid("subclass:ancestral guardian|barbarian|phb|xge")).toEqual(
+      ["augury", "clairvoyance"].map(name => [name, "innate", 10, free("short", false, "consult-the-spirits")]));
+    // XGE p. 14 and XPHB p. 65: once per Long Rest. The 2024 Command is also always prepared, which is where its slots go.
+    expect(paid("subclass:glamour|bard|phb|xge")).toEqual([["command", "innate", 6, free("long", false)]]);
+    expect(paid("subclass:glamour|bard|xphb|xphb")).toEqual([
+      ["command", "innate", 6, free("long", false)], ["charm person", "prepared", 3, undefined], ["command", "prepared", 6, undefined],
+    ]);
+    // MPMM p. 17: from character level 5, once per Long Rest or with slots. The cantrip is unchanged.
+    expect(paid("lineage:earth|genasi|mpmm|mpmm")).toEqual([
+      ["blade ward", "known", 1, undefined], ["pass without trace", "innate", 5, free("long", true)],
+    ]);
+
+    const changed = convert(true).rows.filter(row => row.content.metadata.spellSuggestions);
+    expect(changed.map(row => row.key)).toHaveLength(8);
+    expect(changed.flatMap(row => row.content.metadata.spellSuggestions!).filter(spell => spell.spellGrant?.terms)).toEqual([]);
+  });
+
+  test("Crown of Spellfire has its own Long Rest use and restores it for the printed 5 Sorcery Points", () => {
+    const convert = (amount: number) => buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/sorcerer.json", data: {
+        class: [{ name: "Sorcerer", source: "XPHB", classTableGroups: [{ colLabels: ["Sorcery Points"], rows: [[2]] }] }],
+        subclass: [{ name: "Spellfire Sorcery", shortName: "Spellfire", source: "FRHoF", className: "Sorcerer", classSource: "XPHB" }],
+        subclassFeature: [{
+          name: "Crown of Spellfire", source: "FRHoF", className: "Sorcerer", classSource: "XPHB", subclassShortName: "Spellfire",
+          subclassSource: "FRHoF", level: 18, consumes: { name: "Sorcery Point", amount },
+        }],
+      } }],
+      backgrounds: { background: [] }, races: { race: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [] }));
+    const crown = (amount: number) => byName(convert(amount).rows, "Crown of Spellfire").content.metadata;
+    expect(crown(7)).toMatchObject({
+      consumes: [{ resourceKey: "sorcery-points", amount: 5 }],
+      resources: [{ key: "crown-of-spellfire", label: "Crown of Spellfire", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] }],
+    });
+    expect(crown(6).consumes).toEqual([{ resourceKey: "sorcery-points", amount: 6 }]);
+  });
+
   test("Forest Gnome and Dragonmark allow slots while only the revised Chain adds an action to Find Familiar", () => {
     const chain = { ability: "cha", innate: { _: { ritual: ["find familiar|xphb"] } } };
     const { rows, invalid } = buildPcCatalogImportPlan({
@@ -248,6 +340,68 @@ describe("PC option import planning", () => {
     expect(blast.content.choices).toContainEqual(expect.objectContaining({ kind: "spell", filter: { classes: ["Warlock"], damageTypes: ["force", "fire"], levels: [0], known: true } }));
     expect(blast.content.sections.map(section => section.text)).toContain("Apply the bonus to the spell you chose.");
     expect(unsupported).toContainEqual(expect.objectContaining({ label: blast.key, message: expect.stringContaining("@fancytag") }));
+  });
+
+  test("a background owes the parts its own record prints none of, whatever this catalog leaves out", () => {
+    const feature = (name: string, source: string) => [{ type: "entries", name: `Feature: ${name}`, entries: [`${source} text.`] }];
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [{ name: "Sturdy", source: "HB", entries: ["Sturdy."] }] }, backgrounds: { background: [
+        { name: "Lamplighter", source: "PHB", skillProficiencies: [{ insight: true }], entries: feature("Lamps", "PHB") },
+        { name: "Voidfarer", source: "AAG", feats: [{ "sturdy|hb": true }], entries: feature("Void", "AAG") },
+        { name: "Night Warden", source: "XPHB", ability: [{ choose: { weighted: { from: ["str", "dex", "con"], weights: [2, 1] } } }], feats: [{ "sturdy|hb": true }], entries: feature("Watch", "XPHB") },
+        // A copy takes what its original prints.
+        { name: "Night Warden (Harbor)", source: "HB", _copy: { name: "Night Warden", source: "XPHB" } },
+      ] },
+    }, createSourceFilter({ exclude: ["HB"], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const owes = (name: string) => byName(rows, name, "background").content.metadata.owes;
+    expect(owes("Lamplighter")).toEqual(["abilities", "feat"]);
+    expect(rows.some(row => row.name === "Sturdy")).toBe(false);
+    expect(owes("Voidfarer")).toEqual(["abilities"]);
+    expect(owes("Night Warden")).toBeUndefined();
+    expect(rows.filter(row => row.kind !== "background" && row.content.metadata.owes)).toEqual([]);
+  });
+
+  test("a species under the later books' shared rules takes Common and one language; one that lists its own keeps them", () => {
+    const race = (name: string, source: string, patch: object) => ({ name, source, size: ["M"], speed: 30, entries: [`${name}.`], ...patch });
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), races: { race: [
+        race("Hollow", "VRGR", { lineage: "VRGR" }), race("Skyfolk", "MPMM", { lineage: "VRGR" }), race("Dragonkin (Gem)", "FTD", { lineage: "VRGR" }),
+        race("Reefborn", "MPMM", { lineage: "VRGR", languageProficiencies: [{ common: true, primordial: true }] }), race("Old Folk", "VGM", {}),
+      ], subrace: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const languages = (name: string) => {
+      const { metadata, choices } = byName(rows, name, "species").content;
+      return { fixed: (metadata.proficiencies ?? []).filter(entry => entry.kind === "language").map(entry => entry.label),
+        asked: choices.filter(choice => choice.key.startsWith("language-")).map(choice => "count" in choice ? choice.count : 0) };
+    };
+    for (const name of ["Hollow", "Skyfolk", "Dragonkin (Gem)"]) expect(languages(name)).toEqual({ fixed: ["Common"], asked: [1] });
+    expect(languages("Reefborn")).toEqual({ fixed: ["Common", "Primordial"], asked: [] });
+    expect(languages("Old Folk")).toEqual({ fixed: [], asked: [] });
+  });
+
+  test("Astral Drifter's Magic Initiate takes Cleric alone and a Strixhaven student's Initiate its own college, by the packages those feats name", () => {
+    const list = (name: string) => ({ name: `${name} Spells`, ability: "wis", known: { _: [{ choose: `level=0|class=${name}` }] } });
+    const colleges = ["Lorehold", "Prismari", "Quandrix", "Silverquill", "Witherbloom"];
+    const packages = colleges.flatMap(name => ["Bard", "Druid", "Wizard"].map((list, i) => ({ name: `${name} ${i + 1}`, ability: { choose: ["int", "wis", "cha"] }, innate: { _: { daily: { 1: [{ choose: `level=1|class=${list}` }] } } } })));
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), feats: { feat: [
+        { name: "Magic Initiate", source: "PHB", additionalSpells: ["Bard", "Cleric", "Druid"].map(list) },
+        { name: "Strixhaven Initiate", source: "SCC", additionalSpells: packages },
+      ] }, backgrounds: { background: [
+        { name: "Astral Drifter", source: "AAG", feats: [{ "magic initiate|phb": true }] },
+        { name: "Rewarded", source: "BMT", feats: [{ "magic initiate|phb": true }] },
+        ...colleges.map(name => ({ name: `${name} Student`, source: "SCC", feats: [{ "strixhaven initiate|scc": true }] })),
+      ] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const alternatives = (feat: string) => byName(rows, feat, "feat").content.metadata.groups!.flatMap(group => group.alternatives);
+    const left = (name: string, feat: string) => {
+      const allowed = byName(rows, name, "background").content.metadata.grantedPackages;
+      return allowed && alternatives(feat).filter(entry => allowed.includes(entry.id)).map(entry => entry.label);
+    };
+    expect(left("Astral Drifter", "Magic Initiate")).toEqual(["Cleric Spells"]);
+    expect(left("Rewarded", "Magic Initiate")).toBeUndefined();
+    for (const name of colleges) expect(left(`${name} Student`, "Strixhaven Initiate")).toEqual([`${name} 1`, `${name} 2`, `${name} 3`]);
   });
 
   test("only the selected XPHB Magic Initiate variant's daily level-one pick grants slot permission", () => {
@@ -2188,7 +2342,7 @@ describe("defenses and senses", () => {
     expect(byName(rows, "Keenness of the Stone Giant").content.metadata.senseEffects).toEqual([{ sense: "darkvision", mode: "add", distance: 60 }]);
     expect(byName(rows, "Stone Rune").content.metadata).toEqual({ senseEffects: [
       { sense: "darkvision", mode: "absolute", distance: 120, conditionNote: expect.stringMatching(/wearing or carrying/) },
-    ] });
+    ], resources: [expect.objectContaining({ key: "stone-rune" })] });
   });
 });
 
@@ -2466,9 +2620,9 @@ describe("keyed feature benefits (15)", () => {
       .toEqual([{ kind: "weapon", value: "martial", label: "Martial", grantId: "weapon-martial" }]);
   });
 
-  test("15-R4: every fixed training grant of the 38 keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
+  test("15-R4: every fixed training grant of the keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
     const records = Object.entries(FEATURE_BENEFITS);
-    expect(records).toHaveLength(38);
+    expect(records).toHaveLength(141);
     const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
     expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
     // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
@@ -2503,7 +2657,9 @@ describe("keyed feature benefits (15)", () => {
     expect(row("subclassFeature:martial training|bard|xphb|valor|xphb|3|xphb").content.metadata.proficiencies?.map(entry => `${entry.kind}:${entry.value}`))
       .toEqual(["weapon:martial", "armor:medium", "armor:shield"]);
     const mystic = row("subclassFeature:martial training|mystic|uathemysticclass|soul knife|uathemysticclass|1|uathemysticclass");
-    expect([mystic.content.metadata.proficiencies, mystic.content.choices]).toEqual([undefined, []]);
+    // Its own printing: medium armor and martial weapons, without Valor's shields.
+    expect([mystic.content.metadata.proficiencies?.map(entry => `${entry.kind}:${entry.value}`), mystic.content.choices])
+      .toEqual([["armor:medium", "weapon:martial"], []]);
   });
 
   test("saving throws: all, two or one by edition, and a fallback only where the rules give one", () => {
@@ -2537,7 +2693,7 @@ describe("keyed feature benefits (15)", () => {
 
   test("every keyed row is a valid option", () => {
     const keyed = rows.filter(candidate => Object.hasOwn(FEATURE_BENEFITS, candidate.key));
-    expect(keyed).toHaveLength(19);
+    expect(keyed).toHaveLength(20);
     for (const found of keyed) expect([found.key, valid(found)]).toEqual([found.key, expect.objectContaining({ ok: true })]);
   });
 });
@@ -2551,7 +2707,7 @@ describe("named counters and existing resource costs", () => {
     })));
     const { rows, invalid } = buildPcCatalogImportPlan({
       classFiles: [{ file: "class/counters.json", data: {
-        class: [...printings, "HB"].map(source => ({ name: "Wizard", source, casterProgression: "full" })),
+        class: [...[...printings, "HB"].map(source => ({ name: "Wizard", source, casterProgression: "full" })), { name: "Mage", source: "WoW", casterProgression: "full" }],
         classFeature: [
           ...printings.map(source => ({ name: "Arcane Recovery", source, classSource: source, className: "Wizard", level: 1 })),
           { name: "Uncanny Metabolism", source: "XPHB", className: "Monk", classSource: "XPHB", level: 2 },
@@ -2578,6 +2734,7 @@ describe("named counters and existing resource costs", () => {
       expect(metadata("Greater Portent", source).resources).toBeUndefined();
     }
     expect(metadata("Wizard", "HB").arcaneRecovery).toBeUndefined();
+    expect(metadata("Mage", "WoW").arcaneRecovery).toBe(true);
     expect(metadata("Lucky", "HB").resources).toBeUndefined();
     expect(metadata("Lucky", "PHB").resources).toMatchObject([{ capacity: { amount: 3 } }]);
     expect(metadata("Uncanny Metabolism").resources).toMatchObject([{ capacity: { amount: 1 } }]);
@@ -2590,6 +2747,189 @@ describe("named counters and existing resource costs", () => {
     expect(metadata("Goliath").resources).toMatchObject([bonus, { capacity: { by: "characterLevel", table: [0, 0, 0, 0, 1] } }]);
     expect(metadata("Dreadnaught", "EFA").resources).toMatchObject([{ capacity: { ability: "int", factor: 0, minimum: 1 } }]);
     expect(metadata("Perfected Armor", "EFA").resources).toBeUndefined();
+  });
+
+  // PHB pp. 56 and 82: 2014 Channel Divinity is printed in prose. The excerpts keep the pinned nesting: the Paladin table
+  // names Sacred Oath only, and PSA and DMG options print their cost without a `consumes` field.
+  const channel2014 = (changed: "none" | "no third Cleric use" | "oath without the rule" = "none") => {
+    const feature = (name: string, className: string, level: number, extra: object = {}) =>
+      ({ name, className, level, classSource: "PHB", source: "PHB", entries: ["Rules."], ...extra });
+    const option = (name: string, className: string, shortName: string, source: string, consumes = true) => ({
+      ...feature(name, className, 2), source, subclassShortName: shortName, subclassSource: source,
+      ...(consumes ? { consumes: { name: "Channel Divinity" } } : {}),
+    });
+    const subclass = (name: string, shortName: string, className: string, source: string, features: string[], classSource = "PHB") => ({
+      name, shortName, className, classSource, source, ...(features.length ? { subclassFeatures: features } : {}),
+    });
+    const crown = subclass("Oath of the Crown", "Crown", "Paladin", "SCAG", ["Champion Challenge|Paladin||Crown|SCAG|3"]);
+    return buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/channel.json", data: {
+        class: [
+          { name: "Cleric", source: "PHB", classFeatures: (changed === "no third Cleric use" ? [2, 6] : [2, 6, 18]).map(level => `Channel Divinity|Cleric||${level}`) },
+          { name: "Paladin", source: "PHB", classFeatures: ["Sacred Oath|Paladin||3"] },
+          { name: "Paladin", source: "XPHB", edition: "one", classTableGroups: [{ colLabels: ["Channel Divinity"], rows: [[0], [0], [2]] }] },
+        ],
+        classFeature: [
+          ...[2, 6, 18].map(level => feature("Channel Divinity", "Cleric", level)),
+          feature("Sacred Oath", "Paladin", 3, {
+            entries: changed === "oath without the rule" ? ["Choose an oath."] : [{ type: "refClassFeature", classFeature: "Channel Divinity|Paladin||3" }],
+          }),
+          ...(changed === "oath without the rule" ? [] : [feature("Channel Divinity", "Paladin", 3)]),
+        ],
+        subclass: [
+          subclass("Life Domain", "Life", "Cleric", "PHB", []), subclass("Oathbreaker", "Oathbreaker", "Paladin", "DMG", []), crown,
+          subclass("Oath of the Crown", "Crown", "Paladin", "SCAG", [], "XPHB"),
+        ].map(entry => entry.classSource === "XPHB" ? { ...entry, _copy: { name: crown.name, source: "SCAG", shortName: "Crown", className: "Paladin", classSource: "PHB" } } : entry),
+        subclassFeature: [
+          option("Channel Divinity: Preserve Life", "Cleric", "Life", "PHB"),
+          { ...option("Oketra's Blessing", "Cleric", "Solidarity (PSA)", "PSA", false), level: 6 },
+          { ...option("Rhonas's Blessing", "Cleric", "Strength (PSA)", "PSA", false), level: 6 },
+          { ...option("Control Undead", "Paladin", "Oathbreaker", "DMG", false), level: 3 },
+          { ...option("Dreadful Aspect", "Paladin", "Oathbreaker", "DMG", false), level: 3 },
+          { ...option("Champion Challenge", "Paladin", "Crown", "SCAG"), level: 3 },
+        ],
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  };
+  const pools = (rows: PcCatalogImportRow[], key: string) => rows.find(row => row.key === key)?.content.metadata.resources;
+
+  test("2014 Cleric and Paladin get their printed Channel Divinity pool and every option spends one use of it", () => {
+    const { rows, invalid } = channel2014();
+    expect(invalid).toEqual([]);
+    const channel = (table: number[]) => [{
+      key: "channel-divinity", label: "Channel Divinity", capacity: { kind: "table", by: "classLevel", table },
+      recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+    }];
+    expect(pools(rows, "class:cleric|phb")).toEqual(channel([0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3]));
+    expect(pools(rows, "class:paladin|phb")).toEqual(channel([0, 0, 1]));
+    const options = rows.filter(row => row.kind === "subclassFeature");
+    expect(options).toHaveLength(6);
+    expect(options.map(row => row.content.metadata.consumes)).toEqual(Array(6).fill([{ resourceKey: "channel-divinity", amount: 1 }]));
+  });
+
+  test("an older oath kept on the 2024 Paladin alone spends the 2024 Channel Divinity", () => {
+    const rows = channel2014().rows.filter(row => row.key !== "class:paladin|phb");
+    expect(pools(rows, "class:paladin|xphb")).toMatchObject([{ key: "channel-divinity" }]);
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/channel.json", data: {
+        class: [{ name: "Paladin", source: "XPHB", edition: "one", classTableGroups: [{ colLabels: ["Channel Divinity"], rows: [[0], [0], [2]] }] }],
+        subclass: [{ name: "Oath of the Crown", shortName: "Crown", className: "Paladin", classSource: "XPHB", source: "SCAG",
+          subclassFeatures: ["Champion Challenge|Paladin||Crown|SCAG|3"] }],
+        subclassFeature: [{ name: "Champion Challenge", source: "SCAG", className: "Paladin", classSource: "PHB", subclassShortName: "Crown",
+          subclassSource: "SCAG", level: 3, consumes: { name: "Channel Divinity" } }],
+      } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(byName(plan.rows, "Champion Challenge").content.metadata.consumes).toEqual([{ resourceKey: "channel-divinity", amount: 1 }]);
+  });
+
+  test.each([
+    ["no third Cleric use", "class:cleric|phb", "class:paladin|phb"],
+    ["oath without the rule", "class:paladin|phb", "class:cleric|phb"],
+  ] as const)("a changed shape (%s) adds no pool and is reported", (changed, lost, kept) => {
+    const { rows, unsupported } = channel2014(changed);
+    expect(pools(rows, lost)).toBeUndefined();
+    expect(pools(rows, kept)).toHaveLength(1);
+    expect(unsupported).toContainEqual({ label: lost, message: expect.stringMatching(/channel-divinity/) });
+  });
+
+  const long = [{ on: "long", kind: "all" }];
+  const either = [{ on: "short", kind: "all" }, { on: "long", kind: "all" }];
+  const byClass = (factor: number, extra: object = {}) => ({ kind: "formula", by: "classLevel", factor, ...extra });
+  const fixed = (amount: number) => ({ kind: "fixed", amount });
+  // Sizes and recovery as printed: PHB pp. 84 and 168, XPHB pp. 57, 109, 160 and 211, XGE pp. 22 and 54, TCE pp. 41, 42,
+  // 63 and 80, WoW pp. 12 and 44.
+  const printedPools = [
+    ["classFeature:lay on hands|paladin|phb|1|phb", "lay-on-hands", "Lay on Hands", byClass(5), long],
+    ["classFeature:lay on hands|paladin|xphb|1|xphb", "lay-on-hands", "Lay on Hands", byClass(5), long],
+    ["subclassFeature:healing light|warlock|phb|celestial|xge|1|xge", "healing-light", "Healing Light Dice", byClass(1, { plus: 1 }), long],
+    ["subclassFeature:healing light|warlock|xphb|celestial|xphb|3|xphb", "healing-light", "Healing Light Dice", byClass(1, { plus: 1 }), long],
+    ["subclassFeature:balm of the summer court|druid|phb|dreams|xge|2|xge", "balm-of-the-summer-court", "Balm of the Summer Court Dice", byClass(1), long],
+    ["subclassFeature:warrior of the gods|barbarian|xphb|zealot|xphb|3|xphb", "warrior-of-the-gods", "Warrior of the Gods Dice",
+      { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 4, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 7] }, long],
+    ["classFeature:death coil|death knight|wow|1|wow", "death-coil", "Death Coil Dice", byClass(0, { plus: 1, ability: "cha", minimum: 1 }), long],
+    ["subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow", "refreshing-dip", "Refreshing Dip Dice", byClass(0.5, { ability: "wis" }), either],
+    ["subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce", "psionic-energy-dice", "Psionic Energy Dice",
+      { kind: "formula", by: "proficiency", factor: 2 }, long],
+    ["subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce", "psionic-energy-dice", "Psionic Energy Dice",
+      { kind: "formula", by: "proficiency", factor: 2 }, long],
+    ["feat:boon of recovery|xphb", "recover-vitality", "Recover Vitality Dice", fixed(10), long],
+    ["feat:martial adept|phb", "martial-adept-die", "Martial Adept Superiority Die", fixed(1), either],
+    ["optionalFeature:superior technique|tce", "superior-technique-die", "Superior Technique Superiority Die", fixed(1), either],
+    ["feat:metamagic adept|tce", "metamagic-adept-points", "Metamagic Adept Points", fixed(2), long],
+  ] as const;
+
+  test.each(printedPools)("%s gets its printed point or dice pool", (key, resourceKey, label, capacity, recovery) => {
+    const [kind, ...parts] = key.split(/[:|]/);
+    const feature = kind.endsWith("Feature") && kind !== "optionalFeature";
+    const sub = kind === "subclassFeature";
+    const [name, className, classSource] = parts;
+    const record = feature
+      ? { name, className, classSource: classSource.toUpperCase(), level: Number(parts.at(-2)), source: parts.at(-1)!.toUpperCase(),
+        ...(sub ? { subclassShortName: parts[3], subclassSource: parts[4].toUpperCase() } : {}) }
+      : { name, source: parts[1].toUpperCase() };
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      classFiles: feature ? [{ file: "class/pools.json", data: { [kind]: [record] } }] : [],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: kind === "feat" ? [record] : [] },
+      optionalFeatures: { optionalfeature: kind === "optionalFeature" ? [record] : [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const row = rows.find(candidate => candidate.key === key);
+    expect(row?.content.metadata.resources).toEqual([{ key: resourceKey, label, capacity, recovery }]);
+  });
+
+  test("a lineage adds only the printed counters its species does not already give", () => {
+    const trait = (name: string, ...entries: string[]) => ({ type: "entries", name, entries });
+    const shift = "You can shift a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a long rest.";
+    const once = "Once you use this trait, you can't use it again until you finish a long rest.";
+    const race = (name: string) => ({ raceName: name, raceSource: "MPMM", source: "MPMM" });
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      classFiles: [], backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+      races: {
+        race: [
+          { name: "Shifter", source: "MPMM", entries: [trait("Shifting", shift)],
+            _versions: [{ name: "Shifter; Wildhunt", source: "MPMM", _mod: { entries: { mode: "replaceArr", replace: "Shifting", items: trait("Shifting (Wildhunt)", shift) } } }] },
+          { name: "Gnome", source: "MPMM", entries: [trait("Cunning", once)] },
+        ],
+        subrace: [
+          { ...race("Gnome"), name: "Deep", entries: [trait("Camouflage", once)] },
+          { ...race("Gnome"), name: "Rock", entries: [{ ...trait("Tinker", once), data: { overwrite: "Cunning" } }] },
+        ],
+      },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(invalid).toEqual([]);
+    const counters = (key: string) => {
+      const row = rows.find(candidate => candidate.key.startsWith(`${key}|`));
+      expect(row, `${key} in ${rows.map(candidate => candidate.key).join()}`).toBeDefined();
+      return row!.content.metadata.resources?.map(resource => resource.key);
+    };
+    expect(counters("species:shifter")).toEqual(["shifting"]);
+    expect(counters("lineage:shifter; wildhunt")).toBeUndefined();
+    expect(counters("species:gnome")).toEqual(["cunning"]);
+    expect(counters("lineage:deep")).toEqual(["camouflage"]);
+    expect(counters("lineage:rock")).toEqual(["tinker"]);
+  });
+
+  // PHB p. 72, TCE p. 143, TCE p. 45 and EFA p. 10: counts that grow or refill by level, and two abilities in one feature.
+  test.each([
+    ["classFeature:indomitable|fighter|phb|9|phb", [["indomitable", { kind: "table", by: "classLevel", table: [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3] }, long]]],
+    ["classFeature:action surge|fighter|phb|2|phb", [["action-surge", { kind: "table", by: "classLevel", table: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2] }, either]]],
+    ["classFeature:flash of genius|artificer|efa|7|efa", [["flash-of-genius", { kind: "formula", by: "proficiency", factor: 0, ability: "int", minimum: 1 },
+      [...long, { on: "short", kind: "fixed", amount: 1, fromLevel: 14 }]]]],
+    ["subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce", [["manifest-mind", fixed(1), long],
+      ["manifest-mind-spellcasting", { kind: "formula", by: "proficiency", factor: 1 }, long]]],
+  ] as const)("%s gets its reviewed counters", (key, expected) => {
+    const [kind, name, className, ...parts] = key.split(/[:|]/);
+    const sub = kind === "subclassFeature";
+    const record = { name, className, classSource: parts[0].toUpperCase(), level: Number(parts.at(-2)), source: parts.at(-1)!.toUpperCase(),
+      ...(sub ? { subclassShortName: parts[1], subclassSource: parts[2].toUpperCase() } : {}) };
+    const { rows } = buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/uses.json", data: { [kind]: [record] } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(rows.find(row => row.key === key)?.content.metadata.resources?.map(({ key: id, capacity, recovery }) => [id, capacity, recovery]))
+      .toEqual(expected);
   });
 
   test("fixed costs resolve in the owning class, with exact aliases and diagnostics for missing, ambiguous or variable costs", () => {
@@ -3020,6 +3360,25 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     } }] }, createSourceFilter({ exclude: [], includeReprinted: true }));
   };
 
+  test("the TCE powers spend their own subclass's dice; a success-only cost and a free-first use stay manual", () => {
+    const power = (name: string, className: string, subclassShortName: string, level: number, consumes = true) => ({
+      name, className, subclassShortName, level, classSource: "PHB", source: "TCE", subclassSource: "TCE",
+      ...(consumes ? { consumes: { name: "Psionic Energy Die" } } : {}),
+    });
+    const { rows } = buildPcCatalogImportPlan({ ...inputs(), optionalFeatures: { optionalfeature: [] }, classFiles: [{ file: "class/psi.json", data: {
+      subclassFeature: [
+        power("Psionic Power", "Fighter", "Psi Warrior", 3, false), power("Psionic Power", "Rogue", "Soulknife", 3, false),
+        power("Protective Field", "Fighter", "Psi Warrior", 3), power("Psionic Strike", "Fighter", "Psi Warrior", 3),
+        // TCE p. 63 prints the die spend of Psychic Teleportation without a `consumes` field.
+        power("Psychic Teleportation", "Rogue", "Soulknife", 9, false),
+        power("Psi-Bolstered Knack", "Rogue", "Soulknife", 3), power("Psychic Whispers", "Rogue", "Soulknife", 3, false),
+      ],
+    } }] }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const paid = rows.filter(r => r.content.metadata.consumes);
+    expect(paid.map(r => r.name).sort()).toEqual(["Protective Field", "Psionic Strike", "Psychic Teleportation"]);
+    for (const r of paid) expect(r.content.metadata.consumes).toEqual([{ resourceKey: "psionic-energy-dice", amount: 1 }]);
+  });
+
   test("only the three reviewed powers follow their own XPHB Psionic Power table", () => {
     const fighter = "subclassFeature:psionic power|fighter|xphb|psi warrior|xphb|3|xphb";
     const rogue = "subclassFeature:psionic power|rogue|xphb|soulknife|xphb|3|xphb";
@@ -3033,6 +3392,11 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
           capacity: { kind: "table", by: "classLevel", table: [0, 0, 4, 4, 6, 6, 6, 6, 8, 8, 8, 8, 10, 10, 10, 10, 12, 12, 12, 12] },
           recovery: [{ on: "short", kind: "fixed", amount: 1 }, { on: "long", kind: "all" }],
         }]);
+        // XPHB pp. 98 and 133: d6, d8 at 5, d10 at 11, d12 at 17, beside the table's count.
+        expect([3, 5, 9, 11, 13, 17].map(level => owner.content.metadata.featureDice?.[level - 1])).toEqual([
+          { count: 4, faces: 6 }, { count: 6, faces: 8 }, { count: 8, faces: 8 },
+          { count: 8, faces: 10 }, { count: 10, faces: 10 }, { count: 12, faces: 12 },
+        ]);
       }
       const paid = ["subclassFeature:psychic teleportation|rogue|xphb|soulknife|xphb|9|xphb"];
       if (state === "present") paid.push(fighter.replace("psionic power", "protective field"), fighter.replace("psionic power", "psionic strike"));
@@ -3402,6 +3766,42 @@ describe("prerequisite rules beside the rendered text (catalog prerequisites 02)
     expect(odd.content.prerequisites?.map(({ text }) => text)).toEqual(["Character level 2+", "Weird", "Champion level 3+"]);
     expect(unsupported).toContainEqual({ label: odd.key, message: 'Unsupported prerequisite "weird".' });
     expect(decide(odd, [warlock(1)])).toBe("unknown");
+  });
+
+  test("the line names every printed condition in words; the rules stay guidance", () => {
+    const spellcasting = (key: string) => [{ [key]: true }];
+    const background = (name: string, source: string) => ({ background: [{ name, displayEntry: `{@background ${name}|${source}}` }] });
+    const cases: Array<[string, unknown[], string[]]> = [
+      ["Plain Race", [{ race: [{ name: "halfling" }] }], ["Halfling"]],
+      ["Subrace", [{ race: [{ name: "elf", subrace: "drow" }] }], ["Drow elf"]],
+      ["Either Race", [{ race: [{ name: "elf" }, { name: "half-elf" }] }], ["Elf or Half-Elf"]],
+      ["Described Race", [{ race: [{ name: "dwarf" }, { name: "small race", displayEntry: "a Small race" }] }], ["Dwarf or a Small race"]],
+      ["Campaign Race", [{ campaign: ["World of Warcraft"], race: [{ name: "human" }] }], ["World of Warcraft and Human"]],
+      ["Strike", [{ proficiency: [{ weaponGroup: "martial" }] }, background("Giant Foundling", "BGG")],
+        ["martial weapon proficiency", "Giant Foundling background"]],
+      ["Rune", [{ spellcastingFeature: true }], ["Spellcasting feature"]],
+      ["Old Caster", spellcasting("spellcasting"), ["Ability to cast at least one spell"]],
+      ["New Caster", spellcasting("spellcasting2020"), ["Spellcasting or Pact Magic"]],
+      ["Mark", [{ campaign: ["Eberron"], exclusiveFeatCategory: ["D"] }], ["Eberron and no other Dragonmark feat"]],
+      ["Potent", [{ level: 4, featCategory: ["D"] }], ["Character level 4+ and requires a Dragonmark feat"]],
+      ["Black Robes", [{ feat: ["initiate of high sorcery|dsotdq|initiate of high sorcery (nuitari)"] }], ["Initiate of High Sorcery (Nuitari)"]],
+      ["Envoy", [{ feat: ["scion of the outer planes|sato|scion of the outer planes (the outlands)"] }], ["Scion of the Outer Planes (The Outlands)"]],
+    ];
+    const { rows } = plan({ feats: cases.map(([name, prerequisite]) => feat(name, "XPHB", prerequisite)) });
+
+    for (const [name, printed, lines] of cases) {
+      const { content } = option(rows, name, "XPHB");
+      expect([name, content.prerequisites?.map(({ text }) => text)]).toEqual([name, lines]);
+      // Every printed field is still a clause with its own value; nothing is newly judged.
+      const guidance = content.prerequisiteRules?.map(({ clauses }) => clauses.flatMap(clause => clause.kind === "guidance" ? [[clause.field, clause.value]] : []));
+      expect([name, guidance]).toEqual([name, printed.map(branch => Object.entries(branch as Record<string, unknown>).filter(([field]) => field !== "level"))]);
+    }
+    // A named background guards its own alternative, so a hidden one is never named. A race names no printing.
+    const strike = option(rows, "Strike", "XPHB");
+    const position = positionOf(strike, "background:giant foundling|bgg");
+    expect(strike.content.prerequisites?.map(({ requires }) => requires)).toEqual([undefined, [position]]);
+    expect(strike.content.prerequisiteRules?.map(({ requires }) => requires)).toEqual([[], [position]]);
+    expect(option(rows, "Plain Race", "XPHB").references).toEqual([]);
   });
 
   test("a pick without prerequisites states none; other kinds carry no rules", () => {

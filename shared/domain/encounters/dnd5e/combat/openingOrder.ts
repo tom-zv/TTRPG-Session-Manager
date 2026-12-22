@@ -100,15 +100,18 @@ export function openingPlacement(
   return slots.some((slot, index) => slot.id !== positions[index]) ? { type: "order", positions } : null;
 }
 
-/** Where a turn that takes `initiative` goes among those already at that count: before the first with a
- * lower Dexterity, else after the last known one. A deliberate order among them stays as it is, and an
- * unknown score leaves the place to the stored order. `id` is left out for a turn that is not there yet. */
+/** Where a turn that takes `initiative` goes among those already at that count: behind the last one at least as
+ * quick, else before the first slower one. In a tie sorted by Dexterity that is the same place. Where a split or
+ * the GM left it unsorted the turn lands later, never earlier, so a slow one that already went cannot pull it in
+ * front of the turn being taken. The others keep their order, and an unknown score leaves the place to the
+ * stored order. `id` is left out for a turn that is not there yet. */
 export function tiePlace(state: RosterState, turn: { id?: SlotId; initiative: number | null; dexterity: number | null },
   templates: ReadonlyMap<number, Dexterity>, slots = turnSlots(state)): SlotId | null | undefined {
   if (turn.initiative === null || turn.dexterity === null) return undefined;
   const tied = slots.filter(slot => slot.id !== turn.id && slot.initiative === turn.initiative && slotEntered(state, slot));
   const scores = tied.map(slot => slotDexterity(state, slot, templates));
-  const lower = scores.findIndex(score => score !== null && score < turn.dexterity!);
+  const quicker = scores.reduce<number>((found, score, index) => score !== null && score >= turn.dexterity! ? index : found, -1);
+  const lower = scores.findIndex((score, index) => index > quicker && score !== null && score < turn.dexterity!);
   if (lower >= 0) return tied[lower].id;
   const last = scores.reduce<number>((found, score, index) => score === null ? found : index, -1);
   return last < 0 ? undefined : tied[last + 1]?.id ?? null;

@@ -12,7 +12,7 @@ import { account, compareCounts, compareIdentities, parseCounts, parseIdentities
 import { checkAnswers, checkEffects, parseAnswers, parseEffects, type AnswerFile, type EffectAnswer } from "./answers.js";
 import { convertAll, KINDS, requiredFiles, type Kind } from "./corpus.js";
 import { loadFiles, missingMessage, parseManifest, PINNED_REF, type Files, type ManifestEntry } from "./inputs.js";
-import { checkLinks, findLinks, parseLinks, type LinkData } from "./links.js";
+import { checkLinks, findLinks, findPredecessors, parseLinks, type LinkData } from "./links.js";
 import { emptyTally, formatFinding, formatTallies, STATE_CODES, STATES, type Finding, type Tally } from "./report.js";
 import { compareShapes, decisionKey, parseDecisions, ROUTE_STATES, scanShapes, type Decision } from "./shape.js";
 
@@ -83,10 +83,11 @@ export function runCheck(files: Files, reviewed: Reviewed): CheckResult {
   findings.push(...compareShapes(shapes, reviewed.decisions));
 
   const links = findLinks(files, corpus);
+  const predecessors = findPredecessors(files);
   const tallies: Record<string, Tally> = { "expected rows": emptyTally() };
   const add = (into: Tally, from: Tally) => STATES.forEach(state => into[state] += from[state]);
   for (const kind of KINDS) {
-    const result = checkAnswers(kind, corpus[kind].default, reviewed.answers[kind], links.filter(link => link.kind === kind));
+    const result = checkAnswers(kind, corpus[kind].default, reviewed.answers[kind], links.filter(link => link.kind === kind), predecessors);
     findings.push(...result.findings);
     add(tallies["expected rows"], result.tally);
   }

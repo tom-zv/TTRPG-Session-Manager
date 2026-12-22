@@ -1,5 +1,7 @@
 import { audioFiles, audioMacros } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { PiStopFill } from "react-icons/pi";
+import { Button } from "src/components/Button/Button.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { calculateGridDropIndex } from "src/utils/gridDropUtils.js";
 import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
@@ -15,25 +17,32 @@ import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useColle
 import { useItemDragDrop } from "../CollectionItemsDisplay/hooks/useItemDragDrop.js";
 import { AddSoundsButton } from "../SoundPicker/AddSoundsButton.js";
 import { useAddSounds, type AddSounds } from "../SoundPicker/useAddSounds.js";
-import { collectionTabId } from "./CollectionTabs.js";
+import { CollectionActions } from "./CollectionActions.js";
+import { CollectionIndex, collectionTabId } from "./CollectionIndex.js";
 import { dropPosition, isSameItem, newMembers, useItemSelection } from "./deckItems.js";
 import { DeckHeader } from "./DeckHeader.js";
 import { EmptyCollection, LoadError, NoCollections, PadSkeletons } from "./DeckStates.js";
+import { PAD_GAP } from "./padLayout.js";
 import { SoundPad } from "./SoundPad.js";
+import { useAppendToCollection } from "./useAppendToCollection.js";
 import { useDeckCollections, useDeckSelection } from "./useDeckCollections.js";
+import { usePadLayout } from "./usePadLayout.js";
 import styles from "./Deck.module.css";
 
 /** Files and macros can be dropped into a soundboard collection. */
 const SFX_DROP_TYPES = [audioFiles, audioMacros];
 
-/** The soundboard: tabs of sfx collections over a grid of pads for the selected one. */
+/** The soundboard: a list of sfx collections beside the pads of the selected one. */
 export const SoundboardDeck: React.FC = () => {
   const idPrefix = useId();
   const titleId = `${idPrefix}-title`;
   const { collections, isLoading, error, refetch } = useDeckCollections("sfx");
   const [selectedId, select] = useDeckSelection("sfx", collections);
   const selected = collections.find((collection) => collection.id === selectedId);
-  const { volume, setVolume } = useSfxAudio();
+  const { volume, setVolume, playingSoundIds, playingMacroIds, stopAll } = useSfxAudio();
+  // Counted across boards: a long sound keeps playing after its board is left.
+  const playingCount = playingSoundIds.length + playingMacroIds.length;
+  const { mutate: append } = useAppendToCollection("sfx");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const { createCollection } = useCollectionMutations(-1, "sfx");
   const openCreate = () => setIsCreateOpen(true);
@@ -42,40 +51,52 @@ export const SoundboardDeck: React.FC = () => {
   return (
     <section className={styles.deck} data-type="sfx" aria-labelledby={titleId}>
       <DeckHeader
-        type="sfx"
         title="Soundboard"
         titleId={titleId}
-        idPrefix={idPrefix}
-        collections={collections}
-        selected={selected}
-        onSelect={select}
-        renderTabMeta={renderSoundCount}
-        acceptedDropTypes={SFX_DROP_TYPES}
-        onCreate={openCreate}
+        live={playingCount > 0 && (
+          <Button size="sm" icon={<PiStopFill aria-hidden="true" className={styles.stopIcon} />} onClick={stopAll}>
+            {`Stop ${playingCount} ${playingCount === 1 ? "sound" : "sounds"}`}
+          </Button>
+        )}
         volume={volume}
         onVolumeChange={setVolume}
       />
 
-      {selected ? (
-        <SoundboardBody
-          key={selected.id}
-          collection={selected}
-          tabId={collectionTabId(idPrefix, selected.id)}
-          addSounds={addSounds}
+      <div className={styles.body}>
+        <CollectionIndex
+          idPrefix={idPrefix}
+          label="Soundboard collections"
+          collections={collections}
+          selectedId={selected?.id ?? null}
+          onSelect={select}
+          renderMeta={renderSoundCount}
+          acceptedDropTypes={SFX_DROP_TYPES}
+          onDropItems={(collection, items) => append({ collectionId: collection.id, items })}
+          createLabel="New board"
+          onCreate={openCreate}
         />
-      ) : (
-        <div className={styles.bodyFrame}>
-          <div className={styles.bodyScroll}>
-            {isLoading ? (
-              <PadSkeletons />
-            ) : error ? (
-              <LoadError what="the soundboard" onRetry={() => void refetch()} />
-            ) : (
-              <NoCollections noun="soundboard" onCreate={openCreate} />
-            )}
+
+        {selected ? (
+          <SoundboardBody
+            key={selected.id}
+            collection={selected}
+            tabId={collectionTabId(idPrefix, selected.id)}
+            addSounds={addSounds}
+          />
+        ) : (
+          <div className={styles.bodyFrame}>
+            <div className={styles.bodyScroll}>
+              {isLoading ? (
+                <PadSkeletons />
+              ) : error ? (
+                <LoadError what="the soundboard" onRetry={() => void refetch()} />
+              ) : (
+                <NoCollections noun="soundboard" onCreate={openCreate} />
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {addSounds.picker}
 
@@ -109,7 +130,7 @@ type SoundboardBodyProps = {
 };
 
 /**
- * The pads of one sfx collection; remounted per collection (keyed) so switching tabs eases the new
+ * The pads of one sfx collection; remounted per collection (keyed) so switching boards eases the new
  * content in and resets the selection. It is the drop target of the deck's zone: a file or macro
  * dropped between pads is inserted at that index.
  */
@@ -141,6 +162,8 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
     []
   );
 
+  const areaRef = useRef<HTMLDivElement>(null);
+  const layout = usePadLayout(areaRef, items.length);
   const gridRef = useRef<HTMLDivElement>(null);
   const { dropAreaProps } = useItemDragDrop({
     items,
@@ -170,19 +193,35 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
       className={[styles.bodyFrame, dropClassName].filter(Boolean).join(" ")}
       {...dropProps}
     >
-      <div className={styles.bodyScroll}>
+      <div className={styles.titleRow}>
+        <h3 className={styles.title}>{detail.name}</h3>
+        <CollectionActions type="sfx" collection={collection} />
+        <p className={styles.description}>{detail.description}</p>
+        {items.length > 0 && <AddSoundsButton addSounds={addSounds} />}
+      </div>
+
+      <div ref={areaRef} className={styles.bank}>
         <div className={styles.bodyContent}>
           {isLoading ? (
-            <PadSkeletons count={Math.min(Math.max(collection.items?.length ?? 0, 4), 12)} />
+            <PadSkeletons count={Math.min(Math.max(collection.items?.length ?? 0, 4), 16)} />
           ) : error ? (
             <LoadError what="this collection" onRetry={() => void refetch()} />
           ) : items.length === 0 ? (
             <EmptyCollection
-                body="Pick files and macros, or drag them here from the Library."
-                addSounds={addSounds}
-              />
+              body="Pick files and macros, or drag them here from the Library."
+              addSounds={addSounds}
+            />
           ) : (
-            <div ref={gridRef} className={styles.padGrid}>
+            <div
+              ref={gridRef}
+              className={styles.pads}
+              style={{
+                "--pad-width": `${layout.width}px`,
+                "--pad-height": `${layout.height}px`,
+                gap: PAD_GAP,
+                inlineSize: layout.columns * (layout.width + PAD_GAP) - PAD_GAP,
+              } as React.CSSProperties}
+            >
               {items.map((item) => (
                 <SoundPad
                   key={`${item.type}-${item.id}`}
@@ -201,8 +240,6 @@ const SoundboardBody: React.FC<SoundboardBodyProps> = ({ collection, tabId, addS
           )}
         </div>
       </div>
-
-      {items.length > 0 && <AddSoundsButton addSounds={addSounds} className={styles.addCorner} />}
 
       {editingItem && (
         <AudioItemEditDialog

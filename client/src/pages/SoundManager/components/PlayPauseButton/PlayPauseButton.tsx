@@ -1,5 +1,5 @@
 import React from "react";
-import { PiPauseFill, PiPlayFill } from "react-icons/pi";
+import { PiPauseFill, PiPlayFill, PiStopFill } from "react-icons/pi";
 import styles from "./PlayPauseButton.module.css";
 
 interface PlayPauseButtonProps {
@@ -11,6 +11,8 @@ interface PlayPauseButtonProps {
   /** bare: glyph only. solid: light disc, for the play bar. tinted: rounded square in the
    *  inherited --play-pause-hue, for a playlist header. */
   appearance?: "bare" | "solid" | "tinted";
+  /** For playback that ends instead of pausing (an ambience scene): Stop, not Pause. */
+  stops?: boolean;
   /** What plays, for the accessible name: "Play {subject}" / "Pause {subject}". */
   subject?: string;
   className?: string;
@@ -23,10 +25,11 @@ export const PlayPauseButton: React.FC<PlayPauseButtonProps> = ({
   disabled = false,
   size = "lg",
   appearance = "bare",
+  stops = false,
   subject,
   className,
 }) => {
-  const action = isPlaying ? "Pause" : "Play";
+  const action = !isPlaying ? "Play" : stops ? "Stop" : "Pause";
   const label = subject ? `${action} ${subject}` : action;
   return (
     <button
@@ -38,10 +41,12 @@ export const PlayPauseButton: React.FC<PlayPauseButtonProps> = ({
       data-playing={isPlaying || undefined}
       title={label}
     >
-      {isPlaying ? (
-        <PiPauseFill aria-hidden />
-      ) : (
+      {!isPlaying ? (
         <PiPlayFill aria-hidden className={styles.playIcon} />
+      ) : stops ? (
+        <PiStopFill aria-hidden />
+      ) : (
+        <PiPauseFill aria-hidden />
       )}
     </button>
   );

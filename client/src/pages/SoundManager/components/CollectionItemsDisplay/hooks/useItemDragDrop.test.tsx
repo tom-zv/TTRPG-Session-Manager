@@ -11,7 +11,7 @@ import { server } from "src/test/msw/server.js";
 import { renderWithProviders } from "src/test/render.js";
 import { collectionKeys } from "../../../api/collections/useCollectionQueries.js";
 import { audioFiles, audioMacros, dragFile } from "../../../services/audioDrag.js";
-import { CollectionTabs } from "../../Deck/CollectionTabs.js";
+import { CollectionIndex } from "../../Deck/CollectionIndex.js";
 import { useFolderTreeDragDrop } from "../../FolderTree/hooks/useFolderTreeDragDrop.js";
 import type { Folder } from "../../FolderTree/types.js";
 import { useCollectionMutations } from "./useCollectionActions.js";
@@ -83,7 +83,7 @@ it("ignores foreign drags and macros and shares the last pointer in a frame betw
 it("only opens a tab after a compatible drag rests on it and cancels pending switches on dragend", () => {
   vi.useFakeTimers();
   const select = vi.fn();
-  renderWithProviders(<CollectionTabs idPrefix="scene" label="Scenes" selectedId={1}
+  renderWithProviders(<CollectionIndex idPrefix="scene" label="Scenes" selectedId={1}
     collections={[audioCollection(1, "ambience", []), audioCollection(2, "ambience", [])]}
     onSelect={select} acceptedDropTypes={[audioFiles]} onDropItems={vi.fn()} createLabel="New" onCreate={vi.fn()} />);
   const tab = screen.getByRole("tab", { name: "ambience-2" });

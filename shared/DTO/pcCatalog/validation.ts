@@ -173,6 +173,8 @@ const metadata = object<PcCatalogMetadata>({
   spellcasting: optional(catalogSpellcasting),
   resources: optional(list(checkPcCatalogResource)),
   primaryAbilities: optional(list(ability)),
+  owes: optional(list(oneOf("abilities", "feat"), 1)),
+  grantedPackages: optional(list(ruleId, 1)),
 });
 
 const choiceBase = { key: label, label, level: optional(level), branch: optional(branch) };
@@ -431,6 +433,12 @@ function checkRules({ kind, metadata = {}, choices = [] }: PcCatalogOptionInput)
   }
   if (metadata.replacesParentGrants && (kind !== "lineage" || !unique(metadata.replacesParentGrants))) {
     return issue("metadata.replacesParentGrants", "Only a lineage replaces distinct parent grants.");
+  }
+  if (metadata.owes && (kind !== "background" || !unique(metadata.owes))) {
+    return issue("metadata.owes", "Only a background owes distinct parts.");
+  }
+  if (metadata.grantedPackages && (kind !== "background" || !unique(metadata.grantedPackages))) {
+    return issue("metadata.grantedPackages", "Only a background limits its feat to distinct packages.");
   }
   if (!unique(metadata.consumes?.map(entry => entry.resourceKey) ?? [])) {
     return issue("metadata.consumes", "Link a resource only once.");

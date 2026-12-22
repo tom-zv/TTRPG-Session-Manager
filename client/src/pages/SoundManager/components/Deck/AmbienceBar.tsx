@@ -1,5 +1,5 @@
 import React, { useId, useMemo } from "react";
-import { PiCaretDownBold, PiCaretUpBold, PiSpeakerHighFill } from "react-icons/pi";
+import { PiCaretDownBold, PiCaretUpBold } from "react-icons/pi";
 import { Popover } from "src/components/Popover/Popover.js";
 import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
 import {
@@ -12,9 +12,10 @@ import { useMenuButton } from "../CollectionItemsDisplay/hooks/useMenuButton.js"
 import { Equalizer } from "../Equalizer/Equalizer.js";
 import { PanelTitle } from "../PanelTitle/PanelTitle.js";
 import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
-import { RangeSlider } from "../RangeSlider/RangeSlider.js";
 import { AddSoundsButton } from "../SoundPicker/AddSoundsButton.js";
 import { useAddSounds } from "../SoundPicker/useAddSounds.js";
+import { MasterVolume } from "./DeckHeader.js";
+import { RunningScene } from "./RunningScene.js";
 import type { AmbienceScenes } from "./useDeckCollections.js";
 import deckStyles from "./Deck.module.css";
 import styles from "./AmbienceBar.module.css";
@@ -45,7 +46,8 @@ export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected,
 
   return (
     <section className={`${deckStyles.deck} ${styles.bar}`} data-type="ambience" aria-labelledby={titleId}>
-      <PanelTitle id={titleId}>Ambience</PanelTitle>
+      <PanelTitle id={titleId} dot={false}>Ambience</PanelTitle>
+      <RunningScene collections={collections} selectedId={scene?.id} onSelect={onSelect} />
 
       {scene ? (
         <>
@@ -53,6 +55,7 @@ export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected,
             isPlaying={sceneState !== "off"}
             onClick={() => toggleAudioItem(scene)}
             size="md"
+            stops
             subject={scene.name}
             className={styles.play}
           />
@@ -121,14 +124,7 @@ export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected,
         <span className={styles.empty}>No ambience scenes</span>
       )}
 
-      <div className={`${deckStyles.volume} ${styles.volume}`}>
-        <PiSpeakerHighFill aria-hidden="true" />
-        <RangeSlider
-          value={volume}
-          onChange={(event) => setMasterVolume(event.currentTarget.valueAsNumber)}
-          aria-label="Ambience master volume"
-        />
-      </div>
+      <MasterVolume title="Ambience" volume={volume} onVolumeChange={setMasterVolume} />
       <button
         type="button"
         className={deckStyles.iconButton}

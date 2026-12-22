@@ -1,196 +1,276 @@
-/* The expanded ambience deck: the scene row and the layer tiles. */
+/* The expanded ambience deck: the selected scene over its picture, and its layers. */
 
-.tabMark {
-  display: inline-flex;
-  color: var(--deck-accent);
-  font-size: var(--fs-sm);
+/* === Picture === */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  filter: saturate(0.35) brightness(0.5);
+  /* As slow as the sound's own fade. */
+  transition: filter 1.2s ease;
 }
 
-/* === Scene === */
-.sceneRow {
+.backdrop:has(+ .scene[data-running]) {
+  filter: none;
+}
+
+/* === Scene ===
+   A shade under the text on the left keeps it readable on any picture. */
+.scene {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: 1 1 0;
+  grid-template: minmax(0, 1fr) / minmax(12rem, 21rem) minmax(0, 24.25rem);
+  justify-content: space-between;
+  gap: var(--spacing-lg);
+  min-block-size: 0;
+  padding: 1.25rem;
+  background: linear-gradient(
+    to right,
+    rgb(8 11 14 / 0.88),
+    rgb(8 11 14 / 0.58) 28%,
+    rgb(8 11 14 / 0.04) 58%
+  );
+  container-type: size;
+}
+
+.info {
   display: flex;
-  align-items: center;
-  gap: var(--spacing-md);
-  margin-block-end: var(--spacing-md);
-}
-
-/* PlayPauseButton's solid disc, in the scene colour. Its own rules use doubled classes, so these
-   outrank them. */
-.sceneRow .scenePlay.scenePlay,
-.sceneRow .scenePlay.scenePlay:hover:not(:disabled) {
-  background: var(--deck-accent);
-  color: var(--bg-primary);
-}
-
-.sceneRow .scenePlay.scenePlay:hover:not(:disabled) {
-  filter: brightness(1.12);
-}
-
-.sceneRow .scenePlay.scenePlay[data-playing] {
-  box-shadow: 0 0 16px color-mix(in srgb, var(--deck-accent) 45%, transparent);
-}
-
-.sceneText {
+  flex-direction: column;
+  align-items: flex-start;
   min-inline-size: 0;
+  min-block-size: 0;
 }
 
-.sceneTitleRow {
+.titleRow {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--spacing-sm);
-  min-inline-size: 0;
+  gap: var(--spacing-xs);
+  max-inline-size: 100%;
 }
 
-.sceneName {
+.name {
   margin: 0;
   overflow: hidden;
-  color: var(--text-primary);
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-semibold);
-  line-height: var(--lh-tight);
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.015em;
   text-overflow: ellipsis;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 0.9);
   white-space: nowrap;
-}
-
-.sceneStatus {
-  margin: 0.125rem 0 0;
-  color: var(--text-tertiary);
-  font-size: var(--fs-sm);
-}
-
-.sceneStatus:is([data-state="playing"], [data-state="active"]) {
-  color: var(--deck-accent);
 }
 
 .description {
-  max-inline-size: 70ch;
-  margin: 0 0 var(--spacing-md);
-  color: var(--text-secondary);
+  display: -webkit-box;
+  flex: 0 1 auto;
+  min-block-size: 0;
+  margin: var(--spacing-xs) 0 var(--spacing-sm);
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.9);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+/* A short panel keeps the controls and drops the prose. */
+@container (block-size < 11rem) {
+  .description {
+    display: none;
+  }
+}
+
+.transport {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block-start: auto;
+}
+
+/* PlayPauseButton's own rules use doubled classes, so these outrank them. */
+.scene[data-running] .play.play,
+.scene[data-running] .play.play:hover:not(:disabled) {
+  background: var(--deck-accent);
+}
+
+.status {
+  margin: 0;
+  color: var(--text-primary);
   font-size: var(--fs-sm);
 }
 
+.scene[data-running] .status {
+  color: color-mix(in srgb, var(--deck-accent) 75%, white);
+}
+
 /* === Layers === */
-.layerGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  align-content: start;
-  gap: 10px;
+.mixer {
+  display: flex;
+  flex-direction: column;
+  align-self: end;
+  min-inline-size: 0;
+  max-block-size: 100%;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: var(--radius-md);
+  background: rgb(10 14 18 / 0.8);
+  backdrop-filter: blur(8px);
+}
+
+.mixerHead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  block-size: 2.25rem;
+  padding-inline: 0.75rem 0.25rem;
+  border-block-end: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.mixerTitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+
+.add.add:not(:hover) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.layers {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  padding-block: 0.25rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .layer {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  padding: 0.5rem 0.25rem 0.125rem 0.75rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-tertiary);
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem 2.625rem var(--control-h-sm);
+  align-items: center;
+  block-size: 2rem;
+  padding-inline-end: 0.125rem;
 }
 
 .layer:hover {
-  border-color: var(--border-color);
-  background: var(--bg-hover);
+  background: rgb(255 255 255 / 0.06);
 }
 
-.layer[data-active] {
-  border-color: color-mix(in srgb, var(--deck-accent) 50%, transparent);
-  background: color-mix(in srgb, var(--deck-accent) 9%, var(--bg-tertiary));
+.layer[data-playing] {
+  background: color-mix(in srgb, var(--deck-accent) 10%, transparent);
 }
 
-.layer[data-active]:hover {
-  background: color-mix(in srgb, var(--deck-accent) 13%, var(--bg-hover));
+.layer[data-playing]:hover {
+  background: color-mix(in srgb, var(--deck-accent) 16%, transparent);
 }
 
-/* Selected for bulk removal: the pads' selected look, over the on/off look. */
 .layer[data-selected] {
-  border-color: var(--selected-border);
   background: var(--selected-bg);
+  box-shadow: inset 0 0 0 1px var(--selected-border);
 }
 
-.layerTop {
+.toggle {
   display: flex;
   align-items: center;
-  gap: var(--spacing-sm);
+  justify-content: flex-start;
+  gap: 0.625rem;
   min-inline-size: 0;
+  block-size: 100%;
+  padding-inline: 0.75rem 0.625rem;
+  border-radius: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .layerName {
-  flex: 1 1 auto;
-  min-inline-size: 0;
   overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: var(--fs-md);
-  font-weight: var(--fw-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.layer[data-active] .layerName {
+.level {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.layer[data-active] .toggle {
   color: var(--text-primary);
+  font-weight: var(--fw-semibold);
 }
 
-.playing {
-  display: inline-flex;
-  flex: none;
-  color: var(--deck-accent);
-  font-size: var(--fs-sm);
+.layer[data-active] .level {
+  color: var(--text-secondary);
 }
 
+/* A fader: hairline rail and a narrow upright cap. */
 .layerVolume {
+  --range-fill: var(--border-color-light);
+  --range-rail-size: 2px;
+  --range-thumb-width: 4px;
+  --range-thumb-height: 12px;
+  --range-thumb-radius: 1px;
+  --range-thumb-color: var(--text-tertiary);
+}
+
+.layerVolume:is(:hover, :active, :focus-visible),
+.layer[data-active] .layerVolume {
+  --range-fill: var(--text-primary);
+  --range-thumb-color: var(--text-primary);
+}
+
+.layer[data-playing] .layerVolume {
   --range-fill: var(--deck-accent);
-
-  margin-inline-end: 0.5rem;
-  inline-size: auto;
 }
 
-.layer:not([data-active]) .layerVolume {
-  --range-fill: var(--text-tertiary);
-}
-
-/* === Switch === */
+/* === Switch: hollow is off, white starts with the scene, green is playing === */
 .switch {
   position: relative;
   flex: none;
-  inline-size: 2rem;
-  block-size: 1.125rem;
-  padding: 0;
-  border: 1px solid var(--border-color);
+  inline-size: 1.625rem;
+  block-size: 0.875rem;
   border-radius: var(--radius-pill);
-  background: var(--bg-secondary);
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease;
+  box-shadow: inset 0 0 0 1px var(--text-tertiary);
+  transition: background-color var(--transition-fast) ease;
 }
 
-.switch:hover {
-  border-color: var(--border-color-light);
-  background: var(--bg-secondary);
-}
-
-.switchThumb {
+.switch::after {
+  content: "";
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-start: 2px;
-  inline-size: 0.75rem;
-  block-size: 0.75rem;
+  inset-block-start: 0.1875rem;
+  inset-inline-start: 0.1875rem;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
   border-radius: 50%;
   background: var(--text-tertiary);
-  transition:
-    transform var(--transition-fast) ease,
-    background-color var(--transition-fast) ease;
+  transition: transform var(--transition-fast) ease;
 }
 
-.switch[aria-checked="true"] {
-  border-color: var(--deck-accent);
-  background: color-mix(in srgb, var(--deck-accent) 35%, var(--bg-secondary));
+.layer[data-active] .switch {
+  background: var(--text-primary);
+  box-shadow: none;
 }
 
-.switch[aria-checked="true"] .switchThumb {
+.layer[data-active] .switch::after {
+  background: var(--bg-primary);
+  transform: translateX(0.75rem);
+}
+
+.layer[data-playing] .switch {
   background: var(--deck-accent);
-  transform: translateX(0.875rem);
 }

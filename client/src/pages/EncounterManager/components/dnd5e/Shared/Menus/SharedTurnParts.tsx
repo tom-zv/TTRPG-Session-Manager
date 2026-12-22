@@ -1,14 +1,23 @@
 import type { ReactNode } from "react";
+import { FiClock } from "react-icons/fi";
 import type { ModifierOption, SharedScore } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
-import { alike, extraLabel, modifierName, showScore, turnName, type PrepTurn, type SharingBoard } from "./sharedTurns.js";
+import { alike, extraLabel, isShared, modifierName, showScore, turnName, type PrepTurn, type SharingBoard, type TurnTiming } from "./sharedTurns.js";
 import styles from "./SharedTurnDialog.module.css";
 
 export function Heading({ kicker, title, children }: { kicker: string; title: string; children: ReactNode }) {
   return <div className={styles.top}>
     <div><div className={styles.kicker}>{kicker}</div><h2 className={styles.title}>{title}</h2></div>
     <div className={styles.turns}>{children}</div>
+  </div>;
+}
+
+/** When the moved members act, or why nothing can change now. */
+export function Timing({ timing }: { timing: TurnTiming }) {
+  return <div className={styles.forecast} data-blocked={timing.blocked || undefined} role="status">
+    <FiClock aria-hidden="true" />
+    <div><strong>{timing.title}</strong><p>{timing.reason}</p></div>
   </div>;
 }
 
@@ -57,14 +66,14 @@ export function Outcome({ board, turns, moving, pending }: { board: SharingBoard
       <span role="columnheader">Resulting turns</span><span role="columnheader">Members</span><span role="columnheader">Initiative</span>
     </div>
     {turns.map(turn => <div key={turn.key} className={styles.part} role="row">
-      <span role="cell">{turn.members.length > 1 ? turnName(turn) : nameOf(turn.members[0])}</span>
+      <span role="cell">{isShared(turn) ? turnName(turn) : nameOf(turn.members[0])}</span>
       <span role="cell" className={styles.numbers}>
         {/* Numbers alone say nothing under a group name that is not the creature's. */}
-        {turn.members.length > 1 && alike(turn.members) && !turnName(turn).includes(turn.members[0].name) &&
+        {isShared(turn) && alike(turn.members) && !turnName(turn).includes(turn.members[0].name) &&
           <span>{turn.members[0].name}</span>}
         {turn.members.map(member =>
         <span key={member.instanceId} data-moving={moving.includes(member.instanceId) || undefined}>
-          {alike(turn.members) ? numberOf(member) : nameOf(member)}</span>)}</span>
+          {alike(turn.members) && numberOf(member) || nameOf(member)}</span>)}</span>
       <span role="cell">{turn.members.some(member => member.instanceId === pending) ? "?" : showScore(turn.score)}</span>
     </div>)}
   </div>;

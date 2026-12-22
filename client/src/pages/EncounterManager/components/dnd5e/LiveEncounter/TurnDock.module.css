@@ -362,7 +362,6 @@
 .turnLabel {
   grid-row: 1;
   text-align: start;
-  white-space: pre-line;
   position: relative;
   align-self: stretch;
   min-height: 56px;
@@ -379,10 +378,19 @@
   border-left: 1px solid var(--enc-line);
 }
 
-.turnLabel::first-line {
+.turnLabel small,
+.turnLabel b {
+  display: block;
+}
+
+.turnLabel small {
   color: var(--text-secondary);
   font-size: var(--fs-xs);
   font-weight: var(--fw-regular);
+}
+
+.turnLabel b {
+  font-weight: inherit;
 }
 
 .turnDock[data-player] .nextTurnButton {
@@ -407,7 +415,7 @@
   }
 }
 
-.turnLabel[data-own]::first-line {
+.turnLabel[data-own] small {
   color: #94dfc4;
   font-weight: 600;
 }
@@ -451,9 +459,15 @@
     min-height: 66px;
   }
 
-  .turnLabel::first-line,
-  .turnLabel > span::first-line {
+  .turnLabel small {
+    margin-bottom: 2px;
     font-size: var(--fs-md);
+  }
+
+  .turnLabel b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* The cue stands beside the name, not at the far edge (07-player-board .desktop .slot > svg). */
@@ -467,16 +481,6 @@
 
   .turnLabel > span {
     min-width: 0;
-  }
-
-  .turnLabel > span::first-line {
-    color: var(--text-secondary);
-    font-weight: var(--fw-regular);
-  }
-
-  .turnLabel[data-own] > span::first-line {
-    color: #94dfc4;
-    font-weight: 600;
   }
 
   .turnDock[data-player] .turnLabel > svg {

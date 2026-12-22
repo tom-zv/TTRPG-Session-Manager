@@ -74,18 +74,3 @@
   white-space: nowrap;
   cursor: grab;
 }
-
-/* When a combatant with two turns acts again, from study 06-second-initiative. */
-.returning {
-  margin: 6px 0;
-  color: #cfdbed;
-  font-size: var(--fs-sm);
-  line-height: 1.45;
-}
-
-.returning strong {
-  display: block;
-  color: #a6cdff;
-  font-size: var(--fs-md);
-  font-weight: 600;
-}

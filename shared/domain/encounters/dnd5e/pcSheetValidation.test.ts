@@ -237,7 +237,8 @@ describe("PC sheet write decoding", () => {
     expect(validatePcBuildSave(save)).toEqual({ ok: true, value: save });
 
     const refused = (patch: object) => validatePcBuildSave({ ...save, build: { ...answered, ...patch } });
-    expect(refused({ features: [{ ...answered.features[0], from: { ref: "feature:other", choice: "lineage" } }] }))
+    expect(refused({ features: [{ ...answered.features[0], from: { ref: "feature:other", choice: "lineage" } }] })).toMatchObject({ ok: true });
+    expect(refused({ features: [{ ...answered.features[0], from: { ref: "pool:other", choice: "lineage" } }] }))
       .toMatchObject({ ok: false, issues: [{ path: "build.features.0.from.ref" }] });
     expect(refused({ features: [{ ...answered.features[0], from: { ref: "species" } }] }))
       .toMatchObject({ ok: false, issues: [{ path: "build.features.0.from.choice" }] });

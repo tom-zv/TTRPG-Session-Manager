@@ -22,7 +22,9 @@ function dailyAllowance(key: string): Daily | undefined {
 export function* spellEntries(
   value: unknown, unsupported: (message: string) => void, rule?: SpellPaymentRule, path = "", daily?: Daily,
 ): Generator<SpellEntry> {
-  if (typeof value === "string" || (isRecord(value) && ("choose" in value || "all" in value))) {
+  if (rule && !rule.bucket) {
+    for (const [index, spell] of rule.spells.entries()) yield { value: spell, path: `-${index + 1}`, payment: rule };
+  } else if (typeof value === "string" || (isRecord(value) && ("choose" in value || "all" in value))) {
     yield { value, path, daily };
   } else if (Array.isArray(value)) {
     for (const [index, child] of value.entries()) yield* spellEntries(child, unsupported, undefined, `${path}-${index + 1}`, daily);

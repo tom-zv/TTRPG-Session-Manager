@@ -2,6 +2,7 @@ CREATE TABLE
   IF NOT EXISTS audio.sfx_macros (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(64) NOT NULL,
+    icon VARCHAR(64) NULL, -- As audio.files.icon
     description TEXT,
     volume FLOAT DEFAULT 1.0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP

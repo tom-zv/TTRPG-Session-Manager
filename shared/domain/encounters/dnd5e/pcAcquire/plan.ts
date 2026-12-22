@@ -1,4 +1,4 @@
-import type { PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
@@ -10,7 +10,7 @@ import {
 } from "../pcTraining.js";
 import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
-  pcGrantClassId, pcOriginAt, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
+  pcGrantClassId, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
 import { pcCappedPoints, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
@@ -21,6 +21,7 @@ import {
   selectedBranches, visibleTargets,
 } from "./branches.js";
 import { pcParentGrants, speciesReplaced } from "./lineage.js";
+import { pcIgnoredIncreases } from "./originPackage.js";
 import { pcAbilityAward } from "./scores.js";
 import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
 
@@ -119,6 +120,11 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       apply: { kind: "feature", optionId: target.id, name: target.name, optionKind: target.kind, ...(level !== undefined ? { level } : {}) },
       present, level,
     });
+  };
+  /** A class feature's pick of another one the choice lists and shows. Its level is the choice's, else the parent's own. */
+  const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean }) => {
+    if (target.hidden || target.id === option.id || !pcPickIsFeature(option.kind, target.kind)) return;
+    addFeature(target, choice.level ?? held?.level ?? option.level, choice.key);
   };
   if (!isPcOriginKind(option.kind)) {
     add("feature", String(option.id), option.name, {
@@ -243,11 +249,13 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number, capped = false) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
     apply: { kind: "abilityIncrease", ability, amount, mark, ...(capped ? { capped } : {}) }, present: applied.includes(mark), unticked: "abilityIncrease", level,
   });
+  const ignored = context.answered ? undefined : pcIgnoredIncreases(option, build, context.options, applied);
   for (const ability of custom?.abilities ? [] : ABILITY_KEYS) {
     const fixed = kept(metadata.abilityIncreases, parentGrants?.increases.length === metadata.abilityIncreases?.length ? parentGrants?.increases : undefined)
       .filter(increase => abilityOf(increase.ability) === ability);
     const printed = fixed.reduce((sum, increase) => sum + increase.amount, 0);
     const mark = `fixed.${ability}`;
+    if (ignored?.fixed(mark)) continue;
     // A held increase is the points it gave. One not held yet gives what fits under its maximum, and is left out at it.
     const amount = applied.includes(mark) ? pcCappedPoints(applied, ability) ?? printed
       : context.answered || !entity ? printed
@@ -489,11 +497,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         break;
       default:
         kind = "feature";
-        // A feature already shows its picks. A class, species or background keeps none, so each becomes a feature.
-        if (!held && isPcOriginKind(option.kind)) picks.forEach(pick => {
+        picks.forEach(pick => {
           if (pick.catalogId === undefined) return;
           const target = "options" in choice ? choice.options.find(offer => offer.id === pick.catalogId) : undefined;
-          addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature") }, choice.level, choice.key);
+          if (isPcOriginKind(option.kind)) {
+            addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature") }, choice.level, choice.key);
+          } else if (target) addFeaturePick(choice, target);
         });
     }
     const count = choice.kind === "weightedAbility" ? 1 : choice.count;
@@ -501,10 +510,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   }
 
   // The selected alternative's linked pick of exactly its visible targets comes with it, as a pick of its choice would.
-  if (!held && isPcOriginKind(option.kind)) {
-    for (const choice of option.choices) {
-      if (!autoPicked(choice) || !inSelected(selected)(choice) || !reached(choice.level) || (custom && pcReplacedByCustom(choice, custom))) continue;
-      for (const target of visibleTargets(choice)) addFeature(target, choice.level, choice.key);
+  for (const choice of option.choices) {
+    if (!autoPicked(choice) || !inSelected(selected)(choice) || !reached(choice.level) || (custom && pcReplacedByCustom(choice, custom))) continue;
+    for (const target of visibleTargets(choice)) {
+      if (isPcOriginKind(option.kind)) addFeature(target, choice.level, choice.key);
+      // The player's own answer fills the slot, also when its target is hidden or no longer listed.
+      else if (!spellAnswers.some(answer => answer.key === choice.key && answer.selections.length > 0)) addFeaturePick(choice, target);
     }
   }
 

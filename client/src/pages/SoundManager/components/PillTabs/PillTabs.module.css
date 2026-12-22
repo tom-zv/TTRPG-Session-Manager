@@ -1,17 +1,4 @@
-/* The collection tab row of a deck header. The strip scrolls sideways with a hidden scrollbar;
-   Deck.module.css .fadeStrip draws the edge fades. */
-.strip {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-  padding: var(--spacing-xs) 3px;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: none;
-}
-
+/* Pill tabs and the dashed "+" pill, shared by the Library sections and the playlist header. */
 .tablist {
   display: flex;
   flex: none;
@@ -56,12 +43,6 @@
   background: color-mix(in srgb, var(--deck-accent) 16%, transparent);
   color: var(--text-primary);
   font-weight: var(--fw-semibold);
-}
-
-/* A drag resting on the tab: it opens shortly (spring-loading) or takes the drop. */
-.tab[data-drag-over] {
-  border-style: dashed;
-  border-color: var(--deck-accent);
 }
 
 .tab:focus-visible,

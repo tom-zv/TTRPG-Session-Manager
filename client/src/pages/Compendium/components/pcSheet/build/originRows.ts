@@ -1,7 +1,7 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { pcBackgroundGrantCounts } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
-import { customDraftOf, customPartStates } from "./BackgroundCustom.js";
+import { customDraftOf, customPartStates, owedParts } from "./BackgroundCustom.js";
 import { COMMON, languagesAnswer } from "./LanguagesChooser.js";
 import { heldIncreases, readScores, scoresProgress, type Scores, type ScoresDraft } from "./scores.js";
 
@@ -55,7 +55,8 @@ export function openOriginRows(build: PcBuild, options: ReadonlyMap<number, PcCa
   const rows: OriginRow[] = [];
   if (!build.background) rows.push({ key: "background", label: "Background" });
   else {
-    const parts = customPartStates(customDraftOf(build.background.custom, build), isTypedOrigin(build.background), pcBackgroundGrantCounts(backgroundOption, build.background.choices));
+    const parts = customPartStates(customDraftOf(build.background.custom, build), isTypedOrigin(build.background),
+      pcBackgroundGrantCounts(backgroundOption, build.background.choices), owedParts(build, options));
     rows.push(...parts.filter(part => !part.done).map(({ key, label }) => ({ key, label })));
   }
   if (!build.species) rows.push({ key: "species", label: "Species" });

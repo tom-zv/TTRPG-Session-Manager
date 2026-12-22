@@ -31,6 +31,12 @@ describe("what is a mark", () => {
     expect(marks(typed).map(mark => [mark.decision, mark.stop])).toEqual([["origin:species", "origin"], ["origin:background", "origin"]]);
   });
 
+  test("an answer to what the background prints none of is no customization, beside its other custom parts", () => {
+    const build = recorded({ background: { name: "Hermit", catalogId: 901, choices: [], custom: { abilities: [{ ability: "con", amount: 2 }], skills: ["arcana"] } } });
+    const custom = marks(build).filter(mark => mark.stop === "origin");
+    expect(customMarks({ build, conModifier: 1 }, { classLevels, owed: ["abilities", "feat"] }).filter(mark => mark.stop === "origin")).toHaveLength(custom.length - 1);
+  });
+
   test("a ruleAside note is a mark that clears, an outsideList note one that reopens the chooser", () => {
     const build = recorded({ customNotes: [
       { decision: "level:3:line:x", kind: "ruleAside", label: "Rune Ward" },

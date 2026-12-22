@@ -29,7 +29,12 @@ export interface Entry {
   text: string;
 }
 
+/** The records a tag's target replaces, by the raw files' `reprintedAs`. */
+export type Predecessors = (tag: string, name: string, source: string) => Array<{ name: string; source: string }>;
+
 export interface View {
+  /** Without it, a reference moved to a reprint reads as another printing. */
+  predecessors?: Predecessors;
   out: Json;
   /** Every printed string, in reading order. */
   blocks: string[];
@@ -246,6 +251,13 @@ export function evaluate(subject: View, probe: string): string {
     const wanted = printed(source);
     const tokens = subject.blocks.flatMap(parseInlineTags);
     const named = tokens.flatMap(token => token.type !== "text" && token.type === tag && phrase(token.name) === name ? [printed(token.source)] : []);
+    // A reference moved off a left-out record still stands for that printing.
+    for (const token of tokens) {
+      if (token.type === "text" || token.type !== tag || !subject.predecessors) continue;
+      for (const old of subject.predecessors(tag, token.name, printed(token.source))) {
+        if (phrase(old.name) === name) named.push(old.source);
+      }
+    }
     if (tag === "spell") {
       for (const block of records(subject.out.spellcasting)) {
         for (const group of [...records(block.levels), ...records(block.frequency_groups)]) {

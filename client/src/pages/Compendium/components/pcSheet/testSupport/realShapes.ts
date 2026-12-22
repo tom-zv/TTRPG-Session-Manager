@@ -6,7 +6,8 @@ import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/
 import type { PcAcquireEntity, PcAcquireRequest, PcBuild, PcPlayState, PcSheet, PcSheetContext, PcSpell } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
-import { isPcBuildOriginRef, pcAcquireOwner, pcOriginAt, pcWithOriginAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcWithoutLostFeaturePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { isPcBuildOriginRef, ownerFeature, pcAcquireOwner, pcOriginAt, pcWithOriginAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcWithoutDisplacedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcAbilityAward, pcReleaseAbilityAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
@@ -58,29 +59,34 @@ export const realOptions = (options: readonly PcCatalogOptionDetail[] = realCata
  * answers merged into it, a class's, subclass's, species' or background's stored on it per key (10-r7), and every
  * requested line applied by the shared `applyAcquireLines` (which names the choice a feature was acquired for).
  */
-export function acquireAsServer(build: PcBuild, entity: DnD5eEntityDetails, requests: readonly PcAcquireRequest[], options: ReadonlyMap<number, PcCatalogOptionDetail>): PcBuild {
-  return acquiredAsServer(build, entity, requests, options, build).build;
+export function acquireAsServer(build: PcBuild, entity: DnD5eEntityDetails, requests: readonly PcAcquireRequest[], options: ReadonlyMap<number, PcCatalogOptionDetail>, stored = build): PcBuild {
+  return acquiredAsServer(build, entity, requests, options, stored).build;
 }
 
 /** `acquireAsServer` with the scores it leaves: a displaced pick and a replaced award of the `stored` build give theirs back first. */
 export function acquiredAsServer(
   build: PcBuild, entity: DnD5eEntityDetails, requests: readonly PcAcquireRequest[], options: ReadonlyMap<number, PcCatalogOptionDetail>, stored: PcBuild,
 ): { build: PcBuild; entity: PcAcquireEntity } {
-  let current = build;
+  let current = pcWithoutLostFeaturePicks(stored, build);
   let state: PcAcquireEntity = { abilityScores: entity.abilityScores, speeds: entity.speeds, senses: entity.senses };
   let ids = 0;
   for (const request of requests) {
     const option = options.get(request.optionId);
     if (!option) throw new Error(`No option ${request.optionId}`);
-    const held = request.featureId === undefined ? undefined : current.features.find(feature => feature.id === request.featureId);
+    // The feature the request answers, named or not, as the server finds it.
+    const owner = pcAcquireOwner(option, { build: current, classId: request.classId, featureId: request.featureId });
+    const held = ownerFeature(current, owner);
     if (held && request.selections) {
       const choices = [...new Map([...held.choices, ...request.selections].map(choice => [choice.key, choice])).values()];
       current = { ...current, features: current.features.map(feature => feature === held ? { ...feature, choices } : feature) };
     }
-    const owner = pcAcquireOwner(option, { build: current, classId: request.classId, featureId: request.featureId });
     if (owner && request.selections) current = pcWithOriginAnswers(current, owner, request.selections);
     if (isPcBuildOriginRef(owner) && request.selections) {
       const selected = pcSelectedBranches(option, request.selections, pcOriginAt(current, owner)?.choices ?? []);
+      ({ build: current, entity: state } = pcWithoutDisplacedBranches({ build: current, entity: state }, owner, option, selected, { answers: request.selections, options }));
+    }
+    if (held && owner && request.selections) {
+      const selected = pcSelectedBranches(option, request.selections, held.choices);
       ({ build: current, entity: state } = pcWithoutDisplacedBranches({ build: current, entity: state }, owner, option, selected, { answers: request.selections, options }));
     }
     const answers = current.features.find(feature => feature.id === held?.id)?.choices ?? [];

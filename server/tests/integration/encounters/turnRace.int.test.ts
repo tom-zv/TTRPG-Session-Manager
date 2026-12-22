@@ -14,6 +14,7 @@ import { addEntity, damage, encounterRequest, turnRequest } from "../../fixtures
 import { twoTurnTable } from "../../fixtures/twoTurnTable.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { asOlderServer } from "../../support/olderWithdrawals.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { closeSocketServers, emitWithAck, startSocketServer } from "../../support/socket.js";
 
@@ -146,7 +147,7 @@ test("A hidden member, a park and a restart each protect the shared turn from ol
   await expect(submit(member, await grant())).resolves.toMatchObject({ success: false });
   await gm.send(roster({ type: "edit", instanceId: 1, hidden: false }));
   const beforePark = await grant();
-  await gm.send(roster({ type: "park", memberIds: [1] }));
+  await asOlderServer(() => gm.send(roster({ type: "park", memberIds: [1] })));
   await expect(submit(gm, beforePark)).resolves.toMatchObject({ success: false });
   const parked = await stored();
   await member.send(turnRequest(parked, run, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
@@ -168,7 +169,7 @@ test("An insertion invalidates a delayed advance even when both controllers and 
   await gm.send(roster({ type: "add", templateId: gm.state.entityStates[0].templateId, inReserve: true }));
   const delayed = encounterRequest([await grant()], { encounterId: gm.state.id, baseVersion: gm.state.version });
   const submit = () => emitWithAck(member.socket, "encounter:request", delayed);
-  await gm.send(roster({ type: "deploy", memberIds: [2], hidden: false, timing: "actNext" }));
+  await gm.send(roster({ type: "deploy", memberIds: [2], hidden: false, timing: "actNext", initiative: 9 }));
   const inserted = await stored();
   expect(await submit()).toMatchObject({ success: false });
   expect(await stored()).toEqual(inserted);
@@ -187,7 +188,8 @@ test("An insertion invalidates a delayed advance even when both controllers and 
   expect(gm.state.initiativeOrder[gm.state.currentTurn]).toBe(2);
   await member.send(turnRequest(member.state, run, [{ controllerUserIds: [player.user.id], controllerRevision: 1 }]));
   const wrapped = await stored();
-  expect([wrapped.currentRound, wrapped.initiativeOrder[wrapped.currentTurn]]).toEqual([2, 0]);
+  // From here on it takes its ordinary place: a score comes before the blank shared turn.
+  expect([wrapped.currentRound, wrapped.initiativeOrder[wrapped.currentTurn]]).toEqual([2, 2]);
 });
 
 test("Two clients ending the first of back-to-back turns of one actor leave the second still to be taken", async () => {

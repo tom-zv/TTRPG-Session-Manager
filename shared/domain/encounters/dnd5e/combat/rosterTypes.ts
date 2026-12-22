@@ -77,6 +77,17 @@ export interface TurnSchedule {
   occurrence?: StoredOccurrence;
   /** Positions out of play that held a place in the round. Kept across rounds until they return. */
   away?: AwayTurn[];
+  /** Stands in for the position that reached the count since its members changed hands. It lasts until
+   * another position reaches a count. */
+  reachedBy?: ReachedPlace;
+}
+
+/** Who took the turn that reached the count, once a regroup took somebody out of it. */
+export interface ReachedPlace {
+  /** The dead included. It stays the same until another turn reaches a count. */
+  members: TurnKey[];
+  /** A regroup took one of them from that count to another while they stood there in play. */
+  moved?: true;
 }
 
 /** The place in the round of a position whose member is in the grave or reserve. */
@@ -129,6 +140,12 @@ export interface DeparturePlace {
   shown?: true;
 }
 
+/** Where the round stands once a regroup touches the finished turn it is measured from. Older records have none
+ * and lose that place with the position. */
+export interface RegroupPlace {
+  reachedBy?: ReachedPlace;
+}
+
 /** Deterministic domain edits after template, carry, permission and request validation. */
 export type RosterChange =
   | { type: "add"; member: Omit<DnD5eEntityState, "instanceId">; name: string; partyMember: boolean;
@@ -146,9 +163,9 @@ export type RosterChange =
   /** A second turn each round, for this encounter only. */
   | { type: "addTurn"; instanceId: number; initiative: number | null } & TiePlace
   | { type: "removeTurn"; instanceId: number }
-  | { type: "group"; memberIds: number[]; name: string; rollerId: number }
-  | { type: "join"; memberIds: number[]; groupId: number }
-  | { type: "split"; memberIds: number[] }
+  | { type: "group"; memberIds: number[]; name: string; rollerId: number } & RegroupPlace
+  | { type: "join"; memberIds: number[]; groupId: number } & RegroupPlace
+  | { type: "split"; memberIds: number[] } & RegroupPlace
   | { type: "editGroup"; groupId: number; name?: string; rollerId?: number; memberIds?: number[];
       /** Null returns to the default. */
       credit?: GroupCredit | null }
@@ -156,4 +173,5 @@ export type RosterChange =
   | { type: "order"; initiativeOrder: number[] }
   | { type: "order"; positions: SlotId[] }
   | { type: "park"; memberIds: number[] } & DeparturePlace
-  | { type: "deploy"; memberIds: number[]; hidden: boolean; timing: "normal" | "actNext" } & ArrivalPlace;
+  /** Without `hidden` each member arrives as prepared. Older records set it for all of them. */
+  | { type: "deploy"; memberIds: number[]; hidden?: boolean; timing: "normal" | "actNext" } & ArrivalPlace;

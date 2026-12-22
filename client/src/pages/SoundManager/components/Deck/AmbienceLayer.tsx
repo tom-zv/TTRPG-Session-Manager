@@ -6,7 +6,6 @@ import {
 } from "../../services/AudioService/AudioContext.js";
 import type { AudioCollection, AudioFile, AudioItem } from "../../types/AudioItem.js";
 import ItemActions from "../CollectionItemsDisplay/components/ItemActions.js";
-import { Equalizer } from "../Equalizer/Equalizer.js";
 import { RangeSlider } from "../RangeSlider/RangeSlider.js";
 import { useVolumeDraft } from "./useVolumeDraft.js";
 import styles from "./Ambience.module.css";
@@ -19,7 +18,7 @@ type AmbienceLayerProps = {
   isSelected: boolean;
   /** The selection, so Remove on a selected layer removes all of it. */
   selectedItems: AudioItem[];
-  /** Ctrl/Cmd or Shift click on the tile: select instead of toggling. Returns whether it selected. */
+  /** Ctrl/Cmd or Shift click on the switch: select instead of toggling. Returns whether it selected. */
   onSelect: (event: React.MouseEvent, file: AudioFile) => boolean;
   onEdit: (file: AudioFile) => void;
   removeItems: (items: AudioItem[]) => void;
@@ -28,10 +27,10 @@ type AmbienceLayerProps = {
 };
 
 /**
- * One layer of an ambience scene: a switch for whether it plays with the scene, its volume, and
- * its actions. A click anywhere else on the tile flips the switch too (a pointer convenience; the
- * switch is the keyboard control); Ctrl/Cmd or Shift click selects the layer for bulk removal.
- * `data-drop-item` marks the tile for the drop index.
+ * One layer of an ambience scene: a switch, named by the layer, for whether it plays with the scene,
+ * then its volume and its actions. Off is hollow, on is white, on and playing is the deck's green.
+ * Ctrl/Cmd or Shift click selects the layer for bulk removal. `data-drop-item` marks the row for the
+ * drop index.
  */
 export const AmbienceLayer: React.FC<AmbienceLayerProps> = ({
   file,
@@ -44,8 +43,7 @@ export const AmbienceLayer: React.FC<AmbienceLayerProps> = ({
   removeItems,
   syncedAt,
 }) => {
-  const nameId = useId();
-  const selectedId = useId();
+  const stateId = useId();
   const { toggleFileActivation } = useAmbienceAudio();
   const { updateAudioItemVolume } = useAudioItemControls();
   const [shownVolume, setVolumeDraft] = useVolumeDraft(file.volume ?? 1, syncedAt);
@@ -53,54 +51,31 @@ export const AmbienceLayer: React.FC<AmbienceLayerProps> = ({
   const toggle = () => toggleFileActivation(collection, file);
 
   return (
-    // The tile click mirrors the switch, which carries the role, state and keyboard access.
     <div
       className={styles.layer}
       data-active={isOn || undefined}
+      data-playing={playState === "playing" || undefined}
       data-selected={isSelected || undefined}
       data-drop-item=""
       data-actions-reveal=""
-      onClick={(event) => {
-        // Controls inside the tile, and its portaled menu, act on their own.
-        if (event.target instanceof Element && event.target.closest("button, input, [role='menu']")) return;
-        if (!onSelect(event, file)) toggle();
-      }}
     >
-      <div className={styles.layerTop}>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isOn}
-          aria-labelledby={nameId}
-          aria-describedby={isSelected ? selectedId : undefined}
-          className={styles.switch}
-          onClick={toggle}
-        >
-          <span className={styles.switchThumb} />
-        </button>
-        <span id={nameId} className={styles.layerName}>
-          {file.name}
-        </span>
-        {isSelected && (
-          <span id={selectedId} className="visually-hidden">
-            Selected
-          </span>
-        )}
-        {playState === "playing" && (
-          <span className={styles.playing}>
-            <Equalizer />
-            <span className="visually-hidden">Playing</span>
-          </span>
-        )}
-        <ItemActions
-          item={file}
-          collectionId={collection.id}
-          selectedItems={selectedItems}
-          removeItems={removeItems}
-          onEditClick={() => onEdit(file)}
-          isSmall
-        />
-      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={isOn}
+        aria-describedby={isSelected || playState === "playing" ? stateId : undefined}
+        className={styles.toggle}
+        title={file.name}
+        onClick={(event) => {
+          if (!onSelect(event, file)) toggle();
+        }}
+      >
+        <span className={styles.switch} aria-hidden="true" />
+        <span className={styles.layerName}>{file.name}</span>
+      </button>
+      <span id={stateId} className="visually-hidden">
+        {[playState === "playing" && "Playing", isSelected && "Selected"].filter(Boolean).join(", ")}
+      </span>
       <RangeSlider
         thumb="always"
         className={styles.layerVolume}
@@ -111,6 +86,15 @@ export const AmbienceLayer: React.FC<AmbienceLayerProps> = ({
           updateAudioItemVolume(file, volume, collection);
         }}
         aria-label={`${file.name} volume`}
+      />
+      <span className={styles.level} aria-hidden="true">{Math.round(shownVolume * 100)}%</span>
+      <ItemActions
+        item={file}
+        collectionId={collection.id}
+        selectedItems={selectedItems}
+        removeItems={removeItems}
+        onEditClick={() => onEdit(file)}
+        isSmall
       />
     </div>
   );

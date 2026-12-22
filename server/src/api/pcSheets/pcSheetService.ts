@@ -16,10 +16,10 @@ import {
 import { isPcBuildOriginRef, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcAcquireEntity as acquireEntity, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
-import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
+import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease, pcTypedScores } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcReleaseAbilityAnswers, type PcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
-import { answersThroughLevel, pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { answersThroughLevel, pcConstitutionHitPoints, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -98,6 +98,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     if (patch.hp !== undefined && patch.hp !== locked.entity.hp && locked.context.authority.kind !== "persistent") {
       throw await conflict(connection, locked, viewer, "liveAuthority", "Change maximum HP on the live encounter board.", "play");
     }
+    // A moved level gives an outside pick another id: the save compares it, and what it holds, with itself.
+    const stored = locked.row.build && pcWithMovedOutsidePicks(locked.row.build, save.build);
     const resolver = new BuildResolver(connection, viewer);
     const currentDomain = dnd5eEntityDbToDomain(locked.entity);
     // The change plan explicitly clears every mark when taking the same background anew.
@@ -109,10 +111,10 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const background = save.build.background;
     // What the request lowers each score by, from the locked scores: each point counts once, first for the background's
     // increases, then for the feature answers and features the save drops (14-R1, Q51).
-    const decrease = pcScoreDecrease(locked.row.build, save.build, patch.abilityScores, currentDomain.abilityScores);
+    const decrease = pcScoreDecrease(stored, save.build, patch.abilityScores, currentDomain.abilityScores);
     // A background increase the request lowered only in part is released whole: the rest is taken before the features' (14b-R10).
     const owed: PcScoreDecrease = new Map();
-    let previous = locked.row.build;
+    let previous = stored;
     let requested = save.build;
     const release = previous?.background && background?.applied?.length === 0 && !background.custom
       && !background.choices?.length && patch.abilityScores
@@ -130,7 +132,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     }
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const lowered = owedLowered(sent, owed, previous?.originScores?.base);
-    const resolved = detachRemovedClasses(locked.row.build, await resolver.build(requested, previous, sent), currentDomain);
+    const resolved = detachRemovedClasses(stored, await resolver.build(requested, previous, sent), currentDomain);
     // Held answers are server-owned. A lower class must not regain its old higher-level picks. A class the campaign hides
     // now still loses the mastery picks of its lost levels, by its held detail (06-R5).
     for (const entry of resolved.classes) {
@@ -153,21 +155,25 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       }));
     }
     // Which picks stay held is followed through every stage: one released here and taken again later is new (D5, 04-R1).
-    const picks = new FreePickTracker(locked.row.build);
+    const picks = new FreePickTracker(stored);
     picks.see(resolved);
     // An owner or answer the save dropped outside a change plan releases the training it gave (02-R5).
     // A package this save's acquisition of the background answers sets the custom quotas (14b-R5); the acquisition judges it.
     const drafted = resolved.background?.catalogId === undefined ? []
       : (save.acquire ?? []).filter(request => request.optionId === resolved.background?.catalogId).flatMap(request => request.selections ?? []);
     let state = await resolver.backgroundCustom(previous, { build: await resolver.released(previous, resolved), entity: lowered }, drafted);
-    const lost = await resolver.lostIncreaseOptions(locked.row.build, state.build);
-    if (previous) state = pcReleaseSavedIncreases(previous, state, lost, decrease);
+    const lost = await resolver.lostIncreaseOptions(stored, state.build);
+    if (previous) {
+      // The scores a viewer sends still hold what an origin hidden from them gave: dropped, it gives that back here.
+      const unseen = { isUnseen: (id: number) => resolver.isHidden(id), typed: pcTypedScores(stored, save.build, patch.abilityScores, currentDomain.abilityScores) };
+      state = pcReleaseSavedIncreases(previous, state, lost, decrease, unseen);
+    }
     const heldScores = currentDomain.abilityScores;
     const released = state.build;
-    const counted = (ability: PcAbility) => pcCountedScore(locked.row.build, released, ability, heldScores[ability], patch.abilityScores?.[ability] ?? heldScores[ability], lost);
-    resolver.refuseCustomOverCap(locked.row.build, released, counted, state.entity.abilityScores);
+    const counted = (ability: PcAbility) => pcCountedScore(stored, released, ability, heldScores[ability], patch.abilityScores?.[ability] ?? heldScores[ability], lost);
+    resolver.refuseCustomOverCap(stored, released, counted, state.entity.abilityScores);
     const constitution = counted("con");
-    state = pcReconcileTraits(locked.row.build, state);
+    state = pcReconcileTraits(stored, state);
     picks.see(state.build);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
@@ -183,7 +189,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     state = await resolver.settleOwners(state);
     state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
-    state = { ...state, build: await resolver.carriedRanks(locked.row.build, state.build) };
+    state = { ...state, build: await resolver.carriedRanks(stored, state.build) };
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
@@ -465,9 +471,14 @@ async function refreshOrigin(
     if (build && option) state = resolver.refreshTraits(build, state, command.originRef, option);
     // A package's pick the refresh no longer names, as the catalog holds it now, goes by the removal rules, with the
     // points and training it gave; a hidden pick, an edited copy and an independent copy stay (14b-R1, R12).
-    if (build && held && option && isPcBuildOriginRef(command.originRef)) {
+    if (build && held && option && (isPcBuildOriginRef(command.originRef) || kind === "feature")) {
       const displaced = await resolver.withoutDisplaced(state, command.originRef, option);
       if (displaced !== state) state = { ...displaced, build: await resolver.released(build, displaced.build) };
+    }
+    // A class feature's answer the refresh dropped takes the feature held for it.
+    if (build && kind === "feature") {
+      const settled = await resolver.withoutLostFeaturePicks(build, state);
+      if (settled !== state) state = { ...settled, build: await resolver.released(build, settled.build) };
     }
     if (command.keys?.length) {
       if (kind === "pool" || kind === "spellSource") throw new ValidationError("Invalid command.", [{ path: "keys", message: "Add lines through the option itself." }]);

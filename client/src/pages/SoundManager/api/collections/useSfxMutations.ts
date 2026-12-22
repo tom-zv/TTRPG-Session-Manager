@@ -100,6 +100,19 @@ export const useUpdateMacroVolume = () => {
   });
 };
 
+/** Save a macro's soundboard icon; null follows its name again. */
+export const useUpdateMacroIcon = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ macroId, icon }: { macroId: number; icon: string | null }) =>
+      macroApi.updateCollection(macroId, undefined, undefined, undefined, undefined, icon),
+    onSettled: (_data, _error, { macroId }) => {
+      void invalidateMacroQueries(queryClient, macroId);
+    },
+  });
+};
+
 export const useUpdateMacroFile = () => {
   const queryClient = useQueryClient();
 

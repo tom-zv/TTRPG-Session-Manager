@@ -1,8 +1,8 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { rosterSlots } from "../GroupRow.js";
-import { dexterityOf } from "../Menus/sharedTurns.js";
-import { shownScore, turnLabel } from "../turnText.js";
+import { dexterityOf, isShared } from "../Menus/sharedTurns.js";
+import { reserveNames, shownScore, turnLabel } from "../turnText.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { openingTurns } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { FiArrowRight, FiFileText, FiUsers } from "react-icons/fi";
@@ -147,9 +147,10 @@ export function PrepWorkspace(props: Props) {
   const reserves = encounter.entities.filter(member => !member.inGrave && member.inReserve).length;
   const showInitiative = view === "initiative";
   // A reserve takes a roll with the others and holds nothing up. Both scores of one combatant stay together.
+  const reserveName = reserveNames(board, encounter.entities);
   const waiting = rosterSlots(encounter.entities.filter(member => !member.inGrave && member.inReserve), board.roster.groups).map(({ group, members }) => {
     const [first] = members;
-    const shared = !!group && members.length > 1;
+    const shared = isShared({ group });
     const second = board.roster.extraTurns?.find(turn => turn.instanceId === first.instanceId);
     const turns = [first, ...(second ? [second] : [])];
     const scores = turns.filter(turn => turn.initiativeEntered !== false).map(turn => shownScore(turn.initiative));
@@ -161,7 +162,7 @@ export function PrepWorkspace(props: Props) {
       scores.length > 0 && `${shared ? "Shared turn" : scores.length > 1 ? "Turns" : "Turn"} at ${scores.join(" and ")}`,
       scores.length < turns.length && (rolls ? "Included in NPC rolls" : "No score yet") + (scores.length ? " for the other turn" : ""),
     ].filter(Boolean).join(" · ");
-    return { id: first.instanceId, name: shared ? `${group.name} × ${members.length}` : memberLabel(first, true), text };
+    return { id: first.instanceId, name: `${reserveName.get(group ? `group:${group.id}` : `actor:${first.instanceId}`)}${shared ? ` × ${members.length}` : ""}`, text };
   });
   /** What a temporary panel returns to. */
   const underneath = showInitiative ? "At the table" : "Overview";
@@ -244,9 +245,9 @@ export function PrepWorkspace(props: Props) {
         {tool === "Reserves" ? <span className={styles.count}>{reserves}</span> : unsavedNotes && <span title="Unsaved draft">•</span>}
       </button>)}
     </div>
-    {bar && <PrepTray key={bar} title={bar === "Notes" ? "GM notes" : "Reserves"} close={closeTray}>
-      {bar === "Reserves" ? <div className={styles.reserves}><Reserves encounter={encounter} unanswered={unanswered}
-        apply={(version, command) => actions.roster.apply(version, command)} /></div>
+    {bar && <PrepTray key={bar} title={bar === "Notes" ? "GM notes" : "Reserves"} close={closeTray} bare={bar === "Reserves"}>
+      {bar === "Reserves" ? <Reserves encounter={encounter} facts={prep.facts} disabled={frozen}
+        apply={(version, command) => actions.roster.apply(version, command)} />
         : <div className={styles.notesEditor}><EncounterNotes userId={userId} campaignId={campaignId} encounterId={encounter.id} /></div>}
     </PrepTray>}
   </div>;

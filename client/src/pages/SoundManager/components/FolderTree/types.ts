@@ -9,6 +9,7 @@ export interface AudioFileUI {
   url?: string;
   path?: string;
   addedAt?: string;
+  icon?: string;
 }
   
 export interface Folder {

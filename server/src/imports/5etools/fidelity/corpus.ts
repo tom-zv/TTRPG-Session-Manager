@@ -3,6 +3,7 @@ import { prepareBestiary } from "../convert/bestiary.js";
 import { transform5eToolsMonster } from "../convert/monster-converter.js";
 import { buildItemImportPlan } from "../convert/item-converter.js";
 import { buildPcCatalogImportPlan, type PcCatalogInputs } from "../convert/pc-catalog-converter.js";
+import { buildReplacementLookup, itemReplacementRecords } from "../convert/replacements.js";
 import { createSourceFilter, type SourceFilter } from "../convert/source-filter.js";
 import { buildSpellClassLookup, transform5eToolsSpell } from "../convert/spell-converter.js";
 import type { Files } from "./inputs.js";
@@ -78,8 +79,13 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
   const result: Conversion = { rows: [], excluded: [], issues: [] };
   const file = (name: string) => structuredClone(files.get(name));
   const issue = (id: string, message: string) => result.issues.push({ id, message });
+  const allSpells = () => rawRecords(files, "spell").map(entry => entry.record);
   if (kind === "spell") {
     const lookup = buildSpellClassLookup(file("generated/gendata-spell-source-lookup.json"));
+    const replacements = {
+      spell: buildReplacementLookup("spell", allSpells(), filter),
+      item: buildReplacementLookup("item", itemReplacementRecords(file("items.json"), file("items-base.json"), file("magicvariants.json")), filter),
+    };
     for (const { record } of rawRecords(files, kind)) {
       const id = `${str(record.name)}|${str(record.source)}`;
       const reason = filter.reject(record);
@@ -87,7 +93,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
         result.excluded.push({ id, reason });
         continue;
       }
-      const out = transform5eToolsSpell(structuredClone(record) as unknown as Parameters<typeof transform5eToolsSpell>[0], lookup);
+      const out = transform5eToolsSpell(structuredClone(record) as unknown as Parameters<typeof transform5eToolsSpell>[0], lookup, replacements);
       out.warnings.forEach(message => issue(id, message));
       result.rows.push({ id, raw: record, out: { ...out.spell, tags: out.tags } });
     }
@@ -104,7 +110,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
     }
   } else if (kind === "item") {
     const plan = buildItemImportPlan({ items: file("items.json"), base: file("items-base.json"), variants: file("magicvariants.json") } as
-      Parameters<typeof buildItemImportPlan>[0], { filter });
+      Parameters<typeof buildItemImportPlan>[0], { filter, spells: allSpells() });
     plan.excluded.forEach(entry => result.excluded.push({ id: entry.label, reason: entry.message }));
     for (const list of ["failures", "unresolved", "cyclic", "unsupported"] as const) {
       plan[list].forEach(entry => issue(entry.label, `${list}: ${entry.message}`));

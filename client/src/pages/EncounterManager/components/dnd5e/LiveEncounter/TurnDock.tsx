@@ -283,7 +283,7 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
     </div>;
   return <>
     {toolbar ? createPortal(controls, toolbar) : controls}
-    {!controller.hasActiveSlot ? <span className={styles.turnLabel}>{controller.activeEntityName}</span> : <TurnLabel label={activeTurn?.extra ? "Current · Extra turn" : "Current turn"}
+    {!controller.hasActiveSlot ? <span className={styles.turnLabel}><small>{controller.activeEntityName}</small></span> : <TurnLabel label={activeTurn?.extra ? "Current · Extra turn" : "Current turn"}
       cue={activeMembers.some(mine) ? `Your turn${activeTurn?.extra ? " · Extra turn" : ""}` : undefined} members={activeMembers} locate={id => locate(id, activeTurn)} />}
     {controller.nextEntityName && <TurnLabel label={nextTurn?.extra ? "Up next · Extra turn" : "Up next"}
       cue={nextMembers.some(mine) ? `You're next${nextTurn?.extra ? " · Extra turn" : ""}` : undefined} members={nextMembers} locate={id => locate(id, nextTurn)} />}
@@ -300,7 +300,7 @@ function TurnLabel({ label, members, locate, cue }: {
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   if (open && members.length < 2) setOpen(false);
-  if (!members.length) return <span className={styles.turnLabel}>{label}{"\n"}Hidden combatant</span>;
+  if (!members.length) return <span className={styles.turnLabel}><small>{label}</small><b>Hidden combatant</b></span>;
   const first = members[0];
   const name = first.displayName ?? first.name;
   const shared = members.length > 1;
@@ -311,7 +311,7 @@ function TurnLabel({ label, members, locate, cue }: {
       aria-haspopup={shared ? "dialog" : undefined} aria-controls={shared && open ? id : undefined}
       aria-expanded={shared ? open : undefined}
       onClick={() => shared ? setOpen(!open) : locate(first.instanceId)}>
-      <span>{cue ?? label}{"\n"}{text}</span>
+      <span><small>{cue ?? label}</small><b>{text}</b></span>
       {shared ? <FiChevronDown aria-hidden="true" /> : <FiCrosshair aria-hidden="true" />}
     </button>
     {shared && open && <Popover id={id} label={label} anchorRef={anchor} onClose={() => setOpen(false)}>

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import type { IconType } from "react-icons";
-import { loadGameIcon } from "./gameIconLoader.js";
+import { GameGlyph } from "./GameGlyph.js";
 import { GiRoundShield } from "react-icons/gi";
 import { send } from "src/api/request.js";
 import { catalogIcons } from "shared/domain/encounters/dnd5e/catalogIcons.js";
@@ -52,23 +51,6 @@ function UploadedGlyph({ id }: { id: string }) {
   return url ? <img src={url} alt="" onError={() => setUrl(undefined)} /> : <GiRoundShield />;
 }
 
-const loaded = new Map<string, IconType>();
-
-function GameGlyph({ id }: { id: string }) {
-  const [Icon, setIcon] = useState<IconType>(() => loaded.get(id) ?? GiRoundShield);
-  useEffect(() => {
-    if (Icon !== GiRoundShield) return;
-    let active = true;
-    void loadGameIcon(id).then(icon => {
-      if (!icon) return;
-      loaded.set(id, icon);
-      if (active) setIcon(() => icon);
-    }).catch(() => { /* Keep the plain token when the chunk is unavailable. */ });
-    return () => { active = false; };
-  }, [id, Icon]);
-  return <Icon />;
-}
-
 /** Decorative only. Changing the key unmounts the old image before any new load. */
 export function Glyph({ iconKey }: { iconKey?: string }) {
   if (iconKey && /^upload:[0-9a-f-]{36}$/.test(iconKey)) return <UploadedGlyph key={iconKey} id={iconKey} />;
@@ -77,5 +59,5 @@ export function Glyph({ iconKey }: { iconKey?: string }) {
     <path fillRule={drawing.fillRule} d={drawing.d} />
   </svg>;
   return iconKey && iconKey.startsWith("Gi") && catalogIcons.has(iconKey) && iconKey !== "GiRoundShield"
-    ? <GameGlyph key={iconKey} id={iconKey} /> : <GiRoundShield />;
+    ? <GameGlyph key={iconKey} id={iconKey} placeholder={<GiRoundShield />} /> : <GiRoundShield />;
 }

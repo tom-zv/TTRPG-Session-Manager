@@ -189,7 +189,3 @@
   color: var(--text-tertiary);
   font-size: var(--fs-sm);
 }
-
-.volume {
-  inline-size: calc(120px + 1.5rem);
-}

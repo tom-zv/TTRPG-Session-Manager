@@ -94,7 +94,7 @@ describe("other options", () => {
 });
 
 describe("feature lists at acquisition and replay", () => {
-  test("Divine Order records one role on the feature without granting either role outright", () => {
+  test("Divine Order grants the role picked and never the other", () => {
     const roles = ["Protector", "Thaumaturge"].map((name, i) => option(51 + i, "classFeature", name, { level: 1 }));
     const key = "options-2-entries-1";
     const order = option(50, "classFeature", "Divine Order", {
@@ -104,8 +104,10 @@ describe("feature lists at acquisition and replay", () => {
     const start = withClass(classOf({ level: 1 }));
     expect(fresh(order, start).filter(line => line.unticked === "choice")).toMatchObject([{ key: `50:feature:choice.${key}` }]);
     const selections = [{ key, selections: [{ key: "pick-1", label: roles[0].name, catalogId: roles[0].id }] }];
-    const { build } = acquire(order, start, { selections });
-    expect(build.features).toMatchObject([{ name: "Divine Order", choices: selections }]);
+    const { build } = acquire(order, start, { selections, options: new Map(roles.map(role => [role.id, role])) });
+    expect(build.features).toMatchObject([
+      { name: "Divine Order", choices: selections }, { name: "Protector", from: { ref: `feature:${build.features[0].id}`, choice: key } },
+    ]);
     expect(fresh(order, build)).toEqual([]);
   });
 

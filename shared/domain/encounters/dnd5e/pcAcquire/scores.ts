@@ -36,7 +36,7 @@ function releasePoints(scores: Record<PcAbility, number>, build: PcBuild, abilit
 const pickedAmount = (pick: PcFeatureChoice["selections"][number], definition: PcCatalogChoice | undefined) =>
   pick.weight ?? (definition?.kind === "ability" ? definition.amount : undefined) ?? 1;
 
-interface AppliedIncrease { mark: string; ability: PcAbility; amount: number }
+export interface AppliedIncrease { mark: string; ability: PcAbility; amount: number }
 
 /**
  * The points `origin` applied for these stored answers (their `choice.<key>.<ability>` marks), by the weights stored. A
@@ -128,9 +128,13 @@ function pcDroppedIncreaseOwners(previous: PcBuild, next: PcBuild) {
   });
 }
 
-/** One accepted answer spends the entire award. A player cannot tick just one point or just the save. */
+/**
+ * One accepted answer spends the entire award. A player cannot tick just one point or just the save. With the `scores`
+ * they are added to, a chosen increase fits under its ceiling on top of the option's other increases taken with it.
+ */
 export function pcAbilityIssue(
   option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], lines: readonly PcAcquireLine[], selected: ReadonlySet<string>,
+  scores?: PcAcquireEntity["abilityScores"],
 ): { key: string; message: string } | undefined {
   for (const answer of answers) {
     const choice = pcAbilityAward(option, answer.key);
@@ -140,7 +144,13 @@ export function pcAbilityIssue(
       const mark = `choice.${answer.key}.${pcSaveOf(pick.key)}`;
       return [`${option.id}:abilityIncrease:${mark}`, ...(linked ? [`${option.id}:save:${mark}`] : [])];
     });
-    if (!required.length || required.some(key => !lines.some(line => line.key === key && line.apply))) {
+    const over = scores && choice.ceiling && answer.selections.some(pick => {
+      const ability = pcSaveOf(pick.key);
+      const taken = lines.filter(line => line.apply?.kind === "abilityIncrease" && line.apply.ability === ability && selected.has(line.key) && !line.alreadyPresent);
+      return ability && taken.some(line => required.includes(line.key))
+        && taken.reduce((sum, { apply }) => sum + (apply?.kind === "abilityIncrease" ? apply.amount : 0), scores[ability]) > choice.ceiling!;
+    });
+    if (over || !required.length || required.some(key => !lines.some(line => line.key === key && line.apply))) {
       const limit = choice.ceiling ? ` The increase cannot take a score above ${choice.ceiling}.` : "";
       return { key: answer.key, message: `Choose an eligible ability.${limit}` };
     }

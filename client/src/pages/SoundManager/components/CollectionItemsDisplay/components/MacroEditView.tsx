@@ -10,15 +10,17 @@ import React, {
 import { AudioFile, AudioMacro, isAudioFile } from "src/pages/SoundManager/types/AudioItem.js";
 import { CollectionType } from "shared/audio/types.js";
 import { LuMinus, LuPlus } from "react-icons/lu";
+import { FormErrorAlert } from "src/components/FormControls/index.js";
 import { Spinner } from "src/components/Spinner/Spinner.js";
 import { RangeSlider } from "../../RangeSlider/RangeSlider.js";
 import ItemActions from "./ItemActions.js";
 import { useItemDragDrop } from "../hooks/useItemDragDrop.js";
 import { useCollectionMutations } from "../hooks/useCollectionActions.js";
-import { useUpdateMacroFile } from "../../../api/collections/useSfxMutations.js";
+import { useUpdateMacroFile, useUpdateMacroIcon } from "../../../api/collections/useSfxMutations.js";
 import { useSelection } from "src/hooks/useSelection.js";
 import { useDebounce } from "src/hooks/useDebounce.js";
 import AudioItemEditDialog from "../../../components/AudioItemEditDialog/AudioItemEditDialog.js";
+import { SoundIconField } from "../../SoundIcon/SoundIconField.js";
 import styles from "./MacroEditView.module.css";
 
 interface MacroEditViewProps {
@@ -136,6 +138,14 @@ const MacroEditView: React.FC<MacroEditViewProps> = ({
       el.classList.remove("drop-target");
     };
   }, [dropAreaProps, dialogContentRef]);
+
+  // Shown at once; the macro's own copy follows when its queries refresh.
+  const { mutate: saveIcon, isError: isIconUnsaved } = useUpdateMacroIcon();
+  const [icon, setIcon] = useState(macro.icon ?? null);
+  const handleIconChange = (next: string | null) => {
+    setIcon(next);
+    saveIcon({ macroId: macro.id, icon: next }, { onError: () => setIcon(macro.icon ?? null) });
+  };
 
   // Debounced save 
   const updateMacroFile = useUpdateMacroFile();
@@ -264,6 +274,8 @@ const MacroEditView: React.FC<MacroEditViewProps> = ({
   // Render
   return (
     <div className="macro-edit-view">
+      <SoundIconField name={macro.name} value={icon} onChange={handleIconChange} />
+      <FormErrorAlert error={isIconUnsaved ? "The icon was not saved" : null} />
       {items.length === 0 ? (
         <div className="empty-macro-message">
           Drag and drop audio files here to add them to the macro.

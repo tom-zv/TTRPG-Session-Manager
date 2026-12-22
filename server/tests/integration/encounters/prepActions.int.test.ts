@@ -18,6 +18,7 @@ import { PrepActions } from "../../../../client/src/pages/EncounterManager/servi
 import { addEntity, damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { asOlderServer } from "../../support/olderWithdrawals.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer, waitForEvent } from "../../support/socket.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
@@ -159,11 +160,11 @@ test("A failed pick discards its PC claim, and release prevents restoring a park
   await prep.add(gm.state.version, [{ templateId: pc, inReserve: true, initiative: 18 }]);
   expect(await binding()).toBeNull();
   await setHp(8);
-  await gm.send(roster(deploy([1], "actNext")));
+  await gm.send(roster(deploy([1])));
   expect((await stored()).entityStates[1]).toMatchObject({ currentHp: 8, affiliation: "party" });
   expect(await binding()).toEqual({ encounterId: id, instanceId: 1 });
   await gm.send(damage(1, 2));
-  await gm.send(roster({ type: "park", memberIds: [1] }));
+  await asOlderServer(() => gm.send(roster({ type: "park", memberIds: [1] })));
   const parked = await stored();
   expect(parked.roster.schedule.actNext).toEqual([]);
   expect(await binding()).toEqual({ encounterId: id, instanceId: 1 });
@@ -273,7 +274,7 @@ test("Ordered deployments activate staged Sleep once, preserve old Unconscious a
   expect(peer.state).toEqual(waiting);
   expect(waiting.effects).toMatchObject({ fallenProne: [], applications: [{ recipients: [{ dormant: true }] }] });
   const park = () => roster({ type: "park", memberIds: [1] });
-  await gm.send([roster(deploy([1])), park()]);
+  await asOlderServer(() => gm.send([roster(deploy([1])), park()]));
   const parked = await stored();
   expect(parked.effects!.fallenProne).toEqual([2]);
   expect(parked.effects!.applications[0].recipients[0].dormant).toBeUndefined();
@@ -287,7 +288,7 @@ test("Ordered deployments activate staged Sleep once, preserve old Unconscious a
   await advance();
   const acting = await stored();
   expect(acting.effects!.applications[0].clock).toMatchObject({ waitingForStart: false, remaining: 1 });
-  await gm.send(park());
+  await asOlderServer(() => gm.send(park()));
   const suspended = await stored();
   expect(currentSlot(suspended)?.memberIds).toEqual([2]);
   expect(suspended.effects).toEqual(acting.effects);

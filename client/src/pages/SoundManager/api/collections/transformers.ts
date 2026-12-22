@@ -10,6 +10,7 @@ interface MacroApiResponse {
   id: number;
   name: string;
   description?: string;
+  icon?: string;
   volume?: number;
   itemCount?: number;
   position?: number;
@@ -36,6 +37,7 @@ function transformDtoToAudioFile(dto: AudioFileDTO): AudioFile {
     type: "file",
     id: dto.id,
     name: dto.name,
+    icon: dto.icon,
     audioType: dto.audioType as AudioType,
     duration: dto.duration,
     volume: dto.volume,
@@ -58,6 +60,7 @@ export function transformDtoToAudioMacro(dto: MacroApiResponse): AudioMacro {
     type: 'macro',
     audioType: 'sfx',
     name: dto.name,
+    icon: dto.icon,
     description: dto.description || undefined,
     volume: dto.volume ?? 1.0,
     itemCount: dto.itemCount ?? 0,

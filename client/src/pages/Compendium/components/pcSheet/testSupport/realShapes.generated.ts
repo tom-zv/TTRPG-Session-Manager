@@ -177,6 +177,10 @@ export const REAL_OPTIONS: PcRealOption[] = [
    }
   ],
   "metadata": {
+   "owes": [
+    "abilities",
+    "feat"
+   ],
    "equipmentSuggestions": [
     {
      "name": "pouch",
@@ -3386,6 +3390,27 @@ export const REAL_OPTIONS: PcRealOption[] = [
       "by": "proficiency",
       "kind": "formula",
       "factor": 1
+     },
+     "recovery": [
+      {
+       "on": "long",
+       "kind": "all"
+      }
+     ]
+    },
+    {
+     "key": "draconic-flight",
+     "label": "Draconic Flight",
+     "capacity": {
+      "by": "characterLevel",
+      "kind": "table",
+      "table": [
+       0,
+       0,
+       0,
+       0,
+       1
+      ]
      },
      "recovery": [
       {

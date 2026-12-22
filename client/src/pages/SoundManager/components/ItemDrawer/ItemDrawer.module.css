@@ -4,7 +4,7 @@
    `visibility: hidden` once the slide ends, which takes it out of the tab order; opening shows it
    at once, so it can take focus. */
 .drawer {
-  /* The selected tab's colour (CollectionTabs.module.css). */
+  /* The selected tab's colour (PillTabs.module.css). */
   --deck-accent: var(--accent-text);
 
   position: relative;

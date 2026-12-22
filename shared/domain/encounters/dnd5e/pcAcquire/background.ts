@@ -14,6 +14,14 @@ import { withoutFeature } from "./refresh.js";
 export const sameBackground = (a: PcOrigin | undefined, b: PcOrigin | undefined) => a !== undefined && b !== undefined
   && (a.catalogId !== undefined || b.catalogId !== undefined ? a.catalogId === b.catalogId : same(a.name, b.name));
 
+/** Whether two backgrounds place the same increases, in whatever order they are written. */
+export function pcSamePlacements(a: PcOriginCustom["abilities"], b: PcOriginCustom["abilities"]): boolean {
+  const placed = (list: PcOriginCustom["abilities"] = []) =>
+    list.reduce((sums, { ability, amount }) => sums.set(ability, (sums.get(ability) ?? 0) + amount), new Map<PcAbility, number>());
+  const [was, now] = [placed(a), placed(b)];
+  return was.size === now.size && [...was].every(([ability, amount]) => now.get(ability) === amount);
+}
+
 /**
  * The skills and tools a build's other held sources give, besides its background (p4e-R3): what a background's
  * part may not take away when it goes. A class, subclass or species keeps no answers to its choices, only the
@@ -152,7 +160,7 @@ export function applyPcBackgroundCustom(
   const bump = (ability: PcAbility, amount: number) => delta.set(ability, (delta.get(ability) ?? 0) + amount);
   const standard = again && option?.id === now?.catalogId ? option : undefined;
 
-  if (JSON.stringify(was.abilities ?? []) !== JSON.stringify(next.abilities ?? [])) {
+  if (!pcSamePlacements(was.abilities, next.abilities)) {
     was.abilities?.forEach(({ ability, amount }) => bump(ability, -amount));
     next.abilities?.forEach(({ ability, amount }) => bump(ability, amount));
   }

@@ -9,22 +9,26 @@ import styles from "./Deck.module.css";
 
 /** Placeholder pads while a soundboard collection loads. */
 export const PadSkeletons: React.FC<{ count?: number }> = ({ count = 8 }) => (
-  <div className={styles.padGrid} aria-busy="true" aria-label="Loading sounds">
+  <div className={styles.padSkeletons} aria-busy="true" aria-label="Loading sounds">
     {Array.from({ length: count }, (_, index) => (
       <span key={index} className={`skeleton ${styles.skeletonPad}`} />
     ))}
   </div>
 );
 
-/** Placeholder scene row and layer tiles while an ambience collection loads. */
-export const SceneSkeleton: React.FC<{ gridClassName: string }> = ({ gridClassName }) => (
-  <div aria-busy="true" aria-label="Loading layers">
+/** Placeholder rows while a scene's layers load. */
+export const LayerSkeletons: React.FC<{ count: number }> = ({ count }) => (
+  <div className={styles.layerSkeletons} aria-busy="true" aria-label="Loading layers">
+    {Array.from({ length: count }, (_, index) => (
+      <span key={index} className={`skeleton ${styles.skeletonLayer}`} />
+    ))}
+  </div>
+);
+
+/** Placeholder title while the list of scenes loads. */
+export const SceneSkeleton: React.FC = () => (
+  <div aria-busy="true" aria-label="Loading scenes">
     <span className={`skeleton ${styles.skeletonScene}`} />
-    <div className={gridClassName}>
-      {Array.from({ length: 4 }, (_, index) => (
-        <span key={index} className={`skeleton ${styles.skeletonLayer}`} />
-      ))}
-    </div>
   </div>
 );
 

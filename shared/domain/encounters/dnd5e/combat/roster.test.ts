@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { expect, test } from "vitest";
 import { entity, state } from "../testSupport.js";
-import { applyRosterChange, mergedAfterActing, normalizeRoster, retainRosterAllocations } from "./roster.js";
+import { applyRosterChange, normalizeRoster, retainRosterAllocations } from "./roster.js";
 import type { RosterChange, RosterState } from "./rosterTypes.js";
 import { advanceTurn, currentSlot, scheduledSuccessor, turnSlots, turnToken } from "./turnSlots.js";
 
@@ -121,65 +121,4 @@ test("Undoing an addition and group restores their absence without releasing cop
   expect(replacement.entityStates[1]).toMatchObject({ instanceId: 2, displayName: "Guard 3" });
   const regrouped = applyRosterChange(replacement, { type: "group", memberIds: [0, 2], name: "Guards", rollerId: 0 })!;
   expect(currentSlot(regrouped)?.id).not.toBe(currentSlot(live)?.id);
-});
-
-/** Members that take any part of a turn from now until the round ends. */
-function actsThisRound(board: RosterState) {
-  const acting = new Set<number>();
-  const { currentRound } = board;
-  while (board.currentRound === currentRound) {
-    for (const id of currentSlot(board)!.memberIds) acting.add(id);
-    board = advanceTurn(board, "run", turnToken(board, "run"))!.state;
-  }
-  return acting;
-}
-
-type Merge = Extract<RosterChange, { type: "join" | "group" }>;
-const subsets = (ids: number[]) => ids.reduce<number[][]>((all, id) => [...all, ...all.map(set => [...set, id])], [[]]);
-
-test("A merge is refused exactly when a waiting member would lose its turn this round, and names who went first", () => {
-  const outcomes = { refused: 0, accepted: 0 };
-  const start = applyRosterChange(normalizeRoster(state(6)), { type: "group", memberIds: [2, 3], name: "Pack", rollerId: 2 })!;
-  const boards: RosterState[] = [];
-  for (let board = start; board.currentRound === 1; board = advanceTurn(board, "run", turnToken(board, "run"))!.state) {
-    boards.push(board);
-    // Part of the acting group stands apart, and a member that already acted is queued to act next.
-    boards.push(applyRosterChange(board, { type: "split", memberIds: [3] })!);
-    const parked = applyRosterChange(board, { type: "park", memberIds: [0] })!;
-    boards.push(applyRosterChange(parked, { type: "deploy", memberIds: [0], timing: "actNext", hidden: false })!);
-  }
-  for (const board of boards) {
-    const { actNext, remaining } = board.roster.schedule;
-    const waiting = turnSlots(board).filter(slot => [...actNext, ...remaining].includes(slot.id)).flatMap(slot => slot.memberIds);
-    const grouped = board.roster.groups[0].memberIds;
-    const changes = subsets([0, 1, 2, 3, 4, 5]).flatMap((memberIds): Merge[] => [
-      ...(memberIds.length && !memberIds.some(id => grouped.includes(id)) ? [{ type: "join", groupId: 1, memberIds } as const] : []),
-      ...(memberIds.length > 1 ? [{ type: "group", name: "Horde", memberIds, rollerId: memberIds[0] } as const] : []),
-    ]);
-    for (const change of changes) {
-      const after = applyRosterChange(board, change)!;
-      const acting = actsThisRound(after);
-      const lost = waiting.filter(id => !acting.has(id));
-      const named = mergedAfterActing(board, change).map(member => member.instanceId);
-      const merged = turnSlots(after).find(slot => slot.memberIds.includes(lost[0]))?.memberIds ?? [];
-      expect([...named].sort()).toEqual(merged.filter(id => !waiting.includes(id)).sort());
-      outcomes[named.length ? "refused" : "accepted"]++;
-    }
-  }
-  expect(outcomes.refused).toBeGreaterThan(0);
-  expect(outcomes.accepted).toBeGreaterThan(0);
-});
-
-test("Regrouping during setup, or splitting and rejoining inside the acting group, is never refused", () => {
-  const pack: Merge = { type: "group", memberIds: [0, 1], name: "Pack", rollerId: 0 };
-  expect(mergedAfterActing(normalizeRoster(state(3, { phase: "setup", currentRound: 0 })), pack)).toEqual([]);
-  const acting = applyRosterChange(normalizeRoster(state(3)), pack)!;
-  const apart = applyRosterChange(acting, { type: "split", memberIds: [1] })!;
-  const rejoin: Merge = { type: "join", groupId: 1, memberIds: [1] };
-  expect(mergedAfterActing(apart, rejoin)).toEqual([]);
-  const whole = applyRosterChange(apart, rejoin)!;
-  // Rejoining restores the shared turn under a new grant, so both still get their end.
-  expect(currentSlot(whole)?.memberIds).toEqual([0, 1]);
-  expect(whole.turnGeneration).toBeGreaterThan(acting.turnGeneration);
-  expect(mergedAfterActing(apart, { type: "group", memberIds: [1, 2], name: "Late", rollerId: 1 }).map(m => m.instanceId)).toEqual([1]);
 });

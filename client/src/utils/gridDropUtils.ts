@@ -1,6 +1,6 @@
 import { DragEvent } from 'react';
 
-/** Marks each item of a grid that a drop index counts, in order (a pad in the soundboard). */
+/** Marks each item a drop index counts, in order (a pad of the soundboard, a layer of a scene). */
 const GRID_DROP_ITEM_ATTRIBUTE = 'data-drop-item';
 const GRID_DROP_ITEM_SELECTOR = `[${GRID_DROP_ITEM_ATTRIBUTE}]`;
 
@@ -103,4 +103,18 @@ export function calculateGridDropIndex(
   
   // Fallback - should not reach here with the above logic
   return items.length;
+}
+
+/** The drop index in a one-column stack of `data-drop-item` rows: before the first row whose middle is below the pointer. */
+export function calculateStackDropIndex(
+  e: DragEvent,
+  stackElement: HTMLElement | null
+): number | undefined {
+  if (!stackElement) return undefined;
+  const items = Array.from(stackElement.querySelectorAll(GRID_DROP_ITEM_SELECTOR));
+  const next = items.findIndex((item) => {
+    const rect = item.getBoundingClientRect();
+    return e.clientY < rect.top + rect.height / 2;
+  });
+  return next === -1 ? items.length : next;
 }

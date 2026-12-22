@@ -15,6 +15,7 @@ import { dnd5ePool } from "src/db.js";
 import { addEntity, damage, removeEntity } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
+import { asOlderServer } from "../../support/olderWithdrawals.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
@@ -201,13 +202,13 @@ test("A dormant source activates once on deployment and parking ends concentrati
   const staged = await stored();
   expect(staged.effects?.applications[0].recipients[0].dormant).toBe(true);
   expect(staged.entityStates[2].conditions).toEqual([]);
-  await gm.send(roster({ type: "deploy", memberIds: [1], timing: "actNext", hidden: true }));
+  await gm.send(roster({ type: "deploy", memberIds: [1], timing: "actNext", hidden: true, initiative: 9 }));
   const live = await stored();
   expect(live.entityStates[1].isConcentrating).toBe(true);
   expect(live.effects?.fallenProne).toEqual([2]);
   expect(live).toEqual(gm.state);
   await refuse(gm, removeEntity(1));
-  await gm.send(roster({ type: "park", memberIds: [1] }));
+  await asOlderServer(() => gm.send(roster({ type: "park", memberIds: [1] })));
   const parked = await stored();
   expect(parked.effects?.applications).toEqual([]);
   expect(parked.entityStates[2].conditions).toMatchObject([{ name: "prone" }]);
@@ -275,7 +276,7 @@ test.each(["burial", "parking"])("Ending concentration cannot be undone across a
   await gm.send(effect({ type: "endConcentration", instanceId: 1 }));
   const end = (await stored()).version;
   const saved = await correction(end);
-  await gm.send(placement === "burial" ? damage(1, 10) : roster({ type: "park", memberIds: [1] }));
+  await (placement === "burial" ? gm.send(damage(1, 10)) : asOlderServer(() => gm.send(roster({ type: "park", memberIds: [1] }))));
   const after = await stored();
   expect(after.entityStates[1].isConcentrating).toBe(false);
   await refuse(gm, { type: "history", values: { ...saved.values, version: after.version } });
@@ -299,7 +300,7 @@ test.each([1, 2])("Deploying member %i would have activated a removed dormant li
   expect(app.recipients[0].dormant).toBe(true);
   await gm.send(effect({ type: "remove", applicationId: app.id, revision: app.revision }));
   const removal = (await stored()).version;
-  await gm.send(roster({ type: "deploy", memberIds: [instanceId], timing: "actNext", hidden: false }));
+  await gm.send(roster({ type: "deploy", memberIds: [instanceId], timing: "actNext", hidden: false, initiative: 9 }));
   expect((await history()).entries.find(row => row.version === removal)?.correction).toMatchObject({
     ok: false, reason: "dependency",
   });

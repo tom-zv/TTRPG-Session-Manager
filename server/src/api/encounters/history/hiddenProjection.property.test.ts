@@ -5,6 +5,10 @@ import type { InsertCombatEventRow } from "src/api/encounters/stats/combatEvents
 import type { ActionRecord, ActionRun } from "src/services/encounters/dnd5e/history/actionRecord.js";
 import { combatProfile } from "../../../../tests/fixtures/encounters.js";
 import { HIDDEN_IDS, MARKER_NAMES, MARKER_NUMBERS, play, revealsHidden } from "src/services/encounters/dnd5e/propertyHarness.testSupport.js";
+import { recordOlderWithdrawals } from "../../../../tests/support/olderWithdrawals.js";
+
+// Old combat holds returns to reserve that a new request may no longer make.
+recordOlderWithdrawals();
 
 // The database is the process boundary: history reads are replaced by the run the engine recorded,
 // so what is under test is the projection from stored actions to what a viewer is sent.

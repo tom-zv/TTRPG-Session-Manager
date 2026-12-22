@@ -5,7 +5,7 @@ import { pcEffectMark, pcWalkingMark } from "../pcSheet.js";
 import { pcHeldIdentity } from "../pcTraining.js";
 import {
   CLASS_KINDS, followsOneClass, isPcBuildOriginRef, isPcOriginKind, ownerFeature, owningClass, PC_KIND_CATEGORY, type PcAcquireContext, pcAcquireOwner,
-  pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
+  pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcPickIsFeature, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
   updateOwnerOrigin,
 } from "./origins.js";
 import { bindSpell, castingAbility, castsWithClass, grantedSpell, ownSource, pcClassSpellSources, pcGivenBranch, selectedCastingChoice, spellLine, withRules } from "./casting.js";
@@ -65,7 +65,7 @@ export function applyAcquireLines(
   // Preview and direct callers also apply a subset of the plan. Never apply half a linked award.
   if (selections.some(answer => pcAbilityAward(option, answer.key)) && lines.some(line => line.kind === "abilityIncrease" || line.kind === "save")) {
     const plan = resolveAcquirePlan(option, context);
-    if (pcAbilityIssue(option, selections, plan.lines, new Set(lines.map(line => line.key)))) return { build, entity };
+    if (pcAbilityIssue(option, selections, plan.lines, new Set(lines.map(line => line.key)), entity.abilityScores)) return { build, entity };
   }
 
   const ensureSource = (): PcSpellSourceId => {
@@ -163,6 +163,9 @@ export function applyAcquireLines(
       case "feature": {
         const detail = data.options.get(apply.optionId);
         if (!detail) break;
+        const pickPrefix = `${option.id}:feature:choice.`;
+        // A feature left out takes the picks its choices made along with it.
+        if (!owner && !isPcOriginKind(option.kind) && key.startsWith(pickPrefix)) break;
         const entry = classEntry();
         // Only a feature of the level just reached was surely gained at the character's current level.
         const gainedNow = apply.optionId === option.id
@@ -174,9 +177,8 @@ export function applyAcquireLines(
         // Costs, counters and per-class-level HP follow one class, also on a feature acquired fresh (catalog-vitals 02-R1).
         const resourceClass = classSpells || followsOneClass(detail) ? (isOwner ? classId : grantClass) : undefined;
         const featureClassId = isOwner ? resourceClass : pcGrantClassId(option.kind, detail.kind, grantClass) ?? resourceClass;
-        // A pick of a class's, subclass's, species' or background's choice names that choice (10-r7).
-        const pickPrefix = `${option.id}:feature:choice.`;
-        const choice = isPcBuildOriginRef(owner) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
+        // A pick held as a feature names the choice it answers (10-r7).
+        const choice = owner && pcPickIsFeature(option.kind, detail.kind) && key.startsWith(pickPrefix) && key.endsWith(`.${apply.optionId}`)
           ? key.slice(pickPrefix.length, key.length - `.${apply.optionId}`.length) : undefined;
         const walk = detail.kind === "lineage" ? detail.metadata.speeds?.walk : undefined;
         // A granted feature carries its own option's attunement limit from creation (15-R1): no request of its own needed.

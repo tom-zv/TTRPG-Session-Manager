@@ -18,6 +18,7 @@ import { boundNeris, reprojectSheet, withFinishedOrigin, withGrantedLevel } from
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { saveAsServer } from "../testSupport/saveAsServer.js";
 import { BuildView } from "./BuildView.js";
+import { openDecisions } from "./buildStatus.js";
 import { outsideFeatureId } from "./marks.js";
 import { useChangePlan, useLineageChange, type LineageTarget } from "./useChangePlan.js";
 
@@ -396,6 +397,23 @@ describe("a confirmed save is never refused over its maximum", () => {
     expect(saveAsServer(save, sheet, all)).toMatchObject({ kind: "ok", sheet: { entity: { hp: 31, abilityScores: { con: 15 } } } });
   });
 
+  test.each(["species", "background"] as const)("a %s this viewer cannot see, replaced, confirms nothing: only the save knows what it had given", async kind => {
+    const sheet = { ...character(16, 44, { [kind]: { name: "Hidden past", book: "IRONVALE", choices: [] } }), catalogStates: { [kind]: "current" as const } };
+    const { save, uncertain } = await body(change({ kind, to: { name: lucky.name } }), sheet);
+    expect({ uncertain, confirmed: save.confirmedMaximum }).toEqual({ uncertain: true, confirmed: undefined });
+  });
+
+  // The save keeps the hidden link only while name, book and page are all as this viewer reads them.
+  test.each((["species", "background"] as const).flatMap(kind => [
+    { kind, to: { name: "Hidden past" }, uncertain: true },
+    { kind, to: { name: "Hidden past", book: "IRONVALE" }, uncertain: true },
+    { kind, to: { name: "Hidden past", book: "IRONVALE", page: 7 }, uncertain: false },
+  ]))("a hidden $kind typed over as $to is given up: $uncertain", async ({ kind, to, uncertain: expected }) => {
+    const sheet = { ...character(16, 44, { [kind]: { name: "Hidden past", book: "IRONVALE", page: 7, choices: [] } }), catalogStates: { [kind]: "current" as const } };
+    const { save, uncertain } = await body(change({ kind, to }), sheet);
+    expect({ uncertain, confirmed: save.confirmedMaximum }).toEqual({ uncertain: expected, confirmed: expected ? undefined : { maximum: 44, credit: 0 } });
+  });
+
   /** A typed background with +1 CON of its own and a custom feat that gives another: 15 + 1 + 1. */
   const typedBackground = () => character(17, 44, {
     background: { name: "Quarry Hand", custom: { abilities: [{ ability: "con", amount: 1 }, { ability: "str", amount: 1 }, { ability: "wis", amount: 1 }], feat: feat(boon).id } }, features: [feat(boon)],
@@ -656,6 +674,43 @@ describe("a confirmed save is never refused over its maximum", () => {
         expect(saved.build.skills.arcana?.rank).toBe("proficient");
         // The feat the player added to the reopened build stays.
         if (row === "a reopened choice") expect(names(saved)).toContain(improvement.name);
+      });
+
+      test("a feat from outside with a choice of its own asks it at once, and its answer is saved with it", async () => {
+        const { outside, study, placeCon, confirm } = await open("a new species");
+        await study();
+        await outside(temper.name);
+        await placeCon();
+        await shows(31, 34);
+        const { save, saved } = await confirm();
+        expect(save.acquire).toContainEqual(expect.objectContaining({ optionId: temper.id, featureId: outsideId, keys: [`${temper.id}:abilityIncrease:choice.ability.con`] }));
+        expect(talentSelections(save)).toEqual([]);
+        expect(save.confirmedMaximum).toEqual({ maximum: 34, credit: 0 });
+        expect([saved.entity.hp, saved.entity.abilityScores.con]).toEqual([34, 16]);
+        expect(saved.build.features.find(feature => feature.id === outsideId)?.source.applied).toContain("choice.ability.con");
+      });
+
+      test.each([["from outside the list", boon.name], ["from the list", grit.name]])("the fixed increase of a feat %s is left to tick, and stays open on Origin until it is", async (where, name) => {
+        const { outside, standard, study, confirm } = await open("a new species");
+        await study();
+        await (where === "from the list" ? standard : outside)(name);
+        const { saved } = await confirm();
+        expect([saved.entity.hp, saved.entity.abilityScores.con]).toEqual([31, 15]);
+        const found = openDecisions(saved.build, saved.entity, { options: settled, failed: new Set() });
+        expect(found.decisions.filter(decision => decision.stop === "origin").map(decision => decision.key))
+          .toEqual([expect.stringMatching(/:abilityIncrease:fixed\.con$/)]);
+      });
+
+      test("the stored outside feat picked again keeps its increase and sends nothing for it", async () => {
+        const { sheet, outside, confirm } = await open("a reopened choice");
+        await outside(boon.name);
+        await shows(34, 34);
+        const { save, saved } = await confirm();
+        const held = (from: PcSheet["build"]) => from.features.find(feature => feature.id === outsideId);
+        expect(held(save.build)).toEqual(held(sheet.build));
+        expect(save.acquire ?? []).toEqual([]);
+        expect([saved.entity.hp, saved.entity.abilityScores.con]).toEqual([34, 16]);
+        expect(saved.build.customNotes).toHaveLength(1);
       });
 
       test("closing the outside picker keeps the standard answer and the feat's own", async () => {

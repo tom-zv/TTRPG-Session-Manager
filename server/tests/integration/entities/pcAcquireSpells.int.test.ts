@@ -554,6 +554,284 @@ describe('catalog spell grants', () => {
   });
 });
 
+// Character rules C4-1. The raw records keep the pinned shapes, and `old` converts them as before the correction, so each
+// journey starts from a sheet a player already holds and takes Update in Features.
+describe('reviewed free casts and the Crown of Spellfire use', () => {
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+  const choose = { choose: ['int', 'wis', 'cha'] };
+  const barbarian = { name: 'Barbarian', source: 'PHB', hd: { number: 1, faces: 12 } };
+  const inputs = (old: boolean) => {
+    // A resource name no rule expects leaves the record to the ordinary walker, which is the old conversion.
+    const package_ = (group: object) => [old ? { ...group, resourceName: 'old' } : group];
+    const subclass = (name: string, className: string, classSource: string, source: string, group: object) =>
+      ({ name, shortName: name, className, classSource, source, additionalSpells: package_(group) });
+    return {
+      classFiles: [{ file: 'class/test.json', data: {
+        class: [barbarian, { name: 'Bard', source: 'XPHB', hd: { number: 1, faces: 8 }, casterProgression: 'full', spellcastingAbility: 'cha',
+          preparedSpellsProgression: [4, 5, 6, 7, 9, 10] },
+        { name: 'Sorcerer', source: 'XPHB', hd: { number: 1, faces: 6 },
+          classTableGroups: [{ colLabels: ['Sorcery Points'], rows: Array.from({ length: 20 }, (_, i) => [i ? i + 1 : 0]) }] }],
+        subclass: [
+          subclass('Ancestral Guardian', 'Barbarian', 'PHB', 'XGE', { innate: { 10: ['augury', 'clairvoyance'] } }),
+          subclass('Glamour', 'Bard', 'XPHB', 'XPHB', { prepared: { 6: ['command|xphb'] }, innate: { 6: ['command|xphb'] } }),
+          { name: 'Spellfire Sorcery', shortName: 'Spellfire', source: 'FRHoF', className: 'Sorcerer', classSource: 'XPHB' },
+        ],
+        subclassFeature: [{ name: 'Crown of Spellfire', source: 'FRHoF', className: 'Sorcerer', classSource: 'XPHB', subclassShortName: 'Spellfire',
+          subclassSource: 'FRHoF', level: 18, consumes: { name: 'Sorcery Point', amount: 7 }, entries: ['Alter Innate Sorcery.'] }],
+      } }],
+      feats: { feat: [
+        { name: 'Fey Teleportation', source: 'XGE', additionalSpells: package_({ ability: 'int', innate: { _: { daily: { 1: ['misty step'] } } } }) },
+        { name: 'Mark of Hospitality', source: 'EFA', additionalSpells: package_({ ability: choose, prepared: {
+          _: { daily: { 1: ['purify food and drink|xphb', 'unseen servant|xphb'] } }, 3: { daily: { 1: ['calm emotions|xphb'] } },
+        } }) },
+      ] },
+      races: { race: [{ name: 'Genasi', source: 'MPMM' }], subrace: [{ name: 'Earth', source: 'MPMM', raceName: 'Genasi', raceSource: 'MPMM',
+        additionalSpells: package_({ ability: choose, innate: { 5: ['pass without trace'] } }) }] },
+      backgrounds: { background: [] }, optionalFeatures: { optionalfeature: [] },
+    };
+  };
+
+  async function catalog() {
+    const made = await setup();
+    const load = async (old: boolean) => {
+      const plan = buildPcCatalogImportPlan(inputs(old), createSourceFilter({ exclude: [], includeReprinted: true }));
+      expect(plan.invalid).toEqual([]);
+      const crown = plan.rows.find(row => row.name === 'Crown of Spellfire')!.content.metadata;
+      if (old) {
+        delete crown.resources;
+        crown.consumes = [{ resourceKey: 'sorcery-points', amount: 7 }];
+      }
+      await import5eToolsPcCatalog(plan, { revision: old ? 'old' : 'corrected', mode: 'upsert', continueOnError: false });
+    };
+    await load(true);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, name FROM pc_catalog_options');
+    const option = (name: string) => made.detail(rows.find(row => row.name === name)!.id as number);
+    const printings = async (...spells: [name: string, level: number, source?: string][]) => {
+      const { results } = await import5eToolsSpells(spells.map(([name, level, source = 'PHB']) => ({
+        name, source, level, school: 'V', time: [{ number: 1, unit: 'action' }], range: { type: 'point', distance: { type: 'self' } },
+        components: { v: true }, duration: [{ type: 'instant' }], entries: ['Rules.'],
+      })));
+      expect(results.map(result => result.status)).toEqual(spells.map(() => 'inserted'));
+    };
+    const run = async (body: object) => (await made.command(body).expect(200)).body as PcSheet;
+    const spell = (sheet: PcSheet, name: string, mode?: 'free') => sheet.build.spellSources.flatMap(source =>
+      source.spells.map(row => ({ ...row, sourceId: source.id }))).find(row => row.name === name && (!mode || row.freeUsePoolId !== undefined))!;
+    const castBody = (sheet: PcSheet, name: string, slot?: string) => {
+      const { id: spellId, sourceId, freeUsePoolId } = spell(sheet, name, slot ? undefined : 'free');
+      return { kind: 'cast', spellId, sourceId, expected: expected(sheet),
+        payment: slot ? { kind: 'slot', poolId: slot } : { kind: 'freeUse', poolId: freeUsePoolId } };
+    };
+    const free = (sheet: PcSheet, name: string) => {
+      const row = spell(sheet, name, 'free');
+      expect(row, `${name} in ${JSON.stringify(sheet.build.spellSources.flatMap(source => source.spells.map(own => [own.name, own.freeUsePoolId])))}`).toBeDefined();
+      return sheet.calculated.pools.find(pool => pool.id === row.freeUsePoolId)?.current;
+    };
+    const rest = (sheet: PcSheet, kind: 'short' | 'long') => run({ kind: 'rest', expected: expected(sheet), rest: { kind, completed: true } });
+    const refresh = (sheet: PcSheet, originRef: string) => run({ kind: 'refreshOrigin', originRef, expected: { build: sheet.revisions.build } });
+    const undo = async (sheet: PcSheet, fromLevel: number, ...options: PcCatalogOptionDetail[]) => {
+      const plan = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel }, new Map(options.map(row => [row.id, row])));
+      return (await made.save({ build: plan.build, entity: plan.entity, expectedRevision: sheet.revisions.build }).expect(200)).body as PcSheet;
+    };
+    const take = (option: PcCatalogOptionDetail, build: PcBuild, level: number, selections?: PcFeatureChoice[], classId?: PcClassId) => ({
+      optionId: option.id, classId, selections,
+      keys: resolveAcquirePlan(option, { build, characterLevel: level, classId, selections }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+    });
+    /** A class at a level, with its subclass and anything else taken in the same save. */
+    const start = async (cls: PcCatalogOptionDetail, level: number, subclass?: PcCatalogOptionDetail, ...more: PcCatalogOptionDetail[]) => {
+      const request = made.levelTo(await made.read(), cls, level);
+      if (subclass) request.build.classes[0].subclass = pcBuildOrigin(subclass);
+      const acquire = [...request.acquire, ...(subclass ? [take(subclass, request.build, level, undefined, ID)] : []),
+        ...more.map(row => take(row, request.build, level, undefined, ID))];
+      return (await made.save({ ...request, acquire }).expect(200)).body as PcSheet;
+    };
+    return { ...made, load, option, printings, run, spell, castBody, free, rest, refresh, undo, take, start };
+  }
+
+  test('Fey Teleportation returns on a Short Rest, and each Mark spell has its own Long Rest use beside its slots', async () => {
+    const made = await catalog();
+    const { read, save, command, load, option, printings, run, spell, castBody, free, rest, refresh, undo, take, levelTo } = made;
+    await printings(['Misty Step', 2], ['Purify Food and Drink', 1, 'XPHB'], ['Unseen Servant', 1, 'XPHB'], ['Calm Emotions', 2, 'XPHB']);
+    const { option: runeguard } = await made.runeguard();
+    const [fey, mark] = [await option('Fey Teleportation'), await option('Mark of Hospitality')];
+    const request = levelTo(await read(), runeguard, 3);
+    const selections = [{ key: 'spellcasting-ability', selections: [{ key: 'cha', label: 'Charisma' }] }];
+    let sheet = (await save({ ...request, acquire: [...request.acquire, take(fey, request.build, 3), take(mark, request.build, 3, selections)] })
+      .expect(200)).body as PcSheet;
+    expect(spell(sheet, 'Purify Food and Drink').freeUsePoolId).toBe(spell(sheet, 'Unseen Servant').freeUsePoolId);
+    sheet = await run(castBody(sheet, 'Purify Food and Drink'));
+    sheet = await run(castBody(sheet, 'Misty Step'));
+
+    await load(false);
+    // An unrelated save keeps the shared counters, what was spent from them and their links.
+    const noted = structuredClone(sheet.build);
+    noted.spellSources.flatMap(source => source.spells).find(row => row.name === 'Unseen Servant')!.note = 'Butler';
+    const resaved = (await save({ build: noted, expectedRevision: sheet.revisions.build }).expect(200)).body as PcSheet;
+    expect(resaved.build).toEqual(noted);
+    expect(resaved.play.spent).toEqual(sheet.play.spent);
+    expect(Object.values(resaved.play.spent)).toEqual([1, 1]);
+    sheet = resaved;
+    for (const feature of sheet.build.features.filter(row => [fey.id, mark.id].includes(row.source.catalogId!))) {
+      sheet = await refresh(sheet, `feature:${feature.id}`);
+    }
+    const names = ['Misty Step', 'Purify Food and Drink', 'Unseen Servant', 'Calm Emotions'];
+    const balances = (at: PcSheet) => names.map(name => free(at, name));
+    // The old shared use cannot say which spell was cast: the replacing pools start full.
+    expect(balances(sheet)).toEqual([1, 1, 1, 1]);
+    expect(new Set(names.map(name => spell(sheet, name).freeUsePoolId)).size).toBe(4);
+    expect(names.map(name => spell(sheet, name).withSlot)).toEqual([false, true, true, true]);
+    expect(Object.keys(sheet.play.spent)).toEqual([]);
+
+    sheet = await run(castBody(sheet, 'Misty Step'));
+    sheet = await run(castBody(sheet, 'Purify Food and Drink'));
+    await command(castBody(sheet, 'Purify Food and Drink')).expect(409);
+    await command(castBody(sheet, 'Misty Step', 'slot:1')).expect(409);
+    sheet = await run(castBody(sheet, 'Unseen Servant'));
+    sheet = await run(castBody(sheet, 'Purify Food and Drink', 'slot:1'));
+    sheet = await rest(sheet, 'short');
+    expect(balances(sheet)).toEqual([1, 0, 0, 1]);
+    sheet = await rest(sheet, 'long');
+    expect(balances(await read())).toEqual([1, 1, 1, 1]);
+
+    const calm = spell(sheet, 'Calm Emotions').freeUsePoolId!;
+    sheet = await undo(sheet, 3, runeguard, fey, mark);
+    expect(spell(sheet, 'Calm Emotions')).toBeUndefined();
+    expect(sheet.build.pools.map(pool => pool.id)).not.toContain(calm);
+    expect(names.slice(0, 3).map(name => free(sheet, name))).toEqual([1, 1, 1]);
+  });
+
+  test('Consult the Spirits spends one use for either spell and returns it on a Short Rest', async () => {
+    const made = await catalog();
+    const { read, command, load, option, printings, run, spell, castBody, free, rest, refresh, undo, start } = made;
+    await printings(['Augury', 2], ['Clairvoyance', 3]);
+    const [cls, guardian] = [await option('Barbarian'), await option('Ancestral Guardian')];
+    let sheet = await start(cls, 10, guardian);
+    expect(sheet.build.pools).toEqual([]);
+    await load(false);
+    sheet = await refresh(await read(), `subclass:${ID}`);
+    expect(sheet.build.spellSources.flatMap(source => source.spells)).toHaveLength(2);
+    expect(sheet.build.pools).toHaveLength(1);
+    expect(spell(sheet, 'Augury').freeUsePoolId).toBe(spell(sheet, 'Clairvoyance').freeUsePoolId);
+
+    sheet = await run(castBody(sheet, 'Augury'));
+    expect(free(sheet, 'Clairvoyance')).toBe(0);
+    await command(castBody(sheet, 'Clairvoyance')).expect(409);
+    sheet = await rest(sheet, 'short');
+    expect(free(await read(), 'Augury')).toBe(1);
+    sheet = await run(castBody(sheet, 'Clairvoyance'));
+    sheet = await undo(sheet, 10, cls, guardian);
+    expect(sheet.build.spellSources.flatMap(source => source.spells)).toEqual([]);
+    expect(sheet.build.pools).toEqual([]);
+    expect(sheet.play.spent).toEqual({});
+  });
+
+  test('Mantle of Majesty has one Long Rest use while the prepared Command still takes slots', async () => {
+    const made = await catalog();
+    const { read, command, load, option, printings, run, spell, castBody, free, rest, refresh, undo, start } = made;
+    await printings(['Command', 1, 'XPHB']);
+    const [cls, glamour] = [await option('Bard'), await option('Glamour')];
+    let sheet = await start(cls, 6, glamour);
+    await load(false);
+    sheet = await refresh(await read(), `subclass:${ID}`);
+    const commands = sheet.build.spellSources.flatMap(source => source.spells).filter(row => row.name === 'Command');
+    expect(commands).toHaveLength(2);
+    expect(commands.filter(row => row.freeUsePoolId)).toHaveLength(1);
+    expect(sheet.build.pools.filter(pool => pool.id === spell(sheet, 'Command', 'free').freeUsePoolId)).toHaveLength(1);
+
+    sheet = await run(castBody(sheet, 'Command'));
+    await command(castBody(sheet, 'Command')).expect(409);
+    const prepared = commands.find(row => !row.freeUsePoolId)!;
+    sheet = await run({ ...castBody(sheet, 'Command', 'slot:3'), spellId: prepared.id });
+    sheet = await rest(sheet, 'short');
+    expect(free(sheet, 'Command')).toBe(0);
+    sheet = await rest(sheet, 'long');
+    expect(free(await read(), 'Command')).toBe(1);
+    sheet = await undo(sheet, 6, cls, glamour);
+    expect(sheet.build.spellSources.flatMap(source => source.spells)).toEqual([]);
+    expect(sheet.build.pools).toEqual([]);
+  });
+
+  test('Earth Genasi casts Pass without Trace once per Long Rest or with a second-level slot', async () => {
+    const made = await catalog();
+    const { read, save, command, load, option, printings, run, spell, castBody, free, rest, refresh, take, levelTo } = made;
+    await printings(['Pass without Trace', 2]);
+    const { option: runeguard } = await made.runeguard();
+    const [genasi, earth] = [await option('Genasi'), await option('Earth')];
+    const request = levelTo(await read(), runeguard, 5);
+    const species = { ...request.build, species: pcBuildOrigin(genasi) };
+    const lineage = [{ key: 'lineage', selections: [{ key: `new-${earth.id}`, label: earth.name, catalogId: earth.id }] }];
+    let sheet = (await save({ ...request, build: species, acquire: [...request.acquire, take(genasi, species, 5, lineage)] }).expect(200)).body as PcSheet;
+    const feature = sheet.build.features.find(row => row.source.catalogId === earth.id)!;
+    const ability = [{ key: 'spellcasting-ability', selections: [{ key: 'wis', label: 'Wisdom' }] }];
+    const keys = resolveAcquirePlan(earth, { build: sheet.build, entity: sheet.entity, characterLevel: 5, featureId: feature.id, selections: ability })
+      .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    sheet = (await save({ build: sheet.build, expectedRevision: sheet.revisions.build,
+      acquire: [{ optionId: earth.id, featureId: feature.id, selections: ability, keys }] }).expect(200)).body as PcSheet;
+    await load(false);
+    sheet = await refresh(await read(), `feature:${feature.id}`);
+    expect(spell(sheet, 'Pass without Trace')).toMatchObject({ withSlot: true, availability: 'alwaysPrepared' });
+
+    sheet = await run(castBody(sheet, 'Pass without Trace'));
+    await command(castBody(sheet, 'Pass without Trace')).expect(409);
+    await command(castBody(sheet, 'Pass without Trace', 'slot:1')).expect(409);
+    sheet = await run(castBody(sheet, 'Pass without Trace', 'slot:2'));
+    sheet = await rest(sheet, 'short');
+    expect(free(sheet, 'Pass without Trace')).toBe(0);
+    await rest(sheet, 'long');
+    expect(free(await read(), 'Pass without Trace')).toBe(1);
+  });
+
+  test('Crown of Spellfire keeps its use apart from the 5 points that restore it', async () => {
+    const made = await catalog();
+    const { read, save, command, load, option, run, rest, undo, start, create, detail, take } = made;
+    const [cls, spellfire, crown] = [await option('Sorcerer'), await option('Spellfire Sorcery'), await option('Crown of Spellfire')];
+    let sheet = await start(cls, 18, spellfire, crown);
+    const feature = () => sheet.build.features.find(row => row.source.catalogId === crown.id)!;
+    const pool = (key: string) => {
+      expect(sheet.build.pools.map(row => row.resourceKey)).toContain(key);
+      const { id } = sheet.build.pools.find(row => row.resourceKey === key)!;
+      return sheet.calculated.pools.find(row => row.id === id)!;
+    };
+    expect(feature().poolIds).toEqual([pool('sorcery-points').id]);
+    await load(false);
+    expect((await read()).build).toEqual(sheet.build);
+    // The update review offers the new counter as a ticked line, which the client sends as `keys`.
+    const added = resolveAcquirePlan(await detail(crown.id), { build: sheet.build, entity: sheet.entity, characterLevel: 18, classId: ID, featureId: feature().id })
+      .lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked);
+    expect(added.map(line => line.apply!.kind)).toEqual(['pool']);
+    sheet = await run({ kind: 'refreshOrigin', originRef: `feature:${feature().id}`, keys: added.map(line => line.key), expected: { build: sheet.revisions.build } });
+    expect(feature().poolIds).toEqual(expect.arrayContaining([pool('sorcery-points').id, pool('crown-of-spellfire').id]));
+
+    // A second class with its own counter.
+    const other = await detail((await create({ kind: 'class', name: 'Runeguard', description: 'Runes.', metadata: classRules })).id);
+    const second = 'other' as PcClassId;
+    const build = { ...sheet.build, classes: [...sheet.build.classes, { id: second, origin: { name: other.name, catalogId: other.id, choices: [] }, level: 1, hitDie: 12 as const }],
+      levels: [...sheet.build.levels!, { level: 19, classId: second, spells: [] }] };
+    sheet = (await save({ build, expectedRevision: sheet.revisions.build, acquire: [take(other, build, 19, undefined, second)] }).expect(200)).body as PcSheet;
+
+    const spend = (key: string, amount: number) => ({ kind: 'spendPool', poolId: pool(key).id, amount, expected: expected(sheet) });
+    const balances = () => ['crown-of-spellfire', 'sorcery-points', 'runes'].map(key => pool(key).current);
+    expect(balances()).toEqual([1, 18, 2]);
+    sheet = await run(spend('crown-of-spellfire', 1));
+    expect(balances()).toEqual([0, 18, 2]);
+    await command(spend('crown-of-spellfire', 1)).expect(409);
+    sheet = await run(spend('sorcery-points', 14));
+    await command(spend('sorcery-points', 5)).expect(409);
+    sheet = await run({ kind: 'restorePool', poolId: pool('sorcery-points').id, amount: 1, expected: expected(sheet) });
+    sheet = await run(spend('sorcery-points', 5));
+    expect(balances()).toEqual([0, 0, 2]);
+    sheet = await run({ kind: 'restorePool', poolId: pool('crown-of-spellfire').id, amount: 1, expected: expected(sheet) });
+    expect(balances()).toEqual([1, 0, 2]);
+    sheet = await run(spend('crown-of-spellfire', 1));
+    sheet = await rest(sheet, 'short');
+    expect(balances()).toEqual([0, 0, 2]);
+    sheet = await rest(sheet, 'long');
+    expect(balances()).toEqual([1, 18, 2]);
+    sheet = await undo(sheet, 18, cls, spellfire, crown, other);
+    expect(sheet.build.pools.map(row => row.resourceKey)).not.toContain('crown-of-spellfire');
+  });
+});
+
 describe('spell packages saved as the client sends them (12 fix round 1)', () => {
   const daily = { uses: 1, per: 'group', recovery: 'long' } as const;
   const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });

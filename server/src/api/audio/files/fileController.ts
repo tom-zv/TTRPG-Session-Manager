@@ -1,3 +1,4 @@
+import { isSoundIconChoice } from "../soundIcon.js";
 import fileService from "./fileService.js";
 import { Request, Response, NextFunction } from "express";
 import { isAudioFile, syncAudioLibrary } from "./fileScanner.js";
@@ -265,6 +266,7 @@ export const downloadAudioUrls = async (
  * @param {string} [req.body.name] - New name for the audio file
  * @param {string} [req.body.rel_path] - New relative path for the audio file
  * @param {string} [req.body.url] - New URL for the audio file
+ * @param {string|null} [req.body.icon] - Soundboard icon key, "none", or null to follow the name
  * 
  * @returns {Object} 200 - Updated audio file information
  * @throws {ValidationError} 400 - Invalid ID format or no update parameters
@@ -281,11 +283,12 @@ export const updateAudioFile = async (
       throw new ValidationError("Invalid ID format");
     }
 
-    const { name, rel_path, url } = req.body ?? {};
+    const { name, rel_path, url, icon } = req.body ?? {};
+    if (icon !== undefined && !isSoundIconChoice(icon)) throw new ValidationError("Invalid icon");
 
     if (url !== undefined && typeof url !== "string") throw new ValidationError("Invalid URL");
     // Check if any update params provided
-    if (!name && rel_path === undefined && url === undefined) {
+    if (!name && rel_path === undefined && url === undefined && icon === undefined) {
       throw new ValidationError("No update parameters provided");
     }
 
@@ -293,6 +296,7 @@ export const updateAudioFile = async (
       name,
       rel_path,
       url,
+      icon,
     });
 
     res.status(200).json(audioFileToDTO(response));

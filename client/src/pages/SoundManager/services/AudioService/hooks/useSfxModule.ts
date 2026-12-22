@@ -78,6 +78,11 @@ export function useSfxModule() {
     void sfxModule.toggleMacro(macro);
   }, []);
 
+  /** Stops every running file and macro, whichever board they were started from. */
+  const stopAll = useCallback(() => {
+    sfxModule.reset();
+  }, []);
+
   const setMasterVolume = useCallback((volume: number) => {
     sfxModule.setMasterVolume(volume);
   }, []);
@@ -119,6 +124,7 @@ export function useSfxModule() {
       // Methods
       toggleFile,
       toggleMacro,
+      stopAll,
       setVolume: setMasterVolume,
       setSoundVolume,
       setMacroVolume,
@@ -130,6 +136,7 @@ export function useSfxModule() {
       playingMacroIds,
       toggleFile,
       toggleMacro,
+      stopAll,
       setMasterVolume,
       setSoundVolume,
       setMacroVolume,

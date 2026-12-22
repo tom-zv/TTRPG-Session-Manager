@@ -44,7 +44,7 @@ export function acquire(detail: PcCatalogOptionDetail, build: PcBuild, context: 
   const { lines } = resolveAcquirePlan(detail, input);
   let next = build.spellSources.reduce((count, source) => count + 1 + source.spells.length, 0);
   return applyAcquireLines(detail, { ...input, entity: input.entity ?? entity }, lines.filter(line => include(line.key)), {
-    options: new Map([detail, runes, ward, strike].map(entry => [entry.id, entry])),
+    options: new Map([...context.options?.values() ?? [], detail, runes, ward, strike].map(entry => [entry.id, entry])),
     spells: new Map(lines.filter(line => line.kind === "spell").map(line => [line.key, { name: line.label, level: 1, ...(line.apply?.kind === "spell" && line.apply.spell.spellId ? { spellId: line.apply.spell.spellId } : {}) }])),
     newId: prefix => `${prefix}-${build.features.length}-${next += 1}`,
   });

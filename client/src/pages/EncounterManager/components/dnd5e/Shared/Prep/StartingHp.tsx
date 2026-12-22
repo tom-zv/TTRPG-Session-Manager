@@ -98,7 +98,11 @@ function PcChoice({ name, iconKey, reviewed, choice, disabled, onFull, onExact, 
     <span className={styles.old}>{reviewed.currentHp} / {reviewed.maxHp}</span>
     <div className={styles.cell}>
       <input ref={input} type="text" inputMode="numeric" autoComplete="off" aria-label={`Starting HP for ${name}`} value={typed} aria-invalid={invalid || undefined}
-        disabled={disabled} onFocus={event => event.currentTarget.select()} onChange={event => setText(event.target.value)}
+        disabled={disabled} onFocus={event => event.currentTarget.select()} onChange={event => {
+          setText(event.target.value);
+          // A new number replaces the zero that was asked about.
+          setZero(false);
+        }}
         onBlur={() => {
           if (text !== undefined && value !== null && !invalid && value !== start) {
             if (value === 0 && reviewed.currentHp > 0) setZero(true);

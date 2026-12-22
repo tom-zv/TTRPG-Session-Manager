@@ -190,6 +190,14 @@ describe("exclusive packages (14b)", () => {
     expect(pcWithoutDisplacedBranches({ build, entity }, "background", detail, selected, { accepted }).build.features.map(feature => feature.id)).toEqual(["own"]);
   });
 
+  test("a background's new target replaces the copy its saved answer names, so one slot never holds two feats", () => {
+    const held: PcFeature = { id: "held" as PcFeatureId, name: "Lucky", category: "feat", paragraphs: [], source: { name: "Lucky", catalogId: lucky.id }, choices: [], from: { ref: "background", choice: "feats-1" } };
+    const answer: PcFeatureChoice = { key: "feats-1", selections: [{ key: `option:${lucky.id}`, label: "Lucky", catalogId: lucky.id }] };
+    const build: PcBuild = { ...start(rewarded(lucky), [pick("branch.feats", "feats-1"), answer]), features: [held] };
+    const accepted = new Map([["feats-1", new Set([skilled.id])]]);
+    expect(pcDisplacedFeatures(build, "background", rewarded(skilled), new Map([["feats", "feats-1"]]), [], false, accepted).map(feature => feature.id)).toEqual(["held"]);
+  });
+
   test("Other proficiencies leaves the house question asked, and the drafted house sets the quota (14b-R5)", () => {
     const question = pcBranchChoices(houseAgent)[0];
     expect(pcChoiceReplacedByCustom(houseAgent, question, { tools: [] })).toBe(false);

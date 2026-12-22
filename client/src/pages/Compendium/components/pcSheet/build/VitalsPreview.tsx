@@ -1,5 +1,8 @@
-import type { PcBuild, PcBuildSave, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcBuildSave, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { calculatePcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcSameOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcIsChosenTrait } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
+import { pcChangesOriginPackage } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcAdjustedMaximum, pcArmorBonus, pcEffectOwners, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isBound } from "../adapter.js";
 import type { AcquireAnswers, AcquireLineView, AcquirePreview } from "../features/acquireDraft.js";
@@ -61,6 +64,30 @@ function dropsHiddenFeature(sheet: PcSheet, next: PcBuild) {
   return sheet.build.features.some(({ id, source }) => source.catalogId === undefined && sheet.catalogStates?.[`feature:${id}`] !== undefined && !kept.has(id));
 }
 
+const isHiddenOrigin = (origin: PcOrigin | undefined, state: unknown): origin is PcOrigin =>
+  origin !== undefined && origin.catalogId === undefined && state !== undefined;
+
+/** The species or background of `sheet` whose entry this viewer cannot see, while `next` still reads the same: the save keeps its link. */
+function keepsHiddenOrigin({ build, catalogStates }: PcSheet, next: PcBuild, kind: "species" | "background") {
+  const [held, sent] = [build[kind], next[kind]];
+  return isHiddenOrigin(held, catalogStates?.[kind]) && sent !== undefined && sent.catalogId === undefined && pcSameOriginText(sent, held);
+}
+
+/** Whether `next` drops a species or background this viewer cannot see: only the save knows what it had given. */
+function dropsHiddenOrigin(sheet: PcSheet, next: PcBuild) {
+  return (["species", "background"] as const).some(kind => isHiddenOrigin(sheet.build[kind], sheet.catalogStates?.[kind]) && !keepsHiddenOrigin(sheet, next, kind));
+}
+
+/** Whether `next` holds an origin, a lineage or a starting class this viewer cannot see: only the save knows which origin gives the ability increases then. */
+export function holdsHiddenOrigin(sheet: PcSheet, next: PcBuild) {
+  const { catalogStates } = sheet;
+  if (!catalogStates) return false;
+  const start = next.classes.find(entry => entry.id === next.startingClassId) ?? next.classes[0];
+  return keepsHiddenOrigin(sheet, next, "species") || keepsHiddenOrigin(sheet, next, "background")
+    || (start !== undefined && start.origin.catalogId === undefined && catalogStates[`class:${start.id}`] !== undefined)
+    || next.features.some(feature => pcIsChosenTrait(next, feature) && feature.source.catalogId === undefined && catalogStates[`feature:${feature.id}`] !== undefined);
+}
+
 /**
  * The selection belongs to this draft. Validate the raw build before attaching an ID granted by its acquire requests.
  * `unread`: the change gives up something that could not be read. Its maximum is then `uncertain`: the save settles it,
@@ -81,7 +108,8 @@ export function previewVitals(
   const key = offers.map(entry => entry.id).sort().join();
   const selected = answers.armor?.offers === key ? answers.armor.selected : offers.find(entry => entry.classGranted)?.id;
   const chosen = ac.manual === undefined ? offers.find(entry => entry.id === selected) : undefined;
-  const uncertain = !typed && !isBound(sheet.context) && (unread || dropsHiddenFeature(sheet, build));
+  const uncertain = !typed && !isBound(sheet.context) && (unread || dropsHiddenFeature(sheet, build) || dropsHiddenOrigin(sheet, build)
+    || (pcChangesOriginPackage(sheet.build, build) && holdsHiddenOrigin(sheet, build)));
   const confirm = (save: PcBuildSave): PcBuildSave => ({
     ...save, ...(!uncertain && { confirmedMaximum }),
     ...(chosen && { build: { ...save.build, armor: { ...save.build.armor, selectedId: chosen.id } } }),

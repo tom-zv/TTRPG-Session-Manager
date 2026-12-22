@@ -3,6 +3,7 @@ import type { PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog
 import type { PcBuild, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcObsoleteGrantMarks, pcPriorRanks, pcWithCarriedRanks, pcWithShareMarks } from "./marks.js";
 import { pcAcquireChoices, pcExpertiseSkills, pcOpenSubstitutes, pcSubstitutesForReview } from "./choices.js";
+import { pcBuildOrigin, pcCatalogOrigin } from "./origins.js";
 import { resolveAcquirePlan, pcTrainingClaims } from "./plan.js";
 import { refreshPcOrigin } from "./refresh.js";
 import { applyAcquireLines } from "./apply.js";
@@ -325,5 +326,35 @@ describe("keyed feature benefits (15)", () => {
       expect(marks(pcWithCarriedRanks(both, { ...carried, saves: { wis: { rank: "expertise" } } }, claims))).toEqual([["Second", ["rank.save:wis=half"]], ["Third", []]]);
       expect(pcWithCarriedRanks(both, left, undefined)).toBe(left);
     });
+  });
+});
+
+describe("a background leaves its feat only some packages", () => {
+  const ids = ["bard", "cleric", "druid"];
+  const initiate = option(1700, "feat", "Magic Initiate", {
+    metadata: { groups: [{ id: "spell-package", label: "Spell package", alternatives: ids.map(id => ({ id, label: id })) }] },
+    choices: ids.map(id => ({ kind: "spell" as const, key: `spells-${id}`, label: "Choose spells", count: 1, filter: {}, branch: { groupId: "spell-package", alternativeId: id } })),
+  });
+  const drifter = option(1701, "background", "Drifter", { metadata: { grantedPackages: ["cleric"] }, references: [{ relation: "grant", option: initiate }] });
+  const holding = (applied: string[] | undefined, answered?: string) => withClass(classOf(), {
+    background: pcBuildOrigin(drifter),
+    features: [{ id: "initiate" as PcFeatureId, name: "Magic Initiate", category: "feat", paragraphs: [], source: { ...pcCatalogOrigin(initiate), ...(applied ? { applied } : {}) },
+      choices: answered ? [{ key: "branch.spell-package", selections: [{ key: answered, label: answered }] }] : [] }],
+  });
+  const offered = (build: PcBuild, options = new Map([[drifter.id, drifter]])) => {
+    const question = pcAcquireChoices(initiate, { build, options, featureId: "initiate" as PcFeatureId, characterLevel: 3 }).find(choice => choice.key === "branch.spell-package");
+    return question && "values" in question ? question.values.map(value => value.value) : undefined;
+  };
+
+  test("the granted feat offers those, the same feat from elsewhere every one", () => {
+    expect(offered(holding(["award.background"]))).toEqual(["cleric"]);
+    expect(offered(holding(undefined))).toEqual(ids);
+    expect(offered(holding(["award.species"]))).toEqual(ids);
+    // A background that cannot be read limits nothing.
+    expect(offered(holding(["award.background"]), new Map())).toEqual(ids);
+  });
+
+  test("a held answer outside them stays offered", () => {
+    expect(offered(holding(["award.background"], "druid"))).toEqual(["cleric", "druid"]);
   });
 });

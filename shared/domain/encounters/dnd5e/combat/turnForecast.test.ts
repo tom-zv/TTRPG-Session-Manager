@@ -12,8 +12,8 @@ import { clockForecast, clockMoved, firstTurn, forecastChange, positionForecast 
 import { currentSlot, replayTurn, turnOccurrence, turnSlots, turnStatus } from "./turnSlots.js";
 
 type Score = number | null;
-const NONE = new Map<number, { dexterity: number | null }>();
-const dex = (...scores: (number | null)[]) => new Map(scores.map((dexterity, i) => [100 + i, { dexterity }]));
+const NONE = new Map<number, { role: "creature"; dexterity: number | null }>();
+const dex = (...scores: (number | null)[]) => new Map(scores.map((dexterity, i) => [100 + i, { role: "creature" as const, dexterity }]));
 function start(...scores: Score[]) {
   const board = normalize(state(scores.length, { phase: "setup", currentRound: 0, entityStates: scores.map((score, instanceId) =>
     entity({ instanceId, templateId: 100 + instanceId, initiative: score ?? 0, initiativeEntered: score !== null })) }));

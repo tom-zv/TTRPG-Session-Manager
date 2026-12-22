@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { PiCaretDownBold } from "react-icons/pi";
 import { Badge } from "src/components/Badge/Badge.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
-import { calculateGridDropIndex } from "src/utils/gridDropUtils.js";
+import { calculateStackDropIndex } from "src/utils/gridDropUtils.js";
 import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
 import {
   useAmbienceAudio,
@@ -20,11 +20,15 @@ import { Equalizer } from "../Equalizer/Equalizer.js";
 import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
 import { AddSoundsButton } from "../SoundPicker/AddSoundsButton.js";
 import { useAddSounds, type AddSounds } from "../SoundPicker/useAddSounds.js";
-import { collectionTabId } from "./CollectionTabs.js";
+import { CollectionActions } from "./CollectionActions.js";
+import { CollectionIndex, collectionTabId } from "./CollectionIndex.js";
 import { dropPosition, isSameItem, newMembers, useItemSelection } from "./deckItems.js";
 import { DeckHeader } from "./DeckHeader.js";
-import { EmptyCollection, LoadError, NoCollections, SceneSkeleton } from "./DeckStates.js";
+import { EmptyCollection, LoadError, LayerSkeletons, NoCollections, SceneSkeleton } from "./DeckStates.js";
 import { AmbienceLayer } from "./AmbienceLayer.js";
+import { RunningScene } from "./RunningScene.js";
+import { SceneArt } from "./SceneArt.js";
+import { useAppendToCollection } from "./useAppendToCollection.js";
 import type { AmbienceScenes } from "./useDeckCollections.js";
 import styles from "./Deck.module.css";
 import ambienceStyles from "./Ambience.module.css";
@@ -36,7 +40,7 @@ type AmbienceDeckProps = AmbienceScenes & {
   onCollapse: () => void;
 };
 
-/** The ambience deck: tabs of scenes over the selected scene's play control and layer mixer. */
+/** The ambience deck: a list of scenes beside the selected scene, its picture, play control and layers. */
 export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
   collections,
   isLoading,
@@ -54,27 +58,14 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
   const openCreate = () => setIsCreateOpen(true);
   const addSounds = useAddSounds("ambience", selected);
 
-  const renderRunningMark = (collection: AudioCollection) =>
-    collection.id === playingCollectionId && (
-      <span className={ambienceStyles.tabMark}>
-        <Equalizer paused={playingFileIds.length === 0} />
-        <span className="visually-hidden">, on</span>
-      </span>
-    );
+  const { mutate: append } = useAppendToCollection("ambience");
 
   return (
     <section className={styles.deck} data-type="ambience" aria-labelledby={titleId}>
       <DeckHeader
-        type="ambience"
         title="Ambience"
         titleId={titleId}
-        idPrefix={idPrefix}
-        collections={collections}
-        selected={selected}
-        onSelect={onSelect}
-        renderTabMeta={renderRunningMark}
-        acceptedDropTypes={AMBIENCE_DROP_TYPES}
-        onCreate={openCreate}
+        live={<RunningScene collections={collections} selectedId={selected?.id} onSelect={onSelect} />}
         volume={volume}
         onVolumeChange={setMasterVolume}
         trailing={
@@ -92,26 +83,51 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
         }
       />
 
-      {selected ? (
-        <AmbienceBody
-          key={selected.id}
-          collection={selected}
-          tabId={collectionTabId(idPrefix, selected.id)}
-          addSounds={addSounds}
+      <div className={styles.body}>
+        <CollectionIndex
+          idPrefix={idPrefix}
+          label="Ambience collections"
+          collections={collections}
+          selectedId={selected?.id ?? null}
+          onSelect={onSelect}
+          findLabel="Find a scene"
+          renderLead={(scene) => <SceneArt scene={scene} />}
+          renderMeta={(scene) =>
+            scene.id === playingCollectionId && (
+              <>
+                <Equalizer paused={playingFileIds.length === 0} />
+                <span className="visually-hidden">, on</span>
+              </>
+            )
+          }
+          playingId={playingCollectionId}
+          acceptedDropTypes={AMBIENCE_DROP_TYPES}
+          onDropItems={(collection, items) => append({ collectionId: collection.id, items })}
+          createLabel="New scene"
+          onCreate={openCreate}
         />
-      ) : (
-        <div className={styles.bodyFrame}>
-          <div className={styles.bodyScroll}>
-            {isLoading ? (
-              <SceneSkeleton gridClassName={ambienceStyles.layerGrid} />
-            ) : error ? (
-              <LoadError what="ambience" onRetry={refetch} />
-            ) : (
-              <NoCollections noun="ambience" onCreate={openCreate} />
-            )}
+
+        {selected ? (
+          <AmbienceBody
+            key={selected.id}
+            collection={selected}
+            tabId={collectionTabId(idPrefix, selected.id)}
+            addSounds={addSounds}
+          />
+        ) : (
+          <div className={styles.bodyFrame}>
+            <div className={styles.bodyScroll}>
+              {isLoading ? (
+                <SceneSkeleton />
+              ) : error ? (
+                <LoadError what="ambience" onRetry={refetch} />
+              ) : (
+                <NoCollections noun="ambience" onCreate={openCreate} />
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {addSounds.picker}
 
@@ -127,16 +143,13 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
   );
 };
 
-/** "Off", "Playing · 2 of 3 layers", "On · no active layers". */
-const sceneStatus = (state: AudioItemPlayState, playingCount: number, layerCount: number) => {
-  switch (state) {
-    case "playing":
-      return `Playing · ${playingCount} of ${layerCount} ${layerCount === 1 ? "layer" : "layers"}`;
-    case "active":
-      return "On · no active layers";
-    default:
-      return "Off";
-  }
+/** "Starts with 2 of 3 layers", "Playing 2 of 3 layers", "On, but every layer is off". */
+const sceneStatus = (state: AudioItemPlayState, playingCount: number, activeCount: number, layerCount: number) => {
+  const layers = `${layerCount} ${layerCount === 1 ? "layer" : "layers"}`;
+  if (state === "playing") return `Playing ${playingCount} of ${layers}`;
+  if (state === "active") return activeCount > 0 ? "Starting" : "On, but every layer is off";
+  if (layerCount === 0) return "No layers yet";
+  return activeCount > 0 ? `Starts with ${activeCount} of ${layers}` : "Off, no layer is switched on";
 };
 
 type AmbienceBodyProps = {
@@ -146,8 +159,9 @@ type AmbienceBodyProps = {
 };
 
 /**
- * One scene: play/stop, status and the layer tiles. Remounted per scene (keyed). It is the drop
- * target of the ambience zone: a file dropped between tiles is inserted at that index.
+ * One scene over its picture, which is dim until the scene runs: play/stop, status and the layer
+ * rows. Remounted per scene (keyed). It is the drop target of the ambience zone: a file dropped
+ * between rows is inserted at that index.
  */
 const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSounds }) => {
   const { data, isLoading, error, refetch, dataUpdatedAt } = useCollectionQuery("ambience", collection.id);
@@ -188,12 +202,13 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
     acceptedDropTypes: AMBIENCE_DROP_TYPES,
     containerRef: gridRef,
     addItems,
-    calculateDropTarget: calculateGridDropIndex,
+    calculateDropTarget: calculateStackDropIndex,
   });
   const { className: dropClassName, ...dropProps } = dropAreaProps as React.HTMLAttributes<HTMLDivElement>;
 
   const state = getAudioItemPlayState(detail);
   const isRunning = state !== "off";
+  const activeCount = files.filter((file) => getAudioItemPlayState(file, detail) !== "off").length;
   const isCustomMix = playingCollectionId === detail.id && mixFileIds !== null;
   const editingItem = editing ? items.find((item) => isSameItem(item, editing)) : undefined;
 
@@ -210,68 +225,72 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
       className={[styles.bodyFrame, dropClassName].filter(Boolean).join(" ")}
       {...dropProps}
     >
-      <div className={styles.bodyScroll}>
-        <div className={styles.bodyContent}>
+      <SceneArt scene={detail} className={ambienceStyles.backdrop} />
+
+      <div className={ambienceStyles.scene} data-running={isRunning || undefined}>
+        <div className={ambienceStyles.info}>
+          <div className={ambienceStyles.titleRow}>
+            <h3 className={ambienceStyles.name}>{detail.name}</h3>
+            <CollectionActions type="ambience" collection={collection} />
+          </div>
+          {detail.description && <p className={ambienceStyles.description}>{detail.description}</p>}
+          <div className={ambienceStyles.transport}>
+            <PlayPauseButton
+              isPlaying={isRunning}
+              onClick={() => toggleAudioItem(detail)}
+              size="lg"
+              appearance="solid"
+              stops
+              subject={detail.name}
+              className={ambienceStyles.play}
+            />
+            <p className={ambienceStyles.status} aria-live="polite">
+              {sceneStatus(state, playingFileIds.length, activeCount, files.length)}
+            </p>
+            {isCustomMix && (
+              <Badge appearance="outline" title="A Notes cue chose which layers play">
+                Custom mix
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <div className={ambienceStyles.mixer}>
           {isLoading ? (
-            <SceneSkeleton gridClassName={ambienceStyles.layerGrid} />
+            <LayerSkeletons count={Math.min(Math.max(collection.items?.length ?? 0, 3), 8)} />
           ) : error ? (
             <LoadError what="this scene" onRetry={() => void refetch()} />
+          ) : files.length === 0 ? (
+            <EmptyCollection
+              body="Pick ambience files, or drag them here from the Library."
+              addSounds={addSounds}
+            />
           ) : (
             <>
-              <div className={ambienceStyles.sceneRow}>
-                <PlayPauseButton
-                  isPlaying={isRunning}
-                  onClick={() => toggleAudioItem(detail)}
-                  size="lg"
-                  appearance="solid"
-                  subject={detail.name}
-                  className={ambienceStyles.scenePlay}
-                />
-                <div className={ambienceStyles.sceneText}>
-                  <div className={ambienceStyles.sceneTitleRow}>
-                    <h3 className={ambienceStyles.sceneName}>{detail.name}</h3>
-                    {isCustomMix && (
-                      <Badge appearance="outline" title="A Notes cue chose which layers play">
-                        Custom mix
-                      </Badge>
-                    )}
-                  </div>
-                  <p className={ambienceStyles.sceneStatus} data-state={state} aria-live="polite">
-                    {sceneStatus(state, playingFileIds.length, files.length)}
-                  </p>
-                </div>
+              <div className={ambienceStyles.mixerHead}>
+                <h4 className={ambienceStyles.mixerTitle}>Layers</h4>
+                <AddSoundsButton addSounds={addSounds} className={ambienceStyles.add} />
               </div>
-              {detail.description && <p className={ambienceStyles.description}>{detail.description}</p>}
-
-              {files.length === 0 ? (
-                <EmptyCollection
-                body="Pick ambience files, or drag them here from the Library."
-                addSounds={addSounds}
-              />
-              ) : (
-                <div ref={gridRef} className={ambienceStyles.layerGrid}>
-                  {files.map((file) => (
-                    <AmbienceLayer
-                      key={file.id}
-                      file={file}
-                      collection={detail}
-                      playState={getAudioItemPlayState(file, detail)}
-                      isSelected={isSelected(file)}
-                      selectedItems={selectedItems}
-                      onSelect={handleSelect}
-                      onEdit={setEditing}
-                      removeItems={removeItems}
-                      syncedAt={dataUpdatedAt}
-                    />
-                  ))}
-                </div>
-              )}
+              <div ref={gridRef} className={ambienceStyles.layers}>
+                {files.map((file) => (
+                  <AmbienceLayer
+                    key={file.id}
+                    file={file}
+                    collection={detail}
+                    playState={getAudioItemPlayState(file, detail)}
+                    isSelected={isSelected(file)}
+                    selectedItems={selectedItems}
+                    onSelect={handleSelect}
+                    onEdit={setEditing}
+                    removeItems={removeItems}
+                    syncedAt={dataUpdatedAt}
+                  />
+                ))}
+              </div>
             </>
           )}
         </div>
       </div>
-
-      {files.length > 0 && <AddSoundsButton addSounds={addSounds} className={styles.addCorner} />}
 
       {editingItem && (
         <AudioItemEditDialog

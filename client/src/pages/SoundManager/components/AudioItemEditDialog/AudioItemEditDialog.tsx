@@ -12,9 +12,9 @@ import {
   isAudioFile,
   isAudioCollection,
   isAudioMacro,
-  isPlaylistCollection,
-  AudioCollection
+  hasCollectionImage,
 } from "../../types/AudioItem.js";
+import { SoundIconField } from "../SoundIcon/SoundIconField.js";
 import styles from "./AudioItemEditDialog.module.css";
 import { Button } from "src/components/Button/Button.js";
 import { FormErrorAlert, FormField } from "src/components/FormControls/index.js";
@@ -49,12 +49,13 @@ const buildInitialFormData = (item: AudioItem): AudioItemFormData => {
   if (isAudioFile(item)) {
     initial.url = item.url;
     initial.path = item.path;
+    initial.icon = item.icon;
   }
   if (isAudioCollection(item)) {
     initial.description = item.description;
   }
-  if (isPlaylistCollection(item)) {
-    initial.imageUrl = (item as AudioCollection).imageUrl || "";
+  if (hasCollectionImage(item)) {
+    initial.imageUrl = item.imageUrl || "";
   }
   return initial;
 };
@@ -86,7 +87,7 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
     onClose();
   }, [onClose]);
 
-  const handleFieldChange = (name: string, value: string) => {
+  const handleFieldChange = (name: string, value: string | undefined) => {
     setFormDraft((currentDraft) => {
       const baseDraft =
         currentDraft?.key === formKey
@@ -123,11 +124,12 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
     }
 
     // Build payload based on dirty fields
-    const payload: Record<string, string | number | boolean | {type: CollectionType, id: number} | undefined> = { id: item.id, collectionId: parentCollectionId };
+    const payload: Record<string, string | number | boolean | null | {type: CollectionType, id: number} | undefined> = { id: item.id, collectionId: parentCollectionId };
 
     // Only include fields that were edited
     Array.from(dirtyFields).forEach(field => {
-      payload[field] = formData[field];
+      // An icon left undefined follows the name again, which is stored as null.
+      payload[field] = field === "icon" ? formData.icon ?? null : formData[field];
     });
 
     const callbacks = {
@@ -141,7 +143,7 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
     if (isAudioCollection(item)) {
       updateCollection.mutate(payload as { id: number; name?: string; description?: string; imageUrl?: string }, callbacks);
     } else if (isAudioFile(item)) {
-      updateAudioFile.mutate(payload as { id: number; collectionId: number; name?: string; url?: string; active?: boolean; volume?: number; delay?: number; parentInfo?: {type: CollectionType, id: number} }, callbacks);
+      updateAudioFile.mutate(payload as { id: number; collectionId: number; name?: string; url?: string; icon?: string | null; active?: boolean; volume?: number; delay?: number; parentInfo?: {type: CollectionType, id: number} }, callbacks);
     }
   };
 
@@ -213,6 +215,14 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
             </FormField>
           )}
 
+          {isAudioFile(item) && parentCollectionType === "sfx" && (
+            <SoundIconField
+              name={formData.name ?? ""}
+              value={formData.icon ?? null}
+              onChange={(icon) => handleFieldChange("icon", icon ?? undefined)}
+            />
+          )}
+
           {isAudioFile(item) && (
             <fieldset className={styles.section}>
               <legend>Audio source</legend>
@@ -237,7 +247,7 @@ const AudioItemEditDialog: React.FC<AudioItemEditDialogProps> = ({
             </fieldset>
           )}
 
-          {isPlaylistCollection(item) && (
+          {hasCollectionImage(item) && (
             <FormField label="Image path" name="imageUrl">
               <input
                 type="text"

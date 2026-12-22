@@ -25,6 +25,7 @@ import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy
 import { printedFacts, propertyDetail, type ItemBundle } from "./item-facts.js";
 import { createSpecific, damageTypeName, familyRecord, matchesVariant } from "./item-variants.js";
 import type { SourceFilter } from "./source-filter.js";
+import { buildReplacementLookup, itemReplacementRecords, replaceReferenceTags, type Replacements } from "./replacements.js";
 
 // 5etools items.json + items-base.json + magicvariants.json -> catalog rows for dnd5e.items.
 // Pure: no database access, so a dry run and a real import build the same plan.
@@ -123,11 +124,14 @@ interface PlanState {
   plan: ItemImportPlan;
   lookups: Lookups;
   filter?: SourceFilter;
+  replacements: Replacements;
 }
 
 export interface ItemImportPlanOptions {
   /** Leaves out records by source and reprint; links to them move to the kept reprint or stay text. */
   filter?: SourceFilter;
+  /** The spell files' records, so references to left-out spells can move. Without them those stay. */
+  spells?: readonly unknown[];
 }
 
 export function buildItemImportPlan(sources: FiveEToolsItemSources, options: ItemImportPlanOptions = {}): ItemImportPlan {
@@ -155,7 +159,11 @@ export function buildItemImportPlan(sources: FiveEToolsItemSources, options: Ite
   const groups = readInputRecords(itemsJson.itemGroup, "group", "items.json itemGroup");
   const bases = readInputRecords(baseJson.baseitem, "base", "items-base.json baseitem");
   const variants = readInputRecords(variantsJson.magicvariant, "family", "magicvariants.json magicvariant");
-  const state: PlanState = { plan, lookups: buildLookups(baseJson, plan.failures), filter: options.filter };
+  const replacements: Replacements = options.filter ? {
+    item: buildReplacementLookup("item", itemReplacementRecords(itemsJson, baseJson, variantsJson), options.filter),
+    ...(options.spells ? { spell: buildReplacementLookup("spell", options.spells, options.filter) } : {}),
+  } : {};
+  const state: PlanState = { plan, lookups: buildLookups(baseJson, plan.failures), filter: options.filter, replacements };
 
   // Internal copies (upstream _meta.internalCopies): items within items.json, families within magicvariants.json.
   const resolvedNamed = resolveList(state, named);
@@ -542,7 +550,8 @@ function normalize(state: PlanState, input: NormalizeInput): ItemImportRecord {
   if (rarity !== rarityValue) unsupported(`Rarity "${rarityValue}" mapped to unknown.`);
 
   const attunement = normalizeAttunement(record.reqAttune, unsupported);
-  const details = buildDetails(state, record, warnings, unsupported, input.familyKey ?? itemImportKey(input.identity));
+  const details = moveReferences(
+    buildDetails(state, record, warnings, unsupported, input.familyKey ?? itemImportKey(input.identity)), state.replacements);
 
   const candidate = {
     name: asString(record.name),
@@ -592,6 +601,24 @@ function normalize(state: PlanState, input: NormalizeInput): ItemImportRecord {
     relations: input.relations,
     warnings: warnings.filter(warning => !warning.startsWith("Unhandled entry type")),
   };
+}
+
+// The text's tags, the spell list and the spell effects. An effect's use counter is keyed by its spell's
+// name (pcItemEffects.ts), so an effect only changes book; a renamed spell moves in the list alone.
+function moveReferences(details: ItemDetails, replacements: Replacements): ItemDetails {
+  const moved = walkStrings(details, text => replaceReferenceTags(text, replacements)) as ItemDetails;
+  const target = (ref: SpellRef) => ref.source ? replacements.spell?.(ref.name, ref.source) : undefined;
+  const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const spells = moved.spells?.map(ref => {
+    const next = target(ref);
+    return next ? { ...ref, name: sameName(ref.name, next.name) ? ref.name : next.name, source: next.source.toUpperCase() } : ref;
+  });
+  const effects = moved.effects?.map((effect): ItemEffect => {
+    if (effect.kind !== "spell") return effect;
+    const next = target(effect);
+    return next && sameName(effect.name, next.name) ? { ...effect, source: next.source.toUpperCase() } : effect;
+  });
+  return { ...moved, ...listField("spells", spells ?? []), ...(effects ? { effects } : {}) };
 }
 
 function optionalNumber(value: unknown, label: string): number | undefined {

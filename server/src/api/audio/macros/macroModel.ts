@@ -11,7 +11,7 @@ type MacroFileRow = MacroFileDB & RowDataPacket;
 
 export async function getAllMacros(): Promise<MacroDB[]> {
   const [rows] = await audioPool.execute<MacroRow[]>(
-    `SELECT m.id, m.name, m.description, 
+    `SELECT m.id, m.name, m.icon, m.description,
      COUNT(mf.file_id) AS item_count
      FROM ${MACRO_TABLE} m
      LEFT JOIN ${MACRO_FILES_TABLE} mf ON m.id = mf.macro_id
@@ -24,7 +24,7 @@ export async function getAllMacros(): Promise<MacroDB[]> {
 
 export async function getMacroById(id: number): Promise<MacroDB | null> {
   const [rows] = await audioPool.execute<MacroRow[]>(
-    `SELECT id as id, name, description FROM ${MACRO_TABLE} WHERE id = ?`,
+    `SELECT id as id, name, icon, description FROM ${MACRO_TABLE} WHERE id = ?`,
     [id]
   );
   
@@ -43,7 +43,8 @@ export async function updateMacro(
   id: number, 
   name?: string, 
   description?: string | null,
-  volume?: number
+  volume?: number,
+  icon?: string | null
 ): Promise<number> {
   // Build dynamic query based on provided params
   const updateFields: string[] = [];
@@ -62,6 +63,11 @@ export async function updateMacro(
   if (volume !== undefined) {
     updateFields.push('volume = ?');
     params.push(volume);
+  }
+
+  if (icon !== undefined) {
+    updateFields.push('icon = ?');
+    params.push(icon);
   }
 
   // If no fields to update, return early

@@ -859,30 +859,36 @@ test("A GM can replace a combatant's plain conditions during a fight", async () 
   expect((await new RecordingEncounterEngine().dispatch(encounterRequest([conditions]), gm)).appliedEvents).toEqual([conditions]);
 });
 
-test("Grouping a combatant that has acted with members still waiting is refused by name until the round ends", async () => {
+test("In play every change of who shares a turn is refused by name while the turns are not all waiting or all finished", async () => {
   const engine = new RecordingEncounterEngine(encounterState([
     encounterEntity(0, { displayName: "Merchant", privateLabel: "Vampire" }), encounterEntity(1), encounterEntity(2), encounterEntity(3),
   ]));
   const send = (...commands: RosterRequest[]) => engine.dispatch(encounterRequest(commands.map(command =>
     ({ type: "roster", values: { expectedVersion: engine.snapshot().version, command } }))), gm);
+  const refused = async (reason: string, ...requests: RosterRequest[][]) => {
+    const before = engine.snapshot();
+    const saved = engine.snapshots.length;
+    for (const commands of requests) {
+      await expect(send(...commands)).rejects.toThrow(reason);
+      expect(engine.snapshot()).toEqual(before);
+      expect(engine.snapshots).toHaveLength(saved);
+    }
+  };
   const advance = () => engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
   await send({ type: "group", name: "Pack", memberIds: [2, 3], rollerId: 2 });
-  await advance();
-  const before = engine.snapshot();
-  const saved = engine.snapshots.length;
   const join: RosterRequest = { type: "join", groupId: 1, memberIds: [0] };
-  const horde: RosterRequest = { type: "group", name: "Horde", memberIds: [0, 2, 3], rollerId: 2 };
-  for (const commands of [[join], [horde], [{ type: "split", memberIds: [3] }, join]] satisfies RosterRequest[][]) {
-    await expect(send(...commands)).rejects.toThrow("Already acted this round: Vampire. Group them after the round ends.");
-    expect(engine.snapshot()).toEqual(before);
-    expect(engine.snapshots).toHaveLength(saved);
-  }
+  await refused("Vampire is acting now. Finish Vampire’s turn", [join], [{ type: "group", name: "Duo", memberIds: [0, 1], rollerId: 0 }]);
   await advance();
-  const pair = turnRequest(engine.snapshot(), null, [2, 3].map(() => ({ controllerUserIds: [], controllerRevision: 0 })));
-  await engine.dispatch(encounterRequest([pair], { baseVersion: engine.snapshot().version }), gm);
-  expect(engine.snapshot().currentRound).toBe(2);
-  await send(join);
-  expect(engine.snapshot().roster!.groups[0].memberIds).toEqual([2, 3, 0]);
+  await refused("Vampire has acted and Pack is waiting. Changing who shares these turns now would cost Pack a turn. Try again after Pack acts.",
+    [join], [{ type: "group", name: "Horde", memberIds: [0, 2, 3], rollerId: 2 }]);
+  // One refused step takes the whole request with it, the allowed split included.
+  await refused("Vampire has acted and Template 102 is waiting", [{ type: "split", memberIds: [3] }, join]);
+  await advance();
+  await refused("Pack is acting now. Finish Pack’s turn", [join], [{ type: "split", memberIds: [3] }],
+    [{ type: "editGroup", groupId: 1, memberIds: [3, 2] }]);
+  // Its name is not membership.
+  await send({ type: "editGroup", groupId: 1, name: "Wolves" });
+  expect(engine.snapshot().roster!.groups[0]).toMatchObject({ name: "Wolves", memberIds: [2, 3] });
 });
 
 test("An identity edit records the saved name, provenance and choice together, so a later template name cannot change its replay", async () => {

@@ -122,7 +122,8 @@ async function updateMacro(
   id: number, 
   name?: string, 
   description?: string | null,
-  volume?: number
+  volume?: number,
+  icon?: string | null
 ): Promise<void> {
   // Validate input
   if (!id || isNaN(id)) {
@@ -136,7 +137,7 @@ async function updateMacro(
   }
   
   // Ensure at least one field is being updated
-  if (name === undefined && description === undefined && volume === undefined) {
+  if (name === undefined && description === undefined && volume === undefined && icon === undefined) {
     throw new Error('No update parameters provided');
   }
   
@@ -146,7 +147,7 @@ async function updateMacro(
   }
   
   // Update the macro
-  const result = await macroModel.updateMacro(id, name, description, volume);
+  const result = await macroModel.updateMacro(id, name, description, volume, icon);
   
   if (result === 0) {
     throw new Error('No changes were made');

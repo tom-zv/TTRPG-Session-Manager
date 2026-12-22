@@ -13,6 +13,7 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
 import { boundNeris, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { turnLabel } from "src/test/turnLabel.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -97,7 +98,7 @@ test("a phone player inspects the redacted row and returns focus, with no HP con
   renderPlayer();
   await sheetButton();
   expect(screen.queryByRole("separator")).toBeNull();
-  expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
+  expect(screen.getByText(turnLabel("Current turn", "Hidden combatant"))).toBeVisible();
   expect(screen.queryByText(/Invisible foe/)).toBeNull();
   const row = goblinRow();
   expect(screen.queryByLabelText("HP amount")).toBeNull();
@@ -124,7 +125,7 @@ test("the phone Board shows the acting player's HP once, on the roster row, and 
   renderPlayer();
   await sheetButton();
   const strip = screen.getByRole("banner");
-  expect(within(strip).getByText("Your turn " + pc.name)).toBeVisible();
+  expect(within(strip).getByText(turnLabel("Your turn", pc.name))).toBeVisible();
   expect(within(strip).getByRole("button", { name: /End (My )?Turn/i })).toBeVisible();
   expect(strip).not.toHaveTextContent(/HP\s*12\/24|Temp\s*4|AC\s*\d/);
   expect(document.querySelector("[data-entity-instance-id=\"3\"]")).toHaveTextContent(/HP\s*12\s*\/\s*24.*Temp\s*4.*AC\s*12/);
@@ -144,7 +145,7 @@ test("the drawer stays on the inspected combatant through a turn advance and red
     encounterId: encounter.id, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents: [event],
   }));
   operate(42, { type: "nextTurn", values: {} });
-  await waitFor(() => expect(screen.queryByText("Current turn Hidden combatant")).toBeNull());
+  await waitFor(() => expect(screen.queryByText(turnLabel("Current turn", "Hidden combatant"))).toBeNull());
   expect(drawer).toBeInTheDocument();
   operate(43, { type: "setHidden", values: { targetId: 4, hidden: true } });
   await screen.findByText(/Some targets are no longer available/);
@@ -234,7 +235,7 @@ test("on a drop and empty board, Spells stays mounted and paused until the watch
   act(() => socket().serverConnect());
   try {
     expect(await screen.findByText("27 / 40")).toBeVisible();
-    expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
+    expect(screen.getByText(turnLabel("Current turn", "Hidden combatant"))).toBeVisible();
     expect(screen.getByText(/Changes paused\./)).toBeVisible();
     expect(spend()).toBeDisabled();
     expect(spells).toBeVisible();
@@ -589,7 +590,7 @@ test("a fast return to another owned turn ignores the second click but accepts f
   act(() => socket().serverEmit("encounter:operation", {
     encounterId: 7, version: 42, operationId: "turn", appliedEvents: [{ type: "nextTurn", values: {} }],
   }));
-  await screen.findByText("Your turn Second");
+  await screen.findByText(turnLabel("Your turn", "Second"));
   await waitFor(() => expect(end).toBeEnabled());
   fireEvent.click(end, { detail: 2 });
   expect(socket().emitsOf("encounter:request")).toHaveLength(1);
@@ -668,7 +669,7 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
       } : {});
       alertOperation(42, "nextTurn");
     }
-    if (type === "nextTurn") await screen.findByText("Current turn Goblin");
+    if (type === "nextTurn") await screen.findByText(turnLabel("Current turn", "Goblin"));
     else await screen.findByRole("button", { name: /^End .*turn$/i });
     expect(vibrate).not.toHaveBeenCalledWith(100);
   } finally {
@@ -785,7 +786,7 @@ test.each([390, 1440])("at %ipx an open card and the Grave follow a disguise, it
     displayName: "Mimic", displayNameSource: "explicit" });
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
   renderPlayer();
-  await screen.findByText("Current turn Hidden combatant");
+  await screen.findByText(turnLabel("Current turn", "Hidden combatant"));
   let version = board.version;
   const send = (type: string, values: object) => act(() => socket().serverEmit("encounter:operation", {
     encounterId: encounter.id, operationId: `op-${++version}`, version, createdAt: encounter.createdAt, appliedEvents: [{ type, values }],
@@ -847,7 +848,7 @@ test.each([390, 1366])("at %i the roster follows only visible turns until scroll
   rows.scrollTop = 120;
   fireEvent.scroll(rows);
   advance(44);
-  expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
+  expect(screen.getByText(turnLabel("Current turn", "Hidden combatant"))).toBeVisible();
   expect(rows.scrollTop).toBe(120);
   advance(45);
   expect(rows.scrollTop).toBe(80);
@@ -933,7 +934,7 @@ test.each(["sheet", "drawer", "draft"])("an advance leaves the list alone during
   }
   advance(42);
   expect(rows.scrollTop).toBe(0);
-  expect(screen.getByText(/^Your turn /)).toBeInTheDocument();
+  expect(screen.getByText(turnLabel("Your turn"))).toBeInTheDocument();
 });
 
 test("desktop explains lost access and forgets the previous reading position", async () => {
@@ -982,7 +983,7 @@ test("an empty initiative has no active entity, distinct from an unseen actor", 
 
 test("jumping to a named successor pauses following without selecting it", async () => {
   renderPlayer();
-  const next = await screen.findByText("You're next " + pc.name);
+  const next = await screen.findByText(turnLabel("You're next", pc.name));
   const rows = document.querySelector<HTMLElement>("[data-player-rows]")!;
   const own = rows.querySelector<HTMLElement>('[data-entity-instance-id="3"]')!;
   vi.spyOn(own, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 200, 300, 50));

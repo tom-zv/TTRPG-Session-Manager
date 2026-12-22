@@ -21,12 +21,14 @@ import targetStyles from "./TargetBar.module.css";
 import styles from "./GroupRow.module.css";
 
 type Slot = { group?: TurnGroup; members: DnD5eEntity[] };
-/** `share` opens the reviewed changes of preparation in place of the live board's direct ones. */
 export type RosterContext = {
   version: number; slots: Slot[]; index: number;
   /** The board itself, for changes that move whole turns or show what they lead to. */
   encounter?: DnD5eEncounter;
-  prep?: { facts: PrepFacts | undefined; share: (request: SharedTurnRequest) => void };
+  /** Opens the review of who shares a turn. Nothing about membership is sent without it. */
+  share: (request: SharedTurnRequest) => void;
+  /** Preparation, with the Dexterity it knows. */
+  prep?: { facts: PrepFacts | undefined };
 };
 
 export function rosterSlots(ordered: DnD5eEntity[], groups: TurnGroup[] = []): Slot[] {
