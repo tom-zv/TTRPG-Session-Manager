@@ -151,3 +151,14 @@ span.microBadge {
     width: var(--control-h-lg);
   }
 }
+
+/* The GM reader's counter cards: a 14px name over a 12px recharge line, as the study's pools. */
+:global([data-gm-reader="true"]) .pipLabel {
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+:global([data-gm-reader="true"]) .pipDetail {
+  color: var(--enc-muted);
+  line-height: 1.4;
+}

@@ -7,6 +7,12 @@ import { createContext } from "react";
 export const GmReaderContext = createContext(false);
 
 /**
+ * True inside the player's encounter sheet (desktop pane and phone). It selects the flat rows of the player board
+ * study; Compendium hosts and the GM reader leave it false.
+ */
+export const PlayerReaderContext = createContext(false);
+
+/**
  * Called as a focused typed-amount field leaves the page (its sheet was replaced, for instance by a turn change).
  * The rest of an amount being typed must not reach the board (0 jumps, Enter presses whatever has focus), so its
  * digits, Backspace, Enter and any held key are dropped briefly. Every other fresh key press is a shortcut the user

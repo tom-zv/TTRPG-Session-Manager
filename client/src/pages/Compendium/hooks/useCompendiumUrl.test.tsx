@@ -134,25 +134,15 @@ describe("E24: a declined leave puts the browser history back as it was", () => 
     await traverse(1, address(3), () => expect(mayLeave).toHaveBeenCalledTimes(2));
   });
 
-  test("a followed link, declined: the browser steps back off it, and Back then reaches the entry before the editor", async () => {
+  test.each([
+    { action: "push", follow: (navigate: Hook["navigate"]) => navigate(address(4)) },
+    { action: "replace", follow: (navigate: Hook["navigate"]) => navigate(address(4), { replace: true }) },
+  ])("declined $action link restores the editor's entry and Back reaches the previous record", async ({ follow }) => {
     const mayLeave = vi.fn<LeaveGuard>();
     const { result, rerender } = await renderOnHistory(mayLeave);
     rerender({ guarded: true });
 
-    await act(async () => result.current.navigate(address(4)));
-    expect(mayLeave).toHaveBeenCalledTimes(1);
-    await stay(mayLeave, result, 3);
-    expect(position()).toBe(2);
-
-    await traverse(-1, address(2), () => expect(mayLeave).toHaveBeenCalledTimes(2));
-  });
-
-  test("a leave that replaced the editor's entry, declined: the editor's address is written back in place", async () => {
-    const mayLeave = vi.fn<LeaveGuard>();
-    const { result, rerender } = await renderOnHistory(mayLeave);
-    rerender({ guarded: true });
-
-    await act(async () => result.current.navigate(address(4), { replace: true }));
+    await act(async () => follow(result.current.navigate));
     expect(mayLeave).toHaveBeenCalledTimes(1);
     await stay(mayLeave, result, 3);
     expect(position()).toBe(2);

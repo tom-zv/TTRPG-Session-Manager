@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FiCheck, FiEye, FiMinus, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
@@ -22,6 +22,7 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { chargeCounter } from "../play/ResourceCounter.js";
+import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
@@ -168,8 +169,10 @@ function AttunementForm({ row, command, ending, onClose }: { row: PcInventoryRow
 
 /** Sets the current charges on one copy; opened from the row's menu. */
 function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => void }) {
-  const { sheet } = usePcSheetAdapter();
+  const { sheet, context } = usePcSheetAdapter();
   const command = useCommand();
+  // The form outlives the menu that opened it, so it asks again before it sends.
+  const allowed = canRun(context, "setCharges");
   const capacity = chargeCapacity(row);
   const current = row.copy?.charges?.current ?? capacity;
   const [amount, setAmount] = useState(String(current));
@@ -185,7 +188,7 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
   return (
     <form ref={formRef} className={styles.inlineForm} aria-label={`Set charges for ${row.name}`} onSubmit={async event => {
       event.preventDefault();
-      if (!amount.trim() || !Number.isInteger(newValue) || newValue < 0 || newValue > capacity) return;
+      if (!allowed || !amount.trim() || !Number.isInteger(newValue) || newValue < 0 || newValue > capacity) return;
       const result = await command.submit({ kind: "setCharges", rowId: row.rowId, current: newValue, expected: { inventory: sheet.inventory.revision } }, {
         describe: isStack ? () => `Set one copy of ${row.name} to ${newValue} of ${capacity} charges.` : describe,
         current: describe,
@@ -196,7 +199,7 @@ function SetChargesForm({ row, onClose }: { row: PcInventoryRow; onClose: () => 
         Current charges
         <input type="number" min={0} max={capacity} value={amount} onChange={event => setAmount(event.target.value)} />
       </label>
-      <Button type="submit" size="sm" variant="primary" disabled={command.locked || newValue === current}>Apply</Button>
+      <Button type="submit" size="sm" variant="primary" disabled={!allowed || command.locked || newValue === current}>Apply</Button>
       <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
       <CommandNote command={command} />
     </form>
@@ -412,14 +415,14 @@ type RowForm =
  * When a linked item's charges come back ("Recharges 1d6 + 1 at dawn"), from the item's page. Mounted
  * only for a row whose link the viewer sees (as its name's link is), so a hidden item shows nothing.
  */
-function RechargeHint({ itemId }: { itemId: number }) {
+function RechargeHint({ itemId, after = false }: { itemId: number; after?: boolean }) {
   const viewer = useItemViewer();
   const query = useQuery({
     ...itemDetailQuery(viewer ?? { userId: 0, isGm: false, campaignId: null }, itemId),
     enabled: viewer !== null && canReadItems(viewer),
   });
   const recharge = query.data ? formatRecharge(query.data.details) : null;
-  return recharge ? <span className={styles.rechargeHint}>Recharges {recharge}</span> : null;
+  return recharge ? <span className={styles.rechargeHint}>{after && " · "}Recharges {recharge}</span> : null;
 }
 
 /** Charges on an item row: pips for small pools, a counter for large ones, one spend for a stack; then when they come back. */
@@ -441,7 +444,9 @@ function Charges({ row }: { row: PcInventoryRow }) {
     return value ? `${label}: ${value.current} of ${value.capacity} left.` : `${row.name} is no longer in inventory.`;
   };
   const spend = (from: PcSheet): PcSheetCommand => ({ kind: "spendCharge", rowId: row.rowId, amount: 1, expected: { inventory: from.inventory.revision } });
-  const hint = row.itemId !== undefined && row.item && !row.item.hidden && <RechargeHint itemId={row.itemId} />;
+  const gm = useContext(GmReaderContext);
+  const player = useContext(PlayerReaderContext);
+  const hint = !gm && !player && row.itemId !== undefined && row.item && !row.item.hidden && <RechargeHint itemId={row.itemId} />;
   if (row.copy?.charges || row.quantity <= 1) {
     return (
       <div className={styles.chargeLine}>
@@ -528,11 +533,14 @@ function RowRules({ row }: { row: PcInventoryRow }) {
 
 function InventoryRow({
   row,
+  groupSaysEquipped,
   inventoryEdit,
   onGone,
   onInventoryError,
 }: {
   row: PcInventoryRow;
+  /** The row sits under an Equipped or Pack heading. */
+  groupSaysEquipped: boolean;
   inventoryEdit?: InventoryWriter;
   onGone: () => void;
   onInventoryError: (message: string) => void;
@@ -633,6 +641,23 @@ function InventoryRow({
       : "Requires attunement";
   const qtyMode = inventoryEdit && !tracked ? quantityControlMode(row) : "none";
   const isEditing = form?.kind === "edit" && Boolean(inventoryEdit);
+  // The GM reader writes a row's state as plain words, not badges: under a charged item's name, else at the row's end.
+  const gm = useContext(GmReaderContext);
+  const player = useContext(PlayerReaderContext);
+  const plain = gm || player;
+  const charged = isCharged(row);
+  const gmState = plain ? [
+    !charged && row.quantity > 1 && !inventoryEdit ? `× ${row.quantity}` : undefined,
+    row.equipped && !inventoryEdit && !groupSaysEquipped ? "Equipped" : undefined,
+    copy.attuned ? "Attuned" : attunable ? (row.attunement?.optional ? "Attunable (opt.)" : "Attunable") : undefined,
+    row.item?.hidden ? "Hidden" : undefined,
+  ].filter(Boolean).join(" · ") : "";
+  // A charged item's line also says when its charges return, where the linked item records that.
+  const gmRecharge = plain && charged && row.itemId !== undefined && row.item && !row.item.hidden
+    ? <RechargeHint itemId={row.itemId} after={gmState !== ""} /> : null;
+  const gmWords = (gmState || gmRecharge) && (
+    <small className={styles.gmState} title={!copy.attuned && attunable ? attunableTitle : undefined}>{gmState}{gmRecharge}</small>
+  );
 
   return (
     <li
@@ -654,16 +679,22 @@ function InventoryRow({
       ) : (
         <>
           <div className={styles.rowLine}>
-            <span className={styles.rowName}><RowName row={row} /></span>
-            {copy.attuned && <MicroBadge tone="accent">Attuned</MicroBadge>}
-            {!copy.attuned && attunable && (
+            {plain ? (
+              <span className={styles.gmLead}>
+                <span className={styles.rowName}><RowName row={row} /></span>
+                {charged && gmWords}
+              </span>
+            ) : <span className={styles.rowName}><RowName row={row} /></span>}
+            {!plain && copy.attuned && <MicroBadge tone="accent">Attuned</MicroBadge>}
+            {!plain && !copy.attuned && attunable && (
               <MicroBadge tone="neutral" title={attunableTitle}>
                 {row.attunement?.optional ? "Attunable (opt.)" : "Attunable"}
               </MicroBadge>
             )}
-            {row.item?.hidden && <MicroBadge tone="neutral">Hidden</MicroBadge>}
-            {row.equipped && !inventoryEdit && <MicroBadge tone="accent">Equipped</MicroBadge>}
+            {!plain && row.item?.hidden && <MicroBadge tone="neutral">Hidden</MicroBadge>}
+            {!plain && row.equipped && !inventoryEdit && <MicroBadge tone="accent">Equipped</MicroBadge>}
             <span className={styles.rowControls}>
+              {!charged && gmWords}
               {inventoryEdit && isEquippable(row) && (
                 <button
                   type="button"
@@ -714,7 +745,7 @@ function InventoryRow({
                   ×{row.quantity}
                 </button>
               ) : (
-                row.quantity > 1 && <span className={styles.quantity}>×{row.quantity}</span>
+                (!plain || charged) && row.quantity > 1 && <span className={styles.quantity}>×{row.quantity}</span>
               )}
               {menu.length > 0 && <ActionMenu floating label={`More actions for ${row.name}`} items={menu} triggerRef={triggerRef} />}
             </span>
@@ -779,7 +810,8 @@ function Attunement() {
 /** Gear: purse, attunement and inventory with modular views and in-place edits. */
 export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
   const [query, setQuery] = usePcSheetFrameState("gear.q", "");
-  const [groupBy, setGroupBy] = usePcSheetFrameState<GearGroupBy>("gear.group", "type");
+  const player = useContext(PlayerReaderContext);
+  const [groupBy, setGroupBy] = usePcSheetFrameState<GearGroupBy>("gear.group", player ? "carried" : "type");
   const [sortBy, setSortBy] = usePcSheetFrameState<GearSortBy>("gear.sort", "name");
   const [filter, setFilter] = usePcSheetFrameState<GearFilter>("gear.filter", "all");
   const [adding, setAdding] = useState(false);
@@ -809,14 +841,24 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
 
   const needle = query.trim().toLocaleLowerCase();
   const filtered = items.filter(row => matchesGearFilter(row, filter) && matchesGearSearch(row, needle));
+  // The GM reader lists charged items first, in their own cards (study 05-pc-inspector). Search, filter and sort apply
+  // to both lists, so the field sits above them and stays put while typing.
+  const gm = useContext(GmReaderContext);
+  const chargedTotal = gm ? items.filter(isCharged).length : 0;
+  const chargedRows = gm ? groupGearRows(filtered.filter(isCharged), "flat", sortBy)[0]?.items ?? [] : [];
+  const listed = gm ? filtered.filter(row => !isCharged(row)) : filtered;
+  const listedTotal = items.length - chargedTotal;
+  const narrowed = needle !== "" || filter !== "all";
+  const counted = (shown: number, total: number) =>
+    `${gm && narrowed ? `${shown} of ` : ""}${total} ${total === 1 ? "item" : "items"}`;
   // Read here so the groups and the custom item selects follow the GM's terms once they load.
   useVocabulary();
   const categories = currentTerms("itemCategory");
-  const groups = groupGearRows(filtered, groupBy, sortBy,
+  const groups = groupGearRows(listed, groupBy, sortBy,
     category => categories.find(term => term.code.toLowerCase() === category.toLowerCase())?.label);
 
   const viewItems: ActionMenuItem[] = [
-    ...GROUP_MODES.map((mode, index) => ({
+    ...(player ? ["carried" as const, ...GROUP_MODES] : GROUP_MODES).map((mode, index) => ({
       label: GEAR_GROUP_LABELS[mode],
       sectionLabel: index === 0 ? "Group by" : undefined,
       icon: selectedIcon(mode === groupBy),
@@ -836,107 +878,139 @@ export function GearTab({ layout, inventoryEdit: editing }: GearTabProps) {
     })),
   ];
 
+  const holdings = (
+    <div className={styles.top}>
+      <Purse />
+      <Attunement />
+    </div>
+  );
+  const rowsOf = (rows: PcInventoryRow[]) => (
+    <ul className={styles.rows}>
+      {rows.map(row => (
+        <InventoryRow
+          key={row.rowId}
+          row={row}
+          groupSaysEquipped={groupBy === "carried"}
+          inventoryEdit={inventoryEdit}
+          onGone={focusSurvivor}
+          onInventoryError={setInventoryError}
+        />
+      ))}
+    </ul>
+  );
+
+  const finder = (
+    <>
+      <div className={styles.toolbar} role="search" aria-label="Find inventory items">
+        <div className={styles.searchField}>
+          <FiSearch aria-hidden="true" />
+          <input
+            type="search"
+            className={styles.search}
+            aria-label="Search inventory"
+            placeholder="Search items"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+          />
+        </div>
+        {filter !== "all" && (
+          <button
+            type="button"
+            className={styles.activeFilter}
+            aria-label={`Clear ${GEAR_FILTER_LABELS[filter]} filter`}
+            onClick={() => setFilter("all")}
+          >
+            <span>{GEAR_FILTER_LABELS[filter]}</span>
+            <FiX aria-hidden="true" />
+          </button>
+        )}
+        <ActionMenu
+          floating
+          label={`Gear view: ${GEAR_GROUP_LABELS[groupBy]}`}
+          icon={<FiEye aria-hidden="true" />}
+          triggerClassName={`btn btn-icon btn-ghost ${styles.viewTrigger}`}
+          items={viewItems}
+        />
+        {inventoryEdit && (
+          <Button
+            size="sm"
+            variant={adding ? "primary" : "secondary"}
+            className={styles.addButton}
+            data-add-item
+            aria-expanded={adding}
+            onClick={() => {
+              setInventoryError(undefined);
+              setAdding(open => !open);
+            }}
+          >
+            <FiPlus aria-hidden="true" />
+            Add item
+          </Button>
+        )}
+      </div>
+      {inventoryError && (
+        <div className={styles.errorBanner} role="alert">
+          <span>{inventoryError}</span>
+          <Button size="sm" variant="ghost" onClick={() => setInventoryError(undefined)}>Dismiss</Button>
+        </div>
+      )}
+      {adding && inventoryEdit && (
+        <AddItemPanel inventoryEdit={inventoryEdit} onClose={() => setAdding(false)} />
+      )}
+    </>
+  );
+
   return (
     <div ref={gearRef} className={styles.gear} data-layout={layout}>
-      <div className={styles.top}>
-        <Purse />
-        <Attunement />
-      </div>
+      {!gm && !player && holdings}
+      {(gm || player) && <div className={styles.finder}>{finder}</div>}
+      {chargedRows.length > 0 && (
+        <SheetSection
+          title="Charged items"
+          className={styles.chargedItems}
+          aside={narrowed ? <span className={styles.total}>{counted(chargedRows.length, chargedTotal)}</span> : undefined}
+        >
+          {rowsOf(chargedRows)}
+        </SheetSection>
+      )}
       <SheetSection
         title="Inventory"
         className={styles.inventory}
-        aside={items.length > 0 ? <span className={styles.total}>{items.length} {items.length === 1 ? "item" : "items"}</span> : undefined}
+        aside={items.length > 0 ? (
+          <span className={styles.total}>
+            {counted(listed.length, listedTotal)}{gm && !inventoryEdit ? " · Managed by player" : ""}
+          </span>
+        ) : undefined}
       >
-        <div className={styles.toolbar} role="search" aria-label="Find inventory items">
-          <div className={styles.searchField}>
-            <FiSearch aria-hidden="true" />
-            <input
-              type="search"
-              className={styles.search}
-              aria-label="Search inventory"
-              placeholder="Search items"
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-            />
-          </div>
-          {filter !== "all" && (
-            <button
-              type="button"
-              className={styles.activeFilter}
-              aria-label={`Clear ${GEAR_FILTER_LABELS[filter]} filter`}
-              onClick={() => setFilter("all")}
-            >
-              <span>{GEAR_FILTER_LABELS[filter]}</span>
-              <FiX aria-hidden="true" />
-            </button>
-          )}
-          <ActionMenu
-            floating
-            label={`Gear view: ${GEAR_GROUP_LABELS[groupBy]}`}
-            icon={<FiEye aria-hidden="true" />}
-            triggerClassName={`btn btn-icon btn-ghost ${styles.viewTrigger}`}
-            items={viewItems}
-          />
-          {inventoryEdit && (
-            <Button
-              size="sm"
-              variant={adding ? "primary" : "secondary"}
-              className={styles.addButton}
-              data-add-item
-              aria-expanded={adding}
-              onClick={() => {
-                setInventoryError(undefined);
-                setAdding(open => !open);
-              }}
-            >
-              <FiPlus aria-hidden="true" />
-              Add item
-            </Button>
-          )}
-        </div>
-        {inventoryError && (
-          <div className={styles.errorBanner} role="alert">
-            <span>{inventoryError}</span>
-            <Button size="sm" variant="ghost" onClick={() => setInventoryError(undefined)}>Dismiss</Button>
-          </div>
-        )}
-        {adding && inventoryEdit && (
-          <AddItemPanel inventoryEdit={inventoryEdit} onClose={() => setAdding(false)} />
-        )}
+        {!gm && !player && finder}
         <div className={styles.listScroll}>
           {items.length === 0 ? (
             <div className={styles.emptyState}>
               <p className={styles.muted}>No items in inventory yet.</p>
             </div>
-          ) : groups.length === 0 ? (
+          ) : filtered.length === 0 ? (
             <div className={styles.emptyState}>
               <p className={styles.muted}>No items match.</p>
               {filter !== "all" && (
                 <Button size="sm" variant="ghost" onClick={() => setFilter("all")}>Show all items</Button>
               )}
             </div>
+          ) : listed.length === 0 ? (
+            (needle || filter !== "all") && <p className={styles.muted}>Matches are under Charged items.</p>
           ) : (
             <div className={styles.groups}>
               {groups.map(group => (
                 <section key={group.key} className={styles.group} aria-label={group.label || undefined}>
                   {group.label && <h4 className={styles.groupHeading}>{group.label}</h4>}
-                  <ul className={styles.rows}>
-                    {group.items.map(row => (
-                      <InventoryRow
-                        key={row.rowId}
-                        row={row}
-                        inventoryEdit={inventoryEdit}
-                        onGone={focusSurvivor}
-                        onInventoryError={setInventoryError}
-                      />
-                    ))}
-                  </ul>
+                  {rowsOf(group.items)}
                 </section>
               ))}
             </div>
           )}
         </div>
       </SheetSection>
+      {(gm || player) && holdings}
+      {player && <p className={styles.playerHint}>Manage inventory in Compendium.</p>}
     </div>
   );
 }

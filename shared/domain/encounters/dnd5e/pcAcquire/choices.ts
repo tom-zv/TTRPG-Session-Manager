@@ -1,0 +1,159 @@
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcFeatureChoice, PcOrigin, PcOriginRef, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { PC_SKILL_ABILITIES } from "../pcSheet.js";
+import { pcHoldsExpertise, pcHoldsTraining, pcSaveOf, pcSkillOf, pcTrainingIdentity, pcTypedTraining } from "../pcTraining.js";
+import {
+  backgroundCustomOf, CLASS_KINDS, isPcBuildOriginRef, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner, pcBuildOrigins,
+  pcOriginAt, selectionsOf,
+} from "./origins.js";
+import { autoPicked, inSelected, pcBranchChoices, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
+import { speciesReplaced } from "./lineage.js";
+import { dragonmarkAbility, spellOffered } from "./casting.js";
+import { hasGrantMark } from "./marks.js";
+
+// ─── Asked choices ────────────────────────────────────────────────────────────
+
+/** A skill by name or typed answer (`skill:arcana`). */
+export const skillOf = (value: string) => pcSkillOf(value.replace(/^skill:/i, ""));
+
+/**
+ * The skills a choice of Expertise may raise (N2): those the character is proficient in, and those at Expertise set by
+ * hand (as on a character built before the choice existed), so a held Expertise can be named as the answer, leaving out
+ * every skill another answer claims for Expertise: a feature's, or a class's, subclass's, species' or background's stored
+ * one, even before its rank is raised (a claim stored by the same save, 10cut-A1, A3). `asker` is who asks: a feature's
+ * own answers are offered again, and an origin's answers to `choiceKeys` (the choice asking, and the others its request
+ * answers, which the plan judges in order). `granted` are the skills the asking plan gives before the choice (a feat's
+ * own skill pick): they count as held, and a claim elsewhere still leaves them out (10cut-A3).
+ */
+export function pcExpertiseSkills(build: PcBuild, asker?: PcOriginRef, choiceKeys?: string | readonly string[], granted: Iterable<PcSkill> = []): Set<PcSkill> {
+  const answers = [
+    ...build.features.flatMap(feature => feature.choices.map(choice => ({ ref: `feature:${feature.id}` as const, choice }))),
+    ...pcBuildOrigins(build).flatMap(({ ref, origin }) => isPcBuildOriginRef(ref) ? (origin.choices ?? []).map(choice => ({ ref, choice })) : []),
+  ];
+  const keys = new Set(typeof choiceKeys === "string" ? [choiceKeys] : choiceKeys);
+  const own = (ref: PcOriginRef, key: string) => ref === asker && (ref.startsWith("feature:") || keys.has(key));
+  const claimed = new Set(answers.filter(({ ref, choice }) => choice.rank === "expertise" && !own(ref, choice.key))
+    .flatMap(({ choice }) => choice.selections.flatMap(selection => skillOf(selection.key) ?? [])));
+  const given = new Set(granted);
+  return new Set((Object.keys(PC_SKILL_ABILITIES) as PcSkill[]).filter(skill => {
+    const rank = build.skills[skill]?.rank;
+    return (rank === "proficient" || rank === "expertise" || given.has(skill)) && !claimed.has(skill);
+  }));
+}
+
+/** The skill an Expertise answer names, plain (`stealth`) or typed (`skill:stealth`). */
+export const pcExpertiseSkillOf = (key: string): PcSkill | undefined => skillOf(key);
+
+/**
+ * Whether an Expertise choice offers a value: a skill among `eligible` (pcExpertiseSkills), or a tool the character
+ * holds or this plan gives (`toolsGiven`, by name), as the plan judges it. `own` are the values the edited answer already
+ * holds, which stay offered.
+ */
+export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<PcSkill>, build: PcBuild, toolsGiven: readonly string[] = [], own: readonly string[] = []): boolean {
+  const typed = pcTypedTraining(value);
+  if (typed?.category === "tool") {
+    const identity = pcTrainingIdentity("tool", typed.key);
+    // A tool already at Expertise is not raised again, unless the answer being edited is the one that raised it (09-R5).
+    if (pcHoldsExpertise(build, "tool", typed.key) && !own.includes(value.value)) return false;
+    return pcHoldsTraining(build, "tool", typed.key) || toolsGiven.some(name => pcTrainingIdentity("tool", name) === identity);
+  }
+  if (typed && typed.category !== "skill") return false;
+  const skill = skillOf(value.value);
+  return skill !== undefined && eligible.has(skill);
+}
+
+/**
+ * The choices that can be answered at the context's level. A class asks either its starting or its
+ * multiclass questions.
+ */
+export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcquireContext): PcCatalogChoice[] {
+  const entry = owningClass(option, context);
+  const classLevel = context.classLevel ?? entry?.level;
+  const limit = CLASS_KINDS.includes(option.kind) && classLevel !== undefined ? classLevel : context.characterLevel;
+  const starting = isStartingClass(option, context.build, entry);
+  const custom = backgroundCustomOf(option, context.build);
+  // A group's question comes first; then only the selected alternative's choices, less the picks it makes itself (14b).
+  const selected = selectedBranches(option, context);
+  const replaced = option.kind === "species" ? speciesReplaced(option, context) : undefined;
+  const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !replaced?.has(choice.key));
+  // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
+  const reached = [...pcBranchChoices(option), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
+    && !(custom && pcChoiceReplacedByCustom(option, choice, custom))
+    && (choice.kind === "spell" ? spellOffered(option, choice, selected, context, limit) : choice.level === undefined || choice.level <= limit)
+    && !("context" in choice && (choice.context === "starting" || choice.context === "multiclass") && (choice.context === "starting") !== starting));
+  if (context.answered) return reached;
+  const owner = pcAcquireOwner(option, context);
+  const marks = owner ? pcOriginAt(context.build, owner)?.applied : undefined;
+  return reached.map(choice => {
+    if (choice.kind !== "ability") return choice;
+    const dragonmark = option.kind === "feat" && choice.key === "dragonmark-ability";
+    if (!dragonmark && choice.linkedSave !== "untrained") return choice;
+    const casting = dragonmark ? dragonmarkAbility(context) : undefined;
+    const values = choice.values.filter(({ value }) => {
+      const ability = pcSaveOf(value);
+      if (!ability) return false;
+      if (marks?.includes(`choice.${choice.key}.${ability}`)) return true;
+      return dragonmark ? ability === casting : !pcHoldsTraining(context.build, "save", ability);
+    });
+    return { ...choice, values, ...(dragonmark && !values.length ? { label: "Resolve your Dragonmark feat’s spellcasting ability first" } : {}) };
+  });
+}
+
+/** The fixed proficiency a substitute choice names by `grantId`. */
+export function substitutePrimary(option: PcCatalogOptionDetail, grantId: string): PcCatalogProficiency | undefined {
+  const { metadata } = option;
+  return [...metadata.proficiencies ?? [], ...metadata.startingProficiencies ?? [], ...metadata.multiclassProficiencies ?? []]
+    .find(entry => entry.grantId === grantId);
+}
+
+/**
+ * Whether a substitute is asked (policy 1): the character holds the primary and this option did not give it. Once the
+ * option gave it (`grant.<grantId>`), reopening asks nothing; a primary held before stays the trigger.
+ */
+export function substituteOpen(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
+  const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
+  return pcHoldsTraining(build, primary.kind, primary.value || primary.label) && !(primary.grantId && hasGrantMark(marks, primary.grantId));
+}
+
+/** Whether a substitute the owner answered stays its own while its trigger is gone: the option did not give the primary itself. */
+export function keptSubstitute(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
+  const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
+  return !(primary.grantId && hasGrantMark(marks, primary.grantId));
+}
+
+/**
+ * The substitute choices asked now, by key (policy 1, 15): one per named fixed grant the character held before this option
+ * gave it. Each takes one untrained value of its own destination, and two slots never take the same value. Step 09 shows
+ * these and leaves the closed ones out; the plan ignores an answer to a closed one.
+ */
+export function pcOpenSubstitutes(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] {
+  const owner = pcAcquireOwner(option, context);
+  return pcAcquireChoices(option, context).flatMap(choice => {
+    if (choice.kind !== "proficiency" || !choice.substituteFor) return [];
+    const primary = substitutePrimary(option, choice.substituteFor);
+    return primary && substituteOpen(context.build, owner, primary) ? [choice.key] : [];
+  });
+}
+
+/**
+ * The substitute choices the owner answered whose trigger is gone (policy 1, 15-R3): the character no longer holds the
+ * primary. The accepted pick stays the owner's (claims, removal and Undo still read it) until the player changes or
+ * releases it; step 09 flags these keys for review instead of swapping the pick. A new pick still needs an open trigger.
+ */
+export function pcSubstitutesForReview(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] {
+  const owner = pcAcquireOwner(option, context);
+  const answers = context.selections ?? ownerFeature(context.build, owner)?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(context.build, owner)?.choices : undefined) ?? [];
+  return pcAcquireChoices(option, { ...context, answered: true }).flatMap(choice => {
+    if (choice.kind !== "proficiency" || !choice.substituteFor || selectionsOf(choice, answers).length === 0) return [];
+    const primary = substitutePrimary(option, choice.substituteFor);
+    return primary && !substituteOpen(context.build, owner, primary) && keptSubstitute(context.build, owner, primary) ? [choice.key] : [];
+  });
+}
+
+/** A manual choice's typed answers: the request's selections, else the origin's `choice.<key>.<text>` marks. */
+export function typedAnswers(choice: PcCatalogChoice, selections: PcFeatureChoice[], origin: PcOrigin | undefined): string[] {
+  const answered = selectionsOf(choice, selections).map(selection => selection.label || selection.key);
+  if (answered.length > 0) return answered;
+  const prefix = `choice.${choice.key}.`;
+  return (origin?.applied ?? []).filter(mark => mark.startsWith(prefix)).map(mark => mark.slice(prefix.length));
+}

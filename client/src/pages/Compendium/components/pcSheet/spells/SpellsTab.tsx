@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FiSearch } from "react-icons/fi";
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdChevronRight, MdExpandMore } from "react-icons/md";
 import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
@@ -9,16 +10,19 @@ import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
-import { recoveryLabel } from "../play/PlayTab.js";
+import { GmSlotBand, recoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
-import { SheetSpellText, SpellActionName } from "../play/SpellActionPreview.js";
+import { SheetSpellText, SpellActionName, useCatalogCastingTime } from "../play/SpellActionPreview.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
+import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
+import { PlayerSlotRecovery, PlayerSlots } from "../ui/PlayerSlots.js";
 import { itemSpellGroups, ItemSpellList } from "../gear/ItemSpells.js";
 import { useCommand } from "../useCommand.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { QuickAddSpell } from "./QuickAddSpell.js";
 import { SpellListEditor } from "./SpellListEditor.js";
+import rows from "../ui/playerRows.module.css";
 import styles from "./SpellsTab.module.css";
 
 /** "status" splits ready vs Spellbook/Unprepared; "level" groups by collapsible spell levels. */
@@ -42,6 +46,14 @@ const compareSpells = (sort: SpellSortMode) => (a: PcSpellView, b: PcSpellView) 
 };
 
 const levelHeading = (level: number) => (level === 0 ? "Cantrips" : `Level ${level}`);
+
+/** The GM reader's line under a name: "L1 · Reaction · Self", or "Action · 90 ft." for a cantrip. */
+function timingLine(spell: PcSpellView, castingTime: string | undefined, withRange = true) {
+  const time = castingTime?.split(",")[0].trim().replace(/^1\s+/, "");
+  const range = spell.details?.range?.replace(/(\d)[ -](?:feet|foot)\b/i, "$1 ft.");
+  const line = [spell.level > 0 ? `L${spell.level}` : undefined, time && time[0].toUpperCase() + time.slice(1), withRange && range].filter(Boolean).join(" · ");
+  return line || "Cantrip";
+}
 
 /** A short marker; the full word stays in the accessible text and the tooltip. */
 function SpellMarker({ short, full, tone }: { short: string; full: string; tone?: "accent" | "info" | "success" }) {
@@ -147,6 +159,17 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
   const uncastableTitle = !spell.eligible
     ? "Reference only — no casting resource on this source"
     : `No level ${spell.level}+ spell slot remaining`;
+  const gm = useContext(GmReaderContext);
+  const player = useContext(PlayerReaderContext);
+  const { inGrave } = usePcSheetAdapter();
+  const catalogTime = useCatalogCastingTime();
+  // Asked apart from `choices`, which is also empty while the reader may not cast (reconnecting).
+  const spent = (gm || player && !inGrave) && spell.level > 0 && spell.eligible && !unprepared && !spell.binding
+    && pcCastChoices(sheet, spell.sourceId, spell.id).length === 0;
+  // The player's row keeps its Cast in place, disabled, while commands are paused.
+  const paused = player && !inGrave && !canCast && !spent && !spell.binding && !unprepared && spell.eligible
+    && !canRun(context, "cast") && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0;
+  const spentId = useId();
   return (
     <li
       className={styles.spellRow}
@@ -158,9 +181,14 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
           <SpellActionName spell={spell} fallback={<SpellDetailFallback spell={spell} />}>
             {spell.name}
           </SpellActionName>
+          {gm && <small className={styles.timing}>{timingLine(spell, spell.details?.castingTime || catalogTime?.(spell))}</small>}
         </span>
+        {player && <small className={styles.playerNote} data-spent={spent || undefined}>
+          {spent ? <span id={spentId} title={uncastableTitle}><span aria-hidden="true">No slots</span><span className="visually-hidden">{uncastableTitle}</span></span>
+            : timingLine(spell, spell.details?.castingTime || catalogTime?.(spell), false)}
+        </small>}
         <span className={styles.markers}>
-          {showLevelTag && spell.level > 0 && <span className={styles.levelTag}>L{spell.level}</span>}
+          {!gm && !player && showLevelTag && spell.level > 0 && <span className={styles.levelTag}>L{spell.level}</span>}
           {spell.details?.concentration && <SpellMarker short="C" full="Concentration" tone="info" />}
           {spell.ritual && <SpellMarker short="R" full="Ritual" />}
         </span>
@@ -176,7 +204,17 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
             </span>
           )}
           <span className={styles.castSlot}>
-            {canCast ? (
+            {player && (spent || paused) ? (
+              <button type="button" className={styles.castAction} disabled aria-describedby={spent ? spentId : undefined} aria-label={`Cast ${spell.name}`}>Cast</button>
+            ) : spent ? (
+              <>
+                <span id={spentId} className={styles.noSlots} title={uncastableTitle}>
+                  <span aria-hidden="true">No slots</span><span className="visually-hidden">{uncastableTitle}</span>
+                </span>
+                {/* The study shows the word alone; the disabled Cast stays for assistive tech, with its reason. */}
+                <button type="button" className="visually-hidden" disabled aria-describedby={spentId} aria-label={`Cast ${spell.name}`}>Cast</button>
+              </>
+            ) : canCast ? (
               <button
                 type="button"
                 className={styles.castAction}
@@ -284,7 +322,17 @@ function splitGroupsMonotonic<T extends { entries: readonly unknown[] }>(groups:
   return [groups.slice(0, bestIndex), groups.slice(bestIndex)];
 }
 
-function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onToggleLevel, onOpenEditor }: {
+/** A source's casting numbers as the GM reader writes them: "INT · DC 15 · +7 to hit". */
+function castingSummary(source: PcSpellSource, sample: PcSpellView | undefined) {
+  const ability = sample?.ability ?? source.ability;
+  return [
+    ability?.toUpperCase(),
+    sample?.dc !== undefined ? `DC ${sample.dc}` : undefined,
+    sample?.attack !== undefined ? `${formatModifier(sample.attack)} to hit` : undefined,
+  ].filter(Boolean).join(" · ");
+}
+
+function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onToggleLevel, onOpenEditor, headed = false }: {
   source: PcSpellSource;
   spells: PcSpellView[];
   layout: PcSheetLayout;
@@ -293,8 +341,12 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
   collapsedLevels: Record<string, boolean>;
   onToggleLevel: (sectionKey: string) => void;
   onOpenEditor: () => void;
+  /** The slot heading above already names this source and its numbers (the GM reader with one source). */
+  headed?: boolean;
 }) {
   const { sheet } = usePcSheetAdapter();
+  const gm = useContext(GmReaderContext);
+  const player = useContext(PlayerReaderContext);
   const headingId = useId();
   const limitId = useId();
   const all = sheet.calculated.spells.filter(spell => spell.sourceId === source.id);
@@ -330,17 +382,17 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
   const [leftLevels, rightLevels] = splitLevels ? splitGroupsMonotonic(levelGroups) : [levelGroups, []];
 
   return (
-    <section className={styles.source} data-split={split || undefined} aria-labelledby={headingId}>
+    <section className={styles.source} data-split={split || undefined} data-headed={headed || undefined} aria-labelledby={headingId}>
       <header className={styles.sourceHeader}>
         <div className={styles.sourceTitleRow}>
-          <h3 id={headingId} className={styles.sourceName}>{source.origin.name}</h3>
+          <h3 id={headingId} className={headed ? "visually-hidden" : styles.sourceName}>{source.origin.name}</h3>
           <QuickAddSpell source={source} onOpenEditor={onOpenEditor} />
         </div>
-        <dl className={styles.casting}>
+        {!gm && !player ? <dl className={styles.casting}>
           {ability && <div><dt>Ability</dt><dd>{ability.toUpperCase()}</dd></div>}
           {sample?.dc !== undefined && <div><dt>Save DC</dt><dd>{sample.dc}</dd></div>}
           {sample?.attack !== undefined && <div><dt>Spell attack</dt><dd>{formatModifier(sample.attack)}</dd></div>}
-        </dl>
+        </dl> : !headed && <p className={styles.castingLine}>{castingSummary(source, sample)}</p>}
         {preparable && preparation && (
           <p className={styles.prepSummary} data-full={full || undefined}>
             <span>{limitText}</span>
@@ -435,13 +487,27 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const [q, setQ] = usePcSheetFrameState("spells.q", "");
   const [collapsedLevels, setCollapsedLevels] = usePcSheetFrameState<Record<string, boolean>>("spells.collapsed", {});
   const [editing, setEditing] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
   const editRef = useRef<HTMLButtonElement>(null);
   /** A requested spell to scroll to and preview once its row is rendered (after search/collapse reset). */
   const pendingScroll = useRef<string | null>(null);
   /** Return focus to Edit spells after the editor closes. */
   const restoreEditFocus = useRef(false);
   const slots = sheet.calculated.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
+  const gm = useContext(GmReaderContext);
+  const player = useContext(PlayerReaderContext);
+  const sole = (gm || player) && slots.length > 0 && sheet.build.spellSources.length === 1 ? sheet.build.spellSources[0] : undefined;
+  const soleSample = sole && sheet.calculated.spells.find(spell => spell.sourceId === sole.id);
   const needle = q.trim().toLowerCase();
+  // On the player's sheet the slot heading opens search and sort, so the first spells show without scrolling.
+  const findable = player && slots.length > 0;
+  const finding = !findable || findOpen || needle !== "" || view !== "status" || sort !== "level";
+  const closeFind = () => {
+    setFindOpen(false);
+    setQ("");
+    setView("status");
+    setSort("level");
+  };
 
   useLayoutEffect(() => {
     if (!focus?.spellKey) return;
@@ -488,7 +554,27 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
 
   return (
     <div ref={rootRef} className={styles.spells} data-layout={layout}>
-      {slots.length > 0 && (
+      {gm && slots.length > 0 && (
+        <section className={styles.slots}>
+          <div className={styles.slotHeading}>
+            <h3>Spell slots</h3>
+            {sole && <small>{`${sole.origin.name} · ${castingSummary(sole, sheet.calculated.spells.find(spell => spell.sourceId === sole.id))}`}</small>}
+          </div>
+          <GmSlotBand pools={slots} />
+        </section>
+      )}
+      {player && slots.length > 0 && (
+        <section className={styles.slots} aria-label="Spell slots">
+          <div className={rows.group}>
+            <span>Spell slots</span>
+            {soleSample && <small>{[soleSample.dc !== undefined && `Save DC ${soleSample.dc}`, soleSample.attack !== undefined && `Attack ${formatModifier(soleSample.attack)}`].filter(Boolean).join(" · ")}</small>}
+            <button type="button" className={rows.find} aria-label="Search and sort spells" title="Search and sort spells" aria-expanded={finding}
+              onClick={() => { if (finding) closeFind(); else setFindOpen(true); }}><FiSearch aria-hidden="true" /></button>
+          </div>
+          <PlayerSlots pools={slots} />
+        </section>
+      )}
+      {!gm && !player && slots.length > 0 && (
         <section className={styles.slots} aria-label="Spell slots">
           <ul className={styles.slotList}>
             {slots.map(pool => (
@@ -499,7 +585,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           </ul>
         </section>
       )}
-      {!editing && (
+      {!editing && finding && (
         <div className={styles.toolbar}>
           <input
             type="search"
@@ -509,7 +595,20 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
             value={q}
             onChange={event => setQ(event.target.value)}
           />
-          <div className={styles.viewControls}>
+          {gm || player ? (
+            <>
+              <select className={styles.gmSelect} aria-label="Spell view" value={view} onChange={event => setView(event.target.value as SpellViewMode)}>
+                <option value="status">By status</option>
+                <option value="level">By level</option>
+              </select>
+              {view === "status" && (
+                <select className={styles.gmSelect} aria-label="Spell sort" value={sort} onChange={event => setSort(event.target.value as SpellSortMode)}>
+                  <option value="level">Level</option>
+                  <option value="name">A–Z</option>
+                </select>
+              )}
+            </>
+          ) : <div className={styles.viewControls}>
             <div className={styles.segmented} role="group" aria-label="Spell view">
               <button type="button" className={styles.segment} aria-pressed={view === "status"} onClick={() => setView("status")}>
                 By status
@@ -531,7 +630,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
                 </div>
               </div>
             )}
-          </div>
+          </div>}
           {context.capabilities.editBuild && (
             <Button ref={editRef} size="sm" variant="ghost" className={styles.editSpells} onClick={() => setEditing(true)}>Edit spells</Button>
           )}
@@ -553,6 +652,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
               collapsedLevels={collapsedLevels}
               onToggleLevel={toggleLevel}
               onOpenEditor={() => setEditing(true)}
+              headed={source.id === sole?.id}
             />
           ))}
           {/* Spells of carried items, under each item's name; casting pays the item's cost (Gear shows the same). */}
@@ -566,6 +666,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           )}
         </div>
       )}
+      {player && !editing && slots.length > 0 && <PlayerSlotRecovery pools={slots} />}
     </div>
   );
 }

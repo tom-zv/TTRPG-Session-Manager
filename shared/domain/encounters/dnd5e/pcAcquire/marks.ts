@@ -1,0 +1,360 @@
+import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcFeatureChoice, PcFeatureChoiceSelection, PcOrigin, PcOriginRef, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { PC_SPELL_MARK } from "../pcSpellGrants.js";
+import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "../pcFeatureDice.js";
+import { PC_MASTERY_MARK } from "../pcMastery.js";
+import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, pcEffectMark, pcWalkingMark } from "../pcSheet.js";
+import { pcFixedIdentity, pcHeldIdentity, pcTrainingKey, pcTypedFallback } from "../pcTraining.js";
+import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin } from "./origins.js";
+
+// ─── Training ownership ───────────────────────────────────────────────────────
+// Server-owned marks on the owning origin (design §1, 06-F003). `prior.<line>` names one training line of the owner's
+// plan (its key without the option ID: `skill:perception`, `training:choice.tools-2.tool:lute`) that the owner does not
+// own: the character held that value as its own (no other catalog owner claimed it) when the line was decided, or the
+// line was declined. Removing the owner keeps such a value, and the owner is no evidence for keeping it either. A line
+// applied later loses its mark. `grant.<grantId>=<identity>` says the option gave its named fixed grant itself, so a
+// substitute for it is not asked again, and names the training it gave so a refresh that drops the grant can release it.
+// `share.<grantId>=<identity>` says the owner accepted its named fixed grant while another owner already gave that value
+// (a second claim, Q57): it names the app-owned training the owner claims through the last release, so a refresh that
+// drops the grant releases it after the first owner left, and it never touches a substitute's trigger, which reads
+// `grant.` alone. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
+// its answer gave after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal
+// releases it, unless another owner claims it, until the pick is acquired again. The server writes all three
+// (`BuildResolver`); a request can neither add nor drop one.
+
+// A parent may be the only acquisition request. Keep the child's resource key on its own source
+// so a pool confirmed after the feature can still be linked, without matching display names.
+export const CONSUMES = "consumes.";
+export const UNLINKED = "unlinked.";
+
+/** Server-owned on a feature whose option is a subclass's and pays or provides its subclass's dice: `subclass.<catalogId>`. */
+export const PC_SUBCLASS_MARK = "subclass.";
+
+export const PC_REPLACED_MARK = "replaced.";
+
+/** The identity of a training line: `skill:perception`, `save:wis`, `tool:smith-s-tools`, with `expertise.` for a rank. */
+export function pcTrainingMark(apply: PcBuildPatch | undefined): string | undefined {
+  if (apply?.kind === "skill") return `${apply.rank ? "expertise." : ""}skill:${apply.skill}`;
+  if (apply?.kind === "save") return `save:${apply.ability}`;
+  if (apply?.kind === "training") return `${apply.rank ? "expertise." : ""}${pcHeldIdentity(apply.list, apply.value)}`;
+  return undefined;
+}
+export const PC_PRIOR_MARK = "prior.";
+export const PC_GRANT_MARK = "grant.";
+export const PC_CLAIM_MARK = "claim.";
+export const PC_SHARE_MARK = "share.";
+
+/** A fixed award, distinct from a picked feature (`from`) or an independently linked copy.
+ * Only the local owner reference is recorded. A redacted source exposes neither the mark nor a catalog ID. */
+export const PC_AWARD_MARK = "award.";
+
+/**
+ * A package pick Another feat set aside, on the background: `aside.<choice key>=<catalog ID>` (17-R1–R3). Only the server
+ * writes it, from the owned copy the custom feat displaced, and only it restores that exact target to that slot when the
+ * same background gives Another feat up. A response leaves it out where the viewer cannot read the target.
+ */
+export const PC_ASIDE_MARK = "aside.";
+export const pcAsideMark = (key: string, id: number): string => `${PC_ASIDE_MARK}${key}=${id}`;
+
+/** An aside mark's choice key and target. */
+export function pcAsideOf(mark: string): { key: string; id: number } | undefined {
+  if (!mark.startsWith(PC_ASIDE_MARK)) return undefined;
+  const at = mark.lastIndexOf("=");
+  const id = Number(mark.slice(at + 1));
+  return at > PC_ASIDE_MARK.length && Number.isInteger(id) && id > 0 ? { key: mark.slice(PC_ASIDE_MARK.length, at), id } : undefined;
+}
+
+/** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
+export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
+  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
+  || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
+  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK);
+
+/** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
+export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
+
+/** The mark a fixed grant accepted as a second claim leaves on its owner: `share.<grantId>=<identity>` (`share.weapon-martial=weapon:martial`). */
+export const pcShareMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_SHARE_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
+
+/** Whether an owner's marks say its option gave the fixed grant `grantId` itself. */
+export const hasGrantMark = (marks: readonly string[], grantId: string) => marks.some(mark => mark.startsWith(`${PC_GRANT_MARK}${grantId}=`));
+
+/**
+ * The grant and share marks an owner holds for fixed grants its option no longer has (15-R4, Q57): each with the training
+ * identity it names, for a refresh to release unless another owner claims it.
+ */
+export function pcObsoleteGrantMarks(origin: PcOrigin | undefined, option: PcCatalogOptionDetail): { mark: string; identity: string }[] {
+  const current = new Set(pcGrantMarks(option).flatMap(({ mark, share }) => [mark, share]));
+  return (origin?.applied ?? []).flatMap(mark => {
+    const at = mark.indexOf("=");
+    const named = mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_SHARE_MARK);
+    return named && at > 0 && !current.has(mark) ? [{ mark, identity: mark.slice(at + 1) }] : [];
+  });
+}
+
+/**
+ * `build` with a share mark on `ref` for each named fixed grant of `option` whose line is among `lines` (Q57): lines the
+ * owner accepted as a second claim (held already, another owner claiming the value). An owner that gave the grant itself
+ * keeps its grant mark alone.
+ */
+export function pcWithShareMarks(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, lines: readonly PcAcquireLine[]): PcBuild {
+  const origin = pcOriginAt(build, ref);
+  if (!origin || origin.catalogId !== option.id || lines.length === 0) return build;
+  const keys = new Set(lines.map(line => line.key));
+  const held = origin.applied ?? [];
+  const add = pcGrantMarks(option).filter(({ mark, share, grant }) => keys.has(fixedLineKey(option, grant)) && !held.includes(mark) && !held.includes(share))
+    .map(({ share }) => share);
+  if (add.length === 0) return build;
+  return updateOwnerOrigin(build, ref, entry => ({ ...entry, applied: [...entry.applied ?? [], ...add] }));
+}
+
+/** `build` with these marks gone from one owner (a refresh's obsolete grant marks, 15-R4). */
+export function pcWithoutOwnerMarks(build: PcBuild, ref: PcOriginRef, marks: ReadonlySet<string>): PcBuild {
+  if (marks.size === 0 || !pcOriginAt(build, ref)?.applied?.some(mark => marks.has(mark))) return build;
+  return updateOwnerOrigin(build, ref, origin => {
+    const next = { ...origin, applied: (origin.applied ?? []).filter(mark => !marks.has(mark)) };
+    if (next.applied.length === 0) delete (next as PcOrigin).applied;
+    return next;
+  });
+}
+
+/**
+ * `rank.<identity>=<rank>` (`rank.save:wis=half`, `rank.skill:insight=half`): the rank a save or skill had below
+ * proficiency when a grant raised it (15-R9, R11). It names the proficiency only, never a separate Expertise rank. The
+ * release of the last claim gives that rank back instead of none. While the value is held, one owner that still claims
+ * it carries the mark (`pcWithCarriedRanks`).
+ */
+export const PC_RANK_MARK = "rank.";
+
+const rankMarkOf = (mark: string): { identity: string; rank: PcRank } | undefined => {
+  const at = mark.lastIndexOf("=");
+  const rank = mark.slice(at + 1);
+  return mark.startsWith(PC_RANK_MARK) && at > PC_RANK_MARK.length && rank === "half" ? { identity: mark.slice(PC_RANK_MARK.length, at), rank } : undefined;
+};
+
+/** The ranks the given owners' grants raised, by training identity (`save:wis` → `half`). */
+export function pcPriorRanks(origins: Iterable<PcOrigin | undefined>): Map<string, PcRank> {
+  const ranks = new Map<string, PcRank>();
+  for (const origin of origins) {
+    for (const mark of origin?.applied ?? []) {
+      const read = rankMarkOf(mark);
+      if (read) ranks.set(read.identity, read.rank);
+    }
+  }
+  return ranks;
+}
+
+/** Whether `build` holds a save or skill identity (`save:wis`, `skill:insight`) at proficiency or above. */
+function holdsProficiency(build: PcBuild, identity: string): boolean {
+  const [category, key] = identity.split(":");
+  const rank = category === "save" ? build.saves[key as PcAbility]?.rank : category === "skill" ? build.skills[key as PcSkill]?.rank : undefined;
+  return rank === "proficient" || rank === "expertise";
+}
+
+/**
+ * `build` with each baseline rank of `stored` or `build` (`rank.` marks) on one owner that claims its value now (15-R9):
+ * an owner that leaves, or loses the grant (a changed answer, a refresh), hands it to a surviving claimant, so the last
+ * release gives the baseline back. An owner already carrying it keeps it; else the first claimant `preferred` accepts,
+ * else the first claimant. A baseline goes when no owner claims the value or the build no longer holds it at proficiency
+ * (released, or lowered or raised past it by hand and then released). `claims` is each owner's claims now (by ref);
+ * undefined when an owner cannot be read, which moves nothing.
+ */
+export function pcWithCarriedRanks(
+  stored: PcBuild | null | undefined, build: PcBuild, claims: ReadonlyMap<PcOriginRef, ReadonlySet<string>> | undefined,
+  preferred: (owner: PcTrainingOwner) => boolean = () => true,
+): PcBuild {
+  const baselines = new Map<string, string>();
+  for (const owner of [...stored ? pcTrainingOwners(stored) : [], ...pcTrainingOwners(build)]) {
+    for (const mark of owner.origin.applied ?? []) {
+      const read = rankMarkOf(mark);
+      if (read && !baselines.has(read.identity)) baselines.set(read.identity, mark);
+    }
+  }
+  if (baselines.size === 0 || !claims) return build;
+  let next = build;
+  for (const [identity, mark] of baselines) {
+    const owners = pcTrainingOwners(next);
+    const carries = (owner: PcTrainingOwner) => (owner.origin.applied ?? []).some(entry => rankMarkOf(entry)?.identity === identity);
+    const claimants = holdsProficiency(next, identity) ? owners.filter(owner => claims.get(owner.ref)?.has(identity)) : [];
+    const keeper = claimants.find(carries) ?? claimants.find(preferred) ?? claimants[0];
+    for (const owner of owners) {
+      if (owner === keeper ? carries(owner) : !carries(owner)) continue;
+      next = updateOwnerOrigin(next, owner.ref, origin => {
+        const applied = (origin.applied ?? []).filter(entry => rankMarkOf(entry)?.identity !== identity);
+        if (owner === keeper) applied.push(mark);
+        const result = { ...origin, applied };
+        if (applied.length === 0) delete (result as PcOrigin).applied;
+        return result;
+      });
+    }
+  }
+  return next;
+}
+
+/**
+ * An owner's origin with the marks of what its option grants while held: its attunement limit as its one
+ * `attunement.<limit>` mark (15), and its initiative and Jack of All Trades as `effect.initiative=` and `effect.jack=` marks
+ * (08), or none when the option grants none. The sheet reads the held marks (`pcAttunementLimit`, `pcGrantedEffects`), so
+ * each goes with its owner. A speed equal to the walking speed is accepted by its own line; its mark stays only while
+ * the option still grants that speed with that restriction. Its vitals (catalog-vitals 02) are automatic too: maximum HP
+ * `effect.hp=<by>:<n>`, each armor formula by ID `effect.armor=<id>`, an additive `effect.armorBonus=<when>:<n>` and a
+ * species' `effect.size=<size>@<level>,…`. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`). A refresh that
+ * drops one drops its mark.
+ */
+export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
+  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, hitPointBonus, armorFormulas, armorBonus, sizeByLevel, featureDice } = option.metadata;
+  const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
+  const automatic = [...(["initiative", "jack", "hp", "armor", "armorBonus", "size"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK];
+  const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
+    && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)));
+  const applied = [
+    ...kept, ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
+    ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
+    ...hitPointBonus ? [pcEffectMark("hp", `${hitPointBonus.by}:${hitPointBonus.amount}`)] : [],
+    ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
+    ...armorBonus ? [pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`)] : [],
+    ...sizeByLevel?.length ? [pcEffectMark("size", sizeByLevel.map(entry => `${entry.size}@${entry.level}`).join(","))] : [],
+    ...featureDice?.length ? [pcFeatureDiceMark(featureDice)] : [],
+  ];
+  if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
+  const next: T = { ...origin, applied };
+  if (applied.length === 0) delete next.applied;
+  return next;
+}
+
+/** The training an origin still claims apart from its answers (`claim.` marks), by `pcTrainingMark`. */
+export const pcClaimedTraining = (origin: PcOrigin | undefined): string[] =>
+  (origin?.applied ?? []).filter(mark => mark.startsWith(PC_CLAIM_MARK)).map(mark => mark.slice(PC_CLAIM_MARK.length));
+
+/** A plan line's key without its option ID: what a `prior.` mark names. */
+export const pcLineMark = (key: string): string => key.slice(key.indexOf(":") + 1);
+
+/** The plan lines an origin does not own (its `prior.` marks), by `pcLineMark`. */
+export const pcPriorTraining = (origin: PcOrigin | undefined): Set<string> =>
+  new Set((origin?.applied ?? []).filter(mark => mark.startsWith(PC_PRIOR_MARK)).map(mark => mark.slice(PC_PRIOR_MARK.length)));
+
+/** Whether a `prior.` mark names a line of one of these choices' answers (`…:choice.<key>.…`). */
+export const isPcPriorMarkOf = (mark: string, choiceKeys: Iterable<string>): boolean =>
+  mark.startsWith(PC_PRIOR_MARK) && [...choiceKeys].some(key => mark.includes(`:choice.${key}.`));
+
+/**
+ * The training lines of one acquisition its owner does not own (design §1, 02-R1, R3): of the lines `decided` now, one
+ * the build held already that no other catalog owner claims (`claimed`, by `pcTrainingMark`), and one declined (neither
+ * held nor applied). A held value another owner claims is a second claim, owned too: it stays with either owner.
+ */
+export function pcUnownedLines(
+  lines: readonly PcAcquireLine[], applied: ReadonlySet<string>, decided: (line: PcAcquireLine) => boolean, claimed: ReadonlySet<string>,
+): PcAcquireLine[] {
+  return lines.filter(line => {
+    const identity = pcTrainingMark(line.apply);
+    if (identity === undefined || applied.has(line.key) || !decided(line)) return false;
+    return !line.alreadyPresent || !claimed.has(identity);
+  });
+}
+
+/**
+ * `build` with these lines marked `prior.` on their owner and these other lines' marks dropped (they are the owner's now):
+ * their `prior.` marks, and a `claim.` mark on the same training, which the line claims itself again (Q39).
+ */
+export function pcWithOwnershipMarks(build: PcBuild, owner: PcOriginRef, unowned: readonly PcAcquireLine[], owned: readonly PcAcquireLine[] = []): PcBuild {
+  const add = unowned.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`);
+  const drop = new Set(owned.flatMap(line => {
+    const identity = pcTrainingMark(line.apply);
+    return [`${PC_PRIOR_MARK}${pcLineMark(line.key)}`, ...identity !== undefined ? [`${PC_CLAIM_MARK}${identity}`] : []];
+  }));
+  const origin = pcOriginAt(build, owner);
+  const before = origin?.applied ?? [];
+  if (!origin || (add.every(mark => before.includes(mark)) && !before.some(mark => drop.has(mark)))) return build;
+  return updateOwnerOrigin(build, owner, held => {
+    const applied = [...new Set([...(held.applied ?? []).filter(mark => !drop.has(mark)), ...add])];
+    const next: typeof held = { ...held, applied };
+    if (applied.length === 0) delete next.applied;
+    return next;
+  });
+}
+
+/** What a partial retake gives up of an origin (`pcWithReleasedLines`). */
+export interface PcReleasedLines {
+  /** The training lines it gives up. */
+  lines: readonly PcAcquireLine[];
+  /** Released increase, grant and claim marks. */
+  marks?: ReadonlySet<string>;
+  /** The training lines the origin owns that the request still holds. */
+  retained?: readonly PcAcquireLine[];
+  /** The origin's option, to match a typed answer to its line. */
+  option?: PcCatalogOptionDetail | null;
+}
+
+/**
+ * An origin after a partial retake gives up these training lines and `marks` (design §1, Q39). A pick of a stored answer
+ * leaves that answer and reopens its slot, and so does a typed answer, stored as a selection or as its `choice.<key>.<text>`
+ * mark (02-R20). The answer's other picks stay. A reopened pick's line the request still holds stays the origin's claim
+ * (`claim.`, 02-R22): giving up only an Expertise keeps the proficiency the pick gave attributed to its owner. Any other
+ * line is declined (`prior.`), so a value set by hand later stays the character's own until the line is acquired again.
+ * The rest of the origin, other typed answers and notes among them, is kept.
+ */
+export function pcWithReleasedLines<T extends PcOrigin>(origin: T, { lines, marks = new Set(), retained = [], option }: PcReleasedLines): T {
+  // The line detail a typed answer's text makes (`resolveAcquirePlan`), by its choice.
+  const typedDetail = (choiceKey: string, text: string): string | undefined => {
+    const choice = option?.choices.find(entry => entry.key === choiceKey);
+    const value = choice?.kind === "manual" && choice.training ? pcTypedFallback(choice.training.kind, text, PC_LIMITS.label) : undefined;
+    return value === undefined ? undefined : `choice.${choiceKey}.${pcTrainingKey(value)}`;
+  };
+  const ofDetail = (key: string, detail: string) => key.endsWith(`:${detail}`) || key.endsWith(`:${detail}.expertise`);
+  const ofPick = (key: string, answer: PcFeatureChoice, pick: PcFeatureChoiceSelection) => {
+    const typed = typedDetail(answer.key, pick.label || pick.key);
+    return ofDetail(key, `choice.${answer.key}.${pick.key}`) || (typed !== undefined && ofDetail(key, typed));
+  };
+  // A typed answer stored as its mark: `choice.<key>.<text>` of a manual training choice.
+  const typedMarks = new Map<string, string>();
+  for (const mark of origin.applied ?? []) {
+    const choice = option?.choices.find(entry => entry.kind === "manual" && entry.training && mark.startsWith(`choice.${entry.key}.`));
+    const detail = choice && typedDetail(choice.key, mark.slice(`choice.${choice.key}.`.length));
+    if (detail) typedMarks.set(mark, detail);
+  }
+  const reopened: string[] = [];
+  const releasedMark = (mark: string) => {
+    const detail = typedMarks.get(mark);
+    if (detail === undefined || !lines.some(line => ofDetail(line.key, detail))) return false;
+    reopened.push(detail);
+    return true;
+  };
+  const choices = origin.choices?.flatMap(answer => {
+    const selections = answer.selections.filter(pick => {
+      const gone = lines.some(line => ofPick(line.key, answer, pick));
+      const typed = typedDetail(answer.key, pick.label || pick.key);
+      if (gone) reopened.push(`choice.${answer.key}.${pick.key}`, ...typed !== undefined ? [typed] : []);
+      return !gone;
+    });
+    if (selections.length === answer.selections.length) return [answer];
+    return selections.length > 0 ? [{ ...answer, selections }] : [];
+  });
+  const kept = (origin.applied ?? []).filter(mark => !releasedMark(mark));
+  const ofReopened = (key: string) => reopened.some(detail => ofDetail(key, detail));
+  const declined = lines.filter(line => !ofReopened(line.key));
+  // A reopened pick's own `prior.` marks go with it.
+  const stale = (mark: string) => marks.has(mark) || (mark.startsWith(PC_PRIOR_MARK) && ofReopened(mark));
+  const claims = retained.filter(line => ofReopened(line.key)).flatMap(line => pcTrainingMark(line.apply) ?? []);
+  const applied = [...new Set([
+    ...kept.filter(mark => !stale(mark)), ...declined.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`), ...claims.map(identity => `${PC_CLAIM_MARK}${identity}`),
+  ])];
+  const next: T = { ...origin, applied, ...(choices ? { choices } : {}) };
+  if (applied.length === 0) delete next.applied;
+  return next;
+}
+
+export const TRAIT_MARK = "trait.";
+
+/** The line key a fixed proficiency's grant has in its option's plan. */
+export const fixedLineKey = (option: PcCatalogOptionDetail, { kind, value }: PcCatalogProficiency) =>
+  kind === "save" ? `${option.id}:save:${value}` : kind === "skill" ? `${option.id}:skill:${value}` : `${option.id}:training:${kind}.${value}`;
+
+/**
+ * An option's fixed grants with a `grantId`, by the ownership mark applying them leaves (`grant.<grantId>=<identity>`)
+ * and the one accepting them as a second claim leaves (`share.`, Q57).
+ */
+export function pcGrantMarks(option: PcCatalogOptionDetail): { mark: string; share: string; grant: PcCatalogProficiency }[] {
+  const { metadata } = option;
+  return [...metadata.proficiencies ?? [], ...metadata.startingProficiencies ?? [], ...metadata.multiclassProficiencies ?? []]
+    .flatMap(grant => grant.grantId ? [{ mark: pcGrantMark({ ...grant, grantId: grant.grantId }), share: pcShareMark({ ...grant, grantId: grant.grantId }), grant }] : []);
+}

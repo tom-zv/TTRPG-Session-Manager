@@ -1,0 +1,253 @@
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "../entity.js";
+import { isPcBookChoice, PC_SPELL_POOL, pcBookRankFits, pcSpellKey, pcSpellMark, pcSpellMarks } from "../pcSpellGrants.js";
+import { pcVitalEffects } from "../pcVitals.js";
+import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
+import {
+  abilityOf, CLASS_KINDS, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcCatalogParagraphs, pcOriginAt, pcTrainingOwners, replaceWhere,
+  updateOwnerOrigin,
+} from "./origins.js";
+import { pcWithOptionMarks } from "./marks.js";
+import {
+  keepConsumedPools, linkCosts, lostBuiltInPools, pcCostPools, pcWithFeatureMarks, withoutLostPoolLinks, withoutPoolLinks, withoutRetiredPools,
+  withoutSubmittedSharedLinks,
+} from "./pools.js";
+import { resolveAcquirePlan } from "./plan.js";
+import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
+import { pcSelectedBranches } from "./branches.js";
+import { pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
+
+// ─── Refreshing and removing ──────────────────────────────────────────────────
+
+/** An origin at its option's current version. What the build keeps beside the link stays: the applied marks, a background's custom parts, whose effects the build still holds, and the stored answers. */
+const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcOrigin): PcOrigin =>
+  ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}) });
+
+/** A held class, subclass, species or background at its option's current version, with its stored answers or the ones that still fit (`choices`). */
+const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, choices?: PcFeatureChoice[]): PcBuildOrigin =>
+  pcWithOptionMarks({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices }, option);
+
+/** The player's own text stays in `paragraphs`, beside the new acquired text. */
+function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
+  const acquired = pcCatalogParagraphs(option);
+  return {
+    ...feature, choices, source: pcWithFeatureMarks(refreshedOrigin(option, feature.source), option),
+    name: feature.name === feature.source.name ? option.name : feature.name,
+    ...(feature.sourceParagraphs ? { sourceParagraphs: acquired } : { paragraphs: acquired }),
+  };
+}
+
+/**
+ * One origin at its option's current version: its text, and for a class its Hit Die and casting. The
+ * option's pools and spell sources follow, except those tied to another class. A pool the player made
+ * manual keeps its number. `choices` are the feature's or the class's, subclass's, species' or background's
+ * answers that still fit (02-R5). Undefined when the origin does not link this option.
+ */
+export function refreshPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
+  const refreshed = refreshedPcOrigin(build, ref, option, choices);
+  // A refresh that drops the selected formula from its last owner clears the selection with it.
+  return refreshed && pcWithoutLostArmorFormula(build, refreshed);
+}
+
+function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
+  const updated = refreshSnapshot(build, ref, option, choices);
+  if (!updated) return undefined;
+  const owner = pcTrainingOwners(updated).find(candidate => candidate.ref === ref);
+  if (!owner) return updated;
+  const { classId, featureId, selections } = owner;
+  const marks = pcSpellMarks(owner.origin);
+  if (!marks.length) return updated;
+  const entry = updated.classes.find(row => row.id === classId);
+  const characterLevel = Math.max(1, updated.classes.reduce((sum, row) => sum + row.level, 0));
+  const { lines } = resolveAcquirePlan(option, { build: updated, classId, featureId, characterLevel, selections, answered: true });
+  const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[spellLine(key, apply.spell), apply.spell] as const] : []));
+  const ability = castingAbility(option, selections, selectedCastingChoice(option, pcSelectedBranches(option, selections)));
+  let next = updated;
+  const retained = new Map<string, string>();
+  const spellSources = updated.spellSources.map(source => {
+    const spells = source.spells.map(spell => {
+      const mark = marks.find(candidate => candidate.id === spell.id);
+      if (!mark || mark.line === "level" || mark.line === "fixed") return spell;
+      if (mark.line === "book") {
+        const choice = option.choices.find(candidate => pcSpellKey(candidate.key) === mark.choice);
+        if (entry && isPcBookChoice(choice) && pcBookRankFits(entry, choice, spell.level)) {
+          retained.set(mark.mark, pcSpellMark(spell.id, "book", choice.level, "classLevel", choice.key));
+        }
+        return spell;
+      }
+      const offer = offers.get(mark.line);
+      if (!offer) return spell;
+      const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
+      retained.set(mark.mark, pcSpellMark(spell.id, mark.line, offer.level, basis, offer.choice, offer.branch));
+      const copy = { ...spell };
+      delete copy.freeUsePoolId;
+      delete copy.withSlot;
+      delete copy.ability;
+      delete copy.binding;
+      const refreshed = grantedSpell(copy, offer, source, entry);
+      next = bindSpell(next, ref, option, refreshed, mark.line, offer, entry);
+      return refreshed;
+    });
+    return { ...source, spells, ...(ownSource(option, ref)(source) ? { ability } : {}) };
+  });
+  const old = new Set(marks.filter(mark => mark.line !== "level" && mark.line !== "fixed").map(mark => mark.mark));
+  next = updateOwnerOrigin({ ...next, spellSources }, ref, origin => ({
+    ...origin, applied: origin.applied?.flatMap(mark => old.has(mark) ? retained.get(mark) ?? [] : mark),
+  }));
+  return pcReconcileSpellGrants(build, next);
+}
+
+function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, choices?: PcFeatureChoice[]): PcBuild | undefined {
+  if (pcOriginAt(build, ref)?.catalogId !== option.id) return undefined;
+  const granted = pcPicksNowGranted(build, ref, option);
+  const { kind, id } = parsePcOriginRef(ref);
+  const { metadata } = option;
+  const classId = kind === "class" || kind === "subclass" ? id : ownerFeature(build, ref)?.classId;
+  const single = kind === "pool" || kind === "spellSource";
+  const follows = (linked: PcClassId | undefined) => linked === undefined || classId === undefined || linked === classId;
+
+  const obsolete = new Set<string>();
+  const pools = build.pools.map(pool => {
+    // Refresh a spell allowance with its owning line below. Other copies of this option
+    // keep their own payment rules and revision until explicitly refreshed.
+    if (pool.id.startsWith(PC_SPELL_POOL)) return pool;
+    if (pool.source.catalogId !== option.id || (single ? kind !== "pool" || pool.id !== id : !follows(pool.scaling?.classId))) return pool;
+    const source = refreshedOrigin(option, pool.source);
+    const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
+    if (!resource && pool.scaling && pool.resourceKey !== undefined) obsolete.add(pool.id);
+    if (!resource || !pool.scaling) return { ...pool, source };
+    const owner = pool.scaling.classId ?? classId as PcClassId | undefined ?? owningClass(option, { build })?.id;
+    if ("by" in resource.capacity && resource.capacity.by === "classLevel" && !owner) return { ...pool, source };
+    return { ...pool, source, scaling: { ...resource.capacity, ...(owner ? { classId: owner } : {}) }, recovery: resource.recovery };
+  });
+  const ability = metadata.spellcasting?.ability ?? abilityOf(metadata.spellcastingAbility);
+  const spellSources = build.spellSources.map(source => {
+    if (kind === "feature" && source.featureId !== id) return source;
+    if (source.origin.catalogId !== option.id || (single ? kind !== "spellSource" || source.id !== id : !follows(source.classId))) return source;
+    return { ...source, origin: refreshedOrigin(option, source.origin), ...(ability && source.classId === undefined ? { ability } : {}) };
+  });
+  const next = withoutPoolLinks({ ...build, pools: pools.filter(pool => !obsolete.has(pool.id)), spellSources }, obsolete);
+  if (single) return next;
+  const withClasses = (classes: PcClass[]): PcBuild => {
+    const refreshed = withPicksAsGrants({ ...next, classes }, ref, granted);
+    return linkCosts(build, withoutLostPoolLinks(build, refreshed));
+  };
+  switch (kind) {
+    case "class":
+      return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
+        const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin, choices), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
+        return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting, metadata);
+      }));
+    case "subclass":
+      return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
+        // Checked under the old name, which can be what makes an older build cast.
+        const keepsTables = !entry.rules && (!metadata.spellcasting || isCaster(withoutSubclass(entry)));
+        const subclass = entry.subclass && refreshedBuildOrigin(option, entry.subclass, choices);
+        return keepsTables ? { ...entry, subclass } : withRules({ ...entry, subclass }, "subclassSpellcasting", metadata.spellcasting);
+      }));
+    case "species":
+    case "background": {
+      const held = build[kind];
+      return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
+    }
+    default: {
+      // A feature refreshed to maximum HP per class level follows the one class holding its parent, as a direct add does.
+      const follows = classId === undefined && metadata.hitPointBonus?.by === "class" ? owningClass(option, { build })?.id : undefined;
+      return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,
+        feature => ({ ...refreshedFeature(feature, option, choices ?? feature.choices), ...(follows !== undefined ? { classId: follows } : {}) })) });
+    }
+  }
+}
+
+/**
+ * Settles what a removed class leaves behind, so the build stays valid. Uses acquired with the class (or
+ * with a subclass or class option replaced in place) go with it. Uses the player made keep their last
+ * maximum as a manual number, spell sources keep their spells, and both they and features lose the class
+ * link. Links to
+ * the pools that went, also built-in ones such as spell slots, are dropped.
+ */
+/**
+ * The build without a selected catalog armor formula whose last granting owner left between `previous` and `next`
+ * (catalog-vitals design §4): the save that removes the owner clears it, so no later save is refused for it. A typed
+ * option's ID, a formula still granted, and an ID `previous` never granted (refused by `validatePcBuild`) stay.
+ */
+export function pcWithoutLostArmorFormula(previous: PcBuild | null, next: PcBuild): PcBuild {
+  const id = next.armor.selectedId;
+  if (!previous || id === undefined || next.armor.options.some(option => option.id === id)) return next;
+  const grants = (build: PcBuild) => pcVitalEffects(build).armor?.some(entry => entry.id === id) ?? false;
+  if (grants(next) || !grants(previous)) return next;
+  const armor = { ...next.armor };
+  delete armor.selectedId;
+  return { ...next, armor };
+}
+
+export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, entity: DnD5eEntityDetails): PcBuild {
+  // Settle direct Compendium links after restoring omitted counters, even on saves without acquire requests.
+  // A provider the save removed takes its pool and every link to it, also a borrower's (catalog-resource-costs §3).
+  next = previous ? withoutRetiredPools(previous, keepConsumedPools(previous, withoutSubmittedSharedLinks(previous, next))) : next;
+  next = pcWithoutLostArmorFormula(previous, linkCosts(previous, next));
+  if (!previous) return next;
+  const current = new Map(next.classes.map(entry => [entry.id, entry]));
+  const before = new Map(previous.classes.map(entry => [entry.id, entry]));
+  const isGone = (classId: PcClassId | undefined) => classId !== undefined && before.has(classId) && !current.has(classId);
+  const isReplaced = ({ scaling, source }: PcPoolDefinition) => {
+    const [was, now] = scaling?.classId ? [before.get(scaling.classId), current.get(scaling.classId)] : [];
+    const links = (entry: PcClass | undefined) => source.catalogId !== undefined
+      && [entry?.origin.catalogId, entry?.subclass?.catalogId].includes(source.catalogId);
+    return now !== undefined && links(was) && !links(now);
+  };
+  const removed = new Set<string>(next.pools
+    .filter(pool => pool.resourceKey !== undefined && (isGone(pool.scaling?.classId) || isReplaced(pool))).map(pool => pool.id));
+  const classGone = previous.classes.some(entry => isGone(entry.id));
+  if (removed.size === 0 && !classGone) return next;
+
+  const detached = next.pools.some(pool => !removed.has(pool.id) && isGone(pool.scaling?.classId));
+  const capacities = detached ? new Map(calculatePcSheet(entity, previous, initialPcPlayState()).pools.map(pool => [pool.id, pool.capacity])) : undefined;
+  const settled = {
+    ...next,
+    pools: next.pools.filter(pool => !removed.has(pool.id)).map(pool => {
+      if (!isGone(pool.scaling?.classId)) return pool;
+      const manual = { ...pool, capacity: capacities?.get(pool.id) ?? pool.capacity };
+      delete manual.scaling;
+      return manual;
+    }),
+    spellSources: next.spellSources.map(source => {
+      if (!isGone(source.classId)) return source;
+      const unlinked = { ...source };
+      delete unlinked.classId;
+      return unlinked;
+    }),
+    features: next.features.map(feature => {
+      if (!isGone(feature.classId)) return feature;
+      const unlinked = { ...feature };
+      delete unlinked.classId;
+      return unlinked;
+    }),
+  };
+  return withoutPoolLinks(settled, new Set([...removed, ...(classGone ? lostBuiltInPools(previous, next) : [])]));
+}
+
+/**
+ * A feature with what only it owns: the spell sources it grants and manual pools nothing else refers to
+ * (the shared twin of the sheet's own removal, for a part the save takes away).
+ */
+export function withoutFeature(build: PcBuild, id: PcFeatureId): PcBuild {
+  const feature = build.features.find(entry => entry.id === id);
+  if (!feature) return build;
+  const features = build.features.filter(entry => entry.id !== id);
+  // Only legacy lists go wholesale. Reconciliation removes individual grants on the others.
+  const marked = pcSpellMarks(feature.source).length > 0;
+  const gone = new Set(build.spellSources.filter(source => !marked && source.featureId === id && !source.spells.some(protectedSpell))
+    .map(source => source.id));
+  const spellSources = build.spellSources.filter(source => !gone.has(source.id));
+  const attacks = build.attacks
+    .filter(attack => attack.roll.kind !== "spell" || !gone.has(attack.roll.sourceId))
+    .map(attack => attack.featureId === id ? { ...attack, featureId: undefined } : attack);
+  const used = new Set<string>([...features.flatMap(entry => entry.poolIds ?? []),
+    ...spellSources.flatMap(source => source.spells.flatMap(spell => spell.freeUsePoolId ? [spell.freeUsePoolId] : []))]);
+  const borrowed = pcCostPools(build, feature);
+  const owned = new Set<string>(feature.poolIds?.filter(id => !borrowed.has(id)) ?? []);
+  const next = { ...build, features, spellSources, attacks, pools: build.pools.filter(pool => !owned.has(pool.id) || used.has(pool.id)) };
+  return pcReconcileSpellGrants(build, withoutRetiredPools(build, keepConsumedPools(build, next)));
+}

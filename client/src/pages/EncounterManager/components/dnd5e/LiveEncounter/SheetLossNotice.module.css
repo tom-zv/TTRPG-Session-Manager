@@ -1,0 +1,50 @@
+/* 07-player-board #receipt.accessChange: a floating amber card above the view switcher. */
+.anchor {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: var(--z-sticky);
+}
+
+.notice {
+  position: absolute;
+  bottom: 11px;
+  left: 0;
+  right: 0;
+  width: min(450px, calc(100% - 16px));
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-height: 50px;
+  padding: 3px 4px 3px 12px;
+  border: 1px solid #9a8262;
+  border-radius: 8px;
+  background: #342f29;
+  color: #ffe1ae;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.notice button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-h-lg);
+  height: var(--control-h-lg);
+  border-radius: 6px;
+  color: inherit;
+  font-size: var(--fs-lg);
+}
+
+/* Over an open sheet the card takes the top, as the study does. */
+.anchor[data-reading] {
+  order: -1;
+}
+
+.anchor[data-reading] .notice {
+  bottom: auto;
+  top: 0;
+}

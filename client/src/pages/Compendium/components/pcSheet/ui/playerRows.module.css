@@ -1,0 +1,105 @@
+/* 07-player-board .sheetGroup, .sheetLine: the player encounter sheet's flat gold headings and 47px rows. */
+.group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-height: 36px;
+  margin: 0;
+  border-bottom: 1px solid #354355;
+  color: var(--enc-gold);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.group small {
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 47px;
+  border-bottom: 1px solid #2f3e50;
+  font-size: var(--fs-md);
+}
+
+/* 07-player-board .slotPair: the balance between its two 44px steps. */
+.slotLine > div {
+  flex: 1;
+  justify-content: space-between;
+  padding: 0;
+}
+
+/* Two to a row the level is the only other child, so the steps go to the cell's end (.slotPair). */
+.lines[data-paired] .slotLine > div {
+  justify-content: flex-end;
+}
+
+.slotLine button {
+  width: var(--control-h-lg);
+  height: var(--control-h-lg);
+  border: 0;
+  background: none;
+  color: var(--enc-blue);
+  font-size: var(--fs-lg);
+}
+
+.slotLine button:disabled {
+  color: #8695aa;
+  opacity: 1;
+}
+
+.slotLine button:enabled:hover {
+  background: #93b6e522;
+}
+
+.slotLine output {
+  min-width: 38px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.lines[data-paired] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  column-gap: var(--spacing-md);
+}
+
+.recovery {
+  margin: 12px 0 0;
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
+}
+
+/* The way to search and sort, at the end of the slot heading. Its 44px press reaches past the 36px row. */
+.find {
+  width: var(--control-h-lg);
+  height: var(--control-h-lg);
+  margin-block: -4px;
+  border: 0;
+  background: none;
+  color: var(--enc-blue);
+}
+
+.find:hover,
+.find[aria-expanded="true"] {
+  background: #93b6e522;
+}
+
+.group > small {
+  margin-left: auto;
+}

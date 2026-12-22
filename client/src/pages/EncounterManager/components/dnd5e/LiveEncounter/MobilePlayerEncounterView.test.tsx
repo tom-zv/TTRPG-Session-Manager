@@ -12,7 +12,7 @@ import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/setting
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
-import { boundNeris } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { boundNeris, reprojectSheet } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -217,7 +217,7 @@ test("on a drop and empty board, Spells stays mounted and paused until the watch
   act(() => socket().serverDisconnect());
   await act(async () => { await queryClient.resetQueries({ queryKey: ENCOUNTER_KEYS.state(encounter.id) }); });
   await screen.findByRole("heading", { name: "Loading Encounter..." });
-  expect(screen.getByText(/changes are paused/)).toBeVisible();
+  expect(screen.getByText(/Changes paused\./)).toBeVisible();
   expect(spells).toBeVisible();
   expect(spend()).toBeDisabled();
   expect(tab("Spells")).toHaveAttribute("aria-selected", "true");
@@ -235,7 +235,7 @@ test("on a drop and empty board, Spells stays mounted and paused until the watch
   try {
     expect(await screen.findByText("27 / 40")).toBeVisible();
     expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
-    expect(screen.getByText(/changes are paused/)).toBeVisible();
+    expect(screen.getByText(/Changes paused\./)).toBeVisible();
     expect(spend()).toBeDisabled();
     expect(spells).toBeVisible();
   } finally {
@@ -459,7 +459,7 @@ test("a refused watch returns to Board without exposing the cached sheet", async
   act(() => { socket().serverDisconnect(); socket().serverConnect(); });
   await waitFor(() => expect(currentUrl()).toBe(route));
   expect(screen.queryByRole("region", { name: /^My Sheet/i })).toBeNull();
-  const note = await screen.findByText("My Sheet closed because you no longer have access.");
+  const note = await screen.findByText(`${pc.name}’s sheet is unavailable.`);
   expect(note).toBeVisible();
   expect(note).toHaveAttribute("role", "status");
   await waitFor(() => expect(goblinRow()).toBeVisible());
@@ -475,7 +475,7 @@ test("a board update that removes control before any watch refusal still says wh
   ] })));
   act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
   await waitFor(() => expect(screen.queryByRole("region", { name: /^My Sheet/i })).toBeNull());
-  expect(await screen.findByText("My Sheet closed because you no longer have access.")).toBeVisible();
+  expect(await screen.findByText(`${pc.name}’s sheet is unavailable.`)).toBeVisible();
 });
 
 test.each(["Board", "My Sheet"])("%s discards older activity in flight when visibility changes, then retires an open correction on disconnect", async view => {
@@ -946,13 +946,13 @@ test("desktop explains lost access and forgets the previous reading position", a
   await user.click(tab("Features"));
   const list = MY_CHARACTER_KEYS.list(player.id, campaign.id);
   act(() => queryClient.setQueryData(list, []));
-  await screen.findByText(/My Sheet closed because/);
+  await screen.findByText(/sheet is unavailable/);
   await waitFor(() => expect(currentUrl()).toBe(route));
   expect(screen.queryByRole("tab")).toBeNull();
   act(() => queryClient.setQueryData(list, [pc]));
   await user.click(await open());
   expect(await screen.findByRole("tabpanel", { name: "Play" })).toBeVisible();
-  expect(screen.queryByText(/My Sheet closed because/)).toBeNull();
+  expect(screen.queryByText(/sheet is unavailable/)).toBeNull();
 });
 
 test.each([390, 1366])("at %i a grave inspection never watches the private sheet", async width => {
@@ -1064,6 +1064,163 @@ describe("several controlled characters", () => {
     expect(list.getByRole("button", { name: /Talia/ })).toHaveTextContent("Acting");
     await user.click(list.getByRole("button", { name: /Neris/ }));
     expect(screen.getByRole("button", { name: /Follow turn/ })).toBeVisible();
+  });
+
+  test("a dropped connection keeps the acting character's End Turn in place, disabled", async () => {
+    several({ turn: 3 });
+    renderPlayer();
+    await screen.findByRole("button", { name: "End Talia's turn" });
+    act(() => socket().serverDisconnect());
+    await screen.findByText("Reconnecting… Changes paused.");
+    expect(screen.getByRole("button", { name: "End Talia's turn" })).toBeDisabled();
+  });
+
+  const bar = (name: string) => screen.queryByRole("button", { name });
+  /** A turn with Reminders, then a rejoin whose run read is held, so only the check is outstanding. */
+  async function rejoinWithHeldRunRead() {
+    several({ turn: 3 });
+    const board = fight();
+    board.currentTurn = 3;
+    board.entityStates.push(entity({ instanceId: 6, templateId: talia.templateId, maxHp: 30, currentHp: 20, initiative: 14, conditions: [{ name: "Prone", duration: null, startedOnRound: null }] }));
+    board.initiativeOrder.push(6);
+    board.nextInstanceId = 7;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    renderPlayer();
+    await screen.findByRole("button", { name: /Reminders/ });
+    await screen.findByRole("button", { name: "Alerts" });
+    const read = Promise.withResolvers<void>();
+    server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/history`, async () => {
+      await read.promise;
+      return json({ encounterId: encounter.id, version: 43, phase: "running", runId: null, entries: [], nextCursor: null });
+    }));
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...board, version: 43 } }));
+    return read;
+  }
+
+  test("Reminders and disabled Activity and Alerts hold their place while disconnected and while the run is read again", async () => {
+    const read = await rejoinWithHeldRunRead();
+    act(() => socket().serverDisconnect());
+    await screen.findByText("Reconnecting… Changes paused.");
+    for (const name of ["Activity", "Alerts"]) expect(bar(name)).toBeDisabled();
+
+    act(() => socket().serverConnect());
+    // The same line, in the same place, until the run is read: nothing under it moves.
+    await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(2));
+    expect(screen.getByText("Reconnecting… Changes paused.")).toBeVisible();
+    expect(screen.queryByText("Checking the current run…")).toBeNull();
+    expect(screen.getByRole("button", { name: /Reminders/ })).toBeVisible();
+    for (const name of ["Activity", "Alerts", "End Talia's turn"]) expect(bar(name)).toBeDisabled();
+
+    act(() => read.resolve());
+    await waitFor(() => expect(bar("Alerts")).toBeEnabled());
+    expect(bar("Activity")).toBeEnabled();
+  });
+
+  const openSheetControls = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await user.click(await screen.findByRole("tab", { name: "Spells" }));
+    const panel = () => within(screen.getByRole("tabpanel", { name: "Spells" }));
+    const controls = () => [
+      panel().getAllByRole("button", { name: /^Cast / })[0],
+      panel().getAllByRole("button", { name: /^Spend one / })[0],
+      screen.getByRole("button", { name: /Inspiration/ }),
+    ];
+    await waitFor(() => { for (const control of controls()) expect(control).toBeEnabled(); });
+    return controls;
+  };
+
+  test("an open sheet offers no command while the run is read again, and offers them again after", async () => {
+    const user = userEvent.setup();
+    const read = await rejoinWithHeldRunRead();
+    const controls = await openSheetControls(user);
+    act(() => socket().serverDisconnect());
+    await screen.findByText("Reconnecting… Changes paused.");
+    act(() => socket().serverConnect());
+    // The watch answers again well before the run is read; the sheet stays open, on its tab, and paused.
+    await waitFor(() => expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(2));
+    await act(async () => { await new Promise(done => setTimeout(done, 50)); });
+    expect(screen.getByText("Reconnecting… Changes paused.")).toBeVisible();
+    expect(tab("Spells")).toHaveAttribute("aria-selected", "true");
+    for (const control of controls()) expect(control).toBeDisabled();
+    expect(socket().emitsOf("pc-sheet:unwatch")).toHaveLength(0);
+
+    act(() => read.resolve());
+    await waitFor(() => { for (const control of controls()) expect(control).toBeEnabled(); });
+
+    // Ordinary play arrives as operations in order, which asks for no check.
+    for (const [version, event] of [
+      [44, { type: "damage", values: { targetId: 4, amount: 1 } }],
+      [45, { type: "nextTurn", values: {} }],
+    ] as const) {
+      act(() => socket().serverEmit("encounter:operation", { encounterId: encounter.id, version, appliedEvents: [event] }));
+      for (const control of controls()) expect(control).toBeEnabled();
+      expect(screen.queryByText("Reconnecting… Changes paused.")).toBeNull();
+    }
+    expect(socket().emitsOf("encounter:join")).toHaveLength(2);
+  });
+
+  test("a press waiting through a check is never sent, and a failed run read can be retried from the open sheet", async () => {
+    const user = userEvent.setup();
+    several({ turn: 3 });
+    const board = fight();
+    board.currentTurn = 3;
+    board.entityStates.push(entity({ instanceId: 6, templateId: talia.templateId, maxHp: 30, currentHp: 20, initiative: 14 }));
+    board.initiativeOrder.push(6);
+    board.nextInstanceId = 7;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    renderPlayer();
+    const controls = await openSheetControls(user);
+    // A sheet refresh is in flight, so the press waits for it.
+    const sheetRead = Promise.withResolvers<void>();
+    let sheetReads = 0;
+    server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", async () => {
+      sheetReads += 1;
+      await sheetRead.promise;
+      return json({ ...boundNeris, entity: talia });
+    }));
+    act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
+    await waitFor(() => expect(sheetReads).toBe(1));
+    await user.click(controls()[2]);
+
+    // A missed operation makes the board read its state again, without a dropped connection.
+    let failing = true;
+    server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/history`, () => failing ? apiError(500, "No history")
+      : json({ encounterId: encounter.id, version: 45, phase: "running", runId: null, entries: [], nextCursor: null })));
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...board, version: 45 } }));
+    act(() => socket().serverEmit("encounter:operation", {
+      encounterId: encounter.id, version: 45, appliedEvents: [{ type: "damage", values: { targetId: 4, amount: 1 } }],
+    }));
+    const retry = await screen.findByRole("button", { name: "Retry loading turn" });
+    for (const control of controls()) expect(control).toBeDisabled();
+    await act(async () => { sheetRead.resolve(); await new Promise(done => setTimeout(done, 50)); });
+    expect(posted).toEqual([]);
+
+    failing = false;
+    await user.click(retry);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry loading turn" })).toBeNull());
+    expect(screen.queryByRole("button", { name: "Refresh sheet" })).toBeNull();
+    await waitFor(() => { for (const control of controls()) expect(control).toBeEnabled(); });
+    expect(posted).toEqual([]);
+  });
+
+  test("a rejoin the server refuses during the drop takes Activity and Alerts away", async () => {
+    await rejoinWithHeldRunRead();
+    act(() => socket().serverDisconnect());
+    await screen.findByText("Reconnecting… Changes paused.");
+    socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
+    act(() => socket().serverConnect());
+    await screen.findByText(/no longer available to you/);
+    expect(bar("Activity")).toBeNull();
+    expect(bar("Alerts")).toBeNull();
+  });
+
+  test("a dropped connection offers no End Turn on someone else's turn", async () => {
+    several({ turn: 1 });
+    renderPlayer();
+    await screen.findByRole("button", { name: /^My Sheet/ });
+    act(() => socket().serverDisconnect());
+    await screen.findByText("Reconnecting… Changes paused.");
+    expect(screen.queryByRole("button", { name: /^End .*turn$/i })).toBeNull();
   });
 
   test("End Turn names the acting character", async () => {
@@ -1431,5 +1588,111 @@ describe("P18 fix round 2 · several controlled characters through real entries"
     // The inspection stays open: a pressed row on the desktop pane, the inspector dialog on a phone.
     const open = width > 500 ? screen.getAllByRole("button", { name: /Goblin/, pressed: true }) : [screen.getByRole("dialog", { name: /Goblin/ })];
     expect(open.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a press belongs to the board state it was made on", () => {
+  const DROPPED = /This action was canceled before it was sent/;
+  const LINE = "Reconnecting… Changes paused.";
+  const wand = { rowId: "wand", itemId: 791, name: "Wand of Sparks", quantity: 1, chargeCapacity: 7, copy: { charges: { current: 6, max: 7 } } };
+  const spend = () => screen.getByRole("button", { name: /^Spend one Pact Magic/ });
+  const inspiration = () => screen.getByRole("button", { name: /Inspiration/ });
+  const kinds = () => posted.map(body => (body as { kind?: string; command?: { kind: string } }).command?.kind ?? (body as { kind: string }).kind);
+
+  async function openSheet(user: ReturnType<typeof userEvent.setup>, name: "Spells" | "Gear") {
+    renderPlayer();
+    await user.click(await sheetButton());
+    await user.click(await screen.findByRole("tab", { name }));
+  }
+
+  /** Puts the board out of date and holds the run read, so it stays that way until the returned call. */
+  async function pauseBoard(how: "drop" | "check") {
+    const read = Promise.withResolvers<void>();
+    server.use(http.get(`/api/dnd5e/encounters/${encounter.id}/history`, async () => {
+      await read.promise;
+      return json({ encounterId: encounter.id, version: 43, phase: "running", runId: null, entries: [], nextCursor: null });
+    }));
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...fight(), version: 43 } }));
+    if (how === "drop") {
+      act(() => socket().serverDisconnect());
+      await screen.findByText(LINE);
+      act(() => socket().serverConnect());
+    } else {
+      // A missed operation: the board is read again over the same connection.
+      act(() => socket().serverEmit("encounter:operation", {
+        encounterId: encounter.id, version: 43, appliedEvents: [{ type: "damage", values: { targetId: 4, amount: 1 } }],
+      }));
+    }
+    await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(2));
+    await screen.findByText(LINE);
+    return async () => {
+      act(() => read.resolve());
+      await waitFor(() => expect(screen.queryByText(LINE)).toBeNull());
+    };
+  }
+
+  /** Holds the answer to the first sheet write, so the next press queues behind it. */
+  function holdFirstWrite() {
+    const answer = Promise.withResolvers<void>();
+    server.use(http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      posted.push(await request.json());
+      if (posted.length === 1) await answer.promise;
+      return json(boundNeris);
+    }));
+    return () => answer.resolve();
+  }
+
+  test.each([
+    ["a slot step queued behind Inspiration", "check", inspiration, spend],
+    ["Inspiration queued behind a slot step", "drop", spend, inspiration],
+  ] as const)("%s is never sent after a whole pause", async (_name, how, first, queued) => {
+    const user = userEvent.setup();
+    await openSheet(user, "Spells");
+    const answerFirst = holdFirstWrite();
+    await waitFor(() => expect(queued()).toBeEnabled());
+    await user.click(first());
+    await waitFor(() => expect(posted).toHaveLength(1));
+    await user.click(queued());
+
+    const recover = await pauseBoard(how);
+    await recover();
+    await act(async () => { answerFirst(); await new Promise(done => setTimeout(done, 80)); });
+    expect(posted).toHaveLength(1);
+    // It says it was canceled, asks for no refresh, and the next press goes out.
+    expect((await screen.findAllByText(DROPPED)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Refresh sheet" })).toBeNull();
+    await waitFor(() => expect(queued()).toBeEnabled());
+    await user.click(queued());
+    await waitFor(() => expect(posted).toHaveLength(2));
+  });
+
+  test.each(["drop", "check"] as const)("an open Set charges form sends nothing during a %s, or by itself after it", async how => {
+    const user = userEvent.setup();
+    server.use(http.get(sheetUrl, () => json(reprojectSheet(boundNeris, { inventory: [wand] }))));
+    await openSheet(user, "Gear");
+    await user.click(await screen.findByRole("button", { name: "More actions for Wand of Sparks" }));
+    await user.click(screen.getByRole("menuitem", { name: "Set charges" }));
+    const form = () => screen.getByRole("form", { name: "Set charges for Wand of Sparks" });
+    const input = () => within(form()).getByRole("spinbutton", { name: "Current charges" });
+    const apply = () => within(form()).getByRole("button", { name: "Apply" });
+    await user.clear(input());
+    await user.type(input(), "5");
+    expect(apply()).toBeEnabled();
+
+    const recover = await pauseBoard(how);
+    expect(apply()).toBeDisabled();
+    await user.click(apply());
+    await user.type(input(), "{Enter}");
+    fireEvent.submit(form());
+    await act(async () => { await new Promise(done => setTimeout(done, 50)); });
+    expect(posted).toEqual([]);
+
+    await recover();
+    await act(async () => { await new Promise(done => setTimeout(done, 50)); });
+    expect(posted).toEqual([]);
+    expect(input()).toHaveValue(5);
+    await waitFor(() => expect(apply()).toBeEnabled());
+    await user.click(apply());
+    await waitFor(() => expect(kinds()).toEqual(["setCharges"]));
   });
 });

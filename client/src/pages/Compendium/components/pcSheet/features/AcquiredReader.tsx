@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { PcFeature, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { pcDiceLabel, pcFeatureDice } from "shared/domain/encounters/dnd5e/pcFeatureDice.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
@@ -17,6 +17,9 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { FeatureDetail, featureSourceLine } from "../play/FeaturePreview.js";
+import { poolCounter } from "../play/ResourceCounter.js";
+import { GmReaderContext } from "../ui/gmReader.js";
+import { PipCounter } from "../ui/PipCounter.js";
 import { SheetPreview, useCloseSheetPreview } from "../play/SheetPreview.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { currentCharacterLevel, isRedactedCatalogFeature, useBuildSave } from "./buildChanges.js";
@@ -175,6 +178,7 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
   const metadata = [featureSourceName(feature), level].filter(Boolean).join(" · ");
   const dice = pcFeatureDice(feature, sheet.build.classes);
   const pools = sheet.calculated.pools.filter(pool => feature.poolIds?.includes(pool.id));
+  const gm = useContext(GmReaderContext);
   const placement = organization?.placement;
   const placementLabel = `Placement for ${feature.name}`;
   return (
@@ -200,7 +204,10 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
         {(dice || pools.length > 0) && (
           <div className={styles.rowUses}>
             {dice && <span>{pcDiceLabel(dice)}</span>}
-            {pools.map(pool => <span key={pool.id} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} uses`}>{pool.current}/{pool.capacity}</span>)}
+            {/* The GM reader spends and restores here, as on Play (study 05-pc-inspector). */}
+            {pools.map(pool => gm
+              ? <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />
+              : <span key={pool.id} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} uses`}>{pool.current}/{pool.capacity}</span>)}
           </div>
         )}
       </div>

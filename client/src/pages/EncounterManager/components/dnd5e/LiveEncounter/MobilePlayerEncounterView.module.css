@@ -167,15 +167,29 @@
   min-width: 0;
 }
 
+/* 07-player-board .compendium: the way to the full sheet ends the reading page. */
 .fullSheet {
-  display: grid;
-  place-items: center;
-  margin-left: auto;
-  width: var(--control-h-lg);
-  height: var(--control-h-lg);
+  display: flex;
   align-items: center;
-  font-size: var(--fs-lg);
-  color: var(--accent-text);
+  justify-content: center;
+  gap: var(--spacing-xs);
+  min-height: 48px;
+  margin-top: 8px;
+  font-size: var(--fs-sm);
+  color: var(--enc-blue);
+  text-decoration: none;
+}
+
+/* 07-player-board #end: beside the profile, at most 46% of the row. */
+.endSlot {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 46%;
+  margin-left: auto;
+}
+
+.endSlot:empty {
+  display: none;
 }
 
 .navigation {

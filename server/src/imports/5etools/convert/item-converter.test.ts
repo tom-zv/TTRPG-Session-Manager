@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { projectItemEffects, itemSpeeds } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { reviewedPassives } from "./item-effect-exceptions.js";
 import { describe, expect, test } from "vitest";
 import { buildItemImportPlan, type ItemImportPlan, type ItemImportRecord } from "./item-converter.js";
 import { fixtureRecords, itemSources } from "../../../../tests/fixtures/5eToolsItems.js";
@@ -333,5 +336,89 @@ describe("imported item effects", () => {
   test("what works once and for good has no lasting effect: a potion, or a manual that raises a score", () => {
     expect(effectsOf({ type: "P", miscTags: ["CNS"], resist: ["fire"] })).toBeUndefined();
     expect(effectsOf({ ability: { con: 2 }, entries: ["Your Constitution increases by 2, to a maximum of 30."] })).toBeUndefined();
+  });
+});
+
+describe("printed limits on standing item effects", () => {
+  test("each reviewed exception names an included record of the pinned edition", () => {
+    const ledger = readFileSync(new URL("../fidelity/data/records.item.tsv", import.meta.url), "utf8");
+    const kept = new Set(ledger.split("\n").filter(line => line.split("\t").length === 2).map(line => line.split("\t")[0]));
+    expect([...reviewedPassives.keys()].filter(key => !kept.has(key))).toEqual([]);
+  });
+
+  const plan = buildItemImportPlan(itemSources({
+    items: [
+      { name: "Hazirawn", source: "HotDQ", bonusWeapon: "+1", dmg1: "2d6", dmgType: "S" },
+      { name: "Ioun Stone of Vitality", source: "IMR", bonusSavingThrow: "+1", entries: ["You gain a +1 bonus to death saving throws."] },
+      { name: "Ashen Band of Might", source: "ICC", bonusWeaponDamage: "+1", entries: ["A +1 bonus to damage rolls for melee weapon attacks."] },
+      { name: "Shield of the Uven Rune", source: "WDMM", type: "S", ac: 2, bonusWeapon: "+1" },
+      { name: "Nightbringer", source: "MCV2DC", bonusWeapon: "+3", immune: ["fire", "cold"], conditionImmune: ["charmed"] },
+      { name: "Stormgirdle (Exalted)", source: "EGW", ability: { static: { str: 21 } }, resist: ["lightning"], immune: ["lightning"] },
+      { name: "Staff of the Spirit Aegis", source: "AitUD", resist: ["cold", "necrotic"] },
+      { name: "Staff of the Spirit Aegis", source: "AuD", resist: ["cold", "necrotic"] },
+      { name: "Black Dragon Mask", source: "HotDQ", resist: ["acid"] },
+      { name: "Netherese Ring of Protection", source: "PaBTSO", bonusSavingThrow: "+4" },
+      { name: "Rod", source: "HB", bonusSpellAttack: "+2", bonusSpellSaveDc: "+2",
+        entries: ["A +2 bonus to spell attack rolls and the saving throw DCs of your Warlock spells."], attachedSpells: { will: ["light"] } },
+    ].map(item => ({ rarity: "rare", reqAttune: true, ...item })),
+    groups: [],
+    variants: [
+      { name: "Hammer of Thunderbolts", type: "GV|XDMG", requires: [{ weapon: true }], inherits: {
+        namePrefix: "Thunderous ", source: "XDMG", rarity: "legendary", reqAttune: true, bonusWeapon: "+1",
+        ability: { str: 4 }, entries: ["Increases by 4, to a maximum of 30."],
+      } },
+      { name: "Armor of Vulnerability (Bludgeoning)", type: "GV|XDMG", requires: [{ armor: true }], inherits: {
+        nameSuffix: " of Vulnerability", source: "XDMG", rarity: "rare", reqAttune: true,
+        resist: ["bludgeoning"], vulnerable: ["piercing", "slashing"],
+      } },
+    ],
+  }));
+
+  test("limited benefits never become modifiers, even after equipping and attuning", () => {
+    expect(plan.failures).toEqual([]);
+    for (const equipped of [false, true]) for (const attuned of [false, true]) {
+      const project = (key: string) => {
+        const item = find(plan, key);
+        return projectItemEffects([{ name: item.name, rowId: key, quantity: 1, equipped, copy: { attuned: attuned || undefined },
+          rules: { effects: item.details.effects, requiresAttunement: item.requiresAttunement || undefined } }]);
+      };
+      const effects = (key: string) => project(key).modifiers.map(modifier => modifier.effect);
+      expect(effects("named:ioun stone of vitality|imr")).toEqual([]);
+      expect(effects("named:ashen band of might|icc")).toEqual([]);
+      expect(effects("named:rod|hb")).toEqual(attuned ? [{ kind: "spellAttack", bonus: 2 }, { kind: "spellDc", bonus: 2 }] : []);
+      expect(effects("named:hazirawn|hotdq")).toEqual([
+        ...(equipped ? [{ kind: "attack", attackBonus: 1, damageBonus: 1, requires: "equipped" }] : []),
+        ...(attuned ? [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] : []),
+      ]);
+      expect(project("named:rod|hb").spells).toHaveLength(attuned ? 1 : 0);
+      expect(effects("named:shield of the uven rune|wdmm")).toEqual(equipped
+        ? [{ kind: "armorClass", mode: "bonus", value: 2, requires: "equipped" }] : []);
+      expect(effects("named:nightbringer|mcv2dc")).toEqual(attuned ? [{ kind: "attack", attackBonus: 3, damageBonus: 3 }] : []);
+      expect(effects("named:stormgirdle (exalted)|egw")).toEqual(attuned ? [
+        { kind: "abilityScore", ability: "str", mode: "set", value: 25 },
+        { kind: "defense", mode: "resist", value: "lightning" },
+      ] : []);
+      expect(effects("named:staff of the spirit aegis|aud").map(e => e.kind === "defense" && e.value)).toEqual(attuned ? ["necrotic"] : []);
+      expect(effects("named:staff of the spirit aegis|aitud")).toHaveLength(attuned ? 2 : 0);
+      expect(effects("named:black dragon mask|hotdq")).toEqual(attuned ? [{ kind: "defense", mode: "resist", value: "acid" }] : []);
+      expect(effects("named:netherese ring of protection|pabtso")).toEqual(attuned ? [{ kind: "saves", bonus: 1 }] : []);
+      expect(effects("specific:hammer of thunderbolts|xdmg>longsword|xphb")).toEqual(attuned ? [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] : []);
+      expect(effects("family:armor of vulnerability (bludgeoning)|xdmg")).toEqual(attuned ? [
+        { kind: "defense", mode: "resist", value: "bludgeoning" },
+        { kind: "defense", mode: "vulnerable", value: "piercing" },
+        { kind: "defense", mode: "vulnerable", value: "slashing" },
+      ] : []);
+    }
+  });
+
+  test("the ring grants a swim speed while worn and leaves a faster swimmer alone", () => {
+    const ring = find(buildItemImportPlan(itemSources({ items: [
+      { name: "Ring of Swimming", source: "XDMG", rarity: "uncommon", modifySpeed: { static: { swim: 40 } } },
+    ] })), "named:ring of swimming|xdmg");
+    for (const equipped of [false, true]) {
+      const { modifiers } = projectItemEffects([{ rowId: "ring", name: ring.name, quantity: 1, equipped, rules: { effects: ring.details.effects } }]);
+      expect(itemSpeeds(modifiers, { walk: 30, swim: 20 }).swim).toBe(equipped ? 40 : 20);
+      expect(itemSpeeds(modifiers, { walk: 30, swim: 50 }).swim).toBe(50);
+    }
   });
 });

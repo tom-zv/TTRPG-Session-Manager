@@ -1,0 +1,229 @@
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { ABILITY_KEYS } from "../playerCharacter.js";
+
+// ─── Origins ──────────────────────────────────────────────────────────────────
+
+/** The feature category a catalog kind is filed under on the sheet. */
+export const PC_KIND_CATEGORY: Record<PcCatalogKind, PcFeature["category"]> = {
+  class: "class", subclass: "subclass", classFeature: "class", subclassFeature: "subclass", species: "species",
+  lineage: "species", background: "background", feat: "feat", optionalFeature: "class",
+};
+
+export const pcCatalogOrigin = (option: PcCatalogOptionDetail): PcOrigin => ({
+  name: option.name, book: option.source, ...(option.page !== undefined ? { page: option.page } : {}), catalogId: option.id,
+  ...(option.revision !== undefined ? { catalogRevision: option.revision } : {}),
+});
+
+/** A class, subclass, species or background newly linked to an option: it has answered none of its choices yet. */
+export const pcBuildOrigin = (option: PcCatalogOptionDetail): PcBuildOrigin => ({ ...pcCatalogOrigin(option), catalogId: option.id, choices: [] });
+
+/** An origin placed on the build in place of another: linked, it starts with no answers; typed, it has none. */
+export function pcNewBuildOrigin(origin: PcOrigin): PcBuildOrigin {
+  const { catalogId, ...rest } = origin;
+  delete rest.choices;
+  return catalogId === undefined ? rest : { ...rest, catalogId, choices: [] };
+}
+
+export const pcCatalogParagraphs = (option: PcCatalogOptionDetail): string[] =>
+  option.sections.map(section => section.title ? `${section.title}. ${section.text}` : section.text);
+
+export const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const replaceWhere = <T>(list: T[], matches: (entry: T) => boolean, update: (entry: T) => T): T[] =>
+  list.map(entry => matches(entry) ? update(entry) : entry);
+
+/** Every origin of a build that can link the catalog. */
+export function pcBuildOrigins(build: PcBuild): { ref: PcOriginRef; origin: PcOrigin }[] {
+  return [
+    ...build.classes.flatMap(entry => [
+      { ref: `class:${entry.id}` as const, origin: entry.origin },
+      ...(entry.subclass ? [{ ref: `subclass:${entry.id}` as const, origin: entry.subclass }] : []),
+    ]),
+    ...(build.species ? [{ ref: "species" as const, origin: build.species }] : []),
+    ...(build.background ? [{ ref: "background" as const, origin: build.background }] : []),
+    ...build.features.map(feature => ({ ref: `feature:${feature.id}` as const, origin: feature.source })),
+    ...build.spellSources.map(source => ({ ref: `spellSource:${source.id}` as const, origin: source.origin })),
+    ...build.pools.map(pool => ({ ref: `pool:${pool.id}` as const, origin: pool.source })),
+  ];
+}
+
+export const pcOriginAt = (build: PcBuild, ref: PcOriginRef): PcOrigin | undefined =>
+  pcBuildOrigins(build).find(entry => entry.ref === ref)?.origin;
+
+/** An origin reference's kind and local ID, which can contain colons itself. */
+export function parsePcOriginRef(ref: string): { kind: string; id: string } {
+  const at = ref.indexOf(":");
+  return at < 0 ? { kind: ref, id: "" } : { kind: ref.slice(0, at), id: ref.slice(at + 1) };
+}
+
+export function updateOwnerOrigin(build: PcBuild, ref: PcOriginRef, update: <T extends PcOrigin>(origin: T) => T): PcBuild {
+  const { kind, id } = parsePcOriginRef(ref);
+  switch (kind) {
+    case "class": return { ...build, classes: replaceWhere(build.classes, entry => entry.id === id, entry => ({ ...entry, origin: update(entry.origin) })) };
+    case "subclass": return { ...build, classes: replaceWhere(build.classes, entry => entry.id === id,
+      entry => entry.subclass ? { ...entry, subclass: update(entry.subclass) } : entry) };
+    case "species": return build.species ? { ...build, species: update(build.species) } : build;
+    case "background": return build.background ? { ...build, background: update(build.background) } : build;
+    default: return { ...build, features: replaceWhere(build.features, feature => feature.id === id,
+      feature => ({ ...feature, source: update(feature.source) })) };
+  }
+}
+
+/** Whether a reference names one of the build's own origins: a class, subclass, species or background (they hold `choices`). */
+export const isPcBuildOriginRef = (ref: string | undefined): ref is PcOriginRef =>
+  ref === "species" || ref === "background" || ref?.startsWith("class:") === true || ref?.startsWith("subclass:") === true;
+
+/**
+ * The build with answers stored on the class, subclass, species or background they answer (10-r7): each replaces the
+ * stored answer to the same choice key, the rest stay. Any other reference stores nothing here.
+ */
+export function pcWithOriginAnswers(build: PcBuild, ref: PcOriginRef, answers: readonly PcFeatureChoice[]): PcBuild {
+  if (!isPcBuildOriginRef(ref) || answers.length === 0) return build;
+  return updateOwnerOrigin(build, ref, origin => ({
+    ...origin, choices: [...new Map([...origin.choices ?? [], ...answers].map(choice => [choice.key, choice])).values()],
+  }));
+}
+
+/** The build with these answers of a class, subclass, species or background gone, and their `choice.<key>.` marks. */
+export function pcWithoutOriginAnswers(build: PcBuild, ref: PcOriginRef, keys: ReadonlySet<string>): PcBuild {
+  if (!isPcBuildOriginRef(ref) || keys.size === 0) return build;
+  return updateOwnerOrigin(build, ref, origin => {
+    const kept = { ...origin, applied: (origin.applied ?? []).filter(mark => !markOf(mark, keys)) };
+    if ("choices" in origin && Array.isArray(origin.choices)) Object.assign(kept, { choices: origin.choices.filter(answer => !keys.has(answer.key)) });
+    if (kept.applied.length === 0) delete (kept as PcOrigin).applied;
+    return kept;
+  });
+}
+
+export interface PcAcquireContext {
+  build: PcBuild;
+  /** Shows which speeds and senses the character already has. */
+  entity?: PcAcquireEntity;
+  classId?: PcClassId;
+  /** Defaults to the class's level in `build`. */
+  classLevel?: number;
+  characterLevel: number;
+  /** The feature that holds the option, for one that can be taken twice. Defaults to the last one. */
+  featureId?: PcFeatureId;
+  /** Answers by choice key. Defaults to the holding feature's. */
+  selections?: PcFeatureChoice[];
+  /**
+   * The answers are ones the character already took, re-read for what they gave (a change plan): a value they made
+   * held is not judged ineligible again (02). Without it every pick is judged before it is taken.
+   */
+  answered?: boolean;
+  /**
+   * The owner's saved answers, given by the client's preview only. A substitute whose picks are exactly the saved ones,
+   * all made, is read again for what it gave: the training it gave itself does not rule it out. Other picks are judged.
+   */
+  saved?: readonly PcFeatureChoice[];
+  /** Visible held feat details when resolving Potent Dragonmark. */
+  options?: ReadonlyMap<number, PcCatalogOptionDetail>;
+}
+
+export const CLASS_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];
+const ORIGIN_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species", "background"];
+
+/** Held as an origin of the build itself. Every other kind is held as a feature. */
+export const isPcOriginKind = (kind: PcCatalogKind) => ORIGIN_KINDS.includes(kind);
+
+export function pcAcquireOwner(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcOriginRef | undefined {
+  const ref = option.kind === "class" || option.kind === "subclass" ? classId && `${option.kind}:${classId}` as const
+    : option.kind === "species" || option.kind === "background" ? option.kind
+      : undefined;
+  if (isPcOriginKind(option.kind)) return ref && pcOriginAt(build, ref)?.catalogId === option.id ? ref : undefined;
+  const copies = build.features.filter(entry => entry.source.catalogId === option.id && (!featureId || entry.id === featureId));
+  const feature = classId && !featureId ? copies.filter(entry => entry.classId === classId).at(-1) ?? copies.filter(entry => !entry.classId).at(-1) : copies.at(-1);
+  return feature && `feature:${feature.id}`;
+}
+
+export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
+  owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
+
+/**
+ * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04) count only
+ * toward one class, so they need an unambiguous owner.
+ */
+export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
+  metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
+  || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
+  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
+
+/** The class a class option belongs to: the one named, else the one that links its parent. */
+export function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
+  const linked = featureId && build.features.find(feature => feature.id === featureId)?.classId;
+  if (linked || classId) return build.classes.find(entry => entry.id === (linked || classId));
+  const parent = option.parent?.id;
+  if (parent === undefined) return undefined;
+  const owners = build.classes.filter(entry => entry.origin.catalogId === parent || entry.subclass?.catalogId === parent);
+  if (owners.length > 1 && followsOneClass(option)) return undefined;
+  return owners[0];
+}
+
+/**
+ * The class a class option with costs, counters, maximum HP per class level or dice by class level follows when the player
+ * names none ("Its own class"): the one class that holds its parent, so its costs reach that class's pools (13-F001), its
+ * HP counts that class's levels (catalog-vitals 02) and its dice read that class's level (catalog-effects-gaps 04). An ambiguous owner, or an option with nothing to link, names none.
+ */
+export function pcOwningClassId(option: PcCatalogOptionDetail, build: PcBuild): PcClassId | undefined {
+  if (!followsOneClass(option)) return undefined;
+  return owningClass(option, { build })?.id;
+}
+
+/** A progression heading (e.g. Champion) passes its class on to the class features it grants in turn. */
+export function pcGrantClassId(owner: PcCatalogKind, target: PcCatalogKind, classId: PcClassId | undefined) {
+  if (owner === "class" || owner === "subclass") return classId;
+  if ((owner === "classFeature" || owner === "subclassFeature") && (target === "classFeature" || target === "subclassFeature")) return classId;
+  return undefined;
+}
+
+export const abilityOf = (value: string | undefined): PcAbility | undefined => ABILITY_KEYS.find(key => key === value?.trim().toLowerCase().slice(0, 3));
+
+export const selectionsOf = (choice: Pick<PcCatalogChoice, "key">, selections: PcFeatureChoice[]) =>
+  selections.find(entry => entry.key === choice.key)?.selections ?? [];
+
+/** The custom parts of the background an option is, when the build holds it as its background. */
+export function backgroundCustomOf(option: PcCatalogOptionDetail, build: PcBuild): PcOriginCustom | undefined {
+  return option.kind === "background" && build.background?.catalogId === option.id ? build.background.custom : undefined;
+}
+
+/** The stored answers of the owner that asks the plan: an origin's own, or a feature's. */
+export function storedAnswers(option: PcCatalogOptionDetail, context: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcFeatureChoice[] {
+  const owner = pcAcquireOwner(option, context);
+  if (!owner) return [];
+  return owner.startsWith("feature:") ? ownerFeature(context.build, owner)?.choices ?? [] : pcOriginAt(context.build, owner)?.choices ?? [];
+}
+
+/** An owner of training on the build: a class, subclass, species, background or feature, with its stored answers. */
+export interface PcTrainingOwner {
+  ref: PcOriginRef;
+  origin: PcOrigin;
+  classId?: PcClassId;
+  featureId?: PcFeatureId;
+  selections: PcFeatureChoice[];
+}
+
+export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
+  return [
+    ...build.classes.flatMap(entry => [
+      { ref: `class:${entry.id}` as const, origin: entry.origin, classId: entry.id, selections: entry.origin.choices ?? [] },
+      ...(entry.subclass ? [{ ref: `subclass:${entry.id}` as const, origin: entry.subclass, classId: entry.id, selections: entry.subclass.choices ?? [] }] : []),
+    ]),
+    ...(build.species ? [{ ref: "species" as const, origin: build.species, selections: build.species.choices ?? [] }] : []),
+    ...(build.background ? [{ ref: "background" as const, origin: build.background, selections: build.background.choices ?? [] }] : []),
+    ...build.features.map(feature => ({
+      ref: `feature:${feature.id}` as const, origin: feature.source, featureId: feature.id, selections: feature.choices,
+      ...(feature.classId !== undefined ? { classId: feature.classId } : {}),
+    })),
+  ];
+}
+
+/** The catalog options `pcTrainingClaims` reads: every linked owner's. */
+export const pcTrainingOwnerIds = (build: PcBuild): number[] =>
+  [...new Set(pcTrainingOwners(build).flatMap(owner => owner.origin.catalogId ?? []))];
+
+export const isStartingClass = (option: PcCatalogOptionDetail, build: PcBuild, entry: PcClass | undefined) =>
+  option.kind === "class" && (build.startingClassId ?? build.classes[0]?.id) === entry?.id;
+
+/** `choice.<key>.<value>` of one of these choices. */
+export const markOf = (mark: string, keys: ReadonlySet<string>) => [...keys].some(key => mark.startsWith(`choice.${key}.`));

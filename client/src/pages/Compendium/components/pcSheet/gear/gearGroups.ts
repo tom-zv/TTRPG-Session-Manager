@@ -4,7 +4,7 @@ import type { PcCalculatedSheet, PcInventoryRow } from "shared/DTO/pcSheets/type
 import { termOptions } from "../../../api/query/libraryVocabulary.js";
 import { describeEffect, effectRequirement } from "../../items/itemFormat.js";
 
-export type GearGroupBy = "type" | "rarity" | "flat";
+export type GearGroupBy = "carried" | "type" | "rarity" | "flat";
 export type GearSortBy = "name" | "order";
 export type GearFilter = "all" | "attuned" | "attunable" | "charged";
 
@@ -15,6 +15,7 @@ export type GearGroup = {
 };
 
 export const GEAR_GROUP_LABELS: Record<GearGroupBy, string> = {
+  carried: "Equipped and pack",
   type: "By type",
   rarity: "By rarity",
   flat: "Ungrouped",
@@ -230,6 +231,12 @@ export function groupGearRows(
   if (items.length === 0) return [];
   if (groupBy === "flat") {
     return [{ key: "all", label: "", items: sortRows(items, sortBy) }];
+  }
+  if (groupBy === "carried") {
+    return [
+      { key: "equipped", label: "Equipped", items: sortRows(items.filter(row => row.equipped), sortBy) },
+      { key: "pack", label: "Pack", items: sortRows(items.filter(row => !row.equipped), sortBy) },
+    ].filter(group => group.items.length > 0);
   }
   const buckets = new Map<string, PcInventoryRow[]>();
   const termGroups = new Map<string, string>();

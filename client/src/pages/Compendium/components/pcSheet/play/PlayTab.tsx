@@ -7,7 +7,8 @@ import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
 import { AddMenu } from "../features/AddMenu.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { PipCounter } from "../ui/PipCounter.js";
-import { GmReaderContext } from "../ui/gmReader.js";
+import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
+import { PlayerSlotRecovery, PlayerSlots } from "../ui/PlayerSlots.js";
 import { SheetSection } from "../ui/SheetPrimitives.js";
 import { StoryText } from "../story/StoryTab.js";
 import type { PcSheetLayout } from "../usePcSheetLayout.js";
@@ -83,6 +84,20 @@ function Disclosure({ title, count, open, onToggle, children }: {
 
 const slotSummary = (pool: PcPoolView) => pool.kind === "pact" ? `Pact L${pool.slotLevel}` : `L${pool.slotLevel}`;
 
+/** The GM reader's spell slots as one band, "L1" beside its pips (study 05-pc-inspector). */
+export function GmSlotBand({ pools, as: Band = "div" }: { pools: PcPoolView[]; as?: "div" | "li" }) {
+  return (
+    <Band className={styles.slotBand} role={Band === "div" ? "group" : undefined} aria-label="Spell slots">
+      {pools.map(pool => (
+        <div key={pool.id} className={styles.slotRow} title={`${pool.label} · ${recoveryLabel(pool.recovery)}`}>
+          <b aria-hidden="true">{slotSummary(pool)}</b>
+          <PipCounter compact hideLabel label={pool.label} {...poolCounter(pool.id)} />
+        </div>
+      ))}
+    </Band>
+  );
+}
+
 function SlotChip({ pool }: { pool: PcPoolView }) {
   const label = slotSummary(pool);
   const showDots = pool.capacity > 0 && pool.capacity <= 8;
@@ -109,10 +124,11 @@ function LimitedUses({ entries, variant, onTabChange }: {
   onTabChange?: PcSheetTabChange;
 }) {
   const gm = useContext(GmReaderContext) && variant === "quick";
+  const player = useContext(PlayerReaderContext) && variant === "quick";
   if (entries.length === 0) return <p className={styles.muted}>No limited uses shown.</p>;
   const slots = entries.flatMap(entry => entry.kind === "slots" ? entry.slots : []);
   const pools = [
-    ...(variant === "quick" && !gm ? slots : []),
+    ...(variant === "quick" && !gm && !player ? slots : []),
     ...entries.flatMap(entry => entry.kind === "pool" ? [entry.pool] : []),
   ];
   const charged = entries.flatMap(entry => entry.kind === "item" ? [entry.item] : []);
@@ -131,17 +147,10 @@ function LimitedUses({ entries, variant, onTabChange }: {
           )}
         </div>
       )}
+      {player && slots.length > 0 && <><PlayerSlots pools={slots} /><PlayerSlotRecovery pools={slots} /></>}
       {(pools.length > 0 || charged.length > 0 || (gm && slots.length > 0)) && (
         <ul className={styles.counterList}>
-          {gm && slots.length > 0 && (
-            <li className={styles.slotBand} aria-label="Spell slots">
-              {slots.map(pool => (
-                <div key={pool.id} className={styles.slotRow}>
-                  <PipCounter inline compact label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
-                </div>
-              ))}
-            </li>
-          )}
+          {gm && slots.length > 0 && <GmSlotBand as="li" pools={slots} />}
           {pools.map(pool => (
             <li key={pool.id} className={styles.counterItem}>
               <PipCounter inline label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
@@ -284,6 +293,8 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
   const detailsId = useId();
   const limitedRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
+  const toLimitedRef = useRef<HTMLButtonElement>(null);
+  const toActionsRef = useRef<HTMLButtonElement>(null);
 
   const add = (label: string, offer: ComponentProps<typeof AddMenu>["offer"]) => canEdit && (
     <AddMenu label={label} icon={<FiPlus aria-hidden="true" />} triggerClassName={styles.headingIconButton} offer={offer} />
@@ -303,16 +314,16 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
     <SheetSection
       title="Actions"
       className={className}
-      aside={<span className={styles.headingTools}>{jump}{shownActions.toggle}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} /></span>}
+      aside={<span className={styles.headingTools}>{shownActions.toggle}{jump}{add("Add an action", ["attack", "action"])}<ChooseActions entries={actionChoices} /></span>}
     >
       {body(<ActionList entries={shownActions.visible} onOpenInFeatures={openInFeatures} poolOwners={poolOwners} />)}
     </SheetSection>
   );
-  const limitedModule = (className?: string) => (
+  const limitedModule = (className?: string, jump?: ReactNode) => (
     <SheetSection
       title="Limited uses"
       className={className}
-      aside={<span className={styles.headingTools}>{shownLimited.toggle}{add("Add a limited use", ["uses"])}<ChooseLimitedUses entries={limitedChoices} /></span>}
+      aside={<span className={styles.headingTools}>{shownLimited.toggle}{jump}{add("Add a limited use", ["uses"])}<ChooseLimitedUses entries={limitedChoices} /></span>}
     >
       {body(<LimitedUses entries={shownLimited.visible} variant={variant} onTabChange={onTabChange} />)}
     </SheetSection>
@@ -341,20 +352,28 @@ export function PlayTab({ layout, variant = "full", onTabChange, disclosures, on
     </SheetSection>
   );
   if (gm) {
+    // Under 620px the two columns stack; each jump scrolls to the other and hands focus to the way back.
+    const jumpTo = (section: HTMLElement | null, landing: HTMLElement | null) => {
+      section?.scrollIntoView?.({ block: "start" });
+      landing?.focus({ preventScroll: true });
+    };
     return (
       <div className={styles.gmHost}>
         <div className={styles.gmPlay}>
           <StickySaves open={scoresOpen} onToggle={() => setScoresOpen(!scoresOpen)} detailsId={detailsId} />
           <RecoveryOffers />
           <div className={styles.gmColumns}>
-            <div ref={actionsRef}>
+            <div ref={actionsRef} className={styles.gmActions}>
               {actionsModule(undefined, (
-                <Button size="sm" variant="ghost" className={`${styles.headingLink} ${styles.jumpLink}`}
-                  aria-label="Jump to Limited uses" onClick={() => limitedRef.current?.scrollIntoView?.({ block: "start" })}>Limited uses ↓</Button>
+                <Button ref={toLimitedRef} size="sm" variant="ghost" className={`${styles.headingLink} ${styles.jumpLink}`}
+                  aria-label="Jump to Limited uses" onClick={() => jumpTo(limitedRef.current, toActionsRef.current)}>Limited uses ↓</Button>
               ))}
             </div>
             <div ref={limitedRef} className={styles.gmSide}>
-              {limitedModule()}
+              {limitedModule(undefined, (
+                <Button ref={toActionsRef} size="sm" variant="ghost" className={`${styles.headingLink} ${styles.jumpLink}`}
+                  aria-label="Jump to Actions" onClick={() => jumpTo(actionsRef.current, toLimitedRef.current)}>Actions ↑</Button>
+              ))}
               {featuresModule()}
             </div>
           </div>

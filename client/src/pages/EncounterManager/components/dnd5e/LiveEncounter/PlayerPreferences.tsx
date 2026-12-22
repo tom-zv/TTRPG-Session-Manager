@@ -11,10 +11,13 @@ import type { LiveEncounterController } from "./useLiveEncounterController.js";
 export function PlayerPreferences({ controller }: { controller: LiveEncounterController }) {
   const { currentUser, sessionToken } = useAuth();
   const picking = new URLSearchParams(useLocation().search).has("past");
-  const { encounter, isPlayerBoard, isRunning, isWritable, isBootstrapping, sheetRoute,
+  const { encounter, isPlayerBoard, isRunning, isWritable, isBootstrapping, controlsHeld, sheetRoute,
     sourceCombatants, activeMembers, feedbackTurnVersion } = controller;
-  if (picking || !currentUser || currentUser.isGm || !sessionToken || !isPlayerBoard || !isRunning || !isWritable ||
-    isBootstrapping || !sheetRoute.boardActive || !encounter || !sourceCombatants.length) return null;
+  if (picking || !currentUser || currentUser.isGm || !sessionToken || !isPlayerBoard || !isRunning ||
+    !sheetRoute.boardActive || !encounter || !sourceCombatants.length) return null;
+  // Unmounting the controls below keeps alerts and their dialog off while the board is out of date.
+  if (controlsHeld) return <button type="button" className="btn btn-secondary" data-alerts="" aria-haspopup="dialog" disabled>Alerts</button>;
+  if (!isWritable || isBootstrapping) return null;
 
   const session = preferenceSession(currentUser, sessionToken);
   const ownTurn = activeMembers.some(member => sourceCombatants.some(actor => actor.instanceId === member.instanceId));

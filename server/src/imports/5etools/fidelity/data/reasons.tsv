@@ -1,0 +1,53 @@
+0	search annotation; printed wording governs, including scaling
+1	primary citation only; supplementary publishing, media or licensing metadata
+2	structured material or lookup data; no separate badge
+3	identity, card detail or prose; partial values are tracked per record
+4	royalty component or quote attribution omitted
+5	printing index; selection checked separately in counts and links
+6	entry content or block discriminator; nested exceptions per observed report
+7	source layout or renderer hints; retain content and reading order
+8	card lacks specific printed detail; check prose and units before adding
+9	variant selection or derived card value
+10	no standalone projection for this descriptor; keep prose, reopen on a printed mismatch
+11	edition selection or replacement identity
+12	lookup or filter index, not standalone rules text
+13	copy resolution and patch instructions
+14	patch metadata or no distinct default output after inheritance and selection
+15	effect or counter input; compare scope per item, no blanket grant
+16	no automatic projection; printed condition governs, check against effect audit
+17	conditional or missing grant; retain choice in prose pending sheet support
+18	family/base expansion or reference lookup
+19	no dedicated projection; prose authoritative, verify omissions in item and spell details
+20	attunement text; nested markup exceptions
+21	template condition with no distinct default output; reconcile generated identities
+22	shared rule definitions outside individual card; rules-links-plan
+23	no separate output; verify parent, filtering and alternate text before counting harm
+24	source table index metadata
+25	note omitted from table
+26	copy resolution and patch instructions; check Reduced Threat XP separately
+27	patch metadata or no distinct default output after inheritance and selection; check Reduced Threat XP separately
+28	alternate versions excluded as separate rows; printed variant boxes handled by creature rules text
+29	base value only; conditional and multi-value exceptions in observed/creature.md
+30	display hint only; verify special forms independently
+31	formula, qualifier or alternative lost or misleading
+32	entry text; truncated names and ordering exceptions
+33	missing context, alternate rule or label; see creature cause table
+34	index, linkage or generation metadata; gear and printed summon rules audited separately
+35	citation retained outside creature card
+36	hidden spell appears under its own action
+37	variant box content omitted
+38	catalog identity, progression or build metadata; rules judged in character-rules
+39	section prose; block and link exceptions
+40	no independent card field; check rule against character-rules before inferring loss
+41	partial wording; variants and species gates owned by the character option rules work
+42	block structure, formula, embedded rule or category label incomplete
+43	display or classification metadata outside printed section text
+44	no independent projection; confirm kept occurrence and prose before repair
+45	embedded catalog reference or selection context
+46	no independent projection of nested selection hint
+47	label only; target inventory in links-plain.tsv
+48	inline wording or formatting; nested and variable exceptions per observed report
+49	option text loses links; other kinds retain tokens with resolution exceptions
+50	outside default selection before expansion
+51	expanded item template
+52	wrong display part or nested label

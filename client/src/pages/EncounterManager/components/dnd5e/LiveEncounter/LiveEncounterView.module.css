@@ -624,3 +624,18 @@ nav:has(> button:only-of-type):not(:has(> a)) + :global(.page-container) .liveEn
   flex: none;
   font-size: var(--fs-base);
 }
+
+/* 07-player-board #rejoining: one amber line over the last confirmed board and sheet. */
+.reconnecting {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: 6px 12px;
+  background: #372f25;
+  color: #f0d4a5;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}

@@ -24,6 +24,8 @@ type TurnDockProps = {
   disabled: boolean;
   canMutate: boolean;
   sourceSelector?: SourceSelectorProps & { scope: string };
+  /** The phone's open sheet: End Turn sits beside its profile instead of under the turn labels. */
+  endSlot?: HTMLElement | null;
   /** The GM's turn bar: labels over names, Acting as and one solid Next turn. Players keep the compact dock. */
   bar?: boolean;
 };
@@ -41,6 +43,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   canMutate,
   sourceSelector,
   bar = false,
+  endSlot,
 }) => {
   // With several controlled characters the button names the one whose turn it ends.
   const actor = player && player.sourceCombatants.length > 1
@@ -49,6 +52,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   const nextButton = onNextTurn && (
     <button
       className={styles.nextTurnButton}
+      data-slotted={endSlot ? true : undefined}
       onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
       onClick={event => {
         // The first click may have advanced to a new grant already.
@@ -93,7 +97,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   }
   return (
     <div className={styles.turnDock} data-player={player ? true : undefined}>
-      {player ? <PlayerTurns controller={player} toolbar={toolbar} nextButton={nextButton} /> : (
+      {player ? <PlayerTurns controller={player} toolbar={toolbar} nextButton={nextButton} slotted={!!endSlot} /> : (
       <div className={styles.turnInfoColumn}>
         <span className={styles.roundBadge}>Round {currentRound}</span>
         <span className={styles.turnContext} title={activeEntityName}>Current turn: {activeEntityName}</span>
@@ -102,7 +106,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       </div>
       )}
       {correction}
-      {!toolbar && nextButton}
+      {!toolbar && (endSlot ? createPortal(nextButton, endSlot) : nextButton)}
     </div>
   );
 };
@@ -176,7 +180,9 @@ function TurnName({ name }: { name: string }) {
   return <><span className={styles.nameStem}>{tail[1]}</span><span className={styles.nameTail}>{tail[2]}</span></>;
 }
 
-function PlayerTurns({ controller, toolbar, nextButton }: { controller: LiveEncounterController; toolbar?: HTMLElement | null; nextButton: React.ReactNode }) {
+function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
+  controller: LiveEncounterController; toolbar?: HTMLElement | null; nextButton: React.ReactNode; slotted?: boolean;
+}) {
   const { playerRows: rows, activeMembers, nextMembers, sourceCombatants, quickSheetShown, sourceScope } = controller;
   const [following, setFollowing] = useState(true);
   const expected = useRef<number | undefined>(undefined);
@@ -230,47 +236,61 @@ function PlayerTurns({ controller, toolbar, nextButton }: { controller: LiveEnco
     }, options);
     return () => events.abort();
   }, [rows]);
-  // A missed advance during an inspection or sheet is not replayed on dismissal.
+  // The phone's sheet covers the roster; the desktop sheet sits beside it, so its controls and tracking stay.
+  const covered = quickSheetShown && !toolbar;
+  // A missed advance during an inspection or a covering sheet is not replayed on dismissal.
   const advance = React.useEffectEvent(() => {
-    if (!following || quickSheetShown || !activeIds.length || !controller.sheetRoute.boardActive ||
-        rows?.querySelector("[data-targeted]") || document.querySelector('[role="dialog"]')) return;
+    if (!following || covered || !activeIds.length || !controller.sheetRoute.boardActive ||
+        rows?.querySelector("[data-targeted]") || document.querySelector('[role="dialog"]:not([data-quick-sheet])')) return;
     jump(activeIds);
   });
   React.useLayoutEffect(() => { advance(); }, [visibleTurn, sourceScope, rows]);
+  // A chosen name on the phone's sheet returns to Board first; the row is located once the roster shows again.
+  const pending = useRef<number | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    const id = pending.current;
+    if (covered || id === undefined) return;
+    pending.current = undefined;
+    jump([id]);
+    rows?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`)?.focus({ preventScroll: true });
+  }, [covered, rows, jump]);
   const locate = (id: number) => {
     setFollowing(false);
-    jump([id]);
+    if (covered) {
+      pending.current = id;
+      controller.sheetRoute.close();
+    } else jump([id]);
   };
   const mine = (member: typeof activeMembers[number]) => sourceCombatants.some(pc => pc.instanceId === member.instanceId);
-  const controls = <div className={styles.orientation}>
+  // The phone's sheet has no board to orient: with End Turn beside its profile, the band would be empty.
+  const controls = covered && (slotted || !nextButton) ? null : <div className={styles.orientation}>
       {controller.observer && <WatchingLabel />}
       {!nextButton && !controller.observer && <strong className={styles.desktopRound}>Initiative</strong>}
       {toolbar && nextButton}
-      {!quickSheetShown && own && <button type="button" onClick={() => locate(own.instanceId)}><FiUser aria-hidden="true" /> Find me</button>}
-      {!quickSheetShown && !own && sourceCombatants.length > 1 && <PersonList label="Find on board" icon="locate" onChoose={locate} phone={!toolbar}
+      {!covered && own && <button type="button" onClick={() => locate(own.instanceId)}><FiUser aria-hidden="true" /> Find me</button>}
+      {!covered && !own && sourceCombatants.length > 1 && <PersonList label="Find on board" icon="locate" onChoose={locate} phone={!toolbar}
         people={sourceCombatants.map(entity => ({
           id: entity.instanceId, name: entity.displayName ?? entity.name, note: initiativeNote(entity), acting: activeIds.includes(entity.instanceId),
         }))}
         trigger={({ ref, open, id, toggle }) => <button type="button" ref={ref} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={toggle}>
           <FiUser aria-hidden="true" /> Find me</button>} />}
-      {!quickSheetShown && <button type="button" aria-pressed={following} onClick={() => {
+      {!covered && <button type="button" aria-pressed={following} onClick={() => {
         setFollowing(!following);
         if (!following) jump(activeIds);
       }}>{following ? <><FiCheck aria-hidden="true" /> Following</> : <><FiCrosshair aria-hidden="true" /> Follow turn</>}</button>}
     </div>;
   return <>
     {toolbar ? createPortal(controls, toolbar) : controls}
-    {!controller.hasActiveSlot ? <span className={styles.turnLabel}>{controller.activeEntityName}</span> : <TurnLabel label="Current turn" cue={activeMembers.some(mine) ? "Your turn" : undefined} members={activeMembers} locate={locate} reading={quickSheetShown} />}
-    {controller.nextEntityName && <TurnLabel label="Up next" cue={nextMembers.some(mine) ? "You're next" : undefined} members={nextMembers} locate={locate} reading={quickSheetShown} />}
+    {!controller.hasActiveSlot ? <span className={styles.turnLabel}>{controller.activeEntityName}</span> : <TurnLabel label="Current turn" cue={activeMembers.some(mine) ? "Your turn" : undefined} members={activeMembers} locate={locate} />}
+    {controller.nextEntityName && <TurnLabel label="Up next" cue={nextMembers.some(mine) ? "You're next" : undefined} members={nextMembers} locate={locate} />}
   </>;
 }
 
-function TurnLabel({ label, members, locate, reading, cue }: {
+function TurnLabel({ label, members, locate, cue }: {
   cue?: string;
   label: string;
   members: LiveEncounterController["activeMembers"];
   locate: (id: number) => void;
-  reading: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -280,17 +300,20 @@ function TurnLabel({ label, members, locate, reading, cue }: {
   const first = members[0];
   const name = first.displayName ?? first.name;
   const shared = members.length > 1;
+  const text = `${name}${shared ? ` + ${members.length - 1}` : ""}`;
   return <>
-    <button type="button" ref={anchor} data-own={cue ? true : undefined} className={styles.turnLabel}
+    <button type="button" ref={anchor}
+      aria-label={`${cue ?? label} · ${text}${shared ? " · Show members" : " · Find in roster"}`} data-own={cue ? true : undefined} className={styles.turnLabel}
       aria-haspopup={shared ? "dialog" : undefined} aria-controls={shared && open ? id : undefined}
-      aria-expanded={shared ? open : undefined} disabled={reading && !shared}
+      aria-expanded={shared ? open : undefined}
       onClick={() => shared ? setOpen(!open) : locate(first.instanceId)}>
-      {cue ?? label}{"\n"}{name}{shared && ` + ${members.length - 1}`}
+      {cue ?? label}{"\n"}{text}
+      {shared ? <FiChevronDown aria-hidden="true" /> : <FiCrosshair aria-hidden="true" />}
     </button>
     {shared && open && <Popover id={id} label={label} anchorRef={anchor} onClose={() => setOpen(false)}>
       <div className={styles.sourceOptions}>
         {members.map(member => <button type="button" className={styles.sourceOption} key={member.instanceId}
-          disabled={reading} onClick={() => {
+          onClick={() => {
             setOpen(false);
             locate(member.instanceId);
             anchor.current?.focus();

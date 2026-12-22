@@ -19,6 +19,7 @@ import {
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText } from "./text-renderer.js";
+import { reviewedPassives } from "./item-effect-exceptions.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
 import { createSpecific, damageTypeName, familyRecord, matchesVariant } from "./item-variants.js";
@@ -527,7 +528,7 @@ function normalize(state: PlanState, input: NormalizeInput): ItemImportRecord {
   if (rarity !== rarityValue) unsupported(`Rarity "${rarityValue}" mapped to unknown.`);
 
   const attunement = normalizeAttunement(record.reqAttune, unsupported);
-  const details = buildDetails(state, record, warnings, unsupported);
+  const details = buildDetails(state, record, warnings, unsupported, input.familyKey ?? itemImportKey(input.identity));
 
   const candidate = {
     name: asString(record.name),
@@ -618,7 +619,8 @@ function buildDetails(
   state: PlanState,
   record: UpstreamRecord,
   warnings: string[],
-  unsupported: (message: string) => void
+  unsupported: (message: string) => void,
+  effectKey: string,
 ): ItemDetails {
   const entries = [...expandItemEntries(state, record, asArray(record.entries)), ...asArray(record.additionalEntries)];
   const description = renderSpellEntries(entries, warnings);
@@ -633,7 +635,7 @@ function buildDetails(
   };
   const dice = text(record.dmg1);
   const weaponCategory = asString(record.weaponCategory)?.toLowerCase();
-  const effects = itemEffects(record, description);
+  const effects = itemEffects(record, description, effectKey);
   const charges = typeof record.charges === "number" ? record.charges : text(record.charges);
 
   return {
@@ -748,7 +750,7 @@ const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
  * speeds equal to another, attached spells without a cost (plain lists, `limited`, `other`), and an
  * Armor Class bonus with a condition.
  */
-function itemEffects(record: UpstreamRecord, description: string): ItemEffect[] {
+function itemEffects(record: UpstreamRecord, description: string, key: string): ItemEffect[] {
   if (asArray(record.miscTags).includes("CNS") || record.barding === true) return [];
   const effects: ItemEffect[] = [];
   const type = (asString(record.type) ?? "").split("|")[0].trim().toUpperCase();
@@ -768,13 +770,18 @@ function itemEffects(record: UpstreamRecord, description: string): ItemEffect[] 
   const weapon = signed(record.bonusWeapon) ?? 0;
   const attackBonus = weapon + (signed(record.bonusWeaponAttack) ?? 0);
   const damageBonus = weapon + (signed(record.bonusWeaponDamage) ?? 0);
-  if (attackBonus || damageBonus) {
+  // Attack effects only modify this row's weapon. Other attacks need their own targeting.
+  const otherAttacks = !record.dmg1 && /bonus to [^.\n]*\b(?:unarmed strikes?|melee weapon attacks|ranged weapons|such weapons)\b/i.test(description);
+  if ((attackBonus || damageBonus) && !otherAttacks) {
+    // Hazirawn grants +1 even before attunement. Its normal attuned bonus adds a second +1.
+    if (key === "named:hazirawn|hotdq") effects.push({ kind: "attack", attackBonus: 1, damageBonus: 1, requires: "equipped" });
     effects.push({ kind: "attack", ...(attackBonus ? { attackBonus } : {}), ...(damageBonus ? { damageBonus } : {}) });
   }
   for (const [kind, value] of [
     ["saves", record.bonusSavingThrow], ["abilityChecks", record.bonusAbilityCheck],
     ["spellAttack", record.bonusSpellAttack], ["spellDc", record.bonusSpellSaveDc],
   ] as const) {
+    if (kind === "saves" && /bonus to (?:death|Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throws/i.test(description)) continue;
     const bonus = signed(value);
     if (bonus !== undefined) effects.push({ kind, bonus });
   }
@@ -796,6 +803,12 @@ function itemEffects(record: UpstreamRecord, description: string): ItemEffect[] 
       // A conditional entry is an object; the description says when it applies.
       if (typeof value === "string") effects.push({ kind: "defense", mode, value });
     }
+  }
+
+  // This ring needs only equipment. Other fixed speeds need activation or both flags.
+  if (key === "named:ring of swimming|xdmg" && isRecord(record.modifySpeed) && isRecord(record.modifySpeed.static)) {
+    const swim = asNumber(record.modifySpeed.static.swim);
+    if (swim !== undefined) effects.push({ kind: "speed", mode: "swim", value: swim });
   }
 
   if (isRecord(record.attachedSpells)) {
@@ -821,7 +834,13 @@ function itemEffects(record: UpstreamRecord, description: string): ItemEffect[] 
     eachAmount(daily, uses => ({ kind: "perRest", uses, rest: "dawn" }));
     eachAmount(rest, uses => ({ kind: "perRest", uses, rest: "short" }));
   }
-  return effects;
+  const review = reviewedPassives.get(key);
+  if (!review) return effects;
+  return effects.flatMap((effect): ItemEffect[] => {
+    if (effect.kind === "spell") return [effect];
+    const passive = review(effect);
+    return passive ? [passive] : [];
+  });
 }
 
 // "{#itemEntry Armor of Resistance|DMG}" -> the template's entries, with {{item.resist}} filled from the item.

@@ -1,9 +1,10 @@
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useId, useRef, useState } from "react";
 import type { PcAttack, PcFeature, PcFeatureId, PcPoolId, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { AttackForm } from "../features/AttackForm.js";
 import { PipCounter } from "../ui/PipCounter.js";
+import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
@@ -68,6 +69,25 @@ function SpellSlotState({ spell, name }: { spell: PcSpellView; name: string }) {
   );
 }
 
+/** The player row's short slot note: the level and what its payable pools still hold. */
+function SlotNote({ spell }: { spell: PcSpellView }) {
+  const { sheet } = usePcSheetAdapter();
+  const pools = new Set(pcCastChoices(sheet, spell.sourceId, spell.id).flatMap(choice => "poolId" in choice.payment ? [choice.payment.poolId] : []));
+  const left = sheet.calculated.pools.filter(pool => pools.has(pool.id) && (pool.kind === "slot" || pool.kind === "pact"));
+  if (left.length === 0) return null;
+  return <span className={styles.playerNote}>L{spell.level} · {left.reduce((sum, pool) => sum + pool.current, 0)} left</span>;
+}
+
+/** Amber "No slots"; assistive tech hears why, and the disabled Cast beside it points here. */
+function NoSlots({ id, level }: { id: string; level: number }) {
+  const reason = `No level ${level}+ spell slot remaining`;
+  return (
+    <span id={id} className={styles.noSlots} title={reason}>
+      <span aria-hidden="true">No slots</span><span className="visually-hidden">{reason}</span>
+    </span>
+  );
+}
+
 type CastTarget = { sourceId: PcSpellSourceId; spellId: PcSpellId };
 
 type OnCast = (target: CastTarget, trigger: HTMLButtonElement) => void;
@@ -122,6 +142,10 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
   const castable = spell && spell.level > 0 && roll.kind === "spell";
   // Hand-written words ("Reduce damage") are a description; as a chip they look like a button.
   const written = roll.kind === "manual" && !/\d/.test(roll.text) ? roll.text : undefined;
+  const gm = useContext(GmReaderContext);
+  const player = useContext(PlayerReaderContext);
+  const spent = (gm || player) && !!castable && !spell.binding && !inGrave && pcCastChoices(sheet, spell.sourceId, spell.id).length === 0;
+  const spentId = useId();
   const meta = [
     written,
     attack.range,
@@ -152,11 +176,14 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
           </div>
         )}
         {feature && !spell?.binding && <FeaturePools feature={feature} rowKey={rowKey} />}
-        {castable && <SpellSlotState spell={spell} name={attack.name} />}
+        {castable && (spent ? <NoSlots id={spentId} level={spell.level} />
+          : player ? <SlotNote spell={spell} /> : <SpellSlotState spell={spell} name={attack.name} />)}
         {castable && !inGrave && (
           <Button
             size="sm"
-            disabled={!canRun(context, "cast")}
+            disabled={spent || !canRun(context, "cast")}
+            className={spent && !player ? "visually-hidden" : undefined}
+            aria-describedby={spent ? spentId : undefined}
             aria-label={`Cast ${attack.name}`}
             aria-haspopup="dialog"
             onClick={event => onCast({ sourceId: roll.sourceId, spellId: roll.spellId }, event.currentTarget)}
@@ -173,13 +200,20 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
 /** A spell shown for its timing. Its slots are counted once, in Limited uses; a free cast is worth seeing beside Cast. */
 function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
   const { sheet, context, inGrave } = usePcSheetAdapter();
+  const gm = useContext(GmReaderContext);
+  const player = useContext(PlayerReaderContext);
+  const short = gm || player;
   const meta = [
-    spell.level > 0 ? `Level ${spell.level}` : "Cantrip",
-    spell.details?.range,
+    // The GM reader and the player board write the study's short forms: "L1 · 30 ft.".
+    spell.level > 0 ? short ? `L${spell.level}` : `Level ${spell.level}` : "Cantrip",
+    short ? spell.details?.range?.replace(/(\d)[ -](?:feet|foot)\b/i, "$1 ft.") : spell.details?.range,
     spell.details?.concentration ? "Concentration" : undefined,
   ].filter(Boolean).join(" · ");
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
   const payable = spell.level > 0 && pcCastChoices(sheet, spell.sourceId, spell.id).length > 0;
+  // Only a slot cost reads "No slots"; a bound grant says what it lacks.
+  const spent = short && !payable && !spell.binding;
+  const spentId = useId();
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
@@ -188,13 +222,16 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
       </div>
       {spell.level > 0 && !inGrave && (
         <div className={styles.actionSide}>
-          {pool && pool.current > 0 && payable && <span className={styles.actionMeta}>
+          {pool && pool.current > 0 && payable && <span className={`${styles.actionMeta} ${gm ? styles.freeUses : ""}`}>
             {spell.binding?.kind === "resource" ? `${pool.label} × ${spell.binding.amount} · ${pool.current} left` : `${pool.current} free`}
           </span>}
-          {!payable && <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>}
+          {spent ? <NoSlots id={spentId} level={spell.level} />
+            : !payable && <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>}
           <Button
             size="sm"
             disabled={!payable || !canRun(context, "cast")}
+            className={spent && !player ? "visually-hidden" : undefined}
+            aria-describedby={spent ? spentId : undefined}
             aria-label={`Cast ${spell.name}`}
             aria-haspopup="dialog"
             onClick={event => onCast({ sourceId: spell.sourceId, spellId: spell.id }, event.currentTarget)}

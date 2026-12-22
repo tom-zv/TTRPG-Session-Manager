@@ -492,7 +492,7 @@ test("pins reopen only for the same GM and encounter, while Focus requires a fre
   await screen.findByText("Next: Seren");
   await first.user.keyboard("pjp");
   await first.user.click(screen.getByRole("button", { name: "Focus" }));
-  expect(screen.getByRole("button", { name: "Focus", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Exit focus", pressed: true })).toBeVisible();
   first.unmount();
   for (const [id, userId] of [[8, 1], [7, 3], [7, 1]]) {
     resetFakeSockets();
@@ -596,4 +596,85 @@ test.each([390, 1366])("at %i Following toggles and tracks the visible span of a
   deliver(1, { type: "nextTurn", values: {} });
   deliver(2, { type: "nextTurn", values: {} });
   await waitFor(() => expect(rows.scrollTop).toBe(50));
+});
+
+test("the roster and reader divider is named", async () => {
+  board();
+  await screen.findByText("Next: Seren");
+  expect(screen.getByRole("separator", { name: "Resize roster and combatant reader" })).toBeInTheDocument();
+});
+
+test.each([[390, false], [1366, true]])("at %i with My Sheet open, Find me and Following are offered: %s", async (width, offered) => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates.find(member => member.instanceId === 0)!, { role: "pc" });
+  const { user } = board(snapshot, false, width);
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, { ...seren, role: "pc", controllerUserIds: [2] }] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [{ ...seren, role: "pc", controllerUserIds: [2] }] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => apiError(404, "Not found")),
+  );
+  await screen.findByRole("button", { name: "Following", pressed: true });
+  await screen.findByRole("button", { name: /^My Sheet/ });
+  await user.click(screen.getAllByRole("button", { name: /^My Sheet/ })[0]);
+  await screen.findByRole("button", { name: /^My Sheet/, pressed: true });
+  expect(screen.queryByRole("button", { name: "Following" }) !== null).toBe(offered);
+  expect(screen.queryByRole("button", { name: "Find me" }) !== null).toBe(offered);
+});
+
+test("beside an open desktop sheet the turn labels still find a single row and a shared turn's members", async () => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates.find(member => member.instanceId === 0)!, { role: "pc" });
+  const { user } = board(snapshot, false, 1366);
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, { ...seren, role: "pc", controllerUserIds: [2] }] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [{ ...seren, role: "pc", controllerUserIds: [2] }] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => apiError(404, "Not found")),
+  );
+  await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+  const rows = document.querySelector<HTMLElement>("[data-player-rows]")!;
+  vi.spyOn(rows, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 300, 50));
+  [...rows.querySelectorAll<HTMLElement>("[data-entity-instance-id]")].forEach((row, index) => {
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, (index + 2) * 50 - rows.scrollTop, 300, 50));
+  });
+  const top = (id: number) => rows.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`)!.getBoundingClientRect().top;
+
+  const single = screen.getByRole("button", { name: /· Find in roster$/ });
+  rows.scrollTop = 0;
+  await user.click(single);
+  const found = rows.scrollTop;
+  expect(found).toBeGreaterThan(0);
+
+  const shared = screen.getByRole("button", { name: /· Show members$/ });
+  await user.click(shared);
+  rows.scrollTop = 0;
+  const member = within(screen.getByRole("dialog", { name: /turn|Up next/i })).getAllByRole("button").at(-1)!;
+  expect(member).toBeEnabled();
+  await user.click(member);
+  expect(top(8)).toBe(0);
+  expect(screen.getByRole("button", { name: /^My Sheet/, pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Follow turn", pressed: false })).toBeInTheDocument();
+});
+
+test("a phone's turn labels leave My Sheet for the board and find a single row or a shared turn's member", async () => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates.find(member => member.instanceId === 0)!, { role: "pc" });
+  const { user } = board(snapshot, false, 390);
+  server.use(
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, { ...seren, role: "pc", controllerUserIds: [2] }] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [{ ...seren, role: "pc", controllerUserIds: [2] }] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => apiError(404, "Not found")),
+  );
+  const sheet = () => screen.queryByRole("region", { name: /^My Sheet/ });
+  await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+  await user.click(await screen.findByRole("button", { name: /· Find in roster$/ }));
+  await waitFor(() => expect(sheet()).toBeNull());
+  expect(screen.getByRole("button", { name: "Follow turn", pressed: false })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: /^My Sheet/ }));
+  await user.click(await screen.findByRole("button", { name: /· Show members$/ }));
+  // Opening the list alone keeps the sheet.
+  expect(sheet()).not.toBeNull();
+  const member = within(screen.getByRole("dialog", { name: /turn|Up next/i })).getAllByRole("button").at(-1)!;
+  await user.click(member);
+  await waitFor(() => expect(sheet()).toBeNull());
 });

@@ -1,0 +1,149 @@
+import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcAcquireEntity, PcAcquireLine, PcBuild, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import { pcSaveOf } from "../pcTraining.js";
+import { inSelected, isCastingAbilityChoice, pcSelectedBranches } from "./branches.js";
+import { abilityOf, updateOwnerOrigin } from "./origins.js";
+import { pcParentGrants, replacedMark } from "./lineage.js";
+
+// ─── Ability scores ───────────────────────────────────────────────────────────
+
+/** The awards with one indivisible answer, including authored ceilings on plain increases. */
+export function pcAbilityAward(option: PcCatalogOptionDetail, key: string): Extract<PcCatalogChoice, { ceiling?: number }> | undefined {
+  const choice = option.choices.find(entry => entry.key === key);
+  if (choice?.kind === "ability" && (choice.linkedSave || choice.ceiling)) return choice;
+  if (choice?.kind === "weightedAbility" && (choice.ceiling || option.kind === "feat")) return choice;
+  return undefined;
+}
+
+/**
+ * A save's per-ability decrease of the scores it sends below the held ones (`held − sent`), which the releases of that
+ * save consume: points the request lowered already are not taken again, and each point of the decrease counts once,
+ * across the background's and every feature's releases (14-R1, Q51).
+ */
+export type PcScoreDecrease = Map<PcAbility, number>;
+
+/** Lowers one ability by the points released, less what the save's decrease already took (consumed here). */
+function releasePoints(scores: Record<PcAbility, number>, build: PcBuild, ability: PcAbility, amount: number, decrease?: PcScoreDecrease) {
+  const taken = Math.min(amount, decrease?.get(ability) ?? 0);
+  if (taken > 0) decrease!.set(ability, decrease!.get(ability)! - taken);
+  const score = scores[ability];
+  const floor = Math.min(build.originScores?.base[ability] ?? 1, score);
+  scores[ability] = Math.max(floor, score - (amount - taken));
+}
+
+/**
+ * Release only points actually applied by these answers (their `choice.<key>.<ability>` marks). A refresh can remove
+ * their definitions entirely. `all`: every ability answer (a direct removal, 14b), else only awards and linked saves.
+ */
+export function pcReleaseAbilityAnswers(
+  state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin,
+  option: PcCatalogOptionDetail, dropped: readonly PcFeatureChoice[], decrease?: PcScoreDecrease, all = false,
+) {
+  const remove = new Set<string>();
+  const abilityScores = { ...state.entity.abilityScores };
+  for (const answer of dropped) {
+    const choice = pcAbilityAward(option, answer.key);
+    const definition = option.choices.find(entry => entry.key === answer.key);
+    const plain = all && (definition ? (definition.kind === "ability" && !isCastingAbilityChoice(definition)) || definition.kind === "weightedAbility" : true);
+    if (!plain && !choice && !answer.distribution && answer.category !== "save" && answer.key !== "dragonmark-ability") continue;
+    for (const pick of answer.selections) {
+      const ability = pcSaveOf(pick.key);
+      const mark = `choice.${answer.key}.${ability}`;
+      if (!ability || !origin.applied?.includes(mark)) continue;
+      const amount = pick.weight ?? (definition?.kind === "ability" ? definition.amount : undefined) ?? 1;
+      releasePoints(abilityScores, state.build, ability, amount, decrease);
+      remove.add(mark);
+      remove.add(`prior.save:${mark}`);
+    }
+  }
+  if (!remove.size) return state;
+  return { build: withoutMarks(state.build, owner, origin, remove), entity: { ...state.entity, abilityScores } };
+}
+
+/** The owner without these marks, while it still links the same option. */
+function withoutMarks(build: PcBuild, owner: PcOriginRef, origin: PcOrigin, remove: ReadonlySet<string>): PcBuild {
+  return updateOwnerOrigin(build, owner, current => {
+    if (current.catalogId !== origin.catalogId) return current;
+    const next = { ...current, applied: current.applied?.filter(mark => !remove.has(mark)) };
+    if (!next.applied?.length) delete next.applied;
+    return next;
+  });
+}
+
+/**
+ * Releases what an owner the save removed outright applied (design §1, 14b): its `fixed.<ability>` increases and every
+ * kind of ability answer, by its stored `answers` (their weights) and, for marks no answer names, the amounts its option
+ * names now.
+ */
+export function pcReleaseIncreaseMarks(
+  state: { build: PcBuild; entity: PcAcquireEntity }, owner: PcOriginRef, origin: PcOrigin, option: PcCatalogOptionDetail,
+  answers: readonly PcFeatureChoice[], decrease?: PcScoreDecrease,
+) {
+  const answered = new Set(answers.flatMap(answer => answer.selections.map(pick => `choice.${answer.key}.${pcSaveOf(pick.key)}`)));
+  const next = pcReleaseAbilityAnswers(state, owner, origin, option, answers, decrease, true);
+  const increases = standardIncreases(origin, option).filter(({ mark }) => !answered.has(mark));
+  if (!increases.length) return next;
+  const abilityScores = { ...next.entity.abilityScores };
+  for (const { ability, amount } of increases) releasePoints(abilityScores, next.build, ability, amount, decrease);
+  const remove = new Set(increases.flatMap(({ mark }) => [mark, `prior.save:${mark}`]));
+  return { build: withoutMarks(next.build, owner, origin, remove), entity: { ...next.entity, abilityScores } };
+}
+
+/** One accepted answer spends the entire award. A player cannot tick just one point or just the save. */
+export function pcAbilityIssue(
+  option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], lines: readonly PcAcquireLine[], selected: ReadonlySet<string>,
+): { key: string; message: string } | undefined {
+  for (const answer of answers) {
+    const choice = pcAbilityAward(option, answer.key);
+    if (!choice) continue;
+    const linked = choice.kind === "ability" && choice.linkedSave;
+    const required = answer.selections.flatMap(pick => {
+      const mark = `choice.${answer.key}.${pcSaveOf(pick.key)}`;
+      return [`${option.id}:abilityIncrease:${mark}`, ...(linked ? [`${option.id}:save:${mark}`] : [])];
+    });
+    if (!required.length || required.some(key => !lines.some(line => line.key === key && line.apply))) {
+      const limit = choice.ceiling ? ` The increase cannot take a score above ${choice.ceiling}.` : "";
+      return { key: answer.key, message: `Choose an eligible ability.${limit}` };
+    }
+    if (required.some(key => !selected.has(key) && !lines.some(line => line.key === key && line.alreadyPresent))) {
+      return { key: answer.key, message: linked ? "Take the increase and its saving throw together." : "Take every point of the chosen increase." };
+    }
+  }
+  return undefined;
+}
+
+export const clampScore = (score: number) => Math.min(30, Math.max(1, score));
+
+/**
+ * The increase each of a background's standard ability marks stands for (`fixed.<ability>`, `choice.<key>.<ability>`),
+ * as the sheet reads them: a split gives its weights in the order the abilities were chosen.
+ */
+export function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { mark: string; ability: PcAbility; amount: number }[] {
+  const marks = origin.applied ?? [];
+  return marks.flatMap(mark => {
+    const fixed = /^fixed\.(\w+)$/.exec(mark);
+    if (fixed) {
+      const ability = abilityOf(fixed[1]);
+      // Less what a lineage replaced and what another alternative holds (14b).
+      const replaced = new Set(marks.flatMap(entry => replacedMark(entry)?.id ?? []));
+      const selected = pcSelectedBranches(option, [], origin.choices ?? []);
+      const ids = pcParentGrants(option).increases;
+      const amount = (option.metadata.abilityIncreases ?? []).reduce((sum, entry, index) => abilityOf(entry.ability) === ability
+        && inSelected(selected)(entry) && !(ids.length === option.metadata.abilityIncreases?.length && replaced.has(ids[index].id)) ? sum + entry.amount : sum, 0);
+      return ability ? [{ mark, ability, amount }] : [];
+    }
+    const picked = /^choice\.(.+)\.(\w+)$/.exec(mark);
+    const choice = picked ? option.choices.find(entry => entry.key === picked[1]) : undefined;
+    const ability = abilityOf(picked?.[2]);
+    if (!picked || !ability || !choice || (choice.kind !== "weightedAbility" && (choice.kind !== "ability" || isCastingAbilityChoice(choice)))) return [];
+    if (choice.kind !== "weightedAbility") return [{ mark, ability, amount: "amount" in choice ? choice.amount ?? 1 : 1 }];
+    const ofChoice = marks.filter(entry => entry.startsWith(`choice.${picked[1]}.`));
+    const weights = choice.distributions.find(distribution => distribution.length === ofChoice.length) ?? [];
+    return [{ mark, ability, amount: weights[ofChoice.indexOf(mark)] ?? 1 }];
+  });
+}
+
+/** A background's standard ability marks (`fixed.<ability>`, `choice.<key>.<ability>`), the ability each increased and by how much. */
+export function pcStandardIncreaseMarks(origin: PcOrigin, option: PcCatalogOptionDetail): { mark: string; ability: PcAbility; amount: number }[] {
+  return standardIncreases(origin, option);
+}

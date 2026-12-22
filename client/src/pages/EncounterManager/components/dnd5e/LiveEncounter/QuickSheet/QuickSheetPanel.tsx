@@ -45,9 +45,13 @@ export type QuickSheetPanelProps = {
   severalControlled?: boolean;
   /** The board's connection is lost: this panel carries the one visible status, with the Reconnect action. */
   boardOffline?: boolean;
+  /** Work this player had not sent was dropped with the connection. */
+  unsentCanceled?: boolean;
   onReconnect?: () => void;
   /** This board's join and eligibility are current. Until then the open sheet is readable and its commands paused. */
   admitted: boolean;
+  /** A player's board is out of date: commands wait, the watch stays. */
+  paused?: boolean;
   onClose: () => void;
 };
 
@@ -62,11 +66,11 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, admitted, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, admitted, paused, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
-  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired });
+  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, paused, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired });
   // A GM whose refresh failed sees board vitals and a retry, never the sheet as it was before the failure.
   // A plain reconnect has no error and stays readable with commands paused.
   const refreshFailed = places !== undefined && binding.status === "ready" && !!binding.error;
@@ -125,7 +129,8 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
   });
 
   const compendiumLink = (
-    <Link to={fullSheetUrl(entity.templateId, isGm)} className={styles.compendiumLink}>Open in Compendium ↗</Link>
+    <Link to={fullSheetUrl(entity.templateId, isGm)} className={styles.compendiumLink}
+      aria-label="Open in Compendium" title="Open in Compendium">Compendium <span aria-hidden="true">↗</span></Link>
   );
   /** Without a readable sheet the inspector still shows who this is, from the board alone. */
   const boardOnly = (children: ReactNode) => (
@@ -157,12 +162,19 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
       </>
     );
   } else if (binding.status === "ready" && binding.adapter) {
+    // The open sheet carries the player's one reconnect line, so the board and its End Turn do not move under it.
+    const playerNotice = !binding.ready || boardOffline ? (
+      <p className={styles.reconnecting} role="status">
+        <span>{unsentCanceled ? "Reconnecting… Unsent actions canceled." : "Reconnecting… Changes paused."}</span>
+        {boardOffline && onReconnect && <Button size="sm" variant="secondary" onClick={onReconnect}>Reconnect</Button>}
+      </p>
+    ) : undefined;
     const notice = binding.error ? (
       <div className={styles.notice} role="alert">
         <span>Live updates stopped: {binding.error}</span>
         <Button size="sm" variant="secondary" onClick={binding.retry}>Reconnect</Button>
       </div>
-    ) : !binding.ready || boardOffline ? (
+    ) : playerPlaces ? playerNotice : !binding.ready || boardOffline ? (
       <p className={styles.notice} role="status">
         Reconnecting… changes are paused.
         {boardOffline && onReconnect && <> <Button size="sm" variant="secondary" onClick={onReconnect}>Reconnect</Button></>}
@@ -189,10 +201,12 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
               <SheetSwitcher openable={openable} open={entity} activeIds={activeIds} disabled={!admitted} onSwitch={onSwitch}
                 tabOf={id => id === entity.instanceId ? tab : navigation?.get(id)?.tab}>{identity}</SheetSwitcher>
             ) : undefined}
-            headerAction={places ? compendiumLink : openable.length === 1 ?
-              <button type="button" className={styles.boardLink} aria-label={`Close ${name} quick sheet`} onClick={onClose}>Board</button> : undefined}
+            headerAction={places ? compendiumLink : playerPlaces || openable.length === 1 ?
+              <button type="button" className={styles.boardLink} aria-label={`Board: close ${name} quick sheet`} onClick={onClose}>Board</button> : undefined}
             notice={notice}
             unavailable={unavailableView}
+            footer={playerPlaces ? <Link to={fullSheetUrl(entity.templateId, isGm)} className={styles.playerFullSheet} aria-label="Open in Compendium">
+              Open in Compendium <span aria-hidden="true">↗</span></Link> : undefined}
           />
         </CatalogSpellPreviews>
       </PcSheetAdapterContext.Provider>
@@ -229,12 +243,14 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
       role="dialog"
       aria-modal="false"
       aria-label={name}
+      data-quick-sheet
       data-placement={places ? "inspector" : dock.placement}
       style={dock.placement === "dock"
         ? { "--quick-dock-left": `${dock.left}px`, "--quick-dock-width": `${dock.width}px` } as CSSProperties
         : undefined}
     >
-      {!places && (openable.length !== 1 || !showSheet) && <div className={styles.toolbar}>
+      {/* 07-player-board: one row, the switcher left and Board right. Without a sheet to carry it, the toolbar stays. */}
+      {!places && !(showSheet && (playerPlaces || openable.length === 1)) && <div className={styles.toolbar}>
         {openable.length > 1 && (isGm || !showSheet) ? (
           <span className={styles.switcher}>
             <label htmlFor={switcherId}>Character</label>
@@ -258,7 +274,7 @@ export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places,
           <PcCatalogAdapterContext.Provider value={catalog}>{body}</PcCatalogAdapterContext.Provider>
         </BrowserActiveContext.Provider> : body}
       </div>
-      {!places && <div className={styles.footer}>
+      {!places && !(playerPlaces && showSheet) && <div className={styles.footer}>
         <Link to={fullSheetUrl(entity.templateId, isGm)} className={styles.fullLink}>Open full sheet ↗</Link>
       </div>}
     </section>

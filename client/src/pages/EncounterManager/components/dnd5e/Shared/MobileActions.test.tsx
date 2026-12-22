@@ -143,10 +143,10 @@ test("the picker drops stale private suggestions on a sheet signal and disconnec
   act(() => socket().serverDisconnect());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   // The unsent effect is retired with the drop and the player is told, so nothing private is left to come back.
-  expect(await screen.findByText("Connection lost. Your unsent action was canceled.")).toBeVisible();
+  expect(await screen.findByText("Reconnecting… Unsent actions canceled.")).toBeVisible();
   socket().autoAck("pc-sheet:watch", () => ({ success: false, unavailable: true, error: "Unavailable" }));
   act(() => socket().serverConnect());
-  await waitFor(() => expect(screen.queryByText("Connection lost. Read-only.")).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/^Reconnecting/)).toBeNull());
   expect(screen.queryByText("Library")).toBeNull();
   expect(screen.queryByText("Suggested")).toBeNull();
   expect(screen.queryByRole("button", { name: "Customize for Seren" })).toBeNull();

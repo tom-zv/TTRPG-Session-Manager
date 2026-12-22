@@ -1,5 +1,5 @@
 import { HeaderArt } from "./HeaderArt.js";
-import { FiActivity, FiBookOpen, FiExternalLink, FiList } from "react-icons/fi";
+import { FiActivity, FiBookOpen, FiList } from "react-icons/fi";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
@@ -35,6 +35,7 @@ import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./QuickSheet/quickSheetBindings.js";
+import { PHONE_LOSS_TIMEOUT, SheetLossNotice, useSheetLoss } from "./SheetLossNotice.js";
 import { SheetSwitcher } from "./QuickSheet/SheetSwitcher.js";
 import { TurnDock } from "./TurnDock.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
@@ -43,10 +44,20 @@ import styles from "./MobilePlayerEncounterView.module.css";
 type ViewProps = { controller: LiveEncounterController };
 const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
 
-function TurnStrip({ controller }: ViewProps) {
+function ReconnectLine({ controller }: ViewProps) {
+  return (
+    <p role="status" className={styles.connectionLost}>
+      <span>{controller.reconnecting && controller.retiredNote ? "Reconnecting… Unsent actions canceled." : "Reconnecting… Changes paused."}</span>
+      {controller.connectionLost && controller.reconnect && <Button onClick={controller.reconnect}>Reconnect</Button>}
+    </p>
+  );
+}
+
+function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: HTMLElement | null; sheetOpen?: boolean }) {
   const {
     encounter, encounterEnded, hasDataError, isRunning, activeEntityName, headingRef,
-    canEndTurn, handleNextTurn, nextTurnDisabled, retryTurn, saves, nextEntityName,
+    canEndTurn, endTurnHeld, handleNextTurn, nextTurnDisabled, retryTurn, saves, nextEntityName,
+    reconnecting,
   } = controller;
   const check = saves.rows[0];
 
@@ -60,6 +71,8 @@ function TurnStrip({ controller }: ViewProps) {
         </h1>
         {isRunning && encounter && !controller.unavailable && <span className={styles.round}>Round <b>{encounter.currentRound}</b></span>}
       </div>
+      {/* An open sheet carries the line itself, so End Turn beside its profile does not move. */}
+      {reconnecting && !controller.unavailable && !sheetOpen && <ReconnectLine controller={controller} />}
       {isRunning && encounter && !controller.unavailable && (
         <>
           <TurnDock
@@ -68,7 +81,8 @@ function TurnStrip({ controller }: ViewProps) {
             activeEntityName={activeEntityName}
             nextEntityName={nextEntityName}
             disabled={nextTurnDisabled}
-            onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
+            onNextTurn={canEndTurn || endTurnHeld ? handleNextTurn.request : undefined}
+            endSlot={endSlot}
             retry={retryTurn}
             canMutate={false}
           />
@@ -198,11 +212,12 @@ type SheetProps = ViewProps & {
   viewer: ItemViewer;
   panel: NonNullable<LiveEncounterController["openQuickSheetPanel"]>;
   wasOpen: RefObject<boolean>;
+  /** Where the turn strip puts End Turn while this sheet is open. */
+  onEndSlot: (node: HTMLElement | null) => void;
+  onAccessLost: (instanceId: number) => void;
 };
 
-const SHEET_ACCESS_LOST = "My Sheet closed because you no longer have access.";
-
-function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, openable } }: SheetProps) {
+function CombatSheet({ controller, viewer, place, wasOpen, onEndSlot, onAccessLost, panel: { entity, openable } }: SheetProps) {
   const { campaignId, encounterId, sheetRoute } = controller;
   const root = useRef<HTMLElement>(null);
   // Copies of one template share this mounted sheet (one watch), but each instance keeps its own tab and focus.
@@ -214,21 +229,20 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
   const catalog = useCompendiumPcCatalog(scope);
   const binding = useQuickSheetBinding({
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId,
-    admitted: controller.sheetAdmitted, inGrave: entity.inGrave, owner: controller.sourceCombatants.length > 1 ? nameOf(entity) : undefined,
+    admitted: controller.sheetAdmitted, paused: controller.outOfDate, inGrave: entity.inGrave, owner: controller.sourceCombatants.length > 1 ? nameOf(entity) : undefined,
     onRetired: controller.noteRetired,
   });
   const close = sheetRoute.close;
   const forget = controller.forgetSheet;
-  const noteRetired = controller.noteRetired;
   useEscapeWithin(root, close);
   useEffect(() => {
     if (binding.status === "unavailable") {
       place.current.delete(entity.instanceId);
       forget(entity.instanceId);
-      noteRetired(SHEET_ACCESS_LOST);
+      onAccessLost(entity.instanceId);
       close();
     }
-  }, [binding.status, place, close, entity.instanceId, forget, noteRetired]);
+  }, [binding.status, place, close, entity.instanceId, forget, onAccessLost]);
   // Keep navigation only. Closing still releases the private reader and watch.
   useLayoutEffect(() => {
     const node = root.current;
@@ -264,12 +278,8 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
     <div role="alert">
       Live updates stopped: {binding.error} <Button onClick={binding.retry}>Reconnect</Button>
     </div>
-  ) : !binding.ready || controller.connectionLost ? (
-    <p role="status">
-      Reconnecting… changes are paused.
-      {controller.connectionLost && controller.reconnect && <> <Button onClick={controller.reconnect}>Reconnect</Button></>}
-    </p>
   ) : undefined;
+  const reconnecting = !binding.error && (!binding.ready || controller.reconnecting) ? <ReconnectLine controller={controller} /> : undefined;
 
   // The notice sticks to the top of this scroller; the sheet's pinned switch and tabs stay under it.
   const noticeRef = useCallback((node: HTMLDivElement | null) => {
@@ -286,6 +296,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
   return (
     <section className={styles.sheet} ref={root} tabIndex={-1} aria-label="My Sheet">
       {binding.status === "ready" && notice && <div ref={noticeRef} className={styles.notice}>{notice}</div>}
+      {!binding.adapter && controller.reconnecting && <ReconnectLine controller={controller} />}
       {binding.status === "unavailable" ? unavailable : binding.status === "error" ? (
         <div role="alert">
           Could not load the character sheet. {binding.error} <Button onClick={binding.retry}>Try again</Button>
@@ -296,8 +307,9 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
             <PcSheetAdapterContext.Provider value={binding.adapter}>
               <CatalogSpellPreviews>
                 <PcSheetFrame
-                  headerAction={<Link className={styles.fullSheet} aria-label="Open in Compendium" title="Open in Compendium"
-                    to={`/compendium?entity=${entity.templateId}&tab=play&view=mine`}><FiExternalLink aria-hidden="true" /></Link>}
+                  headerAction={<span ref={onEndSlot} className={styles.endSlot} />}
+                  footer={<Link className={styles.fullSheet} aria-label="Open in Compendium"
+                    to={`/compendium?entity=${entity.templateId}&tab=play&view=mine`}>Open in Compendium <span aria-hidden="true">↗</span></Link>}
                   variant="quick"
                   layout="compact"
                   visibleTabs={["play", "spells", "features", "gear"]}
@@ -308,6 +320,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, panel: { entity, open
                     <SheetSwitcher openable={openable} open={entity} activeIds={controller.activeIds} disabled={!controller.sheetAdmitted} phone
                       onSwitch={sheetRoute.switchTo} tabOf={id => id === entity.instanceId ? tab : place.current.get(id)?.tab}>{identity}</SheetSwitcher>
                   ) : undefined}
+                  notice={reconnecting}
                   unavailable={unavailable}
                   panels={{
                     spells: <SpellsTab layout="compact" focus={focus && "spellKey" in focus ? focus : undefined} />,
@@ -343,14 +356,11 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
       if (!quickSheet.openable.some(pc => pc.instanceId === id)) place.current.delete(id);
     }
   }, [controller.isBootstrapping, quickSheet.openable]);
-  // A board update can close the sheet before its watch is refused, so the loss is also noted here.
-  const lastReader = useRef<number | undefined>(undefined);
-  const { sheetAdmitted, noteRetired } = controller;
-  useEffect(() => {
-    if (!sheetAdmitted) return;
-    if (lastReader.current !== undefined && !quickSheet.openable.some(pc => pc.instanceId === lastReader.current)) noteRetired(SHEET_ACCESS_LOST);
-    lastReader.current = panel?.entity.instanceId;
-  }, [sheetAdmitted, quickSheet.openable, panel, noteRetired]);
+  // A board update can close the sheet before its watch is refused, so the loss is noted from either.
+  const sheetLoss = useSheetLoss({
+    scope: controller.boardScope, admitted: controller.sheetAdmitted, openable: quickSheet.openable, open: panel?.entity, timeout: PHONE_LOSS_TIMEOUT,
+  });
+  const [endSlot, setEndSlot] = useState<HTMLElement | null>(null);
   // With several characters the button names where it goes.
   // It counts the characters the player controls, not the sheets they may open, and a lone Grave sheet says so.
   const target = !panel ? quickSheet.openable.find(pc => pc.instanceId === quickSheet.defaultInstanceId) : undefined;
@@ -393,19 +403,13 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
     <EncounterCampaignId.Provider value={campaignId}>
      <PlayerActionNoticeProvider epoch={controller.syncs}>
       <div className={styles.workspace}>
-        <TurnStrip controller={controller} />
+        <TurnStrip controller={controller} endSlot={panel ? endSlot : null} sheetOpen={!!panel} />
         {review && <SaveGrid {...review} />}
         {activity && showActivity && currentUser && <MobileActivity controller={controller}
           userId={currentUser.id} close={() => setActivity(false)} />}
-        {controller.connectionLost && !panel ? (
-          <p role="alert" className={styles.connectionLost}>
-            <span>Connection lost. Read-only.</span>
-            {controller.reconnect && <Button onClick={controller.reconnect}>Reconnect</Button>}
-          </p>
-        ) : lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
+        {!controller.connectionLost && lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
         {commandError && <p role="alert">{commandError}</p>}
-        {controller.retiredNote && <p role="status" className={styles.retiredNote}>{controller.retiredNote}</p>}
-        {controller.checkingRun && <p role="status">Checking the current run…</p>}
+        {controller.retiredNote && !controller.reconnecting && <p role="status" className={styles.retiredNote}>{controller.retiredNote}</p>}
         {encounterEnded && <p role="status">This encounter was deleted.</p>}
         {canViewStats && (
           <div className={styles.summary}>
@@ -418,8 +422,10 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
           <MobileBoard controller={controller} />
         </div>
-        {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen} />}
-        {(showActivity || quickSheet.openable.length > 0 || panel) && (
+        {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen}
+          onEndSlot={setEndSlot} onAccessLost={sheetLoss.refused} />}
+        <SheetLossNotice loss={sheetLoss.loss} reading={!!panel} onDismiss={() => { sheetLoss.dismiss(); controller.headingRef.current?.focus(); }} />
+        {(showActivity || controller.controlsHeld || quickSheet.openable.length > 0 || panel) && (
           <nav className={styles.navigation} aria-label="Encounter views">
             <button type="button" aria-pressed={!panel} onClick={() => { if (panel) sheetRoute.close(); }}><FiList aria-hidden="true" />Board</button>
             {(quickSheet.openable.length > 0 || panel) && <button
@@ -439,7 +445,7 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
                 <b className={styles.sheetName}>{nameOf(destination)}{destination.inGrave ? " · Grave" : ""}</b>
               </> : <><FiBookOpen aria-hidden="true" />My Sheet</>}
             </button>}
-            {showActivity && <button type="button" aria-haspopup="dialog" onClick={() => setActivity(true)}><FiActivity aria-hidden="true" />Activity</button>}
+            {(showActivity || controller.controlsHeld) && <button type="button" aria-haspopup="dialog" disabled={controller.controlsHeld} onClick={() => setActivity(true)}><FiActivity aria-hidden="true" />Activity</button>}
             <PlayerPreferences controller={controller} />
           </nav>
         )}

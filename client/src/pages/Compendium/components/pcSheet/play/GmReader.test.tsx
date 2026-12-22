@@ -1,6 +1,11 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
+import type { ReactNode } from "react";
+import type { ItemRef } from "shared/domain/dnd5e/item.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcFeatureId, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { PcCommandOutcome } from "../adapter.js";
@@ -11,6 +16,11 @@ import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.
 import { GmReaderContext } from "../ui/gmReader.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { PlayTab } from "./PlayTab.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { SpellsTab } from "../spells/SpellsTab.js";
+import { FeaturesTab } from "../features/FeaturesTab.js";
+import { GearTab } from "../gear/GearTab.js";
 import { chargeCounter, poolCounter } from "./ResourceCounter.js";
 
 beforeEach(() => {
@@ -221,4 +231,144 @@ test("R9 · a replaced amount field keeps the rest of its number off the board, 
   await user.keyboard("50{Enter}t5");
   document.removeEventListener("keydown", log);
   expect(seen).toEqual(["t", "5"]);
+});
+
+// ---- Field guide bodies: Spells, Features and Gear keep every command; other hosts keep their controls ----
+
+const inHost = (gm: boolean, node: ReactNode) => (
+  <PcCatalogAdapterContext.Provider value={createFakeCatalog().adapter}>
+    <GmReaderContext.Provider value={gm}>{node}</GmReaderContext.Provider>
+  </PcCatalogAdapterContext.Provider>
+);
+const slotless = reprojectSheet(nerisVoss, {
+  play: { ...nerisVoss.play, spent: { "slot:1": 4, "slot:2": 3, [`pact:${NERIS_IDS.warlock}`]: 2 } },
+});
+
+test.each([
+  ["Play", <PlayTab key="play" layout="compact" variant="quick" />],
+  ["Spells", <SpellsTab key="spells" layout="compact" />],
+])("with no slot left, the reader's %s says No slots and keeps a disabled Cast that explains why", (_, tab) => {
+  renderSheet(inHost(true, tab), { sheet: slotless });
+  const cast = screen.getAllByRole("button", { name: "Cast Burning Hands" })[0];
+  expect(cast).toBeDisabled();
+  expect(document.getElementById(cast.getAttribute("aria-describedby")!)).toHaveTextContent(/No slots.*No level 1\+ spell slot remaining/);
+});
+
+test("the reader's Spells offers view and sort as menus and keeps slots, Cast and Edit spells", async () => {
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(inHost(true, <SpellsTab layout="compact" />), { sheet: nerisVoss });
+  expect(screen.getByRole("combobox", { name: "Spell sort" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Edit spells" })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Cast Shield" })[0]).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Spend one Pact Magic (level 1) use (pip 1)" }));
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "spendPool" })]);
+  await user.selectOptions(screen.getByRole("combobox", { name: "Spell view" }), "By level");
+  expect(screen.queryByRole("combobox", { name: "Spell sort" })).toBeNull();
+});
+
+test("the player's and Compendium's Spells keep their segmented view and sort", () => {
+  renderSheet(inHost(false, <SpellsTab layout="compact" />), { sheet: nerisVoss });
+  expect(screen.getByRole("group", { name: "Spell view" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Spell sort" })).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Spell view" })).toBeNull();
+});
+
+test("the reader's Features spends uses from pips and keeps search and the Training link", async () => {
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(inHost(true, <FeaturesTab layout="compact" />), { sheet: nerisVoss });
+  expect(screen.getByRole("searchbox", { name: /Search features/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Training/ })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Restore one Magical Cunning use (pip 1)" }));
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "restorePool", poolId: NERIS_IDS.magicalCunningPool })]);
+});
+
+test("the reader's Gear lists charged items first and keeps their actions, search, Purse and Attunement", async () => {
+  server.use(http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+    const { refs } = (await request.json()) as { refs: ItemRef[] };
+    return json({ results: refs.map(ref => ({ ref, item: null })) });
+  }));
+  renderSheet(inHost(true, <GearTab layout="compact" />), { sheet: gearHeavyNeris });
+  const headings = screen.getAllByRole("region").map(region => region.getAttribute("aria-labelledby")
+    ? document.getElementById(region.getAttribute("aria-labelledby")!)?.textContent : region.getAttribute("aria-label"));
+  expect(headings.indexOf("Charged items")).toBeGreaterThanOrEqual(0);
+  expect(headings.indexOf("Charged items")).toBeLessThan(headings.indexOf("Inventory"));
+  expect(headings.indexOf("Inventory")).toBeLessThan(headings.indexOf("Purse"));
+  expect(headings).toContain("Attunement");
+  const charged = screen.getByRole("region", { name: "Charged items" });
+  expect(within(charged).getAllByRole("button", { name: /More actions for/ }).length).toBeGreaterThan(0);
+  expect(screen.getByRole("searchbox", { name: "Search inventory" })).toBeInTheDocument();
+});
+
+const wandAndStaff = reprojectSheet(gearHeavyNeris, {
+  inventory: [
+    ...gearHeavyNeris.inventory.items.map(row => row.rowId === GEAR_IDS.wand
+      ? { ...row, copy: { ...row.copy, attuned: true as const, customAttunement: { identity: GEAR_IDS.wand } } } : row),
+    { rowId: "r-staff", name: "Staff of Frost", quantity: 1, copy: { charges: { current: 2, max: 6 } } },
+  ],
+});
+
+test("the reader's Gear search, filter and sort apply to charged items too, with the field above them", async () => {
+  server.use(http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+    const { refs } = (await request.json()) as { refs: ItemRef[] };
+    return json({ results: refs.map(ref => ({ ref, item: null })) });
+  }));
+  const user = userEvent.setup();
+  const { recorder } = renderSheet(inHost(true, <GearTab layout="compact" />), { sheet: wandAndStaff });
+  const charged = () => screen.queryByRole("region", { name: "Charged items" });
+  const chargedNames = () => [...(charged()?.querySelectorAll("li") ?? [])]
+    .map(row => within(row).getByRole("button", { name: /^More actions for/ }).getAttribute("aria-label")!.replace("More actions for ", ""));
+  const inventory = () => screen.getByRole("region", { name: "Inventory" });
+  const search = screen.getByRole("searchbox", { name: "Search inventory" });
+  const choose = async (option: string) => {
+    await user.click(screen.getByRole("button", { name: /^Gear view:/ }));
+    await user.click(screen.getByRole("menuitem", { name: option }));
+  };
+  // Before both lists, so filtering never moves it.
+  expect(search.compareDocumentPosition(charged()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  await choose("A–Z");
+  expect(chargedNames()).toEqual(["Staff of Frost", "Wand of Magic Missiles"]);
+  await choose("Inventory order");
+  expect(chargedNames()).toEqual(["Wand of Magic Missiles", "Staff of Frost"]);
+
+  await user.type(search, "staff");
+  expect(chargedNames()).toEqual(["Staff of Frost"]);
+  expect(charged()).toHaveTextContent("1 of 2 items");
+  expect(inventory()).toHaveTextContent("0 of 6 items");
+  expect(inventory()).toHaveTextContent("Matches are under Charged items.");
+  await user.click(screen.getByRole("button", { name: "Spend one Staff of Frost charges use (pip 1)" }));
+  expect(recorder.runs).toEqual([expect.objectContaining({ kind: "spendCharge", rowId: "r-staff" })]);
+
+  await user.clear(search);
+  await user.type(search, "zzz");
+  expect(charged()).toBeNull();
+  expect(inventory()).toHaveTextContent("No items match.");
+  expect(screen.getByRole("searchbox", { name: "Search inventory" })).toBe(search);
+
+  await user.clear(search);
+  expect(chargedNames()).toHaveLength(2);
+  expect(inventory()).toHaveTextContent("6 items");
+  expect(inventory()).not.toHaveTextContent(/\d of \d/);
+
+  await choose("Attuned");
+  expect(chargedNames()).toEqual(["Wand of Magic Missiles"]);
+  await user.click(screen.getByRole("button", { name: "Clear Attuned filter" }));
+  expect(chargedNames()).toHaveLength(2);
+});
+
+test("below two columns the reader's jumps go both ways and hand focus to the way back", async () => {
+  const user = userEvent.setup();
+  renderSheet(inHost(true, <PlayTab layout="compact" variant="quick" />), { sheet: nerisVoss });
+  const down = screen.getByRole("button", { name: "Jump to Limited uses" });
+  const up = screen.getByRole("button", { name: "Jump to Actions" });
+  down.focus();
+  await user.keyboard("{Enter}");
+  expect(up).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(down).toHaveFocus();
+});
+
+test("outside the GM reader Play has no Actions return jump", () => {
+  renderSheet(inHost(false, <PlayTab layout="compact" variant="quick" />), { sheet: nerisVoss });
+  expect(screen.queryByRole("button", { name: "Jump to Actions" })).toBeNull();
 });

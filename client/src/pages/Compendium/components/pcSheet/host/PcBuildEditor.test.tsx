@@ -432,7 +432,7 @@ test("E25: a mouse back button pressed outside the editor leaves the prompt it o
   await waitFor(() => expect(keep).toHaveFocus());
 });
 
-test("E25: a mouse back button that goes Back on release opens the prompt with focus on Keep editing", async () => {
+async function openDirtySkillOverrides() {
   const user = userEvent.setup();
   const leaveGuard = createRef<LeaveGuard | null>();
   server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
@@ -440,9 +440,14 @@ test("E25: a mouse back button that goes Back on release opens the prompt with f
   const form = await openDetails("Basics");
   await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
 
-  // The press comes first, with no prompt open: its default moves focus to what was pressed.
   show("Overrides");
   await user.click(overrides(form, "Skill overrides"));
+  return { leaveGuard, form };
+}
+
+test("E25: a mouse back button that goes Back on release opens the prompt with focus on Keep editing", async () => {
+  const { leaveGuard, form } = await openDirtySkillOverrides();
+  // The press comes first, with no prompt open: its default moves focus to what was pressed.
   const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Acrobatics adjustment" });
   fireEvent.mouseDown(increase, { button: 3 });
   act(() => increase.focus());
@@ -452,15 +457,7 @@ test("E25: a mouse back button that goes Back on release opens the prompt with f
 });
 
 test("E25: a mouse back button pressed over a stepper while the prompt is open puts focus back on Keep editing", async () => {
-  const user = userEvent.setup();
-  const leaveGuard = createRef<LeaveGuard | null>();
-  server.use(http.get(`/api/dnd5e/entities/${nerisVoss.entity.templateId}/pc-sheet`, () => json(nerisVoss)));
-  openHost(nerisVoss.entity.templateId, { leaveGuard });
-  const form = await openDetails("Basics");
-  await user.type(form.getByRole("textbox", { name: "Progression notes" }), "Soon.");
-
-  show("Overrides");
-  await user.click(overrides(form, "Skill overrides"));
+  const { leaveGuard, form } = await openDirtySkillOverrides();
   act(() => void leaveGuard.current?.(() => {}, () => {}));
   const keep = screen.getByRole("button", { name: "Keep editing" });
   const increase = within(form.getByRole("group", { name: "Acrobatics" })).getByRole("button", { name: "Increase Acrobatics adjustment" });

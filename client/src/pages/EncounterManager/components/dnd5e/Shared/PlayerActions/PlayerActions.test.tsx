@@ -703,10 +703,10 @@ test.each([true, false])("1617 · a drop retires the player's unsent hit and say
   expect(await screen.findByText("Seren · 33 → 27 HP")).toBeVisible();
 
   act(() => socket().serverDisconnect());
-  expect(await screen.findByText("Connection lost. Your unsent action was canceled.")).toBeVisible();
+  expect(await screen.findByText("Reconnecting… Unsent actions canceled.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
   act(() => socket().serverConnect());
-  await waitFor(() => expect(screen.queryByText(/Connection lost\. (Read-only|The board)/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/^Reconnecting|Connection lost\. The board/)).toBeNull());
   expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
   expect(screen.queryByText("Seren · 33 → 27 HP")).toBeNull();
   expect(requests()).toHaveLength(0);

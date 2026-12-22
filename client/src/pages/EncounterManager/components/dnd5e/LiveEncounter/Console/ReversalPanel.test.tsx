@@ -193,3 +193,9 @@ test.each([[true, /^No answer\. It may have applied\. Check the board before rep
     await user.click(await button("Confirm undo"));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
   });
+
+test("with nothing to undo, the running fight's footer shows Undo disabled", async () => {
+  server.use(http.get(url, () => json(page())));
+  renderWithProviders(<Console {...scope} confirm={vi.fn(async () => true)} />);
+  expect(await button("Undo")).toBeDisabled();
+});

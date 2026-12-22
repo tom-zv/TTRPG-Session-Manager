@@ -142,6 +142,8 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
             </>;
           })()}
           <div className={styles.barEnd}>
+            {/* With nothing to undo the button stays, disabled, so the bar does not shift when a first entry arrives. */}
+            {!expanded && !undo && confirm && first?.phase === "running" && <button type="button" disabled>Undo</button>}
             {!expanded && [undo, redo].map(entry => entry && (
               <button key={entry.operationId} type="button" title={describeEntry(entry)} disabled={busy}
                 onClick={() => openReview({ entry, rewind: false })}>{entry.isEffective ? "Undo" : "Redo"}</button>

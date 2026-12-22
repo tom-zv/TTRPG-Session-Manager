@@ -2192,30 +2192,24 @@ describe("The { reference menu in an item description", () => {
     expect(screen.queryByRole("dialog", { name: "Secret Blade" }) !== null).toBe(width <= 800);
   });
 
-  test("an unclosed run with no options keeps an empty menu open and takes Enter, Tab and Up/Down", async () => {
-    const user = userEvent.setup();
-    serveCatalog(CATALOG);
-    const { description } = await openDescription();
-
-    await typeInto(user, description, "Line one{Enter}two {{x");
-    expect(menu()).toBeInTheDocument();
-    expect(within(menu()!).queryAllByRole("option")).toHaveLength(0);
-    expect(description).toHaveAttribute("aria-controls", menu()!.id);
-    await user.keyboard("{Enter}{Tab}{ArrowDown}{ArrowUp}");
-    expect(description).toHaveValue("Line one\ntwo {x");
-    expect(description).toHaveFocus();
-    expect(menu()).toBeInTheDocument();
-    expect(description.selectionStart).toBe(description.value.length);
-  });
-
-  test("Enter inserts a newline when the menu is closed", async () => {
+  test("Enter inserts a newline with the menu closed; an unclosed run with no options keeps an empty menu open and takes Enter, Tab and Up/Down", async () => {
     const user = userEvent.setup();
     serveCatalog(CATALOG);
     const { description } = await openDescription();
 
     await typeInto(user, description, "Line one{Enter}two");
-    expect(menu()).not.toBeInTheDocument();
-    expect(description).toHaveValue("Line one\ntwo");
+    expect(menu(), "closed menu").not.toBeInTheDocument();
+    expect(description, "closed menu: Enter inserts a newline").toHaveValue("Line one\ntwo");
+
+    await user.keyboard(" {{x");
+    expect(menu(), "empty menu").toBeInTheDocument();
+    expect(within(menu()!).queryAllByRole("option")).toHaveLength(0);
+    expect(description).toHaveAttribute("aria-controls", menu()!.id);
+    await user.keyboard("{Enter}{Tab}{ArrowDown}{ArrowUp}");
+    expect(description, "empty menu: the keys leave the text").toHaveValue("Line one\ntwo {x");
+    expect(description, "empty menu: the keys leave focus").toHaveFocus();
+    expect(menu(), "empty menu: stays open").toBeInTheDocument();
+    expect(description.selectionStart, "empty menu: the keys leave the caret").toBe(description.value.length);
   });
 
   test("Shift+Tab acts as Tab while the menu is open, and moves focus back once it is closed", async () => {

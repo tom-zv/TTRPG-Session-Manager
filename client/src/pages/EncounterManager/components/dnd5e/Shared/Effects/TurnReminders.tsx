@@ -73,7 +73,7 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
     detail: due.map(({ label, prompt }) => `${label} · ${prompt.save.ability.toUpperCase()} DC ${prompt.save.dc ?? "manual"}`).join(" • "),
   });
   const hints = new Map<string, { names: Set<string>; detail?: string }>();
-  const actors = isGm ? activeMembers : activeMembers.filter(controller.canControlEntity);
+  const actors = isGm ? activeMembers : activeMembers.filter(controller.outOfDate ? controller.runsEntity : controller.canControlEntity);
   for (const member of actors) {
     const add = (hint: string, detail?: string) => {
       const entry = hints.get(hint) ?? { names: new Set<string>(), detail };

@@ -764,3 +764,334 @@
 :global(article[data-quick]:not([data-gm-reader])) .slotCard {
   flex-basis: 100%;
 }
+
+/*
+ * The GM reader's Spells (study 05-pc-inspector): the slot heading and band, a search row, then each spell as a raised
+ * card with its bar and a timing line. Everything sits under the reader, so the Compendium and player sheets keep theirs.
+ */
+.slotHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 12px 0 6px;
+}
+
+.slotHeading h3 {
+  margin: 0;
+  font-size: var(--fs-lead);
+  font-weight: var(--fw-semibold);
+}
+
+.slotHeading small,
+.castingLine {
+  margin: 0;
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
+}
+
+.timing {
+  display: block;
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+}
+
+.noSlots {
+  color: #dfa977;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.gmSelect {
+  flex: none;
+  width: auto;
+  padding: 6px;
+  border: 1px solid #475c73;
+  border-radius: 5px;
+  background: var(--enc-raised);
+  font-size: var(--fs-sm);
+}
+
+:global([data-gm-reader="true"]) .spells {
+  gap: 0;
+}
+
+:global([data-gm-reader="true"]) .slots > :last-child {
+  margin-block: 6px;
+}
+
+:global([data-gm-reader="true"]) .toolbar {
+  gap: 8px;
+  margin-top: 4px;
+}
+
+:global([data-gm-reader="true"]) .search {
+  flex: 1 1 60px;
+  min-width: 60px;
+  padding: 6px 8px;
+  border: 1px solid #475c73;
+  border-radius: 5px;
+  background: #101b27;
+  font-size: var(--fs-sm);
+}
+
+:global([data-gm-reader="true"]) .sources {
+  gap: 0;
+}
+
+:global([data-gm-reader="true"]) .source {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:global([data-gm-reader="true"]) .sourceHeader {
+  gap: 2px 8px;
+  margin: 9px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+:global([data-gm-reader="true"]) .sourceName {
+  font-size: var(--fs-lead);
+}
+
+:global([data-gm-reader="true"]) .source[data-headed] .sourceHeader {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+:global([data-gm-reader="true"]) .sourceBody,
+:global([data-gm-reader="true"]) .sourceColumn {
+  gap: 0;
+}
+
+:global([data-gm-reader="true"]) .group {
+  margin-top: 9px;
+}
+
+:global([data-gm-reader="true"]) .subheading {
+  margin: 0 0 4px;
+  color: #85baff;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 1.1px;
+}
+
+:global([data-gm-reader="true"]) .spellRow,
+:global([data-gm-reader="true"]) .spellRow:last-child {
+  margin-bottom: 4px;
+  padding: 7px 9px;
+  border: 0;
+  border-left: 2px solid #85baff;
+  border-radius: 2px 6px 6px 2px;
+  background: var(--enc-raised);
+}
+
+:global([data-gm-reader="true"]) .spellLine {
+  gap: 6px;
+  min-height: 0;
+}
+
+:global([data-gm-reader="true"]) .spellName {
+  display: block;
+  flex: 1;
+  min-width: 95px;
+}
+
+:global([data-gm-reader="true"]) .spellName > button {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+
+:global([data-gm-reader="true"]) .freeCast {
+  padding: 0;
+  background: none;
+  color: #9cdbc6;
+}
+
+:global([data-gm-reader="true"]) .spellName,
+:global([data-gm-reader="true"]) .timing {
+  line-height: 1.4;
+}
+
+:global([data-gm-reader="true"]) .spellName > button {
+  min-height: 0;
+  height: auto;
+}
+
+.slotHeading h3,
+:global([data-gm-reader="true"]) .subheading {
+  line-height: 1.4;
+}
+
+/*
+ * The player encounter sheet (study 07-player-board .sheetGroup, .sheetLine): flat gold headings and 47px rows with
+ * the timing beside the name. Compendium and GM sheets are untouched.
+ */
+.playerNote {
+  margin-left: auto;
+  color: #b9c9dc;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.playerNote[data-spent] {
+  color: #dfa977;
+}
+
+:global([data-player-reader]) .spells {
+  gap: 0;
+}
+
+:global([data-player-reader]) .toolbar {
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+:global([data-player-reader]) .search {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-h-lg);
+}
+
+:global([data-player-reader]) .toolbar select {
+  min-height: var(--control-h-lg);
+}
+
+:global([data-player-reader]) .sources {
+  gap: 0;
+}
+
+:global([data-player-reader]) .source {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:global([data-player-reader]) .sourceHeader {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:global([data-player-reader]) .source[data-headed] .sourceHeader:not(:has(p)) {
+  display: none;
+}
+
+:global([data-player-reader]) .sourceName {
+  margin: 8px 0 0;
+  font-size: var(--fs-md);
+}
+
+:global([data-player-reader]) .subheading {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #354355;
+  background: none;
+  color: var(--enc-gold);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+:global([data-player-reader]) .collapseHeading {
+  min-height: var(--control-h-lg);
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+:global([data-player-reader]) .plainList {
+  gap: 0;
+}
+
+:global([data-player-reader]) .spellRow {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #2f3e50;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+:global([data-player-reader]) .spellLine {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 0;
+  font-size: var(--fs-md);
+}
+
+:global([data-player-reader]) .spellName {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+:global([data-player-reader]) .spellName button {
+  font-size: var(--fs-md);
+  min-width: var(--control-h-lg);
+  min-height: var(--control-h-lg);
+  height: auto;
+  color: #edf3fc;
+  font-weight: var(--fw-semibold);
+  text-align: left;
+  white-space: normal;
+}
+
+:global([data-player-reader]) .spellActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+
+:global([data-player-reader]) .castSlot {
+  width: auto;
+  min-width: 0;
+}
+
+:global([data-player-reader]) .spellRow .castAction {
+  min-width: 52px;
+  min-height: var(--control-h-lg);
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--enc-blue);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+:global([data-player-reader]) .spellRow .castAction:disabled {
+  color: #8695aa;
+  opacity: 1;
+}
+
+:global([data-player-reader]) .spellRow .castAction:enabled:hover {
+  background: #93b6e522;
+}
+
+/* Carried items' spells, below the sources, as the same rows. */
+:global([data-player-reader]) .source section {
+  margin: 0;
+}

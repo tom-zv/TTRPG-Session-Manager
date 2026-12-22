@@ -756,3 +756,219 @@
   justify-content: space-between;
   padding-top: var(--spacing-sm);
 }
+
+/*
+ * The GM reader's Features (study 05-pc-inspector): one search field, then raised cards under each source heading with
+ * the name over its source and any uses as pips. Scoped to the reader; the Compendium and player sheets keep theirs.
+ */
+:global([data-gm-reader="true"]) .features {
+  gap: 0;
+}
+
+:global([data-gm-reader="true"]) .toolbar {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+:global([data-gm-reader="true"]) .searchField > svg {
+  display: none;
+}
+
+:global([data-gm-reader="true"]) .search {
+  padding: 6px 8px;
+  border: 1px solid #475c73;
+  border-radius: 5px;
+  background: #101b27;
+  font-size: var(--fs-sm);
+}
+
+:global([data-gm-reader="true"]) .groups {
+  gap: 0;
+  padding: 0;
+}
+
+:global([data-gm-reader="true"]) .group:not([data-hidden]) {
+  gap: 0;
+  margin-top: 9px;
+}
+
+:global([data-gm-reader="true"]) .groupHeading {
+  min-height: 0;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #85baff;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+}
+
+:global([data-gm-reader="true"]) .groupHeading::before {
+  content: none;
+}
+
+:global([data-gm-reader="true"]) .acquiredRow {
+  margin-bottom: 4px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--enc-raised);
+}
+
+:global([data-gm-reader="true"]) .featureName {
+  display: block;
+  font-size: var(--fs-md);
+}
+
+:global([data-gm-reader="true"]) .featureName button {
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+
+:global([data-gm-reader="true"]) .featureMeta {
+  display: block;
+  color: var(--enc-muted);
+}
+
+:global([data-gm-reader="true"]) .rowUses {
+  color: var(--enc-muted);
+}
+
+:global([data-gm-reader="true"]) .featureFooter button {
+  color: var(--enc-blue);
+}
+
+:global([data-gm-reader="true"]) .featureName,
+:global([data-gm-reader="true"]) .featureMeta {
+  line-height: 1.4;
+}
+
+:global([data-gm-reader="true"]) .featureName button {
+  min-height: 0;
+  height: auto;
+}
+
+:global([data-gm-reader="true"]) .rowLine {
+  min-height: 0;
+}
+
+:global([data-gm-reader="true"]) .groupHeading {
+  line-height: 1.4;
+}
+
+:global([data-gm-reader="true"]) .groupHeading {
+  box-shadow: none;
+}
+
+:global([data-gm-reader="true"]) :is(.search, .viewTrigger) {
+  min-height: 32px;
+}
+
+:global([data-gm-reader="true"]) .viewTrigger {
+  width: 32px;
+}
+
+:global([data-gm-reader="true"]) .search {
+  line-height: 1.4;
+}
+
+/* The player encounter sheet (study 07-player-board): gold headings and flat 47px rows. */
+:global([data-player-reader]) .features {
+  gap: 0;
+}
+
+:global([data-player-reader]) .toolbar {
+  margin: 8px 0 0;
+}
+
+:global([data-player-reader]) .groups {
+  gap: 0;
+  padding: 0;
+}
+
+:global([data-player-reader]) .group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:global([data-player-reader]) .groupHeading {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #354355;
+  border-radius: 0;
+  background: none;
+  color: var(--enc-gold);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+:global([data-player-reader]) .groupHeading::before {
+  content: none;
+}
+
+:global([data-player-reader]) .featureRows {
+  gap: 0;
+}
+
+:global([data-player-reader]) .acquiredRow {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #2f3e50;
+  border-radius: 0;
+  background: none;
+}
+
+:global([data-player-reader]) .rowLine {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 0;
+}
+
+:global([data-player-reader]) .featureName {
+  display: flex;
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+:global([data-player-reader]) .featureName button {
+  font-size: var(--fs-md);
+  min-height: var(--control-h-lg);
+  height: auto;
+  color: #edf3fc;
+  font-weight: var(--fw-semibold);
+  text-align: left;
+  white-space: normal;
+}
+
+:global([data-player-reader]) .featureMeta {
+  color: #b9c9dc;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+  text-align: right;
+}
+
+:global([data-player-reader]) .rowUses {
+  flex: none;
+  color: #b9c9dc;
+  font-size: var(--fs-sm);
+}

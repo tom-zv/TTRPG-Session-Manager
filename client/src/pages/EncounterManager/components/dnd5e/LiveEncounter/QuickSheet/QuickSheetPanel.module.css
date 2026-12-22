@@ -167,7 +167,7 @@
 
 .compendiumLink {
   margin-left: auto;
-  color: var(--text-tertiary);
+  color: var(--enc-blue);
   font-size: var(--fs-xs);
   text-decoration: none;
   white-space: nowrap;
@@ -175,7 +175,7 @@
 
 .compendiumLink:hover,
 .compendiumLink:focus-visible {
-  color: var(--text-primary);
+  color: #c7e2ff;
   text-decoration: underline;
 }
 
@@ -191,6 +191,7 @@
 }
 
 .boardLink {
+  margin-left: auto;
   color: var(--enc-blue);
   padding-inline: var(--spacing-sm);
   font-size: var(--fs-sm);
@@ -203,4 +204,30 @@
 /* The player sheet's pinned rows meet the top of the scroller, with no padding for content to show through. */
 .body:has(article[data-quick]:not([data-gm-reader])) {
   padding-top: 0;
+}
+
+.reconnecting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: 6px 12px;
+  background: #372f25;
+  color: #f0d4a5;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+/* 07-player-board .compendium: the player's way to the full sheet ends the reading page. */
+.playerFullSheet {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-xs);
+  min-height: 48px;
+  margin-top: 8px;
+  color: var(--enc-blue);
+  font-size: var(--fs-sm);
+  text-decoration: none;
 }

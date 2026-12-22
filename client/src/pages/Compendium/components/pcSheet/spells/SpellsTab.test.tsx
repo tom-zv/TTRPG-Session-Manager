@@ -15,6 +15,7 @@ import { emptyCaster, NERIS_IDS, readOnlyContext, nerisVoss, reprojectSheet, SPE
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
 import { SpellsTab } from "./SpellsTab.js";
+import { PlayerReaderContext } from "../ui/gmReader.js";
 import { RUNE_IDS, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 
 beforeEach(() => {
@@ -929,4 +930,25 @@ test("saving an independent copy leaves the granted spell and its payment intact
   expect(grant).toEqual(sheet.build.spellSources[0].spells[0]);
   expect(copy.name).toBe(grant.name);
   expect(copy.binding).toBeUndefined();
+});
+
+test("the player's encounter sheet leads with flat slot balances and keeps a disabled Cast once they are spent", () => {
+  const spent = reprojectSheet(nerisVoss, {
+    play: {
+      ...nerisVoss.play,
+      spent: Object.fromEntries(nerisVoss.calculated.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact").map(pool => [pool.id, pool.capacity])),
+    },
+  });
+  renderSheet(
+    <PlayerReaderContext.Provider value>
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog().adapter}>
+        <SpellsTab layout="compact" />
+      </PcCatalogAdapterContext.Provider>
+    </PlayerReaderContext.Provider>,
+    { sheet: spent },
+  );
+  const slots = screen.getByRole("region", { name: "Spell slots" });
+  expect(within(slots).getAllByRole("status")[0]).toHaveTextContent(/^0 \/ \d+$/);
+  expect(screen.getAllByText("No slots").length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("button", { name: /^Cast / }).some(button => (button as HTMLButtonElement).disabled)).toBe(true);
 });

@@ -649,11 +649,25 @@
   color: var(--enc-red);
 }
 
+.sheet[data-gm-reader="true"] .panel {
+  padding: 0 14px 14px;
+}
+
+/* The tabs stay at the top of the reader, as in the study, so the pane's pin rests on their empty end
+   and never on the Saves row below them. */
 .sheet[data-gm-reader="true"] .tablist {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   padding: 0;
   gap: 0;
   background: #131e2b;
   border-block: 1px solid var(--enc-line);
+}
+
+/* Focus moving either way stops clear of the sticky tabs. */
+.sheet[data-gm-reader="true"] .panel :is(button, a[href], input, select, textarea, summary, [tabindex]) {
+  scroll-margin-top: 40px;
 }
 
 .sheet[data-gm-reader="true"] .tab {
@@ -680,6 +694,17 @@
   outline-offset: -2px;
 }
 
+/* Search and view fields: the study's 18px line and inset ring. */
+.sheet[data-gm-reader="true"] :is(input[type="search"], input[type="text"], input:not([type])) {
+  line-height: 1.4;
+}
+
+.sheet[data-gm-reader="true"] :is(input, select):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
 .sheet[data-gm-reader="true"] button:disabled {
   opacity: 0.55;
   cursor: default;
@@ -704,12 +729,17 @@
   box-shadow: inset 0 -2px var(--enc-blue);
 }
 
+/* One 2px line marks the player's tab: the inset shadow above, without the shared tab's border under it. */
+.sheet[data-player-reader] .tab[aria-selected="true"] {
+  border-bottom-color: transparent;
+}
+
 .playerHeader {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   line-height: 1.34;
   gap: 0 10px;
+  min-height: 57px;
   padding: 2px var(--spacing-sm);
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--enc-line);
@@ -731,14 +761,30 @@
   min-height: var(--control-h-lg);
 }
 
-/* The gap keeps the condition chips off the switch button (07-player-board .profile). */
+/* Conditions and Inspiration as one quiet line that wraps, ahead of the reading page. */
 .playerStatus {
-  padding: 6px var(--spacing-sm) 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px var(--spacing-sm);
+  padding: 2px 14px;
   font-size: var(--fs-sm);
 }
 
-.playerStatus:empty {
-  display: none;
+/* The 44px press stays clear of the tabs above it, so its focus ring shows whole. */
+.playerStatus > span:last-child {
+  margin-block: -2px;
+  margin-left: auto;
+}
+
+.playerStatus button {
+  min-height: var(--control-h-lg);
+}
+
+/* Drawn inside the press area: the saves strip below would cover an outer ring. */
+.playerStatus button:focus-visible {
+  outline-offset: -2px;
 }
 
 /* The switch and tabs stay in reach while the sheet scrolls, so each sheet keeps its reading position
@@ -755,8 +801,20 @@
   z-index: 3;
 }
 
+/* The player's reconnect line stays with the pinned rows, under the tabs (07-player-board #rejoining). */
+.playerNotice {
+  position: sticky;
+  top: calc(var(--pc-sheet-notice, 0px) + var(--pc-sheet-rows, 0px));
+  z-index: 3;
+}
+
+/* 07-player-board #readingPage: flat rows, 14px in from the pane, ending with the way to Compendium. */
+.sheet[data-player-reader] .panel {
+  padding: 0 14px 12px;
+}
+
 /* Focus moving either way stops clear of the pinned rows and the saves strip under them. */
-.sheet[data-quick]:not([data-gm-reader]) .panel :is(button, a[href], input, select, textarea, summary, [tabindex]) {
+.sheet[data-quick]:not([data-gm-reader]) :is(.panel, .playerStatus) :is(button, a[href], input, select, textarea, summary, [tabindex]) {
   scroll-margin-top: calc(var(--pc-sheet-notice, 0px) + var(--pc-sheet-pinned, 0px) + 52px);
 }
 
@@ -779,11 +837,8 @@
     padding: 12px var(--spacing-md);
   }
 
-  .playerStatus {
-    padding-inline: var(--spacing-md);
-  }
 }
 
-.sheet[data-quick]:not([data-gm-reader]) .panel:has([aria-label="Saving throws"]) {
-  padding: 0 14px 12px;
+.sheet[data-player-reader] .panel:has([aria-label="Saving throws"]) {
+  padding-top: 0;
 }

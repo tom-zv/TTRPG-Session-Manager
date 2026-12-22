@@ -210,6 +210,11 @@ export function useLiveEncounterController({
   const checkingRun = checkVersion !== undefined && isRunning && !isHistory && (isGm || participates) && (!run || run.version < checkVersion);
   if (checkVersion !== undefined && boardReady && !checkingRun) setCheckVersion(undefined);
   const boardScope = `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}/${isPlayerBoard}/${isHistory}/${encounterEnded}/${knownRun.revision}/${visit.revision}`;
+  // The board shown is the last confirmed one: the session is gone, or the run is still being read again.
+  const outOfDate = connectionLost || checkingRun;
+  // A player's one "Reconnecting… Changes paused." line stays until the run is read again, so nothing under it moves.
+  // Only a rejoin or reread asks for that check, never the first load.
+  const reconnecting = connectionLost || isPlayerBoard && checkingRun && !unavailable;
   const isWritable = connected && !checkingRun && (isGm || isPlayerBoard) && phase !== "ended";
   // GM powers: membership, phases, turns, settings, the grave.
   const canMutate = isGm && isWritable;
@@ -218,6 +223,8 @@ export function useLiveEncounterController({
     (entity: DnD5eEntity) => isWritable && !entity.inReserve && mayRunEntity(acting, entity),
     [isWritable, acting]
   );
+  // Whose turn reminders these are, which a dropped connection does not change.
+  const runsEntity = useCallback((entity: DnD5eEntity) => !entity.inReserve && mayRunEntity(acting, entity), [acting]);
   // Damage and healing: the GM, or during the fight any player with a combatant in play.
   const canAdjustHpOf = useCallback(
     (entity: DnD5eEntity) => isWritable && !entity.inReserve && mayAdjustHp(acting, allEntities ?? [], entity),
@@ -286,6 +293,12 @@ export function useLiveEncounterController({
   const sourceScope = `${boardScope}:${phase}:${board?.currentRound}:${board?.turnGeneration}:${active?.slot.id}`;
   const [sourceOverride, setSourceOverride] = useState<{ scope: string; key: string }>();
   const sourceCombatants = orderedEntities.filter((entity) => canMutate || (isInPlay(entity) && acting.controls(entity)));
+  // A player who had Activity and Alerts on the last confirmed board keeps them in place, disabled, while it is
+  // out of date. Nothing is read or sounded through them, and a player who did not have them is never offered one.
+  const [hadControls, setHadControls] = useState<string>();
+  const controlsScope = isPlayerBoard && isRunning && !isHistory && !unavailable && sourceCombatants.length > 0 ? boardScope : undefined;
+  if (!outOfDate && !isBootstrapping && hadControls !== controlsScope) setHadControls(controlsScope);
+  const controlsHeld = outOfDate && controlsScope !== undefined && hadControls === controlsScope;
   // The representative, roller, inspector and inline target have no claim to credit.
   const eligible = new Set(sourceCombatants.map(entity => entity.instanceId));
   const activeSources = active?.members.filter(entity => eligible.has(entity.instanceId)) ?? [];
@@ -596,6 +609,9 @@ export function useLiveEncounterController({
   }, [board, encounter, isWritable, viewer]);
   const retryRun = checkingRun && (history.failed || (!!run && !history.refreshing));
   const canEndTurn = canMutate || !!turn || retryRun;
+  // While the board is out of date, an actor eligible on the last confirmed state keeps End Turn, disabled.
+  const endTurnHeld = isPlayerBoard && !canEndTurn && !unavailable && outOfDate && !!board && !!encounter
+    && !!turnAccess(board, viewer, id => encounter.entities.find(entity => entity.templateId === id))?.eligible;
   const token = turn && run?.encounterId === encounterId && run.phase === "running"
     ? turnToken(turn.state, turnRunId(encounterId, run.runId)) : null;
   const sendingTurn = useRef<symbol | null>(null);
@@ -943,13 +959,13 @@ export function useLiveEncounterController({
     reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
-    playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
+    playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, runsEntity, outOfDate, controlsHeld, reconnecting, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
     observer, targets, saves, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeIds: active?.members.map(member => member.instanceId) ?? [], activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     references, inspecting, followReference, jumpToActive,
-    handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
+    handleSelectEntity, handleTogglePin, canEndTurn, endTurnHeld, nextTurnDisabled, handleNextTurn,
     refreshRun: history.retry,
     retryTurn: retryRun || (history.failed && turn && !token) ? history.retry : undefined,
     actionSource, autoCombatant, sourceCombatants, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,

@@ -13,6 +13,7 @@ import { server } from "src/test/msw/server.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
 import { PcSheetAdapterContext, type PcSheetAdapter } from "../adapter.js";
+import { PlayerReaderContext } from "../ui/gmReader.js";
 import { deferred, renderSheet } from "../testSupport/renderSheet.js";
 import { GearTab, type GearTabProps } from "./GearTab.js";
 import type { GearInventoryEdit } from "./useInventoryWriter.js";
@@ -838,4 +839,32 @@ describe("Item effects on gear rows", () => {
     expect(within(inventory()).getByRole("region", { name: "Spellcasting focus" })).toHaveTextContent("Crystal Orb");
     expect(within(inventory()).getByRole("region", { name: "Custom & unclassified" })).toHaveTextContent("Odd stone");
   });
+});
+
+test("the player's encounter sheet lists equipped gear and the pack ahead of the purse and attunement", () => {
+  const [first, ...rest] = gearHeavyNeris.inventory.items;
+  const sheet = reprojectSheet(gearHeavyNeris, { inventory: [{ ...first, equipped: true }, ...rest.map(item => ({ ...item, equipped: false }))] });
+  renderSheet(<PlayerReaderContext.Provider value><GearTab layout="compact" /></PlayerReaderContext.Provider>, { sheet });
+  const headings = screen.getAllByRole("heading").map(heading => heading.textContent ?? "");
+  const at = (name: RegExp) => headings.findIndex(text => name.test(text));
+  expect(at(/^Equipped/)).toBeGreaterThanOrEqual(0);
+  expect(at(/^Pack/)).toBeGreaterThan(at(/^Equipped/));
+  expect(at(/^Purse/)).toBeGreaterThan(at(/^Pack/));
+  expect(at(/^Attunement/)).toBeGreaterThan(at(/^Pack/));
+  expect(screen.getByText("Manage inventory in Compendium.")).toBeInTheDocument();
+});
+
+test("an equipped row says so only where its group does not", async () => {
+  const [first, second] = gearHeavyNeris.inventory.items;
+  const sheet = reprojectSheet(gearHeavyNeris, { inventory: [{ ...first, equipped: true }, { ...second, equipped: false }] });
+  renderSheet(<PlayerReaderContext.Provider value><GearTab layout="compact" /></PlayerReaderContext.Provider>, { sheet });
+  const marked = () => within(inventory()).getAllByRole("listitem").filter(row => /Equipped/.test(row.textContent ?? ""));
+  expect(within(inventory()).getAllByRole("listitem")).toHaveLength(2);
+  expect(marked()).toEqual([]);
+
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /^Gear view/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Ungrouped" }));
+  expect(marked()).toHaveLength(1);
+  expect(marked()[0]).toHaveTextContent(first.name);
 });

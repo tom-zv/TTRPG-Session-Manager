@@ -14,6 +14,7 @@ import { prepReads } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { installLayoutApis } from "src/test/fakes/matchMedia.js";
+import "src/test/preloadPrepSections.js";
 import { AppRoutes } from "src/app/router.js";
 import { useNavigate } from "react-router-dom";
 
@@ -96,7 +97,8 @@ describe("Add party in GM prep", () => {
   test("sends one party request while waiting and applies the returned additions", async () => {
     const user = userEvent.setup();
     renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${ambush.id}`, user: gm, sessionToken: "gm-token" });
-    await waitFor(() => expect(document.getElementById("encounter-manager-page")).not.toBeNull());
+    // The page shell mounts before the details read that admits the board to the encounter.
+    await waitFor(() => expect(fakeSocket("/encounter").emitsOf("encounter:join").length).toBeGreaterThan(0));
     expect(await encounterPage().findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
     await waitFor(() => expect(addPartyButton()).toBeEnabled());
     expect(addPartyButton()).toHaveAttribute("title", "Add Aria");

@@ -1501,17 +1501,84 @@
   background: var(--enc-raised);
 }
 
-.gmHost .slotBand {
+/* The reader's one slot band (Play and Spells): "L1" beside its pips, wrapping in a narrow pane. */
+.slotBand {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 4px 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 11px;
+  padding: 6px 8px;
   border-radius: 6px;
   background: var(--enc-band-deep);
+  list-style: none;
 }
 
-.gmHost .slotRow {
+.slotRow {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.slotRow b {
+  color: var(--enc-muted);
   font-size: var(--fs-xs);
+}
+
+/* Play's amber word where nothing can pay for a spell; the disabled Cast stays behind it for assistive tech. */
+.noSlots {
+  color: #dfa977;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.gmHost .stickySaves {
+  top: 0;
+  margin-inline: 0;
+  padding: 7px 0 8px;
+  background: var(--enc-panel);
+}
+
+.gmHost .gmPlay {
+  gap: 0;
+}
+
+.gmHost section {
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.gmHost section > header h3 {
+  font-size: var(--fs-lead);
+}
+
+.gmHost .actionPills {
+  gap: 0;
+}
+
+/* The whole saves row toggles the detail: the chevron keeps its name and state, and reaches across the row. */
+.gmHost .stickyToggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.gmHost .stickyToggle:enabled:hover:hover:hover {
+  background: transparent;
+}
+
+.gmHost .stickyToggle:hover::after {
+  background: #88bfff12;
+}
+
+.gmHost .stickyToggle:focus-visible {
+  outline: none;
+}
+
+.gmHost .stickyToggle:focus-visible::after {
+  outline: 2px solid var(--enc-blue);
+  outline-offset: -2px;
 }
 
 .gmHost .counterList {
@@ -1542,14 +1609,14 @@
   color: #c7e2ff;
 }
 
-.gmHost .counterButton {
+:global([data-gm-reader="true"]) .counterButton {
   border-color: #4b617c;
   border-radius: 5px;
   background: transparent;
   color: var(--enc-blue);
 }
 
-.gmHost .counterValueButton {
+:global([data-gm-reader="true"]) .counterValueButton {
   min-height: 28px;
   color: var(--enc-blue);
   font-size: var(--fs-sm);
@@ -1566,6 +1633,15 @@
   .gmColumns {
     grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
     gap: 15px;
+  }
+
+  .gmColumns .slotBand {
+    padding: 4px 10px;
+  }
+
+  .gmColumns .slotRow {
+    width: 100%;
+    justify-content: space-between;
   }
 }
 
@@ -1642,4 +1718,216 @@
 
 :global(article[data-quick]:not([data-gm-reader])) .stickySaves.stickySaves.stickySaves :is(button, [tabindex]) {
   scroll-margin-top: 0;
+}
+
+/* The study's card text: a 1.4 line and a name no taller than its text, so two lines make a 50px card. */
+.gmHost .actionMain,
+.gmHost .actionSide {
+  line-height: 1.4;
+}
+
+.gmHost .actionName > button {
+  min-height: 0;
+  height: auto;
+}
+
+/* The study's saves cells: an 11px ability over a 14px total, and its 1.4 headings. */
+.gmHost .stickySave abbr {
+  color: var(--enc-muted);
+  font-size: var(--fs-3xs);
+  font-weight: var(--fw-regular);
+  line-height: 1.4;
+}
+
+.gmHost .stickySave span {
+  font-weight: 700;
+  font-size: var(--fs-md);
+  line-height: 1.2;
+}
+
+.gmHost .stickyLabel {
+  font-weight: var(--fw-semibold);
+}
+
+.gmHost .timingHeading,
+.gmHost section > header h3 {
+  line-height: 1.4;
+}
+
+/* The study's feature tokens: borderless 13px pills. */
+.gmHost .nameChip > button {
+  padding: 4px 9px;
+  border: 0;
+  background: #293746;
+  font-size: var(--fs-sm);
+}
+
+/* The study's "1 free" in its cost green. */
+.gmHost .freeUses {
+  color: #9cdbc6;
+}
+
+/* Below the GM reader's sticky tabs: a 36px tab and the tablist's two 1px borders. */
+:global([data-gm-reader="true"]) .stickySaves {
+  top: 38px;
+}
+
+/* The Actions and Limited uses jumps land below the sticky tabs and Saves row. */
+:global([data-gm-reader="true"]) :is(.gmActions, .gmSide) {
+  scroll-margin-top: 88px;
+}
+
+.gmHost .stickySave {
+  padding-block: 0;
+}
+
+/* Play pins the Saves row under the tabs as well; the row's own controls are already in view. */
+:global([data-gm-reader="true"]) .gmPlay.gmPlay.gmPlay :is(button, a[href], input, select, textarea, summary, [tabindex]) {
+  scroll-margin-top: 88px;
+}
+
+:global([data-gm-reader="true"]) .gmPlay.gmPlay.gmPlay .stickySaves :is(button, [tabindex]) {
+  scroll-margin-top: 0;
+}
+
+/*
+ * The player encounter sheet's Play (study 07-player-board): gold heading rows and one 47px line an entry, its
+ * detail under its own name and the controls beside it. Longer names and several counters wrap.
+ */
+.playerNote {
+  color: #b9c9dc;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+:global([data-player-reader]) .compact {
+  gap: 0;
+}
+
+:global([data-player-reader]) .compact section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:global([data-player-reader]) .compact section > header {
+  min-height: 36px;
+  margin: 0;
+  border-bottom: 1px solid #354355;
+}
+
+:global([data-player-reader]) .compact section > header h3,
+:global([data-player-reader]) .compact :is(.timingHeading, .sectionHeading) {
+  color: var(--enc-gold);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+:global([data-player-reader]) .compact .timingHeading {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  border-bottom: 1px solid #354355;
+}
+
+/* "Actions" already heads the first group. */
+:global([data-player-reader]) .compact .actionGroup[data-timing="action"]:first-child > .timingHeading {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:global([data-player-reader]) .compact .actionGroups {
+  gap: 0;
+}
+
+:global([data-player-reader]) .compact .actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  min-height: 47px;
+  line-height: 1.34;
+}
+
+:global([data-player-reader]) .compact .actionMain {
+  display: flex;
+  flex: 1 1 7rem;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+:global([data-player-reader]) .compact .actionName {
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+/* The name's target fills the row with its detail line; 44px of press stays through the negative margin. */
+:global([data-player-reader]) .compact .actionName button {
+  font-size: var(--fs-md);
+  min-width: var(--control-h-lg);
+  min-height: var(--control-h-lg);
+  height: auto;
+  margin-block: -10px;
+  text-align: left;
+  white-space: normal;
+}
+
+:global([data-player-reader]) .compact .actionMain > .actionMeta {
+  position: relative;
+  pointer-events: none;
+}
+
+:global([data-player-reader]) .compact .actionSide {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 6px;
+  margin-left: auto;
+}
+
+:global([data-player-reader]) .compact .actionSide > button {
+  min-width: 52px;
+  min-height: var(--control-h-lg);
+  padding: 6px 9px;
+  border: 0;
+  background: none;
+  color: var(--enc-blue);
+  font-weight: var(--fw-semibold);
+}
+
+:global([data-player-reader]) .compact .actionSide > button:disabled {
+  color: #8695aa;
+  opacity: 1;
+}
+
+:global([data-player-reader]) .compact .counterList {
+  gap: 0;
+}
+
+:global([data-player-reader]) .compact .counterItem {
+  min-height: 47px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #2f3e50;
+  border-radius: 0;
+  background: none;
+}
+
+:global([data-player-reader]) .compact .noSlots {
+  font-size: var(--fs-sm);
 }

@@ -412,8 +412,19 @@
   font-weight: 600;
 }
 
-.turnLabel[aria-haspopup]::after {
-  content: " ⌄";
+/* The study's 15px cue: a chevron lists a shared turn's members, a locate mark finds one row. */
+.turnLabel > svg {
+  position: absolute;
+  top: 50%;
+  right: var(--spacing-sm);
+  width: 15px;
+  height: 15px;
+  translate: 0 -50%;
+  color: var(--text-secondary);
+}
+
+.turnDock[data-player] .turnLabel:has(> svg) {
+  padding-right: 34px;
 }
 
 .turnDock[data-player] .turnLabel {
@@ -513,4 +524,20 @@
 .orientation button:focus-visible {
   outline: 2px solid #91c8ff;
   outline-offset: -3px;
+}
+
+/* 07-player-board #end, moved beside the open sheet's profile on a phone. */
+.nextTurnButton[data-slotted] {
+  width: auto;
+  min-height: var(--control-h-lg);
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: #306ad1;
+  box-shadow: none;
+  color: #fff;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.32;
+  overflow-wrap: anywhere;
 }

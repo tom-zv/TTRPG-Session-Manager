@@ -41,6 +41,7 @@ import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import { Builder } from "../Shared/Prep/Builder.js";
 import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
 import { QuickSheetPanel, type SheetPlace } from "./QuickSheet/QuickSheetPanel.js";
+import { SheetLossNotice, useSheetLoss } from "./SheetLossNotice.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
 
 export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
@@ -109,7 +110,7 @@ const DesktopEncounter = ({ controller, visitName }: {
     isWritable, canReset, canMutate, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
     visibleEntities, graveEntities, activeEntityName, deathAnnouncement,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
-    handleSelectEntity, handleTogglePin, canEndTurn, nextTurnDisabled, handleNextTurn,
+    handleSelectEntity, handleTogglePin, canEndTurn, endTurnHeld, nextTurnDisabled, handleNextTurn,
     actionSource, autoCombatant, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
@@ -136,20 +137,20 @@ const DesktopEncounter = ({ controller, visitName }: {
     if (!gmBoard || !node || selectedEntityId === undefined || quickSheetShown) return;
     node.scrollTop = places.cards.get(selectedEntityId) ?? 0;
   }, [gmBoard, places, selectedEntityId, quickSheetShown, isBootstrapping]);
-  const [accessLost, setAccessLost] = useState(false);
+  const sheetLoss = useSheetLoss({
+    scope: controller.boardScope, admitted: isPlayerBoard && controller.sheetAdmitted, openable: quickSheet.openable,
+    open: isPlayerBoard ? openQuickSheetPanel?.entity : undefined,
+  });
   const forgetSheet = controller.forgetSheet;
-  const onAccessLost = useCallback((instanceId: number) => { setAccessLost(true); forgetSheet(instanceId); }, [forgetSheet]);
-  const lastReader = useRef<number | undefined>(undefined);
+  const refused = sheetLoss.refused;
+  const onAccessLost = useCallback((instanceId: number) => { refused(instanceId); forgetSheet(instanceId); }, [refused, forgetSheet]);
   useEffect(() => {
     if (!isPlayerBoard || !controller.sheetAdmitted) return;
     const eligible = new Set(quickSheet.openable.map(pc => pc.instanceId));
     for (const id of places.sheets.keys()) {
       if (!eligible.has(id)) places.sheets.delete(id);
     }
-    if (lastReader.current !== undefined && !eligible.has(lastReader.current)) setAccessLost(true);
-    else if (openQuickSheetPanel && lastReader.current === undefined) setAccessLost(false);
-    lastReader.current = openQuickSheetPanel?.entity.instanceId;
-  }, [isPlayerBoard, controller.sheetAdmitted, quickSheet.openable, openQuickSheetPanel, places]);
+  }, [isPlayerBoard, controller.sheetAdmitted, quickSheet.openable, places]);
   const [renamed, setRenamed] = useState<{ id: number; name: string }>();
   const name = (renamed?.id === encounterId ? renamed.name : undefined) || encounter?.name || (encounterEnded ? visitName : undefined);
   // Kept here, not in setup, so a rejoin that remounts the setup board does not lose which copies the party action brought.
@@ -173,7 +174,7 @@ const DesktopEncounter = ({ controller, visitName }: {
         correction={gmBoard ? <button className="btn btn-ghost btn-sm" type="button" aria-keyshortcuts="0"
           disabled={!!targets?.draft || !controller.activeEntity} onClick={controller.jumpToActive}
           aria-label="Jump to active" title="Jump to active (0)"><FiCrosshair aria-hidden="true" /></button> : undefined}
-        onNextTurn={canEndTurn ? handleNextTurn.request : undefined}
+        onNextTurn={canEndTurn || endTurnHeld ? handleNextTurn.request : undefined}
         retry={controller.retryTurn}
         disabled={nextTurnDisabled}
         canMutate={gmBoard}
@@ -210,7 +211,7 @@ const DesktopEncounter = ({ controller, visitName }: {
       reveal={controller.activityRequest}
       pendingCount={isRunning ? controller.saves.rows.length : 0}
       toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
-        onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}><FiMaximize aria-hidden="true" />Focus</button>}
+        onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}><FiMaximize aria-hidden="true" />{focusMode ? "Exit focus" : "Focus"}</button>}
       counts={{
         Reserves: encounter?.entities.filter(member => member.inReserve).length,
         Effects: (controller.board?.effects?.applications.filter(app => app.recipients.some(r => !r.dormant)).length ?? 0)
@@ -251,7 +252,7 @@ const DesktopEncounter = ({ controller, visitName }: {
     ? quickSheet.openable.find(pc => pc.instanceId === quickSheet.defaultInstanceId) : undefined;
   const nameDestination = !!sheetDestination && (controller.sourceCombatants.length > 1 || sheetDestination.inGrave);
   // One visible connection status: with a sheet shown it carries the line (and Reconnect); the board's line yields.
-  const sheetOwnsStatus = connectionLost && quickSheetShown && !!openQuickSheetPanel;
+  const sheetOwnsStatus = controller.reconnecting && quickSheetShown && !!openQuickSheetPanel;
   const sheet = openQuickSheetPanel && currentUser && (
     <QuickSheetPanel
       key={gmBoard ? `${places.scope}/${openQuickSheetPanel.entity.instanceId}` : undefined}
@@ -270,9 +271,11 @@ const DesktopEncounter = ({ controller, visitName }: {
       onSwitch={sheetRoute.switchTo}
       activeIds={controller.activeIds}
       severalControlled={controller.sourceCombatants.length > 1}
-      boardOffline={connectionLost}
+      boardOffline={isPlayerBoard ? controller.reconnecting : connectionLost}
       onReconnect={reconnect}
+      unsentCanceled={!!controller.retiredNote}
       admitted={controller.sheetAdmitted}
+      paused={isPlayerBoard && controller.outOfDate}
       onClose={sheetRoute.close}
     />
   );
@@ -342,7 +345,12 @@ const DesktopEncounter = ({ controller, visitName }: {
           </div>
         </div>
 
-        {connectionLost && !(sheetOwnsStatus) ? (
+        {controller.reconnecting && isPlayerBoard && !controller.unavailable && !sheetOwnsStatus ? (
+          <p role="status" className={styles.reconnecting}>
+            <span>{controller.retiredNote ? "Reconnecting… Unsent actions canceled." : "Reconnecting… Changes paused."}</span>
+            {reconnect && <button type="button" className="btn btn-secondary" onClick={reconnect}>Reconnect</button>}
+          </p>
+        ) : connectionLost && !(sheetOwnsStatus) ? (
           <p role="alert" className={`${styles.liveMessageError} ${styles.connectionLost}`}>
             <span>Connection lost. The board is read-only.</span>
             {reconnect && <button type="button" className="btn btn-secondary" onClick={reconnect}>Reconnect</button>}
@@ -353,7 +361,7 @@ const DesktopEncounter = ({ controller, visitName }: {
           </p>
         )}
 
-        {controller.checkingRun && <p role="status">Checking the current run…</p>}
+        {controller.checkingRun && !isPlayerBoard && <p role="status">Checking the current run…</p>}
         {gmBoard && controller.lifecycleUnresolved && (
           <p role="alert" className={styles.liveMessageError}>
             {controller.lifecycleUnresolved === "endCombat" ? "End combat" : "Reset to setup"} got no reply.{" "}
@@ -373,7 +381,7 @@ const DesktopEncounter = ({ controller, visitName }: {
             {commandError}
           </p>
         )}
-        {controller.retiredNote && <p role="status" className={styles.liveMessageStatus}>{controller.retiredNote}</p>}
+        {controller.retiredNote && !(controller.reconnecting && isPlayerBoard) && <p role="status" className={styles.liveMessageStatus}>{controller.retiredNote}</p>}
 
         {gmBoard && controller.immunityWarning && (
           <p role="status" className={styles.liveMessageStatus} key={controller.immunityWarning.version}>
@@ -412,8 +420,6 @@ const DesktopEncounter = ({ controller, visitName }: {
           </>
         ) : encounterEnded || (isHistory && phase !== undefined && phase !== "ended") ? null : (
           <>
-          {isPlayerBoard && accessLost && !quickSheetShown && isRunning &&
-            <div role="status">My Sheet closed because you no longer have access. <button type="button" onClick={() => setAccessLost(false)}>Dismiss</button></div>}
           {isPlayerBoard && turnDock}
           <div ref={setBoardAreaElement} className={styles.boardArea}>
             {hasDataError ? (
@@ -483,7 +489,7 @@ const DesktopEncounter = ({ controller, visitName }: {
                   </div>
                 </Panel>
 
-                <Separator className={layoutStyles.panelResizeHandle} />
+                <Separator className={layoutStyles.panelResizeHandle} aria-label="Resize roster and combatant reader" />
 
                 <Panel
                   elementRef={setSidePanelElement}
@@ -577,6 +583,7 @@ const DesktopEncounter = ({ controller, visitName }: {
             )}
             {gmBoard ? tools : sheet}
           </div>
+          {isPlayerBoard && isRunning && <SheetLossNotice loss={sheetLoss.loss} onDismiss={() => { sheetLoss.dismiss(); headingRef.current?.focus(); }} />}
           {isPlayerBoard && <nav className={styles.playerNav} aria-label="Encounter views">
             <button type="button" aria-pressed={!quickSheetShown} onClick={() => { if (quickSheetShown) sheetRoute.close(); }}><FiList aria-hidden="true" /> Board</button>
             {quickSheet.openable.length > 0 && (
@@ -587,17 +594,17 @@ const DesktopEncounter = ({ controller, visitName }: {
                 aria-haspopup="dialog"
                 aria-expanded={quickSheetShown} aria-pressed={quickSheetShown}
                 aria-keyshortcuts="q"
-                title="My sheet (q)"
-                aria-label={nameDestination && sheetDestination ? `My sheet · ${sheetDestination.displayName ?? sheetDestination.name}${sheetDestination.inGrave ? " · Grave" : ""}` : undefined}
+                title="My Sheet (q)"
+                aria-label={nameDestination && sheetDestination ? `My Sheet · ${sheetDestination.displayName ?? sheetDestination.name}${sheetDestination.inGrave ? " · Grave" : ""}` : undefined}
                 disabled={!quickSheetShown && !controller.sheetAdmitted}
                 onClick={(event) => quickSheetShown
                   ? sheetRoute.close()
                   : openQuickSheet(quickSheet.defaultInstanceId, event.currentTarget)}
               >
                 {nameDestination && sheetDestination ? <>
-                  <span>My sheet</span>
+                  <span>My Sheet</span>
                   <b className={styles.sheetName}>{sheetDestination.displayName ?? sheetDestination.name}{sheetDestination.inGrave ? " · Grave" : ""}</b>
-                </> : <><FiBookOpen aria-hidden="true" /> My sheet</>}
+                </> : <><FiBookOpen aria-hidden="true" /> My Sheet</>}
               </button>
             )}
             {tools}

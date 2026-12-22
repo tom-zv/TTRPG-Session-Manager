@@ -1,0 +1,261 @@
+import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClassId, PcOrigin, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { PC_SKILL_ABILITIES } from "../pcSheet.js";
+import { isStartingClass, markOf, replaceWhere, same } from "./origins.js";
+import { pcAcquireChoices, skillOf } from "./choices.js";
+import { inSelected, isPcToolChoice, pcReplacedByCustom, pcSelectedBranches, valueCategory } from "./branches.js";
+import { clampScore, standardIncreases } from "./scores.js";
+import { fixedLineKey, pcLineMark, pcPriorTraining } from "./marks.js";
+import { withoutFeature } from "./refresh.js";
+
+// ─── A background's custom parts ──────────────────────────────────────────────
+
+/** The background an origin is again: the same Compendium entry, or the same typed name. */
+const sameBackground = (a: PcOrigin | undefined, b: PcOrigin | undefined) => a !== undefined && b !== undefined
+  && (a.catalogId !== undefined || b.catalogId !== undefined ? a.catalogId === b.catalogId : same(a.name, b.name));
+
+/**
+ * The skills and tools a build's other held sources give, besides its background (p4e-R3): what a background's
+ * part may not take away when it goes. A class, subclass or species keeps no answers to its choices, only the
+ * skills and tools they gave, so each such choice is kept as its list and count: as many of its values stay
+ * held as it asks.
+ */
+export interface PcOtherGrants {
+  /** Given outright by another held option, or picked in a choice a held feature keeps. */
+  skills: ReadonlySet<PcSkill>;
+  tools: readonly string[];
+  choices: readonly { skills?: readonly PcSkill[]; tools?: readonly string[]; count: number }[];
+}
+
+export const NO_OTHER_GRANTS: PcOtherGrants = { skills: new Set(), tools: [], choices: [] };
+
+/** The catalog options `pcOtherGrants` reads: every held class, subclass, species and catalog feature but the background. */
+export function pcOtherGrantIds(build: PcBuild): number[] {
+  const ids = [
+    ...build.classes.flatMap(entry => [entry.origin.catalogId, entry.subclass?.catalogId]), build.species?.catalogId,
+    ...build.features.map(feature => feature.source.catalogId),
+  ];
+  return [...new Set(ids.filter((id): id is number => id !== undefined && id !== build.background?.catalogId))];
+}
+
+/** What the build's other held sources give in skills and tools, from their options (`pcOtherGrantIds`); one not read gives nothing. */
+export function pcOtherGrants(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcOtherGrants {
+  const skills = new Set<PcSkill>();
+  const tools: string[] = [];
+  const choices: PcOtherGrants["choices"][number][] = [];
+  const characterLevel = build.classes.reduce((sum, entry) => sum + entry.level, 0);
+  const fixed = (list: readonly PcCatalogProficiency[] | undefined) => list?.forEach(({ kind, value, label }) => {
+    const skill = kind === "skill" ? skillOf(value) : undefined;
+    if (skill) skills.add(skill);
+    else if (kind === "tool") tools.push(label);
+  });
+  const asked = (option: PcCatalogOptionDetail, classId?: PcClassId) => {
+    for (const choice of pcAcquireChoices(option, { build, classId, characterLevel })) {
+      if (choice.kind === "skill") {
+        const values = choice.values.length > 0 ? choice.values.flatMap(value => skillOf(value.value) ?? skillOf(value.label) ?? []) : Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
+        choices.push({ skills: values, count: choice.count });
+      } else if (choice.kind === "proficiency") {
+        // A mixed pick (Skilled) can keep a skill or a tool; each value counts in its own destination.
+        const offered = choice.values.flatMap(value => valueCategory(choice, value) === "skill" ? skillOf(value.value) ?? [] : []);
+        const instruments = choice.values.flatMap(value => valueCategory(choice, value) === "tool" ? [value.label] : []);
+        if (offered.length > 0 || instruments.length > 0) {
+          choices.push({ ...(offered.length ? { skills: offered } : {}), ...(instruments.length ? { tools: instruments } : {}), count: choice.count });
+        }
+      }
+    }
+  };
+  for (const entry of build.classes) {
+    const own = entry.origin.catalogId === undefined ? undefined : options.get(entry.origin.catalogId);
+    if (own) {
+      fixed(isStartingClass(own, build, entry) ? own.metadata.startingProficiencies : own.metadata.multiclassProficiencies);
+      fixed(own.metadata.proficiencies);
+      asked(own, entry.id);
+    }
+    const subclass = entry.subclass?.catalogId === undefined ? undefined : options.get(entry.subclass.catalogId);
+    if (subclass) {
+      fixed(subclass.metadata.proficiencies);
+      asked(subclass, entry.id);
+    }
+  }
+  const species = build.species?.catalogId === undefined ? undefined : options.get(build.species.catalogId);
+  if (species) {
+    fixed(species.metadata.proficiencies);
+    asked(species);
+  }
+  for (const feature of build.features) {
+    const option = feature.source.catalogId === undefined || feature.source.catalogId === build.background?.catalogId ? undefined : options.get(feature.source.catalogId);
+    if (!option) continue;
+    fixed(option.metadata.proficiencies);
+    for (const answer of feature.choices) {
+      const choice = option.choices.find(entry => entry.key === answer.key);
+      for (const pick of answer.selections) {
+        const value = choice?.kind === "proficiency" ? choice.values.find(entry => entry.value === pick.key) ?? { value: pick.key } : undefined;
+        const category = choice?.kind === "skill" ? "skill" : choice && value ? valueCategory(choice, value) : undefined;
+        const skill = category === "skill" ? skillOf(pick.key) ?? skillOf(pick.label) : undefined;
+        if (skill) skills.add(skill);
+        else if (category === "tool") tools.push(pick.label);
+      }
+    }
+  }
+  return { skills, tools, choices };
+}
+
+const holdsSkill = (build: PcBuild, skill: PcSkill) => ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? "");
+const holdsTool = (build: PcBuild, tool: string) => build.training.tools.some(known => same(known, tool));
+
+/** Whether another held source still gives a skill or tool, so taking it away would take theirs. */
+function givenElsewhere(build: PcBuild, others: PcOtherGrants, what: { skill: PcSkill } | { tool: string }): boolean {
+  if ("skill" in what) {
+    return others.skills.has(what.skill) || others.choices.some(choice => choice.skills?.includes(what.skill)
+      && choice.skills.filter(skill => skill !== what.skill && holdsSkill(build, skill)).length < choice.count);
+  }
+  return others.tools.some(tool => same(tool, what.tool)) || others.choices.some(choice => choice.tools?.some(tool => same(tool, what.tool))
+    && choice.tools.filter(tool => !same(tool, what.tool) && holdsTool(build, tool)).length < choice.count);
+}
+
+const withSkill = (build: PcBuild, skill: PcSkill, held: boolean, others: PcOtherGrants = NO_OTHER_GRANTS): PcBuild => {
+  const rank = build.skills[skill]?.rank;
+  if (held ? rank === "proficient" || rank === "expertise" : rank !== "proficient") return build;
+  if (!held && givenElsewhere(build, others, { skill })) return build;
+  return { ...build, skills: { ...build.skills, [skill]: { ...build.skills[skill], rank: held ? "proficient" : "none" } } };
+};
+const withoutTool = (build: PcBuild, tool: string, others: PcOtherGrants): PcBuild => {
+  const at = build.training.tools.findIndex(known => same(known, tool));
+  if (at < 0 || givenElsewhere(build, others, { tool })) return build;
+  return { ...build, training: { ...build.training, tools: build.training.tools.filter((_, index) => index !== at) } };
+};
+const withTool = (build: PcBuild, tool: string): PcBuild =>
+  build.training.tools.some(known => same(known, tool)) ? build : { ...build, training: { ...build.training, tools: [...build.training.tools, tool] } };
+
+/**
+ * A background's custom parts, applied once as the difference from the stored build (design: one rule for
+ * the save and its preview). Run by the server on every build save and by the client over its preview, both
+ * with the build as sent: the scores sent (or held) are those before this save's custom change.
+ *
+ * - The same background as stored: what its custom parts were comes off and what they are goes on, so a
+ *   part saved again adds nothing, one reset takes it off once, and one changed moves it.
+ * - A part turned on replaces the standard part it held, given the background's `option`: the increases its
+ *   marks stand for (marks dropped), its fixed skills and tools, its granted feat.
+ * - A new background (none stored, or another one): its custom parts go on. What a replaced background
+ *   added, custom parts included, is taken away by the caller that replaces it (`resolveChangePlan`,
+ *   `withoutPcBackgroundCustom`), as its standard parts are.
+ */
+export function applyPcBackgroundCustom(
+  stored: PcBuild | null, build: PcBuild, entity: PcAcquireEntity, option?: PcCatalogOptionDetail, others: PcOtherGrants = NO_OTHER_GRANTS,
+): { build: PcBuild; entity: PcAcquireEntity } {
+  const now = build.background;
+  const again = sameBackground(stored?.background, now);
+  const was: PcOriginCustom = again ? stored?.background?.custom ?? {} : {};
+  const next: PcOriginCustom = now?.custom ?? {};
+  let result = build;
+  const delta = new Map<PcAbility, number>();
+  const bump = (ability: PcAbility, amount: number) => delta.set(ability, (delta.get(ability) ?? 0) + amount);
+  const standard = again && option?.id === now?.catalogId ? option : undefined;
+
+  if (JSON.stringify(was.abilities ?? []) !== JSON.stringify(next.abilities ?? [])) {
+    was.abilities?.forEach(({ ability, amount }) => bump(ability, -amount));
+    next.abilities?.forEach(({ ability, amount }) => bump(ability, amount));
+  }
+  if (now && standard && next.abilities && !was.abilities) {
+    const gone = standardIncreases(now, standard);
+    gone.forEach(({ ability, amount }) => bump(ability, -amount));
+    const marks = (now.applied ?? []).filter(mark => !gone.some(entry => entry.mark === mark));
+    const background: PcBuildOrigin = { ...now, applied: marks };
+    if (marks.length === 0) delete background.applied;
+    result = { ...result, background };
+  }
+
+  // A skill or tool another held source still gives stays (`others`). A part saved again adds only what it did not
+  // have before, so a skill or tool the player took away in Details stays away (p4e-R4).
+  // Only the selected alternative of a group gave anything (14b-R5), and only what the background owns: a fixed grant or
+  // pick it found held or declined (`prior.`) stays the character's own.
+  const held = standard && now ? inSelected(pcSelectedBranches(standard, [], now.choices ?? [])) : () => true;
+  const prior = pcPriorTraining(now);
+  const owned = (entry: PcCatalogProficiency) => standard !== undefined && !prior.has(pcLineMark(fixedLineKey(standard, entry)));
+  const ownedPick = (key: string, pick: string) => ![...prior].some(mark => mark.endsWith(`:choice.${key}.${pick}`));
+  if (standard && next.skills && !was.skills) {
+    for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) {
+      const skill = skillOf(entry.value);
+      if (entry.kind === "skill" && skill && owned(entry)) result = withSkill(result, skill, false, others);
+    }
+  }
+  for (const skill of was.skills ?? []) if (!next.skills?.includes(skill)) result = withSkill(result, skill, false, others);
+  for (const skill of next.skills ?? []) if (!was.skills?.includes(skill)) result = withSkill(result, skill, true);
+
+  if (standard && next.tools && !was.tools) {
+    for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) if (entry.kind === "tool" && owned(entry)) result = withoutTool(result, entry.label, others);
+    const choices = standard.choices.filter(choice => isPcToolChoice(choice) && held(choice));
+    for (const choice of choices) {
+      if (choice.kind !== "proficiency") continue;
+      // Only the picks its stored answer names go, none another source needs; an unanswered choice gave nothing (14b-R5).
+      for (const pick of now?.choices?.find(entry => entry.key === choice.key)?.selections ?? []) {
+        const value = choice.values.find(entry => entry.value === pick.key);
+        if (value && ownedPick(choice.key, pick.key)) result = withoutTool(result, value.label, others);
+      }
+    }
+    const keys = new Set(choices.map(choice => choice.key));
+    const background = result.background;
+    if (background?.applied?.some(mark => markOf(mark, keys))) {
+      const marks = background.applied.filter(mark => !markOf(mark, keys));
+      const kept: PcBuildOrigin = { ...background, applied: marks };
+      if (marks.length === 0) delete kept.applied;
+      result = { ...result, background: kept };
+    }
+  }
+  for (const tool of was.tools ?? []) if (!next.tools?.some(entry => same(entry, tool))) result = withoutTool(result, tool, others);
+  for (const tool of next.tools ?? []) if (!was.tools?.some(entry => same(entry, tool))) result = withTool(result, tool);
+
+  if (standard && next.feat !== undefined && was.feat === undefined) {
+    // A package's feat is a pick of its choice (14b-R6): only the copy the background took for it goes, never another copy.
+    const picked = new Set(standard.choices.flatMap(choice => choice.branch !== undefined && "options" in choice ? choice.options.map(target => target.id) : []));
+    const granted = standard.references.filter(reference => GIVEN.has(reference.relation) && reference.option.kind === "feat" && !picked.has(reference.option.id))
+      .map(reference => reference.option.id);
+    for (const id of granted) {
+      const copy = result.features.find(feature => feature.source.catalogId === id && feature.id !== next.feat && feature.classId === undefined && !feature.from);
+      if (copy) result = withoutFeature(result, copy.id);
+    }
+    for (const feature of result.features.filter(entry => entry.from?.ref === "background" && entry.id !== next.feat)) {
+      const choice = standard.choices.find(entry => entry.key === feature.from!.choice);
+      // A pick whose choice the campaign now hides is still the package's feat.
+      const replaced = choice ? choice.branch !== undefined && pcReplacedByCustom(choice, next) : Boolean(standard.metadata.groups?.length) && feature.category === "feat";
+      if (!replaced) continue;
+      // One whose text the player changed stays as theirs, as a removal keeps it (design §1).
+      result = feature.sourceParagraphs ? { ...result, features: replaceWhere(result.features, entry => entry.id === feature.id, entry => {
+        const kept = { ...entry };
+        delete kept.from;
+        return kept;
+      }) } : withoutFeature(result, feature.id);
+    }
+  }
+  if (was.feat !== undefined && was.feat !== next.feat) result = withoutFeature(result, was.feat);
+
+  if (delta.size === 0) return { build: result, entity };
+  const abilityScores = { ...entity.abilityScores };
+  delta.forEach((amount, ability) => { abilityScores[ability] = clampScore(abilityScores[ability] + amount); });
+  return { build: result, entity: { ...entity, abilityScores } };
+}
+
+/** What a background gives outright. */
+const GIVEN = new Set(["grant", "feature", "progression"]);
+
+/**
+ * The build and scores without the background's custom parts: what replacing the background (or linking a
+ * typed one to the Compendium) takes away besides its standard parts. The background itself stays.
+ */
+export function withoutPcBackgroundCustom(
+  build: PcBuild, entity: PcAcquireEntity, others: PcOtherGrants = NO_OTHER_GRANTS,
+): { build: PcBuild; entity: PcAcquireEntity } {
+  const background = build.background;
+  if (!background?.custom) return { build, entity };
+  const kept: PcBuildOrigin = { ...background };
+  delete kept.custom;
+  return applyPcBackgroundCustom(build, { ...build, background: kept }, entity, undefined, others);
+}
+
+/** Whether a save could take a skill or tool away for the background's custom parts: only then are the other sources read. */
+export function pcBackgroundCustomTakes(stored: PcBuild | null, build: PcBuild): boolean {
+  const was = sameBackground(stored?.background, build.background) ? stored?.background?.custom ?? {} : {};
+  const next = build.background?.custom ?? {};
+  return (next.skills !== undefined && was.skills === undefined) || (next.tools !== undefined && was.tools === undefined)
+    || (was.skills ?? []).some(skill => !next.skills?.includes(skill)) || (was.tools ?? []).some(tool => !next.tools?.some(entry => same(entry, tool)));
+}

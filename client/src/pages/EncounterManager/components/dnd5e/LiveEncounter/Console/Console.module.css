@@ -287,3 +287,8 @@
   opacity: 0.52;
   cursor: default;
 }
+
+/* A disabled tool takes no hover tint, as in the study. */
+[data-tools] .bar button:disabled:hover {
+  background: transparent;
+}

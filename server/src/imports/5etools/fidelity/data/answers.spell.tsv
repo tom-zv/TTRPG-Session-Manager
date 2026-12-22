@@ -1,0 +1,921 @@
+@Gift of Gab|AI	38cc0e6c
+0001	S	v:name	gift of gab
+0002	S	d:kind	level 2 enchantment
+0003	S	d:casting	reaction which you take when you speak to another creature
+0004	S	v:range_text	self
+0005	L	d:components	v s r	v s	no-storage:royalty
+0006	S	v:duration	instantaneous
+0007	M				paraphrase
+0008	S	t:37.5f7f5773~when you cast	yes
+0009	S	t:37.5f7f5773~when you cast	yes
+0010	S	t:19.33b4800d~those creatures then	yes
+0011	S	t:6.5f8f1d30+6.73b90a8d~when i met	yes
+0012	S	t:6.ba9a99a0+6.21d238fd~jim darkmagic is	yes
+0013	S	t:6.9d050872+6.aef0c0c9~when you cast	yes
+0014	B	pin	as printed	with the record	not-kept-on-purpose
+@Motivational Speech|AI	52fee9f3
+0015	S	v:name	motivational speech
+0016	S	d:kind	level 3 enchantment
+0017	S	d:casting	1 minute
+0018	S	v:range_text	60 feet
+0019	S	d:components	v
+0020	S	v:duration	1 hour
+0021	M				paraphrase
+0022	S	t:11.56929de8~choose up to	yes
+0023	S	t:18.253caa56~for the duration	yes
+0024	S	t:18.253caa56~for the duration	yes
+0025	S	t:19.bc7afa59~if an affected	yes
+0026	S	t:19.904731be~once an affected	yes
+0027	M				paraphrase; no passage of the book can be picked for it mechanically
+0028	S	t:6.98484bdb+6.a264d196~i once heard	yes
+0029	S	t:6.4e0c1829+6.c54d67ed~you address allies	yes
+0030	S	t:6.c7862b35+6.82833053~when you cast	yes
+0031	S	h:a3802c75~at higher levels	yes
+0032	B	pin	as printed	with the record	not-kept-on-purpose
+@Linked Glyphs|AitFR-AVT	b2b16406
+0033	S	v:name	linked glyphs
+0034	S	d:kind	level 3 abjuration
+0035	S	d:casting	1 hour
+0036	S	v:range_text	touch
+0037	S	d:components	v s m incense and powdered diamond worth at least 300 gp which the spell consumes
+0038	S	d:cost	300 consumed
+0039	S	v:duration	until dispelled or triggered
+0040	S	t:13.de0ade9d~the glyph can	yes
+0041	S	t:29.bee81c6a~if the surface	yes
+0042	S	t:19.5bcc1a7e~both glyphs are	yes
+0043	S	t:9.9b881066~choose an alarm	yes
+0044	S	t:18.a70209e0~each of these	yes
+0045	S	t:31.3bcd2c9a~when the detection	yes
+0046	S	t:27.3fdfe41e~spell glyph you	yes
+0047	S	t:24.e5866035~you can store	yes
+0048	S	t:10.dd77f137~the spell must	yes
+0049	S	t:14.dd4349da~if the spell	yes
+0050	M				paraphrase; no passage of the book can be picked for it mechanically
+0051	S	t:6.9d050872+6.61bf2e42~when you cast	yes
+0052	S	t:6.357b9cb2+6.2a5820e7~both glyphs are	yes
+0053	S	t:6.406df9bb+6.e6a1409a~you decide what	yes
+0054	S	t:6.7043c496+6.e77e0f9d~you can further	yes
+0055	S	t:6.b063813d+6.749182fe~when you inscribe	yes
+0056	S	t:6.97645086+6.6ec62797~you create and	yes
+0057	S	t:6.97645086+6.3668393f~you create and	yes
+0058	S	t:6.c7862b35+6.6dc0abfc~when you cast	yes
+0059	S	h:ff5ad5cc+36705b23+a3802c75~alarm glyph spell	yes
+0060	L	r:skill:1.039c1ef9:phb:1.039c1ef9~skill investigation	link	words only	unsupported-reference
+0061	L	r:status:1.46543136:phb:1.46543136~status concentration	link	words only	unsupported-reference
+0062	L	t:2.4f2e5424~aitfr fcd	yes	no	secondary-source
+0063	B	pin	as printed	with the record	not-kept-on-purpose
+0064	D	pin	as printed	with the record	Glyph is invisible, no creature gains the condition. Raw index tag retained.
+@Summon Dinosaur|AU	48358191
+0065	S	v:name	summon dinosaur
+0066	S	d:kind	level 6 conjuration
+0067	S	d:casting	action
+0068	S	v:range_text	90 feet
+0069	S	d:components	v s m polished scale worth 600+ gp
+0070	S	d:cost	600 kept
+0071	S	v:duration	concentration up to 1 hour
+0072	S	t:5.5cfc5906~choose ankylosaur triceratops	yes
+0073	S	t:15.31134bab~the creature disappears	yes
+0074	S	t:16.2cff0903~in combat the	yes
+0075	M				paraphrase; no passage of the book can be picked for it mechanically
+0076	M				paraphrase; no passage of the book can be picked for it mechanically
+0077	S	t:6.108a469a+6.07a563de~you call forth	yes
+0078	S	t:6.5b4ce111+6.60062837~the creature is	yes
+0079	S	t:6.20c854ac+6.75167236~use the spell	yes
+0080	S	h:a3802c75~using a higher	yes
+0081	L	r:creature:2.8f24066f:au:2.8f24066f~creature dinosaur spirit	link	words only	plain-reference
+0082	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	unsupported-reference
+0083	L	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link	words only	unsupported-reference
+0084	L	r:action:1.232c53d0:xphb:1.232c53d0~action dodge	link	words only	unsupported-reference
+0085	B	pin	as printed	with the record	not-kept-on-purpose
+@Transfix|AU	042a02d2
+0086	S	v:name	transfix
+0087	S	d:kind	level 7 enchantment
+0088	S	d:casting	action
+0089	S	v:range_text	self
+0090	S	d:components	v s
+0091	S	v:duration	concentration up to 1 minute
+0092	S	t:29.99aa3671~one creature of	yes
+0093	S	t:40.3f1d784a~while charmed the	yes
+0094	S	t:8.1b3c23ff~trying to get	yes
+0095	S	t:17.79194be0~if the charmed	yes
+0096	S	t:35.af89bb3a~the target doesn't	yes
+0097	M				paraphrase; no passage of the book can be picked for it mechanically
+0098	M				paraphrase; no passage of the book can be picked for it mechanically
+0099	S	t:6.d0a09b4c+6.d9449a41~for the duration	yes
+0100	S	t:6.0ac5e8d7+6.79fec363~while charmed the	yes
+0101	S	t:6.85691b86+6.093efe5e~the target doesn't	yes
+0102	S	t:6.bb44643d+6.db360fa3~until the spell	yes
+0103	S	t:12.ddbfc10a~the damage increases	yes
+0104	S	h:a3802c75~using a higher	yes
+0105	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	plain-reference
+0106	L	r:condition:1.65a493eb:xphb:1.65a493eb~condition incapacitated	link	words only	plain-reference
+0107	L	r:action:2.8af622ca:xphb:2.7a78a93b~action opportunity attacks	link	words only	unsupported-reference
+0108	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	unsupported-reference
+0109	B	pin	as printed	with the record	not-kept-on-purpose
+@Reality Break|EGW	09537c80
+0110	S	v:name	reality break
+0111	S	d:kind	level 8 conjuration
+0112	S	d:casting	action
+0113	S	v:range_text	60 feet
+0114	S	d:components	v s m a crystal prism
+0115	S	v:duration	concentration up to 1 minute
+0116	M				paraphrase; no passage of the book can be picked for it mechanically
+0117	M				paraphrase; no passage of the book can be picked for it mechanically
+0118	M				paraphrase; no passage of the book can be picked for it mechanically
+0119	M				paraphrase; no passage of the book can be picked for it mechanically
+0120	M				paraphrase; no passage of the book can be picked for it mechanically
+0121	M				paraphrase; no passage of the book can be picked for it mechanically
+0122	S	t:6.b65bc792+6.0f9f0fb6~you shatter the	yes
+0123	S	t:6.8e526805+6.093efe5e~at the end	yes
+0124	M				summary of the table; no stored field holds it
+0125	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	plain-reference
+0126	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	plain-reference
+0127	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	plain-reference
+0128	B	pin	as printed	with the record	not-kept-on-purpose
+@Create Magen|IDRotF	e88c239a
+0129	S	v:name	create magen
+0130	S	d:kind	level 7 transmutation
+0131	S	d:casting	1 hour
+0132	S	v:range_text	touch
+0133	S	d:components	v s m a vial of quicksilver worth 500 gp and a life sized human doll both of which the spell consumes and an intricate crystal rod worth at least 1 500 gp that is not consumed
+0134	S	d:cost	500 consumed
+0135	S	v:duration	instantaneous
+0136	S	t:22.aff5e7f4~when the magen	yes
+0137	S	t:13.c25e7429~only a wish	yes
+0138	M				paraphrase; no passage of the book can be picked for it mechanically
+0139	S	t:12.52e91e91~any magen you	yes
+0140	S	t:34.84a76ad6~a vial of	yes
+0141	S	t:6.1299f64e+6.fa849d2b~while casting the	yes
+0142	S	t:6.c314fa9a+6.5425e537~when the magen	yes
+0143	S	t:12.52e91e91~any magen you	yes
+0144	M				no selector
+0145	L	r:adventure:2.7a44ded9:idrotf:2.7a44ded9~adventure appendix c	link	words only	unsupported-reference
+0146	M				cannot see default-printing
+0147	B	pin	as printed	with the record	not-kept-on-purpose
+@Frost Fingers|IDRotF	705011a5
+0148	S	v:name	frost fingers
+0149	S	d:kind	level 1 evocation
+0150	S	d:casting	action
+0151	S	v:range_text	self 15 foot cone
+0152	S	d:components	v s
+0153	S	v:duration	instantaneous
+0154	M				paraphrase; no passage of the book can be picked for it mechanically
+0155	S	t:14.554d751f~the cold freezes	yes
+0156	M				paraphrase; no passage of the book can be picked for it mechanically
+0157	S	t:6.bdcec86a+6.692cb155~freezing cold blasts	yes
+0158	S	t:6.50257007+6.21d7abb5~the cold freezes	yes
+0159	S	t:6.c7862b35+6.b51d2fa0~when you cast	yes
+0160	S	h:a3802c75~at higher levels	yes
+0161	B	pin	as printed	with the record	not-kept-on-purpose
+@Lightning Lure|TCE	edd7f62f
+0162	S	v:name	lightning lure
+0163	S	d:kind	evocation cantrip
+0164	S	d:casting	action
+0165	S	v:range_text	self 15 foot radius
+0166	S	d:components	v
+0167	S	v:duration	instantaneous
+0168	M				paraphrase; no passage of the book can be picked for it mechanically
+0169	S	t:36.d9736973~the target must	yes
+0170	S	t:19.0356e3f8~this spell's damage	yes
+0171	S	t:6.fc800ce8+6.54be4da5~you create a	yes
+0172	S	t:6.ec73c7f3+6.d113f355~this spell's damage	yes
+0173	L	t:1.e5e82de3~scag	yes	no	secondary-source
+0174	M				paraphrase; no passage of the book can be picked for it mechanically
+0175	B	pin	as printed	with the record	not-kept-on-purpose
+@Chaos Nova|WoW	894945f9
+0176	S	v:name	chaos nova
+0177	S	d:kind	level 4 evocation
+0178	S	d:casting	action
+0179	S	v:range_text	self 20 foot emanation
+0180	S	d:components	v
+0181	S	v:duration	instantaneous
+0182	M				paraphrase; no passage of the book can be picked for it mechanically
+0183	S	t:32.ed6394b3~each creature of	yes
+0184	S	t:6.4c8e9a08+6.f7a73bf9~chaos energy bursts	yes
+0185	L	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	unsupported-reference
+0186	L	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	plain-reference
+0187	S	d:tags:damage,condition,save	damage force; condition stunned; save wisdom
+@Consume Soul|WoW	fdbf35c9
+0188	S	v:name	consume soul
+0189	S	d:kind	level 1 necromancy
+0190	S	d:casting	action
+0191	S	v:range_text	60 feet
+0192	S	d:components	v
+0193	S	v:duration	instantaneous
+0194	S	t:22.e73a5fe9~on a failed	yes
+0195	M				paraphrase; no passage of the book can be picked for it mechanically
+0196	M				paraphrase; no passage of the book can be picked for it mechanically
+0197	S	t:6.a5d007fa+6.fb69c9a0~you drain the	yes
+0198	S	t:12.abc4c3fc~the damage increases	yes
+0199	S	h:a3802c75~using a higher	yes
+0200	L	r:variantrule:3.1c1ca3a0:xphb:3.1c1ca3a0~variantrule temporary hit points	link	words only	unsupported-reference
+0201	B	pin	as printed	with the record	not-kept-on-purpose
+@Divine Shield|WoW	5110cd9a
+0202	S	v:name	divine shield
+0203	S	d:kind	level 4 abjuration
+0204	S	d:casting	reaction which you take when you take damage
+0205	S	v:range_text	self
+0206	S	d:components	v
+0207	S	v:duration	1 round
+0208	S	t:17.8b57e7d5~you have immunity	yes
+0209	S	t:25.e1055e69~for the duration	yes
+0210	S	t:6.82a09aa3+6.838f73df~you have immunity	yes
+0211	L	r:variantrule:1.66200697:xphb:1.66200697~variantrule immunity	link	words only	unsupported-reference
+0212	L	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	unsupported-reference
+0213	B	pin	as printed	with the record	not-kept-on-purpose
+@Eye Beam|WoW	7e0cbedc
+0214	S	v:name	eye beam
+0215	S	d:kind	level 2 evocation
+0216	S	d:casting	action
+0217	S	v:range_text	self 15 foot cone
+0218	S	d:components	v
+0219	S	v:duration	concentration up to 1 minute
+0220	S	t:25.55a859b5~when you cast	yes
+0221	S	t:29.620b408b~each creature in	yes
+0222	M				paraphrase; no passage of the book can be picked for it mechanically
+0223	S	t:6.0bcff055+6.692cb155~you concentrate your	yes
+0224	S	t:12.6bc1c64a~the damage increases	yes
+0225	S	h:a3802c75~using a higher	yes
+0226	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	unsupported-reference
+0227	L	r:variantrule:4.68bfdb95:xphb:1.dd404b6a~variantrule cone	link	words only	unsupported-reference
+0228	S	d:tags:damage,save	damage force; save dexterity
+@Feral Prowl|WoW	034d04ba
+0229	S	v:name	feral prowl
+0230	S	d:kind	level 2 transmutation
+0231	S	d:casting	bonus action
+0232	S	v:range_text	self
+0233	S	d:components	v
+0234	S	v:duration	1 minute
+0235	M				paraphrase; no passage of the book can be picked for it mechanically
+0236	M				paraphrase; no passage of the book can be picked for it mechanically
+0237	S	t:7.66bdb230+6.59fe822f~you shape shift	yes
+0238	L	r:classfeature:2.fb562338:xphb:2.fb562338~classfeature wild shape	link	words only	plain-reference
+0239	L	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	plain-reference
+0240	S	d:tags:condition	condition invisible
+@Lay Waste|WoW	16c9b06a
+0241	S	v:name	lay waste
+0242	S	d:kind	level 7 evocation
+0243	S	d:casting	action
+0244	S	v:range_text	self 120 foot line
+0245	S	d:components	v
+0246	S	v:duration	instantaneous
+0247	S	t:26.917bdecc~you draw a	yes
+0248	S	t:27.fcf50fd3~each creature in	yes
+0249	S	t:16.7cea09f2~you then teleport	yes
+0250	S	t:6.2f55e1cc+6.692cb155~you draw a	yes
+0251	S	t:6.176b6ed9+6.410bff5a~you then teleport	yes
+0252	L	r:variantrule:4.64db1512:xphb:1.17db1627~variantrule line	link	words only	unsupported-reference
+0253	S	d:tags:damage,save	damage fire; save dexterity
+@Starfall|WoW	bbd7ac6f
+0254	S	v:name	starfall
+0255	S	d:kind	level 4 evocation
+0256	S	d:casting	action
+0257	S	v:range_text	120 feet
+0258	S	d:components	v s m a pinch of stardust
+0259	S	v:duration	1 round
+0260	S	t:18.041b5ba0~you call down	yes
+0261	S	t:27.32f6518c~each creature in	yes
+0262	S	t:33.8227bb01~until the start	yes
+0263	S	t:6.8b2b71d3+6.692cb155~you call down	yes
+0264	S	t:6.28e11ef1+6.8fbd9e4d~until the start	yes
+0265	L	r:variantrule:4.86dba81a:xphb:1.ad1ebfef~variantrule cylinder	link	words only	unsupported-reference
+0266	L	r:class:1.8ea7321f:wow:1.8ea7321f~class druid	link	words only	plain-reference
+0267	S	d:tags:damage,save	damage radiant; save dexterity
+@Chaos Bolt|XGE	46324446
+0268	S	v:name	chaos bolt
+0269	S	d:kind	level 1 evocation
+0270	S	d:casting	action
+0271	S	v:range_text	120 feet
+0272	S	d:components	v s
+0273	S	v:duration	instantaneous
+0274	M				paraphrase; no passage of the book can be picked for it mechanically
+0275	M				paraphrase; no passage of the book can be picked for it mechanically
+0276	M				paraphrase; no passage of the book can be picked for it mechanically
+0277	S	t:13.c062d409~a creature can	yes
+0278	M				paraphrase; no passage of the book can be picked for it mechanically
+0279	S	t:6.3745ec97+6.9497ff94~you hurl an	yes
+0280	S	t:6.6ff79228+6.fd1be68a~if you roll	yes
+0281	S	t:6.2cb4e06a+6.04f44055~a creature can	yes
+0282	S	t:6.c7862b35+6.b51d2fa0~when you cast	yes
+0283	S	h:a3802c75~at higher levels	yes
+0284	S	tn:6e512292:8:8edc604d:5bf15c2d~d8 damage type	yes
+0285	S	tr:8edc604d~1 acid	yes
+0286	S	tr:9ca0162d~2 cold	yes
+0287	S	tr:a367145e~3 fire	yes
+0288	S	tr:c6c9dd8c~4 force	yes
+0289	S	tr:3b983a2e~5 lightning	yes
+0290	S	tr:d7ec83c3~6 poison	yes
+0291	S	tr:e8fe2775~7 psychic	yes
+0292	S	tr:5bf15c2d~8 thunder	yes
+0293	L	t:1.42080dd3~ggr	yes	no	secondary-source
+0294	B	pin	as printed	with the record	not-kept-on-purpose
+@Earth Tremor|XGE	4f3e7325
+0295	S	v:name	earth tremor
+0296	S	d:kind	level 1 evocation
+0297	S	d:casting	action
+0298	S	v:range_text	10 feet
+0299	S	d:components	v s
+0300	S	v:duration	instantaneous
+0301	S	t:14.c3d5a08a~each creature other	yes
+0302	S	t:14.9deaf033~on a failed	yes
+0303	S	t:32.527a7f30~if the ground	yes
+0304	M				paraphrase; no passage of the book can be picked for it mechanically
+0305	S	t:6.75d0b04b+6.ede2779e~you cause a	yes
+0306	S	t:6.c7862b35+6.b51d2fa0~when you cast	yes
+0307	S	h:a3802c75~at higher levels	yes
+0308	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	plain-reference
+0309	L	r:quickref:2.1bd5ff04:phb:2.1bd5ff04~quickref difficult terrain	link	words only	unsupported-reference
+0310	L	t:1.d9b792ba~eepc	yes	no	secondary-source
+0311	B	pin	as printed	with the record	not-kept-on-purpose
+0312	B	pin	as printed	with the record	not-kept-on-purpose
+@Find Greater Steed|XGE	023356ea
+0313	S	v:name	find greater steed
+0314	S	d:kind	level 4 conjuration
+0315	S	d:casting	10 minutes
+0316	S	v:range_text	30 feet
+0317	S	d:components	v s
+0318	S	v:duration	instantaneous
+0319	S	t:16.70b0908d~a griffon a	yes
+0320	S	t:32.63a06ecb~the creature has	yes
+0321	S	t:30.eac790ef~additionally if it	yes
+0322	S	t:15.6480ea29~while the mount	yes
+0323	S	t:19.813604a7~while mounted on	yes
+0324	M				paraphrase; no passage of the book can be picked for it mechanically
+0325	M				paraphrase; no passage of the book can be picked for it mechanically
+0326	M				paraphrase; no passage of the book can be picked for it mechanically
+0327	M				paraphrase; no passage of the book can be picked for it mechanically
+0328	S	t:6.a970165d+6.a2dfab52~you summon a	yes
+0329	S	t:6.b26f904a+6.1d22db7a~you control the	yes
+0330	S	t:6.9a32b5f4+6.0c153f7b~the mount disappears	yes
+0331	S	t:6.5196b849+6.380add36~you can't have	yes
+0332	S	t:6.6c5ae36c+6.a8286cda~whenever the mount	yes
+0333	S	h:70dabbf3~dragonnel steeds	yes
+0334	L	r:creature:1.ea743552:mm:1.ea743552~creature griffon	link	words only	plain-reference
+0335	L	r:creature:1.ddcd9a9f:mm:1.ddcd9a9f~creature pegasus	link	words only	plain-reference
+0336	L	r:creature:1.7d411c14:mm:1.7d411c14~creature peryton	link	words only	plain-reference
+0337	L	r:creature:2.2d41cf9d:mm:2.2d41cf9d~creature dire wolf	link	words only	plain-reference
+0338	L	r:creature:1.67befcc3:mm:1.67befcc3~creature rhinoceros	link	words only	plain-reference
+0339	L	r:creature:3.0668d9da:mm:3.0668d9da~creature saber toothed tiger	link	words only	plain-reference
+0340	M				cannot see default-printing
+0341	L	r:creature:7.4ee4f3d4:mm:7.4ee4f3d4~creature dragonnel ftd in	link	absent	plain-reference
+0342	M				no selector
+0343	L	t:1.c4dde309~ftd	yes	no	secondary-source
+0344	B	pin	as printed	with the record	not-kept-on-purpose
+@Scatter|XGE	b135eebd
+0345	S	v:name	scatter
+0346	S	d:kind	level 6 conjuration
+0347	S	d:casting	action
+0348	S	v:range_text	30 feet
+0349	S	d:components	v
+0350	S	v:duration	instantaneous
+0351	S	t:17.49acc48c~the air quivers	yes
+0352	S	t:14.e5fdb0d3~an unwilling creature	yes
+0353	S	t:18.c4f3abc3~you teleport each	yes
+0354	S	t:6.889e02de+6.cae95ad0~the air quivers	yes
+0355	B	pin	as printed	with the record	not-kept-on-purpose
+@Summon Lesser Demons|XGE	abce7d6c
+0356	S	v:name	summon lesser demons
+0357	S	d:kind	level 3 conjuration
+0358	S	d:casting	action
+0359	S	v:range_text	60 feet
+0360	S	d:components	v s m a vial of blood from a humanoid killed within the past 24 hours
+0361	M				paraphrase; no passage of the book can be picked for it mechanically
+0362	S	v:duration	concentration up to 1 hour
+0363	M				paraphrase; no passage of the book can be picked for it mechanically
+0364	M				paraphrase; no passage of the book can be picked for it mechanically
+0365	M				paraphrase; no passage of the book can be picked for it mechanically
+0366	M				paraphrase; no passage of the book can be picked for it mechanically
+0367	M				paraphrase; no passage of the book can be picked for it mechanically
+0368	M				paraphrase; no passage of the book can be picked for it mechanically
+0369	M				paraphrase; no passage of the book can be picked for it mechanically
+0370	S	t:6.13d395f6+6.f36b9334~you utter foul	yes
+0371	S	t:6.e5846a29+6.07a563de~the dm chooses	yes
+0372	S	t:6.2d7089c2+6.42321892~the demons are	yes
+0373	S	t:6.0717148b+6.399ed18e~as part of	yes
+0374	S	t:6.c7862b35+6.7dc7e7d9~when you cast	yes
+0375	S	h:a3802c75~at higher levels	yes
+0376	M				summary of the table; no stored field holds it
+0377	M				no selector
+0378	M				no selector
+0379	M				no selector
+0380	L	r:creature:1.0a7976b7:mm:1.0a7976b7~creature manes	link	words only	plain-reference
+0381	L	r:creature:1.de1a5bc1:mm:1.eac40e8d~creature dretches	link	words only	plain-reference
+0382	B	pin	as printed	with the record	not-kept-on-purpose
+0383	B	pin	as printed	with the record	not-kept-on-purpose
+@Augury|XPHB	f005d4f2
+0384	S	v:name	augury
+0385	S	d:kind	level 2 divination
+0386	S	d:classes	cleric druid wizard
+0387	S	d:casting	1 minute or ritual
+0388	S	v:range_text	self
+0389	S	d:components	v s m specially marked sticks bones cards or other divinatory tokens worth 25+ gp
+0390	S	d:cost	25 kept
+0391	S	v:duration	instantaneous
+0392	S	t:26.f5010b54~you receive an	yes
+0393	M				paraphrase; no passage of the book can be picked for it mechanically
+0394	S	t:15.88b979fb~the spell doesn't	yes
+0395	S	t:6.4990be98+6.74d1dd5e~you receive an	yes
+0396	S	t:6.c515634e+6.aaa96e5d~the spell doesn't	yes
+0397	S	t:6.40c4a3c2+6.96882cce~if you cast	yes
+0398	S	tn:c761d391:4:96c50c45:ad81a663~omen for results	yes
+0399	S	tr:96c50c45~weal good	yes
+0400	S	tr:9d956e85~woe bad	yes
+0401	S	tr:d07905b7~weal and woe	yes
+0402	S	tr:ad81a663~indifference neither good	yes
+0403	S	v:ritual	true
+0404	L	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	unsupported-reference
+0405	B	pin	as printed	with the record	not-kept-on-purpose
+0406	B	pin	as printed	with the record	not-kept-on-purpose
+@Awaken|XPHB	99ebb3b0
+0407	S	v:name	awaken
+0408	S	d:kind	level 5 transmutation
+0409	S	d:classes	bard druid
+0410	S	d:casting	8 hours
+0411	S	v:range_text	touch
+0412	S	d:components	v s m an agate worth 1 000+ gp which the spell consumes
+0413	S	d:cost	1000 consumed
+0414	S	v:duration	instantaneous
+0415	S	t:25.38a582d1~the target must	yes
+0416	S	t:16.d1bbf680~the target gains	yes
+0417	S	t:20.c586023b~the awakened target	yes
+0418	S	t:6.d3e41691+6.97043aad~you spend the	yes
+0419	S	t:6.be1b566a+6.600f6a02~the awakened target	yes
+0420	M				no selector
+0421	M				no selector
+0422	L	r:creature:2.063c38c3:xmm:2.063c38c3~creature awakened shrub	link	words only	plain-reference
+0423	L	r:creature:2.c20dfa45:xmm:2.c20dfa45~creature awakened tree	link	words only	plain-reference
+0424	L	r:book:2.9e34a445:xmm:2.9e34a445~book monster manual	link	words only	unsupported-reference
+0425	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	plain-reference
+0426	B	pin	as printed	with the record	not-kept-on-purpose
+@Clairvoyance|XPHB	9c65a5df
+0427	S	v:name	clairvoyance
+0428	S	d:kind	level 3 divination
+0429	S	d:classes	bard cleric sorcerer wizard
+0430	S	d:casting	10 minutes
+0431	S	v:range_text	1 mile
+0432	S	d:components	v s m a focus worth 100+ gp either a jeweled horn for hearing or a glass eye for seeing
+0433	S	d:cost	100 kept
+0434	S	v:duration	concentration up to 10 minutes
+0435	M				paraphrase; no passage of the book can be picked for it mechanically
+0436	S	t:11.02305928~as a bonus	yes
+0437	M				paraphrase; no passage of the book can be picked for it mechanically
+0438	S	t:6.6c2a84e9+6.cb447852~you create an	yes
+0439	S	t:6.9cf71711+6.96d5dcb9~when you cast	yes
+0440	S	t:6.ddc8b4e5+6.10efc934~a creature that	yes
+0441	L	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	plain-reference
+0442	L	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	unsupported-reference
+0443	S	r:spell:2.4d85cbfb:xphb:2.4d85cbfb~spell see invisibility	link
+0444	L	r:sense:1.723dd35e:xphb:1.723dd35e~sense truesight	link	words only	unsupported-reference
+0445	B	pin	as printed	with the record	not-kept-on-purpose
+0446	B	pin	as printed	with the record	not-kept-on-purpose
+@Cordon of Arrows|XPHB	0d0950d0
+0447	S	v:name	cordon of arrows
+0448	S	d:kind	level 2 transmutation
+0449	S	d:casting	action
+0450	S	v:range_text	touch
+0451	S	d:components	v s m four or more arrows or bolts
+0452	S	v:duration	8 hours
+0453	S	t:7.d33b0331~up to four	yes
+0454	S	t:47.9677d076~until the spell	yes
+0455	M				paraphrase; no passage of the book can be picked for it mechanically
+0456	M				paraphrase; no passage of the book can be picked for it mechanically
+0457	S	t:18.e2cf1e37~the amount of	yes
+0458	S	t:6.d0884806+6.2b8b2fb4~you touch up	yes
+0459	S	t:6.9d050872+6.3ddf9e93~when you cast	yes
+0460	S	t:6.4bc32afb+6.0316ec57~the amount of	yes
+0461	S	h:a3802c75~using a higher	yes
+0462	B	pin	as printed	with the record	not-kept-on-purpose
+@Delayed Blast Fireball|XPHB	bd6253f5
+0463	S	v:name	delayed blast fireball
+0464	S	d:kind	level 7 evocation
+0465	S	d:classes	sorcerer wizard
+0466	S	d:casting	action
+0467	S	v:range_text	150 feet
+0468	S	d:components	v s m a ball of bat guano and sulfur
+0469	S	v:duration	concentration up to 1 minute
+0470	M				paraphrase; no passage of the book can be picked for it mechanically
+0471	M				paraphrase; no passage of the book can be picked for it mechanically
+0472	S	t:14.ac616249~on a successful	yes
+0473	M				paraphrase; no passage of the book can be picked for it mechanically
+0474	S	t:17.a89219df~when the bead	yes
+0475	M				paraphrase; no passage of the book can be picked for it mechanically
+0476	S	t:6.3846a70a+6.692cb155~a beam of	yes
+0477	S	t:6.602e2c6b+6.2dc2ee8c~the spell's base	yes
+0478	S	t:6.34fba5d5+6.284ec3a1~if a creature	yes
+0479	S	t:6.4bec6f33+6.bf92774e~when the bead	yes
+0480	S	t:6.eb13f9ad+6.fe16e478~the base damage	yes
+0481	S	h:a3802c75~using a higher	yes
+0482	L	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	unsupported-reference
+0483	L	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link	words only	unsupported-reference
+0484	B	pin	as printed	with the record	not-kept-on-purpose
+@Dragon's Breath|XPHB	49d63819
+0485	S	v:name	dragon's breath
+0486	S	d:kind	level 2 transmutation
+0487	M				summary of the header; no stored field holds it
+0488	S	d:casting	bonus action
+0489	S	v:range_text	touch
+0490	S	d:components	v s m a hot pepper
+0491	S	v:duration	concentration up to 1 minute
+0492	S	t:13.c91748a8~you touch one	yes
+0493	M				paraphrase; no passage of the book can be picked for it mechanically
+0494	M				paraphrase; no passage of the book can be picked for it mechanically
+0495	S	t:6.68656789+6.692cb155~you touch one	yes
+0496	S	t:12.6ac1c4b7~the damage increases	yes
+0497	S	h:a3802c75~using a higher	yes
+0498	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	unsupported-reference
+0499	L	r:variantrule:4.68bfdb95:xphb:1.dd404b6a~variantrule cone	link	words only	unsupported-reference
+0500	B	pin	as printed	with the record	not-kept-on-purpose
+@Etherealness|XPHB	c11f1a48
+0501	S	v:name	etherealness
+0502	S	d:kind	level 7 conjuration
+0503	S	d:classes	bard cleric sorcerer warlock wizard
+0504	S	d:casting	action
+0505	S	v:range_text	self
+0506	S	d:components	v s
+0507	S	v:duration	up to 8 hours
+0508	M				paraphrase; no passage of the book can be picked for it mechanically
+0509	S	t:21.f67a3544~you can perceive	yes
+0510	S	t:20.bdfb27ba~while on the	yes
+0511	S	t:29.5c558d39~if you appear	yes
+0512	S	t:29.2a1c26fc~this spell ends	yes
+0513	M				paraphrase; no passage of the book can be picked for it mechanically
+0514	S	t:6.083fa34a+6.a384c66b~you step into	yes
+0515	S	t:6.6c8990c3+6.501dabee~while on the	yes
+0516	S	t:6.a27645c5+6.8fcc7a39~when the spell	yes
+0517	S	t:6.c4a8e2ef+6.2d5814a1~this spell ends	yes
+0518	S	t:6.ca3d4a65+6.111f7b0f~you can target	yes
+0519	S	h:a3802c75~using a higher	yes
+0520	B	pin	as printed	with the record	not-kept-on-purpose
+@Fabricate|XPHB	ce65f6ca
+0521	S	v:name	fabricate
+0522	S	d:kind	level 4 transmutation
+0523	M				summary of the header; no stored field holds it
+0524	S	d:casting	10 minutes
+0525	S	v:range_text	120 feet
+0526	S	d:components	v s
+0527	S	v:duration	instantaneous
+0528	S	t:26.fbf24111~you can fabricate	yes
+0529	S	t:26.8ec6d695~if you're working	yes
+0530	M				paraphrase; no passage of the book can be picked for it mechanically
+0531	S	t:6.97835c39+6.4c89f7d1~you convert raw	yes
+0532	S	t:6.24610930+6.ae70bb69~choose raw materials	yes
+0533	S	t:6.dc417c97+6.fdf073e7~creatures and magic	yes
+0534	L	r:variantrule:4.02149c17:xphb:1.6b91d120~variantrule cube	link	words only	unsupported-reference
+0535	S	r:item:2.8469fbc0:xphb:2.8469fbc0~item artisan's tools	link
+0536	B	pin	as printed	with the record	not-kept-on-purpose
+@Fire Bolt|XPHB	0165f334
+0537	S	v:name	fire bolt
+0538	S	d:kind	evocation cantrip
+0539	M				summary of the header; no stored field holds it
+0540	S	d:casting	action
+0541	S	v:range_text	120 feet
+0542	S	d:components	v s
+0543	S	v:duration	instantaneous
+0544	M				paraphrase; no passage of the book can be picked for it mechanically
+0545	S	t:16.b4992d77~a flammable object	yes
+0546	M				paraphrase; no passage of the book can be picked for it mechanically
+0547	S	t:6.3ebceb92+6.11f3430b~you hurl a	yes
+0548	S	t:6.cf183679+6.6d53fc5a~the damage increases	yes
+0549	S	h:536ad5fe~cantrip upgrade	yes
+0550	L	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link	words only	unsupported-reference
+0551	B	pin	as printed	with the record	not-kept-on-purpose
+0552	S	d:tag:alias	firebolt
+0553	M				paraphrase; no passage of the book can be picked for it mechanically
+0554	B	pin	as printed	with the record	not-kept-on-purpose
+@Hallow|XPHB	399495f2
+0555	S	v:name	hallow
+0556	S	d:kind	level 5 abjuration
+0557	S	d:classes	cleric
+0558	S	d:casting	24 hours
+0559	S	v:range_text	touch
+0560	S	d:components	v s m incense worth 1 000+ gp which the spell consumes
+0561	S	d:cost	1000 consumed
+0562	S	v:duration	until dispelled
+0563	S	t:26.10e6bd52~the area can	yes
+0564	M				paraphrase; no passage of the book can be picked for it mechanically
+0565	S	t:39.51b9b4e7~creatures of the	yes
+0566	M				paraphrase; no passage of the book can be picked for it mechanically
+0567	S	t:21.1c4c334d~normal light as	yes
+0568	M				paraphrase; no passage of the book can be picked for it mechanically
+0569	M				paraphrase; no passage of the book can be picked for it mechanically
+0570	M				paraphrase; no passage of the book can be picked for it mechanically
+0571	M				paraphrase; no passage of the book can be picked for it mechanically
+0572	S	t:19.ca6cbab9~creatures of any	yes
+0573	M				paraphrase; no passage of the book can be picked for it mechanically
+0574	S	in:34352caa:t:23.e5c83ad8~creatures of any	yes
+0575	S	t:19.d9b411b0~creatures of any	yes
+0576	S	t:6.867ca52f+6.a48f35bc~you touch a	yes
+0577	S	t:6.1f2a184c+6.82f02356~choose any of	yes
+0578	S	t:12.a260be7a~you bind an	yes
+0579	S	n:6.50dd5173+6.87852cee~creatures of any	2
+0580	S	t:6.e5231abb+6.ec287140~darkness fills the	yes
+0581	S	t:6.ee3edc43+6.9c8f99a5~bright light fills	yes
+0582	S	t:11.fb6db170~dead bodies interred	yes
+0583	S	t:6.50dd5173+6.aeb5dd05~creatures of any	yes
+0584	S	n:6.50dd5173+6.87852cee~creatures of any	2
+0585	S	n:6.50dd5173+6.405de405~creatures of any	2
+0586	S	t:6.f0cf700f+6.360364f7~no sound can	yes
+0587	S	t:6.50dd5173+6.b5772e5c~creatures of any	yes
+0588	S	n:6.50dd5173+6.405de405~creatures of any	2
+0589	S	li:10:1.0dae0e2f~courage	yes
+0590	S	h:a7860711+d232840e+0dae0e2f+e8ecdfea+30da2927+fe64ddbe+0a5858d6+cd3e9607+15b72700+b773918c+34352caa+afe4cf71~hallowed ward extra	yes
+0591	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	plain-reference
+0592	L	r:condition:1.293e41c7:xphb:1.293e41c7~condition frightened	link	words only	plain-reference
+0593	L	r:variantrule:1.e8ecdfea:xphb:1.e8ecdfea~variantrule darkness	link	words only	unsupported-reference
+0594	L	r:variantrule:1.b5df2b27:xphb:1.b5df2b27~variantrule dead	link	words only	unsupported-reference
+0595	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	unsupported-reference
+0596	L	r:variantrule:1.afe4cf71:xphb:1.afe4cf71~variantrule vulnerability	link	words only	unsupported-reference
+0597	B	pin	as printed	with the record	not-kept-on-purpose
+@Hallucinatory Terrain|XPHB	ceab54ce
+0598	S	v:name	hallucinatory terrain
+0599	S	d:kind	level 4 illusion
+0600	S	d:classes	bard druid warlock wizard
+0601	S	d:casting	10 minutes
+0602	S	v:range_text	300 feet
+0603	S	d:components	v s m a mushroom
+0604	S	v:duration	24 hours
+0605	S	t:21.501bc6fa~you make natural	yes
+0606	M				paraphrase; no passage of the book can be picked for it mechanically
+0607	S	t:31.a55f95c8~if the difference	yes
+0608	S	t:6.4ba544a2+6.fae4393b~you make natural	yes
+0609	S	t:6.6c09e2c1+6.1dfd4601~the tactile characteristics	yes
+0610	L	r:variantrule:4.02149c17:xphb:1.6b91d120~variantrule cube	link	words only	unsupported-reference
+0611	L	r:action:1.ee4a05ee:xphb:1.ee4a05ee~action study	link	words only	unsupported-reference
+0612	L	r:skill:1.039c1ef9:xphb:1.039c1ef9~skill investigation	link	words only	unsupported-reference
+0613	B	pin	as printed	with the record	not-kept-on-purpose
+@Illusory Script|XPHB	c5b40398
+0614	S	v:name	illusory script
+0615	S	d:kind	level 1 illusion
+0616	S	d:classes	bard warlock wizard
+0617	S	d:casting	1 minute or ritual
+0618	S	v:range_text	touch
+0619	S	d:components	s m ink worth 10+ gp which the spell consumes
+0620	S	d:cost	10 consumed
+0621	S	v:duration	10 days
+0622	M				paraphrase; no passage of the book can be picked for it mechanically
+0623	S	t:21.d77c29dc~alternatively the illusion	yes
+0624	S	t:13.f642962b~if the spell	yes
+0625	S	t:10.1e54ec77~a creature that	yes
+0626	S	t:6.48fbe90b+6.5520eafd~you write on	yes
+0627	S	t:6.afcacb60+6.d985b893~if the spell	yes
+0628	S	t:10.1e54ec77~a creature that	yes
+0629	S	v:ritual	true
+0630	L	r:sense:1.723dd35e:xphb:1.723dd35e~sense truesight	link	words only	unsupported-reference
+0631	B	pin	as printed	with the record	not-kept-on-purpose
+@Mass Cure Wounds|XPHB	623ac0dd
+0632	S	v:name	mass cure wounds
+0633	S	d:kind	level 5 abjuration
+0634	S	d:classes	bard cleric druid
+0635	S	d:casting	action
+0636	S	v:range_text	60 feet
+0637	S	d:components	v s
+0638	S	v:duration	instantaneous
+0639	S	t:15.d3ac2fee~choose up to	yes
+0640	M				paraphrase; no passage of the book can be picked for it mechanically
+0641	M				paraphrase; no passage of the book can be picked for it mechanically
+0642	S	t:6.11f1eabb+6.84f281a1~a wave of	yes
+0643	S	t:12.dd553b39~the healing increases	yes
+0644	S	h:a3802c75~using a higher	yes
+0645	L	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	unsupported-reference
+0646	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	unsupported-reference
+0647	B	pin	as printed	with the record	not-kept-on-purpose
+@Maze|XPHB	6a16d9e2
+0648	S	v:name	maze
+0649	S	d:kind	level 8 conjuration
+0650	S	d:classes	wizard
+0651	S	d:casting	action
+0652	S	v:range_text	60 feet
+0653	S	d:components	v s
+0654	S	v:duration	concentration up to 10 minutes
+0655	M				paraphrase; no passage of the book can be picked for it mechanically
+0656	S	t:23.ffa1378b~when the spell	yes
+0657	S	t:6.aaa9caa1+6.2ec81cb1~you banish a	yes
+0658	S	t:6.d9c7d768+6.f326a096~the target can	yes
+0659	S	t:6.70e0f376+6.6602366a~when the spell	yes
+0660	L	r:action:1.ee4a05ee:xphb:1.ee4a05ee~action study	link	words only	unsupported-reference
+0661	L	r:skill:1.039c1ef9:xphb:1.039c1ef9~skill investigation	link	words only	unsupported-reference
+0662	B	pin	as printed	with the record	not-kept-on-purpose
+0663	B	pin	as printed	with the record	not-kept-on-purpose
+@Pass without Trace|XPHB	6828bb93
+0664	S	v:name	pass without trace
+0665	S	d:kind	level 2 abjuration
+0666	S	d:classes	druid ranger
+0667	S	d:casting	action
+0668	D	v:range_text	self the 30 foot emanation is in the text	self 30 foot emanation	Raw range includes the emanation. SRD puts size in prose.
+0669	S	d:components	v s m ashes from burned mistletoe
+0670	S	v:duration	concentration up to 1 hour
+0671	S	t:13.e84e3616~you radiate a	yes
+0672	S	t:22.93770613~while in the	yes
+0673	S	t:6.1b82f11e+6.78aabec2~you radiate a	yes
+0674	L	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	unsupported-reference
+0675	L	r:skill:1.3752237c:xphb:1.3752237c~skill stealth	link	words only	unsupported-reference
+0676	B	pin	as printed	with the record	not-kept-on-purpose
+@Plant Growth|XPHB	7d37ae54
+0677	S	v:name	plant growth
+0678	S	d:kind	level 3 transmutation
+0679	S	d:classes	bard druid ranger
+0680	S	d:casting	action overgrowth or 8 hours enrichment
+0681	S	v:range_text	150 feet
+0682	S	d:components	v s
+0683	S	v:duration	instantaneous
+0684	S	t:17.b114b521~all normal plants	yes
+0685	S	t:41.06985ae0~overgrowth choose a	yes
+0686	S	t:18.b1cfdd0f~all plants in	yes
+0687	M				paraphrase; no passage of the book can be picked for it mechanically
+0688	S	t:6.7dc98fcd+6.d2b05a3d~this spell channels	yes
+0689	S	t:6.2d99fdee+6.7ee39f74~choose a point	yes
+0690	S	t:7.a89a5242+6.f0284917~all plants in	yes
+0691	S	h:0386ae30+ba3a873c~overgrowth enrichment	yes
+0692	L	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	unsupported-reference
+0693	B	pin	as printed	with the record	not-kept-on-purpose
+@Reincarnate|XPHB	c0d89538
+0694	S	v:name	reincarnate
+0695	S	d:kind	level 5 necromancy
+0696	S	d:classes	druid
+0697	S	d:casting	1 hour
+0698	S	v:range_text	touch
+0699	S	d:components	v s m rare oils worth 1 000+ gp which the spell consumes
+0700	S	d:cost	1000 consumed
+0701	S	v:duration	instantaneous
+0702	S	t:27.14699dd4~if the creature	yes
+0703	S	t:19.48ae089c~roll 1d10 and	yes
+0704	M				paraphrase; no passage of the book can be picked for it mechanically
+0705	S	t:6.fba7db32+6.425c551e~you touch a	yes
+0706	S	t:6.8958bcfa+6.ddb8c4fe~the reincarnated creature	yes
+0707	D	tn:9ddf4f7b:10:7998b1c3:aea4c674~1d10 species	yes	no	XPHB includes Aasimar. SRD substitutes a reroll for the omitted species.
+0708	D	tr:7998b1c3~1 roll again	yes	no	XPHB includes Aasimar. SRD substitutes a reroll for the omitted species.
+0709	S	tr:7795e583~2 dragonborn	yes
+0710	S	tr:fa0dae02~3 dwarf	yes
+0711	S	tr:98c00fee~4 elf	yes
+0712	S	tr:475a46b4~5 gnome	yes
+0713	S	tr:484c7741~6 goliath	yes
+0714	S	tr:dbe6255b~7 halfling	yes
+0715	S	tr:f134b816~8 human	yes
+0716	S	tr:b5847532~9 orc	yes
+0717	S	tr:aea4c674~10 tiefling	yes
+0718	L	r:race:1.73986025:xphb:1.73986025~race aasimar	link	words only	plain-reference
+0719	L	r:race:1.f2ce8b65:xphb:1.f2ce8b65~race dragonborn	link	words only	plain-reference
+0720	L	r:race:1.6eefea9b:xphb:1.6eefea9b~race dwarf	link	words only	plain-reference
+0721	L	r:race:1.58884926:xphb:1.58884926~race elf	link	words only	plain-reference
+0722	L	r:race:1.ce2b3857:xphb:1.ce2b3857~race gnome	link	words only	plain-reference
+0723	L	r:race:1.fcb87f9b:xphb:1.fcb87f9b~race goliath	link	words only	plain-reference
+0724	L	r:race:1.f8b77970:xphb:1.f8b77970~race halfling	link	words only	plain-reference
+0725	L	r:race:1.714daa7a:xphb:1.714daa7a~race human	link	words only	plain-reference
+0726	L	r:race:1.a01df6a5:xphb:1.a01df6a5~race orc	link	words only	plain-reference
+0727	L	r:race:1.479c4ead:xphb:1.479c4ead~race tiefling	link	words only	plain-reference
+0728	B	pin	as printed	with the record	not-kept-on-purpose
+@Scrying|XPHB	52d47113
+0729	S	v:name	scrying
+0730	S	d:kind	level 5 divination
+0731	S	d:classes	bard cleric druid warlock wizard
+0732	S	d:casting	10 minutes
+0733	S	v:range_text	self
+0734	S	d:components	v s m a focus worth 1 000+ gp such as a crystal ball mirror or water filled font
+0735	S	d:cost	1000 kept
+0736	S	v:duration	concentration up to 10 minutes
+0737	M				paraphrase; no passage of the book can be picked for it mechanically
+0738	M				no passage can be tied to the statement
+0739	S	t:17.2f2fba4f~on a failed	yes
+0740	S	t:18.b10469f0~if something can	yes
+0741	M				paraphrase; no passage of the book can be picked for it mechanically
+0742	S	t:6.a680568b+6.77891d2e~you can see	yes
+0743	S	t:6.ef27081c+6.dad4ceff~on a successful	yes
+0744	S	t:6.5df66488+6.10efc934~on a failed	yes
+0745	S	t:6.4455d3fc+6.c990d7a4~instead of targeting	yes
+0746	M				number not held: a table of 3 can lose a row and the row still passes
+0747	S	tr:ce756fa1~secondhand heard of	yes
+0748	S	tr:8fb3b389~firsthand met the	yes
+0749	S	tr:079db4f5~extensive know the	yes
+0750	M				number not held: a table of 3 can lose a row and the row still passes
+0751	S	tr:baae5b13~picture or other	yes
+0752	S	tr:9f132a27~garment or other	yes
+0753	S	tr:d2e1c311~body part lock	yes
+0754	L	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	plain-reference
+0755	B	pin	as printed	with the record	not-kept-on-purpose
+@Simulacrum|XPHB	f1c6c47d
+0756	S	v:name	simulacrum
+0757	S	d:kind	level 7 illusion
+0758	S	d:classes	wizard
+0759	S	d:casting	12 hours
+0760	S	v:range_text	touch
+0761	S	d:components	v s m powdered ruby worth 1 500+ gp which the spell consumes
+0762	S	d:cost	1500 consumed
+0763	S	v:duration	until dispelled
+0764	S	t:23.56f59812~you create a	yes
+0765	S	t:33.524419ec~it uses the	yes
+0766	M				paraphrase; no passage of the book can be picked for it mechanically
+0767	M				paraphrase; no passage of the book can be picked for it mechanically
+0768	S	t:20.eea6691f~the simulacrum lasts	yes
+0769	S	t:6.7931dd68+6.7c6ea7cd~you create a	yes
+0770	S	t:6.73dad5ad+6.6e835029~the simulacrum is	yes
+0771	S	t:6.d9144b8d+6.f898c34a~if the simulacrum	yes
+0772	S	t:6.8a8fe70e+6.31b2028e~the simulacrum lasts	yes
+0773	L	r:variantrule:2.089a0a79:xphb:2.8ec87b30~variantrule hit point	link	words only	unsupported-reference
+0774	L	r:variantrule:2.d9d74e80:xphb:1.cdd4f17e~variantrule friendly	link	words only	unsupported-reference
+0775	L	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	unsupported-reference
+0776	B	pin	as printed	with the record	not-kept-on-purpose
+@Staggering Smite|XPHB	503d98b9
+0777	S	v:name	staggering smite
+0778	S	d:kind	level 4 enchantment
+0779	S	d:casting	bonus action which you take immediately after hitting a creature with a melee weapon or an unarmed strike
+0780	S	v:range_text	self
+0781	S	d:components	v
+0782	S	v:duration	instantaneous
+0783	S	t:3.9de69c84~extra 4d6 psychic	yes
+0784	S	t:33.4d295cac~the target takes	yes
+0785	M				paraphrase; no passage of the book can be picked for it mechanically
+0786	S	t:6.04561540+6.f7a73bf9~the target takes	yes
+0787	S	t:6.0b72bd56+6.0116e931~the extra damage	yes
+0788	S	h:a3802c75~using a higher	yes
+0789	L	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	plain-reference
+0790	B	pin	as printed	with the record	not-kept-on-purpose
+@Summon Undead|XPHB	176dd3f0
+0791	S	v:name	summon undead
+0792	S	d:kind	level 3 necromancy
+0793	S	d:casting	action
+0794	S	v:range_text	90 feet
+0795	S	d:components	v s m a gilded skull worth 300+ gp
+0796	S	d:cost	300 kept
+0797	S	v:duration	concentration up to 1 hour
+0798	S	t:4.b92b5269~ghostly putrid or	yes
+0799	S	t:15.31134bab~the creature disappears	yes
+0800	M				paraphrase; no passage of the book can be picked for it mechanically
+0801	M				paraphrase; no passage of the book can be picked for it mechanically
+0802	S	t:6.d4382a5c+6.07a563de~you call forth	yes
+0803	S	t:6.5b4ce111+6.60062837~the creature is	yes
+0804	S	t:6.20c854ac+6.75167236~use the spell	yes
+0805	S	h:a3802c75~using a higher	yes
+0806	L	r:creature:2.c43d5551:xphb:2.c43d5551~creature undead spirit	link	words only	plain-reference
+0807	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	unsupported-reference
+0808	L	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link	words only	unsupported-reference
+0809	L	r:action:1.232c53d0:xphb:1.232c53d0~action dodge	link	words only	unsupported-reference
+0810	B	pin	as printed	with the record	not-kept-on-purpose
+@Tree Stride|XPHB	d28c4cf9
+0811	S	v:name	tree stride
+0812	S	d:kind	level 5 conjuration
+0813	S	d:classes	druid ranger
+0814	S	d:casting	action
+0815	S	v:range_text	self
+0816	S	d:components	v s
+0817	S	v:duration	concentration up to 1 minute
+0818	S	t:43.28a56c90~you instantly know	yes
+0819	S	t:21.f8573754~you appear in	yes
+0820	S	t:16.7136f8fc~if you have	yes
+0821	S	t:8.d285d3a8~you must end	yes
+0822	S	t:6.7943d341+6.7179bf27~you gain the	yes
+0823	S	t:6.d6e6add5+6.333e80c2~you can use	yes
+0824	B	pin	as printed	with the record	not-kept-on-purpose
+@Unseen Servant|XPHB	74755abb
+0825	S	v:name	unseen servant
+0826	S	d:kind	level 1 conjuration
+0827	S	d:classes	bard warlock wizard
+0828	S	d:casting	action or ritual
+0829	S	v:range_text	60 feet
+0830	S	d:components	v s m a bit of string and of wood
+0831	S	v:duration	1 hour
+0832	M				paraphrase; no passage of the book can be picked for it mechanically
+0833	M				paraphrase; no passage of the book can be picked for it mechanically
+0834	S	t:27.4e63dff5~once on each	yes
+0835	S	t:23.28c261ac~if you command	yes
+0836	S	t:6.b179d59b+6.853f682e~this spell creates	yes
+0837	S	t:6.d390d10e+6.ae7e657a~once on each	yes
+0838	S	t:6.cb2b2d23+6.85272f7f~if you command	yes
+0839	S	v:ritual	true
+0840	L	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	plain-reference
+0841	L	r:variantrule:2.089a0a79:xphb:2.8ec87b30~variantrule hit point	link	words only	unsupported-reference
+0842	L	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	unsupported-reference
+0843	B	pin	as printed	with the record	not-kept-on-purpose
+0844	B	pin	as printed	with the record	not-kept-on-purpose
+@Wall of Force|XPHB	4bdeb623
+0845	S	v:name	wall of force
+0846	S	d:kind	level 5 evocation
+0847	S	d:classes	wizard
+0848	S	d:casting	action
+0849	S	v:range_text	120 feet
+0850	S	d:components	v s m a shard of glass
+0851	S	v:duration	concentration up to 10 minutes
+0852	S	t:36.dfa32583~you can form	yes
+0853	S	t:4.f74e1cb9~1 4 inch	yes
+0854	S	t:25.2dbdda37~if the wall	yes
+0855	M				paraphrase; no passage of the book can be picked for it mechanically
+0856	S	t:6.64d95939+6.dcae8c14~an invisible wall	yes
+0857	S	t:6.b37d95b5+6.42a40035~nothing can physically	yes
+0858	L	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	plain-reference
+0859	S	r:spell:2.bb879cd7:xphb:2.bb879cd7~spell dispel magic	link
+0860	S	r:spell:1.97499792:xphb:1.97499792~spell disintegrate	link
+0861	B	pin	as printed	with the record	not-kept-on-purpose
+@Zone of Truth|XPHB	cc8a25de
+0862	S	v:name	zone of truth
+0863	S	d:kind	level 2 enchantment
+0864	S	d:classes	bard cleric paladin
+0865	S	d:casting	action
+0866	S	v:range_text	60 feet
+0867	S	d:components	v s
+0868	S	v:duration	10 minutes
+0869	S	t:4.4337bc42~15 foot radius	yes
+0870	M				paraphrase; no passage of the book can be picked for it mechanically
+0871	M				paraphrase; no passage of the book can be picked for it mechanically
+0872	S	t:6.309b3536+6.ba35b00c~you create a	yes
+0873	S	t:6.c278a890+6.799df865~an affected creature	yes
+0874	L	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	unsupported-reference
+0875	B	pin	as printed	with the record	not-kept-on-purpose

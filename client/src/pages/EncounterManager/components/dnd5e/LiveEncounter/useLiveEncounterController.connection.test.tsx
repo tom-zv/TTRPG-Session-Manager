@@ -136,14 +136,14 @@ test("a player's phone keeps the board and shows one line with Reconnect", async
   );
   await screen.findByRole("button", { name: /^My Sheet/i });
   act(() => socket().serverDisconnect());
-  expect(await screen.findByText(/Connection lost/)).toBeInTheDocument();
+  expect(await screen.findByText(/Reconnecting… Changes paused\./)).toBeInTheDocument();
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
   expect(screen.queryByText("Failed to load encounter data.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
 
   act(() => socket().serverEmitManager("reconnect_failed"));
   await user.click(await screen.findByRole("button", { name: "Reconnect" }));
-  await waitFor(() => expect(screen.queryByText(/Connection lost/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/Reconnecting/)).toBeNull());
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
 });
 

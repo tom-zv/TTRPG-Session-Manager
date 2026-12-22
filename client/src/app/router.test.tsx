@@ -86,6 +86,13 @@ describe("GM audio workspace", () => {
 
   test("GM music continues across navigation and logging out releases audio before the next player signs in", async () => {
     const user = userEvent.setup();
+    // The nav link appears before the lazy audio workspace mounts. Keep cold imports
+    // outside the request wait, leaving the failed Home import to the router.
+    await Promise.all([
+      import("src/pages/SoundManager/components/SoundManager.js"),
+      import("src/pages/SoundManager/services/AudioService/session.js"),
+      import("src/pages/Notes/components/Notes.js"),
+    ]);
     const { queryClient } = renderWithProviders(<AppRoutes />, { route: "/sound-manager", user: gm });
 
     expect(await screen.findByRole("link", { name: "Sound Manager" })).toBeInTheDocument();

@@ -142,7 +142,7 @@ const row = (name: string) => {
 };
 const panel = () => screen.getByRole("dialog", { name: "Neris Voss" });
 const queryPanel = () => screen.queryByRole("dialog", { name: "Neris Voss" });
-const mySheet = () => page().getByRole("button", { name: /^My sheet/ });
+const mySheet = () => page().getByRole("button", { name: /^My sheet/i });
 const operation = (version: number, appliedEvents: EncounterOperation["appliedEvents"]): EncounterOperation => ({
   encounterId: AMBUSH, operationId: `op-${version}`, version, createdAt: "2026-12-05T00:00:00.000Z", appliedEvents,
 });
@@ -249,7 +249,7 @@ describe("encounter quick sheet", () => {
     await sheetSignal("sheet");
     await waitFor(() => expect(sheetReads).toHaveLength(2));
 
-    await user.click(within(panel()).getByRole("button", { name: "Close Neris Voss quick sheet" }));
+    await user.click(within(panel()).getByRole("button", { name: "Board: close Neris Voss quick sheet" }));
     await waitFor(() => expect(queryPanel()).not.toBeInTheDocument());
     expect(socket().emitsOf("pc-sheet:unwatch")).toHaveLength(1);
     await sheetSignal("sheet");
@@ -288,11 +288,11 @@ describe("encounter quick sheet", () => {
       entity({ instanceId: 5, templateId: bram.templateId, maxHp: 30, currentHp: 30 }),
     ]);
     await openPlayerBoard();
-    await user.click(await page().findByRole("button", { name: /^My sheet/ }));
+    await user.click(await page().findByRole("button", { name: /^My sheet/i }));
     await within(panel()).findByRole("button", { name: "Fire Bolt" });
     expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}?sheet=0`);
     expect(within(panel()).getByText("33 / 40")).toBeInTheDocument();
-    expect(within(panel()).getByRole("link", { name: /Open full sheet/ }))
+    expect(within(panel()).getByRole("link", { name: "Open in Compendium" }))
       .toHaveAttribute("href", `/compendium?entity=${NERIS}&tab=play&view=mine`);
 
     // Bram is controlled but not in My Characters; Cora is another player's: neither is offered.
@@ -333,7 +333,7 @@ describe("encounter quick sheet", () => {
     await within(await screen.findByRole("dialog", { name: "Neris Voss" })).findByRole("button", { name: "Fire Bolt" });
     expect(sheetReads).toHaveLength(1);
     // Not opened by this board: Close drops the param in place.
-    await userEvent.setup().click(within(panel()).getByRole("button", { name: "Close Neris Voss quick sheet" }));
+    await userEvent.setup().click(within(panel()).getByRole("button", { name: "Board: close Neris Voss quick sheet" }));
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`));
     expect(mySheet()).toHaveFocus();
   });
@@ -773,7 +773,7 @@ describe("encounter quick sheet: review fixes", () => {
     await waitFor(() => expect(sheetReads).toHaveLength(2));
     await user.click(spendButton());
     act(() => socket().serverDisconnect());
-    expect(await within(panel()).findByText(/changes are paused/)).toBeInTheDocument();
+    expect(await screen.findByText(/Changes paused\./)).toBeInTheDocument();
 
     await act(async () => { release(); });
     gate = undefined;
@@ -784,10 +784,10 @@ describe("encounter quick sheet: review fixes", () => {
 
   describe("P18-D1 · a player spend pressed before a drop never leaves after the rejoin", () => {
     const DROPPED = /This action was canceled before it was sent/;
-    const slot = () => within(panel()).getAllByRole("button", { name: /^Spend one .*slot.* use \(pip 1\)$/i })[0];
+    const slot = () => within(panel()).getAllByRole("button", { name: /^Spend one .*slot.* use$/i })[0];
     const rejoin = async () => {
       act(() => socket().serverDisconnect());
-      await within(panel()).findByText(/changes are paused/);
+      await screen.findByText(/Changes paused\./);
       act(() => socket().serverConnect());
     };
     const open = async () => {
@@ -817,7 +817,7 @@ describe("encounter quick sheet: review fixes", () => {
       const reads = sheetReads.length;
       await rejoin();
       await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads));
-      await waitFor(() => expect(within(panel()).queryByText(/changes are paused/)).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText(/Changes paused\./)).not.toBeInTheDocument());
       await act(async () => { release(); });
 
       expect((await within(panel()).findAllByText(DROPPED)).length).toBeGreaterThan(0);
@@ -853,7 +853,7 @@ describe("encounter quick sheet: review fixes", () => {
 
       await rejoin();
       await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads + 1));
-      await waitFor(() => expect(within(panel()).queryByText(/changes are paused/)).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText(/Changes paused\./)).not.toBeInTheDocument());
       await act(async () => { release(); });
 
       expect((await within(panel()).findAllByText(DROPPED)).length).toBeGreaterThan(0);
@@ -1102,7 +1102,7 @@ describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 re
     await waitFor(() => expect(sheetReads.length).toBeGreaterThan(reads));
     await waitFor(() => expect(socket().emitsOf("pc-sheet:watch").length).toBeGreaterThan(1));
     expect(within(sheetArea()).getByRole("button", { name: "Fire Bolt" })).toBeVisible();
-    expect(await within(sheetArea()).findByText(/changes are paused/)).toBeVisible();
+    expect(await screen.findByText(/Changes paused\./)).toBeVisible();
     expect(spend() === null || (spend() as HTMLButtonElement).disabled).toBe(true);
 
     // Leaving the sheet, a new opening waits for the board too, and reads nothing private.
@@ -1120,7 +1120,7 @@ describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 re
     await user.click(opener());
     await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
     await waitFor(() => expect(spend()).toBeEnabled());
-    expect(within(sheetArea()).queryByText(/changes are paused/)).toBeNull();
+    expect(screen.queryByText(/Changes paused\./)).toBeNull();
   });
 
   test("P09-R2 · Forward cannot create a sheet panel, watch or read while the board join is held; a reader open all along stays, and Forward works once admitted", async () => {
@@ -1160,7 +1160,7 @@ describe.each([["desktop", 1440, false], ["phone", 390, true]] as const)("P09 re
     const fire = await within(sheetArea()).findByRole("button", { name: "Fire Bolt" });
     socket().holdAcks("encounter:join");
     act(() => { socket().serverDisconnect(); socket().serverConnect(); });
-    expect(await within(sheetArea()).findByText(/changes are paused/)).toBeVisible();
+    expect(await screen.findByText(/Changes paused\./)).toBeVisible();
     expect(within(sheetArea()).getByRole("button", { name: "Fire Bolt" })).toBe(fire);
     expect(spend() === null || (spend() as HTMLButtonElement).disabled).toBe(true);
   });

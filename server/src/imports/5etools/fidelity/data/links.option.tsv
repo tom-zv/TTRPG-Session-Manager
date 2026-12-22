@@ -1,0 +1,1363 @@
+@background:anthropologist|toa
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	trinket	phb	broken		1	left-out book, kept under another source
+@background:astral drifter|aag
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link grant	magic initiate	phb	broken		1	left-out book, kept under the same name
+@background:athlete|mot
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:augen trust (spy)|egw
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	crowbar	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:azorius functionary|ggr
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate acolyte|bgdia
+L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	holy symbol	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate charlatan|bgdia
+L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate criminal|bgdia
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	crowbar	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate entertainer|bgdia
+L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate folk hero|bgdia
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	iron pot	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	shovel	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate guild artisan|bgdia
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate hermit|bgdia
+L	equipmentSuggestions	blanket	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	herbalism kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	map or scroll case	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate noble|bgdia
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	signet ring	phb	broken		1	left-out book; no kept reprint
+@background:baldur's gate outlander|bgdia
+L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	staff	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate sage|bgdia
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate sailor|bgdia
+L	equipmentSuggestions	club	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	silk rope (50 feet)	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	trinket	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate soldier|bgdia
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	dice set	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	playing card set	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:baldur's gate urchin|bgdia
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:boros legionnaire|ggr
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:celebrity adventurer's scion|ai
+L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:city watch|scag
+L	equipmentSuggestions	horn	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	manacles	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
+@background:clan crafter|scag
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link mention	guild artisan	phb	broken		1	left-out book; no kept namesake
+@background:cloistered scholar|scag
+L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		2	left-out book, kept under another source
+L	equipmentSuggestions	robes	phb	broken		1	left-out book, kept under another name
+L	link mention	sage	phb	broken		1	left-out book, kept under the same name
+@background:cobalt scholar (sage)|egw
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:courtier|scag
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	guild artisan	phb	broken		1	left-out book; no kept namesake
+@background:dimir operative|ggr
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+@background:faceless|bgdia
+L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:faction agent|scag
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	acolyte	phb	broken		1	left-out book, kept under the same name
+@background:failed merchant|ai
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	merchant's scale	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:far traveler|scag
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:feylost|wbtw
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:fisher|gos
+L	equipmentSuggestions	fishing tackle	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	net	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:gambler|ai
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:gate warden|sato
+L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:giant foundling|bgg
+L	equipmentSuggestions	backpack	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:golgari agent|ggr
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	poisoner's kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:grinner|egw
+L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:gruul anarch|ggr
+L	equipmentSuggestions	herbalism kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:inheritor|scag
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link mention	folk hero	phb	broken		1	left-out book; no kept namesake
+@background:izzet engineer|ggr
+L	equipmentSuggestions	block and tackle	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	hammer	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:knight of solamnia|dsotdq
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	playing card set	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	barbarian	phb	broken		1	left-out book, kept under the same name
+L	link mention	bard	phb	broken		1	left-out book, kept under the same name
+L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
+L	link mention	fighter	phb	broken		1	left-out book, kept under the same name
+L	link mention	paladin	phb	broken		1	left-out book, kept under the same name
+@background:knight of the order|scag
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
+@background:lorehold student|scc
+L	equipmentSuggestions	hammer	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	hooded lantern	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	tinderbox	phb	broken		1	left-out book, kept under another source
+L	link mention	barbarian	phb	broken		1	left-out book, kept under the same name
+L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
+L	link mention	paladin	phb	broken		1	left-out book, kept under the same name
+L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
+@background:luxonborn (acolyte)|egw
+L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	holy symbol	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:mage of high sorcery|dsotdq
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:marine|gos
+L	equipmentSuggestions	dagger	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:mercenary veteran|scag
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
+@background:myriad operative (criminal)|egw
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	crowbar	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:orzhov representative|ggr
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:plaintiff|ai
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+@background:planar philosopher|sato
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:prismari student|scc
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
+L	link mention	fighter	phb	broken		1	left-out book, kept under the same name
+L	link mention	monk	phb	broken		1	left-out book, kept under the same name
+L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
+@background:quandrix student|scc
+L	equipmentSuggestions	abacus	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
+L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
+@background:rakdos cultist|ggr
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	hooded lantern	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	tinderbox	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	torch	phb	broken		1	left-out book, kept under another source
+@background:revelry pirate (sailor)|egw
+L	equipmentSuggestions	club	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	silk rope (50 feet)	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	trinket	phb	broken		1	left-out book, kept under another source
+@background:rewarded|bmt
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	signet ring	phb	broken		1	left-out book; no kept reprint
+L	link grant	lucky	phb	broken		1	left-out book, kept under the same name
+L	link grant	magic initiate	phb	broken		1	left-out book, kept under the same name
+L	link grant	skilled	phb	broken		1	left-out book, kept under the same name
+@background:rival intern|ai
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:ruined|bmt
+L	equipmentSuggestions	hourglass	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	manacles	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link grant	alert	phb	broken		1	left-out book, kept under the same name
+L	link grant	skilled	phb	broken		1	left-out book, kept under the same name
+L	link grant	tough	phb	broken		1	left-out book, kept under the same name
+@background:rune carver|bgg
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	whetstone	phb	broken		1	left-out book; no kept reprint
+@background:selesnya initiate|ggr
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	healer's kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	robes	phb	broken		1	left-out book, kept under another name
+@background:shipwright|gos
+L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	carpenter's tools	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+@background:silverquill student|scc
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
+L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
+@background:simic scientist|ggr
+L	equipmentSuggestions	acid (vial)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	oil (flask)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:smuggler|gos
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:urban bounty hunter|scag
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	criminal	phb	broken		1	left-out book, kept under the same name
+@background:uthgardt tribe member|scag
+L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link mention	outlander	phb	broken		1	left-out book; no kept namesake
+@background:variant city watch (investigator)|scag
+L	equipmentSuggestions	horn	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	manacles	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
+@background:volstrucker agent|egw
+L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
+L	equipmentSuggestions	poisoner's kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:waterdhavian noble|scag
+L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	signet ring	phb	broken		1	left-out book; no kept reprint
+L	link mention	noble	phb	broken		1	left-out book, kept under the same name
+@background:wildspacer|aag
+L	equipmentSuggestions	club	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	grappling hook	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	hempen rope (50 feet)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
+L	link grant	tough	phb	broken		1	left-out book, kept under the same name
+@background:witchlight hand|wbtw
+L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+@background:witherbloom student|scc
+L	equipmentSuggestions	herbalism kit	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	iron pot	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
+L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
+L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
+L	spellSuggestions	wither and bloom	scc	broken		1	reprinted, kept under another source
+@class:mystic|uathemysticclass
+L	equipmentSuggestions	crossbow bolts (20)	phb	broken		1	left-out book, kept under another name
+L	equipmentSuggestions	explorer's pack	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	leather armor	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	light crossbow	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	mace	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	scholar's pack	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	spear	phb	broken		1	left-out book, kept under another source
+L	equipmentSuggestions	studded leather armor	phb	broken		1	left-out book, kept under another source
+@lineage:aasimar; necrotic shroud|aasimar|mpmm|mpmm
+L	link parent	aasimar	mpmm	broken		1	reprinted, kept under the same name, unreachable
+@lineage:aasimar; radiant consumption|aasimar|mpmm|mpmm
+L	link parent	aasimar	mpmm	broken		1	reprinted, kept under the same name, unreachable
+@lineage:aasimar; radiant soul|aasimar|mpmm|mpmm
+L	link parent	aasimar	mpmm	broken		1	reprinted, kept under the same name, unreachable
+@lineage:asmodeus|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:baalzebul|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:dispater|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:draconblood|dragonborn|phb|egw
+L	link parent	dragonborn	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:dragonborn (chromatic; black)|dragonborn (chromatic)|ftd|ftd
+L	link parent	dragonborn (chromatic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (chromatic; blue)|dragonborn (chromatic)|ftd|ftd
+L	link parent	dragonborn (chromatic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (chromatic; green)|dragonborn (chromatic)|ftd|ftd
+L	link parent	dragonborn (chromatic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (chromatic; red)|dragonborn (chromatic)|ftd|ftd
+L	link parent	dragonborn (chromatic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (chromatic; white)|dragonborn (chromatic)|ftd|ftd
+L	link parent	dragonborn (chromatic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (metallic; brass)|dragonborn (metallic)|ftd|ftd
+L	link parent	dragonborn (metallic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (metallic; bronze)|dragonborn (metallic)|ftd|ftd
+L	link parent	dragonborn (metallic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (metallic; copper)|dragonborn (metallic)|ftd|ftd
+L	link parent	dragonborn (metallic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (metallic; gold)|dragonborn (metallic)|ftd|ftd
+L	link parent	dragonborn (metallic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:dragonborn (metallic; silver)|dragonborn (metallic)|ftd|ftd
+L	link parent	dragonborn (metallic)	ftd	broken		1	reprinted, kept under another name, unreachable
+@lineage:fierna|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:ghostwise|halfling|phb|scag
+L	link parent	halfling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:glasya|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:levistus|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:lotusden|halfling|phb|egw
+L	link parent	halfling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:mammon|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:mephistopheles|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:pallid|elf|phb|egw
+L	link parent	elf	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:ravenite|dragonborn|phb|egw
+L	link parent	dragonborn	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:shifter; beasthide|shifter|mpmm|mpmm
+L	link parent	shifter	mpmm	broken		1	reprinted, kept under the same name, unreachable
+@lineage:shifter; longtooth|shifter|mpmm|mpmm
+L	link parent	shifter	mpmm	broken		1	reprinted, kept under the same name, unreachable
+@lineage:shifter; swiftstride|shifter|mpmm|mpmm
+L	link parent	shifter	mpmm	broken		1	reprinted, kept under the same name, unreachable
+@lineage:shifter; wildhunt|shifter|mpmm|mpmm
+L	link parent	shifter	mpmm	broken		1	reprinted, kept under the same name, unreachable
+@lineage:variant; aquatic elf descent|half-elf|phb|scag
+L	link parent	half-elf	phb	broken		1	left-out book, kept under another name, unreachable
+@lineage:variant; devil's tongue|tiefling|phb|scag
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:variant; drow descent|half-elf|phb|scag
+L	link parent	half-elf	phb	broken		1	left-out book, kept under another name, unreachable
+@lineage:variant; hellfire|tiefling|phb|scag
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:variant; infernal legacy|tiefling|phb|scag
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:variant; moon elf or sun elf descent|half-elf|phb|scag
+L	link parent	half-elf	phb	broken		1	left-out book, kept under another name, unreachable
+@lineage:variant; winged|tiefling|phb|scag
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+@lineage:variant; wood elf descent|half-elf|phb|scag
+L	link parent	half-elf	phb	broken		1	left-out book, kept under another name, unreachable
+@lineage:zariel|tiefling|phb|mtf
+L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
+L	spellSuggestions	branding smite	PHB	broken		1	left-out book, kept under another name
+@optionalFeature:arcane propulsion armor|tce
+L	link mention	artificer	tce	broken		1	reprinted, kept under the same name
+@optionalFeature:radiant weapon|tce
+L	link mention	artificer	tce	broken		1	reprinted, kept under the same name
+@optionalFeature:resistant armor|tce
+L	link mention	artificer	tce	broken		1	reprinted, kept under the same name
+@optionalFeature:superior technique|tce
+L	link mention	fighter	phb	broken		1	left-out book, kept under the same name
+@subclass:aberrant mind|sorcerer|xphb|tce
+L	spellSuggestions	mind sliver	tce	broken		1	reprinted, kept under another source
+L	spellSuggestions	summon aberration	TCE	broken		1	reprinted, kept under another source
+@subclass:battle smith|artificer|efa|tce
+L	spellSuggestions	branding smite	PHB	broken		1	left-out book, kept under another name
+@subclass:clockwork soul|sorcerer|xphb|tce
+L	spellSuggestions	summon construct	TCE	broken		1	reprinted, kept under another source
+@subclass:fathomless|warlock|xphb|tce
+L	spellSuggestions	summon elemental	tce	broken		1	reprinted, kept under another source
+@subclass:hexblade|warlock|xphb|xge
+L	spellSuggestions	branding smite	PHB	broken		1	left-out book, kept under another name
+@subclassFeature:abjure the extraplanar|paladin|phb|watchers|tce|3|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:accursed specter|warlock|phb|hexblade|xge|6|xge
+L	link parent	hexblade	xge	broken		1	superseded subclass parent
+@subclassFeature:additional rune known|fighter|phb|rune knight|tce|10|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:additional rune known|fighter|phb|rune knight|tce|15|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:additional rune known|fighter|phb|rune knight|tce|7|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:adjust density|wizard|phb|graviturgy|egw|2|egw
+L	link parent	graviturgy	egw	broken		1	superseded subclass parent
+@subclassFeature:agile parry|monk|phb|kensei|xge|3|xge
+L	link parent	kensei	xge	broken		1	superseded subclass parent
+@subclassFeature:alchemical savant|artificer|tce|alchemist|tce|5|tce
+L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:alchemist spells|artificer|tce|alchemist|tce|3|tce
+L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:alchemist|artificer|tce|alchemist|tce|3|tce
+L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:ambush master|rogue|phb|scout|xge|13|xge
+L	link parent	scout	xge	broken		1	superseded subclass parent
+@subclassFeature:among the dead|warlock|phb|undying|scag|1|scag
+L	link parent	undying	scag	broken		1	superseded subclass parent
+@subclassFeature:ancestral protectors|barbarian|phb|ancestral guardian|xge|3|xge
+L	link parent	ancestral guardian	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:animating performance|bard|phb|creation|tce|6|tce
+L	link parent	creation	tce	broken		1	superseded subclass parent
+@subclassFeature:arcane abeyance|wizard|phb|chronurgy|egw|10|egw
+L	link parent	chronurgy	egw	broken		1	superseded subclass parent
+@subclassFeature:arcane armor|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:arcane deflection|wizard|phb|war|xge|2|xge
+L	link parent	war	xge	broken		1	superseded subclass parent
+@subclassFeature:arcane firearm|artificer|tce|artillerist|tce|5|tce
+L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:arcane jolt|artificer|tce|battle smith|tce|9|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:archer|druid|phb|stars|tce|2|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:armor model|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:armor modifications|artificer|tce|armorer|tce|9|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:armor of hexes|warlock|phb|hexblade|xge|10|xge
+L	link parent	hexblade	xge	broken		1	superseded subclass parent
+@subclassFeature:armorer spells|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:armorer|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:arms of the astral self|monk|phb|astral self|tce|3|tce
+L	link parent	astral self	tce	broken		1	superseded subclass parent
+@subclassFeature:artillerist spells|artificer|tce|artillerist|tce|3|tce
+L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:artillerist|artificer|tce|artillerist|tce|3|tce
+L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:ascendant aspect|monk|phb|ascendant dragon|ftd|17|ftd
+L	link parent	ascendant dragon	ftd	broken		1	superseded subclass parent
+@subclassFeature:aspect of the wyrm|monk|phb|ascendant dragon|ftd|11|ftd
+L	link parent	ascendant dragon	ftd	broken		1	superseded subclass parent
+@subclassFeature:aura of alacrity|paladin|phb|glory|tce|7|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:aura of conquest|paladin|phb|conquest|xge|7|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:aura of the guardian|paladin|phb|redemption|xge|7|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:aura of the sentinel|paladin|phb|watchers|tce|7|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:awakened astral self|monk|phb|astral self|tce|17|tce
+L	link parent	astral self	tce	broken		1	superseded subclass parent
+@subclassFeature:awakened spellbook|wizard|phb|scribes|tce|2|tce
+L	link parent	scribes	tce	broken		1	superseded subclass parent
+@subclassFeature:balm of the summer court|druid|phb|dreams|xge|2|xge
+L	link parent	dreams	xge	broken		1	superseded subclass parent
+@subclassFeature:bastion of law|sorcerer|phb|clockwork soul|tce|6|tce
+L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
+@subclassFeature:battle ready|artificer|tce|battle smith|tce|3|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:battle smith spells|artificer|tce|battle smith|tce|3|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:battle smith|artificer|tce|battle smith|tce|3|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:battlerager armor|barbarian|phb|battlerager|scag|3|scag
+L	link parent	battlerager	scag	broken		1	superseded subclass parent
+@subclassFeature:battlerager charge|barbarian|phb|battlerager|scag|10|scag
+L	link parent	battlerager	scag	broken		1	superseded subclass parent
+@subclassFeature:beguiling twist|ranger|phb|fey wanderer|tce|7|tce
+L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:bestial soul|barbarian|phb|beast|tce|6|tce
+L	link parent	beast	tce	broken		1	superseded subclass parent
+@subclassFeature:blade flourish|bard|phb|swords|xge|3|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:blazing revival|druid|phb|wildfire|tce|14|tce
+L	link parent	wildfire	tce	broken		1	superseded subclass parent
+@subclassFeature:blessing of the forge|cleric|phb|forge|xge|1|xge
+L	link parent	forge	xge	broken		1	superseded subclass parent
+@subclassFeature:body of the astral self|monk|phb|astral self|tce|11|tce
+L	link parent	astral self	tce	broken		1	superseded subclass parent
+@subclassFeature:bolstering magic|barbarian|phb|wild magic|tce|6|tce
+L	link parent	wild magic	tce	broken		1	superseded subclass parent
+@subclassFeature:bond of fang and scale|ranger|phb|drakewarden|ftd|7|ftd
+L	link parent	drakewarden	ftd	broken		1	superseded subclass parent
+@subclassFeature:bonus cantrips|warlock|phb|celestial|xge|1|xge
+L	link parent	celestial	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:bonus proficiencies|bard|phb|swords|xge|3|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:bonus proficiencies|cleric|phb|order|tce|1|tce
+L	link parent	order	tce	broken		1	superseded subclass parent
+@subclassFeature:bonus proficiencies|cleric|phb|twilight|tce|1|tce
+L	link parent	twilight	tce	broken		1	superseded subclass parent
+@subclassFeature:bonus proficiencies|fighter|phb|rune knight|tce|3|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:bonus proficiencies|monk|phb|drunken master|xge|3|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:bonus proficiency|cleric|phb|forge|xge|1|xge
+L	link parent	forge	xge	broken		1	superseded subclass parent
+@subclassFeature:bonus proficiency|fighter|phb|cavalier|xge|3|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:bonus proficiency|fighter|phb|samurai|xge|3|xge
+L	link parent	samurai	xge	broken		1	superseded subclass parent
+@subclassFeature:born to the saddle|fighter|phb|cavalier|xge|3|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:bottled respite|warlock|phb|genie|tce|1|tce
+L	link parent	genie	tce	broken		1	superseded subclass parent
+@subclassFeature:breath of the dragon|monk|phb|ascendant dragon|ftd|3|ftd
+L	link parent	ascendant dragon	ftd	broken		1	superseded subclass parent
+@subclassFeature:bulwark of force|fighter|phb|psi warrior|tce|15|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:call the hunt|barbarian|phb|beast|tce|14|tce
+L	link parent	beast	tce	broken		1	superseded subclass parent
+@subclassFeature:cauterizing flames|druid|phb|wildfire|tce|10|tce
+L	link parent	wildfire	tce	broken		1	superseded subclass parent
+@subclassFeature:cavalier|fighter|phb|cavalier|xge|3|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:celestial resilience|warlock|phb|celestial|xge|10|xge
+L	link parent	celestial	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:chalice|druid|phb|stars|tce|2|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:champion challenge|paladin|phb|crown|scag|3|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:channel divinity|paladin|phb|conquest|xge|3|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:channel divinity|paladin|phb|crown|scag|3|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:channel divinity|paladin|phb|glory|tce|3|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:channel divinity|paladin|phb|redemption|xge|3|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:channel divinity|paladin|phb|watchers|tce|3|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:chemical mastery|artificer|tce|alchemist|tce|15|tce
+L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:chronal shift|wizard|phb|chronurgy|egw|2|egw
+L	link parent	chronurgy	egw	broken		1	superseded subclass parent
+@subclassFeature:circle spells|druid|phb|spores|tce|2|tce
+L	link parent	spores	tce	broken		1	superseded subclass parent
+@subclassFeature:circle spells|druid|phb|wildfire|tce|2|tce
+L	link parent	wildfire	tce	broken		1	superseded subclass parent
+@subclassFeature:clockwork cavalcade|sorcerer|phb|clockwork soul|tce|18|tce
+L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
+@subclassFeature:clockwork magic|sorcerer|phb|clockwork soul|tce|1|tce
+L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
+@subclassFeature:college of creation|bard|phb|creation|tce|3|tce
+L	link parent	creation	tce	broken		1	superseded subclass parent
+@subclassFeature:college of eloquence|bard|phb|eloquence|tce|3|tce
+L	link parent	eloquence	tce	broken		1	superseded subclass parent
+@subclassFeature:college of glamour|bard|phb|glamour|xge|3|xge
+L	link parent	glamour	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:college of swords|bard|phb|swords|xge|3|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:college of whispers|bard|phb|whispers|xge|3|xge
+L	link parent	whispers	xge	broken		1	superseded subclass parent
+@subclassFeature:conquering presence|paladin|phb|conquest|xge|3|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:consult the spirits|barbarian|phb|ancestral guardian|xge|10|xge
+L	link parent	ancestral guardian	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:controlled surge|barbarian|phb|wild magic|tce|14|tce
+L	link parent	wild magic	tce	broken		1	superseded subclass parent
+@subclassFeature:convergent future|wizard|phb|chronurgy|egw|14|egw
+L	link parent	chronurgy	egw	broken		1	superseded subclass parent
+@subclassFeature:cosmic omen|druid|phb|stars|tce|6|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:creative crescendo|bard|phb|creation|tce|14|tce
+L	link parent	creation	tce	broken		1	superseded subclass parent
+@subclassFeature:dampening field|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:defensive field|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:defensive flourish|bard|phb|swords|xge|3|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:deflecting shroud|wizard|phb|war|xge|14|xge
+L	link parent	war	xge	broken		1	superseded subclass parent
+@subclassFeature:defy death|warlock|phb|undying|scag|6|scag
+L	link parent	undying	scag	broken		1	superseded subclass parent
+@subclassFeature:demiurgic colossus|barbarian|phb|giant|bgg|14|bgg
+L	link parent	giant	bgg	broken		1	superseded subclass parent
+@subclassFeature:desert|barbarian|phb|storm herald|xge|14|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:desert|barbarian|phb|storm herald|xge|3|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:desert|barbarian|phb|storm herald|xge|6|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:detect portal|ranger|phb|horizon walker|xge|3|xge
+L	link parent	horizon walker	xge	broken		1	superseded subclass parent
+@subclassFeature:distant strike|ranger|phb|horizon walker|xge|11|xge
+L	link parent	horizon walker	xge	broken		1	superseded subclass parent
+@subclassFeature:divine allegiance|paladin|phb|crown|scag|7|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:divine fury|barbarian|phb|zealot|xge|3|xge
+L	link parent	zealot	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:divine magic|sorcerer|phb|divine soul|xge|1|xge
+L	link parent	divine soul	xge	broken		1	superseded subclass parent
+@subclassFeature:draconic disciple|monk|phb|ascendant dragon|ftd|3|ftd
+L	link parent	ascendant dragon	ftd	broken		1	superseded subclass parent
+@subclassFeature:draconic gift|ranger|phb|drakewarden|ftd|3|ftd
+L	link parent	drakewarden	ftd	broken		1	superseded subclass parent
+@subclassFeature:dragon|druid|phb|stars|tce|2|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:drake companion|ranger|phb|drakewarden|ftd|3|ftd
+L	link parent	drakewarden	ftd	broken		1	superseded subclass parent
+@subclassFeature:drake's breath|ranger|phb|drakewarden|ftd|11|ftd
+L	link parent	drakewarden	ftd	broken		1	superseded subclass parent
+@subclassFeature:drakewarden|ranger|phb|drakewarden|ftd|3|ftd
+L	link parent	drakewarden	ftd	broken		1	superseded subclass parent
+@subclassFeature:dread ambusher|ranger|phb|gloom stalker|xge|3|xge
+L	link parent	gloom stalker	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:dreadful strikes|ranger|phb|fey wanderer|tce|3|tce
+L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:drunkard's luck|monk|phb|drunken master|xge|11|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:drunken technique|monk|phb|drunken master|xge|3|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:durable magic|wizard|phb|war|xge|10|xge
+L	link parent	war	xge	broken		1	superseded subclass parent
+@subclassFeature:ear for deceit|rogue|phb|inquisitive|xge|3|xge
+L	link parent	inquisitive	xge	broken		1	superseded subclass parent
+@subclassFeature:echo avatar|fighter|phb|echo knight|egw|7|egw
+L	link parent	echo knight	egw	broken		1	superseded subclass parent
+@subclassFeature:echo knight|fighter|phb|echo knight|egw|3|egw
+L	link parent	echo knight	egw	broken		1	superseded subclass parent
+@subclassFeature:eldritch cannon|artificer|tce|artillerist|tce|3|tce
+L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:elegant courtier|fighter|phb|samurai|xge|7|xge
+L	link parent	samurai	xge	broken		1	superseded subclass parent
+@subclassFeature:elegant maneuver|rogue|phb|swashbuckler|xge|13|xge
+L	link parent	swashbuckler	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:elemental cleaver|barbarian|phb|giant|bgg|6|bgg
+L	link parent	giant	bgg	broken		1	superseded subclass parent
+@subclassFeature:elemental gift|warlock|phb|genie|tce|6|tce
+L	link parent	genie	tce	broken		1	superseded subclass parent
+@subclassFeature:embodiment of the law|cleric|phb|order|tce|6|tce
+L	link parent	order	tce	broken		1	superseded subclass parent
+@subclassFeature:emboldening bond|cleric|phb|peace|tce|1|tce
+L	link parent	peace	tce	broken		1	superseded subclass parent
+@subclassFeature:emissary of peace|paladin|phb|redemption|xge|3|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:emissary of redemption|paladin|phb|redemption|xge|20|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:empowered healing|sorcerer|phb|divine soul|xge|6|xge
+L	link parent	divine soul	xge	broken		1	superseded subclass parent
+@subclassFeature:enhanced bond|druid|phb|wildfire|tce|6|tce
+L	link parent	wildfire	tce	broken		1	superseded subclass parent
+@subclassFeature:enthralling performance|bard|phb|glamour|xge|3|xge
+L	link parent	glamour	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge
+L	link parent	horizon walker	xge	broken		1	superseded subclass parent
+@subclassFeature:event horizon|wizard|phb|graviturgy|egw|14|egw
+L	link parent	graviturgy	egw	broken		1	superseded subclass parent
+@subclassFeature:exalted champion|paladin|phb|crown|scag|20|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:expansive bond|cleric|phb|peace|tce|17|tce
+L	link parent	peace	tce	broken		1	superseded subclass parent
+@subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce
+L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:explosive cannon|artificer|tce|artillerist|tce|9|tce
+L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:extra attack|artificer|tce|armorer|tce|5|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:extra attack|artificer|tce|battle smith|tce|5|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:extra attack|bard|phb|swords|xge|6|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:eye for detail|rogue|phb|inquisitive|xge|3|xge
+L	link parent	inquisitive	xge	broken		1	superseded subclass parent
+@subclassFeature:eye for weakness|rogue|phb|inquisitive|xge|17|xge
+L	link parent	inquisitive	xge	broken		1	superseded subclass parent
+@subclassFeature:eyes of night|cleric|phb|twilight|tce|1|tce
+L	link parent	twilight	tce	broken		1	superseded subclass parent
+@subclassFeature:faithful summons|druid|phb|shepherd|xge|14|xge
+L	link parent	shepherd	xge	broken		1	superseded subclass parent
+@subclassFeature:fanatical focus|barbarian|phb|zealot|xge|6|xge
+L	link parent	zealot	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:fancy footwork|rogue|phb|swashbuckler|xge|3|xge
+L	link parent	swashbuckler	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:fathomless plunge|warlock|phb|fathomless|tce|14|tce
+L	link parent	fathomless	tce	broken		1	superseded subclass parent
+@subclassFeature:favored by the gods|sorcerer|phb|divine soul|xge|1|xge
+L	link parent	divine soul	xge	broken		1	superseded subclass parent
+@subclassFeature:ferocious charger|fighter|phb|cavalier|xge|15|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:fey reinforcements|ranger|phb|fey wanderer|tce|11|tce
+L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:fey wanderer magic|ranger|phb|fey wanderer|tce|3|tce
+L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:fey wanderer|ranger|phb|fey wanderer|tce|3|tce
+L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:fighting spirit|fighter|phb|samurai|xge|3|xge
+L	link parent	samurai	xge	broken		1	superseded subclass parent
+@subclassFeature:fighting style|bard|phb|swords|xge|3|xge
+L	link feature	dueling	phb	broken		1	left-out book, kept under the same name
+L	link feature	two-weapon fighting	phb	broken		1	left-out book, kept under the same name
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:flurry of healing and harm|monk|phb|mercy|tce|11|tce
+L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:form of the beast|barbarian|phb|beast|tce|3|tce
+L	link parent	beast	tce	broken		1	superseded subclass parent
+@subclassFeature:forms of your astral self|monk|phb|astral self|tce|3|tce
+L	link parent	astral self	tce	broken		1	superseded subclass parent
+@subclassFeature:fortified position|artificer|tce|artillerist|tce|15|tce
+L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:full of stars|druid|phb|stars|tce|14|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:fungal body|druid|phb|spores|tce|14|tce
+L	link parent	spores	tce	broken		1	superseded subclass parent
+@subclassFeature:fungal infestation|druid|phb|spores|tce|6|tce
+L	link parent	spores	tce	broken		1	superseded subclass parent
+@subclassFeature:gathered swarm|ranger|phb|swarmkeeper|tce|3|tce
+L	link parent	swarmkeeper	tce	broken		1	superseded subclass parent
+@subclassFeature:genie's vessel|warlock|phb|genie|tce|1|tce
+L	link parent	genie	tce	broken		1	superseded subclass parent
+@subclassFeature:genie's wrath|warlock|phb|genie|tce|1|tce
+L	link parent	genie	tce	broken		1	superseded subclass parent
+@subclassFeature:giant power|barbarian|phb|giant|bgg|3|bgg
+L	link parent	giant	bgg	broken		1	superseded subclass parent
+@subclassFeature:giant's havoc|barbarian|phb|giant|bgg|3|bgg
+L	link parent	giant	bgg	broken		1	superseded subclass parent
+@subclassFeature:giant's might|fighter|phb|rune knight|tce|3|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:gift of the sea|warlock|phb|fathomless|tce|1|tce
+L	link parent	fathomless	tce	broken		1	superseded subclass parent
+@subclassFeature:gloom stalker magic|ranger|phb|gloom stalker|xge|3|xge
+L	link parent	gloom stalker	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:gloom stalker|ranger|phb|gloom stalker|xge|3|xge
+L	link parent	gloom stalker	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:glorious defense|paladin|phb|glory|tce|15|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:grasping tentacles|warlock|phb|fathomless|tce|10|tce
+L	link parent	fathomless	tce	broken		1	superseded subclass parent
+@subclassFeature:gravity well|wizard|phb|graviturgy|egw|6|egw
+L	link parent	graviturgy	egw	broken		1	superseded subclass parent
+@subclassFeature:great stature|fighter|phb|rune knight|tce|10|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:guarded mind|fighter|phb|psi warrior|tce|10|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:guardian coil|warlock|phb|fathomless|tce|6|tce
+L	link parent	fathomless	tce	broken		1	superseded subclass parent
+@subclassFeature:guardian spirit|druid|phb|shepherd|xge|10|xge
+L	link parent	shepherd	xge	broken		1	superseded subclass parent
+@subclassFeature:guardian|artificer|tce|armorer|tce|15|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:guided strike|paladin|phb|conquest|xge|3|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:halo of spores|druid|phb|spores|tce|2|tce
+L	link parent	spores	tce	broken		1	superseded subclass parent
+@subclassFeature:hand of harm|monk|phb|mercy|tce|3|tce
+L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:hand of healing|monk|phb|mercy|tce|3|tce
+L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:hand of ultimate mercy|monk|phb|mercy|tce|17|tce
+L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:healing light|warlock|phb|celestial|xge|1|xge
+L	link parent	celestial	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:heart of the storm|sorcerer|phb|storm|xge|6|xge
+L	link parent	storm	xge	broken		1	superseded subclass parent
+@subclassFeature:hearth of moonlight and shadow|druid|phb|dreams|xge|6|xge
+L	link parent	dreams	xge	broken		1	superseded subclass parent
+@subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge
+L	link parent	hexblade	xge	broken		1	superseded subclass parent
+@subclassFeature:hexblade's curse|warlock|phb|hexblade|xge|1|xge
+L	link parent	hexblade	xge	broken		1	superseded subclass parent
+@subclassFeature:hidden paths|druid|phb|dreams|xge|10|xge
+L	link parent	dreams	xge	broken		1	superseded subclass parent
+@subclassFeature:hold the line|fighter|phb|cavalier|xge|10|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:homing strikes|rogue|phb|soulknife|tce|9|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:horizon walker magic|ranger|phb|horizon walker|xge|3|xge
+L	link parent	horizon walker	xge	broken		1	superseded subclass parent
+@subclassFeature:horizon walker|ranger|phb|horizon walker|xge|3|xge
+L	link parent	horizon walker	xge	broken		1	superseded subclass parent
+@subclassFeature:hour of reaping|monk|phb|long death|scag|6|scag
+L	link parent	long death	scag	broken		1	superseded subclass parent
+@subclassFeature:hunter's sense|ranger|phb|monster slayer|xge|3|xge
+L	link parent	monster slayer	xge	broken		1	superseded subclass parent
+@subclassFeature:implement of peace|cleric|phb|peace|tce|1|tce
+L	link parent	peace	tce	broken		1	superseded subclass parent
+@subclassFeature:implements of mercy|monk|phb|mercy|tce|3|tce
+L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:improved defender|artificer|tce|battle smith|tce|15|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:indestructible life|warlock|phb|undying|scag|14|scag
+L	link parent	undying	scag	broken		1	superseded subclass parent
+@subclassFeature:infectious fury|barbarian|phb|beast|tce|10|tce
+L	link parent	beast	tce	broken		1	superseded subclass parent
+@subclassFeature:infectious inspiration|bard|phb|eloquence|tce|14|tce
+L	link parent	eloquence	tce	broken		1	superseded subclass parent
+@subclassFeature:infiltrator|artificer|tce|armorer|tce|15|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:inquisitive|rogue|phb|inquisitive|xge|3|xge
+L	link parent	inquisitive	xge	broken		1	superseded subclass parent
+@subclassFeature:insightful fighting|rogue|phb|inquisitive|xge|3|xge
+L	link parent	inquisitive	xge	broken		1	superseded subclass parent
+@subclassFeature:insightful manipulator|rogue|phb|mastermind|xge|9|xge
+L	link parent	mastermind	xge	broken		1	superseded subclass parent
+@subclassFeature:inspiring smite|paladin|phb|glory|tce|3|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:intoxicated frenzy|monk|phb|drunken master|xge|17|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:invincible conqueror|paladin|phb|conquest|xge|20|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:iron mind|ranger|phb|gloom stalker|xge|7|xge
+L	link parent	gloom stalker	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:kensei's shot|monk|phb|kensei|xge|3|xge
+L	link parent	kensei	xge	broken		1	superseded subclass parent
+@subclassFeature:leap to your feet|monk|phb|drunken master|xge|6|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:legion of one|fighter|phb|echo knight|egw|18|egw
+L	link parent	echo knight	egw	broken		1	superseded subclass parent
+@subclassFeature:lightning launcher|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:limited wish|warlock|phb|genie|tce|14|tce
+L	link parent	genie	tce	broken		1	superseded subclass parent
+@subclassFeature:living legend|paladin|phb|glory|tce|20|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:lunar boons|sorcerer|phb|lunar|dsotdq|6|dsotdq
+L	link parent	lunar	dsotdq	broken		1	superseded subclass parent
+@subclassFeature:lunar embodiment|sorcerer|phb|lunar|dsotdq|1|dsotdq
+L	link parent	lunar	dsotdq	broken		1	superseded subclass parent
+@subclassFeature:lunar empowerment|sorcerer|phb|lunar|dsotdq|14|dsotdq
+L	link parent	lunar	dsotdq	broken		1	superseded subclass parent
+@subclassFeature:lunar phenomenon|sorcerer|phb|lunar|dsotdq|18|dsotdq
+L	link parent	lunar	dsotdq	broken		1	superseded subclass parent
+@subclassFeature:magic awareness|barbarian|phb|wild magic|tce|3|tce
+L	link parent	wild magic	tce	broken		1	superseded subclass parent
+@subclassFeature:magic-user's nemesis|ranger|phb|monster slayer|xge|11|xge
+L	link parent	monster slayer	xge	broken		1	superseded subclass parent
+@subclassFeature:manifest echo|fighter|phb|echo knight|egw|3|egw
+L	link parent	echo knight	egw	broken		1	superseded subclass parent
+@subclassFeature:manifest mind|wizard|phb|scribes|tce|6|tce
+L	link parent	scribes	tce	broken		1	superseded subclass parent
+@subclassFeature:mantle of inspiration|bard|phb|glamour|xge|3|xge
+L	link parent	glamour	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:mantle of majesty|bard|phb|glamour|xge|6|xge
+L	link parent	glamour	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:mantle of whispers|bard|phb|whispers|xge|6|xge
+L	link parent	whispers	xge	broken		1	superseded subclass parent
+@subclassFeature:master duelist|rogue|phb|swashbuckler|xge|17|xge
+L	link parent	swashbuckler	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:master of hexes|warlock|phb|hexblade|xge|14|xge
+L	link parent	hexblade	xge	broken		1	superseded subclass parent
+@subclassFeature:master of intrigue|rogue|phb|mastermind|xge|3|xge
+L	link parent	mastermind	xge	broken		1	superseded subclass parent
+@subclassFeature:master of runes|fighter|phb|rune knight|tce|15|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:master of tactics|rogue|phb|mastermind|xge|3|xge
+L	link parent	mastermind	xge	broken		1	superseded subclass parent
+@subclassFeature:master scrivener|wizard|phb|scribes|tce|10|tce
+L	link parent	scribes	tce	broken		1	superseded subclass parent
+@subclassFeature:master's flourish|bard|phb|swords|xge|14|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:mastermind|rogue|phb|mastermind|xge|3|xge
+L	link parent	mastermind	xge	broken		1	superseded subclass parent
+@subclassFeature:mastery of death|monk|phb|long death|scag|11|scag
+L	link parent	long death	scag	broken		1	superseded subclass parent
+@subclassFeature:mighty impel|barbarian|phb|giant|bgg|10|bgg
+L	link parent	giant	bgg	broken		1	superseded subclass parent
+@subclassFeature:mighty summoner|druid|phb|shepherd|xge|6|xge
+L	link parent	shepherd	xge	broken		1	superseded subclass parent
+@subclassFeature:mighty swarm|ranger|phb|swarmkeeper|tce|11|tce
+L	link parent	swarmkeeper	tce	broken		1	superseded subclass parent
+@subclassFeature:misdirection|rogue|phb|mastermind|xge|13|xge
+L	link parent	mastermind	xge	broken		1	superseded subclass parent
+@subclassFeature:misty wanderer|ranger|phb|fey wanderer|tce|15|tce
+L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:mobile flourish|bard|phb|swords|xge|3|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:momentary stasis|wizard|phb|chronurgy|egw|6|egw
+L	link parent	chronurgy	egw	broken		1	superseded subclass parent
+@subclassFeature:monster slayer magic|ranger|phb|monster slayer|xge|3|xge
+L	link parent	monster slayer	xge	broken		1	superseded subclass parent
+@subclassFeature:monster slayer|ranger|phb|monster slayer|xge|3|xge
+L	link parent	monster slayer	xge	broken		1	superseded subclass parent
+@subclassFeature:moon fire|sorcerer|phb|lunar|dsotdq|1|dsotdq
+L	link parent	lunar	dsotdq	broken		1	superseded subclass parent
+@subclassFeature:mortal bulwark|paladin|phb|watchers|tce|20|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:mote of potential|bard|phb|creation|tce|3|tce
+L	link parent	creation	tce	broken		1	superseded subclass parent
+@subclassFeature:oath of conquest|paladin|phb|conquest|xge|3|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:oath of glory|paladin|phb|glory|tce|3|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:oath of redemption|paladin|phb|redemption|xge|3|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:oath of the crown|paladin|phb|crown|scag|3|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:oath of the watchers|paladin|phb|watchers|tce|3|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:oath spells|paladin|phb|conquest|xge|3|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:oath spells|paladin|phb|crown|scag|3|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:oath spells|paladin|phb|glory|tce|3|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:oath spells|paladin|phb|redemption|xge|3|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:oath spells|paladin|phb|watchers|tce|3|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:oceanic soul|warlock|phb|fathomless|tce|6|tce
+L	link parent	fathomless	tce	broken		1	superseded subclass parent
+@subclassFeature:one with the blade|monk|phb|kensei|xge|6|xge
+L	link parent	kensei	xge	broken		1	superseded subclass parent
+@subclassFeature:one with the word|wizard|phb|scribes|tce|14|tce
+L	link parent	scribes	tce	broken		1	superseded subclass parent
+@subclassFeature:order's wrath|cleric|phb|order|tce|17|tce
+L	link parent	order	tce	broken		1	superseded subclass parent
+@subclassFeature:otherworldly glamour|ranger|phb|fey wanderer|tce|3|tce
+L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:otherworldly wings|sorcerer|phb|divine soul|xge|14|xge
+L	link parent	divine soul	xge	broken		1	superseded subclass parent
+@subclassFeature:panache|rogue|phb|swashbuckler|xge|9|xge
+L	link parent	swashbuckler	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:path of the ancestral guardian|barbarian|phb|ancestral guardian|xge|3|xge
+L	link parent	ancestral guardian	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:path of the battlerager|barbarian|phb|battlerager|scag|3|scag
+L	link parent	battlerager	scag	broken		1	superseded subclass parent
+@subclassFeature:path of the beast|barbarian|phb|beast|tce|3|tce
+L	link parent	beast	tce	broken		1	superseded subclass parent
+@subclassFeature:path of the giant|barbarian|phb|giant|bgg|3|bgg
+L	link parent	giant	bgg	broken		1	superseded subclass parent
+@subclassFeature:path of the kensei|monk|phb|kensei|xge|3|xge
+L	link parent	kensei	xge	broken		1	superseded subclass parent
+@subclassFeature:path of the storm herald|barbarian|phb|storm herald|xge|3|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:path of the zealot|barbarian|phb|zealot|xge|3|xge
+L	link parent	zealot	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:path of wild magic|barbarian|phb|wild magic|tce|3|tce
+L	link parent	wild magic	tce	broken		1	superseded subclass parent
+@subclassFeature:peerless athlete|paladin|phb|glory|tce|3|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:perfected armor|artificer|tce|armorer|tce|15|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:perfected bond|ranger|phb|drakewarden|ftd|15|ftd
+L	link parent	drakewarden	ftd	broken		1	superseded subclass parent
+@subclassFeature:performance of creation|bard|phb|creation|tce|3|tce
+L	link parent	creation	tce	broken		1	superseded subclass parent
+@subclassFeature:physician's touch|monk|phb|mercy|tce|6|tce
+L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:planar warrior|ranger|phb|horizon walker|xge|3|xge
+L	link parent	horizon walker	xge	broken		1	superseded subclass parent
+@subclassFeature:power surge|wizard|phb|war|xge|6|xge
+L	link parent	war	xge	broken		1	superseded subclass parent
+@subclassFeature:powered steps|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:protective bond|cleric|phb|peace|tce|6|tce
+L	link parent	peace	tce	broken		1	superseded subclass parent
+@subclassFeature:protective field|fighter|phb|psi warrior|tce|3|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:protective spirit|paladin|phb|redemption|xge|15|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:psi warrior|fighter|phb|psi warrior|tce|3|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psi-bolstered knack|rogue|phb|soulknife|tce|3|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psi-powered leap|fighter|phb|psi warrior|tce|7|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psionic sorcery|sorcerer|phb|aberrant mind|tce|6|tce
+L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
+@subclassFeature:psionic spells|sorcerer|phb|aberrant mind|tce|1|tce
+L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
+@subclassFeature:psionic strike|fighter|phb|psi warrior|tce|3|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psychic blades|bard|phb|whispers|xge|3|xge
+L	link parent	whispers	xge	broken		1	superseded subclass parent
+@subclassFeature:psychic blades|rogue|phb|soulknife|tce|3|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psychic defenses|sorcerer|phb|aberrant mind|tce|6|tce
+L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
+@subclassFeature:psychic teleportation|rogue|phb|soulknife|tce|9|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psychic veil|rogue|phb|soulknife|tce|13|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:psychic whispers|rogue|phb|soulknife|tce|3|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:radiant soul|warlock|phb|celestial|xge|6|xge
+L	link parent	celestial	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:radiant sun bolt|monk|phb|sun soul|xge|3|xge
+L	link parent	sun soul	xge	broken		1	superseded subclass parent
+@subclassFeature:rage beyond death|barbarian|phb|zealot|xge|14|xge
+L	link parent	zealot	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:raging storm|barbarian|phb|storm herald|xge|14|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:rakish audacity|rogue|phb|swashbuckler|xge|3|xge
+L	link parent	swashbuckler	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:rapid strike|fighter|phb|samurai|xge|15|xge
+L	link parent	samurai	xge	broken		1	superseded subclass parent
+@subclassFeature:rebuke the violent|paladin|phb|redemption|xge|3|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:reckless abandon|barbarian|phb|battlerager|scag|6|scag
+L	link parent	battlerager	scag	broken		1	superseded subclass parent
+@subclassFeature:reclaim potential|fighter|phb|echo knight|egw|15|egw
+L	link parent	echo knight	egw	broken		1	superseded subclass parent
+@subclassFeature:redirect attack|monk|phb|drunken master|xge|6|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:rend mind|rogue|phb|soulknife|tce|17|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:restorative reagents|artificer|tce|alchemist|tce|9|tce
+L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:restore balance|sorcerer|phb|clockwork soul|tce|1|tce
+L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
+@subclassFeature:restriction—dwarves only|barbarian|phb|battlerager|scag|3|scag
+L	link parent	battlerager	scag	broken		1	superseded subclass parent
+@subclassFeature:revelation in flesh|sorcerer|phb|aberrant mind|tce|14|tce
+L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
+@subclassFeature:rune carver|fighter|phb|rune knight|tce|3|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:rune knight|fighter|phb|rune knight|tce|3|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:runic juggernaut|fighter|phb|rune knight|tce|18|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:runic shield|fighter|phb|rune knight|tce|7|tce
+L	link parent	rune knight	tce	broken		1	superseded subclass parent
+@subclassFeature:saint of forge and fire|cleric|phb|forge|xge|17|xge
+L	link parent	forge	xge	broken		1	superseded subclass parent
+@subclassFeature:samurai|fighter|phb|samurai|xge|3|xge
+L	link parent	samurai	xge	broken		1	superseded subclass parent
+@subclassFeature:sanctuary vessel|warlock|phb|genie|tce|10|tce
+L	link parent	genie	tce	broken		1	superseded subclass parent
+@subclassFeature:scornful rebuke|paladin|phb|conquest|xge|15|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:scout|rogue|phb|scout|xge|3|xge
+L	link parent	scout	xge	broken		1	superseded subclass parent
+@subclassFeature:sea|barbarian|phb|storm herald|xge|14|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:sea|barbarian|phb|storm herald|xge|3|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:sea|barbarian|phb|storm herald|xge|6|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:searing arc strike|monk|phb|sun soul|xge|6|xge
+L	link parent	sun soul	xge	broken		1	superseded subclass parent
+@subclassFeature:searing sunburst|monk|phb|sun soul|xge|11|xge
+L	link parent	sun soul	xge	broken		1	superseded subclass parent
+@subclassFeature:searing vengeance|warlock|phb|celestial|xge|14|xge
+L	link parent	celestial	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:shadow lore|bard|phb|whispers|xge|14|xge
+L	link parent	whispers	xge	broken		1	superseded subclass parent
+@subclassFeature:shadow martyr|fighter|phb|echo knight|egw|10|egw
+L	link parent	echo knight	egw	broken		1	superseded subclass parent
+@subclassFeature:shadowy dodge|ranger|phb|gloom stalker|xge|15|xge
+L	link parent	gloom stalker	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:sharpen the blade|monk|phb|kensei|xge|11|xge
+L	link parent	kensei	xge	broken		1	superseded subclass parent
+@subclassFeature:shielding storm|barbarian|phb|storm herald|xge|10|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:silver tongue|bard|phb|eloquence|tce|3|tce
+L	link parent	eloquence	tce	broken		1	superseded subclass parent
+@subclassFeature:skirmisher|rogue|phb|scout|xge|3|xge
+L	link parent	scout	xge	broken		1	superseded subclass parent
+@subclassFeature:slashing flourish|bard|phb|swords|xge|3|xge
+L	link parent	swords	xge	broken		1	superseded subclass parent
+@subclassFeature:slayer's counter|ranger|phb|monster slayer|xge|15|xge
+L	link parent	monster slayer	xge	broken		1	superseded subclass parent
+@subclassFeature:slayer's prey|ranger|phb|monster slayer|xge|3|xge
+L	link parent	monster slayer	xge	broken		1	superseded subclass parent
+@subclassFeature:soul blades|rogue|phb|soulknife|tce|9|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:soul of deceit|rogue|phb|mastermind|xge|17|xge
+L	link parent	mastermind	xge	broken		1	superseded subclass parent
+@subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge
+L	link parent	forge	xge	broken		1	superseded subclass parent
+@subclassFeature:soulknife|rogue|phb|soulknife|tce|3|tce
+L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:spectral defense|ranger|phb|horizon walker|xge|15|xge
+L	link parent	horizon walker	xge	broken		1	superseded subclass parent
+@subclassFeature:speech of the woods|druid|phb|shepherd|xge|2|xge
+L	link parent	shepherd	xge	broken		1	superseded subclass parent
+@subclassFeature:spiked retribution|barbarian|phb|battlerager|scag|14|scag
+L	link parent	battlerager	scag	broken		1	superseded subclass parent
+@subclassFeature:spirit shield|barbarian|phb|ancestral guardian|xge|6|xge
+L	link parent	ancestral guardian	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:spirit totem|druid|phb|shepherd|xge|2|xge
+L	link parent	shepherd	xge	broken		1	superseded subclass parent
+@subclassFeature:spreading spores|druid|phb|spores|tce|10|tce
+L	link parent	spores	tce	broken		1	superseded subclass parent
+@subclassFeature:stalker's flurry|ranger|phb|gloom stalker|xge|11|xge
+L	link parent	gloom stalker	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:star map|druid|phb|stars|tce|2|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:starry form|druid|phb|stars|tce|2|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:steady eye|rogue|phb|inquisitive|xge|9|xge
+L	link parent	inquisitive	xge	broken		1	superseded subclass parent
+@subclassFeature:steel defender|artificer|tce|battle smith|tce|3|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:steps of night|cleric|phb|twilight|tce|6|tce
+L	link parent	twilight	tce	broken		1	superseded subclass parent
+@subclassFeature:storm aura|barbarian|phb|storm herald|xge|3|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:storm guide|sorcerer|phb|storm|xge|6|xge
+L	link parent	storm	xge	broken		1	superseded subclass parent
+@subclassFeature:storm soul|barbarian|phb|storm herald|xge|6|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:storm's fury|sorcerer|phb|storm|xge|14|xge
+L	link parent	storm	xge	broken		1	superseded subclass parent
+@subclassFeature:strength before death|fighter|phb|samurai|xge|18|xge
+L	link parent	samurai	xge	broken		1	superseded subclass parent
+@subclassFeature:sudden strike|rogue|phb|scout|xge|17|xge
+L	link parent	scout	xge	broken		1	superseded subclass parent
+@subclassFeature:summon wildfire spirit|druid|phb|wildfire|tce|2|tce
+L	link parent	wildfire	tce	broken		1	superseded subclass parent
+@subclassFeature:sun shield|monk|phb|sun soul|xge|17|xge
+L	link parent	sun soul	xge	broken		1	superseded subclass parent
+@subclassFeature:superior mobility|rogue|phb|scout|xge|9|xge
+L	link parent	scout	xge	broken		1	superseded subclass parent
+@subclassFeature:supernatural defense|ranger|phb|monster slayer|xge|7|xge
+L	link parent	monster slayer	xge	broken		1	superseded subclass parent
+@subclassFeature:survivalist|rogue|phb|scout|xge|3|xge
+L	link parent	scout	xge	broken		1	superseded subclass parent
+@subclassFeature:swarming dispersal|ranger|phb|swarmkeeper|tce|15|tce
+L	link parent	swarmkeeper	tce	broken		1	superseded subclass parent
+@subclassFeature:swarmkeeper magic|ranger|phb|swarmkeeper|tce|3|tce
+L	link parent	swarmkeeper	tce	broken		1	superseded subclass parent
+@subclassFeature:swarmkeeper|ranger|phb|swarmkeeper|tce|3|tce
+L	link parent	swarmkeeper	tce	broken		1	superseded subclass parent
+@subclassFeature:swashbuckler|rogue|phb|swashbuckler|xge|3|xge
+L	link parent	swashbuckler	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:symbiotic entity|druid|phb|spores|tce|2|tce
+L	link parent	spores	tce	broken		1	superseded subclass parent
+@subclassFeature:tactical wit|wizard|phb|war|xge|2|xge
+L	link parent	war	xge	broken		1	superseded subclass parent
+@subclassFeature:telekinetic adept|fighter|phb|psi warrior|tce|7|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:telekinetic master|fighter|phb|psi warrior|tce|18|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:telekinetic movement|fighter|phb|psi warrior|tce|3|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:telekinetic thrust|fighter|phb|psi warrior|tce|7|tce
+L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:telepathic speech|sorcerer|phb|aberrant mind|tce|1|tce
+L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
+@subclassFeature:tempestuous magic|sorcerer|phb|storm|xge|1|xge
+L	link parent	storm	xge	broken		1	superseded subclass parent
+@subclassFeature:temporal awareness|wizard|phb|chronurgy|egw|2|egw
+L	link parent	chronurgy	egw	broken		1	superseded subclass parent
+@subclassFeature:tenets of conquest|paladin|phb|conquest|xge|3|xge
+L	link parent	conquest	xge	broken		1	superseded subclass parent
+@subclassFeature:tenets of glory|paladin|phb|glory|tce|3|tce
+L	link parent	glory	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:tenets of redemption|paladin|phb|redemption|xge|3|xge
+L	link parent	redemption	xge	broken		1	superseded subclass parent
+@subclassFeature:tenets of the crown|paladin|phb|crown|scag|3|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:tenets of the watchers|paladin|phb|watchers|tce|3|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:tentacle of the deeps|warlock|phb|fathomless|tce|1|tce
+L	link parent	fathomless	tce	broken		1	superseded subclass parent
+@subclassFeature:thunder gauntlets|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:tipsy sway|monk|phb|drunken master|xge|6|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:tireless spirit|fighter|phb|samurai|xge|10|xge
+L	link parent	samurai	xge	broken		1	superseded subclass parent
+@subclassFeature:tool proficiency|artificer|tce|alchemist|tce|3|tce
+L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:tool proficiency|artificer|tce|artillerist|tce|3|tce
+L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:tool proficiency|artificer|tce|battle smith|tce|3|tce
+L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce
+L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
+@subclassFeature:touch of death|monk|phb|long death|scag|3|scag
+L	link parent	long death	scag	broken		1	superseded subclass parent
+@subclassFeature:touch of the long death|monk|phb|long death|scag|17|scag
+L	link parent	long death	scag	broken		1	superseded subclass parent
+@subclassFeature:trance of order|sorcerer|phb|clockwork soul|tce|14|tce
+L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
+@subclassFeature:tundra|barbarian|phb|storm herald|xge|14|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:tundra|barbarian|phb|storm herald|xge|3|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:tundra|barbarian|phb|storm herald|xge|6|xge
+L	link parent	storm herald	xge	broken		1	superseded subclass parent
+@subclassFeature:turn the tide|paladin|phb|crown|scag|3|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:twilight shroud|cleric|phb|twilight|tce|17|tce
+L	link parent	twilight	tce	broken		1	superseded subclass parent
+@subclassFeature:twinkling constellations|druid|phb|stars|tce|10|tce
+L	link parent	stars	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:umbral sight|ranger|phb|gloom stalker|xge|3|xge
+L	link parent	gloom stalker	xge	broken		1	reprinted, kept under the same name
+@subclassFeature:unbreakable majesty|bard|phb|glamour|xge|14|xge
+L	link parent	glamour	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:undying nature|warlock|phb|undying|scag|10|scag
+L	link parent	undying	scag	broken		1	superseded subclass parent
+@subclassFeature:unearthly recovery|sorcerer|phb|divine soul|xge|18|xge
+L	link parent	divine soul	xge	broken		1	superseded subclass parent
+@subclassFeature:unerring accuracy|monk|phb|kensei|xge|17|xge
+L	link parent	kensei	xge	broken		1	superseded subclass parent
+@subclassFeature:unerring eye|rogue|phb|inquisitive|xge|13|xge
+L	link parent	inquisitive	xge	broken		1	superseded subclass parent
+@subclassFeature:unfailing inspiration|bard|phb|eloquence|tce|6|tce
+L	link parent	eloquence	tce	broken		1	superseded subclass parent
+@subclassFeature:universal speech|bard|phb|eloquence|tce|6|tce
+L	link parent	eloquence	tce	broken		1	superseded subclass parent
+@subclassFeature:unleash incarnation|fighter|phb|echo knight|egw|3|egw
+L	link parent	echo knight	egw	broken		1	superseded subclass parent
+@subclassFeature:unsettling words|bard|phb|eloquence|tce|3|tce
+L	link parent	eloquence	tce	broken		1	superseded subclass parent
+@subclassFeature:unstable backlash|barbarian|phb|wild magic|tce|10|tce
+L	link parent	wild magic	tce	broken		1	superseded subclass parent
+@subclassFeature:unwavering mark|fighter|phb|cavalier|xge|3|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:unyielding spirit|paladin|phb|crown|scag|15|scag
+L	link parent	crown	scag	broken		1	superseded subclass parent
+@subclassFeature:vengeful ancestors|barbarian|phb|ancestral guardian|xge|14|xge
+L	link parent	ancestral guardian	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:vigilant blessing|cleric|phb|twilight|tce|1|tce
+L	link parent	twilight	tce	broken		1	superseded subclass parent
+@subclassFeature:vigilant defender|fighter|phb|cavalier|xge|18|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:vigilant rebuke|paladin|phb|watchers|tce|15|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:violent attraction|wizard|phb|graviturgy|egw|10|egw
+L	link parent	graviturgy	egw	broken		1	superseded subclass parent
+@subclassFeature:visage of the astral self|monk|phb|astral self|tce|6|tce
+L	link parent	astral self	tce	broken		1	superseded subclass parent
+@subclassFeature:voice of authority|cleric|phb|order|tce|1|tce
+L	link parent	order	tce	broken		1	superseded subclass parent
+@subclassFeature:walker in dreams|druid|phb|dreams|xge|14|xge
+L	link parent	dreams	xge	broken		1	superseded subclass parent
+@subclassFeature:warding maneuver|fighter|phb|cavalier|xge|7|xge
+L	link parent	cavalier	xge	broken		1	superseded subclass parent
+@subclassFeature:warping implosion|sorcerer|phb|aberrant mind|tce|18|tce
+L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
+@subclassFeature:warrior of the gods|barbarian|phb|zealot|xge|3|xge
+L	link parent	zealot	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:watcher's will|paladin|phb|watchers|tce|3|tce
+L	link parent	watchers	tce	broken		1	superseded subclass parent
+@subclassFeature:waxing and waning|sorcerer|phb|lunar|dsotdq|6|dsotdq
+L	link parent	lunar	dsotdq	broken		1	superseded subclass parent
+@subclassFeature:way of mercy|monk|phb|mercy|tce|3|tce
+L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
+@subclassFeature:way of the ascendant dragon|monk|phb|ascendant dragon|ftd|3|ftd
+L	link parent	ascendant dragon	ftd	broken		1	superseded subclass parent
+@subclassFeature:way of the astral self|monk|phb|astral self|tce|3|tce
+L	link parent	astral self	tce	broken		1	superseded subclass parent
+@subclassFeature:way of the drunken master|monk|phb|drunken master|xge|3|xge
+L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
+@subclassFeature:way of the kensei|monk|phb|kensei|xge|3|xge
+L	link parent	kensei	xge	broken		1	superseded subclass parent
+@subclassFeature:way of the long death|monk|phb|long death|scag|3|scag
+L	link parent	long death	scag	broken		1	superseded subclass parent
+@subclassFeature:way of the sun soul|monk|phb|sun soul|xge|3|xge
+L	link parent	sun soul	xge	broken		1	superseded subclass parent
+@subclassFeature:wild surge|barbarian|phb|wild magic|tce|3|tce
+L	link parent	wild magic	tce	broken		1	superseded subclass parent
+@subclassFeature:wind soul|sorcerer|phb|storm|xge|18|xge
+L	link parent	storm	xge	broken		1	superseded subclass parent
+@subclassFeature:wind speaker|sorcerer|phb|storm|xge|1|xge
+L	link parent	storm	xge	broken		1	superseded subclass parent
+@subclassFeature:wings unfurled|monk|phb|ascendant dragon|ftd|6|ftd
+L	link parent	ascendant dragon	ftd	broken		1	superseded subclass parent
+@subclassFeature:wizardly quill|wizard|phb|scribes|tce|2|tce
+L	link parent	scribes	tce	broken		1	superseded subclass parent
+@subclassFeature:words of terror|bard|phb|whispers|xge|3|xge
+L	link parent	whispers	xge	broken		1	superseded subclass parent
+@subclassFeature:writhing tide|ranger|phb|swarmkeeper|tce|7|tce
+L	link parent	swarmkeeper	tce	broken		1	superseded subclass parent
+@subclassFeature:zealous presence|barbarian|phb|zealot|xge|10|xge
+L	link parent	zealot	xge	broken		1	reprinted; no kept namesake
+=AAG	14	b33578ce
+=ABH	33	32fd1eaa
+=AI	1	bf90e139
+=AU	330	b62574c2
+=BGDIA	23	005ab8a5
+=BGG	43	f0b975f6
+=BMT	3	a5482417
+=DSotDQ	48	f38ad2a7
+=EFA	666	2978cdbd
+=EGW	81	e54bf8f7
+=ERLW	2	ee267950
+=FRHoF	392	fc7db8b7
+=FTD	26	94232ece
+=GGR	152	9cdca9ef
+=LFL	45	fef08cf1
+=MOT	3	af5c9058
+=MPMM	68	5b728ece
+=MTF	23	7208613b
+=PL	26	77fbbca9
+=RHW	231	e546af47
+=SatO	15	e22fc679
+=SCAG	81	5ab09591
+=SCC	86	d56a88ae
+=TCE	534	9d833dd7
+=UATheMysticClass	119	8331ce3d
+=WBtW	12	ab4d3a5c
+=WoW	1130	782ea0f8
+=XGE	321	9a892029
+=XPHB	1940	9f628782

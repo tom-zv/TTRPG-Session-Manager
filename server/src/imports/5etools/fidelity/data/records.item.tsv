@@ -1,0 +1,3622 @@
+[TCE]
+named:+1 all-purpose tool|tce	83d816
+named:+1 amulet of the devout|tce	e4c1b2
+named:+1 arcane grimoire|tce	d53848
+named:+1 bloodwell vial|tce	aae68e
+named:+1 moon sickle|tce	c77126
+named:+1 rhythm-maker's drum|tce	35c8a0
+named:+2 all-purpose tool|tce	b2bce5
+named:+2 amulet of the devout|tce	2342f3
+named:+2 arcane grimoire|tce	d9e8d1
+named:+2 bloodwell vial|tce	12d8de
+named:+2 moon sickle|tce	31d330
+named:+2 rhythm-maker's drum|tce	f203e5
+named:+3 all-purpose tool|tce	5b5188
+named:+3 amulet of the devout|tce	cf8c69
+named:+3 arcane grimoire|tce	e4d7cc
+named:+3 bloodwell vial|tce	c74740
+named:+3 moon sickle|tce	841027
+named:+3 rhythm-maker's drum|tce	03299a
+named:acid absorbing tattoo|tce	e4a89c
+named:alchemical compendium|tce	2b6f1c
+named:astral shard|tce	e3a7dd
+named:astromancy archive|tce	9904c1
+named:atlas of endless horizons|tce	70b575
+named:baba yaga's mortar and pestle|tce	bd2313
+named:baba yaga's pestle|tce	b2abc7
+named:barrier tattoo (large)|tce	6fc8bf
+named:barrier tattoo (medium)|tce	483d25
+named:barrier tattoo (small)|tce	1205d5
+named:bell branch|tce	cbf73d
+named:blood fury tattoo|tce	22d51d
+named:cauldron of rebirth|tce	eb0baf	reprinted
+named:coiling grasp tattoo|tce	e2559e
+named:cold absorbing tattoo|tce	0924e2
+named:crook of rao|tce	bd5806
+named:crystalline chronicle|tce	9b881c
+named:demonomicon of iggwilv|tce	71eaf2	reprinted
+named:devotee's censer|tce	ed4b44
+named:duplicitous manuscript|tce	23632b
+named:eldritch claw tattoo|tce	8ff156
+named:elemental essence shard|tce	81ae09
+named:elemental essence shard (air)|tce	eabe3d
+named:elemental essence shard (earth)|tce	f89ebc
+named:elemental essence shard (fire)|tce	f31c6b
+named:elemental essence shard (water)|tce	486902
+named:far realm shard|tce	3587a0
+named:feywild shard|tce	4b0851
+named:fire absorbing tattoo|tce	4f1258
+named:force absorbing tattoo|tce	93d2b4
+named:fulminating treatise|tce	e8ae1f
+named:ghost step tattoo|tce	9fe44b
+named:guardian emblem|tce	7f4fed
+named:heart weaver's primer|tce	04f7ae
+named:illuminator's tattoo|tce	a31ea3
+named:libram of souls and flesh|tce	d6a708
+named:lifewell tattoo|tce	ecd7b4
+named:lightning absorbing tattoo|tce	65c95d
+named:luba's tarokka of souls|tce	dad84e
+named:lyre of building|tce	325a02
+named:masquerade tattoo|tce	f16fc9
+named:mighty servant of leuk-o|tce	2753b3
+named:nature's mantle|tce	2ce302	reprinted
+named:necrotic absorbing tattoo|tce	3030dd
+named:outer essence shard|tce	629303
+named:outer essence shard (chaotic)|tce	f4bc43
+named:outer essence shard (evil)|tce	7dab9c
+named:outer essence shard (good)|tce	4efa4d
+named:outer essence shard (lawful)|tce	72e497
+named:planecaller's codex|tce	70e27c
+named:poison absorbing tattoo|tce	f3fe9c
+named:prosthetic limb|tce	3eb928	reprinted
+named:protective verses|tce	781c90
+named:psychic absorbing tattoo|tce	621524
+named:radiant absorbing tattoo|tce	4c772c
+named:reveler's concertina|tce	71bd40
+named:shadowfell brand tattoo|tce	8fc2ec
+named:shadowfell shard|tce	b4cc50
+named:spellwrought tattoo (1st level)|tce	2f5490
+named:spellwrought tattoo (2nd level)|tce	8ca82f
+named:spellwrought tattoo (3rd level)|tce	4de53b
+named:spellwrought tattoo (4th level)|tce	a25576
+named:spellwrought tattoo (5th level)|tce	624436
+named:spellwrought tattoo (cantrip)|tce	51e0cc
+named:teeth of dahlver-nar|tce	7e517d
+named:thunder absorbing tattoo|tce	a5aaf6
+group:absorbing tattoo|tce	8db90a
+group:spellwrought tattoo|tce	b72dc5
+support:items-base.json#itemEntry:Absorbing Tattoo	8a8d30	other
+[FTD]
+named:+1 dragonhide belt|ftd	ec0e9f
+named:+2 dragonhide belt|ftd	1b35b3
+named:+3 dragonhide belt|ftd	6be371
+named:amethyst lodestone|ftd	fc512b
+named:ascendant dragon vessel|ftd	2f3a97
+named:ascendant dragon-touched focus|ftd	81673d
+named:ascendant scaled ornament|ftd	150edd
+named:emerald pen|ftd	d2ee29
+named:flail of tiamat|ftd	2d1514
+named:gold canary figurine of wondrous power|ftd	b8f218
+named:platinum scarf|ftd	bb7027
+named:potion of dragon's majesty|ftd	95ecfd
+named:ruby weave gem|ftd	354f01
+named:sapphire buckler|ftd	49c16d
+named:slumbering dragon vessel|ftd	835cbf
+named:slumbering dragon-touched focus|ftd	9369f4
+named:slumbering scaled ornament|ftd	e12b1c
+named:stirring dragon vessel|ftd	24e005
+named:stirring dragon-touched focus|ftd	321cd2
+named:stirring scaled ornament|ftd	b7b5a8
+named:topaz annihilator|ftd	5f5555
+named:wakened dragon vessel|ftd	fba369
+named:wakened dragon-touched focus|ftd	0bc31e
+named:wakened scaled ornament|ftd	b91c3a
+family:ascendant dragon's wrath weapon|ftd	5d9e80
+family:crystal blade|ftd	cdc2f0
+family:dragon wing bow|ftd	79e22d
+family:dragonlance|ftd	f16205
+family:slumbering dragon's wrath weapon|ftd	a49058
+family:stirring dragon's wrath weapon|ftd	d25c03
+family:wakened dragon's wrath weapon|ftd	9bd67e
+group:dragon vessel|ftd	54b206
+group:dragon's wrath weapon|ftd	70a7b7
+group:dragon-touched focus|ftd	491263
+group:scaled ornament|ftd	4aece5
+specific:ascendant dragon's wrath weapon|ftd>*	803c75	51 pairs
+specific:crystal blade|ftd>*	34a18d	6 pairs
+specific:dragon wing bow|ftd>*	3b0a7e	2 pairs
+specific:dragonlance|ftd>*	db4cbb	2 pairs
+specific:slumbering dragon's wrath weapon|ftd>*	803c75	51 pairs
+specific:stirring dragon's wrath weapon|ftd>*	803c75	51 pairs
+specific:wakened dragon's wrath weapon|ftd>*	803c75	51 pairs
+[BMT]
+named:+1 fate dealer's deck|bmt	b5faa7
+named:+1 wraps of unarmed prowess|bmt	ecf62b	reprinted
+named:+2 fate dealer's deck|bmt	697c20
+named:+2 wraps of unarmed prowess|bmt	cf9b3a	reprinted
+named:+3 fate dealer's deck|bmt	d236c1
+named:+3 wraps of unarmed prowess|bmt	657608	reprinted
+named:balance card|bmt	53dd51
+named:baleful talon|bmt	19b033
+named:blasted goggles|bmt	64b692
+named:bloodrage greataxe|bmt	12ec60
+named:boomerang shield|bmt	da5cb3
+named:breastplate of balance|bmt	a5a696
+named:card sharp's deck|bmt	15ceeb
+named:comet card|bmt	9e93ef
+named:crown of whirling comets|bmt	50eef9
+named:deck of dimensions|bmt	0014ac
+named:deck of many more things|bmt	a783ba
+named:deck of many things|bmt	6b4a3d	reprinted
+named:deck of miscellany|bmt	634eaa
+named:deck of oracles|bmt	37331b
+named:deck of wild cards|bmt	f478f8
+named:deck of wonder|bmt	cbcfe4
+named:donjon card|bmt	bae6b7
+named:donjon's sundering sphere|bmt	859ad4
+named:euryale card|bmt	e8ef91
+named:euryale's aegis|bmt	d83ef2
+named:fabulist gem|bmt	1c41fc
+named:fate cutter shears|bmt	e51538
+named:fates card|bmt	653486
+named:flames card|bmt	da067d
+named:fool card|bmt	89d752
+named:gem card|bmt	066beb
+named:grasping whip|bmt	51a60d
+named:hammer of runic focus|bmt	2b7f7d
+named:house of cards|bmt	93196c
+named:jester card|bmt	4e3d62
+named:jester's mask|bmt	e305ba
+named:key card|bmt	485a61
+named:knight card|bmt	5bee34
+named:moon card|bmt	317ddd
+named:plate of knight's fellowship|bmt	995099
+named:puzzle card|bmt	0e95bc
+named:ring of puzzler's wit|bmt	016c56
+named:rod of hellish flames|bmt	5ecb2e
+named:rogue card|bmt	8dd938
+named:rogue's mantle|bmt	2a3e70
+named:ruin card|bmt	daff1d
+named:ruinous flail|bmt	ff3352
+named:sage card|bmt	3a2eb7
+named:sage's signet (bear)|bmt	cb77fa
+named:sage's signet (hart)|bmt	9917cb
+named:sage's signet (lion)|bmt	a9a5a8
+named:sage's signet (serpent)|bmt	6ea136
+named:sage's signet (songbird)|bmt	623771
+named:sage's signet (wolf)|bmt	553803
+named:secondhand steal trinket|bmt	898bf0
+named:shield of the tortoise|bmt	3d334f
+named:shrieking greaves|bmt	66d228
+named:skull card|bmt	ec5134
+named:skull helm|bmt	0f32cc
+named:sling of giant felling|bmt	e5ec57
+named:spindle of fate|bmt	44a3ee
+named:star card|bmt	5fa869
+named:stonemaker war pick|bmt	f2fb84
+named:sun card|bmt	2ba59d
+named:sun staff|bmt	749087
+named:talons card|bmt	152575
+named:telescopic transporter|bmt	7640a5
+named:throne card|bmt	242373
+named:tidecaller trident|bmt	9b3c55
+named:void card|bmt	9e7463
+named:voidwalker armor|bmt	d6b832
+named:warrior's passkey|bmt	240a34
+family:antimagic armor|bmt	8f46bd
+family:armor of fungal spores|bmt	032bb6
+family:armor of the fallen|bmt	5502b5
+family:armor of weightlessness|bmt	82990c
+family:bloodseeker ammunition|bmt	f26a39
+family:bow of conflagration|bmt	1b5fd0
+family:bow of melodies|bmt	45f889
+family:clockwork armor|bmt	12086c
+family:dried leech|bmt	b43bab
+family:feywrought armor|bmt	ab8410
+family:fool's blade|bmt	15a8bc
+family:forcebreaker weapon|bmt	4fd534
+family:glimmering moonbow|bmt	f63478
+family:gloomwrought armor|bmt	127569
+family:starshot crossbow|bmt	6cf57f
+family:sword of the planes|bmt	a89e90
+family:weapon of throne's command|bmt	6c4c8a
+family:winged ammunition|bmt	2c4957
+group:sage's signet|bmt	8c1b1f
+group:wraps of unarmed prowess|bmt	de022b	reprinted
+specific:antimagic armor|bmt>*	5ca7cc	13 pairs
+specific:armor of fungal spores|bmt>*	b9412e	6 pairs
+specific:armor of the fallen|bmt>*	0d93d5	10 pairs
+specific:armor of weightlessness|bmt>*	5ca7cc	13 pairs
+specific:bloodseeker ammunition|bmt>*	d78701	6 pairs
+specific:bow of conflagration|bmt>*	3b0a7e	2 pairs
+specific:bow of melodies|bmt>*	3b0a7e	2 pairs
+specific:clockwork armor|bmt>*	4f4fac	4 pairs
+specific:dried leech|bmt>*	890a1b	5 pairs
+specific:feywrought armor|bmt>*	5ca7cc	13 pairs
+specific:fool's blade|bmt>*	34a18d	6 pairs
+specific:forcebreaker weapon|bmt>*	25ee19	11 pairs
+specific:glimmering moonbow|bmt>*	3b0a7e	2 pairs
+specific:gloomwrought armor|bmt>*	5ca7cc	13 pairs
+specific:starshot crossbow|bmt>*	4a47bb	4 pairs
+specific:sword of the planes|bmt>*	34a18d	6 pairs
+specific:weapon of throne's command|bmt>*	b52b8b	35 pairs
+specific:winged ammunition|bmt>*	890a1b	5 pairs
+[DMG]
+named:+1 rod of the pact keeper|dmg	8bb82f	book
+named:+1 wand of the war mage|dmg	27b9c2	book
+named:+2 rod of the pact keeper|dmg	44bc9b	book
+named:+2 wand of the war mage|dmg	32a937	book
+named:+3 rod of the pact keeper|dmg	66f43d	book
+named:+3 wand of the war mage|dmg	4c7287	book
+named:airship|dmg	656f58	book
+named:alchemy jug|dmg	1009ac	book
+named:alexandrite|dmg	9b87d4	book
+named:amber|dmg	25d714	book
+named:amethyst|dmg	295e79	book
+named:amulet of health|dmg	a3bbc0	book
+named:amulet of proof against detection and location|dmg	dd471b	book
+named:amulet of the planes|dmg	fd97ab	book
+named:animated shield|dmg	32a28f	book
+named:apparatus of kwalish|dmg	6b8df1	book
+named:aquamarine|dmg	336a6e	book
+named:armor of invulnerability|dmg	ca02ec	book
+named:armor of vulnerability (bludgeoning)|dmg	aa1b48	book
+named:armor of vulnerability (piercing)|dmg	7fdcac	book
+named:armor of vulnerability (slashing)|dmg	6d349b	book
+named:arrow-catching shield|dmg	473131	book
+named:assassin's blood|dmg	17a49c	book
+named:axe of the dwarvish lords|dmg	fdba6c	book
+named:azurite|dmg	cf8a71	book
+named:bag of beans|dmg	9fee50	book
+named:bag of devouring|dmg	cefb54	book
+named:bag of holding|dmg	13230f	book
+named:bag of tricks, gray|dmg	e7dcbe	book
+named:bag of tricks, rust|dmg	5029e4	book
+named:bag of tricks, tan|dmg	b3da2f	book
+named:banded agate|dmg	38d90c	book
+named:bead of force|dmg	98b7d4	book
+named:bejeweled ivory drinking horn with gold filigree|dmg	46fe86	book
+named:belt of cloud giant strength|dmg	5371b3	book
+named:belt of dwarvenkind|dmg	26a3a3	book
+named:belt of fire giant strength|dmg	b10576	book
+named:belt of frost giant strength|dmg	3558b8	book
+named:belt of hill giant strength|dmg	545f92	book
+named:belt of stone giant strength|dmg	e0b7f4	book
+named:belt of storm giant strength|dmg	b9950c	book
+named:black dragon scale mail|dmg	11af1a	book
+named:black opal|dmg	864648	book
+named:black pearl|dmg	6dd6dc	book
+named:black sapphire|dmg	6ac0c8	book
+named:black velvet mask stitched with silver thread|dmg	2e75d1	book
+named:blackrazor|dmg	026d83	book
+named:bloodstone|dmg	dafa1b	book
+named:blue dragon scale mail|dmg	f845fe	book
+named:blue quartz|dmg	d39492	book
+named:blue sapphire|dmg	217161	book
+named:blue spinel|dmg	26c20e	book
+named:bomb|dmg	a59f4f	book
+named:book of exalted deeds|dmg	33bba7	book
+named:book of vile darkness|dmg	bfa5f8	book
+named:boots of elvenkind|dmg	2b9132	book
+named:boots of levitation|dmg	7ea9e6	book
+named:boots of speed|dmg	874f42	book
+named:boots of striding and springing|dmg	ee9235	book
+named:boots of the winterlands|dmg	370403	book
+named:bottle stopper cork embossed with gold leaf and set with amethysts|dmg	62cd73	book
+named:bowl of commanding water elementals|dmg	bdf61b	book
+named:box of turquoise animal figurines|dmg	332269	book
+named:bracers of archery|dmg	47bbf2	book
+named:bracers of defense|dmg	6064b3	book
+named:brass dragon scale mail|dmg	c4ed1a	book
+named:brass mug with jade inlay|dmg	95ab26	book
+named:brazier of commanding fire elementals|dmg	10c5a6	book
+named:bronze crown|dmg	39ac06	book
+named:bronze dragon scale mail|dmg	3daefa	book
+named:brooch of shielding|dmg	9a3031	book
+named:broom of flying|dmg	937798	book
+named:burnt othur fumes|dmg	41291d	book
+named:candle of invocation|dmg	662f50	book
+named:cap of water breathing|dmg	5ae035	book
+named:cape of the mountebank|dmg	acaf72	book
+named:carnelian|dmg	0d15d2	book
+named:carpet of flying, 3 ft. × 5 ft.|dmg	1ac287	book
+named:carpet of flying, 4 ft. × 6 ft.|dmg	04f044	book
+named:carpet of flying, 5 ft. × 7 ft.|dmg	9cafa9	book
+named:carpet of flying, 6 ft. × 9 ft.|dmg	cd6124	book
+named:carrion crawler mucus|dmg	248aeb	book
+named:carved bone statuette|dmg	b1142c	book
+named:carved harp of exotic wood with ivory inlay and zircon gems|dmg	afa4f4	book
+named:carved ivory statuette|dmg	186781	book
+named:censer of controlling air elementals|dmg	1bbfec	book
+named:ceremonial electrum dagger with a black pearl in the pommel|dmg	6dba0c	book
+named:chalcedony|dmg	9def15	book
+named:chime of opening|dmg	0a09b4	book
+named:chrysoberyl|dmg	1a74b2	book
+named:chrysoprase|dmg	51a380	book
+named:circlet of blasting|dmg	35664e	book
+named:citrine|dmg	469ae9	book
+named:cloak of arachnida|dmg	fd7ae1	book
+named:cloak of displacement|dmg	39c880	book
+named:cloak of elvenkind|dmg	28212e	book
+named:cloak of invisibility|dmg	397ac2	book
+named:cloak of protection|dmg	b6bf15	book
+named:cloak of the bat|dmg	7d00c4	book
+named:cloak of the manta ray|dmg	7a3cc0	book
+named:cloth-of-gold vestments|dmg	c6c72d	book
+named:copper chalice with silver filigree|dmg	942b9e	book
+named:copper dragon scale mail|dmg	0b0ac5	book
+named:coral|dmg	6ffaa8	book
+named:crystal ball|dmg	2c35b6	book
+named:crystal ball of mind reading|dmg	310b6a	book
+named:crystal ball of telepathy|dmg	0fe6b2	book
+named:crystal ball of true seeing|dmg	fd21a9	book
+named:cube of force|dmg	4d472f	book
+named:cubic gate|dmg	3f85a0	book
+named:daern's instant fortress|dmg	2d9fe4	book
+named:dagger of venom|dmg	150f23	book
+named:decanter of endless water|dmg	b53f01	book
+named:deck of illusions|dmg	4d321b	book
+named:deck of many things|dmg	90209f	book
+named:demon armor|dmg	367d05	book
+named:diamond|dmg	b2f09b	book
+named:dimensional shackles|dmg	99dea4	book
+named:driftglobe|dmg	eea5f8	book
+named:drow poison|dmg	3af48d	book
+named:dust of disappearance|dmg	ddc023	book
+named:dust of dryness|dmg	b1da1f	book
+named:dust of sneezing and choking|dmg	a875df	book
+named:dwarven plate|dmg	47e880	book
+named:dwarven thrower|dmg	634d06	book
+named:dynamite (stick)|dmg	a23dbd	book
+named:efreeti bottle|dmg	2e65f8	book
+named:efreeti chain|dmg	98ae89	book
+named:elemental gem, blue sapphire|dmg	9c9520	book
+named:elemental gem, emerald|dmg	3a6685	book
+named:elemental gem, red corundum|dmg	5499d1	book
+named:elemental gem, yellow diamond|dmg	d9c555	book
+named:elixir of health|dmg	dd47b5	book
+named:elven chain|dmg	c62cde	book
+named:embroidered glove set with jewel chips|dmg	b3db57	book
+named:embroidered silk and velvet mantle set with numerous moonstones|dmg	4b3e83	book
+named:embroidered silk handkerchief|dmg	043e23	book
+named:emerald|dmg	3fce6c	book
+named:essence of ether|dmg	7f7e84	book
+named:eversmoking bottle|dmg	a3fbb1	book
+named:eye agate|dmg	351f12	book
+named:eye of vecna|dmg	ea821f	book
+named:eye patch with a mock eye set in blue sapphire and moonstone|dmg	c7ec3b	book
+named:eyes of charming|dmg	376df5	book
+named:eyes of minute seeing|dmg	45f166	book
+named:eyes of the eagle|dmg	f8ec25	book
+named:figurine of wondrous power, bronze griffon|dmg	41c91d	book
+named:figurine of wondrous power, ebony fly|dmg	4e6b2f	book
+named:figurine of wondrous power, golden lions|dmg	b2fc48	book
+named:figurine of wondrous power, ivory goats|dmg	c3ad70	book
+named:figurine of wondrous power, marble elephant|dmg	7031ae	book
+named:figurine of wondrous power, obsidian steed|dmg	497f06	book
+named:figurine of wondrous power, onyx dog|dmg	51416d	book
+named:figurine of wondrous power, serpentine owl|dmg	84e7d9	book
+named:figurine of wondrous power, silver raven|dmg	f7537f	book
+named:fine gold chain set with a fire opal|dmg	74bbae	book
+named:fire opal|dmg	0e71a6	book
+named:folding boat|dmg	3b847a	book
+named:fragmentation grenade|dmg	af1cfa	book
+named:galley|dmg	ad6049	book
+named:garnet|dmg	ff8316	book
+named:gauntlets of ogre power|dmg	186439	book
+named:gem of brightness|dmg	de8e86	book
+named:gem of seeing|dmg	2396a3	book
+named:glamoured studded leather|dmg	912464	book
+named:gloves of missile snaring|dmg	3fe077	book
+named:gloves of swimming and climbing|dmg	ae6d2c	book
+named:gloves of thievery|dmg	c9cb15	book
+named:goggles of night|dmg	5d106b	book
+named:gold bird cage with electrum filigree|dmg	813e6b	book
+named:gold circlet set with four aquamarines|dmg	b6fa23	book
+named:gold cup set with emeralds|dmg	0f024d	book
+named:gold dragon comb set with red garnets as eyes|dmg	fee2bf	book
+named:gold dragon scale mail|dmg	8ed793	book
+named:gold jewelry box with platinum filigree|dmg	e9881f	book
+named:gold locket with a painted portrait inside|dmg	998f62	book
+named:gold music box|dmg	3bbb08	book
+named:gold ring set with bloodstones|dmg	308bc8	book
+named:green dragon scale mail|dmg	8268be	book
+named:grenade launcher|dmg	969771	book
+named:gunpowder horn|dmg	9fd498	book
+named:gunpowder keg|dmg	f295f7	book
+named:hammer of thunderbolts|dmg	1bf06a	book
+named:hand of vecna|dmg	a3f91c	book
+named:hat of disguise|dmg	824708	book
+named:headband of intellect|dmg	c02886	book
+named:helm of brilliance|dmg	45f532	book
+named:helm of comprehending languages|dmg	196e5b	book
+named:helm of telepathy|dmg	b51852	book
+named:helm of teleportation|dmg	42884b	book
+named:hematite|dmg	a5172d	book
+named:heward's handy haversack|dmg	1605cb	book
+named:horn of blasting|dmg	61d6e8	book
+named:horn of valhalla, brass|dmg	e9e22d	book
+named:horn of valhalla, bronze|dmg	8daf1f	book
+named:horn of valhalla, iron|dmg	58f97f	book
+named:horn of valhalla, silver|dmg	18822d	book
+named:horseshoes of a zephyr|dmg	6f9803	book
+named:horseshoes of speed|dmg	7b9ebb	book
+named:immovable rod|dmg	b50f43	book
+named:instrument of the bards, anstruth harp|dmg	efdbe2	book
+named:instrument of the bards, canaith mandolin|dmg	bfe963	book
+named:instrument of the bards, cli lyre|dmg	b51149	book
+named:instrument of the bards, doss lute|dmg	641285	book
+named:instrument of the bards, fochlucan bandore|dmg	6868a8	book
+named:instrument of the bards, mac-fuirmidh cittern|dmg	9b51f7	book
+named:instrument of the bards, ollamh harp|dmg	b60ad8	book
+named:ioun stone, absorption|dmg	29fbea	book
+named:ioun stone, agility|dmg	e179fa	book
+named:ioun stone, awareness|dmg	aa9412	book
+named:ioun stone, fortitude|dmg	04de7d	book
+named:ioun stone, greater absorption|dmg	681929	book
+named:ioun stone, insight|dmg	a3a160	book
+named:ioun stone, intellect|dmg	50882a	book
+named:ioun stone, leadership|dmg	c67747	book
+named:ioun stone, mastery|dmg	8d0d41	book
+named:ioun stone, protection|dmg	e41002	book
+named:ioun stone, regeneration|dmg	09de55	book
+named:ioun stone, reserve|dmg	69455a	book
+named:ioun stone, strength|dmg	a5c0cf	book
+named:ioun stone, sustenance|dmg	66f1d5	book
+named:iron bands of bilarro|dmg	fbc8f7	book
+named:iron flask|dmg	fe1234	book
+named:jacinth|dmg	3847d6	book
+named:jade|dmg	124204	book
+named:jade game board with solid gold playing pieces|dmg	5b6e61	book
+named:jasper|dmg	8fbd71	book
+named:javelin of lightning|dmg	e6b1d8	book
+named:jet|dmg	bfdb15	book
+named:jeweled anklet|dmg	6c4a83	book
+named:jeweled gold crown|dmg	31b4ab	book
+named:jeweled platinum ring|dmg	720bb6	book
+named:keelboat|dmg	990932	book
+named:keoghtom's ointment|dmg	da771f	book
+named:lantern of revealing|dmg	e91871	book
+named:lapis lazuli|dmg	a5bbca	book
+named:large gold bracelet|dmg	d3be49	book
+named:large well-made tapestry|dmg	5f1a99	book
+named:longship|dmg	e46189	book
+named:mace of disruption|dmg	bbe07a	book
+named:mace of smiting|dmg	3579b2	book
+named:mace of terror|dmg	732058	book
+named:malachite|dmg	a851db	book
+named:malice|dmg	f9cd55	book
+named:mantle of spell resistance|dmg	4223b0	book
+named:manual of bodily health|dmg	2dbcbd	book
+named:manual of clay golems|dmg	36705a	book
+named:manual of flesh golems|dmg	4f80ff	book
+named:manual of gainful exercise|dmg	2e9892	book
+named:manual of iron golems|dmg	f9428e	book
+named:manual of quickness of action|dmg	c0cdaa	book
+named:manual of stone golems|dmg	acc815	book
+named:medallion of thoughts|dmg	434b36	book
+named:midnight tears|dmg	8ced86	book
+named:mirror of life trapping|dmg	1d0395	book
+named:moonblade|dmg	eba2fd	book
+named:moonstone|dmg	5eeef4	book
+named:moss agate|dmg	5e2220	book
+named:necklace of adaptation|dmg	a17320	book
+named:necklace of fireballs|dmg	2c0b32	book
+named:necklace of prayer beads|dmg	c06a04	book
+named:necklace string of small pink pearls|dmg	d8b38e	book
+named:nolzur's marvelous pigments|dmg	db4c5c	book
+named:oathbow|dmg	2780b8	book
+named:obsidian|dmg	a00d2a	book
+named:obsidian statuette with gold fittings and inlay|dmg	860d11	book
+named:oil of etherealness|dmg	e8fcc4	book
+named:oil of sharpness|dmg	39c873	book
+named:oil of slipperiness|dmg	525096	book
+named:oil of taggit|dmg	73aaa6	book
+named:old masterpiece painting|dmg	ff6e7d	book
+named:onyx|dmg	eb4718	book
+named:opal|dmg	f120b3	book
+named:orb of dragonkind|dmg	26adbf	book
+named:painted gold child's sarcophagus|dmg	8bf9df	book
+named:painted gold war mask|dmg	375381	book
+named:pair of engraved bone dice|dmg	b79346	book
+named:pale tincture|dmg	059cc5	book
+named:pearl|dmg	a7887f	book
+named:pearl of power|dmg	e36262	book
+named:periapt of health|dmg	822ef9	book
+named:periapt of proof against poison|dmg	1b9d54	book
+named:periapt of wound closure|dmg	77ab32	book
+named:peridot|dmg	165cac	book
+named:philter of love|dmg	1ec679	book
+named:pipes of haunting|dmg	918ac3	book
+named:pipes of the sewers|dmg	d1e65c	book
+named:plate armor of etherealness|dmg	c0a657	book
+named:platinum bracelet set with a sapphire|dmg	6cc2cd	book
+named:portable hole|dmg	7577b6	book
+named:potion of acid resistance|dmg	963cd5	book
+named:potion of animal friendship|dmg	067235	book
+named:potion of clairvoyance|dmg	f2331e	book
+named:potion of climbing|dmg	5bdec7	book
+named:potion of cloud giant strength|dmg	fd3aaf	book
+named:potion of cold resistance|dmg	cab397	book
+named:potion of diminution|dmg	9b4432	book
+named:potion of fire breath|dmg	0f10a6	book
+named:potion of fire giant strength|dmg	733f42	book
+named:potion of fire resistance|dmg	da81af	book
+named:potion of flying|dmg	4bb9db	book
+named:potion of force resistance|dmg	d97809	book
+named:potion of frost giant strength|dmg	e37003	book
+named:potion of gaseous form|dmg	ed2bb3	book
+named:potion of greater healing|dmg	a3b598	book
+named:potion of growth|dmg	e8e365	book
+named:potion of healing|dmg	4103c0	book
+named:potion of heroism|dmg	c1570a	book
+named:potion of hill giant strength|dmg	c37b62	book
+named:potion of invisibility|dmg	1fe7bd	book
+named:potion of invulnerability|dmg	e167b2	book
+named:potion of lightning resistance|dmg	184d05	book
+named:potion of longevity|dmg	9f6fca	book
+named:potion of mind reading|dmg	39335c	book
+named:potion of necrotic resistance|dmg	26a65a	book
+named:potion of poison|dmg	bfc590	book
+named:potion of poison resistance|dmg	362534	book
+named:potion of psychic resistance|dmg	00a426	book
+named:potion of radiant resistance|dmg	7e45bf	book
+named:potion of speed|dmg	c82fb5	book
+named:potion of stone giant strength|dmg	e34182	book
+named:potion of storm giant strength|dmg	0bba7d	book
+named:potion of superior healing|dmg	28b705	book
+named:potion of supreme healing|dmg	4336f9	book
+named:potion of thunder resistance|dmg	09d1a6	book
+named:potion of vitality|dmg	153466	book
+named:potion of water breathing|dmg	ba63da	book
+named:purple worm poison|dmg	3d5ec4	book
+named:quaal's feather token, anchor|dmg	3bb9cf	book
+named:quaal's feather token, bird|dmg	4afb11	book
+named:quaal's feather token, fan|dmg	7947a6	book
+named:quaal's feather token, swan boat|dmg	17f8be	book
+named:quaal's feather token, tree|dmg	0ce07c	book
+named:quaal's feather token, whip|dmg	dc7189	book
+named:quartz|dmg	d49382	book
+named:quiver of ehlonna|dmg	c33d62	book
+named:red dragon scale mail|dmg	055ff9	book
+named:rhodochrosite|dmg	3717ca	book
+named:ring of acid resistance|dmg	fab2d7	book
+named:ring of air elemental command|dmg	ebac62	book
+named:ring of animal influence|dmg	a963d2	book
+named:ring of cold resistance|dmg	da8efc	book
+named:ring of djinni summoning|dmg	15c65e	book
+named:ring of earth elemental command|dmg	715762	book
+named:ring of evasion|dmg	336909	book
+named:ring of feather falling|dmg	5c91b5	book
+named:ring of fire elemental command|dmg	0fa2cd	book
+named:ring of fire resistance|dmg	976b34	book
+named:ring of force resistance|dmg	f4ce54	book
+named:ring of free action|dmg	b98bef	book
+named:ring of invisibility|dmg	20f22e	book
+named:ring of jumping|dmg	495a36	book
+named:ring of lightning resistance|dmg	9b6711	book
+named:ring of mind shielding|dmg	e009b3	book
+named:ring of necrotic resistance|dmg	0dc963	book
+named:ring of poison resistance|dmg	781c14	book
+named:ring of protection|dmg	724c11	book
+named:ring of psychic resistance|dmg	71c907	book
+named:ring of radiant resistance|dmg	3c7ca2	book
+named:ring of regeneration|dmg	772c88	book
+named:ring of shooting stars|dmg	315536	book
+named:ring of spell storing|dmg	6c2c37	book
+named:ring of spell turning|dmg	ef82d7	book
+named:ring of swimming|dmg	89732d	book
+named:ring of telekinesis|dmg	8b6e8a	book
+named:ring of the ram|dmg	3905e7	book
+named:ring of three wishes|dmg	0da9d2	book
+named:ring of thunder resistance|dmg	e9f05f	book
+named:ring of warmth|dmg	d9ccf4	book
+named:ring of water elemental command|dmg	91ba29	book
+named:ring of water walking|dmg	a7182d	book
+named:ring of x-ray vision|dmg	32ef27	book
+named:robe of eyes|dmg	3985a4	book
+named:robe of scintillating colors|dmg	73521f	book
+named:robe of stars|dmg	297167	book
+named:robe of the archmagi|dmg	9e00d0	book
+named:robe of useful items|dmg	39c2fe	book
+named:rod of absorption|dmg	9b0dc4	book
+named:rod of alertness|dmg	1b013a	book
+named:rod of lordly might|dmg	ab50c1	book
+named:rod of resurrection|dmg	f5ba48	book
+named:rod of rulership|dmg	a442cf	book
+named:rod of security|dmg	c1bfa4	book
+named:rope of climbing|dmg	571d38	book
+named:rope of entanglement|dmg	7f98a2	book
+named:rowboat|dmg	bc7918	book
+named:ruby|dmg	85bc70	book
+named:saddle of the cavalier|dmg	83b102	book
+named:sailing ship|dmg	7a80c5	book
+named:sardonyx|dmg	82fb70	book
+named:scarab of protection|dmg	f2b484	book
+named:scimitar of speed|dmg	2c58d5	book
+named:scroll of protection from aberrations|dmg	418c16	book
+named:scroll of protection from beasts|dmg	2d0966	book
+named:scroll of protection from celestials|dmg	33aa5b	book
+named:scroll of protection from elementals|dmg	80f0ae	book
+named:scroll of protection from fey|dmg	f7c849	book
+named:scroll of protection from fiends|dmg	607571	book
+named:scroll of protection from plants|dmg	6cfb3a	book
+named:scroll of protection from undead|dmg	a765f0	book
+named:sending stones|dmg	4b2315	book
+named:sentinel shield|dmg	3a8bf3	book
+named:serpent venom|dmg	bf9dd8	book
+named:shield of missile attraction|dmg	48b9ee	book
+named:silk robe with gold embroidery|dmg	8c6f27	book
+named:silver and gold brooch|dmg	2eb500	book
+named:silver chalice set with moonstones|dmg	ec0a63	book
+named:silver dragon scale mail|dmg	9f8034	book
+named:silver ewer|dmg	10527f	book
+named:silver necklace with a gemstone pendant|dmg	a26bdc	book
+named:silver-plated steel longsword with jet set in hilt|dmg	75a95b	book
+named:slippers of spider climbing|dmg	330d7b	book
+named:small gold bracelet|dmg	19fcc4	book
+named:small gold idol|dmg	7d650d	book
+named:small gold statuette set with rubies|dmg	c844be	book
+named:small mirror set in a painted wooden frame|dmg	67a81a	book
+named:smoke grenade|dmg	0fea12	book
+named:sovereign glue|dmg	fafdf4	book
+named:spell scroll (1st level)|dmg	6bc58e	book
+named:spell scroll (2nd level)|dmg	449d45	book
+named:spell scroll (3rd level)|dmg	548382	book
+named:spell scroll (4th level)|dmg	8166fe	book
+named:spell scroll (5th level)|dmg	62cfd7	book
+named:spell scroll (6th level)|dmg	5d88f5	book
+named:spell scroll (7th level)|dmg	7a3a3a	book
+named:spell scroll (8th level)|dmg	2af521	book
+named:spell scroll (9th level)|dmg	4f97c9	book
+named:spell scroll (cantrip)|dmg	dfd7b4	book
+named:spellguard shield|dmg	783dc2	book
+named:sphere of annihilation|dmg	3cb327	book
+named:spinel|dmg	faa23f	book
+named:staff of charming|dmg	de71c7	book
+named:staff of fire|dmg	c9cfe4	book
+named:staff of frost|dmg	d8a7eb	book
+named:staff of healing|dmg	8b7095	book
+named:staff of power|dmg	af1d8f	book
+named:staff of striking|dmg	e1e7b1	book
+named:staff of swarming insects|dmg	3758e4	book
+named:staff of the adder|dmg	ef55ed	book
+named:staff of the magi|dmg	225d26	book
+named:staff of the python|dmg	45dcb5	book
+named:staff of the woodlands|dmg	f61289	book
+named:staff of thunder and lightning|dmg	b07ecd	book
+named:staff of withering|dmg	d08716	book
+named:star rose quartz|dmg	5c3d92	book
+named:star ruby|dmg	662aca	book
+named:star sapphire|dmg	f69a39	book
+named:stone of controlling earth elementals|dmg	ad0e4b	book
+named:stone of good luck|dmg	9486b4	book
+named:sun blade|dmg	b1e039	book
+named:sword of answering (answerer)|dmg	6d95de	book
+named:sword of answering (back talker)|dmg	3b1ba2	book
+named:sword of answering (concluder)|dmg	4ba130	book
+named:sword of answering (last quip)|dmg	f022e3	book
+named:sword of answering (rebutter)|dmg	972e44	book
+named:sword of answering (replier)|dmg	5ba53a	book
+named:sword of answering (retorter)|dmg	9e29a0	book
+named:sword of answering (scather)|dmg	20594d	book
+named:sword of answering (squelcher)|dmg	6e527d	book
+named:sword of kas|dmg	83a36a	book
+named:talisman of pure good|dmg	2af1ba	book
+named:talisman of the sphere|dmg	9789dd	book
+named:talisman of ultimate evil|dmg	075e6b	book
+named:tentacle rod|dmg	c8c230	book
+named:tiger eye|dmg	92665b	book
+named:tome of clear thought|dmg	3784a7	book
+named:tome of leadership and influence|dmg	f39b96	book
+named:tome of the stilled tongue|dmg	3b409e	book
+named:tome of understanding|dmg	6179c4	book
+named:topaz|dmg	d8ed06	book
+named:torpor|dmg	19fd91	book
+named:tourmaline|dmg	fcbd89	book
+named:trident of fish command|dmg	67d44f	book
+named:truth serum|dmg	855eeb	book
+named:turquoise|dmg	064d20	book
+named:universal solvent|dmg	bab6b6	book
+named:wand of binding|dmg	bedcc8	book
+named:wand of enemy detection|dmg	adcdd4	book
+named:wand of fear|dmg	35bbe9	book
+named:wand of fireballs|dmg	74a397	book
+named:wand of lightning bolts|dmg	e99e94	book
+named:wand of magic detection|dmg	307ab0	book
+named:wand of magic missiles|dmg	6517f0	book
+named:wand of orcus|dmg	6ef824	book
+named:wand of paralysis|dmg	8ff5e0	book
+named:wand of polymorph|dmg	f18162	book
+named:wand of secrets|dmg	76bab9	book
+named:wand of web|dmg	c1ef75	book
+named:wand of wonder|dmg	637c2c	book
+named:warship|dmg	480458	book
+named:wave|dmg	7a7b56	book
+named:well of many worlds|dmg	d3f594	book
+named:whelm|dmg	990ac9	book
+named:white dragon scale mail|dmg	cd5add	book
+named:wind fan|dmg	5e357f	book
+named:winged boots|dmg	3c3dd1	book
+named:wings of flying|dmg	5a5c0a	book
+named:wyvern poison|dmg	bd8e5c	book
+named:yellow sapphire|dmg	9924e3	book
+named:zircon|dmg	471373	book
+base:antimatter rifle|dmg	d07c77	book
+base:automatic pistol|dmg	8dc2a5	book
+base:automatic rifle|dmg	7a2f0f	book
+base:energy cell|dmg	a9ad86	book
+base:hunting rifle|dmg	23ff80	book
+base:laser pistol|dmg	135748	book
+base:laser rifle|dmg	bad5e0	book
+base:modern bullet|dmg	dcbb66	book
+base:modern bullets (10)|dmg	b773da	book
+base:musket|dmg	a909b2	book
+base:pistol|dmg	c6840e	book
+base:renaissance bullet|dmg	8cb9c6	book
+base:renaissance bullets (10)|dmg	347c1a	book
+base:revolver|dmg	9c6bfb	book
+base:shotgun|dmg	6cbebc	book
+family:+1 ammunition|dmg	88fbf7	book
+family:+1 armor|dmg	b4a194	book
+family:+1 shield (*)|dmg	3f78fb	book
+family:+1 weapon|dmg	a3b306	book
+family:+1 weapon (no damage)|dmg	5e6f2f	book
+family:+2 ammunition|dmg	e2ad82	book
+family:+2 armor|dmg	054ead	book
+family:+2 shield (*)|dmg	199b10	book
+family:+2 weapon|dmg	1c2ad8	book
+family:+2 weapon (no damage)|dmg	a67248	book
+family:+3 ammunition|dmg	72d0e5	book
+family:+3 armor|dmg	80f014	book
+family:+3 shield (*)|dmg	10a149	book
+family:+3 weapon|dmg	528d13	book
+family:+3 weapon (no damage)|dmg	d385f4	book
+family:adamantine armor|dmg	946f7d	book
+family:armor of acid resistance|dmg	28fc88	book
+family:armor of cold resistance|dmg	64a3b1	book
+family:armor of fire resistance|dmg	1f6463	book
+family:armor of force resistance|dmg	e92763	book
+family:armor of lightning resistance|dmg	d39d44	book
+family:armor of necrotic resistance|dmg	3fa907	book
+family:armor of poison resistance|dmg	2db533	book
+family:armor of psychic resistance|dmg	ba088f	book
+family:armor of radiant resistance|dmg	17c670	book
+family:armor of thunder resistance|dmg	c9fa76	book
+family:arrow of slaying (*)|dmg	a1d01e	book
+family:berserker axe|dmg	830cb7	book
+family:dancing sword|dmg	524415	book
+family:defender|dmg	e07e99	book
+family:dragon slayer|dmg	4f1edf	book
+family:flame tongue|dmg	631510	book
+family:frost brand|dmg	0e3f46	book
+family:giant slayer|dmg	d46183	book
+family:holy avenger|dmg	ddb2c0	book
+family:luck blade|dmg	be8fe8	book
+family:mariner's armor|dmg	58c9b0	book
+family:mithral armor|dmg	f58c79	book
+family:nine lives stealer|dmg	2cfb7e	book
+family:sword of life stealing|dmg	9a0dec	book
+family:sword of sharpness|dmg	5b98e1	book
+family:sword of vengeance|dmg	3eabb1	book
+family:sword of wounding|dmg	a32304	book
+family:vicious weapon|dmg	e1f2a1	book
+family:vorpal sword|dmg	d1ce68	book
+family:weapon of warning|dmg	266b16	book
+group:armor of resistance|dmg	15c768	book
+group:armor of vulnerability|dmg	4d6cc4	book
+group:bag of tricks|dmg	4207c2	book
+group:belt of giant strength|dmg	8ba4fa	book
+group:carpet of flying|dmg	59a3d7	book
+group:crystal ball (legendary version)|dmg	157c96	book
+group:dragon scale mail|dmg	c767c9	book
+group:elemental gem|dmg	c0b1ab	book
+group:eye and hand of vecna|dmg	23b40c	book
+group:figurine of wondrous power|dmg	786249	book
+group:horn of valhalla|dmg	3e3b07	book
+group:instrument of the bards|dmg	d2991c	book
+group:ioun stone|dmg	3e0db8	book
+group:manual of golems|dmg	0e64dd	book
+group:potion of giant strength|dmg	a6ce02	book
+group:potion of healing (*)|dmg	a4ea2d	book
+group:potion of resistance|dmg	5d473d	book
+group:potions of healing|dmg	83eb89	book
+group:quaal's feather token|dmg	edfca0	book
+group:ring of elemental command|dmg	8852c7	book
+group:ring of resistance|dmg	5e2b3a	book
+group:rod of the pact keeper|dmg	0a4ee7	book
+group:scroll of protection|dmg	422e7e	book
+group:spell scroll|dmg	2cb553	book
+group:sword of answering|dmg	750704	book
+group:wand of the war mage|dmg	8f87a6	book
+specific:+1 ammunition|dmg>*	aa4ad5	7 pairs
+specific:+1 armor|dmg>*	e7a8c8	13 pairs
+specific:+1 shield (*)|dmg>*	b45094	1 pairs
+specific:+1 weapon|dmg>*	72f46e	51 pairs
+specific:+2 ammunition|dmg>*	aa4ad5	7 pairs
+specific:+2 armor|dmg>*	e7a8c8	13 pairs
+specific:+2 shield (*)|dmg>*	b45094	1 pairs
+specific:+2 weapon|dmg>*	72f46e	51 pairs
+specific:+3 ammunition|dmg>*	aa4ad5	7 pairs
+specific:+3 armor|dmg>*	e7a8c8	13 pairs
+specific:+3 shield (*)|dmg>*	b45094	1 pairs
+specific:+3 weapon|dmg>*	72f46e	51 pairs
+specific:adamantine armor|dmg>*	999dad	9 pairs
+specific:armor of acid resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of cold resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of fire resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of force resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of lightning resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of necrotic resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of poison resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of psychic resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of radiant resistance|dmg>*	e7a8c8	13 pairs
+specific:armor of thunder resistance|dmg>*	e7a8c8	13 pairs
+specific:arrow of slaying (*)|dmg>*	eb9f41	2 pairs
+specific:berserker axe|dmg>*	271c4e	3 pairs
+specific:dancing sword|dmg>*	342419	6 pairs
+specific:defender|dmg>*	342419	6 pairs
+specific:dragon slayer|dmg>*	342419	6 pairs
+specific:flame tongue|dmg>*	342419	6 pairs
+specific:frost brand|dmg>*	342419	6 pairs
+specific:giant slayer|dmg>*	3c84fd	9 pairs
+specific:holy avenger|dmg>*	342419	6 pairs
+specific:luck blade|dmg>*	342419	6 pairs
+specific:mariner's armor|dmg>*	e7a8c8	13 pairs
+specific:mithral armor|dmg>*	999dad	9 pairs
+specific:nine lives stealer|dmg>*	342419	6 pairs
+specific:sword of life stealing|dmg>*	342419	6 pairs
+specific:sword of sharpness|dmg>*	d1d7c7	4 pairs
+specific:sword of vengeance|dmg>*	342419	6 pairs
+specific:sword of wounding|dmg>*	342419	6 pairs
+specific:vicious weapon|dmg>*	72f46e	51 pairs
+specific:vorpal sword|dmg>*	d1d7c7	4 pairs
+specific:weapon of warning|dmg>*	ed280c	52 pairs
+support:items-base.json#itemProperty:AF	fae47e	other
+support:items-base.json#itemProperty:BF	bd5031	other
+support:items-base.json#itemProperty:RLD	331fc8	other
+support:items-base.json#itemType:Treasure	d58f4f	other
+support:items-base.json#itemType:Treasure (Art Object)	b10b94	other
+support:items-base.json#itemType:Treasure (Gemstone)	1825f2	other
+support:items-base.json#itemType:Ammunition	3e94b8	other
+support:items-base.json#itemType:Vehicle (Air)	8a4678	other
+support:items-base.json#itemType:Explosive	266fe7	other
+support:items-base.json#itemType:Generic Variant	1eac6b	other
+support:items-base.json#itemType:Rod	45fd47	other
+support:items-base.json#itemType:Ring	52d7cd	other
+support:items-base.json#itemType:Scroll	741873	other
+support:items-base.json#itemType:Vehicle (Water)	0cf35f	other
+support:items-base.json#itemType:Wand	4119b9	other
+support:items-base.json#itemEntry:Armor of Resistance	73850c	other
+support:items-base.json#itemEntry:Grenade	2b2fbe	other
+support:items-base.json#itemEntry:Potion of Resistance	7dd28a	other
+support:items-base.json#itemEntry:Ring of Resistance	ff55ff	other
+[XDMG]
+named:+1 rod of the pact keeper|xdmg	5f8b3b
+named:+1 wand of the war mage|xdmg	54dc49
+named:+1 wraps of unarmed power|xdmg	cc1f8c
+named:+2 rod of the pact keeper|xdmg	698931
+named:+2 wand of the war mage|xdmg	d505a1
+named:+2 wraps of unarmed power|xdmg	c1a687
+named:+3 rod of the pact keeper|xdmg	322512
+named:+3 wand of the war mage|xdmg	9c40c1
+named:+3 wraps of unarmed power|xdmg	b1912a
+named:alchemy jug|xdmg	2aa028
+named:alexandrite|xdmg	041f06
+named:amber|xdmg	38c0f3
+named:amethyst|xdmg	9b0559
+named:amulet of health|xdmg	46d573
+named:amulet of proof against detection and location|xdmg	a3c927
+named:amulet of the planes|xdmg	e633a8
+named:animated shield|xdmg	3a0e8c
+named:apparatus of kwalish|xdmg	f2d91f
+named:aquamarine|xdmg	d96afa
+named:armor of invulnerability|xdmg	94c741
+named:arrow-catching shield|xdmg	e39044
+named:assassin's blood|xdmg	65bcc2
+named:axe of the dwarvish lords|xdmg	92b0c7
+named:azurite|xdmg	43dc65
+named:baba yaga's dancing broom|xdmg	a6bb64
+named:bag of beans|xdmg	9b5741
+named:bag of devouring|xdmg	6574b7
+named:bag of holding|xdmg	652401
+named:bag of tricks, gray|xdmg	72b241
+named:bag of tricks, rust|xdmg	c707f5
+named:bag of tricks, tan|xdmg	4223eb
+named:banded agate|xdmg	537d9e
+named:bead of force|xdmg	adf399
+named:bead of nourishment|xdmg	8cfb0e
+named:bead of refreshment|xdmg	b50336
+named:bejeweled gold bracelet|xdmg	9e8256
+named:bejeweled ivory drinking horn with gold filigree|xdmg	4f5eaf
+named:belt of cloud giant strength|xdmg	bf94a7
+named:belt of dwarvenkind|xdmg	f9a309
+named:belt of fire giant strength|xdmg	397143
+named:belt of frost giant strength|xdmg	afd050
+named:belt of hill giant strength|xdmg	10e6f9
+named:belt of stone giant strength|xdmg	da4ff1
+named:belt of storm giant strength|xdmg	7667ef
+named:black dragon scale mail|xdmg	13ab2e
+named:black opal|xdmg	19e0cd
+named:black pearl|xdmg	0b8131
+named:black sapphire|xdmg	7e352a
+named:black velvet mask stitched with silver thread|xdmg	760c82
+named:blackrazor|xdmg	21fb95
+named:bloodstone|xdmg	4a8363
+named:blue dragon scale mail|xdmg	416afc
+named:blue quartz|xdmg	652318
+named:blue sapphire|xdmg	430e41
+named:blue spinel|xdmg	cc0af2
+named:bomb|xdmg	6689b0
+named:book of exalted deeds|xdmg	ce387c
+named:book of vile darkness|xdmg	960968
+named:boots of elvenkind|xdmg	eca967
+named:boots of false tracks|xdmg	e9843e
+named:boots of levitation|xdmg	024711
+named:boots of speed|xdmg	97e285
+named:boots of striding and springing|xdmg	bb67b3
+named:boots of the winterlands|xdmg	188bca
+named:bottle stopper cork embossed with gold leaf and set with amethysts|xdmg	0b2297
+named:bowl of commanding water elementals|xdmg	a3d212
+named:box of turquoise animal figurines|xdmg	e6d623
+named:bracers of archery|xdmg	58e7c5
+named:bracers of defense|xdmg	1735d3
+named:brass dragon scale mail|xdmg	0b289d
+named:brass mug with jade inlay|xdmg	ba49da
+named:brazier of commanding fire elementals|xdmg	0d8077
+named:bronze crown|xdmg	592fe6
+named:bronze dragon scale mail|xdmg	925a83
+named:brooch of shielding|xdmg	151375
+named:broom of flying|xdmg	7f32da
+named:bundle of sheet music representing the lost dirges of a famous composer|xdmg	4d81e6
+named:burnt othur fumes|xdmg	552610
+named:candle of invocation|xdmg	7defc9
+named:candle of the deep|xdmg	afd556
+named:canvas (1 sq. yd.)|xdmg	b9985e
+named:cap of water breathing|xdmg	4aa629
+named:cape of the mountebank|xdmg	2df000
+named:carnelian|xdmg	02800c
+named:carpet of flying, 3 ft. × 5 ft.|xdmg	ead05d
+named:carpet of flying, 4 ft. × 6 ft.|xdmg	7a31bf
+named:carpet of flying, 5 ft. × 7 ft.|xdmg	3f883b
+named:carpet of flying, 6 ft. × 9 ft.|xdmg	d2fd1f
+named:carrion crawler mucus|xdmg	125592
+named:carved bone statuette|xdmg	5dda69
+named:carved ivory statuette|xdmg	359991
+named:carved wooden harp with ivory inlay and zircon gems|xdmg	19c857
+named:cauldron of rebirth|xdmg	89be05
+named:censer of controlling air elementals|xdmg	054013
+named:ceremonial gold armor with black pearls|xdmg	027092
+named:chalcedony|xdmg	9ba137
+named:charlatan's die|xdmg	8b1960
+named:chicken|xdmg	9ee7ad
+named:chime of opening|xdmg	375753
+named:chrysoberyl|xdmg	063342
+named:chrysoprase|xdmg	a2eef0
+named:cinnamon|xdmg	9b7df6
+named:circlet of blasting|xdmg	2841ed
+named:citrine|xdmg	073d24
+named:cloak of arachnida|xdmg	a0cd26
+named:cloak of billowing|xdmg	c0d0f3
+named:cloak of displacement|xdmg	42fc5f
+named:cloak of elvenkind|xdmg	15ba46
+named:cloak of invisibility|xdmg	1e69fa
+named:cloak of many fashions|xdmg	752c5a
+named:cloak of protection|xdmg	05ecb2
+named:cloak of the bat|xdmg	c35641
+named:cloak of the manta ray|xdmg	cbe365
+named:clockwork amulet|xdmg	119012
+named:cloth-of-gold vestments|xdmg	86be6d
+named:clothes of mending|xdmg	8a7bc7
+named:cloves|xdmg	2237f7
+named:copper|xdmg	279397
+named:copper chalice with silver filigree|xdmg	4477ab
+named:copper dragon scale mail|xdmg	2aa164
+named:coral|xdmg	191809
+named:cotton cloth (1 sq. yd.)|xdmg	68edb1
+named:cow|xdmg	708a33
+named:crystal ball|xdmg	953b39
+named:crystal ball of mind reading|xdmg	ad858d
+named:crystal ball of telepathy|xdmg	f6f9ae
+named:crystal ball of true seeing|xdmg	d70647
+named:cube of force|xdmg	592a69
+named:cube of summoning|xdmg	02efb4
+named:cubic gate|xdmg	cd0488
+named:daern's instant fortress|xdmg	a2b8f8
+named:dagger of venom|xdmg	9157ac
+named:dark shard amulet|xdmg	84c6a7
+named:decanter of endless water|xdmg	635a58
+named:deck of illusions|xdmg	9c859a
+named:deck of many things|xdmg	b0d0cb
+named:demonomicon of iggwilv|xdmg	1b0fb2
+named:detailed, life-sized dragonborn skull cast in electrum|xdmg	36671c
+named:diamond|xdmg	3fac1a
+named:dimensional shackles|xdmg	896658
+named:dread helm|xdmg	320817
+named:driftglobe|xdmg	67d5c2
+named:dust of disappearance|xdmg	19b860
+named:dust of dryness|xdmg	b88175
+named:dust of sneezing and choking|xdmg	2791c0
+named:dwarven thrower|xdmg	a45bc5
+named:dynamite stick|xdmg	a9962c
+named:ear horn of hearing|xdmg	27c542
+named:efreeti bottle|xdmg	6fd587
+named:elemental gem, blue sapphire|xdmg	cd10f7
+named:elemental gem, emerald|xdmg	968f19
+named:elemental gem, red corundum|xdmg	7364cd
+named:elemental gem, yellow diamond|xdmg	142004
+named:elixir of health|xdmg	edc32f
+named:embroidered glove set with jewel chips|xdmg	90624e
+named:embroidered silk and velvet mantle set with numerous moonstones|xdmg	ea0b1a
+named:embroidered silk handkerchief|xdmg	f4f490
+named:emerald|xdmg	4f28ea
+named:enduring spellbook|xdmg	b9722d
+named:enspelled staff (cantrip)|xdmg	5cd0bb
+named:enspelled staff (level 1)|xdmg	a9a400
+named:enspelled staff (level 2)|xdmg	6eaee8
+named:enspelled staff (level 3)|xdmg	78885d
+named:enspelled staff (level 4)|xdmg	a1c9f3
+named:enspelled staff (level 5)|xdmg	e981fa
+named:enspelled staff (level 6)|xdmg	26888c
+named:enspelled staff (level 7)|xdmg	4881d7
+named:enspelled staff (level 8)|xdmg	725804
+named:ersatz eye|xdmg	3153bd
+named:essence of ether|xdmg	22e3b0
+named:eversmoking bottle|xdmg	443490
+named:eye agate|xdmg	e02a7c
+named:eye of vecna|xdmg	f06ff8
+named:eye patch decorated with tiny blue sapphires and moonstones|xdmg	1b4e10
+named:eyes of charming|xdmg	e6b7df
+named:eyes of minute seeing|xdmg	2921b1
+named:eyes of the eagle|xdmg	f2c285
+named:figurine of wondrous power, bronze griffon|xdmg	311c0f
+named:figurine of wondrous power, ebony fly|xdmg	9be480
+named:figurine of wondrous power, golden lions|xdmg	924c8d
+named:figurine of wondrous power, ivory goats|xdmg	c113e9
+named:figurine of wondrous power, marble elephant|xdmg	330ed2
+named:figurine of wondrous power, obsidian steed|xdmg	3366d3
+named:figurine of wondrous power, onyx dog|xdmg	8a0c5e
+named:figurine of wondrous power, serpentine owl|xdmg	50fb94
+named:figurine of wondrous power, silver raven|xdmg	ed0f0b
+named:fine gold chain set with a fire opal|xdmg	e98bb7
+named:fire opal|xdmg	83298a
+named:flour|xdmg	dd1183
+named:folding boat|xdmg	cb69e9
+named:fragmentation grenade|xdmg	09e64f
+named:garnet|xdmg	c0663d
+named:gauntlets of ogre power|xdmg	a2f294
+named:gem of brightness|xdmg	29982f
+named:gem of seeing|xdmg	43bd7a
+named:gilded royal coach or funeral barge|xdmg	856077
+named:ginger|xdmg	78d658
+named:glamoured studded leather|xdmg	84ce09
+named:gloves of missile snaring|xdmg	d31058
+named:gloves of swimming and climbing|xdmg	2ea04d
+named:gloves of thievery|xdmg	0fa098
+named:goat|xdmg	fa7d2e
+named:goggles of night|xdmg	4e9001
+named:gold|xdmg	272554
+named:gold bar (5-pound)|xdmg	aaea59
+named:gold birdcage with electrum filigree|xdmg	020fbc
+named:gold bracelet|xdmg	76ef0a
+named:gold circlet set with four aquamarines|xdmg	b32259
+named:gold comb shaped like a dragon with red garnets as eyes|xdmg	a729e3
+named:gold cup set with emeralds|xdmg	91383e
+named:gold dragon scale mail|xdmg	4878eb
+named:gold idol|xdmg	b0d8ba
+named:gold jewelry box with platinum filigree|xdmg	c76f8e
+named:gold locket with a painted portrait inside|xdmg	3aa300
+named:gold music box|xdmg	008721
+named:gold ring set with bloodstones|xdmg	869d25
+named:gold statuette set with rubies|xdmg	a94b45
+named:green dragon scale mail|xdmg	ec3935
+named:grenade launcher|xdmg	21587e
+named:gunpowder (keg)|xdmg	b04ca9
+named:gunpowder (powder horn)|xdmg	8bdd4b
+named:hag eye|xdmg	05f55c
+named:hand of vecna|xdmg	55d797
+named:handheld mirror set in a painted wooden frame|xdmg	48b3ff
+named:hat of disguise|xdmg	b9964a
+named:hat of many spells|xdmg	1fef10
+named:hat of vermin|xdmg	8b888c
+named:hat of wizardry|xdmg	6cf87f
+named:headband of intellect|xdmg	02a74b
+named:helm of brilliance|xdmg	497a16
+named:helm of comprehending languages|xdmg	81a502
+named:helm of telepathy|xdmg	9ad984
+named:helm of teleportation|xdmg	1bdf53
+named:hematite|xdmg	8746fe
+named:heward's handy haversack|xdmg	8477bd
+named:heward's handy spice pouch|xdmg	8c309f
+named:horn of blasting|xdmg	d9fa97
+named:horn of silent alarm|xdmg	65775b
+named:horn of valhalla, brass|xdmg	e22f95
+named:horn of valhalla, bronze|xdmg	b80857
+named:horn of valhalla, iron|xdmg	23001f
+named:horn of valhalla, silver|xdmg	842470
+named:horseshoes of a zephyr|xdmg	b6ee84
+named:horseshoes of speed|xdmg	b13914
+named:immovable rod|xdmg	b186cf
+named:instrument of illusions|xdmg	ec128b
+named:instrument of scribing|xdmg	2a9aee
+named:instrument of the bards, anstruth harp|xdmg	e4b945
+named:instrument of the bards, canaith mandolin|xdmg	440e4b
+named:instrument of the bards, cli lyre|xdmg	a0c1e8
+named:instrument of the bards, doss lute|xdmg	51e537
+named:instrument of the bards, fochlucan bandore|xdmg	12c65b
+named:instrument of the bards, mac-fuirmidh cittern|xdmg	689f95
+named:instrument of the bards, ollamh harp|xdmg	39b610
+named:ioun stone, absorption|xdmg	6bd538
+named:ioun stone, agility|xdmg	39ab9b
+named:ioun stone, awareness|xdmg	ca85a2
+named:ioun stone, fortitude|xdmg	b06db3
+named:ioun stone, greater absorption|xdmg	9ac67d
+named:ioun stone, insight|xdmg	04459a
+named:ioun stone, intellect|xdmg	c8cf3c
+named:ioun stone, leadership|xdmg	84b933
+named:ioun stone, mastery|xdmg	67d0b1
+named:ioun stone, protection|xdmg	856d91
+named:ioun stone, regeneration|xdmg	023822
+named:ioun stone, reserve|xdmg	50328e
+named:ioun stone, strength|xdmg	85a7f3
+named:ioun stone, sustenance|xdmg	759ad9
+named:iron|xdmg	ace5ee
+named:iron bands of bilarro|xdmg	49a6a7
+named:iron flask|xdmg	2e14e8
+named:jacinth|xdmg	e753f9
+named:jade|xdmg	6a2586
+named:jade game board with gold playing pieces|xdmg	6fdf57
+named:jasper|xdmg	5d39a3
+named:javelin of lightning|xdmg	bb8499
+named:jet|xdmg	b7b9e2
+named:jeweled anklet|xdmg	cf6ecb
+named:jeweled gold crown|xdmg	1af108
+named:jeweled platinum ring|xdmg	08e012
+named:keoghtom's ointment|xdmg	c5d386
+named:lantern of revealing|xdmg	1fb275
+named:lapis lazuli|xdmg	3f88d2
+named:linen (1 sq. yd.)|xdmg	e922af
+named:lock of trickery|xdmg	0bd813
+named:lolth's sting|xdmg	d92357
+named:lute of thunderous thumping|xdmg	704969
+named:mace of disruption|xdmg	30e57c
+named:mace of smiting|xdmg	bc9798
+named:mace of terror|xdmg	fabc10
+named:malachite|xdmg	c351ed
+named:malice|xdmg	d18ece
+named:mantle of spell resistance|xdmg	8fe5a3
+named:manual of bodily health|xdmg	6565ff
+named:manual of clay golems|xdmg	58b9c1
+named:manual of flesh golems|xdmg	f01f0d
+named:manual of gainful exercise|xdmg	51e790
+named:manual of iron golems|xdmg	4256a3
+named:manual of quickness of action|xdmg	67cdaa
+named:manual of stone golems|xdmg	b9ef55
+named:medallion of thoughts|xdmg	619377
+named:midnight tears|xdmg	884a10
+named:mirror of life trapping|xdmg	82687c
+named:moonstone|xdmg	e94996
+named:moss agate|xdmg	54e72a
+named:mystery key|xdmg	607522
+named:nature's mantle|xdmg	3abaa4
+named:necklace of adaptation|xdmg	479d66
+named:necklace of fireballs|xdmg	7460e5
+named:necklace of prayer beads|xdmg	691220
+named:necklace string of small pink pearls|xdmg	ee355c
+named:nolzur's marvelous pigments|xdmg	196cbb
+named:obsidian|xdmg	c93f0d
+named:obsidian statuette with gold fittings and inlay|xdmg	0ddeee
+named:oil of etherealness|xdmg	f54c64
+named:oil of sharpness|xdmg	c00c6b
+named:oil of slipperiness|xdmg	4835a8
+named:oil of taggit|xdmg	57aa4a
+named:old masterpiece painting|xdmg	815794
+named:onyx|xdmg	123905
+named:opal|xdmg	68ceca
+named:orb of direction|xdmg	81abec
+named:orb of dragonkind|xdmg	16e826
+named:orb of time|xdmg	9d8eb0
+named:ox|xdmg	5a19ba
+named:painted gold war mask|xdmg	c02cdc
+named:pair of engraved bone dice|xdmg	27aeb1
+named:pale tincture|xdmg	29b303
+named:pearl|xdmg	769f16
+named:pearl of power|xdmg	b7e1d7
+named:pepper|xdmg	15a6b5
+named:perfume of bewitching|xdmg	eed103
+named:periapt of health|xdmg	982a34
+named:periapt of proof against poison|xdmg	ed7271
+named:periapt of wound closure|xdmg	5206e1
+named:peridot|xdmg	dd7aae
+named:philter of love|xdmg	97b09e
+named:pig|xdmg	ed44f5
+named:pipe of smoke monsters|xdmg	4c81ca
+named:pipes of haunting|xdmg	cfa8a9
+named:pipes of the sewers|xdmg	79039c
+named:platinum|xdmg	95897c
+named:platinum bracelet set with an emerald|xdmg	bd0be8
+named:pole of angling|xdmg	16d4ed
+named:pole of collapsing|xdmg	d70d30
+named:portable hole|xdmg	d77227
+named:pot of awakening|xdmg	5efa47
+named:potion of acid resistance|xdmg	f3bdb3
+named:potion of animal friendship|xdmg	901ca1
+named:potion of clairvoyance|xdmg	bed453
+named:potion of climbing|xdmg	957bab
+named:potion of cloud giant strength|xdmg	34b67d
+named:potion of cold resistance|xdmg	f09a1d
+named:potion of comprehension|xdmg	b174bc
+named:potion of diminution|xdmg	aecb42
+named:potion of fire breath|xdmg	c65e69
+named:potion of fire giant strength|xdmg	976aa8
+named:potion of fire resistance|xdmg	9fdf89
+named:potion of flying|xdmg	a0fa8c
+named:potion of force resistance|xdmg	6d788e
+named:potion of frost giant strength|xdmg	fc0573
+named:potion of gaseous form|xdmg	968538
+named:potion of greater healing|xdmg	a94ec5
+named:potion of greater invisibility|xdmg	2d706d
+named:potion of growth|xdmg	fcbcd1
+named:potion of healing|xdmg	4b74fb
+named:potion of heroism|xdmg	51fc12
+named:potion of hill giant strength|xdmg	2f164c
+named:potion of invisibility|xdmg	718b6e
+named:potion of invulnerability|xdmg	151158
+named:potion of lightning resistance|xdmg	6834fd
+named:potion of longevity|xdmg	9b2c62
+named:potion of mind reading|xdmg	d9b2e2
+named:potion of necrotic resistance|xdmg	166568
+named:potion of poison|xdmg	6bf5cd
+named:potion of poison resistance|xdmg	5ce52c
+named:potion of psychic resistance|xdmg	7ebc58
+named:potion of pugilism|xdmg	b138b7
+named:potion of radiant resistance|xdmg	b47bdb
+named:potion of speed|xdmg	3c627e
+named:potion of stone giant strength|xdmg	02b109
+named:potion of storm giant strength|xdmg	fa0120
+named:potion of superior healing|xdmg	81bbdd
+named:potion of supreme healing|xdmg	00182a
+named:potion of thunder resistance|xdmg	36a006
+named:potion of vitality|xdmg	587f97
+named:potion of water breathing|xdmg	b36f84
+named:prosthetic limb|xdmg	f648b1
+named:purple worm poison|xdmg	45f80f
+named:quaal's feather token, anchor|xdmg	24e0b2
+named:quaal's feather token, bird|xdmg	9694ba
+named:quaal's feather token, fan|xdmg	5f6204
+named:quaal's feather token, swan boat|xdmg	64963b
+named:quaal's feather token, tree|xdmg	bd59cd
+named:quaal's feather token, whip|xdmg	ef0606
+named:quarterstaff of the acrobat|xdmg	30a361
+named:quartz|xdmg	50b563
+named:quiver of ehlonna|xdmg	691e18
+named:red dragon scale mail|xdmg	5d839e
+named:rhodochrosite|xdmg	0352ab
+named:ring of acid resistance|xdmg	e69347
+named:ring of animal influence|xdmg	de9bdd
+named:ring of cold resistance|xdmg	ad2087
+named:ring of djinni summoning|xdmg	496b9e
+named:ring of elemental command (air)|xdmg	72066a
+named:ring of elemental command (earth)|xdmg	460a70
+named:ring of elemental command (fire)|xdmg	9fa5da
+named:ring of elemental command (water)|xdmg	8c4943
+named:ring of evasion|xdmg	b9526c
+named:ring of feather falling|xdmg	e69ad2
+named:ring of fire resistance|xdmg	0af947
+named:ring of force resistance|xdmg	6b5b8b
+named:ring of free action|xdmg	7fb6a1
+named:ring of invisibility|xdmg	f3fb87
+named:ring of jumping|xdmg	9aa0c9
+named:ring of lightning resistance|xdmg	5ec268
+named:ring of mind shielding|xdmg	6d8aee
+named:ring of necrotic resistance|xdmg	d28d7a
+named:ring of poison resistance|xdmg	ac4fc7
+named:ring of protection|xdmg	293641
+named:ring of psychic resistance|xdmg	8b7b9b
+named:ring of radiant resistance|xdmg	898199
+named:ring of regeneration|xdmg	609839
+named:ring of shooting stars|xdmg	33f58d
+named:ring of spell storing|xdmg	624da1
+named:ring of spell turning|xdmg	8b1cf4
+named:ring of swimming|xdmg	305f3d
+named:ring of telekinesis|xdmg	1d57c9
+named:ring of the ram|xdmg	def8a4
+named:ring of three wishes|xdmg	bb69a1
+named:ring of thunder resistance|xdmg	73c1cd
+named:ring of warmth|xdmg	1a0dce
+named:ring of water walking|xdmg	df2296
+named:ring of x-ray vision|xdmg	bb7d76
+named:rival coin|xdmg	91059e
+named:robe of eyes|xdmg	6926dc
+named:robe of scintillating colors|xdmg	591a3e
+named:robe of stars|xdmg	20131a
+named:robe of the archmagi|xdmg	a876ec
+named:robe of useful items|xdmg	c2ffd6
+named:rod of absorption|xdmg	3c2a7b
+named:rod of alertness|xdmg	9b29dc
+named:rod of lordly might|xdmg	4a34c2
+named:rod of resurrection|xdmg	3872cd
+named:rod of rulership|xdmg	6fc810
+named:rod of security|xdmg	1c3c04
+named:rope of climbing|xdmg	2de1fb
+named:rope of entanglement|xdmg	bced12
+named:rope of mending|xdmg	874cd1
+named:ruby|xdmg	2c4aea
+named:ruby of the war mage|xdmg	0c01f7
+named:saddle of the cavalier|xdmg	f89433
+named:saffron|xdmg	f2cc0e
+named:salt|xdmg	5244c3
+named:sardonyx|xdmg	8abd97
+named:scarab of protection|xdmg	ce6abb
+named:scimitar of speed|xdmg	8f2389
+named:scroll of protection (aberrations)|xdmg	b5b1a3
+named:scroll of protection (beasts)|xdmg	085d59
+named:scroll of protection (celestials)|xdmg	c04ee2
+named:scroll of protection (constructs)|xdmg	d37ab4
+named:scroll of protection (dragons)|xdmg	a284b8
+named:scroll of protection (elementals)|xdmg	33f70e
+named:scroll of protection (fey)|xdmg	933ab8
+named:scroll of protection (fiends)|xdmg	cd52e1
+named:scroll of protection (giants)|xdmg	18c0e9
+named:scroll of protection (humanoids)|xdmg	82b36a
+named:scroll of protection (monstrosities)|xdmg	2575cf
+named:scroll of protection (oozes)|xdmg	810954
+named:scroll of protection (plants)|xdmg	23e4e4
+named:scroll of protection (undead)|xdmg	ddc865
+named:scroll of titan summoning (animal lord)|xdmg	1b77be
+named:scroll of titan summoning (blob of annihilation)|xdmg	6f4654
+named:scroll of titan summoning (colossus)|xdmg	f9ed1d
+named:scroll of titan summoning (elemental cataclysm)|xdmg	7c15dd
+named:scroll of titan summoning (empyrean)|xdmg	bde58d
+named:scroll of titan summoning (kraken)|xdmg	9e80b2
+named:scroll of titan summoning (tarrasque)|xdmg	dc510b
+named:sending stones|xdmg	9874e6
+named:sentinel shield|xdmg	650615
+named:serpent venom|xdmg	6204ac
+named:set of gold nesting dolls|xdmg	59ee67
+named:sheep|xdmg	2f4624
+named:shield of expression|xdmg	be83c6
+named:shield of missile attraction|xdmg	88d20d
+named:shield of the cavalier|xdmg	726525
+named:silk|xdmg	64fcf6
+named:silk vestments with gold embroidery|xdmg	edffec
+named:silver|xdmg	48c33a
+named:silver and gold brooch|xdmg	172755
+named:silver bar (2-pound)|xdmg	154cb2
+named:silver bar (5-pound)|xdmg	c4ec01
+named:silver chalice set with moonstones|xdmg	66fb83
+named:silver dragon scale mail|xdmg	acf6a9
+named:silver ewer|xdmg	bcbd1d
+named:silver necklace with a gemstone pendant|xdmg	fd713e
+named:slippers of spider climbing|xdmg	9219b9
+named:smoke grenade|xdmg	872587
+named:sovereign glue|xdmg	db51a8
+named:spell scroll (cantrip)|xdmg	6c1e38
+named:spell scroll (level 1)|xdmg	d5b4b2
+named:spell scroll (level 2)|xdmg	2a8bb5
+named:spell scroll (level 3)|xdmg	186411
+named:spell scroll (level 4)|xdmg	af12f8
+named:spell scroll (level 5)|xdmg	babb99
+named:spell scroll (level 6)|xdmg	110260
+named:spell scroll (level 7)|xdmg	b49fc3
+named:spell scroll (level 8)|xdmg	81d8cf
+named:spell scroll (level 9)|xdmg	1deaa3
+named:spellguard shield|xdmg	04ac05
+named:sphere of annihilation|xdmg	89bf7b
+named:spinel|xdmg	6943ef
+named:spirit board|xdmg	d88448
+named:staff of adornment|xdmg	f907bf
+named:staff of birdcalls|xdmg	86af6a
+named:staff of charming|xdmg	d2d797
+named:staff of fire|xdmg	da5634
+named:staff of flowers|xdmg	8f6fe5
+named:staff of frost|xdmg	9bf1e3
+named:staff of healing|xdmg	216fa5
+named:staff of power|xdmg	064775
+named:staff of striking|xdmg	af6307
+named:staff of swarming insects|xdmg	4bcbb0
+named:staff of the adder|xdmg	c52841
+named:staff of the magi|xdmg	41ff90
+named:staff of the python|xdmg	d215aa
+named:staff of the woodlands|xdmg	da7df0
+named:staff of thunder and lightning|xdmg	188224
+named:staff of withering|xdmg	9b21b1
+named:star rose quartz|xdmg	95229f
+named:star ruby|xdmg	df8ae3
+named:star sapphire|xdmg	008902
+named:stone of controlling earth elementals|xdmg	91b973
+named:stone of good luck|xdmg	79599a
+named:sun blade|xdmg	f912bc
+named:sword of answering|xdmg	6da70c
+named:sword of kas|xdmg	82b992
+named:talisman of pure good|xdmg	fe9cb0
+named:talisman of the sphere|xdmg	8e9d3e
+named:talisman of ultimate evil|xdmg	e1b51b
+named:talking doll|xdmg	441d97
+named:tankard of sobriety|xdmg	35b8fd
+named:tentacle rod|xdmg	aa5c6d
+named:thunderous greatclub|xdmg	1a6a5a
+named:tiger eye|xdmg	ae1819
+named:tome of clear thought|xdmg	a25330
+named:tome of leadership and influence|xdmg	f77555
+named:tome of the stilled tongue|xdmg	b56173
+named:tome of understanding|xdmg	460695
+named:topaz|xdmg	9f40ca
+named:torpor|xdmg	474658
+named:tourmaline|xdmg	83c0ca
+named:trident of fish command|xdmg	3b5112
+named:truth serum|xdmg	5ab76f
+named:turquoise|xdmg	9aefbb
+named:universal solvent|xdmg	b43432
+named:veteran's cane|xdmg	28966d
+named:wand of binding|xdmg	4c825f
+named:wand of conducting|xdmg	74ae36
+named:wand of enemy detection|xdmg	4abedc
+named:wand of fear|xdmg	8f4e29
+named:wand of fireballs|xdmg	7f0970
+named:wand of lightning bolts|xdmg	d54c35
+named:wand of magic detection|xdmg	c4e721
+named:wand of magic missiles|xdmg	fabdb2
+named:wand of orcus|xdmg	23bd1e
+named:wand of paralysis|xdmg	869227
+named:wand of polymorph|xdmg	74ec9b
+named:wand of pyrotechnics|xdmg	35fe12
+named:wand of secrets|xdmg	bb03cb
+named:wand of web|xdmg	061fb2
+named:wand of wonder|xdmg	66efcb
+named:wave|xdmg	b7f730
+named:well of many worlds|xdmg	6d8e23
+named:well-made tapestry that is 10 feet by 10 feet|xdmg	7c8570
+named:wheat|xdmg	e15dd3
+named:whelm|xdmg	a1f03e
+named:white dragon scale mail|xdmg	150ade
+named:wind fan|xdmg	52e841
+named:winged boots|xdmg	e761cd
+named:wings of flying|xdmg	554d99
+named:wyvern poison|xdmg	c684f1
+named:yellow sapphire|xdmg	672d79
+named:zircon|xdmg	217501
+base:antimatter rifle|xdmg	f74742
+base:automatic rifle|xdmg	334fdd
+base:energy cell|xdmg	c62e3e
+base:hunting rifle|xdmg	7f98b4
+base:laser pistol|xdmg	0eb87d
+base:laser rifle|xdmg	78c59a
+base:revolver|xdmg	6a536b
+base:semiautomatic pistol|xdmg	241dd1
+base:shotgun|xdmg	d121c8
+family:+1 ammunition|xdmg	9c16d5
+family:+1 armor|xdmg	05c892
+family:+1 shield (*)|xdmg	28666c
+family:+1 weapon|xdmg	328882
+family:+2 ammunition|xdmg	4aef1d
+family:+2 armor|xdmg	886919
+family:+2 shield (*)|xdmg	e6d453
+family:+2 weapon|xdmg	679bae
+family:+3 ammunition|xdmg	b36507
+family:+3 armor|xdmg	76a6a3
+family:+3 shield (*)|xdmg	8fa418
+family:+3 weapon|xdmg	49a0ad
+family:adamantine armor|xdmg	83b7f7
+family:adamantine weapon|xdmg	e52fcc
+family:ammunition of slaying|xdmg	2b6f25
+family:armor of acid resistance|xdmg	3bb77c
+family:armor of cold resistance|xdmg	f80a7f
+family:armor of fire resistance|xdmg	fb8cf8
+family:armor of force resistance|xdmg	5b7428
+family:armor of gleaming|xdmg	356444
+family:armor of lightning resistance|xdmg	03119e
+family:armor of necrotic resistance|xdmg	8f9a73
+family:armor of poison resistance|xdmg	e5d9f1
+family:armor of psychic resistance|xdmg	53d7e0
+family:armor of radiant resistance|xdmg	6f6410
+family:armor of thunder resistance|xdmg	f29ea7
+family:armor of vulnerability (bludgeoning)|xdmg	473ab2
+family:armor of vulnerability (piercing)|xdmg	b7ae8a
+family:armor of vulnerability (slashing)|xdmg	f96553
+family:berserker axe|xdmg	8bfd8c
+family:cast-off armor|xdmg	a17e9f
+family:dancing sword|xdmg	23016b
+family:defender|xdmg	61e169
+family:demon armor|xdmg	2efe27
+family:dragon slayer|xdmg	a0887d
+family:dwarven plate|xdmg	68c19c
+family:efreeti chain|xdmg	5d9223
+family:elven chain|xdmg	29d074
+family:energy bow|xdmg	95846d
+family:enspelled armor (cantrip)|xdmg	fd483e
+family:enspelled armor (level 1)|xdmg	392674
+family:enspelled armor (level 2)|xdmg	36f6eb
+family:enspelled armor (level 3)|xdmg	d4ad9e
+family:enspelled armor (level 4)|xdmg	9c9433
+family:enspelled armor (level 5)|xdmg	52e74c
+family:enspelled armor (level 6)|xdmg	7a5bd4
+family:enspelled armor (level 7)|xdmg	982677
+family:enspelled armor (level 8)|xdmg	fd669e
+family:enspelled weapon (cantrip)|xdmg	82a941
+family:enspelled weapon (level 1)|xdmg	c7a271
+family:enspelled weapon (level 2)|xdmg	049e5c
+family:enspelled weapon (level 3)|xdmg	a669bd
+family:enspelled weapon (level 4)|xdmg	cff379
+family:enspelled weapon (level 5)|xdmg	38da79
+family:enspelled weapon (level 6)|xdmg	be9aad
+family:enspelled weapon (level 7)|xdmg	8b1779
+family:enspelled weapon (level 8)|xdmg	b14dc9
+family:executioner's axe|xdmg	54927a
+family:flame tongue|xdmg	59e1e2
+family:frost brand|xdmg	8a294e
+family:giant slayer|xdmg	d28e79
+family:hammer of thunderbolts|xdmg	331dde
+family:holy avenger|xdmg	222600
+family:luck blade|xdmg	0d3969
+family:mariner's armor|xdmg	0a4354
+family:mithral armor|xdmg	a25fb0
+family:moon-touched sword|xdmg	d86389
+family:moonblade|xdmg	847ac1
+family:nine lives stealer|xdmg	42a4fc
+family:oathbow|xdmg	d06ce0
+family:plate armor of etherealness (*)|xdmg	42b02c
+family:silvered weapon|xdmg	479e45
+family:smoldering armor|xdmg	58c37f
+family:sword of life stealing|xdmg	540d09
+family:sword of sharpness|xdmg	3ff442
+family:sword of vengeance|xdmg	8036f3
+family:sword of wounding|xdmg	b29d11
+family:sylvan talon|xdmg	2a4976
+family:vicious weapon|xdmg	c291cb
+family:vorpal sword|xdmg	4dd7ed
+family:walloping ammunition|xdmg	da7d5a
+family:weapon of warning|xdmg	9d7687
+group:armor of resistance|xdmg	323d42
+group:armor of vulnerability|xdmg	6de5b5
+group:bag of tricks|xdmg	d71b82
+group:belt of giant strength|xdmg	8fab1c
+group:carpet of flying|xdmg	2a2a72
+group:dragon scale mail|xdmg	babb53
+group:elemental gem|xdmg	74e225
+group:enspelled armor|xdmg	9c7b47
+group:enspelled staff|xdmg	f64e65
+group:enspelled weapon|xdmg	0cc5a2
+group:eye and hand of vecna|xdmg	035f2f
+group:figurine of wondrous power|xdmg	38831f
+group:horn of valhalla|xdmg	45849e
+group:instrument of the bards|xdmg	6c1527
+group:ioun stone|xdmg	5826b6
+group:manual of golems|xdmg	b8ef80
+group:potion of giant strength|xdmg	ce3d0d
+group:potion of resistance|xdmg	a49038
+group:potions of healing|xdmg	59d651
+group:quaal's feather token|xdmg	928cd7
+group:ring of elemental command|xdmg	05bf66
+group:ring of resistance|xdmg	3f2152
+group:rod of the pact keeper|xdmg	f431e7
+group:scroll of protection|xdmg	de5be1
+group:scroll of titan summoning|xdmg	e58c01
+group:spell scroll|xdmg	08e3c4
+group:wand of the war mage|xdmg	4d54b7
+group:wraps of unarmed power|xdmg	e6b9db
+specific:+1 ammunition|xdmg>*	d78701	6 pairs
+specific:+1 armor|xdmg>*	232b4b	12 pairs
+specific:+1 shield (*)|xdmg>*	035ccb	1 pairs
+specific:+1 weapon|xdmg>*	803c75	51 pairs
+specific:+2 ammunition|xdmg>*	d78701	6 pairs
+specific:+2 armor|xdmg>*	232b4b	12 pairs
+specific:+2 shield (*)|xdmg>*	035ccb	1 pairs
+specific:+2 weapon|xdmg>*	803c75	51 pairs
+specific:+3 ammunition|xdmg>*	d78701	6 pairs
+specific:+3 armor|xdmg>*	232b4b	12 pairs
+specific:+3 shield (*)|xdmg>*	035ccb	1 pairs
+specific:+3 weapon|xdmg>*	803c75	51 pairs
+specific:adamantine armor|xdmg>*	a25e90	8 pairs
+specific:adamantine weapon|xdmg>*	9ed68c	34 pairs
+specific:ammunition of slaying|xdmg>*	d78701	6 pairs
+specific:armor of acid resistance|xdmg>*	232b4b	12 pairs
+specific:armor of cold resistance|xdmg>*	232b4b	12 pairs
+specific:armor of fire resistance|xdmg>*	232b4b	12 pairs
+specific:armor of force resistance|xdmg>*	232b4b	12 pairs
+specific:armor of gleaming|xdmg>*	232b4b	12 pairs
+specific:armor of lightning resistance|xdmg>*	232b4b	12 pairs
+specific:armor of necrotic resistance|xdmg>*	232b4b	12 pairs
+specific:armor of poison resistance|xdmg>*	232b4b	12 pairs
+specific:armor of psychic resistance|xdmg>*	232b4b	12 pairs
+specific:armor of radiant resistance|xdmg>*	232b4b	12 pairs
+specific:armor of thunder resistance|xdmg>*	232b4b	12 pairs
+specific:armor of vulnerability (bludgeoning)|xdmg>*	232b4b	12 pairs
+specific:armor of vulnerability (piercing)|xdmg>*	232b4b	12 pairs
+specific:armor of vulnerability (slashing)|xdmg>*	232b4b	12 pairs
+specific:berserker axe|xdmg>*	2014a6	3 pairs
+specific:cast-off armor|xdmg>*	232b4b	12 pairs
+specific:dancing sword|xdmg>*	34a18d	6 pairs
+specific:defender|xdmg>*	13f429	28 pairs
+specific:demon armor|xdmg>*	232b4b	12 pairs
+specific:dragon slayer|xdmg>*	cd7ff7	53 pairs
+specific:dwarven plate|xdmg>*	c0d666	2 pairs
+specific:efreeti chain|xdmg>*	e8a822	2 pairs
+specific:elven chain|xdmg>*	e8a822	2 pairs
+specific:energy bow|xdmg>*	3b0a7e	2 pairs
+specific:enspelled armor (cantrip)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 1)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 2)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 3)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 4)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 5)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 6)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 7)|xdmg>*	232b4b	12 pairs
+specific:enspelled armor (level 8)|xdmg>*	232b4b	12 pairs
+specific:enspelled weapon (cantrip)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 1)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 2)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 3)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 4)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 5)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 6)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 7)|xdmg>*	cd7ff7	53 pairs
+specific:enspelled weapon (level 8)|xdmg>*	cd7ff7	53 pairs
+specific:executioner's axe|xdmg>*	394297	4 pairs
+specific:flame tongue|xdmg>*	13f429	28 pairs
+specific:frost brand|xdmg>*	2f5201	6 pairs
+specific:giant slayer|xdmg>*	cd7ff7	53 pairs
+specific:hammer of thunderbolts|xdmg>*	2ed6e7	2 pairs
+specific:holy avenger|xdmg>*	cd7ff7	53 pairs
+specific:luck blade|xdmg>*	f84503	7 pairs
+specific:mariner's armor|xdmg>*	232b4b	12 pairs
+specific:mithral armor|xdmg>*	a25e90	8 pairs
+specific:moon-touched sword|xdmg>*	34a18d	6 pairs
+specific:moonblade|xdmg>*	ae6446	5 pairs
+specific:nine lives stealer|xdmg>*	cd7ff7	53 pairs
+specific:oathbow|xdmg>*	3b0a7e	2 pairs
+specific:plate armor of etherealness (*)|xdmg>*	c0d666	2 pairs
+specific:silvered weapon|xdmg>*	cd7ff7	53 pairs
+specific:smoldering armor|xdmg>*	232b4b	12 pairs
+specific:sword of life stealing|xdmg>*	2f5201	6 pairs
+specific:sword of sharpness|xdmg>*	67fddb	4 pairs
+specific:sword of vengeance|xdmg>*	2f5201	6 pairs
+specific:sword of wounding|xdmg>*	2f5201	6 pairs
+specific:sylvan talon|xdmg>*	bf7ce9	6 pairs
+specific:vicious weapon|xdmg>*	cd7ff7	53 pairs
+specific:vorpal sword|xdmg>*	67fddb	4 pairs
+specific:walloping ammunition|xdmg>*	d78701	6 pairs
+specific:weapon of warning|xdmg>*	cd7ff7	53 pairs
+support:items-base.json#itemProperty:AF	d155ae	other
+support:items-base.json#itemProperty:BF	72461a	other
+support:items-base.json#itemProperty:RLD	85958a	other
+support:items-base.json#itemType:Treasure (Art Object)	08d1e5	other
+support:items-base.json#itemType:Treasure (Gemstone)	9deaeb	other
+support:items-base.json#itemType:Ammunition	edb703	other
+support:items-base.json#itemType:Explosive	1d42fc	other
+support:items-base.json#itemType:Generic Variant	a37eb9	other
+support:items-base.json#itemType:Rod	ff7182	other
+support:items-base.json#itemType:Ring	e64929	other
+support:items-base.json#itemType:Trade Bar	c6f6d9	other
+support:items-base.json#itemType:Trade Good	13bc86	other
+support:items-base.json#itemType:Wand	40eacd	other
+support:items-base.json#itemEntry:Armor of Resistance	15009e	other
+support:items-base.json#itemEntry:Dragon Scale Mail	e7aac6	other
+support:items-base.json#itemEntry:Grenade	ef013c	other
+support:items-base.json#itemEntry:Ioun Stone	635d67	other
+support:items-base.json#itemEntry:Potion of Resistance	fbe3d6	other
+support:items-base.json#itemEntry:Ring of Resistance	f3bca4	other
+support:items-base.json#itemEntry:Scroll of Protection	8f54b6	other
+[PHB]
+named:abacus|phb	67ef5e	book
+named:acid (vial)|phb	eb6c49	book
+named:alchemist's fire (flask)|phb	4c39ea	book
+named:ale (gallon)|phb	c5061b	book
+named:ale (mug)|phb	0a162b	book
+named:amulet|phb	6733d2	book
+named:antitoxin (vial)|phb	3f87a0	book
+named:backpack|phb	386618	book
+named:ball bearing|phb	820058	book
+named:ball bearings (bag of 1,000)|phb	c073b1	book
+named:barrel|phb	ec2508	book
+named:basic poison (vial)|phb	40b620	book
+named:basket|phb	2ffc4b	book
+named:bedroll|phb	7cbdfd	book
+named:bell|phb	5a8f52	book
+named:bit and bridle|phb	b1c190	book
+named:blanket|phb	4b2cab	book
+named:block and tackle|phb	4e2026	book
+named:book|phb	1184a4	book
+named:bucket|phb	715d2c	book
+named:bullseye lantern|phb	ba3e4e	book
+named:burglar's pack|phb	7500ac	book
+named:caltrop|phb	91d70b	book
+named:caltrops (bag of 20)|phb	e525df	book
+named:camel|phb	7cfc74	book
+named:candle|phb	e17fa6	book
+named:canvas (1 sq. yd.)|phb	750bba	book
+named:carriage|phb	5b8eac	book
+named:cart|phb	030e0a	book
+named:chain (10 feet)|phb	00f49b	book
+named:chalk (1 piece)|phb	9ee33c	book
+named:chariot|phb	cc8421	book
+named:chest|phb	38b883	book
+named:chicken|phb	15d4d3	book
+named:chunk of meat|phb	bafddc	book
+named:cinnamon|phb	6af7e4	book
+named:climber's kit|phb	d803e8	book
+named:cloves|phb	1f702e	book
+named:common clothes|phb	bb96f1	book
+named:common wine (pitcher)|phb	333f13	book
+named:component pouch|phb	f62293	book
+named:copper|phb	ed691e	book
+named:copper (cp)|phb	8e3c06	book
+named:costume clothes|phb	ffa066	book
+named:cotton cloth (1 sq. yd.)|phb	f7f2a0	book
+named:cow|phb	452023	book
+named:crossbow bolt case|phb	1155f5	book
+named:crowbar|phb	19d904	book
+named:dice set|phb	000026	book
+named:diplomat's pack|phb	8bfddf	book
+named:disguise kit|phb	d4a7ce	book
+named:donkey|phb	9418da	book
+named:draft horse|phb	4a17e7	book
+named:dragonchess set|phb	ea0400	book
+named:dungeoneer's pack|phb	2cf654	book
+named:electrum (ep)|phb	bf8a4f	book
+named:elephant|phb	918902	book
+named:emblem|phb	cebb78	book
+named:entertainer's pack|phb	e537b4	book
+named:exotic saddle|phb	3eb0b9	book
+named:explorer's pack|phb	1c5ef1	book
+named:feed (per day)|phb	ab77b6	book
+named:fine clothes|phb	87cf2e	book
+named:fine wine (bottle)|phb	93fe06	book
+named:fishing tackle|phb	98a398	book
+named:flask|phb	429161	book
+named:flour|phb	95735e	book
+named:forgery kit|phb	661512	book
+named:ginger|phb	171d57	book
+named:glass bottle|phb	b71a59	book
+named:goat|phb	411929	book
+named:gold|phb	01f3fe	book
+named:gold (gp)|phb	849f46	book
+named:grappling hook|phb	2c4079	book
+named:hammer|phb	9b5b4b	book
+named:healer's kit|phb	9e67f4	book
+named:hempen rope (50 feet)|phb	7ce6f4	book
+named:herbalism kit|phb	1670b4	book
+named:holy water (flask)|phb	3c1165	book
+named:hooded lantern|phb	fe7e71	book
+named:hourglass|phb	86de1c	book
+named:hunk of cheese|phb	290b6e	book
+named:hunting trap|phb	b8dc8f	book
+named:ink (1-ounce bottle)|phb	a0559d	book
+named:ink pen|phb	c23dde	book
+named:iron|phb	73c8af	book
+named:iron pot|phb	949e2e	book
+named:iron spike|phb	c24c5d	book
+named:iron spikes (10)|phb	216d68	book
+named:jug|phb	8a9ed1	book
+named:ladder (10-foot)|phb	b0d602	book
+named:lamp|phb	cba317	book
+named:linen (1 sq. yd.)|phb	e087d5	book
+named:loaf of bread|phb	4bbc3b	book
+named:lock|phb	93b1da	book
+named:magnifying glass|phb	084b03	book
+named:manacles|phb	fdf8da	book
+named:map or scroll case|phb	b47c1d	book
+named:mastiff|phb	38f9e4	book
+named:merchant's scale|phb	bf61bf	book
+named:mess kit|phb	03c78d	book
+named:military saddle|phb	36eecd	book
+named:miner's pick|phb	165580	book
+named:mule|phb	6e6b3a	book
+named:navigator's tools|phb	e52ed4	book
+named:oil (flask)|phb	6800f3	book
+named:ox|phb	127fde	book
+named:pack saddle|phb	3782ee	book
+named:paper (one sheet)|phb	16e9a8	book
+named:parchment (one sheet)|phb	0ec568	book
+named:pepper|phb	9eaab3	book
+named:perfume (vial)|phb	abd0b4	book
+named:pig|phb	78ee2c	book
+named:pitcher|phb	c2e7f9	book
+named:piton|phb	8b23d2	book
+named:platinum|phb	668ea8	book
+named:platinum (pp)|phb	cee59c	book
+named:playing card set|phb	62f622	book
+named:poisoner's kit|phb	b6f569	book
+named:pole (10-foot)|phb	97eae9	book
+named:pony|phb	0eaf06	book
+named:portable ram|phb	d0c19b	book
+named:pouch|phb	84fa7d	book
+named:priest's pack|phb	4bbae8	book
+named:quiver|phb	823003	book
+named:rations (1 day)|phb	f2a7c5	book
+named:reliquary|phb	472e64	book
+named:riding horse|phb	72feb4	book
+named:riding saddle|phb	8e3303	book
+named:robes|phb	466080	book
+named:sack|phb	45caba	book
+named:saddlebags|phb	cdbb82	book
+named:saffron|phb	c301ba	book
+named:salt|phb	63b944	book
+named:scholar's pack|phb	b43fba	book
+named:sealing wax|phb	00ec98	book
+named:sheep|phb	5f16b3	book
+named:shovel|phb	98a1e8	book
+named:signal whistle|phb	7a4754	book
+named:signet ring|phb	7019c1	book
+named:silk (1 sq. yd.)|phb	ab5b77	book
+named:silk rope (50 feet)|phb	fe1d08	book
+named:silver|phb	ea9957	book
+named:silver (sp)|phb	b52aad	book
+named:sled|phb	3c5b9b	book
+named:sledgehammer|phb	f11798	book
+named:soap|phb	f9ec8c	book
+named:spellbook|phb	7ff7c4	book
+named:sprig of mistletoe|phb	f985b7	book
+named:spyglass|phb	e00368	book
+named:stabling (per day)|phb	9d621c	book
+named:steel mirror|phb	ff7a6e	book
+named:tankard|phb	14dcd0	book
+named:thieves' tools|phb	2431ed	book
+named:three-dragon ante set|phb	39514a	book
+named:tinderbox|phb	aa554e	book
+named:torch|phb	8a266c	book
+named:totem|phb	2fb17d	book
+named:traveler's clothes|phb	ab9c50	book
+named:trinket|phb	dbe2bd	book
+named:two-person tent|phb	0e8da5	book
+named:vial|phb	3c21ad	book
+named:wagon|phb	a23e51	book
+named:warhorse|phb	edbe1d	book
+named:waterskin|phb	63acde	book
+named:wheat|phb	18faaa	book
+named:whetstone|phb	2e8646	book
+named:yew wand|phb	32620a	book
+base:alchemist's supplies|phb	2c4d54	book
+base:arrow|phb	7199c9	book
+base:arrows (20)|phb	1ffb80	book
+base:bagpipes|phb	9f3ac4	book
+base:battleaxe|phb	33d0e4	book
+base:blowgun|phb	b6037e	book
+base:blowgun needle|phb	7865ad	book
+base:blowgun needles (50)|phb	8636d3	book
+base:breastplate|phb	bb1e21	book
+base:brewer's supplies|phb	0d53e3	book
+base:calligrapher's supplies|phb	c54430	book
+base:carpenter's tools|phb	0c7576	book
+base:cartographer's tools|phb	fee05e	book
+base:chain mail|phb	ac3172	book
+base:chain shirt|phb	88eea3	book
+base:club|phb	9fc363	book
+base:cobbler's tools|phb	06c499	book
+base:cook's utensils|phb	df49c7	book
+base:crossbow bolt|phb	f44687	book
+base:crossbow bolts (20)|phb	74354e	book
+base:crystal|phb	19b272	book
+base:dagger|phb	5e5db2	book
+base:dart|phb	7abcaa	book
+base:drum|phb	7d5da6	book
+base:dulcimer|phb	e1de8e	book
+base:flail|phb	abea4c	book
+base:flute|phb	b45a1b	book
+base:glaive|phb	a601e2	book
+base:glassblower's tools|phb	3d12a1	book
+base:greataxe|phb	4ab2ce	book
+base:greatclub|phb	a90018	book
+base:greatsword|phb	c0298f	book
+base:halberd|phb	c070c3	book
+base:half plate armor|phb	ef806d	book
+base:hand crossbow|phb	b8cfb8	book
+base:handaxe|phb	8fca4c	book
+base:heavy crossbow|phb	b91d62	book
+base:hide armor|phb	0a0417	book
+base:horn|phb	9187f9	book
+base:javelin|phb	5ef87e	book
+base:jeweler's tools|phb	2eef0c	book
+base:lance|phb	ff3906	book
+base:leather armor|phb	4e49d8	book
+base:leatherworker's tools|phb	5b3626	book
+base:light crossbow|phb	98bec9	book
+base:light hammer|phb	ae85bd	book
+base:longbow|phb	499731	book
+base:longsword|phb	f54293	book
+base:lute|phb	2a7098	book
+base:lyre|phb	5e1795	book
+base:mace|phb	0825ad	book
+base:mason's tools|phb	00a437	book
+base:maul|phb	e3ad6a	book
+base:morningstar|phb	fd0e1a	book
+base:net|phb	53e541	book
+base:orb|phb	9ae7ba	book
+base:padded armor|phb	71be0d	book
+base:painter's supplies|phb	bfef4c	book
+base:pan flute|phb	1fea73	book
+base:pike|phb	0ce8a5	book
+base:plate armor|phb	5b11d4	book
+base:potter's tools|phb	699fbd	book
+base:quarterstaff|phb	8af0f7	book
+base:rapier|phb	5de54c	book
+base:ring mail|phb	84c966	book
+base:rod|phb	6b922a	book
+base:scale mail|phb	64d50d	book
+base:scimitar|phb	cb53e1	book
+base:shawm|phb	ff8497	book
+base:shield|phb	1e58f8	book
+base:shortbow|phb	0a0954	book
+base:shortsword|phb	fd262b	book
+base:sickle|phb	8571ea	book
+base:sling|phb	74c68b	book
+base:sling bullet|phb	b06644	book
+base:sling bullets (20)|phb	7776db	book
+base:smith's tools|phb	313778	book
+base:spear|phb	dab6b6	book
+base:splint armor|phb	9ac5de	book
+base:staff|phb	3d0bb9	book
+base:studded leather armor|phb	a9473e	book
+base:tinker's tools|phb	fa436d	book
+base:trident|phb	5e5725	book
+base:viol|phb	4409ab	book
+base:wand|phb	571950	book
+base:war pick|phb	174654	book
+base:warhammer|phb	cbc9b7	book
+base:weaver's tools|phb	0afad3	book
+base:whip|phb	4edb82	book
+base:woodcarver's tools|phb	e1a94b	book
+base:wooden staff|phb	0cd09d	book
+family:barding|phb	b85807	book
+family:silvered ammunition|phb	f968de	book
+family:silvered weapon|phb	5b9fee	book
+group:arcane focus|phb	f198bd	book
+group:artisan's tools|phb	d96456	book
+group:druidic focus|phb	867e8f	book
+group:gaming set|phb	0979bc	book
+group:holy symbol|phb	bbe8eb	book
+group:musical instrument|phb	6fe4ee	book
+specific:barding|phb>*	de23cc	13 pairs
+specific:silvered ammunition|phb>*	a259ce	5 pairs
+specific:silvered weapon|phb>*	72f46e	51 pairs
+support:items-base.json#itemProperty:2H	fa97b7	other
+support:items-base.json#itemProperty:A	bbcf10	other
+support:items-base.json#itemProperty:F	a5a2f6	other
+support:items-base.json#itemProperty:H	22eec3	other
+support:items-base.json#itemProperty:L	c2b6ed	other
+support:items-base.json#itemProperty:LD	05db1f	other
+support:items-base.json#itemProperty:R	3ebfdb	other
+support:items-base.json#itemProperty:special	71ad04	other
+support:items-base.json#itemProperty:T	37c679	other
+support:items-base.json#itemProperty:V	7d4b03	other
+support:items-base.json#itemType:Treasure (Coinage)	ced90a	other
+support:items-base.json#itemType:Ammunition	0cb398	other
+support:items-base.json#itemType:Artisan's Tools	93c0df	other
+support:items-base.json#itemType:Food and Drink	aa10d2	other
+support:items-base.json#itemType:Adventuring Gear	56c5e2	other
+support:items-base.json#itemType:Gaming Set	e01990	other
+support:items-base.json#itemType:Heavy Armor	a4ef32	other
+support:items-base.json#itemType:Instrument	c5f17e	other
+support:items-base.json#itemType:Light Armor	ad66f4	other
+support:items-base.json#itemType:Melee Weapon	409c2d	other
+support:items-base.json#itemType:Medium Armor	76518e	other
+support:items-base.json#itemType:Mount	bb3f28	other
+support:items-base.json#itemType:Other	319c48	other
+support:items-base.json#itemType:Potion	163e3b	other
+support:items-base.json#itemType:Ranged Weapon	0475e5	other
+support:items-base.json#itemType:Shield	44bdf6	other
+support:items-base.json#itemType:Spellcasting Focus	2c964a	other
+support:items-base.json#itemType:Tool	838c84	other
+support:items-base.json#itemType:Tack and Harness	f5c63b	other
+support:items-base.json#itemType:Trade Good	5b8d27	other
+support:items-base.json#itemType:Vehicle (Land)	523e0d	other
+[IDRotF]
+named:abracadabrus|idrotf	2a6d68
+named:axe beak|idrotf	003c6f	reprinted
+named:cauldron of plenty|idrotf	bbed3e
+named:clothing, cold weather|idrotf	e1cee1
+named:crampons|idrotf	c8d959
+named:dogsled|idrotf	e894c1
+named:hook of fisher's delight|idrotf	c2cabc
+named:icewind dale trinket|idrotf	442e11
+named:iron ball|idrotf	162550
+named:lantern of tracking (aberrations)|idrotf	fa6c0e
+named:lantern of tracking (celestials)|idrotf	270f1e
+named:lantern of tracking (constructs)|idrotf	174165
+named:lantern of tracking (dragons)|idrotf	5051c5
+named:lantern of tracking (elementals)|idrotf	22cf01
+named:lantern of tracking (fey)|idrotf	4b3467
+named:lantern of tracking (fiends)|idrotf	db451f
+named:lantern of tracking (giants)|idrotf	371ea8
+named:lantern of tracking (monstrosities)|idrotf	540926
+named:lantern of tracking (undead)|idrotf	32f1be
+named:orc stone|idrotf	f72fad
+named:professor skant|idrotf	cbf7f2
+named:psi crystal|idrotf	d60841
+named:scroll of tarrasque summoning|idrotf	145809	reprinted
+named:scroll of the comet|idrotf	74124c
+named:shield guardian amulet|idrotf	3f90bd
+named:sled dog|idrotf	4ce3ad	reprinted
+named:snowshoes|idrotf	94699c
+named:the codicil of white|idrotf	ba2939
+named:the incantations of iriolarthas|idrotf	d77f15
+named:thermal cube|idrotf	0bf4a6
+named:ythryn mythallar|idrotf	a52c29
+group:lantern of tracking|idrotf	5976c8
+[CoA]
+named:accounting and valuation of all things|coa	eebde4
+named:amulet of appearance|coa	dbf25e
+named:amulet of betrayal|coa	a78fbc
+named:amulet of duplicity|coa	47a808
+named:amulet of the inferno|coa	de51d2
+named:bracers of asmodeus|coa	fe7c00
+named:canian fork|coa	b4a772
+named:condensed order|coa	26a2cb
+named:gauntlets of rage|coa	d258ee
+named:infernal amulet|coa	c6ffdf
+named:infernal plate armor|coa	f0debc
+named:knife of stolen resistance|coa	508e65
+named:ranseur of torture|coa	b9d7e4
+named:ring of collecting|coa	4ec27a
+named:ring of the copycat|coa	8c6920
+named:ring of treachery|coa	6d4280
+named:ruby rod of asmodeus|coa	6624cb
+named:sage's mirror|coa	a38b62
+named:scourge of shadow|coa	2f42b1
+named:skull of selfish knowledge|coa	78e94a
+named:true-ice shards (dagger)|coa	f3f807
+named:true-ice shards (rapier)|coa	b043da
+named:vial of greed|coa	257285
+named:wrought-iron tower|coa	f71edc
+family:demonbone polearm|coa	26f02e
+family:stygian spear|coa	ded59b
+family:sword of retribution|coa	7b649b
+family:weapon of agonizing paralysis|coa	21e0cf
+group:true-ice shards|coa	1d29e1
+specific:demonbone polearm|coa>*	9f3994	2 pairs
+specific:stygian spear|coa>*	9608bb	2 pairs
+specific:sword of retribution|coa>*	34a18d	6 pairs
+specific:weapon of agonizing paralysis|coa>*	d379f5	32 pairs
+[XPHB]
+named:acid|xphb	94f4c4
+named:airship|xphb	cc5042
+named:alchemist's fire|xphb	7b1c0f
+named:ale (mug)|xphb	854172
+named:amulet|xphb	aeab4b
+named:antitoxin|xphb	b2af3d
+named:backpack|xphb	2072ca
+named:ball bearings|xphb	6b2a92
+named:barrel|xphb	23e36e
+named:basic poison|xphb	1d11e9
+named:basket|xphb	0bb9cf
+named:bedroll|xphb	508ed7
+named:bell|xphb	d7b638
+named:blanket|xphb	5e2456
+named:block and tackle|xphb	3a4f69
+named:book|xphb	b7f782
+named:bread (loaf)|xphb	ced00c
+named:bucket|xphb	37377a
+named:bullseye lantern|xphb	0755c7
+named:burglar's pack|xphb	2ef159
+named:caltrops|xphb	d1cdbf
+named:camel|xphb	7559ac
+named:candle|xphb	487070
+named:carriage|xphb	36e986
+named:cart|xphb	4896d1
+named:chain|xphb	d23c17
+named:chariot|xphb	a8dd9e
+named:cheese (wedge)|xphb	4e5de2
+named:chest|xphb	4d1810
+named:climber's kit|xphb	9a0b12
+named:common wine (bottle)|xphb	2a8a82
+named:component pouch|xphb	036778
+named:costume|xphb	659edc
+named:crossbow bolt case|xphb	e6de4d
+named:crowbar|xphb	d6111c
+named:dice set|xphb	c8f020
+named:diplomat's pack|xphb	7d667d
+named:disguise kit|xphb	ecbf30
+named:draft horse|xphb	f5a21b
+named:dragonchess set|xphb	18a25a
+named:dungeoneer's pack|xphb	71034b
+named:elephant|xphb	0b97b2
+named:emblem|xphb	c47706
+named:entertainer's pack|xphb	3d3ec0
+named:exotic saddle|xphb	bf6d06
+named:explorer's pack|xphb	190d47
+named:feed (per day)|xphb	8b041c
+named:fine clothes|xphb	5d1e86
+named:fine wine (bottle)|xphb	3556f1
+named:flask|xphb	0eb1b5
+named:forgery kit|xphb	f63ebd
+named:galley|xphb	cbb37b
+named:glass bottle|xphb	d97bc8
+named:grappling hook|xphb	8f755b
+named:healer's kit|xphb	97efbb
+named:herbalism kit|xphb	8f875e
+named:holy water|xphb	68d43b
+named:hooded lantern|xphb	140830
+named:hunting trap|xphb	6bb8c4
+named:ink|xphb	217786
+named:ink pen|xphb	030014
+named:iron pot|xphb	76092e
+named:iron spike|xphb	aa6757
+named:iron spikes|xphb	645879
+named:jug|xphb	de9896
+named:keelboat|xphb	a158e9
+named:ladder|xphb	af868e
+named:lamp|xphb	ba1019
+named:lock|xphb	23109e
+named:longship|xphb	24322c
+named:magnifying glass|xphb	aa953f
+named:manacles|xphb	0cfa71
+named:map|xphb	16354b
+named:map or scroll case|xphb	b20179
+named:mastiff|xphb	f8b3b1
+named:military saddle|xphb	083a1e
+named:mirror|xphb	379ad1
+named:mule|xphb	050770
+named:navigator's tools|xphb	b09d7e
+named:net|xphb	c02bcc
+named:oil|xphb	71caaa
+named:paper|xphb	c64b16
+named:parchment|xphb	3f385a
+named:perfume|xphb	2cd43c
+named:playing cards|xphb	c3e951
+named:poisoner's kit|xphb	55b0d0
+named:pole|xphb	7355d5
+named:pony|xphb	eadcd3
+named:portable ram|xphb	7a08ea
+named:pouch|xphb	ccce00
+named:priest's pack|xphb	83f98d
+named:psychic blade|xphb	7db953
+named:quiver|xphb	b2f41c
+named:rations|xphb	4f50d7
+named:reliquary|xphb	382470
+named:riding horse|xphb	005943
+named:riding saddle|xphb	5056fe
+named:robe|xphb	719e5a
+named:rope|xphb	ae49e8
+named:rowboat|xphb	b1982e
+named:sack|xphb	bb0114
+named:sailing ship|xphb	6d2ac3
+named:scholar's pack|xphb	e96f52
+named:shovel|xphb	e8a49f
+named:signal whistle|xphb	fbf0a6
+named:sled|xphb	23e25c
+named:sprig of mistletoe|xphb	70587b
+named:spyglass|xphb	e16bfe
+named:stabling (per day)|xphb	b97c6a
+named:string|xphb	2851a9
+named:tent|xphb	08d0fa
+named:thieves' tools|xphb	a5e621
+named:three-dragon ante set|xphb	c83fba
+named:tinderbox|xphb	d1c3cb
+named:torch|xphb	8e14f2
+named:traveler's clothes|xphb	80dcfa
+named:trinket|xphb	ec3ffc
+named:vial|xphb	ec6213
+named:wagon|xphb	a9bf09
+named:warhorse|xphb	2529e7
+named:warship|xphb	de90a0
+named:waterskin|xphb	8ef106
+named:yew wand|xphb	06a999
+base:alchemist's supplies|xphb	3d1703
+base:arrow|xphb	5adc1e
+base:arrows (20)|xphb	678528
+base:bagpipes|xphb	728ee9
+base:battleaxe|xphb	9f1804
+base:blowgun|xphb	67980b
+base:bolt|xphb	7e8a34
+base:bolts (20)|xphb	3d39fc
+base:breastplate|xphb	e2974c
+base:brewer's supplies|xphb	6461ac
+base:calligrapher's supplies|xphb	3cee53
+base:carpenter's tools|xphb	8cfe43
+base:cartographer's tools|xphb	a0c3fb
+base:chain mail|xphb	e5bc9c
+base:chain shirt|xphb	a82064
+base:club|xphb	47c824
+base:cobbler's tools|xphb	3099c8
+base:cook's utensils|xphb	ad798d
+base:crystal|xphb	597d60
+base:dagger|xphb	f57a2f
+base:dart|xphb	f00199
+base:drum|xphb	c92450
+base:dulcimer|xphb	5e7789
+base:firearm bullet|xphb	42fcbc
+base:firearm bullets (10)|xphb	271374
+base:flail|xphb	a7796e
+base:flute|xphb	bcdc8a
+base:glaive|xphb	bfe0be
+base:glassblower's tools|xphb	2bf0e9
+base:greataxe|xphb	a7ab31
+base:greatclub|xphb	8fe56f
+base:greatsword|xphb	6a27b0
+base:halberd|xphb	77f7b7
+base:half plate armor|xphb	b3123d
+base:hand crossbow|xphb	823a31
+base:handaxe|xphb	389882
+base:heavy crossbow|xphb	69c214
+base:hide armor|xphb	124d9e
+base:horn|xphb	57bbf4
+base:javelin|xphb	1f5bca
+base:jeweler's tools|xphb	7d8bab
+base:lance|xphb	111dcc
+base:leather armor|xphb	28290b
+base:leatherworker's tools|xphb	2480a0
+base:light crossbow|xphb	9e68cb
+base:light hammer|xphb	a480e6
+base:longbow|xphb	e926ec
+base:longsword|xphb	cad23e
+base:lute|xphb	5ce264
+base:lyre|xphb	496b29
+base:mace|xphb	d6670e
+base:mason's tools|xphb	f436b9
+base:maul|xphb	fa5890
+base:morningstar|xphb	dab847
+base:musket|xphb	a07808
+base:needle|xphb	f8bde6
+base:needles (50)|xphb	9e9a73
+base:orb|xphb	f3c905
+base:padded armor|xphb	74f729
+base:painter's supplies|xphb	b15487
+base:pan flute|xphb	c95f25
+base:pike|xphb	cd8bf7
+base:pistol|xphb	dabefa
+base:plate armor|xphb	94814a
+base:potter's tools|xphb	d21d0f
+base:quarterstaff|xphb	46bfab
+base:rapier|xphb	2984e2
+base:ring mail|xphb	aff572
+base:rod|xphb	3514ea
+base:scale mail|xphb	66f1c8
+base:scimitar|xphb	b204ec
+base:shawm|xphb	969e5b
+base:shield|xphb	ba36b0
+base:shortbow|xphb	4e0ed9
+base:shortsword|xphb	a8f92f
+base:sickle|xphb	298f7d
+base:sling|xphb	ac60d3
+base:sling bullet|xphb	8a8fb8
+base:sling bullets (20)|xphb	816272
+base:smith's tools|xphb	b0bc79
+base:spear|xphb	ad364b
+base:splint armor|xphb	aba7cf
+base:staff|xphb	e39d9a
+base:studded leather armor|xphb	6cc8dc
+base:tinker's tools|xphb	623f8a
+base:trident|xphb	6b4a7d
+base:viol|xphb	eebacc
+base:wand|xphb	730eab
+base:war pick|xphb	14e748
+base:warhammer|xphb	a8db0b
+base:weaver's tools|xphb	a5eb40
+base:whip|xphb	e5cafa
+base:woodcarver's tools|xphb	b7dbf4
+base:wooden staff|xphb	d1c4a0
+group:arcane focus|xphb	f4b319
+group:artisan's tools|xphb	2e32cd
+group:druidic focus|xphb	a3e796
+group:gaming set|xphb	25c805
+group:holy symbol|xphb	564d8f
+group:musical instrument|xphb	bb2e45
+support:items-base.json#itemProperty:2H	d1a460	other
+support:items-base.json#itemProperty:A	716441	other
+support:items-base.json#itemProperty:F	3ddf18	other
+support:items-base.json#itemProperty:H	d75568	other
+support:items-base.json#itemProperty:L	e29b71	other
+support:items-base.json#itemProperty:LD	f4fd7f	other
+support:items-base.json#itemProperty:R	167545	other
+support:items-base.json#itemProperty:T	8166ae	other
+support:items-base.json#itemProperty:V	e8bbc0	other
+support:items-base.json#itemType:Treasure (Coinage)	166582	other
+support:items-base.json#itemType:Ammunition	c7b04e	other
+support:items-base.json#itemType:Vehicle (Air)	3c879c	other
+support:items-base.json#itemType:Artisan's Tools	fff817	other
+support:items-base.json#itemType:Food and Drink	9b0ebc	other
+support:items-base.json#itemType:Adventuring Gear	b0556d	other
+support:items-base.json#itemType:Gaming Set	3a3baa	other
+support:items-base.json#itemType:Heavy Armor	4261d2	other
+support:items-base.json#itemType:Instrument	2d3ecb	other
+support:items-base.json#itemType:Light Armor	89ab27	other
+support:items-base.json#itemType:Melee Weapon	890141	other
+support:items-base.json#itemType:Medium Armor	7c0383	other
+support:items-base.json#itemType:Mount	17d3d2	other
+support:items-base.json#itemType:Other	5b83c9	other
+support:items-base.json#itemType:Potion	9c9c43	other
+support:items-base.json#itemType:Ranged Weapon	a54258	other
+support:items-base.json#itemType:Shield	9a349f	other
+support:items-base.json#itemType:Scroll	190632	other
+support:items-base.json#itemType:Spellcasting Focus	565c09	other
+support:items-base.json#itemType:Vehicle (Water)	bb3481	other
+support:items-base.json#itemType:Tool	03705b	other
+support:items-base.json#itemType:Tack and Harness	afcb73	other
+support:items-base.json#itemType:Vehicle (Land)	a137bd	other
+support:items-base.json#itemMastery:Cleave	26fea1	other
+support:items-base.json#itemMastery:Graze	0019f3	other
+support:items-base.json#itemMastery:Nick	d4de80	other
+support:items-base.json#itemMastery:Push	bfa3f5	other
+support:items-base.json#itemMastery:Sap	bae41e	other
+support:items-base.json#itemMastery:Slow	d1396c	other
+support:items-base.json#itemMastery:Topple	39b91c	other
+support:items-base.json#itemMastery:Vex	c97ca5	other
+[WDH]
+named:adamantine bar|wdh	9ab14d
+named:adjustable stilts|wdh	c7d962
+named:azuredge|wdh	f9125a
+named:backpack parachute|wdh	e79865
+named:badge of the watch|wdh	7811d6
+named:barking box|wdh	f326db
+named:blackstaff|wdh	d4068c
+named:bracer of flying daggers|wdh	ac17b4
+named:charred wand of magic missiles|wdh	9a0dd1
+named:dragon|wdh	218249
+named:dragonstaff of ahghairon|wdh	c4e06d
+named:eyescratch|wdh	81f861
+named:feather of diatryma summoning|wdh	e2b826
+named:harbor moon|wdh	bb50e0
+named:knave's eye patch|wdh	d16a96
+named:lord's ensemble|wdh	6deb98
+named:matchless pipe|wdh	d2fc70
+named:nib|wdh	1f029b
+named:nimblewright detector|wdh	e1f494
+named:oversized longbow|wdh	5f8639
+named:paper bird|wdh	cd4fa8
+named:ring of truth telling|wdh	184dbc
+named:shard|wdh	5930ac
+named:smokepowder|wdh	fd3cd9
+named:stone of golorr|wdh	0a3b26
+named:sun|wdh	983b1b
+named:taol|wdh	db14d9
+named:teleporter ring|wdh	9798a1
+[FRHoF]
+named:adventurer's ring|frhof	4bc959
+named:axe beak|frhof	d05df5
+named:bright fungal cloak|frhof	14cbbe
+named:covered wagon|frhof	d029b0
+named:cult of the dragon trinket|frhof	982581
+named:desert clothing|frhof	6c8089
+named:devil mask|frhof	a4106a
+named:emerald enclave trinket|frhof	f88310
+named:flying snake|frhof	476b88
+named:garb of light and shadow|frhof	e97dce
+named:genie robe|frhof	64c6e5
+named:harper trinket|frhof	453943
+named:locking spellbook|frhof	5bde20
+named:lords' alliance trinket|frhof	30da65
+named:monster camouflage|frhof	a79947
+named:order of the gauntlet trinket|frhof	c9becf
+named:prosthetic limb|frhof	aed810
+named:purple dragon knight trinket|frhof	8b0127
+named:red wizard trinket|frhof	93b0b8
+named:sled dog|frhof	3fa6f8
+named:thayan spell tattoo|frhof	1b843a
+named:warm fungal clothing|frhof	c03770
+named:winter camouflage|frhof	d3fe4c
+named:zhentarim trinket|frhof	10fb53
+base:bandore|frhof	4eea7b
+base:cittern|frhof	6c8015
+base:yarting|frhof	7fae4a
+group:musical instrument|frhof	557ce9
+[BGG]
+named:adze of annam|bgg	f7092d
+named:bigby's beneficent bracelet|bgg	b26c57
+named:crown of the wrath bringer|bgg	329f48
+named:delver's claws|bgg	79920b
+named:elven thrower|bgg	3475fc
+named:giant trinket|bgg	88fbcc
+named:glowrune pigment|bgg	d2bc43
+named:goose egg trinket|bgg	56cfa9
+named:harp of gilded plenty|bgg	9d6fdb
+named:helm of perfect potential|bgg	1650e0
+named:horizon puzzle cube|bgg	a9f88f
+named:lash of immolation|bgg	950177
+named:longbow of the healing hearth|bgg	26d35d
+named:lucent destroyer|bgg	64990e
+named:mistral mantle|bgg	940b7a
+named:nimbus coronet|bgg	404615
+named:orb of skoraeus|bgg	d2850b
+named:prehistoric figurine of wondrous power, carnelian triceratops|bgg	b686a9
+named:prehistoric figurine of wondrous power, jasper tyrannosaurus rex|bgg	5e78d4
+named:prehistoric figurine of wondrous power, kyanite pteranodon|bgg	eebc54
+named:prehistoric figurine of wondrous power, pyrite plesiosaurus|bgg	b5dd80
+named:reaper's scream|bgg	dee78d
+named:ring of amity|bgg	7ad798
+named:sanctum amulet|bgg	c40cc7
+named:shield of the blazing dreadnought|bgg	e867d9
+named:staff of the rooted hills|bgg	dd67cd
+named:stonebreaker's breastplate|bgg	d44336
+named:thunderbuss|bgg	64cab6
+named:war horn of valor|bgg	6e3d0e
+named:wayfarer's boots|bgg	642fa8
+named:wyrmreaver gauntlets|bgg	e7cb04
+family:armor of safeguarding|bgg	a68b92
+family:bloodshed blade|bgg	71800f
+family:zephyr armor|bgg	3b5a58
+group:prehistoric figurine of wondrous power|bgg	c2866a
+specific:armor of safeguarding|bgg>*	4f4fac	4 pairs
+specific:bloodshed blade|bgg>*	34a18d	6 pairs
+specific:zephyr armor|bgg>*	c6e914	3 pairs
+[ERLW]
+named:aerenal trinket|erlw	d8815a
+named:arcane propulsion arm|erlw	f230b6
+named:argonnessen trinket|erlw	d87625
+named:belashyrra's beholder crown|erlw	f1749d
+named:cleansing stone|erlw	ac8dcf
+named:common glamerweave|erlw	cfccf6
+named:docent|erlw	7e2598
+named:dragon's blood|erlw	046a95
+named:dreamlily|erlw	d1e33f
+named:dyrrn's tentacle whip|erlw	45cca5
+named:earworm|erlw	6cf3d2
+named:everbright lantern|erlw	47c2be
+named:feather token|erlw	8465ab
+named:finder's goggles|erlw	03ba27
+named:frostfell and everice trinket|erlw	b5a1c6
+named:keycharm|erlw	155bde
+named:khyber trinket|erlw	145e5e
+named:kyrzin's ooze|erlw	ed2c00
+named:living gloves|erlw	2f1c8f
+named:mournland trinket|erlw	a2957b
+named:sarlona trinket|erlw	7028c1
+named:scribe's pen|erlw	64c4fc
+named:shiftweave|erlw	cfade5
+named:speaking stone|erlw	dc8ac0
+named:spellshard|erlw	c9174b
+named:uncommon glamerweave|erlw	de3a08
+named:ventilating lungs|erlw	1c9f87
+named:wand sheath|erlw	760334
+named:wheel of wind and water|erlw	acebb8
+named:xen'drik trinket|erlw	d11017
+base:double-bladed scimitar|erlw	5d45ab
+family:armblade|erlw	9cabd2
+family:imbued wood (fernian ash)|erlw	e43b2c
+family:imbued wood (irian rosewood)|erlw	c8ce9c
+family:imbued wood (kythrian manchineel)|erlw	afd7ed
+family:imbued wood (lamannian oak)|erlw	858509
+family:imbued wood (mabaran ebony)|erlw	30e795
+family:imbued wood (risian pine)|erlw	84714f
+family:imbued wood (shavarran birch)|erlw	fccb46
+family:imbued wood (xorian wenge)|erlw	a72d8b
+family:living armor|erlw	7967a3
+family:orb of shielding (fernian basalt)|erlw	449ebb
+family:orb of shielding (irian quartz)|erlw	21cd75
+family:orb of shielding (kythrian skarn)|erlw	9a76ff
+family:orb of shielding (lamannian flint)|erlw	672a37
+family:orb of shielding (mabaran obsidian)|erlw	b2f717
+family:orb of shielding (risian shale)|erlw	f1528b
+family:orb of shielding (shavarran chert)|erlw	fdc667
+family:orb of shielding (xorian marble)|erlw	c5db8a
+group:glamerweave|erlw	38aec1
+group:imbued wood focus|erlw	55bb91
+group:orb of shielding|erlw	0189ef
+specific:armblade|erlw>*	086657	23 pairs
+specific:imbued wood (fernian ash)|erlw>*	1481da	3 pairs
+specific:imbued wood (irian rosewood)|erlw>*	1481da	3 pairs
+specific:imbued wood (kythrian manchineel)|erlw>*	1481da	3 pairs
+specific:imbued wood (lamannian oak)|erlw>*	1481da	3 pairs
+specific:imbued wood (mabaran ebony)|erlw>*	1481da	3 pairs
+specific:imbued wood (risian pine)|erlw>*	1481da	3 pairs
+specific:imbued wood (shavarran birch)|erlw>*	1481da	3 pairs
+specific:imbued wood (xorian wenge)|erlw>*	1481da	3 pairs
+specific:living armor|erlw>*	5ca7cc	13 pairs
+specific:orb of shielding (fernian basalt)|erlw>*	b1dad0	2 pairs
+specific:orb of shielding (irian quartz)|erlw>*	b1dad0	2 pairs
+specific:orb of shielding (kythrian skarn)|erlw>*	b1dad0	2 pairs
+specific:orb of shielding (lamannian flint)|erlw>*	b1dad0	2 pairs
+specific:orb of shielding (mabaran obsidian)|erlw>*	b1dad0	2 pairs
+specific:orb of shielding (risian shale)|erlw>*	b1dad0	2 pairs
+specific:orb of shielding (shavarran chert)|erlw>*	b1dad0	2 pairs
+specific:orb of shielding (xorian marble)|erlw>*	b1dad0	2 pairs
+[MOT]
+named:akmon, hammer of purphoros|mot	b2b484
+named:dekella, bident of thassa|mot	9073d8
+named:ephixis, bow of nylea|mot	c4af5e
+named:flying chariot|mot	c87f80
+named:helm of the gods|mot	6abdc9
+named:khrusor, spear of heliod|mot	7ba249
+named:mastix, whip of erebos|mot	3ff15c
+named:potion of aqueous form|mot	bc101a
+named:pyxis of pandemonium|mot	cc843f
+named:siren song lyre|mot	830172
+named:sling bullets of althemone|mot	5c59d3
+named:two-birds sling|mot	54c8a8
+family:molten bronze skin|mot	6ad020
+[SCC]
+named:alchemist's doom|scc	a1cac6
+named:bottle of boundless coffee|scc	1a0d95
+named:catapult munition|scc	fad873
+named:cuddly strixhaven mascot|scc	f3f494
+named:lorehold primer|scc	c2d286
+named:lorehold trinket|scc	c299f7
+named:masque charm|scc	b82143
+named:murgaxor's elixir of life|scc	e9d00f
+named:murgaxor's orb|scc	ef85c2
+named:prismari primer|scc	14a000
+named:prismari trinket|scc	b7fe44
+named:quandrix primer|scc	005a4a
+named:quandrix trinket|scc	7f095f
+named:silverquill primer|scc	52f62d
+named:silverquill trinket|scc	7b21a4
+named:strixhaven pennant|scc	d0d9dd
+named:witherbloom primer|scc	1101d4
+named:witherbloom trinket|scc	ad84b9
+[CM]
+named:alchemy jug (blue)|cm	2e4a52
+named:alchemy jug (orange)|cm	3628f0
+named:cracked driftglobe|cm	9026a7
+named:gloves of soul catching|cm	9cd225
+named:nether scroll of azumar|cm	959d9d
+named:orcus figurine|cm	12e20f
+named:radiance|cm	e35dfa
+named:serpent scale armor|cm	d07ded
+named:serpent's fang|cm	726188
+named:staff of fate|cm	82ef04
+named:stonky's ring|cm	373b76
+named:watchful helm|cm	b9fdb5
+[NRH-TLT]
+named:amber runestone|nrh-tlt	0c6e33	book
+[PSX]
+named:amulet of dinosaur feathers (sun empire)|psx	a416ff	book
+named:bejeweled ivory drinking horn with gold inlay (brazen coalition)|psx	0968fe	book
+named:bronze spyglass (brazen coalition)|psx	c39ac8	book
+named:carved jade statuette (river heralds)|psx	14a65d	book
+named:ceremonial silver dagger with gold pommel and black pearl (legion of dusk)|psx	dd157e	book
+named:cloth-of-gold vestments (legion of dusk)|psx	c01f74	book
+named:copper stein with silver filigree (brazen coalition)|psx	ac9495	book
+named:eye patch with a mock eye set in blue sapphire and moonstone (brazen coalition)|psx	58afe0	book
+named:feathered mantle with emerald clasp (sun empire)|psx	36096c	book
+named:fine gold chain with fire opals (legion of dusk)|psx	544a95	book
+named:fine robe with dinosaur feathers and silver embroidery (sun empire)|psx	abe7cf	book
+named:fine steel rapier with gold filigree hilt (legion of dusk)|psx	c7a0ab	book
+named:finely articulated jade glove (river heralds)|psx	435b9d	book
+named:gold basin with rubies (legion of dusk)|psx	bd59fa	book
+named:gold chalice (legion of dusk)|psx	3756b7	book
+named:gold chalice set with emeralds (legion of dusk)|psx	769692	book
+named:gold jewelry box with platinum filigree (brazen coalition)|psx	d00a90	book
+named:gold locket with a painted portrait inside (legion of dusk)|psx	9bcb01	book
+named:gold music box (brazen coalition)|psx	2bd985	book
+named:gold pendant with black onyx (legion of dusk)|psx	55e266	book
+named:gold ring with turquoise (legion of dusk)|psx	545d75	book
+named:gold-plated ceremonial helmet and pauldrons (legion of dusk)|psx	24a1f6	book
+named:gold-plated sextant with topaz (brazen coalition)|psx	2ea600	book
+named:jade bowl (river heralds)|psx	464cda	book
+named:jade breastplate (river heralds)|psx	b7b9ae	book
+named:jade headpiece (river heralds)|psx	c2e5e4	book
+named:jade sword with amber (river heralds)|psx	18d5a4	book
+named:jade totem with diamond eyes (river heralds)|psx	ff49bb	book
+named:jeweled anklet (brazen coalition)|psx	565fd2	book
+named:large gold bracelet (legion of dusk)|psx	34c36a	book
+named:large jade totem (river heralds)|psx	002cec	book
+named:large well-made tapestry (legion of dusk)|psx	e469cb	book
+named:lute crafted of exotic wood with mother-of-pearl inlay and zircon gems (brazen coalition)|psx	65eedc	book
+named:marble font with gold inlay (legion of dusk)|psx	71f487	book
+named:masterpiece painting in mahogany frame with gold inlay (legion of dusk)|psx	9f6057	book
+named:necklace of electrum medallions with red and blue tourmalines (brazen coalition)|psx	b49923	book
+named:necklace of jade and pink pearls (river heralds)|psx	a28a57	book
+named:pair of engraved bone dice (brazen coalition)|psx	899670	book
+named:pewter mug with green spinels (brazen coalition)|psx	2c74ab	book
+named:platinum headdress with topaz sun symbol (sun empire)|psx	31b086	book
+named:platinum ring with yellow sapphire (sun empire)|psx	df73ee	book
+named:platinum staff topped with amber (sun empire)|psx	4a6250	book
+named:silver headdress with amber and red-coral feathers (sun empire)|psx	724ff5	book
+named:silver medallion (sun empire)|psx	4c2d75	book
+named:silver necklace with an amber pendant (sun empire)|psx	4ba57e	book
+named:silver shoulder piece with amber and garnet (sun empire)|psx	19627a	book
+named:sun amulet on a beaded chain (sun empire)|psx	d0fa8c	book
+named:tiny jade figurine (river heralds)|psx	bb52f8	book
+named:treasure chest crafted of exotic wood with gold fittings and opals (brazen coalition)|psx	5f715b	book
+named:velvet doublet with gold buttons (legion of dusk)|psx	821af2	book
+[NRH-AT]
+named:amulet of harmony|nrh-at	742d92	book
+named:prismatic well|nrh-at	5d8985	book
+[TftYP]
+named:amulet of protection from turning|tftyp	a12d03
+named:balance of harmony|tftyp	b7dbf8
+named:bracelet of rock magic|tftyp	80de55
+named:eagle whistle|tftyp	0d0248
+named:flame tongue shortsword of greed|tftyp	103ec4
+named:hell hound cloak|tftyp	f8012e
+named:javelin of backbiting|tftyp	2bd0b9
+named:junky +1 dagger|tftyp	afb89c
+named:loadstone|tftyp	e07d1d
+named:macuahuitl|tftyp	09d9c8
+named:mirror of the past|tftyp	4523dc
+named:night caller|tftyp	010181
+named:potion of mind control (beast)|tftyp	b512f0
+named:potion of mind control (humanoid)|tftyp	4715d5
+named:potion of mind control (monster)|tftyp	87fb5c
+named:robe of summer|tftyp	4b3598
+named:shatterspike|tftyp	275172
+named:spear of backbiting|tftyp	30afed
+named:stone of ill luck|tftyp	411935
+named:tloques' berserker battleaxe|tftyp	82b0dc
+named:wand of entangle|tftyp	60aa70
+named:waythe|tftyp	38b64c
+named:white dragon cape|tftyp	fcf9f3
+group:potion of mind control|tftyp	ad6e92
+[ToA]
+named:amulet of the black skull|toa	6613b2
+named:arcanaloth's music box|toa	82ffcd
+named:bob|toa	2bd6d8
+named:bookmark|toa	1f52e5
+named:canoe|toa	d03781
+named:dancing monkey fruit|toa	c0963f
+named:devlin's staff of striking|toa	d37898
+named:draconic longsword|toa	03a793
+named:ghost lantern|toa	d2c9e3
+named:insect repellent (block of incense)|toa	210f48
+named:insect repellent (greasy salve)|toa	f3f4ad
+named:mask of the beast|toa	3cab7d
+named:menga leaves (1 ounce)|toa	8a57f6
+named:petrified grung egg|toa	f2e1dd
+named:rain catcher|toa	96f2d2
+named:ring of winter|toa	4e914d
+named:ryath root|toa	181315
+named:scorpion armor|toa	317fce
+named:shield of shouting|toa	7bbe8a
+named:sinda berries (10)|toa	caf745
+named:staff of the forgotten one|toa	6b8910
+named:tej|toa	40adcf
+named:wildroot|toa	0b7656
+named:wukka nut|toa	0f8eff
+named:yahcha|toa	58f5a7
+named:zabou|toa	b438d0
+base:yklwa|toa	3779d1
+[EGW]
+named:amulet of the drunkard|egw	9800f4
+named:arcane cannon|egw	278f3a
+named:battering shield|egw	aa533a
+named:black sap|egw	1cc735
+named:blade of broken mirrors (awakened)|egw	94dd45
+named:blade of broken mirrors (dormant)|egw	927ac9
+named:blade of broken mirrors (exalted)|egw	9161ea
+named:blasting powder|egw	22dc4d
+named:blight ichor|egw	801587
+named:bloodaxe|egw	a5dc57
+named:breathing bubble|egw	aa5ae0
+named:brooch of living essence|egw	d956b0
+named:butcher's bib|egw	f2bfa4
+named:coin of delving|egw	90652e
+named:danoth's visor (awakened)|egw	039cc1
+named:danoth's visor (dormant)|egw	efcf19
+named:danoth's visor (exalted)|egw	9c262c
+named:dispelling stone|egw	02a790
+named:duskcrusher|egw	7b53fc
+named:dust of deliciousness|egw	d7787f
+named:explosive seed|egw	ad0c16
+named:goggles of object reading|egw	aabdf8
+named:grimoire infinitus (awakened)|egw	1e7a81
+named:grimoire infinitus (dormant)|egw	f82826
+named:grimoire infinitus (exalted)|egw	8b9d58
+named:grovelthrash (awakened)|egw	a8e68b
+named:grovelthrash (dormant)|egw	82832d
+named:grovelthrash (exalted)|egw	c443ae
+named:hide of the feral guardian (awakened)|egw	38f639
+named:hide of the feral guardian (dormant)|egw	e2fa14
+named:hide of the feral guardian (exalted)|egw	d05ec4
+named:hunter's coat|egw	9f8596
+named:infiltrator's key (awakened)|egw	116d73
+named:infiltrator's key (dormant)|egw	bbf6ef
+named:infiltrator's key (exalted)|egw	98e99b
+named:lash of shadows (awakened)|egw	c8b1d5
+named:lash of shadows (dormant)|egw	39eaf5
+named:lash of shadows (exalted)|egw	f675e3
+named:luxon beacon|egw	169842
+named:mace of the black crown (awakened)|egw	5effcd
+named:mace of the black crown (dormant)|egw	e541b8
+named:mace of the black crown (exalted)|egw	6070dd
+named:moorbounder|egw	45355a
+named:muroosa balm|egw	4db994
+named:needle of mending|egw	affb5c
+named:nightfall pearl|egw	6d3491
+named:olisuba leaf|egw	d57d59
+named:orb of the veil|egw	3f9cb6
+named:potion of maximum power|egw	4e343f
+named:potion of possibility|egw	a3e9ac
+named:pride silk|egw	4c1588
+named:pride silk outfit|egw	4e084f
+named:reincarnation dust|egw	74cb8e
+named:ring of obscuring|egw	c8a4e5
+named:ring of temporal salvation|egw	2df431
+named:rod of retribution|egw	b4e05d
+named:ruin's wake (awakened)|egw	484bdc
+named:ruin's wake (dormant)|egw	f00f34
+named:ruin's wake (exalted)|egw	752d20
+named:silken spite (awakened)|egw	14bb63
+named:silken spite (dormant)|egw	93e326
+named:silken spite (exalted)|egw	33809d
+named:skyship|egw	7c4f8d
+named:soothsalts|egw	139653
+named:spell bottle|egw	18563c
+named:staff of dunamancy|egw	950ffc
+named:staff of the ivory claw|egw	77218a
+named:stormgirdle (awakened)|egw	56315d
+named:stormgirdle (dormant)|egw	fa622f
+named:stormgirdle (exalted)|egw	7f4a8e
+named:the bloody end (awakened)|egw	6193f9
+named:the bloody end (dormant)|egw	adc19e
+named:the bloody end (exalted)|egw	e19174
+named:theki root|egw	2022d3
+named:verminshroud (awakened)|egw	b9ec65
+named:verminshroud (dormant)|egw	5a9156
+named:verminshroud (exalted)|egw	c4419f
+named:vox seeker|egw	7044aa
+named:will of the talon (awakened)|egw	7bb403
+named:will of the talon (dormant)|egw	93a064
+named:will of the talon (exalted)|egw	769c8d
+named:willowshade oil|egw	1f64da
+named:wreath of the prism (awakened)|egw	0ddbab
+named:wreath of the prism (dormant)|egw	2b36c5
+named:wreath of the prism (exalted)|egw	d35c3e
+family:acheron blade|egw	792427
+family:corpse slayer|egw	b5ed3c
+family:last stand armor|egw	21f6e2
+family:weapon of certain death|egw	cbc9cd
+group:blade of broken mirrors|egw	f7ca15
+group:danoth's visor|egw	09c173
+group:grimoire infinitus|egw	10ddf2
+group:grovelthrash|egw	35dc34
+group:hide of the feral guardian|egw	31d24c
+group:infiltrator's key|egw	38836f
+group:lash of shadows|egw	98d1e7
+group:mace of the black crown|egw	6805d5
+group:ruin's wake|egw	e3f96b
+group:silken spite|egw	2e048d
+group:stormgirdle|egw	06f1a5
+group:the bloody end|egw	8ed462
+group:verminshroud|egw	e39c8e
+group:will of the talon|egw	35367d
+group:wreath of the prism|egw	ca4709
+specific:acheron blade|egw>*	34a18d	6 pairs
+specific:corpse slayer|egw>*	803c75	51 pairs
+specific:last stand armor|egw>*	5ca7cc	13 pairs
+specific:weapon of certain death|egw>*	803c75	51 pairs
+support:items-base.json#itemProperty:Vst	db6ed7	other
+[QftIS]
+named:antigravity belt|qftis	b6a322
+named:concussion grenade|qftis	dd6789
+named:daoud's wondrous lanthorn|qftis	4cbc52
+named:heretic|qftis	527151
+named:needler pistol|qftis	893cd1
+named:paralysis pistol|qftis	36a315
+named:powered armor|qftis	ae125f
+named:robot controller|qftis	7178fc
+named:sleep grenade|qftis	b99f07
+named:spaceship trinket|qftis	6e981c
+named:staff of ruling|qftis	c4390d
+[NF]
+named:arcane battery|nf	e5749a
+named:brooch of the elements|nf	de9432
+named:fork of eddy summoning|nf	a2a439
+named:hat of vortexes|nf	ad4a10
+named:magen handbell|nf	406e4f
+named:mask of changed appearance|nf	df01b4
+named:mythallar bracelet|nf	67ae51
+named:mythallar cloak|nf	65d550
+[AU]
+named:arcane chatelaine|au	512d09
+named:arcanist's bestiary|au	935204
+named:bejeweled conclave trinket|au	0a8eae
+named:bellows of strangulation|au	d71906
+named:blemished idol of good fortunes|au	9170de
+named:blood amulet|au	e49489
+named:boon companions' bands|au	ef3c3a
+named:bringers of cosmic dawn trinket|au	1b554e
+named:budding blossom rod|au	7e127c
+named:chattering staff of skulls|au	abeb23
+named:conjurer's canopy|au	0b7729
+named:covenant of the grave trinket|au	3b3a48
+named:crucible keepers trinket|au	0340da
+named:crusading wand of celestial prowess|au	b687b8
+named:diamond staff|au	2bef6d
+named:dictation quill|au	0df3e2
+named:dissuader|au	fccf29
+named:dream weaver|au	55c4de
+named:elocutionist's lexicon|au	421f1c
+named:ensorcelled missive|au	aab308
+named:evergreen fertilizer|au	709eef
+named:flowering blossom rod|au	8a5471
+named:golden idol of good fortunes|au	da2b14
+named:grave reaper|au	12c20f
+named:heliacal wand of celestial prowess|au	0ddee8
+named:homeward compass|au	4b575b
+named:horizon weavers trinket|au	a9dfc5
+named:lucky foot|au	139fc4
+named:lunar wand of celestial prowess|au	944ef2
+named:mage breaker|au	8f8a31
+named:mage's manacle|au	8820bf
+named:magewright's gloves|au	9b836d
+named:many keyholes dagger|au	e4139e
+named:martialist's quarterstaff|au	72a9e4
+named:namer's needle|au	21e132
+named:necklace of the beastly familiar (giant octopus)|au	757eef
+named:necklace of the beastly familiar (giant scorpion)|au	60aa63
+named:necklace of the beastly familiar (hippopotamus)|au	a345ce
+named:necklace of the beastly familiar (mammoth)|au	17cc5c
+named:necklace of the beastly familiar (tyrannosaurus rex)|au	78d589
+named:ninth quill trinket|au	3f4ff1
+named:ominous staff of skulls|au	4dc815
+named:orb of divination detection|au	75ee7b
+named:orb of sorcery|au	1ca897
+named:phantasmic circus trinket|au	415425
+named:potion of dragon's breath|au	67d001
+named:potion of tirelessness|au	7ad7b1
+named:prismatic rune|au	182b0f
+named:psionic rod of the honed mind|au	b206d7
+named:pulverizing staff of skulls|au	3ee59a
+named:queen ehlissa's marvelous nightingale|au	19ac4e
+named:ring of dedicated focus|au	cf641f
+named:scholar's anchoring bangle|au	3d6bcb
+named:secret keeper's circlet|au	11a1c4
+named:seers of sea and sky trinket|au	c14dc6
+named:sheltering hands trinket|au	5e80af
+named:somniferous blossom rod|au	d10381
+named:spell component ring|au	aeb11d
+named:spell duelist's trophy|au	4042dc
+named:spell-slinger's puppet|au	1457d2
+named:staff of the lost|au	d891f4
+named:sweeping broom|au	f5e9be
+named:tarnished idol of good fortunes|au	e0d4e3
+named:ten keyholes dagger|au	554b69
+named:thespian's playbill|au	169f03
+named:thief's thimble|au	e58f8f
+named:three keyholes dagger|au	f675e2
+named:tranquil rod of the honed mind|au	784457
+named:traveler's pearl|au	db69ae
+named:universal pantograph|au	594cbf
+named:vigilant rod of the honed mind|au	72d33f
+named:wand of freshness|au	ea9697
+named:wand of slumber|au	8024e1
+named:wand of teeth|au	b7fa6f
+named:workshop wrecker|au	8b39c8
+family:all-seeing blade of the guardian|au	617f07
+family:aquatic wave-swept weapon|au	376f39
+family:ascendant wave-swept weapon|au	c60911
+family:barnacled wave-swept weapon|au	1bedb6
+family:dispelling ammunition|au	b92e08
+family:goading ammunition|au	edd2cb
+family:regal breastplate of the tyrant (*)|au	864be4
+family:resistant blade of the guardian|au	ecc399
+family:studious blade of the guardian|au	74a474
+family:subjugating breastplate of the tyrant (*)|au	e82784
+family:tramontane armor|au	23f5f4
+group:blade of the guardian|au	c25287
+group:blossom rod|au	9ae8e6
+group:breastplate of the tyrant|au	5c2513
+group:idol of good fortunes|au	9f3f67
+group:keyholes dagger|au	d3d3b1
+group:necklace of the beastly familiar|au	7319eb
+group:rod of the honed mind|au	14bdb3
+group:staff of skulls|au	82c305
+group:wand of celestial prowess|au	55778a
+group:wave-swept weapon|au	638ae0
+specific:all-seeing blade of the guardian|au>*	e89993	1 pairs
+specific:aquatic wave-swept weapon|au>*	ae6446	5 pairs
+specific:ascendant wave-swept weapon|au>*	ae6446	5 pairs
+specific:barnacled wave-swept weapon|au>*	ae6446	5 pairs
+specific:dispelling ammunition|au>*	d78701	6 pairs
+specific:goading ammunition|au>*	d78701	6 pairs
+specific:regal breastplate of the tyrant (*)|au>*	adfe65	1 pairs
+specific:resistant blade of the guardian|au>*	e89993	1 pairs
+specific:studious blade of the guardian|au>*	e89993	1 pairs
+specific:subjugating breastplate of the tyrant (*)|au>*	adfe65	1 pairs
+specific:tramontane armor|au>*	ff62c0	8 pairs
+support:items-base.json#itemProperty:Evo	714a52	other
+[WoW]
+named:ashbringer|wow	c2b181
+named:ashbringer (true state)|wow	e6b63e
+named:aviana's feather|wow	acb623
+named:cenarion war hippogryph|wow	07a773
+named:corrupted ashbringer|wow	d9ae04
+named:crown of the ogre king|wow	939b19
+named:defias leather|wow	1296b4
+named:dire wolf|wow	7547dc
+named:doomhammer|wow	c8dbda
+named:elekk|wow	1aefe4
+named:experimental goblin jetpack|wow	4c7264
+named:figurine of wondrous power (jeweled panther)|wow	60a21c
+named:flask of the titans|wow	849f3a
+named:flying machine|wow	148801
+named:frostmourne|wow	f5db0d
+named:fuel|wow	876ea1
+named:giant goat|wow	cd0775
+named:giant hyena|wow	ca3d88
+named:giant seahorse|wow	0c0b7a
+named:gnomeregan engineering device|wow	b9836a
+named:goblin jumper cables|wow	6adf94
+named:goblin trike|wow	6a5254
+named:gryphon|wow	b86268
+named:hawkstrider|wow	002ac7
+named:hearthstone|wow	480ce6
+named:helm of domination|wow	999acb
+named:judgment armor|wow	ec6b00
+named:kodo|wow	a2900b
+named:life-staff of the web lair|wow	73ae00
+named:mechano-hog|wow	daf9a4
+named:mechanostrider|wow	349697
+named:mekgineer's chopper|wow	c75087
+named:nightsaber|wow	5fb24d
+named:noggenfogger elixir|wow	976d5b
+named:pandarian dragon turtle|wow	1d0abe
+named:philosopher's stone|wow	096c6f
+named:potion of mana|wow	0657e8
+named:potion of mana (greater)|wow	889412
+named:potion of mana (superior)|wow	41f71c
+named:potion of rejuvenation|wow	2dfaf3
+named:potion of rejuvenation (greater)|wow	70a3bb
+named:potion of rejuvenation (superior)|wow	42d41f
+named:raptor|wow	971e3b
+named:rod of the sleepwalker|wow	2e294e
+named:shadowfang|wow	bc2445
+named:shalamayne|wow	d8e76f
+named:shalamayne (ellemayne)|wow	9da537
+named:shalamayne (shalla'tor)|wow	12bbfa
+named:staff of light and shadow|wow	065319
+named:staff of light and shadow (anathema)|wow	045df6
+named:staff of light and shadow (benediction)|wow	c768a4
+named:steamwheedle apparatus|wow	2e3024
+named:sulfuras, hand of ragnaros|wow	15a6cb
+named:talbuk|wow	00d3c1
+named:troll's blood elixir|wow	32d898
+named:troll's blood elixir (greater)|wow	b7d0bf
+named:troll's blood elixir (superior)|wow	c62acb
+named:troll's blood elixir (supreme)|wow	d24dbd
+named:twin blades of azzinoth|wow	db61f5
+named:vithrak, gaze of the deadman|wow	316617
+named:warhorse|wow	e0f8da
+named:warhorse skeleton|wow	33b1d0
+named:wind rider|wow	465008
+named:zhevra|wow	5a4028
+group:potions of mana|wow	190dc8
+group:potions of rejuvenation|wow	056f77
+group:troll's blood elixirs|wow	ea492d
+support:items-base.json#itemEntry:Powered Vehicles	151863	other
+[ICC]
+named:ashen band of courage|icc	a910d8
+named:ashen band of destruction|icc	3934dc
+named:ashen band of endless courage|icc	c63215
+named:ashen band of endless destruction|icc	3dabfd
+named:ashen band of endless might|icc	98634c
+named:ashen band of endless vengeance|icc	24a758
+named:ashen band of endless wisdom|icc	9e4d50
+named:ashen band of greater courage|icc	1a59df
+named:ashen band of greater destruction|icc	10c304
+named:ashen band of greater might|icc	eebffe
+named:ashen band of greater vengeance|icc	450a2a
+named:ashen band of greater wisdom|icc	b812a4
+named:ashen band of might|icc	7e8019
+named:ashen band of unmatched courage|icc	d6108e
+named:ashen band of unmatched destruction|icc	781199
+named:ashen band of unmatched might|icc	a4a311
+named:ashen band of unmatched vengeance|icc	55094b
+named:ashen band of unmatched wisdom|icc	3ebb64
+named:ashen band of vengeance|icc	7c6bbb
+named:ashen band of wisdom|icc	664773
+named:bauble of true blood|icc	46a27d
+named:bloodvenom blade|icc	a46104
+named:fragment of frozen bone|icc	4651df
+named:invincible's reins|icc	abe7aa
+named:light's vengeance|icc	40e098
+named:ring of maddening whispers|icc	2f893e
+named:shadow's edge|icc	9acbe4
+named:shadowmourne|icc	f1d770
+named:sundial of eternal dusk|icc	aefcda
+named:thrice fanged signet|icc	29fd72
+named:tiny abomination in a jar|icc	2f342d
+group:ashen bands of courage|icc	abe02f
+group:ashen bands of destruction|icc	5bcc8e
+group:ashen bands of might|icc	bbe422
+group:ashen bands of vengeance|icc	5014f2
+group:ashen bands of wisdom|icc	74d8c8
+[GGR]
+named:azorius guild signet|ggr	19945e
+named:azorius keyrune|ggr	82863c
+named:boros guild signet|ggr	c4be89
+named:boros keyrune|ggr	e68dfc
+named:copper alms-coin|ggr	4c301e
+named:copper zib|ggr	2df744
+named:dimir guild signet|ggr	c9e38e
+named:dimir keyrune|ggr	3622ec
+named:electrum 50-zib coin|ggr	792c29
+named:gold 5-zino coin|ggr	bd90ce
+named:gold zino|ggr	dd59d4
+named:golgari guild signet|ggr	6293cc
+named:golgari keyrune|ggr	50e301
+named:gruul guild signet|ggr	814c53
+named:gruul keyrune|ggr	6d9ece
+named:illusionist's bracers|ggr	0c8a2b
+named:izzet guild signet|ggr	f5c5f6
+named:izzet keyrune|ggr	b902b6
+named:mizzium apparatus|ggr	d860ca
+named:mizzium mortar|ggr	e3b075
+named:moodmark paint|ggr	20453f
+named:orzhov guild signet|ggr	c69875
+named:orzhov keyrune|ggr	95b90e
+named:pariah's shield|ggr	50646d
+named:peregrine mask|ggr	b9a399
+named:platinum 10-zino coin|ggr	fc1f91
+named:platinum 100-zino coin|ggr	9e81b3
+named:pyroconverger|ggr	030de6
+named:rakdos guild signet|ggr	86e0d2
+named:rakdos keyrune|ggr	74b9cd
+named:rakdos riteknife|ggr	5e17bf
+named:selesnya guild signet|ggr	350fea
+named:selesnya keyrune|ggr	5a9474
+named:silver 25-zib coin|ggr	7d4981
+named:simic guild signet|ggr	69b0a5
+named:simic keyrune|ggr	5ad989
+named:skyblinder staff|ggr	fbbafa
+named:spies' murmur|ggr	eb25e6
+named:sunforger|ggr	8526b8
+named:sword of the paruns|ggr	457f63
+named:voyager staff|ggr	074b65
+family:mizzium armor|ggr	6eee2b
+group:guild keyrune|ggr	c297f5
+group:guild signet|ggr	0e6358
+specific:mizzium armor|ggr>*	7386fd	9 pairs
+[PotA]
+named:balloon pack|pota	c53e97
+named:bottled breath|pota	aafd78
+named:claws of the umber hulk|pota	4cd057
+named:devastation orb of air|pota	5640eb
+named:devastation orb of earth|pota	742e20
+named:devastation orb of fire|pota	f1b0c5
+named:devastation orb of water|pota	ee4bfa
+named:dragon sensing longsword|pota	ba8d8b
+named:drown|pota	a06216
+named:ironfang|pota	631c65
+named:lost crown of besilmer|pota	17a68b
+named:orcsplitter|pota	1ab892
+named:pathfinder's greataxe|pota	16f309
+named:reszur|pota	b4fe22
+named:seeker dart|pota	c8c84a
+named:storm boomerang|pota	0c8274
+named:tinderstrike|pota	2217fe
+named:weird tank|pota	ab812c
+named:windvane|pota	b1dc2e
+named:wingwear|pota	9d47a0
+group:devastation orb|pota	bdfbe1
+[SKT]
+named:banner of the krig rune|skt	8d1391
+named:blod stone|skt	1f99dd
+named:claw of the wyrm rune|skt	aa3118
+named:clockwork dog|skt	e4b3a4
+named:conch of teleportation|skt	ac47c5
+named:dragon thighbone club|skt	79ae09
+named:faerie dust|skt	78d169
+named:gavel of the venn rune|skt	2036ba
+named:gurt's greataxe|skt	daed9e
+named:ingot of the skold rune|skt	8c1932
+named:korolnor scepter|skt	a3c98a
+named:navigation orb|skt	e2f40e
+named:opal of the ild rune|skt	af13c8
+named:orb of the stein rune|skt	ea73e4
+named:pennant of the vind rune|skt	462ced
+named:potion of giant size|skt	0f74f3
+named:robe of serpents|skt	68dae1
+named:rod of the vonindod|skt	e21196
+named:shard of the ise rune|skt	4db1a6
+named:wyrmskull throne|skt	49cc5e
+[LLK]
+named:barrier peaks trinket|llk	35e142
+named:deck of several things|llk	2b75cd
+named:enchanted three-dragon ante set|llk	13d18c
+named:galder's bubble pipe|llk	83c3eb
+named:heward's hireling armor|llk	eaf690
+named:ioun stone, historical knowledge|llk	c28d64
+named:ioun stone, language knowledge|llk	76d0bd
+named:ioun stone, natural knowledge|llk	91648f
+named:ioun stone, religious knowledge|llk	5f6db4
+named:ioun stone, self-preservation|llk	8779c5
+named:ioun stone, supreme intellect|llk	d5a5eb
+named:leather golem armor|llk	17a557
+named:powered armor|llk	f14b8a
+family:blade of the medusa|llk	a1ba32
+family:gambler's blade|llk	4c2046
+family:polymorph blade|llk	91a7bf
+group:ioun stone|llk	96553c	reprinted
+specific:blade of the medusa|llk>*	34a18d	6 pairs
+specific:gambler's blade|llk>*	34a18d	6 pairs
+specific:polymorph blade|llk>*	34a18d	6 pairs
+[AAG]
+named:basic fishing equipment|aag	5aa563
+named:bombard|aag	d3d085
+named:damselfly ship|aag	81272e
+named:fish suit|aag	578a32
+named:flying fish ship|aag	f5eb77
+named:hammerhead ship|aag	d70d4e
+named:lamprey ship|aag	08efda
+named:living ship|aag	34cf81
+named:nautiloid|aag	795769
+named:nightspider|aag	9f2c97
+named:scorpion ship|aag	e80f2b
+named:shrike ship|aag	fb6be1
+named:space galleon|aag	45bca0
+named:spelljamming helm|aag	7e99d5
+named:squid ship|aag	b997fc
+named:star moth|aag	e26379
+named:turtle ship|aag	d69530
+named:tyrant ship|aag	36f5ff
+named:wasp ship|aag	b6fefa
+named:wildspace orrery|aag	670468
+support:items-base.json#itemType:Vehicle (Space)	d16cd4	other
+[BGDIA]
+named:battle standard of infernal power|bgdia	b1835a
+named:blade of avernus|bgdia	2428e5
+named:candle mace|bgdia	798d84
+named:fane-eater|bgdia	ec09f4
+named:gauntlets of flaming fury|bgdia	3473c3
+named:helm of devil command|bgdia	bdc05c
+named:infernal puzzle box|bgdia	a796f5
+named:matalotok|bgdia	70fdc9
+named:obsidian flint dragon plate|bgdia	12cb7a
+named:shatterstick|bgdia	d9da4e
+named:shield of the hidden lord|bgdia	65a97b
+named:soul coin|bgdia	f30778
+named:sword of zariel|bgdia	dd0628
+family:hellfire weapon|bgdia	869788
+specific:hellfire weapon|bgdia>*	803c75	51 pairs
+[XGE]
+named:bead of nourishment|xge	6f3bf8	reprinted
+named:bead of refreshment|xge	ba02ea	reprinted
+named:boots of false tracks|xge	75b980	reprinted
+named:candle of the deep|xge	9cf4b9	reprinted
+named:charlatan's die|xge	ba49e6	reprinted
+named:cloak of billowing|xge	dd2f5a	reprinted
+named:cloak of many fashions|xge	9dc991	reprinted
+named:clockwork amulet|xge	bf6fdc	reprinted
+named:clothes of mending|xge	7fc6c8	reprinted
+named:dark shard amulet|xge	bf56a6	reprinted
+named:dread helm|xge	c86727	reprinted
+named:ear horn of hearing|xge	7926fe	reprinted
+named:enduring spellbook|xge	72c823	reprinted
+named:ersatz eye|xge	633d83	reprinted
+named:hat of vermin|xge	0f76e5	reprinted
+named:hat of wizardry|xge	10ffbb	reprinted
+named:heward's handy spice pouch|xge	677c5e	reprinted
+named:horn of silent alarm|xge	95fae7	reprinted
+named:instrument of illusions|xge	a4fe83	reprinted
+named:instrument of scribing|xge	29f6b9	reprinted
+named:lock of trickery|xge	7048ab	reprinted
+named:mystery key|xge	bd4637	reprinted
+named:orb of direction|xge	835150	reprinted
+named:orb of time|xge	697e43	reprinted
+named:perfume of bewitching|xge	86d5e7	reprinted
+named:pipe of smoke monsters|xge	01948a	reprinted
+named:pole of angling|xge	4884f7	reprinted
+named:pole of collapsing|xge	b2ddbb	reprinted
+named:pot of awakening|xge	10e8fe	reprinted
+named:rope of mending|xge	e0f705	reprinted
+named:ruby of the war mage|xge	a06246	reprinted
+named:shield of expression|xge	773a78	reprinted
+named:staff of adornment|xge	d81169	reprinted
+named:staff of birdcalls|xge	dc9730	reprinted
+named:staff of flowers|xge	325fb3	reprinted
+named:talking doll|xge	0d473f	reprinted
+named:tankard of sobriety|xge	2dfa15	reprinted
+named:unbreakable arrow|xge	be01ef
+named:veteran's cane|xge	896e67	reprinted
+named:wand of conducting|xge	5903c5	reprinted
+named:wand of pyrotechnics|xge	c4cf47	reprinted
+named:wand of scowls|xge	366b87
+named:wand of smiles|xge	cbe689
+family:adamantine ammunition|xge	3d9c75
+family:adamantine weapon|xge	e63e81
+family:armor of gleaming|xge	458a49
+family:cast-off armor|xge	065a3b
+family:moon-touched sword|xge	f84632
+family:smoldering armor|xge	b95d72
+family:walloping ammunition|xge	c310c3
+specific:adamantine ammunition|xge>*	890a1b	5 pairs
+specific:adamantine weapon|xge>*	19029b	51 pairs
+specific:armor of gleaming|xge>*	7b8208	10 pairs
+specific:cast-off armor|xge>*	6230a2	13 pairs
+specific:moon-touched sword|xge>*	91a9b0	6 pairs
+specific:smoldering armor|xge>*	6230a2	13 pairs
+specific:walloping ammunition|xge>*	aa4ad5	7 pairs
+support:items-base.json#itemTypeAdditionalEntries:Gaming Set	6a8418	other
+support:items-base.json#itemTypeAdditionalEntries:Instrument	96a42d	other
+[JttRC]
+named:biza's breath|jttrc	e70af0
+named:black ghost orchid seed|jttrc	bbdca9
+named:hammock of worlds|jttrc	27dc06
+named:lesser hammock of worlds|jttrc	9471b7
+named:white ghost orchid seed|jttrc	4cfb79
+[WBtW]
+named:black chromatic rose|wbtw	da9042
+named:blue chromatic rose|wbtw	d29a79
+named:bobbing lily pad|wbtw	f1c7dd
+named:dust of corrosion|wbtw	2f8b7a
+named:eldritch staff|wbtw	22767d
+named:feywild trinket|wbtw	30b278
+named:green chromatic rose|wbtw	55604e
+named:iggwilv's cauldron|wbtw	575e36
+named:ornithopter of flying|wbtw	fb53bc
+named:pixie dust|wbtw	121766
+named:potion of advantage|wbtw	95364e
+named:red chromatic rose|wbtw	3106a7
+named:scissors of shadow snipping|wbtw	a4f054
+named:snicker-snack|wbtw	3bacfc
+named:steel|wbtw	101bd0
+named:white chromatic rose|wbtw	ce14dd
+named:witchlight vane|wbtw	87c714
+named:witchlight watch|wbtw	ea9464
+named:woodcutter's axe|wbtw	38bcd2
+group:chromatic rose|wbtw	4b9846
+support:items-base.json#itemEntry:Chromatic Rose	79c156	other
+[WDMM]
+named:black crystal tablet|wdmm	ec4907
+named:blast scepter|wdmm	fd5239
+named:chest of preserving|wdmm	e6340c
+named:circlet of human perfection|wdmm	6919e5
+named:dagger of blindsight|wdmm	ba89eb
+named:dagger of guitar solos|wdmm	7fe4ab
+named:dodecahedron of doom|wdmm	292b5c
+named:falkir's helm of pigheadedness|wdmm	c5c5cf
+named:helm of the scavenger|wdmm	bf897d
+named:horn of the endless maze|wdmm	849396
+named:horned ring|wdmm	7d2a68
+named:jade serpent staff|wdmm	7c6aa7
+named:maddgoth's helm|wdmm	58fc60
+named:mind flayer skull|wdmm	b28d71
+named:orb of gonging|wdmm	e50d0c
+named:pearl of undead detection|wdmm	a43cb4
+named:potion of comprehension|wdmm	15446b	reprinted
+named:potion of watchful rest|wdmm	456f6d
+named:professor orb|wdmm	6e409b
+named:propeller helm|wdmm	367575
+named:shield of the uven rune|wdmm	cc6219
+named:tangler grenade|wdmm	70b81c
+named:tearulai|wdmm	5f3807
+named:vanrak's mithral shirt|wdmm	efee0b
+named:vial of stardust|wdmm	921575
+named:wyllow's staff of flowers|wdmm	ed745d
+[HotDQ]
+named:black dragon mask|hotdq	3cd5ac
+named:dragongleam|hotdq	c52e59
+named:hazirawn|hotdq	e546b0
+named:insignia of claws|hotdq	2384d3
+named:tankard of plenty|hotdq	9d67e6
+named:wand of winter|hotdq	d03821
+[IMR]
+named:blood of the lycanthrope|imr	13a468
+named:blood of the lycanthrope antidote|imr	daf6a0
+named:bridle of capturing|imr	411246
+named:crown of the forest|imr	934b75
+named:dust of the mummy|imr	6dca7f
+named:ioun stone of vitality|imr	bb3079
+named:mummy rot antidote|imr	cb865f
+named:ruinblade|imr	e781ff
+named:the infernal machine of lum the mad|imr	fed072
+named:thessaltoxin|imr	150488
+named:thessaltoxin antidote|imr	89f1a1
+[CoS]
+named:blood spear|cos	8e7f4e
+named:crusader's shortsword|cos	d66f1b
+named:green copper ewer|cos	cb45bc
+named:gulthias staff|cos	a47a9f
+named:holy symbol of ravenkind|cos	c24c0c
+named:icon of ravenloft|cos	437c11
+named:jakarion's staff of frost|cos	4ffbfe
+named:saint markovia's thighbone|cos	50e75e
+named:shield of the silver dragon|cos	3dab5f
+named:statuette of saint markovia|cos	8b0439
+named:sunsword|cos	0fbe02
+named:tome of strahd|cos	826f12
+named:trinket|cos	c5f949
+named:yester hill axe|cos	242574
+[RoTOS]
+named:blue dragon mask|rotos	7139fb
+named:green dragon mask|rotos	67ffb3
+named:red dragon mask|rotos	b062b2
+named:white dragon mask|rotos	a578cf
+[SDW]
+named:bonecounter|sdw	85108e
+[KftGV]
+named:book of vile darkness (variant)|kftgv	38effb
+named:constantori's portrait|kftgv	38cdbe
+named:shard of xeluan|kftgv	f1a3a8
+named:shard solitaire (black sapphire)|kftgv	587001
+named:shard solitaire (diamond)|kftgv	0c1573
+named:shard solitaire (jacinth)|kftgv	d6b7b2
+named:shard solitaire (rainbow pearl)|kftgv	df93e9
+named:shard solitaire (ruby)|kftgv	6a5a5d
+group:shard solitaire|kftgv	ada566
+[EFA]
+named:boots of the winding path|efa	2b72bb
+named:helm of awareness|efa	147ec7
+named:manifold tool|efa	f6f039
+named:mind sharpener|efa	70900a
+named:repulsion shield|efa	7e2bde
+named:spell-refueling ring|efa	1078a2
+family:dazzling weapon|efa	388220
+family:repeating shot|efa	82f433
+family:returning weapon|efa	a13f70
+specific:dazzling weapon|efa>*	cd7ff7	53 pairs
+specific:repeating shot|efa>*	9ff960	9 pairs
+specific:returning weapon|efa>*	b74f20	7 pairs
+[HotB]
+named:borderlands tabard|hotb	282b88
+named:cultist's robe|hotb	8349c0
+[PaBTSO]
+named:bracers of celerity|pabtso	12c07f
+named:cape of enlargement|pabtso	271144
+named:dragonguard|pabtso	dd442e
+named:flayer slayer|pabtso	934a38
+named:hew|pabtso	f02cc1
+named:lightbringer|pabtso	f96e72
+named:luminous war pick|pabtso	537829
+named:mind crystal (careful)|pabtso	0e2575
+named:mind crystal (distant)|pabtso	b2f480
+named:mind crystal (empowered)|pabtso	384932
+named:mind crystal (extended)|pabtso	cd3cbf
+named:mind crystal (heightened)|pabtso	08235a
+named:mind crystal (quickened)|pabtso	306894
+named:mind crystal (subtle)|pabtso	04b8bb
+named:mindblasting cap|pabtso	c41c6e
+named:mindguard crown|pabtso	a4bc99
+named:mudslick tower|pabtso	bd5554
+named:netherese ring of protection|pabtso	5519fe
+named:potion of psionic fortitude|pabtso	819a6b
+named:ring of the orator|pabtso	3741d4
+named:spider staff|pabtso	e81401
+named:staff of defense|pabtso	ad73f9
+named:statuette of augury|pabtso	8f9294
+group:mind crystal|pabtso	fd0727
+[FRAiF]
+named:calimemnon crystal|fraif	950d49
+named:crown of horns|fraif	9cb2ff
+named:deathdance|fraif	b679af
+named:ffolk sailing ship|fraif	fedf11
+named:harper pin|fraif	109fac
+named:mechanical wonder (domestic)|fraif	9d1f23
+named:mechanical wonder (flying)|fraif	10d09c
+named:mechanical wonder (gyrocopter)|fraif	b09d68
+named:mechanical wonder (mobility)|fraif	aeb0b7
+named:norlander longship|fraif	9d8286
+named:orb of damara|fraif	69c885
+named:prespra|fraif	77bfd5
+named:rusted hulk|fraif	326735
+named:tome of the dragon|fraif	5be8d8
+named:ulcrun|fraif	039b24
+named:whaleboat|fraif	0defce
+named:windskiff|fraif	b4d1c8
+named:yellow death|fraif	1c887b
+group:mechanical wonder|fraif	2fbde7
+[WttHC]
+named:cap of vanishing|wtthc	227d47	book
+named:cloak of billowing|wtthc	68d958	book
+named:dread helm|wtthc	81a950	book
+named:holly's handy haversack|wtthc	cd0bf7	book
+named:pipes of pestilence|wtthc	2f28a6	book
+named:poison soaked kukri|wtthc	e1aa8b	book
+named:speaking stones|wtthc	55dd14	book
+named:spiked shield|wtthc	a92084	book
+[AI]
+named:cartographer's map case|ai	c10690
+named:chronolometer|ai	55e398
+named:coin of decisionry|ai	f1c0b3
+named:dimensional loop|ai	d3f73e
+named:documancy satchel|ai	13fbf2
+named:elder cartographer's glossography|ai	968c38
+named:failed experiment wand|ai	163a79
+named:far gear|ai	37d2e8
+named:living loot satchel|ai	8d0add
+named:obviator's lenses|ai	35ea77
+named:occultant abacus|ai	3d9660
+named:orrery of the wanderer|ai	330f51
+named:piercer|ai	8b45f5
+named:portfolio keeper|ai	232bd3
+named:rotor of return|ai	f32952
+named:sending stone|ai	617a1b
+named:spyglass of clairvoyance|ai	9e3f94
+named:timepiece of travel|ai	df565e
+named:travel alchemical kit|ai	710348
+named:trinket|ai	95fd0f
+named:voting kit|ai	0a03d0
+named:wheel of stars|ai	b3881a
+named:whisper jar|ai	0c3bf7
+family:mithral +1 armor|ai	5c0bcb
+family:vicious +1 weapon|ai	fc0aa1
+specific:mithral +1 armor|ai>*	7386fd	9 pairs
+specific:vicious +1 weapon|ai>*	803c75	51 pairs
+[GoS]
+named:charm of plant command|gos	bf7b3d
+named:cursed luckstone|gos	2288b7
+named:helm of underwater action|gos	56a4cf
+named:pipe of remembrance|gos	dbe689
+named:pressure capsule|gos	f6551c
+named:sekolahian worshiping statuette|gos	c803f5
+[VEoR]
+named:chime of exile|veor	0d89fd
+named:crown of lies|veor	a8709d
+named:rod of seven parts|veor	a42997
+[AitFR-AVT]
+named:chip of creation|aitfr-avt	aa5341
+named:keystone of creation|aitfr-avt	a21573
+named:stone of creation|aitfr-avt	fda1e5
+[MisMV2]
+named:chroapicosoa fruit|mismv2	fd26a5
+[XMM]
+named:command amulet|xmm	b7023b
+[RMBRE]
+named:concertina|rmbre	597574	book
+[TTP]
+named:conch of safe rest|ttp	c2bb83
+[AUD]
+named:crystal ball of ominous portent|aud	4ed4d9
+named:eyes of deceit|aud	ebbc8b
+named:masquerader's brooch|aud	55abaf
+named:ring of candor|aud	771f79
+named:robe of thayan arcana|aud	04589c
+named:scarlet spellbook|aud	4bfd36
+named:spirit-binding censer|aud	e31f0a
+named:staff of the spirit aegis|aud	865b7f
+named:wand of enthralling|aud	a6552a
+family:life-sapping blade|aud	41580d
+family:sniper's bracelet|aud	71e9f1
+family:spell-fueling armor|aud	55cc4e
+family:thayan sword|aud	ef7f89
+family:trick weapon|aud	a372c4
+specific:life-sapping blade|aud>*	e22c57	4 pairs
+specific:sniper's bracelet|aud>*	40c492	6 pairs
+specific:spell-fueling armor|aud>*	232b4b	12 pairs
+specific:thayan sword|aud>*	135f94	3 pairs
+specific:trick weapon|aud>*	13f429	28 pairs
+[OotA]
+named:dawnbringer|oota	95aedc
+named:gravenhollow compass ring|oota	240dc6
+named:piwafwi (cloak of elvenkind)|oota	64cbd8
+named:piwafwi of fire resistance|oota	5653e0
+named:spell gem (amber)|oota	4220d1
+named:spell gem (bloodstone)|oota	a9955a
+named:spell gem (diamond)|oota	7460ca
+named:spell gem (jade)|oota	b079db
+named:spell gem (lapis lazuli)|oota	a9848f
+named:spell gem (obsidian)|oota	5ec375
+named:spell gem (quartz)|oota	5ad01f
+named:spell gem (ruby)|oota	7c3347
+named:spell gem (star ruby)|oota	201f24
+named:spell gem (topaz)|oota	689b37
+named:stonespeaker crystal|oota	d277ef
+named:wand of viscid globs|oota	7d85c0
+base:hooked shortspear|oota	5da14c
+base:light repeating crossbow|oota	35bddf
+group:spell gem|oota	81fcea
+[XMtS]
+named:dowsing dagger|xmts	c586d3
+named:pirate's cutlass|xmts	4f969f
+named:primal amulet|xmts	a6e35e
+named:prying blade|xmts	0900ac
+named:sorcerous spyglass|xmts	59d657
+named:vanquisher's banner|xmts	13a210
+[RoT]
+named:draakhorn|rot	866cad
+named:dragontooth dagger|rot	29bf85
+named:mask of the dragon queen|rot	8f6c31
+[LMoP]
+named:dragonguard|lmop	50f6d1	reprinted
+named:hew|lmop	3f5a20	reprinted
+named:lightbringer|lmop	95cfed	reprinted
+named:spider staff|lmop	cc877a	reprinted
+named:staff of defense|lmop	4e2a7c	reprinted
+[CRCotN]
+named:earring of message|crcotn	1ee11a
+named:jewel of three prayers (awakened)|crcotn	4a704a
+named:jewel of three prayers (dormant)|crcotn	ddab46
+named:jewel of three prayers (exalted)|crcotn	f2fc38
+named:medal of muscle|crcotn	13f646
+named:medal of the conch|crcotn	60c767
+named:medal of the horizonback|crcotn	d1147a
+named:medal of the maze|crcotn	05d0e7
+named:medal of the meat pie|crcotn	e4d968
+named:medal of the wetlands|crcotn	7db4bd
+named:medal of wit|crcotn	c454fd
+named:ring of red fury|crcotn	e3319f
+named:ruidium shield|crcotn	b40b68
+named:teleportation tablet|crcotn	e9c693
+family:ruidium armor|crcotn	abf510
+family:ruidium weapon|crcotn	ec0e93
+group:jewel of three prayers|crcotn	e57516
+specific:ruidium armor|crcotn>*	7386fd	9 pairs
+specific:ruidium weapon|crcotn>*	803c75	51 pairs
+[RHW]
+named:ebonbane|rhw	77f86f
+named:harkon's bite|rhw	efd059
+[MTF]
+named:elven trinket|mtf	d58213
+named:greater silver sword|mtf	daf757
+named:infernal tack|mtf	256ca2
+named:silver sword|mtf	151db7
+[DSotDQ]
+named:fargab|dsotdq	c85cda
+named:flying citadel helm|dsotdq	8c69bc
+named:kagonesti forest shroud|dsotdq	eeaeb6
+named:mirror of reflected pasts|dsotdq	a52a4f
+named:narycrash|dsotdq	7cc0ad
+base:hoopak|dsotdq	e26d76
+[VGM]
+named:flensing claws (huge)|vgm	37ead9
+named:flensing claws (large)|vgm	3a319d
+named:flensing claws (medium)|vgm	3479c5
+named:flensing claws (small)|vgm	e5bd92
+named:mind lash|vgm	985f5d
+named:shield of far sight|vgm	44c0c4
+named:survival mantle|vgm	fcb0e9
+family:mind blade|vgm	6659c7
+family:mind carapace armor|vgm	95af23
+group:flensing claws|vgm	23981d
+specific:mind blade|vgm>*	34a18d	6 pairs
+specific:mind carapace armor|vgm>*	4f4fac	4 pairs
+[SatO]
+named:gate warden trinket|sato	0d7af6
+named:mimir|sato	320699
+named:planar philosopher trinket|sato	a16d1a
+named:portal compass|sato	7a8708
+named:sensory stone|sato	9219c7
+[DC]
+named:gnomengarde grenade|dc	9fe97f
+named:ruinstone|dc	d29294
+[MM]
+named:hag eye|mm	74965c	book
+named:heartstone|mm	53a476	book
+named:master's amulet|mm	46bedc	book
+named:soul bag|mm	60f1e6	book
+family:drow +1 armor|mm	5e9f51	book
+family:drow +1 weapon|mm	a6ffd7	book
+family:drow +2 armor|mm	fbefa1	book
+family:drow +2 weapon|mm	d46a99	book
+family:drow +3 armor|mm	c7faeb	book
+family:drow +3 weapon|mm	2a0c34	book
+specific:drow +1 armor|mm>*	de23cc	13 pairs
+specific:drow +1 weapon|mm>*	994a1c	51 pairs
+specific:drow +2 armor|mm>*	de23cc	13 pairs
+specific:drow +2 weapon|mm>*	994a1c	51 pairs
+specific:drow +3 armor|mm>*	de23cc	13 pairs
+specific:drow +3 weapon|mm>*	994a1c	51 pairs
+[VRGR]
+named:harkon's bite|vrgr	8d701a	reprinted
+named:horror trinket|vrgr	d3f428
+named:ivana's whisper|vrgr	0c4722
+named:monster hunter's pack|vrgr	eeea8c
+named:nepenthe|vrgr	a2050b
+[HAT-LMI]
+named:helm of disjunction|hat-lmi	3cfe60
+named:hither-thither staff|hat-lmi	19f0ba
+named:horn of beckoning death|hat-lmi	aa2ed2
+named:red wizard blade|hat-lmi	08fb76
+named:tablet of reawakening|hat-lmi	3c8472
+[DitLCoT]
+named:iggwilv's horn|ditlcot	7f6ffa
+named:potion of polychromy|ditlcot	12b9d2
+named:tasha's creeping keelboat|ditlcot	186a34
+family:demon skin|ditlcot	9630a5
+specific:demon skin|ditlcot>*	4f4fac	4 pairs
+[LoX]
+named:keg of alchemist's fire|lox	2c6d7d
+[MCV2DC]
+named:nightbringer|mcv2dc	cae7d1
+[UtHftLH]
+named:niko's mace|uthftlh	0ecf24
+[AitFR-THP]
+named:planar key|aitfr-thp	b3fbe3
+[LFL]
+named:reliquary of dawn|lfl	5e74bb
+named:reliquary of twilight|lfl	37cd88
+[BAM]
+named:talarith|bam	40b221
+[EET]
+named:trinket|eet	b84af9
+[AZfyT]
+named:vial of thought capture|azfyt	6c26d5
+[OGA]
+named:whistle-stick|oga	0a42fb
+[HftT]
+named:winter's dark bite|hftt	24ed69
+[SCAG]
+base:birdpipes|scag	8dc338
+base:glaur|scag	620a78
+base:hand drum|scag	8d7073
+base:longhorn|scag	4cc2a3
+base:shawm|scag	a5a635	reprinted
+base:songhorn|scag	293481
+base:spiked armor|scag	c4c4b0
+base:tantan|scag	674539
+base:thelarr|scag	d2066e
+base:tocken|scag	4f291a
+base:wargong|scag	9b8a1e
+base:yarting|scag	3b198a	reprinted
+base:zulkoon|scag	320769
+group:musical instrument|scag	2fb8cf	reprinted

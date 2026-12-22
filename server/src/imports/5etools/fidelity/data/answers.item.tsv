@@ -1,0 +1,2855 @@
+@base:antimatter rifle|xdmg	bee48e35
+0001	S	v:name	antimatter rifle
+0002	S	d:cite	xdmg 73
+0003	S	v:category	ranged weapon
+0004	S	v:details.weaponCategory	martial
+0005	M				paraphrase
+0006	L	t:1.64f3831d~futuristic	yes	no	subtype
+0007	S	v:rarity	none
+0008	M				not checkable: the one stored field already holds another statement of this record
+0009	S	v:weightLb	10
+0010	M				cannot see ammo
+0011	M				cannot see reload
+0012	S	has:details.properties:2.043d2653~two handed	yes
+0013	M				cannot see reload
+0014	S	has:details.mastery:1.d21c8c8b~mastery sap	yes
+0015	S	v:details.range	120 360
+0016	M				paraphrase
+0017	M				no selector
+0018	S	d:damage	6d8 necrotic
+0019	M				no selector
+@base:battleaxe|xphb	32d64fca
+0020	S	v:name	battleaxe
+0021	S	d:cite	xphb 215
+0022	S	v:category	melee weapon
+0023	S	v:details.weaponCategory	martial
+0024	S	v:rarity	none
+0025	S	v:weightLb	4
+0026	S	v:valueCp	1000
+0027	S	v:details.damage.versatileDice	1d10
+0028	S	d:count:details.properties	1
+0029	S	has:details.mastery:1.4d9aba87~mastery topple	yes
+0030	S	d:damage	1d8 slashing
+0031	S	d:versatile	1d10 slashing
+0032	M				audit cross-check, not one stored fact
+@base:birdpipes|scag	2a5f0dd2
+0033	S	v:name	birdpipes
+0034	S	d:cite	scag 124
+0035	L	v:category	instrument	tool	subtype
+0036	S	v:rarity	none
+0037	S	t:6.53f6dccb+6.da0420b1~pan pipes or	yes
+0038	L	r:deity:1.0701cc5a:scag:1.0701cc5a~deity lliira	link	words only	inline-target
+@base:bolt|xphb	9066ff82
+0039	S	v:name	bolt
+0040	S	d:cite	xphb 222
+0041	S	v:category	ammunition
+0042	S	v:rarity	none
+0043	S	v:weightLb	0 075
+0044	S	v:valueCp	5
+0045	D	t:39.2f260c65~ammunition is spent	yes	no	Expected book wording or units differ from or exceed raw evidence
+0046	S	t:11.d944e2e3~bolts are typically	yes
+0047	S	r:item:3.3cd61150:xphb:3.3cd61150~item crossbow bolt case	link
+0048	M				no selector
+@base:club|xphb	c59fc7f9
+0049	S	v:name	club
+0050	S	d:cite	xphb 215
+0051	S	v:category	melee weapon
+0052	S	v:details.weaponCategory	simple
+0053	S	v:rarity	none
+0054	S	v:weightLb	2
+0055	S	v:valueCp	10
+0056	S	has:details.properties:1.e29d1e2f~light	yes
+0057	S	d:count:details.properties	1
+0058	S	has:details.mastery:1.6d9542b8~mastery slow	yes
+0059	S	d:damage	1d4 bludgeoning
+0060	M				audit cross-check, not one stored fact
+@base:dagger|xphb	45edfe90
+0061	S	v:name	dagger
+0062	S	d:cite	xphb 215
+0063	S	v:category	melee weapon
+0064	S	v:details.weaponCategory	simple
+0065	S	v:rarity	none
+0066	S	v:weightLb	1
+0067	S	v:valueCp	200
+0068	S	has:details.properties:1.31b0840a~finesse	yes
+0069	S	has:details.properties:1.e29d1e2f~light	yes
+0070	S	wr:1.0ca22853:20/60~thrown	yes
+0071	S	d:count:details.properties	3
+0072	S	has:details.mastery:1.1831ab6e~mastery nick	yes
+0073	S	v:details.range	20 60
+0074	S	d:damage	1d4 piercing
+0075	M				audit cross-check, not one stored fact
+@base:energy cell|xdmg	553dca79
+0076	S	v:name	energy cell
+0077	S	d:cite	xdmg 72
+0078	L	v:category	firearm ammunition	ammunition	subtype
+0079	L	t:1.64f3831d~futuristic	yes	no	subtype
+0080	S	v:rarity	none
+0081	S	v:weightLb	0 5
+@base:firearm bullet|xphb	4bbd4cb2
+0082	S	v:name	firearm bullet
+0083	S	d:cite	xphb 222
+0084	S	v:category	ammunition
+0085	S	v:rarity	none
+0086	S	v:weightLb	0 2
+0087	S	v:valueCp	30
+0088	S	t:10.d65ac829~firearm bullets are	yes
+0089	M				no selector
+@base:glaive|xphb	628d9968
+0090	S	v:name	glaive
+0091	S	d:cite	xphb 215
+0092	S	v:category	melee weapon
+0093	S	v:details.weaponCategory	martial
+0094	S	v:rarity	none
+0095	S	v:weightLb	6
+0096	S	v:valueCp	2000
+0097	S	has:details.properties:1.119f9d40~heavy	yes
+0098	S	has:details.properties:1.4cfd5078~reach	yes
+0099	S	has:details.properties:2.043d2653~two handed	yes
+0100	S	d:count:details.properties	3
+0101	S	has:details.mastery:1.9086d046~mastery graze	yes
+0102	S	d:damage	1d10 slashing
+0103	M				audit cross-check, not one stored fact
+@base:hand crossbow|xphb	6a0720fd
+0104	S	v:name	hand crossbow
+0105	S	d:cite	xphb 215
+0106	S	v:category	ranged weapon
+0107	S	v:details.weaponCategory	martial
+0108	S	v:rarity	none
+0109	S	v:weightLb	3
+0110	S	v:valueCp	7500
+0111	M				cannot see ammo
+0112	S	has:details.properties:1.e29d1e2f~light	yes
+0113	S	has:details.properties:1.68cc88b7~loading	yes
+0114	M				cannot see ammo
+0115	S	has:details.mastery:1.883071f4~mastery vex	yes
+0116	S	v:details.range	30 120
+0117	M				no selector
+0118	S	d:damage	1d6 piercing
+0119	M				audit cross-check, not one stored fact
+@base:javelin|xphb	52ad7cfd
+0120	S	v:name	javelin
+0121	S	d:cite	xphb 215
+0122	S	v:category	melee weapon
+0123	S	v:details.weaponCategory	simple
+0124	S	v:rarity	none
+0125	S	v:weightLb	2
+0126	S	v:valueCp	50
+0127	S	wr:1.0ca22853:30/120~thrown	yes
+0128	S	d:count:details.properties	1
+0129	S	has:details.mastery:1.6d9542b8~mastery slow	yes
+0130	S	v:details.range	30 120
+0131	S	d:damage	1d6 piercing
+0132	M				audit cross-check, not one stored fact
+@base:lance|xphb	847e03f6
+0133	S	v:name	lance
+0134	S	d:cite	xphb 215
+0135	S	v:category	melee weapon
+0136	S	v:details.weaponCategory	martial
+0137	S	v:rarity	none
+0138	S	v:weightLb	6
+0139	S	v:valueCp	1000
+0140	S	has:details.properties:1.119f9d40~heavy	yes
+0141	S	has:details.properties:1.4cfd5078~reach	yes
+0142	M				summary of the property; no stored field holds it
+0143	S	d:count:details.properties	3
+0144	S	has:details.mastery:1.4d9aba87~mastery topple	yes
+0145	S	d:damage	1d10 piercing
+0146	S	t:11.bd30cee7~a lance requires	yes
+0147	M				audit cross-check, not one stored fact
+0148	M				summary of the property; no stored field holds it
+@base:light hammer|xphb	b3d8146e
+0149	S	v:name	light hammer
+0150	S	d:cite	xphb 215
+0151	S	v:category	melee weapon
+0152	S	v:details.weaponCategory	simple
+0153	S	v:rarity	none
+0154	S	v:weightLb	2
+0155	S	v:valueCp	200
+0156	S	has:details.properties:1.e29d1e2f~light	yes
+0157	S	wr:1.0ca22853:20/60~thrown	yes
+0158	S	d:count:details.properties	2
+0159	S	has:details.mastery:1.1831ab6e~mastery nick	yes
+0160	S	v:details.range	20 60
+0161	S	d:damage	1d4 bludgeoning
+0162	M				audit cross-check, not one stored fact
+@base:longbow|xphb	96d7330a
+0163	S	v:name	longbow
+0164	S	d:cite	xphb 215
+0165	S	v:category	ranged weapon
+0166	S	v:details.weaponCategory	martial
+0167	S	v:rarity	none
+0168	S	v:weightLb	2
+0169	S	v:valueCp	5000
+0170	M				cannot see ammo
+0171	S	has:details.properties:1.119f9d40~heavy	yes
+0172	S	has:details.properties:2.043d2653~two handed	yes
+0173	M				cannot see ammo
+0174	S	has:details.mastery:1.6d9542b8~mastery slow	yes
+0175	S	v:details.range	150 600
+0176	M				no selector
+0177	S	d:damage	1d8 piercing
+0178	M				audit cross-check, not one stored fact
+@base:mace|xphb	51c393f2
+0179	S	v:name	mace
+0180	S	d:cite	xphb 215
+0181	S	v:category	melee weapon
+0182	S	v:details.weaponCategory	simple
+0183	S	v:rarity	none
+0184	S	v:weightLb	4
+0185	S	v:valueCp	500
+0186	M				summary of the property; no stored field holds it
+0187	S	has:details.mastery:1.d21c8c8b~mastery sap	yes
+0188	S	d:damage	1d6 bludgeoning
+0189	M				audit cross-check, not one stored fact
+@base:needle|xphb	b74b108c
+0190	S	v:name	needle
+0191	S	d:cite	xphb 222
+0192	S	v:category	ammunition
+0193	S	v:rarity	none
+0194	S	v:weightLb	0 02
+0195	S	v:valueCp	2
+0196	D	t:39.2f260c65~ammunition is spent	yes	no	Expected book wording or units differ from or exceed raw evidence
+0197	S	t:9.d011af43~needles are typically	yes
+0198	S	r:item:1.1a2509a4:xphb:1.1a2509a4~item pouch	link
+0199	M				no selector
+@base:rapier|xphb	53685558
+0200	S	v:name	rapier
+0201	S	d:cite	xphb 215
+0202	S	v:category	melee weapon
+0203	S	v:details.weaponCategory	martial
+0204	S	v:rarity	none
+0205	S	v:weightLb	2
+0206	S	v:valueCp	2500
+0207	S	has:details.properties:1.31b0840a~finesse	yes
+0208	S	d:count:details.properties	1
+0209	S	has:details.mastery:1.883071f4~mastery vex	yes
+0210	S	d:damage	1d8 piercing
+0211	M				audit cross-check, not one stored fact
+@base:ring mail|xphb	63178141
+0212	S	v:name	ring mail
+0213	S	d:cite	xphb 219
+0214	S	v:category	heavy armor
+0215	S	v:rarity	none
+0216	S	v:weightLb	40
+0217	S	v:valueCp	3000
+0218	S	v:details.armorClass	14
+0219	S	v:details.stealthDisadvantage	true
+0220	M				paraphrase
+@base:sling bullet|xphb	c3b7ac1c
+0221	S	v:name	sling bullet
+0222	S	d:cite	xphb 222
+0223	S	v:category	ammunition
+0224	S	v:rarity	none
+0225	S	v:weightLb	0 075
+0226	M				no selector
+0227	D	t:39.2f260c65~ammunition is spent	yes	no	Expected book wording or units differ from or exceed raw evidence
+0228	S	t:10.6912b95f~sling bullets are	yes
+0229	S	r:item:1.1a2509a4:xphb:1.1a2509a4~item pouch	link
+0230	M				no selector
+@named:acid absorbing tattoo|tce	e8cc55bd
+0231	S	v:name	acid absorbing tattoo
+0232	S	d:cite	tce 119
+0233	S	v:category	wondrous item
+0234	S	t:2.d752b401~magic tattoo	yes
+0235	S	v:rarity	very rare
+0236	S	d:attunement	requires attunement
+0237	S	t:3.c40d82aa~resistance to acid	yes
+0238	M				no passage can be tied to the statement
+0239	S	t:6.3e22d2d3+6.dc404419~produced by a	yes
+0240	S	t:6.09590c5c+6.306a3168~to attune to	yes
+0241	S	t:6.ba2704ff+6.7ef6aeae~if your attunement	yes
+0242	S	t:6.ec6670fa+6.51b3dd8a~while the tattoo	yes
+0243	S	t:6.d185d4e4+6.59f19a9a~when you take	yes
+0244	S	hc:cd441c13+5cd5e385+334680a9~tattoo attunement	yes
+0245	M				no stored effect says this; it is description prose
+@named:alchemist's fire|xphb	92b26cbc
+0246	S	v:name	alchemist's fire
+0247	S	d:cite	xphb 222
+0248	S	v:category	gear
+0249	S	v:rarity	none
+0250	S	v:weightLb	1
+0251	S	v:valueCp	5000
+0252	S	t:59.95365061~when you take	yes
+0253	L	r:action:1.4595b8fd:xphb:1.4595b8fd~action attack	link	words only	inline-target
+0254	L	r:variantrule:1.6c37c326:xphb:2.ca8c3895~variantrule proficiency bonus	link	words only	inline-target
+0255	L	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link	words only	inline-target
+0256	M				audit cross-check, not one stored fact
+@named:alchemy jug (orange)|cm	bd722dd5
+0257	S	v:name	alchemy jug orange
+0258	S	d:cite	cm 144
+0259	S	v:category	wondrous item
+0260	S	v:rarity	uncommon
+0261	S	v:weightLb	12
+0262	S	t:40.61cdc348~this ceramic jug	yes
+0263	S	t:57.ef0d8d29~you can use	yes
+0264	S	t:26.63f975f0~once the jug	yes
+0265	S	tn:1981c6ad:9::~liquid max amount	yes
+0266	S	tr:a9a7ddf1~beer 4 gallons	yes
+0267	S	tr:bef77544~wine 1 gallon	yes
+0268	M				no passage can be tied to the statement
+@named:amulet of health|xdmg	0f3a7a35
+0269	S	v:name	amulet of health
+0270	S	d:cite	xdmg 228
+0271	S	v:category	wondrous item
+0272	S	v:rarity	rare
+0273	S	d:attunement	requires attunement
+0274	S	v:weightLb	1
+0275	S	ef:kind=abilityScore,ability=con,mode=set,value=19~constitution score becomes	yes
+0276	B	pin	as printed	with the record	not-kept-on-purpose
+0277	B	pin	as printed	with the record	not-kept-on-purpose
+0278	D	t:20.87b47eb0~your constitution is	yes	no	Expected book wording or units differ from or exceed raw evidence
+0279	M				audit cross-check, not one stored fact
+@named:ashen band of endless destruction|icc	c968aa4a
+0280	S	v:name	ashen band of endless destruction
+0281	S	d:cite	icc 71
+0282	S	v:category	ring
+0283	S	v:rarity	legendary
+0284	S	d:attunement	requires attunement by a character with ashen verdict renown 50+
+0285	S	t:6.1666c571~+3 bonus to	yes
+0286	S	t:42.9ad66683~while wearing this	yes
+0287	S	t:42.9ad66683~while wearing this	yes
+0288	M				paraphrase
+0289	S	t:33.9510b3d3~this thick metal	yes
+0290	S	t:71.310e804a~while wearing this	yes
+0291	M				no stored effect says this; it is description prose
+@named:ashen band of endless might|icc	18e6f565
+0292	S	v:name	ashen band of endless might
+0293	S	d:cite	icc 71
+0294	S	v:category	ring
+0295	S	v:rarity	legendary
+0296	S	d:attunement	requires attunement by a character with ashen verdict renown 50+
+0297	S	ef:kind=attack~melee damage only	no
+0298	S	ef:kind=abilityScore,ability=str,mode=set,value=25~strength score becomes	yes
+0299	S	t:6.48786f48+7.d81ea2c6~this metal band	yes
+0300	S	t:53.9f37325c~while wearing this	yes
+0301	M				no stored effect says this; it is description prose
+@named:assassin's blood|xdmg	62440a91
+0302	S	v:name	assassin's blood
+0303	S	d:cite	xdmg 90
+0304	S	v:category	gear
+0305	L	t:1.603bff14~ingested	yes	no	poison-route
+0306	S	v:rarity	none
+0307	S	v:valueCp	15000
+0308	S	t:44.1e012e38~a creature subjected	yes
+0309	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	inline-target
+0310	M				audit cross-check, not one stored fact
+0311	M				no selector
+@named:balance of harmony|tftyp	9d691461
+0312	S	v:name	balance of harmony
+0313	S	d:cite	tftyp 228
+0314	S	v:category	wondrous item
+0315	S	v:rarity	uncommon
+0316	S	v:weightLb	1
+0317	S	t:14.98e4b32d~you can use	yes
+0318	S	t:119.f5d18a19~this scale bears	yes
+0319	S	r:spell:4.b6a7aaaa:phb:4.b6a7aaaa~spell detect evil and	link
+0320	S	r:item:3.778d269f:phb:2.ea3dc0f8~item holy water	link
+@named:bejeweled conclave trinket|au	d5e2b1b8
+0321	S	v:name	bejeweled conclave trinket
+0322	S	d:cite	au 84
+0323	S	v:category	gear
+0324	S	v:rarity	none
+0325	S	tn:9f568dbd:6::~1d6 trinket	yes
+0326	S	t:1.340ca71c+5.210154a6~1	yes
+0327	S	t:1.330ca589+5.42d54c91~6	yes
+0328	S	hc:99364fef~bejeweled conclave trinkets	yes
+@named:blast scepter|wdmm	c84f9b3b
+0329	S	v:name	blast scepter
+0330	S	d:cite	wdmm 310
+0331	S	v:category	rod
+0332	S	t:10.6a83d71f~the blast scepter	yes
+0333	L	t:3.2af05cd0~sorcerer warlock wizard	yes	no	focus-classes
+0334	S	v:rarity	very rare
+0335	S	d:attunement	requires attunement
+0336	S	t:37.68e9f4cc~whoever is attuned	yes
+0337	M				paraphrase
+0338	S	t:10.6a83d71f~the blast scepter	yes
+0339	S	t:6.77dfbcc0+6.a47921ed~whoever is attuned	yes
+0340	S	r:spell:1.43d4e618:phb:1.43d4e618~spell thunderwave	link
+0341	S	t:37.68e9f4cc~whoever is attuned	yes
+@named:bombard|aag	55d74d34
+0342	S	v:name	bombard
+0343	S	d:cite	aag 26
+0344	L	v:category	spelljammer vessel	vehicle	subtype
+0345	S	v:rarity	none
+0346	S	v:valueCp	5000000
+0347	M				paraphrase
+0348	M				paraphrase
+0349	M				paraphrase
+0350	M				paraphrase
+0351	M				paraphrase
+0352	M				paraphrase
+0353	M				no selector
+0354	S	t:82.6f3bc845~bombards are built	yes
+0355	S	t:6.8b3ea3ad+6.6cd6be62~a bombard can	yes
+0356	M				summary of the vehicle; no stored field holds it
+@named:book of exalted deeds|xdmg	09a15c18
+0357	S	v:name	book of exalted deeds
+0358	S	d:cite	xdmg 237
+0359	S	v:category	wondrous item
+0360	S	v:rarity	artifact
+0361	S	d:attunement	requires attunement
+0362	S	v:weightLb	5
+0363	S	t:3.95f2462a~resistance to psychic	yes
+0364	S	ef:kind=defense,mode=conditionImmune,value=charmed;kind=defense,mode=conditionImmune,value=frightened~condition immunity charmed	yes
+0365	S	t:4.8e4f003e~wisdom increases by	yes
+0366	S	t:18.f5555d6a~this halo sheds	yes
+0367	S	t:6.921ca95b+6.4648c190~the definitive treatise	yes
+0368	S	t:71.ec475ea2~the book of	yes
+0369	S	t:56.f2ecda27~a heavy clasp	yes
+0370	S	t:94.0e12d0d9~other creatures that	yes
+0371	S	t:54.fbfafa74~benefits granted by	yes
+0372	S	t:6.ec1745fb+6.72faeef8~while attuned to	yes
+0373	S	t:34.3a5d0d76~after you spend	yes
+0374	S	t:6.efa3f74c+6.0088c109~after you spend	yes
+0375	S	t:75.af301f90~after you spend	yes
+0376	S	t:10.d850a94c~the book of	yes
+0377	S	li:2	yes
+0378	S	t:4.0c0fdd6d~2 minor beneficial	yes
+0379	S	t:4.1f961ce1~2 major beneficial	yes
+0380	S	t:6.9e8417c5+6.eacfde7c~the book of	yes
+0381	S	hc:c69fa830+48d91809+8acff9b7+cfbebd9f+d7ee85f3+c0f3c685~celestial calm	yes
+0382	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	inline-target
+0383	L	r:variantrule:1.66200697:xphb:1.66200697~variantrule immunity	link	words only	inline-target
+0384	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+0385	L	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	inline-target
+0386	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	inline-target
+0387	L	r:condition:1.293e41c7:xphb:1.293e41c7~condition frightened	link	words only	inline-target
+0388	L	r:variantrule:2.ef58a339:xphb:2.ef58a339~variantrule bright light	link	words only	inline-target
+0389	L	r:variantrule:2.8dd5a465:xphb:2.8dd5a465~variantrule dim light	link	words only	inline-target
+0390	L	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	inline-target
+0391	L	r:variantrule:1.08986d6a:xphb:1.08986d6a~variantrule advantage	link	words only	inline-target
+0392	L	r:skill:1.c8e931a6:xphb:1.c8e931a6~skill persuasion	link	words only	inline-target
+0393	L	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	inline-target
+0394	L	r:table:5.3eee7fe0:xdmg:2.05c3e212~table minor beneficial	link	words only	inline-target
+0395	L	r:table:5.f6d68c2c:xdmg:2.9e28def6~table major beneficial	link	words only	inline-target
+0396	M				no stored effect says this; it is description prose
+@named:boots of speed|xdmg	0a178fd5
+0397	S	v:name	boots of speed
+0398	S	d:cite	xdmg 240
+0399	S	v:category	wondrous item
+0400	S	v:rarity	rare
+0401	S	d:attunement	requires attunement
+0402	M				no stored effect says this; it is description prose
+0403	B	pin	as printed	with the record	not-kept-on-purpose
+0404	B	pin	as printed	with the record	not-kept-on-purpose
+0405	S	t:6.8b2b08d9+6.db6b89e7~while you wear	yes
+0406	S	t:25.d50e0d6e~when you've used	yes
+0407	L	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	inline-target
+0408	L	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	inline-target
+0409	L	r:action:2.8af622ca:xphb:2.8af622ca~action opportunity attack	link	words only	inline-target
+0410	L	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	inline-target
+0411	L	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	inline-target
+0412	M				audit cross-check, not one stored fact
+0413	S	t:25.d50e0d6e~when you've used	yes
+@named:boots of striding and springing|xdmg	d51c4649
+0414	S	v:name	boots of striding and springing
+0415	S	d:cite	xdmg 240
+0416	S	v:category	wondrous item
+0417	S	v:rarity	uncommon
+0418	S	d:attunement	requires attunement
+0419	L	ef:kind=speed,mode=walk,value=30~walk speed 30	yes	no	fixed-speed
+0420	B	pin	as printed	with the record	not-kept-on-purpose
+0421	B	pin	as printed	with the record	not-kept-on-purpose
+0422	S	t:34.91743fa4~while you wear	yes
+0423	S	t:20.ecae8674~once on each	yes
+0424	L	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	inline-target
+0425	M				audit cross-check, not one stored fact
+@named:boots of the winterlands|xdmg	94c2ebb6
+0426	S	v:name	boots of the winterlands
+0427	S	d:cite	xdmg 240
+0428	S	v:category	wondrous item
+0429	S	v:rarity	uncommon
+0430	S	d:attunement	requires attunement
+0431	S	t:3.abf89d8d~resistance to cold	yes
+0432	B	pin	as printed	with the record	not-kept-on-purpose
+0433	B	pin	as printed	with the record	not-kept-on-purpose
+0434	S	t:6.3200abbd+6.34f298b1~these furred boots	yes
+0435	S	t:20.55b91fb5~you have resistance	yes
+0436	S	t:9.faa261c9~you ignore difficult	yes
+0437	S	hc:d6671038+86bb3529~cold resistance	yes
+0438	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	inline-target
+0439	L	r:variantrule:2.1bd5ff04:xphb:2.1bd5ff04~variantrule difficult terrain	link	words only	inline-target
+0440	M				audit cross-check, not one stored fact
+@named:bracelet of rock magic|tftyp	534de935
+0441	S	v:name	bracelet of rock magic
+0442	S	d:cite	tftyp 228
+0443	S	v:category	wondrous item
+0444	S	v:rarity	very rare
+0445	S	d:attunement	requires attunement
+0446	S	v:weightLb	1
+0447	S	ef:kind=defense,mode=conditionImmune,value=petrified~condition immunity petrified	yes
+0448	M				no stored effect says this; it is description prose
+0449	M				no stored effect says this; it is description prose
+0450	M				flag or grant kept only in description prose
+0451	S	t:70.41ebdd4a~while you wear	yes
+0452	S	t:6.f61cd188+6.2fd92e02~the bracelet's affinity	yes
+0453	S	hc:8d4041f5~curse	yes
+0454	L	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	inline-target
+0455	S	r:spell:3.0a74af0b:phb:3.0a74af0b~spell flesh to stone	link
+0456	S	r:spell:2.ac0902cb:phb:2.ac0902cb~spell stone shape	link
+@named:bullseye lantern|xphb	d1a58020
+0457	S	v:name	bullseye lantern
+0458	S	d:cite	xphb 226
+0459	S	v:category	gear
+0460	S	v:rarity	none
+0461	S	v:weightLb	2
+0462	S	v:valueCp	1000
+0463	S	t:24.edb3860c~a bullseye lantern	yes
+0464	S	t:6.0762c483+6.763d15d6~a bullseye lantern	yes
+0465	L	r:variantrule:2.ef58a339:xphb:2.ef58a339~variantrule bright light	link	words only	inline-target
+0466	L	r:variantrule:2.8dd5a465:xphb:2.8dd5a465~variantrule dim light	link	words only	inline-target
+0467	M				audit cross-check, not one stored fact
+@named:butcher's bib|egw	b458c874
+0468	S	v:name	butcher's bib
+0469	S	d:cite	egw 266
+0470	S	v:category	wondrous item
+0471	S	v:rarity	rare
+0472	S	d:attunement	requires attunement
+0473	M				no passage can be tied to the statement
+0474	S	t:6.4f921d68+6.63b948db~this black leather	yes
+0475	S	li:2	yes
+0476	S	t:6.6778e6dc+6.9856a949~once per turn	yes
+0477	S	t:6.4c0a1445+6.bb10128e~your weapon attacks	yes
+0478	M				no stored effect says this; it is description prose
+@named:camel|xphb	78461757
+0479	S	v:name	camel
+0480	S	d:cite	xphb 229
+0481	B	t:6.a74bafa0~also printed in	yes	no	not-kept-on-purpose
+0482	S	v:category	mount
+0483	S	v:rarity	none
+0484	S	v:valueCp	5000
+0485	M				paraphrase
+0486	M				paraphrase
+0487	M				audit cross-check, not one stored fact
+0488	M				paraphrase
+@named:claws of the umber hulk|pota	703c0ff3
+0489	S	v:name	claws of the umber hulk
+0490	S	d:cite	pota 222
+0491	B	t:6.564544eb~also printed in	yes	no	not-kept-on-purpose
+0492	S	v:category	wondrous item
+0493	S	v:rarity	rare
+0494	S	d:attunement	requires attunement
+0495	L	ef:kind=speed,mode=burrow,value=20~burrow speed 20	yes	no	fixed-speed
+0496	M				flag or grant kept only in description prose
+0497	S	t:58.e28ae021~these heavy gauntlets	yes
+0498	S	t:38.5e90ef85~you can use	yes
+0499	S	t:6.3ce209a6+6.7ddd90de~while wearing the	yes
+0500	L	r:creature:2.3ed0b98a:mm:2.2a7249ac~creature umber hulk's	link	words only	inline-target
+0501	M				no selector
+0502	S	t:27.4e1fd31c~while wearing both	yes
+@named:cloak of the manta ray|xdmg	1236e3ec
+0503	S	v:name	cloak of the manta ray
+0504	S	d:cite	xdmg 245
+0505	S	v:category	wondrous item
+0506	S	v:rarity	uncommon
+0507	S	d:attunement	requires attunement
+0508	L	ef:kind=speed,mode=swim,value=60~swim speed 60	yes	no	fixed-speed
+0509	B	pin	as printed	with the record	not-kept-on-purpose
+0510	B	pin	as printed	with the record	not-kept-on-purpose
+0511	B	pin	as printed	with the record	not-kept-on-purpose
+0512	B	pin	as printed	with the record	not-kept-on-purpose
+0513	S	t:6.4c1811c8+6.078fe016~while wearing this	yes
+0514	L	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link	words only	inline-target
+0515	M				audit cross-check, not one stored fact
+@named:copper zib|ggr	f22fe4d0
+0516	S	v:name	copper zib
+0517	S	d:cite	ggr 9
+0518	L	v:category	coin treasure	treasure	subtype
+0519	S	v:rarity	none
+0520	S	v:valueCp	1
+@named:deck of many more things|bmt	5daf7e48
+0521	S	v:name	deck of many more things
+0522	S	d:cite	bmt 51
+0523	S	v:category	wondrous item
+0524	S	v:rarity	legendary
+0525	S	ef:kind=defense,mode=vulnerable~drawn card only	no
+0526	M				no stored effect says this; it is description prose
+0527	M				no stored effect says this; it is description prose
+0528	M				flag or grant kept only in description prose
+0529	M				no selector
+0530	M				no selector
+0531	S	t:54.332e67eb~over the centuries	yes
+0532	S	t:114.1d0e9cf7~like the deck	yes
+0533	S	t:6.2d90aadf+6.477c4960~before you draw	yes
+0534	S	t:53.b2ddbf46~as soon as	yes
+0535	S	t:6.0c2e4162+6.0923a8f2~unless it is	yes
+0536	S	t:6.d0391a16+6.2fce3207~the dm can	yes
+0537	S	tn:19df538c:67::~d100 card	yes
+0538	S	tr:7160c715~01 aberration	yes
+0539	S	tr:6f75bf58~67-00 roll again	yes
+0540	M				no selector
+0541	S	t:9.ce920e38~you gain telepathy	yes
+0542	S	t:6.5d173fca+6.ba38b390~you immediately transform	yes
+0543	S	t:51.a7eec113~you remain transformed	yes
+0544	S	t:16.089ebb97~you gain the	yes
+0545	S	t:24.e71e5d6b~you gain the	yes
+0546	S	t:10.04b74f75~you immediately gain	yes
+0547	S	t:6.778dc278+6.aca6a8a9~you gain a	yes
+0548	S	t:6.badf8ede+6.82706330~you sprout a	yes
+0549	S	t:30.f30e7505~a homunculus appears	yes
+0550	S	t:54.a1bba8aa~you immediately drop	yes
+0551	S	t:44.212caa52~roll a d20	yes
+0552	S	t:27.4d96e320~you gain the	yes
+0553	S	t:6.eb996430+6.2c05687e~a dragon egg	yes
+0554	S	t:6.2d4ee0b8+6.949a2db3~you become immune	yes
+0555	S	t:11.c6762267~your dexterity score	yes
+0556	S	t:6.edcfc98e+6.757ec549~a fey crossing	yes
+0557	S	t:42.5fc2e6ea~the fey crossing	yes
+0558	S	t:6.f6e0d098+6.8b9a2977~a powerful fiend	yes
+0559	S	t:6.9aae31db+6.70c4f245~you immediately grow	yes
+0560	S	t:6.bc92b696+6.ffc2a8eb~you can immediately	yes
+0561	S	t:12.0b2afca7~all your ability	yes
+0562	S	t:11.e94d7a10~your intelligence score	yes
+0563	S	t:108.e8a1a8e8~at any time	yes
+0564	S	t:6.20bc6bd7~you gain 1d3	yes
+0565	S	t:25.c9856857~a pile of	yes
+0566	S	t:70.3513c0f9~a large or	yes
+0567	S	t:6.263d261f+6.e453ecc2~a gelatinous cube	yes
+0568	S	t:7.b5d12607~your walking speed	yes
+0569	S	t:21.b161a643~a pit opens	yes
+0570	S	in:bbcae592:t:6.1d9e4202+6.677f5e0d~you gain the	yes
+0571	S	t:11.180bdc80~your wisdom score	yes
+0572	S	t:6.d3881d1d+6.e5f4fb7c~glowing chains made	yes
+0573	S	t:6.4a205c22+6.8f83470e~a rare or	yes
+0574	S	t:45.2baa8b87~a rare or	yes
+0575	S	t:10.850397c4~you gain proficiency	yes
+0576	S	t:6.c2b9ef55+6.8a6211df~a rare or	yes
+0577	S	t:31.4f1ee353~you can choose	yes
+0578	S	t:6.1b67157a+6.f49b225a~you immediately have	yes
+0579	S	t:11.ccd423f9~your charisma score	yes
+0580	S	t:6.305aabb3+6.489930cd~a deity or	yes
+0581	S	t:41.c2f508b4~at any time	yes
+0582	S	t:46.e6503077~draw two additional	yes
+0583	S	t:45.2f005fbf~your skin immediately	yes
+0584	S	t:48.4911ca67~somewhere on the	yes
+0585	S	t:11.4e408f12~your strength score	yes
+0586	S	t:11.04f3752f~you learn three	yes
+0587	S	hc:f55485ea+b12894c6+e08b995c+c1948a38+eab80610+b2dd8218+60f5c450+fbf81d41+40c09172+0fb232ad+23deca2e+21f5b729+f810361e+3c3f31ca+9cb5a3f1+bc02a5b7+5b7dd255+f907064e+b363ba42+e0b21904+e1a8d8c3+dfa2efb1+e565f922+7e89edb6+c81d6d6e+21ffdf9a+84874d36+5940e3f2+bbcae592+a5d9615a+3f7d76a1+f75afb6b+337519b0+ac56f17f+675ca4d1+02d4ef8d+a84b5b99+355091cb+090f523c+376ed5ab+54c74462+6d8b34d5+6987dd80+59596f09+f4b57e09~deck of many	yes
+0588	L	r:card:8.ff474450:bmt:1.b12894c6~card aberration	link	words only	inline-target
+0589	L	r:card:8.afb80333:bmt:1.989a92eb~card balance	link	words only	inline-target
+0590	L	r:card:8.14628352:bmt:1.e08b995c~card beast	link	words only	inline-target
+0591	L	r:card:8.387e138e:bmt:1.c1948a38~card book	link	words only	inline-target
+0592	L	r:card:8.9f0c8b26:bmt:1.eab80610~card bridge	link	words only	inline-target
+0593	L	r:card:8.8e2905ee:bmt:1.b2dd8218~card campfire	link	words only	inline-target
+0594	L	r:card:8.d71959e6:bmt:1.60f5c450~card cavern	link	words only	inline-target
+0595	L	r:card:8.24c4da7d:bmt:1.fbf81d41~card celestial	link	words only	inline-target
+0596	L	r:card:8.c3472227:bmt:1.c50e150f~card comet	link	words only	inline-target
+0597	L	r:card:8.44c2b9dc:bmt:1.40c09172~card construct	link	words only	inline-target
+0598	L	r:card:8.46769049:bmt:1.0fb232ad~card corpse	link	words only	inline-target
+0599	L	r:card:8.8b258678:bmt:1.23deca2e~card crossroads	link	words only	inline-target
+0600	L	r:card:8.ad674df1:bmt:1.9aa49b75~card donjon	link	words only	inline-target
+0601	L	r:card:8.b49d91e5:bmt:1.21f5b729~card door	link	words only	inline-target
+0602	L	r:card:8.c6bd6368:bmt:1.f810361e~card dragon	link	words only	inline-target
+0603	L	r:card:8.543e1cd4:bmt:1.3c3f31ca~card elemental	link	words only	inline-target
+0604	L	r:card:8.2b8a9020:bmt:1.cbce2816~card euryale	link	words only	inline-target
+0605	L	r:card:8.198eaead:bmt:1.9cb5a3f1~card expert	link	words only	inline-target
+0606	L	r:card:8.fe73bcc6:bmt:1.3fad6ab0~card fates	link	words only	inline-target
+0607	L	r:card:8.091cd42f:bmt:1.bc02a5b7~card fey	link	words only	inline-target
+0608	L	r:card:8.ddce5751:bmt:1.5b7dd255~card fiend	link	words only	inline-target
+0609	L	r:card:8.61d693c5:bmt:1.f001ec09~card flames	link	words only	inline-target
+0610	L	r:card:8.ebd66d9d:bmt:1.45508061~card fool	link	words only	inline-target
+0611	L	r:card:8.2de65e52:bmt:1.5b0cb25c~card gem	link	words only	inline-target
+0612	L	r:card:8.a940a198:bmt:1.f907064e~card giant	link	words only	inline-target
+0613	L	r:card:8.714cb52c:bmt:1.b363ba42~card humanoid	link	words only	inline-target
+0614	L	r:card:8.4fc4565a:bmt:1.8239aec4~card jester	link	words only	inline-target
+0615	L	r:card:8.10d409a2:bmt:1.6815c86c~card key	link	words only	inline-target
+0616	L	r:card:8.8fb762b2:bmt:1.dfbbf53c~card knight	link	words only	inline-target
+0617	L	r:card:8.df37c71a:bmt:1.e0b21904~card lance	link	words only	inline-target
+0618	L	r:card:8.aa698a8b:bmt:1.e1a8d8c3~card mage	link	words only	inline-target
+0619	L	r:card:8.5dedf1ed:bmt:1.dfa2efb1~card map	link	words only	inline-target
+0620	L	r:card:8.bdd9e18c:bmt:1.e565f922~card maze	link	words only	inline-target
+0621	L	r:card:8.a85c0cc0:bmt:1.7e89edb6~card mine	link	words only	inline-target
+0622	L	r:card:8.78f7bc38:bmt:1.c81d6d6e~card monstrosity	link	words only	inline-target
+0623	L	r:card:8.f3342016:bmt:1.f184ae40~card moon	link	words only	inline-target
+0624	L	r:card:8.80e6e4e4:bmt:1.21ffdf9a~card ooze	link	words only	inline-target
+0625	L	r:card:8.b5a6a340:bmt:1.84874d36~card path	link	words only	inline-target
+0626	L	r:card:8.bf2a595c:bmt:1.5940e3f2~card pit	link	words only	inline-target
+0627	L	r:card:8.aec8347c:bmt:1.bbcae592~card plant	link	words only	inline-target
+0628	L	r:card:8.fa297824:bmt:1.a5d9615a~card priest	link	words only	inline-target
+0629	L	r:card:8.65d5e45d:bmt:1.3f7d76a1~card prisoner	link	words only	inline-target
+0630	L	r:card:8.b7a92229:bmt:1.c2d8738d~card puzzle	link	words only	inline-target
+0631	L	r:card:8.5efb44b3:bmt:1.f75afb6b~card ring	link	words only	inline-target
+0632	L	r:card:8.b57aba89:bmt:1.a941e86d~card rogue	link	words only	inline-target
+0633	L	r:card:8.900bbdf7:bmt:1.0726035f~card ruin	link	words only	inline-target
+0634	L	r:card:8.e766ba89:bmt:1.d125e86d~card sage	link	words only	inline-target
+0635	L	r:card:8.e3ceb9c6:bmt:1.337519b0~card shield	link	words only	inline-target
+0636	L	r:card:8.f5e1d117:bmt:1.ac56f17f~card ship	link	words only	inline-target
+0637	L	r:card:8.f051dcf4:bmt:1.933dbeea~card skull	link	words only	inline-target
+0638	L	r:card:8.6c398a0d:bmt:1.675ca4d1~card staff	link	words only	inline-target
+0639	L	r:card:8.2dca5629:bmt:1.02d4ef8d~card stairway	link	words only	inline-target
+0640	L	r:card:8.cf28892d:bmt:1.d13b2f71~card star	link	words only	inline-target
+0641	L	r:card:8.0efbd815:bmt:1.a84b5b99~card statue	link	words only	inline-target
+0642	L	r:card:8.78a49a9d:bmt:1.e04e3f61~card sun	link	words only	inline-target
+0643	L	r:card:8.a883fa22:bmt:1.3c41a5ec~card talons	link	words only	inline-target
+0644	L	r:card:8.445e7113:bmt:1.355091cb~card tavern	link	words only	inline-target
+0645	L	r:card:8.43b249b2:bmt:1.090f523c~card temple	link	words only	inline-target
+0646	L	r:card:8.bc92293b:bmt:1.018c50b3~card throne	link	words only	inline-target
+0647	L	r:card:8.4000b373:bmt:1.376ed5ab~card tomb	link	words only	inline-target
+0648	L	r:card:8.21c8ed4c:bmt:1.54c74462~card tower	link	words only	inline-target
+0649	L	r:card:8.3d1e26d1:bmt:1.6d8b34d5~card tree	link	words only	inline-target
+0650	L	r:card:8.bc8ba2d6:bmt:1.6987dd80~card undead	link	words only	inline-target
+0651	L	r:card:8.a179faf7:bmt:1.48b5725f~card void	link	words only	inline-target
+0652	L	r:card:8.74aa4cc5:bmt:1.59596f09~card warrior	link	words only	inline-target
+0653	L	r:card:8.70a869c5:bmt:1.f4b57e09~card well	link	words only	inline-target
+0654	L	r:item:4.032a6731:dmg:4.032a6731~item deck of many	link	words only	footnote
+0655	L	r:book:3.eaeb051b:dmg:3.eaeb051b~book dungeon master's guide	link	absent	footnote
+0656	M				no selector
+0657	S	r:spell:1.0a57c736:phb:1.0a57c736~spell wish	link
+0658	S	r:spell:2.6f0690c4:phb:2.6f0690c4~spell time stop	link
+0659	L	r:creature:1.f87dff5c:mm:1.f87dff5c~creature homunculus	link	words only	inline-target
+0660	L	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	inline-target
+0661	S	r:spell:1.1660eb12:phb:1.1660eb12~spell gate	link
+0662	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	inline-target
+0663	M				no selector
+0664	L	r:creature:2.59a1563f:mm:2.59a1563f~creature gelatinous cube	link	words only	inline-target
+0665	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	inline-target
+0666	S	r:spell:3.ad47ddaf:phb:3.ad47ddaf~spell speak with plants	link
+0667	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	inline-target
+0668	S	r:spell:2.bb879cd7:phb:2.bb879cd7~spell dispel magic	link
+0669	S	r:spell:1.97499792:phb:1.97499792~spell disintegrate	link
+0670	S	r:item:2.20364937:phb:2.20364937~item thieves' tools	link
+0671	M				no selector
+0672	M				no selector
+0673	M				no selector
+0674	M				no selector
+0675	L	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	inline-target
+0676	S	r:spell:2.787997f9:phb:2.787997f9~spell greater restoration	link
+0677	S	r:spell:1.753b0236:phb:1.753b0236~spell resurrection	link
+0678	S	r:spell:2.0adda20c:phb:2.0adda20c~spell true resurrection	link
+0679	L	r:creature:1.d88ace3a:mm:1.d88ace3a~creature revenant	link	words only	inline-target
+0680	M				no selector
+@named:deck of many things|xdmg	90a726c1
+0681	S	v:name	deck of many things
+0682	S	d:cite	xdmg 250
+0683	S	v:category	wondrous item
+0684	S	v:rarity	legendary
+0685	M				no passage can be tied to the statement
+0686	M				no stored effect says this; it is description prose
+0687	M				flag or grant kept only in description prose
+0688	B	pin	as printed	with the record	not-kept-on-purpose
+0689	M				no selector
+0690	M				no selector
+0691	S	t:52.709246d0~usually found in	yes
+0692	S	t:86.ea4e16e6~before you draw	yes
+0693	S	t:6.fd3e917e+6.b5b05e1b~once a card	yes
+0694	S	tn:3776d5dd:22::~1d100 13 card	yes
+0695	S	tr:efb84cf8~01-05 balance	yes
+0696	S	tr:1bdef907~97-00 97-00 void	yes
+0697	S	t:6.6c5592c9~each card's effect	yes
+0698	S	t:58.d1aede07~you can increase	yes
+0699	S	t:69.c1a82d35~the next time	yes
+0700	S	t:6.82469cb6+6.e4689f3e~you disappear and	yes
+0701	S	t:34.27a53689~the card's medusa	yes
+0702	S	t:40.b2a0e5ed~reality's fabric unravels	yes
+0703	S	t:6.5d8300e3+6.cb90f628~a powerful devil	yes
+0704	S	t:6.78cd5dc6+6.7172af89~two of the	yes
+0705	S	t:6.70b09069+6.b3b1511c~in the case	yes
+0706	S	t:24.08e10b99~you have disadvantage	yes
+0707	S	t:22.9727a319~twenty five pieces	yes
+0708	S	t:22.50ed6a77~you have advantage	yes
+0709	S	t:6.e362cf7c+6.9bd96bbd~a rare or	yes
+0710	S	t:73.a3416816~you gain the	yes
+0711	S	t:9.c0f536f9~you gain the	yes
+0712	S	t:26.cae2cd9f~permanently reduce your	yes
+0713	S	t:6.31fe50a9+6.d91a3aeb~an npc of	yes
+0714	S	t:6.70292e45+6.eda22651~all forms of	yes
+0715	S	t:28.e994518f~at any time	yes
+0716	S	t:119.a63ce597~an avatar of	yes
+0717	S	t:13.6f3c3a06~increase one of	yes
+0718	S	t:25.19af988a~a magic item	yes
+0719	S	t:6.40c0d5a5+6.1a19ea89~every magic item	yes
+0720	S	t:52.de8d58e9~you gain proficiency	yes
+0721	S	t:76.30899006~your soul is	yes
+0722	S	hc:032a6731+989a92eb+c50e150f+9aa49b75+cbce2816+3fad6ab0+f001ec09+18709725+45508061+5b0cb25c+8239aec4+6815c86c+dfbbf53c+f184ae40+c2d8738d+a941e86d+0726035f+d125e86d+933dbeea+d13b2f71+e04e3f61+3c41a5ec+018c50b3+48b5725f~deck of many	yes
+0723	L	r:variantrule:2.8d0c1671:xphb:1.00919a8d~variantrule hostile	link	words only	inline-target
+0724	L	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link	words only	inline-target
+0725	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+0726	L	r:variantrule:1.08986d6a:xphb:1.08986d6a~variantrule advantage	link	words only	inline-target
+0727	L	r:variantrule:3.a52644e1:xphb:3.8d3df1d6~variantrule death saving throws	link	words only	inline-target
+0728	S	r:spell:1.0a57c736:xphb:1.0a57c736~spell wish	link
+0729	L	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	inline-target
+0730	L	r:variantrule:2.6a65652f:xphb:2.d99e8fd4~variantrule d20 tests	link	words only	inline-target
+0731	L	r:creature:1.dfbbf53c:xmm:1.dfbbf53c~creature knight	link	words only	inline-target
+0732	L	r:book:3.eaeb051b:xdmg:3.eaeb051b~book dungeon master's guide	link	words only	inline-target
+0733	L	r:creature:3.6b4d597b:xdmg:3.6b4d597b~creature avatar of death	link	words only	inline-target
+0734	L	r:variantrule:3.1c1ca3a0:xphb:3.1c1ca3a0~variantrule temporary hit points	link	words only	inline-target
+0735	L	r:variantrule:1.6a096bcc:xphb:1.6a096bcc~variantrule expertise	link	words only	inline-target
+0736	L	r:skill:1.4a7181df:xphb:1.4a7181df~skill history	link	words only	inline-target
+0737	L	r:skill:1.f5653b6b:xphb:1.f5653b6b~skill insight	link	words only	inline-target
+0738	L	r:skill:1.6a0ff11e:xphb:1.6a0ff11e~skill intimidation	link	words only	inline-target
+0739	L	r:skill:1.c8e931a6:xphb:1.c8e931a6~skill persuasion	link	words only	inline-target
+0740	M				summary of the table; no stored field holds it
+@named:deck of miscellany|bmt	bbf58f13
+0741	S	v:name	deck of miscellany
+0742	S	d:cite	bmt 41
+0743	S	v:category	wondrous item
+0744	S	v:rarity	uncommon
+0745	S	t:11.f5703eb0~this wooden box	yes
+0746	S	tn:22a0e5c8:32::~1d32 item	yes
+0747	S	tr:d087128b~3 wooden abacus	yes
+0748	S	tr:5312959f~10 ten arrows	yes
+0749	S	t:86.0178a02c~the face of	yes
+0750	S	hc:63e3bb70~deck of miscellany	yes
+0751	S	r:item:1.00ba199e:phb:1.00ba199e~item abacus	link
+0752	S	r:item:2.057acfa9:phb:3.218eb663~item vials of perfume	link
+0753	S	r:item:3.d8147bbe:phb:1.9bfde4d7~item rations	link
+0754	S	r:item:2.731ef870:phb:2.731ef870~item iron pot	link
+0755	S	r:item:2.216f27aa:phb:2.216f27aa~item disguise kit	link
+0756	S	r:item:1.be07c409:phb:1.be07c409~item manacles	link
+0757	S	r:item:3.97930748:phb:3.eb32a54e~item sheets of parchment	link
+0758	S	r:item:1.803cd2bb:phb:1.a7bfd0d8~item daggers	link
+0759	S	r:item:2.6f98fd54:phb:3.b76f1c6a~item flasks of oil	link
+0760	S	r:item:1.cafc2740:phb:1.cafc2740~item robes	link
+0761	S	r:item:2.db0e2ac9:phb:2.db0e2ac9~item forgery kit	link
+0762	S	r:item:1.aa8fecd3:phb:1.aa8fecd3~item quarterstaff	link
+0763	S	r:item:2.994485d1:phb:2.994485d1~item fishing tackle	link
+0764	S	r:item:1.1a2509a4:phb:1.1a2509a4~item pouch	link
+0765	S	r:item:2.94dd0c34:phb:2.9efa53c5~item crossbow bolts	link
+0766	S	r:item:1.c1948a38:phb:1.07d5b411~item books	link
+0767	L	r:language:1.4d5b0474:phb:1.4d5b0474~language common	link	words only	inline-target
+0768	S	r:item:3.5fde488f:phb:1.aa134e60~item tent	link
+0769	S	r:item:4.c76ba5eb:phb:6.f415a686~item 50 feet of	link
+0770	S	r:item:1.61dc7ec7:phb:1.c21b755c~item crowbars	link
+0771	S	r:item:2.cf6efda2:phb:2.cf6efda2~item healer's kit	link
+0772	S	r:item:1.6bf0ef3b:phb:1.6bf0ef3b~item lamp	link
+0773	S	r:item:3.1b96f291:phb:5.8b0ba0b4~item 10 feet of	link
+0774	S	r:item:1.9977fc5e:phb:1.c4e1fad7~item spears	link
+0775	S	r:item:2.2e9159cf:phb:2.2e9159cf~item steel mirror	link
+0776	S	r:item:1.ab1b1f3f:phb:1.ab1b1f3f~item sack	link
+0777	S	r:item:2.bcac94f5:phb:2.bcac94f5~item fine clothes	link
+0778	S	r:item:1.714fe8f6:phb:1.714fe8f6~item shovel	link
+0779	S	r:item:2.16c2386f:phb:2.16c2386f~item light hammer	link
+0780	S	r:item:1.84542686:phb:1.457953af~item arrows	link
+@named:deck of several things|llk	ced65d8c
+0781	S	v:name	deck of several things
+0782	S	d:cite	llk 53
+0783	S	v:category	wondrous item
+0784	S	v:rarity	legendary
+0785	M				no passage can be tied to the statement
+0786	M				flag or grant kept only in description prose
+0787	M				no selector
+0788	S	t:132.c7ad71a6~stored in a	yes
+0789	S	t:6.fd3e917e+6.7f6ad475~once a card	yes
+0790	S	tn:29fa2336:22::~1d22 card	yes
+0791	S	tr:006c1049~ace of diamonds	yes
+0792	S	tr:b808bd8c~joker without tm	yes
+0793	S	t:6.9cd28f97+6.40d9c6a3~your mind suffers	yes
+0794	S	t:40.22b3458c~if you single	yes
+0795	S	t:6.4b41cf96+6.9c684ddd~you are instantly	yes
+0796	S	t:21.77ca64f9~the card's medusa	yes
+0797	S	t:40.5ede3988~reality's fabric unravels	yes
+0798	S	t:6.1b13f642+7.5b6bff84~the grand master	yes
+0799	S	t:6.140877e9+6.4317285e~for the duration	yes
+0800	S	t:7.a066e45a+6.c8b075c3~the 1 000	yes
+0801	S	t:29.e9af34fc~reduce your intelligence	yes
+0802	S	t:26.698fbbdd~you gain proficiency	yes
+0803	S	t:6.1b38642d+6.23043fca~a common or	yes
+0804	S	t:54.ea2a84fc~you gain the	yes
+0805	S	t:27.4e7f5649~you are granted	yes
+0806	S	t:6.31fe50a9+6.d91a3aeb~an npc of	yes
+0807	S	t:6.70292e45+6.66add6d7~all forms of	yes
+0808	S	t:89.fbcfb6b4~you summon an	yes
+0809	S	t:23.348523f3~increase one of	yes
+0810	S	t:6.30b08caf+6.23043fca~you gain proficiency	yes
+0811	S	t:6.40c0d5a5+6.66add6d7~every magic item	yes
+0812	S	t:6.305a4ce5+6.07a3391a~you gain proficiency	yes
+0813	S	t:6.8eae7e19+6.b55a824b~at any one	yes
+0814	S	t:6.eb9629cd+6.fb829af6~this black card	yes
+0815	S	t:6.06f4fdce+6.033e0e37~the special nature	yes
+0816	S	t:75.cc2e0579~for cards that	yes
+0817	S	hc:989a92eb+c50e150f+9aa49b75+cbce2816+5a9d9bc3+f001ec09+45508061+5b0cb25c+a7599f68+8239aec4+6815c86c+dfbbf53c+f184ae40+a941e86d+0726035f+933dbeea+d13b2f71+e04e3f61+3c41a5ec+018c50b3+ea980a16+5296cc66+4ebaf2c7~balance	yes
+0818	L	r:card:7.e6065921:llk:1.45508061~card fool	link	words only	inline-target
+0819	L	r:card:7.c01dcd32:llk:1.8239aec4~card jester	link	words only	inline-target
+0820	L	r:card:7.1f0826c0:llk:1.ea980a16~card vizier	link	words only	inline-target
+0821	L	r:card:7.089b7e21:llk:1.e04e3f61~card sun	link	words only	inline-target
+0822	L	r:card:7.d67e9926:llk:1.f184ae40~card moon	link	words only	inline-target
+0823	L	r:card:7.b3428cd1:llk:1.d13b2f71~card star	link	words only	inline-target
+0824	L	r:card:7.2dd84663:llk:1.c50e150f~card comet	link	words only	inline-target
+0825	L	r:card:8.9761c15f:llk:2.5a9d9bc3~card the fates	link	words only	inline-target
+0826	L	r:card:7.8d1fd06f:llk:1.018c50b3~card throne	link	words only	inline-target
+0827	L	r:card:7.a11c97ba:llk:1.6815c86c~card key	link	words only	inline-target
+0828	L	r:card:7.eccc7f2a:llk:1.dfbbf53c~card knight	link	words only	inline-target
+0829	L	r:card:7.638988ca:llk:1.5b0cb25c~card gem	link	words only	inline-target
+0830	L	r:card:7.9f49f43a:llk:1.3c41a5ec~card talons	link	words only	inline-target
+0831	L	r:card:8.5f2b92f0:llk:2.5296cc66~card the void	link	words only	inline-target
+0832	L	r:card:7.7125c129:llk:1.f001ec09~card flames	link	words only	inline-target
+0833	L	r:card:7.a0f54afc:llk:1.933dbeea~card skull	link	words only	inline-target
+0834	L	r:card:7.b8d015ce:llk:1.a7599f68~card idiot	link	words only	inline-target
+0835	L	r:card:7.76b92e2d:llk:1.9aa49b75~card donjon	link	words only	inline-target
+0836	L	r:card:7.3181b113:llk:1.0726035f~card ruin	link	words only	inline-target
+0837	L	r:card:7.0c2150c0:llk:1.cbce2816~card euryale	link	words only	inline-target
+0838	L	r:card:7.4dd49bc5:llk:1.a941e86d~card rogue	link	words only	inline-target
+0839	L	r:card:7.cc8824c7:llk:1.989a92eb~card balance	link	words only	inline-target
+0840	L	r:creature:2.ea7819bb:llk:2.15af5ba5~creature garret levistusson's	link	words only	inline-target
+0841	S	r:item:2.d39bab32:dmg:2.d39bab32~item spell scroll	link
+0842	L	r:book:1.3beffaf4:phb:1.3beffaf4~book hirelings	link	words only	inline-target
+0843	L	r:skill:1.c8e931a6:phb:1.c8e931a6~skill persuasion	link	words only	inline-target
+0844	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	inline-target
+0845	S	r:spell:1.cacaf64c:phb:1.cacaf64c~spell divination	link
+0846	S	r:spell:3.0b678393:phb:3.0b678393~spell contact other plane	link
+0847	L	r:creature:2.998cf90d:llk:2.998cf90d~creature mary greymalkin	link	words only	inline-target
+@named:diamond staff|au	974828a4
+0848	S	v:name	diamond staff
+0849	S	d:cite	au 118
+0850	M				summary of the header; no stored field holds it
+0851	M				summary of the header; no stored field holds it
+0852	S	v:details.weaponCategory	simple
+0853	S	v:rarity	legendary
+0854	S	d:attunement	requires attunement by a sorcerer warlock or wizard
+0855	S	v:weightLb	4
+0856	S	v:details.damage.versatileDice	1d8
+0857	S	d:count:details.properties	1
+0858	S	has:details.mastery:1.4d9aba87~mastery topple	yes
+0859	S	d:damage	1d6 bludgeoning
+0860	S	d:versatile	1d8 bludgeoning
+0861	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+0862	S	v:details.charges	20
+0863	S	d:recharge	1d6 + 4 dawn
+0864	S	t:18.e5be9a24~the staff emits	yes
+0865	S	ef:kind=spell,name=detect magic,cost.kind=atwill;kind=spell,name=light,cost.kind=atwill;kind=spell,name=tongues,cost.kind=atwill~spells charges 0	yes
+0866	S	ef:kind=spell,name=identify,cost.kind=charges,cost.amount=1~spells charges 1	yes
+0867	S	ef:kind=spell,name=knock,cost.kind=charges,cost.amount=2~spells charges 2	yes
+0868	S	ef:kind=spell,name=true seeing,cost.kind=charges,cost.amount=3~spells charges 3	yes
+0869	S	ef:kind=spell,name=legend lore,cost.kind=charges,cost.amount=5~spells charges 5	yes
+0870	S	ef:kind=spell,name=maze,cost.kind=charges,cost.amount=8~spells charges 8	yes
+0871	S	t:47.d1ac6605~this 6 foot	yes
+0872	S	t:11.64dc8e21~while holding the	yes
+0873	S	t:57.0c8cf913~while holding the	yes
+0874	S	t:35.55180a62~while holding the	yes
+0875	S	tn:f5d48ba0:8::~spell charge cost	yes
+0876	S	tr:b43ce7b1~detect magic 0	yes
+0877	S	tr:4ac9008f~true seeing 3	yes
+0878	S	t:39.ebb84167~when you hit	yes
+0879	S	t:26.12206ead~the staff regains	yes
+0880	S	hc:8617c8f3+04805cbe+74f5d6ce+67ad20fe+5e70c7c4~adept	yes
+0881	S	r:item:1.aa8fecd3:xphb:1.aa8fecd3~item quarterstaff	link
+0882	L	r:variantrule:1.08986d6a:xphb:1.08986d6a~variantrule advantage	link	words only	inline-target
+0883	L	r:skill:1.151afe13:xphb:1.151afe13~skill arcana	link	words only	inline-target
+0884	L	r:variantrule:2.ef58a339:xphb:2.ef58a339~variantrule bright light	link	words only	inline-target
+0885	L	r:variantrule:2.8dd5a465:xphb:2.8dd5a465~variantrule dim light	link	words only	inline-target
+0886	S	r:spell:2.43d64025:xphb:2.43d64025~spell detect magic	link
+0887	S	r:spell:1.e29d1e2f:xphb:1.e29d1e2f~spell light	link
+0888	S	r:spell:1.b570d41d:xphb:1.b570d41d~spell identify	link
+0889	S	r:spell:1.e565f922:xphb:1.e565f922~spell maze	link
+0890	S	r:spell:1.7266707f:xphb:1.7266707f~spell knock	link
+0891	S	r:spell:1.34352caa:xphb:1.34352caa~spell tongues	link
+0892	S	r:spell:2.31bc0248:xphb:2.31bc0248~spell legend lore	link
+0893	S	r:spell:2.ad7d22fe:xphb:2.ad7d22fe~spell true seeing	link
+0894	L	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	inline-target
+0895	M				no stored effect says this; it is description prose
+0896	M				no selector
+@named:eagle whistle|tftyp	938eab46
+0897	S	v:name	eagle whistle
+0898	S	d:cite	tftyp 228
+0899	S	v:category	wondrous item
+0900	S	v:rarity	rare
+0901	S	v:weightLb	1
+0902	D	t:5.56a1ea9c~fly speed equals	yes	no	Raw equal and multiply are one formula, not two alternative speeds
+0903	M				no stored effect says this; it is description prose
+0904	S	t:85.59d4596c~while you blow	yes
+0905	M				no selector
+0906	S	t:34.9842938a~you can blow	yes
+@named:feather token|erlw	15258a0e
+0907	S	v:name	feather token
+0908	S	d:cite	erlw 277
+0909	S	v:category	wondrous item
+0910	S	v:rarity	common
+0911	S	t:51.415a5661~this small metal	yes
+0912	S	t:26.398c42de~when you fall	yes
+@named:goblin trike|wow	7ab58558
+0913	S	v:name	goblin trike
+0914	S	d:cite	wow 105
+0915	S	v:category	vehicle
+0916	S	v:rarity	none
+0917	S	v:valueCp	40000
+0918	M				paraphrase
+0919	M				paraphrase
+0920	M				paraphrase
+0921	M				paraphrase
+0922	M				paraphrase
+0923	M				paraphrase
+0924	S	t:9.6a05ef72~a three wheeled	yes
+0925	S	t:6.4857e23f+6.828520fe~characters traveling in	yes
+0926	S	t:27.648371a9~these vehicles require	yes
+0927	S	t:7.da92d450~prerequisite renown 10+	yes
+0928	L	r:book:1.8686725c:wow:1.8686725c~book alchemy	link	words only	inline-target
+0929	S	t:7.da92d450~prerequisite renown 10+	yes
+@named:gold bar (5-pound)|xdmg	c201d03d
+0930	S	v:name	gold bar 5 pound
+0931	S	d:cite	xdmg 213
+0932	L	v:category	trade bar treasure	treasure	subtype
+0933	S	v:rarity	none
+0934	S	v:weightLb	5
+0935	S	v:valueCp	25000
+0936	M				paraphrase
+@named:grovelthrash (exalted)|egw	50f25f23
+0937	S	v:name	grovelthrash exalted
+0938	S	d:cite	egw 275
+0939	S	v:category	melee weapon
+0940	S	v:details.weaponCategory	martial
+0941	M				judge and record disagree: the stored base is the other printing
+0942	S	v:rarity	artifact
+0943	S	d:attunement	requires attunement
+0944	S	v:weightLb	2
+0945	S	v:details.damage.versatileDice	1d10
+0946	S	t:3.8b48d2ff~vestige of divergence	yes
+0947	S	d:count:details.properties	2
+0948	S	d:damage	1d8 bludgeoning
+0949	S	d:versatile	1d10 bludgeoning
+0950	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+0951	M				no stored effect says this; it is description prose
+0952	S	ef:kind=spell,name=earthquake,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=meld into stone,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=stone shape,cost.kind=perrest,cost.uses=1,cost.rest=dawn~spells daily 1	yes
+0953	M				flag or grant kept only in description prose
+0954	M				flag or grant kept only in description prose
+0955	S	t:6.cdd9dda8+6.c35f647c~crafted from a	yes
+0956	S	t:33.db54758f~grovelthrash is a	yes
+0957	S	t:6.c7d74bf7+6.aa032772~the weapon communicates	yes
+0958	S	t:6.e534e831+6.07622095~a covetous ultroloth	yes
+0959	S	t:10.83c2747e~the warhammer grants	yes
+0960	S	in:c715147e:lc:3	1
+0961	S	t:9.f26422c5~you can speak	yes
+0962	S	t:52.25fe60e9~you gain a	yes
+0963	S	t:6.7d4b9628+6.80611ba8~while holding this	yes
+0964	S	t:82.2f143408~the arms of	yes
+0965	S	t:12.ad5e4dcd~when the warhammer	yes
+0966	S	in:3ccbfcb7:lc:3	1
+0967	S	t:11.5d7b77ef~the weapon's bonus	yes
+0968	S	t:6.4a0db95a+6.9d8d4724~you gain a	yes
+0969	S	t:56.daf44d5f~when a creature	yes
+0970	S	t:12.923007de~when the warhammer	yes
+0971	S	in:e5e80c42:lc:3	1
+0972	S	t:11.5c7b765c~the weapon's bonus	yes
+0973	S	t:44.15746ea1~when you have	yes
+0974	S	t:49.0ed681aa~as an action	yes
+0975	S	hc:b99ab989+0e221f23+c715147e+9e53d238+3ccbfcb7+e5e80c42~sentience	yes
+0976	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	inline-target
+0977	L	r:creature:1.d08d5dd2:mm:1.d08d5dd2~creature ultroloth	link	words only	inline-target
+0978	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	inline-target
+0979	L	r:table:5.3eee7fe0:dmg:2.05c3e212~table minor beneficial	link	words only	inline-target
+0980	L	r:table:5.21ca8361:dmg:2.e522571b~table minor detrimental	link	words only	inline-target
+0981	L	r:table:5.f6d68c2c:dmg:2.9e28def6~table major beneficial	link	words only	inline-target
+0982	S	r:spell:1.46baed00:phb:1.46baed00~spell earthquake	link
+0983	S	r:spell:3.0a6aa2fe:phb:3.0a6aa2fe~spell meld into stone	link
+0984	S	r:spell:2.ac0902cb:phb:2.ac0902cb~spell stone shape	link
+0985	M				no stored effect says this; it is description prose
+@named:hazirawn|hotdq	ead548a9
+0986	S	v:name	hazirawn
+0987	S	d:cite	hotdq 94
+0988	B	t:6.28786487~also printed in	yes	no	not-kept-on-purpose
+0989	S	v:category	melee weapon
+0990	S	v:details.weaponCategory	martial
+0991	M				judge and record disagree: the stored base is the other printing
+0992	S	v:rarity	legendary
+0993	L	d:attunement	requires attunement optional works partly without attunement	requires attunement	partial-attunement
+0994	S	v:weightLb	6
+0995	S	has:details.properties:1.119f9d40~heavy	yes
+0996	S	has:details.properties:2.043d2653~two handed	yes
+0997	S	d:count:details.properties	2
+0998	S	d:damage	2d6 slashing
+0999	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+1000	S	v:details.charges	4
+1001	S	d:recharge	1d4 midnight
+1002	S	ef:kind=spell,name=detect evil and good,cost.kind=charges,cost.amount=1;kind=spell,name=detect magic,cost.kind=charges,cost.amount=1~spells charges 1	yes
+1003	S	ef:kind=spell,name=detect thoughts,cost.kind=charges,cost.amount=2~spells charges 2	yes
+1004	M				flag or grant kept only in description prose
+1005	S	t:56.034ae01c~a sentient neutral	yes
+1006	S	t:6.76341041+6.afe09727~while you are	yes
+1007	S	t:51.91e957f3~hazirawn has 4	yes
+1008	S	t:46.95826992~while you are	yes
+1009	S	hc:0e165b3b+74f5d6ce+dca52fd0~increased potency	yes
+1010	S	r:spell:2.43d64025:phb:2.43d64025~spell detect magic	link
+1011	S	r:spell:4.b6a7aaaa:phb:4.b6a7aaaa~spell detect evil and	link
+1012	S	r:spell:2.d6af53dc:phb:2.d6af53dc~spell detect thoughts	link
+1013	M				no stored effect says this; it is description prose
+@named:headband of intellect|xdmg	7fcea7b1
+1014	S	v:name	headband of intellect
+1015	S	d:cite	xdmg 268
+1016	S	v:category	wondrous item
+1017	S	v:rarity	uncommon
+1018	S	d:attunement	requires attunement
+1019	S	ef:kind=abilityScore,ability=int,mode=set,value=19~intelligence score becomes	yes
+1020	B	pin	as printed	with the record	not-kept-on-purpose
+1021	B	pin	as printed	with the record	not-kept-on-purpose
+1022	D	t:20.0492739d~your intelligence is	yes	no	Expected book wording or units differ from or exceed raw evidence
+1023	M				audit cross-check, not one stored fact
+@named:homeward compass|au	df3613bf
+1024	S	v:name	homeward compass
+1025	S	d:cite	au 119
+1026	S	v:category	wondrous item
+1027	S	v:rarity	common
+1028	S	t:84.15baa6c3~while holding this	yes
+1029	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1030	M				no stored effect says this; it is description prose
+@named:iggwilv's cauldron|wbtw	06b83c86
+1031	S	v:name	iggwilv's cauldron
+1032	S	d:cite	wbtw 209
+1033	S	v:category	wondrous item
+1034	S	v:rarity	artifact
+1035	S	d:attunement	requires attunement by a spellcaster
+1036	S	v:weightLb	80
+1037	S	v:details.charges	3
+1038	S	t:157.da4c3abb~iggwilv crafted this	yes
+1039	S	t:87.e2ff846f~any humanoid creature	yes
+1040	S	t:6.45692ded+6.26c82f8d~three hags can	yes
+1041	S	t:6.32d039f0+6.57b87ebb~regardless of the	yes
+1042	S	li:2	yes
+1043	S	t:6.ffcef208+6.58c9ea0d~1 minor beneficial	yes
+1044	S	t:6.98431e59+6.58c9ea0d~1 minor detrimental	yes
+1045	S	t:7.37fbe6a9~the gold cauldron	yes
+1046	S	in:86691ef7:lc:4	1
+1047	S	t:64.e608026f~if water is	yes
+1048	S	t:66.2bf501b5~if wine is	yes
+1049	S	t:76.b3f47c70~when the cauldron	yes
+1050	S	t:38.e52b59fe~dipping the bristles	yes
+1051	S	t:7.5b74d459~the iron cauldron	yes
+1052	S	in:d6b41abf:lc:4	1
+1053	S	t:65.92ada4e5~you can use	yes
+1054	S	t:113.d1df3c85~if at least	yes
+1055	S	t:60.b150a44b~tying a dead	yes
+1056	S	t:157.f3ac2762~if you spend	yes
+1057	S	t:63.6a56ef9c~the cauldron is	yes
+1058	S	t:6.d3c804ca+6.c7475ca9~the destruction of	yes
+1059	S	t:43.45128b20~if all eight	yes
+1060	S	t:6.2e8e3bb8+7.5dc8ea5c~as explained in	yes
+1061	M				paraphrase
+1062	S	t:7.48e60a9c~eight cats perch	yes
+1063	S	t:7.6fae26bb~eight lizards flee	yes
+1064	S	t:8.801c6704~eight toads climbing	yes
+1065	S	t:7.bd66226b~eight snakes sneak	yes
+1066	S	t:5.101e95c4~eight eyes open	yes
+1067	S	t:8.27a199e3~all on the	yes
+1068	S	hc:aaec1e46+d7ee85f3+86691ef7+d6b41abf+e252ba02+b48de282+3d540477~attunement	yes
+1069	L	r:creature:4.6d5f200a:wbtw:1.e1540fdc~creature iggwilv	link	words only	inline-target
+1070	S	r:spell:1.0a57c736:phb:1.0a57c736~spell wish	link
+1071	L	r:table:5.3eee7fe0:dmg:2.05c3e212~table minor beneficial	link	words only	inline-target
+1072	L	r:table:5.21ca8361:dmg:2.e522571b~table minor detrimental	link	words only	inline-target
+1073	S	r:spell:1.861438f2:phb:1.861438f2~spell scrying	link
+1074	L	r:creature:3.4531a870:mm:3.4531a870~creature swarm of bats	link	words only	inline-target
+1075	L	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	inline-target
+1076	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	inline-target
+1077	S	r:item:3.42bdbe88:dmg:3.42bdbe88~item wand of polymorph	link
+1078	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	inline-target
+1079	S	t:28.0b6b7174~the cauldron is	yes
+@named:ioun stone of vitality|imr	dab7055b
+1080	S	v:name	ioun stone of vitality
+1081	S	d:cite	imr 94
+1082	S	v:category	wondrous item
+1083	S	v:rarity	very rare
+1084	S	d:attunement	requires attunement
+1085	S	ef:kind=saves~death saves only	no
+1086	S	t:6.c86dbe17+6.bf26d550~an ioun stone	yes
+1087	S	t:81.51435c21~when you use	yes
+1088	S	t:6.d87eb438+6.596c33eb~a stone has	yes
+1089	S	t:6.79e86158+8.a4fa560d~you gain a	yes
+1090	L	r:skill:1.a14c78be:phb:1.a14c78be~skill acrobatics	link	words only	inline-target
+1091	M				no stored effect says this; it is description prose
+@named:ioun stone, agility|xdmg	a883506b
+1092	S	v:name	ioun stone agility
+1093	S	d:cite	xdmg 273
+1094	S	v:category	wondrous item
+1095	S	v:rarity	very rare
+1096	S	d:attunement	requires attunement
+1097	S	t:4.f1e6f87d~dexterity increases by	yes
+1098	B	pin	as printed	with the record	not-kept-on-purpose
+1099	S	t:6.ef5b404c+6.bf26d550~roughly marble sized	yes
+1100	S	t:48.424b7295~when you take	yes
+1101	S	t:6.d0698b29+6.eecd1d7b~each ioun stone	yes
+1102	S	t:6.7ee96d1b+6.f8530f95~as a utilize	yes
+1103	S	t:18.7e33d01e~your dexterity increases	yes
+1104	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1105	L	r:action:1.b7d5b751:xphb:1.b7d5b751~action utilize	link	words only	inline-target
+1106	L	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	inline-target
+1107	M				audit cross-check, not one stored fact
+1108	S	v:rarity	very rare
+@named:ioun stone, intellect|xdmg	6bed9ed4
+1109	S	v:name	ioun stone intellect
+1110	S	d:cite	xdmg 273
+1111	S	v:category	wondrous item
+1112	S	v:rarity	very rare
+1113	S	d:attunement	requires attunement
+1114	S	t:4.1749578a~intelligence increases by	yes
+1115	B	pin	as printed	with the record	not-kept-on-purpose
+1116	S	t:6.ef5b404c+6.bf26d550~roughly marble sized	yes
+1117	S	t:48.424b7295~when you take	yes
+1118	S	t:6.d0698b29+6.eecd1d7b~each ioun stone	yes
+1119	S	t:6.7ee96d1b+6.f8530f95~as a utilize	yes
+1120	S	t:20.50f2b6c0~your intelligence increases	yes
+1121	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1122	L	r:action:1.b7d5b751:xphb:1.b7d5b751~action utilize	link	words only	inline-target
+1123	L	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	inline-target
+1124	M				audit cross-check, not one stored fact
+@named:ioun stone, leadership|xdmg	2483d20a
+1125	S	v:name	ioun stone leadership
+1126	S	d:cite	xdmg 273
+1127	S	v:category	wondrous item
+1128	S	v:rarity	very rare
+1129	S	d:attunement	requires attunement
+1130	S	t:4.bb391a91~charisma increases by	yes
+1131	B	pin	as printed	with the record	not-kept-on-purpose
+1132	S	t:6.ef5b404c+6.bf26d550~roughly marble sized	yes
+1133	S	t:48.424b7295~when you take	yes
+1134	S	t:6.d0698b29+6.eecd1d7b~each ioun stone	yes
+1135	S	t:6.7ee96d1b+6.f8530f95~as a utilize	yes
+1136	S	t:20.b1d9522a~your charisma increases	yes
+1137	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1138	L	r:action:1.b7d5b751:xphb:1.b7d5b751~action utilize	link	words only	inline-target
+1139	L	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	inline-target
+1140	M				audit cross-check, not one stored fact
+@named:ioun stone, mastery|xdmg	b45bde5c
+1141	S	v:name	ioun stone mastery
+1142	S	d:cite	xdmg 273
+1143	S	v:category	wondrous item
+1144	S	v:rarity	legendary
+1145	S	d:attunement	requires attunement
+1146	S	t:14.92ead49c~your proficiency bonus	yes
+1147	B	pin	as printed	with the record	not-kept-on-purpose
+1148	S	t:6.ef5b404c+6.bf26d550~roughly marble sized	yes
+1149	S	t:48.424b7295~when you take	yes
+1150	S	t:6.d0698b29+6.eecd1d7b~each ioun stone	yes
+1151	S	t:6.7ee96d1b+6.f8530f95~as a utilize	yes
+1152	S	t:6.9e6d3471+6.dbde102f~your proficiency bonus	yes
+1153	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1154	L	r:action:1.b7d5b751:xphb:1.b7d5b751~action utilize	link	words only	inline-target
+1155	L	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	inline-target
+1156	L	r:variantrule:1.6c37c326:xphb:2.ca8c3895~variantrule proficiency bonus	link	words only	inline-target
+1157	M				audit cross-check, not one stored fact
+@named:ioun stone, strength|xdmg	3a2631d2
+1158	S	v:name	ioun stone strength
+1159	S	d:cite	xdmg 273
+1160	S	v:category	wondrous item
+1161	S	v:rarity	very rare
+1162	S	d:attunement	requires attunement
+1163	S	t:4.2345e738~strength increases by	yes
+1164	B	pin	as printed	with the record	not-kept-on-purpose
+1165	S	t:6.ef5b404c+6.bf26d550~roughly marble sized	yes
+1166	S	t:48.424b7295~when you take	yes
+1167	S	t:6.d0698b29+6.eecd1d7b~each ioun stone	yes
+1168	S	t:6.7ee96d1b+6.f8530f95~as a utilize	yes
+1169	S	t:18.19cbbf83~your strength increases	yes
+1170	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1171	L	r:action:1.b7d5b751:xphb:1.b7d5b751~action utilize	link	words only	inline-target
+1172	L	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	inline-target
+1173	M				audit cross-check, not one stored fact
+@named:jewel of three prayers (exalted)|crcotn	f4691685
+1174	S	v:name	jewel of three prayers exalted
+1175	S	d:cite	crcotn 213
+1176	S	v:category	wondrous item
+1177	S	v:rarity	legendary
+1178	S	d:attunement	requires attunement
+1179	S	t:3.8b48d2ff~vestige of divergence	yes
+1180	S	d:count:details.properties	1
+1181	S	ef:kind=armorClass,mode=bonus,value=3~+3 bonus to	yes
+1182	S	v:details.charges	7
+1183	S	d:recharge	3 dawn
+1184	S	t:31.da60c362~while wearing or	yes
+1185	M				no stored effect says this; it is description prose
+1186	S	ef:kind=spell,name=invisibility,cost.kind=charges,cost.amount=1~spells charges 1	yes
+1187	S	t:83.4e296109~the jewel of	yes
+1188	S	t:34.67d3fe2d~in this state	yes
+1189	S	t:10.cdc5f6d5~in its dormant	yes
+1190	S	in:a42ba66f:lc:3	1
+1191	S	t:11.cf565b30~you gain a	yes
+1192	S	t:41.379f1e9e~while wearing or	yes
+1193	S	t:30.1d97d13d~the jewel has	yes
+1194	S	t:41.7621cecb~in this state	yes
+1195	S	in:d90f6c26:lc:3	1
+1196	S	in:d90f6c26:t:7.e41e6bc6~the following benefits	yes
+1197	S	t:12.cacd4785~the bonus that	yes
+1198	S	t:7.87f7bbaf~its number of	yes
+1199	S	in:d90f6c26:t:6.03c4d8d4+6.928e3177~the jewel gains	yes
+1200	S	in:d90f6c26:lc:2	1
+1201	S	t:24.5a39c455~you can expend	yes
+1202	S	t:49.4f9ab1a3~when another creature	yes
+1203	S	t:6.56b2f44f+6.027e2ea5~in this state	yes
+1204	S	in:44adb79b:t:7.e41e6bc6~the following benefits	yes
+1205	S	in:44adb79b:lc:2	1
+1206	S	t:12.c9cd45f2~the bonus that	yes
+1207	S	t:7.89f7bed5~its number of	yes
+1208	S	in:44adb79b:t:6.03c4d8d4+6.928e3177~the jewel gains	yes
+1209	S	in:44adb79b:lc:3	1
+1210	S	t:6.23b80462+6.f9467108~you gain the	yes
+1211	S	t:6.17d332b8+6.9a8112e3~each of your	yes
+1212	S	t:117.af3c84e7~as a bonus	yes
+1213	S	hc:a42ba66f+d90f6c26+44adb79b~dormant state	yes
+1214	S	r:spell:1.e7edcaee:phb:1.e7edcaee~spell invisibility	link
+1215	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	inline-target
+1216	L	r:condition:1.1f07ff1b:phb:1.1f07ff1b~condition paralyzed	link	words only	inline-target
+1217	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	inline-target
+1218	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	inline-target
+1219	D	t:15.2a41c396~exalted +3 ac	yes	no	Expected book wording or units differ from or exceed raw evidence
+@named:judgment armor|wow	6e86a8ac
+1220	S	v:name	judgment armor
+1221	S	d:cite	wow 110
+1222	S	v:category	heavy armor
+1223	S	v:baseKey	base plate armor xphb
+1224	S	v:rarity	legendary
+1225	S	v:weightLb	65
+1226	S	v:details.armorClass	18
+1227	S	v:details.strength	15
+1228	S	v:details.stealthDisadvantage	true
+1229	M				no stored effect says this; it is description prose
+1230	S	t:6.c220a78f+6.2efcffe3~while wearing this	yes
+1231	S	r:spell:4.b6a7aaaa:xphb:4.b6a7aaaa~spell detect evil and	link
+1232	S	r:spell:5.6bebb432:xphb:5.6bebb432~spell protection from evil	link
+1233	L	r:status:1.46543136:xphb:1.46543136~status concentration	link	words only	inline-target
+1234	L	r:classfeature:6.be218b6d:xphb:3.848d3206~classfeature aura of protection	link	words only	inline-target
+@named:keystone of creation|aitfr-avt	248fa37e
+1235	S	v:name	keystone of creation
+1236	S	d:cite	aitfr avt 12
+1237	B	t:7.db007631~also printed in	yes	no	not-kept-on-purpose
+1238	B	t:7.dc0077c4~also printed in	yes	no	not-kept-on-purpose
+1239	S	v:category	wondrous item
+1240	S	v:rarity	artifact
+1241	S	d:attunement	requires attunement
+1242	S	t:40.f1b22e8f~a keystone of	yes
+1243	S	t:9.89e5fe22~a keystone of	yes
+1244	S	li:3	yes
+1245	S	t:4.9eeb9c88~1 minor beneficial	yes
+1246	S	t:3.891a7d62~1 beneficial manifestation	yes
+1247	S	t:3.ea5796ff~1 detrimental manifestation	yes
+1248	S	in:6e92f72e:t:66.7e935c30~you can use	yes
+1249	S	t:78.6decf881~you can use	yes
+1250	S	t:78.04ad1996~you can use	yes
+1251	S	t:6.845c5522+6.8b97610d~a keystone is	yes
+1252	S	t:76.c465a003~after it has	yes
+1253	S	t:6.35129c2f+6.9f9d17f5~when a keystone's	yes
+1254	S	t:6.54be485e+6.d8607855~if it reaches	yes
+1255	S	t:6.6cf69c79+6.8ccc1d0f~you can customize	yes
+1256	S	t:74.cccb92fb~with a single	yes
+1257	S	t:6.c29da111+6.74c7053e~each square mile	yes
+1258	S	t:6.7a110dc5+6.8315b465~you cannot create	yes
+1259	S	t:116.6c7e2e1c~with a single	yes
+1260	S	t:6.aa9e564d+6.e6093580~you may post	yes
+1261	S	t:6.72ae90fc+6.83452aac~each place or	yes
+1262	S	hc:d7ee85f3+6e92f72e+c687c396+3a1842af+92451f94+32382612+dfb5858c+6d48036d+b08873c6~random properties	yes
+1263	S	r:item:3.ab52128c:aitfr-avt:3.ab52128c~item stone of creation	link
+1264	L	r:table:5.3eee7fe0:dmg:2.05c3e212~table minor beneficial	link	words only	inline-target
+1265	L	r:table:2.0620aba8:aitfr-avt:1.733eac75~table beneficial	link	words only	inline-target
+1266	L	r:table:2.0159d0e5:aitfr-avt:1.bb260d22~table detrimental	link	words only	inline-target
+1267	S	r:spell:3.6a956d82:phb:3.6a956d82~spell mordenkainen's magnificent mansion	link
+1268	S	r:spell:2.4f0847bf:xge:2.4f0847bf~spell mighty fortress	link
+1269	S	r:spell:1.97499792:phb:1.97499792~spell disintegrate	link
+1270	S	r:spell:2.98d84365:phb:2.98d84365~spell plane shift	link
+1271	L	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	inline-target
+1272	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	inline-target
+1273	M				no stored effect says this; it is description prose
+@named:luba's tarokka of souls|tce	43e88eea
+1274	S	v:name	luba's tarokka of souls
+1275	S	d:cite	tce 129
+1276	S	v:category	wondrous item
+1277	S	v:rarity	artifact
+1278	S	d:attunement	requires attunement
+1279	S	ef:kind=spell,name=comprehend languages,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=detect evil and good,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=detect magic,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=detect poison and disease,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=locate object,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=scrying,cost.kind=perrest,cost.uses=1,cost.rest=dawn~spells daily 1e	yes
+1280	S	t:6.e11f8ba6+6.ca2de754~not all lingering	yes
+1281	S	t:6.13b218a6+7.ec667ae9~created by a	yes
+1282	S	t:38.9fd6c2eb~like all tarokka	yes
+1283	S	t:6.653c076d+6.8093e70c~the artifact has	yes
+1284	S	in:d7ee85f3:lc:2	1
+1285	S	t:4.96876f7e~2 minor detrimental	yes
+1286	S	t:4.0c0fdd6d~2 minor beneficial	yes
+1287	S	t:58.2c34206b~while holding the	yes
+1288	S	t:6.55f2172d+6.020b9ee3~while holding the	yes
+1289	S	t:32.f753c7c6~as an action	yes
+1290	S	in:c625e76d:lc:2	1
+1291	M				no selector
+1292	S	t:6.c04fdf4b+6.9b8dfe49~the creature has	yes
+1293	M				no selector
+1294	S	t:6.f95d1c3d+6.9b8dfe49~the creature has	yes
+1295	S	t:6.624c1fb8+6.6eff620f~the deck can	yes
+1296	S	t:66.fa022a61~whenever you use	yes
+1297	S	tn:8ae1e6fb:15::~d100 card soul	yes
+1298	S	tr:492fca8a~1 artifact flameskull	yes
+1299	S	tr:21de5481~15-100	yes
+1300	M				the named part cannot be read
+1301	S	t:6.aea0039f+6.44ad8543~if you go	yes
+1302	S	t:6.f304da54+6.9fa36674~luba's tarokka of	yes
+1303	S	t:89.e9044431~the creator of	yes
+1304	S	t:103.f678d48d~a halfling vistani	yes
+1305	S	t:6.f950c881+6.b1931f65~some years ago	yes
+1306	S	hc:d7ee85f3+74f5d6ce+36796df5+c625e76d+68f305af+4e58ebae+962fe0f5+85a2f249+05bdddb2~random properties	yes
+1307	L	r:deck:2.b3a0445f:cos:2.b3a0445f~deck tarokka deck	link	words only	inline-target
+1308	L	r:book:3.eaeb051b:dmg:3.eaeb051b~book dungeon master's guide	link	words only	inline-target
+1309	L	r:table:5.21ca8361:dmg:2.e522571b~table minor detrimental	link	words only	inline-target
+1310	L	r:table:5.3eee7fe0:dmg:2.05c3e212~table minor beneficial	link	words only	inline-target
+1311	S	r:spell:2.6a807845:phb:2.6a807845~spell comprehend languages	link
+1312	S	r:spell:4.b6a7aaaa:phb:4.b6a7aaaa~spell detect evil and	link
+1313	S	r:spell:2.43d64025:phb:2.43d64025~spell detect magic	link
+1314	S	r:spell:4.275c5029:phb:4.275c5029~spell detect poison and	link
+1315	S	r:spell:2.72dba7a2:phb:2.72dba7a2~spell locate object	link
+1316	S	r:spell:1.861438f2:phb:1.861438f2~spell scrying	link
+1317	L	r:status:1.46543136:phb:1.46543136~status concentration	link	words only	inline-target
+1318	L	r:book:2.9e34a445:mm:2.9e34a445~book monster manual	link	words only	inline-target
+1319	L	r:creature:1.baac6aa9:mm:1.baac6aa9~creature flameskull	link	words only	inline-target
+1320	L	r:creature:1.616467a6:mm:1.616467a6~creature wraith	link	words only	inline-target
+1321	L	r:creature:1.bf98c25f:mm:1.bf98c25f~creature banshee	link	words only	inline-target
+1322	L	r:creature:1.55fe35ed:mm:1.55fe35ed~creature vampire	link	words only	inline-target
+1323	L	r:creature:1.d8c711c0:mm:1.d8c711c0~creature mummy	link	words only	inline-target
+1324	L	r:creature:2.0ebf13fa:mm:2.0ebf13fa~creature death knight	link	words only	inline-target
+1325	L	r:creature:1.784003d0:mm:1.784003d0~creature ghost	link	words only	inline-target
+1326	L	r:creature:2.ac42ee87:mm:2.ac42ee87~creature mummy lord	link	words only	inline-target
+1327	L	r:creature:2.0c9aa832:mm:2.0c9aa832~creature vampire spawn	link	words only	inline-target
+1328	L	r:creature:1.18d45bf5:mm:1.18d45bf5~creature lich	link	words only	inline-target
+1329	M				no stored effect says this; it is description prose
+@named:manual of bodily health|xdmg	35e1c69b
+1330	S	v:name	manual of bodily health
+1331	S	d:cite	xdmg 277
+1332	S	v:category	wondrous item
+1333	S	v:rarity	very rare
+1334	S	v:weightLb	5
+1335	S	t:4.716c43fe~constitution increases by	yes
+1336	B	pin	as printed	with the record	not-kept-on-purpose
+1337	D	t:7.3fa7b4f8+5.6095a85f~this book contains	yes	no	Expected book wording or units differ from or exceed raw evidence
+1338	M				audit cross-check, not one stored fact
+@named:map or scroll case|xphb	2ccd2683
+1339	S	v:name	map or scroll case
+1340	S	d:cite	xphb 224
+1341	S	v:category	gear
+1342	S	v:rarity	none
+1343	S	v:weightLb	1
+1344	S	v:valueCp	100
+1345	S	t:17.8e6defb5~a map or	yes
+1346	S	t:17.8e6defb5~a map or	yes
+1347	S	r:item:4.4be12a61:xphb:4.4be12a61~item map or scroll	link
+1348	M				audit cross-check, not one stored fact
+@named:orb of skoraeus|bgg	96ace7e6
+1349	S	v:name	orb of skoraeus
+1350	S	d:cite	bgg 114
+1351	S	v:category	wondrous item
+1352	S	v:rarity	legendary
+1353	S	d:attunement	requires attunement by a spellcaster
+1354	S	v:weightLb	8
+1355	M				no stored effect says this; it is description prose
+1356	S	v:details.charges	3
+1357	S	d:recharge	3 dawn
+1358	S	t:60.704e196e~said to be	yes
+1359	S	t:6.961bc297+6.92c7f366~while holding this	yes
+1360	S	t:6.f03c51b8+6.63f588be~the orb has	yes
+1361	S	t:6.b239ddb3+6.8dd871fa~you gain a	yes
+1362	S	t:6.ab40a455+6.7ce460e2~you can see	yes
+1363	S	hc:69eff3f4+7156b60f+d7d1fb57~abundant components	yes
+1364	L	r:status:1.46543136:phb:1.46543136~status concentration	link	words only	inline-target
+1365	M				no stored effect says this; it is description prose
+@named:pennant of the vind rune|skt	040f5ad0
+1366	S	v:name	pennant of the vind rune
+1367	S	d:cite	skt 235
+1368	S	v:category	wondrous item
+1369	S	v:rarity	very rare
+1370	S	d:attunement	requires attunement
+1371	M				no passage can be tied to the statement
+1372	S	ef:kind=spell,name=feather fall,cost.kind=perrest,cost.uses=1;kind=spell,name=levitate,cost.kind=perrest,cost.uses=1~spells rest 1e	yes
+1373	S	t:48.dafb2a7e~this blue pennant	yes
+1374	S	t:29.8a123487~as an action	yes
+1375	S	t:3.2578b19f~you can't suffocate	yes
+1376	S	t:6.d7cb7a55+6.13c55b5c~as a reaction	yes
+1377	S	t:6.76341041+6.13c55b5c~while you are	yes
+1378	S	t:75.91b623bb~you can transfer	yes
+1379	S	li:2	yes
+1380	M				no selector
+1381	S	t:39.27cca1ea~the armor is	yes
+1382	M				no selector
+1383	S	t:82.c6839431~the pair of	yes
+1384	S	hc:0b9aa3af+af448c09+64cf3b1b+4a3ba607+2813face~wind step	yes
+1385	S	r:spell:1.d179dcd3:phb:1.d179dcd3~spell levitate	link
+1386	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	inline-target
+1387	S	r:spell:2.c9f2b881:phb:2.c9f2b881~spell feather fall	link
+1388	M				no stored effect says this; it is description prose
+@named:planar philosopher trinket|sato	da21f223
+1389	S	v:name	planar philosopher trinket
+1390	S	d:cite	sato 8
+1391	S	v:category	gear
+1392	S	v:rarity	none
+1393	S	tn:16facf14:6::~d6 trinket	yes
+1394	M				no passage can be tied to the statement
+1395	M				no passage can be tied to the statement
+@named:pouch|xphb	15792754
+1396	S	v:name	pouch
+1397	S	d:cite	xphb 228
+1398	S	v:category	gear
+1399	S	v:rarity	none
+1400	S	v:weightLb	1
+1401	S	v:valueCp	50
+1402	S	t:14.f18f778e~a pouch holds	yes
+1403	M				paraphrase
+1404	S	t:6.bf7d2139+7.bf6fa523~a pouch holds	yes
+1405	M				audit cross-check, not one stored fact
+@named:powered armor|llk	3ebe4243
+1406	S	v:name	powered armor
+1407	S	d:cite	llk 56
+1408	S	v:category	heavy armor
+1409	L	t:1.64f3831d~futuristic	yes	no	subtype
+1410	M				judge and record disagree: the stored base is the other printing
+1411	S	v:rarity	legendary
+1412	S	d:attunement	requires attunement
+1413	S	v:weightLb	65
+1414	S	v:details.armorClass	18
+1415	M				summary of the armor; no stored field holds it
+1416	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+1417	S	ef:kind=abilityScore,ability=str,mode=set,value=18~strength score becomes	yes
+1418	S	t:6.e0fd896f+7.7dadf5f1~powered armor resembles	yes
+1419	S	t:9.545e1ff0~while wearing this	yes
+1420	S	li:3	yes
+1421	S	t:7.e50f9ed3~you have a	yes
+1422	S	t:6.69aba2a4+6.5be3d535~your strength score	yes
+1423	S	t:7.ce7a1599~you have advantage	yes
+1424	S	t:6.10a32a12+6.dbb4e0dd~the armor has	yes
+1425	S	li:6	yes
+1426	S	t:18.6eff22d8~emit a force	yes
+1427	S	t:19.2c9cd7aa~activate boosters to	yes
+1428	S	t:25.962ea621~fire arm mounted	yes
+1429	S	t:26.cb576007~translate any writing	yes
+1430	S	t:24.80f98f7b~fill the armor	yes
+1431	S	t:19.84bd5417~gain darkvision to	yes
+1432	S	t:6.43cbd217+6.3c3bde43~the armor can	yes
+1433	S	t:6.0cc8c317+6.06dee14e~depending on where	yes
+1434	S	t:59.409f6f3d~unless kwalish deactivates	yes
+1435	S	t:75.8943a42c~when donned by	yes
+1436	S	t:54.71b322e9~freeing a creature	yes
+1437	S	t:91.ee16277d~whenever a creature	yes
+1438	S	t:6.337f3e9e+6.1aba3fb9~powered armor originally	yes
+1439	S	hc:99521742+76ad9d99+2fd16715+727d7592+b58fd691~powered armor options	yes
+1440	S	r:item:2.edcded93:dmg:2.3b2d77a0~item energy cells	link
+1441	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	inline-target
+1442	L	r:creature:2.76aae173:mm:2.76aae173~creature shield guardian	link	words only	inline-target
+1443	S	r:spell:2.db934d3c:phb:2.db934d3c~spell magic missile	link
+1444	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	inline-target
+1445	M				summary of the armor; no stored field holds it
+1446	S	n:6.95f16962~1 charge or	6
+@named:psychic blade|xphb	663d9dc4
+1447	S	v:name	psychic blade
+1448	S	d:cite	xphb 136
+1449	S	v:category	melee weapon
+1450	S	v:details.weaponCategory	simple
+1451	S	v:rarity	none
+1452	S	has:details.properties:1.31b0840a~finesse	yes
+1453	S	wr:1.0ca22853:60/120~thrown	yes
+1454	S	d:count:details.properties	2
+1455	M				summary of the mastery; no stored field holds it
+1456	S	v:details.range	60 120
+1457	S	d:damage	1d6 psychic
+1458	M				paraphrase
+@named:quiver of ehlonna|xdmg	e1a39cd7
+1459	S	v:name	quiver of ehlonna
+1460	S	d:cite	xdmg 291
+1461	S	v:category	wondrous item
+1462	S	v:rarity	uncommon
+1463	S	v:weightLb	2
+1464	M				summary of the container; no stored field holds it
+1465	M				summary of the container; no stored field holds it
+1466	M				summary of the container; no stored field holds it
+1467	M				summary of the container; no stored field holds it
+1468	B	pin	as printed	with the record	not-kept-on-purpose
+1469	B	pin	as printed	with the record	not-kept-on-purpose
+1470	S	t:65.0892af1f~each of the	yes
+1471	S	t:6.3b39dab6+6.047ed7b9~you can draw	yes
+1472	S	r:item:1.84542686:xphb:1.457953af~item arrows	link
+1473	S	r:item:1.ce96dd46:xphb:1.6c7e3a6f~item bolts	link
+1474	S	r:item:1.ea4e77d4:xphb:1.80865be5~item javelins	link
+1475	S	r:item:1.aa8fecd3:xphb:1.20917fe0~item quarterstaffs	link
+1476	S	r:item:1.9977fc5e:xphb:1.c4e1fad7~item spears	link
+1477	M				summary of the container; no stored field holds it
+@named:ruinstone|dc	e52c7c0c
+1478	S	v:name	ruinstone
+1479	M				summary of the header; no stored field holds it
+1480	S	v:category	wondrous item
+1481	S	v:rarity	artifact
+1482	S	t:10.88719585~a fiery red	yes
+1483	S	t:56.30e386fc~once per day	yes
+1484	M				no passage can be tied to the statement
+1485	S	t:6.0cbe070f+6.3b24ddd4~if a creature	yes
+1486	S	r:spell:1.0a57c736:phb:1.0a57c736~spell wish	link
+1487	M				no stored effect says this; it is description prose
+@named:scroll of protection (aberrations)|xdmg	eef77bc4
+1488	S	v:name	scroll of protection aberrations
+1489	S	d:cite	xdmg 302
+1490	S	v:category	scroll
+1491	S	v:rarity	rare
+1492	M				summary of the header; no stored field holds it
+1493	S	t:47.011d57b6~using a magic	yes
+1494	S	t:42.82120ff5~as a magic	yes
+1495	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1496	L	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	inline-target
+1497	S	t:29.8e5489f6~as a magic	yes
+@named:serpent scale armor|cm	dcc1b3f7
+1498	S	v:name	serpent scale armor
+1499	S	d:cite	cm 98
+1500	S	v:category	medium armor
+1501	M				judge and record disagree: the stored base is the other printing
+1502	S	v:rarity	uncommon
+1503	S	v:weightLb	45
+1504	M				summary of the armor; no stored field holds it
+1505	M				summary of the armor; no stored field holds it
+1506	S	t:44.86876745~this suit of	yes
+1507	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	inline-target
+1508	M				summary of the armor; no stored field holds it
+@named:shalamayne|wow	8c60c849
+1509	S	v:name	shalamayne
+1510	S	d:cite	wow 112
+1511	S	v:category	melee weapon
+1512	S	v:details.weaponCategory	martial
+1513	S	v:baseKey	base greatsword xphb
+1514	S	v:rarity	artifact
+1515	S	d:attunement	requires attunement
+1516	S	v:weightLb	6
+1517	S	has:details.properties:1.119f9d40~heavy	yes
+1518	S	has:details.properties:2.043d2653~two handed	yes
+1519	S	d:count:details.properties	2
+1520	S	has:details.mastery:1.9086d046~mastery graze	yes
+1521	S	has:details.mastery:1.d21c8c8b~mastery sap	yes
+1522	S	d:damage	2d6 slashing
+1523	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+1524	S	t:55.16319723~when dragon magic	yes
+1525	S	t:6.f5ca8ed8+6.ddeb42a4~the jailer one	yes
+1526	S	t:6.84c3d93e+6.641b9feb~you gain a	yes
+1527	S	t:31.bec2c0c8~if you have	yes
+1528	S	t:58.4f36bc09~while holding shalamayne	yes
+1529	S	t:6.0b080b8e~shalamayne has the	yes
+1530	S	li:2	yes
+1531	S	t:4.0c0fdd6d~2 minor beneficial	yes
+1532	S	t:4.06ae9f84~1 major beneficial	yes
+1533	S	t:6.9b1ee4df+6.7c32ad75~one can destroy	yes
+1534	S	hc:9c305e88+04c43756+9a47fdbd+d7ee85f3+7d7345ba~magic weapon	yes
+1535	S	r:item:2.956aa9e5:wow:1.21f5488e~item shalla'tor	link
+1536	S	r:item:2.d7c6a120:wow:1.b6415bc9~item ellemayne	link
+1537	S	r:item:1.5bd89aeb:xphb:1.5bd89aeb~item greatsword	link
+1538	L	r:itemmastery:1.9086d046:xphb:1.9086d046~itemmastery graze	link	words only	inline-target
+1539	L	r:itemmastery:1.d21c8c8b:xphb:1.d21c8c8b~itemmastery sap	link	words only	inline-target
+1540	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1541	L	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	inline-target
+1542	S	r:item:2.b62a451c:xdmg:2.b62a451c~item +3 longsword	link
+1543	L	r:itemproperty:1.e30c2799:xphb:1.31b0840a~itemproperty finesse	link	words only	inline-target
+1544	L	r:itemproperty:1.e90c310b:xphb:1.e29d1e2f~itemproperty light	link	words only	inline-target
+1545	L	r:table:5.3eee7fe0:xdmg:2.05c3e212~table minor beneficial	link	words only	inline-target
+1546	L	r:table:5.f6d68c2c:xdmg:2.9e28def6~table major beneficial	link	words only	inline-target
+1547	M				no selector
+@named:shield of the silver dragon|cos	a06ee3a7
+1548	S	v:name	shield of the silver dragon
+1549	S	d:cite	cos 68
+1550	M				summary of the name; no stored field holds it
+1551	S	v:category	shield
+1552	B	pin	as printed	with the record	not-kept-on-purpose
+1553	S	v:rarity	rare
+1554	S	v:weightLb	6
+1555	S	t:11.a1e7feb9~while holding this	yes
+1556	M				number not held: a stated number can change and the row still passes
+1557	S	t:23.14850643~while holding this	yes
+1558	M				cannot see raw-markup
+1559	S	t:33.99aebb47~a shield is	yes
+1560	L	r:adventure:5.4e48163c:cos:5.4e48163c~adventure curse of strahd	link	absent	raw-markup
+1561	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	inline-target
+1562	M				summary of the armor; no stored field holds it
+@named:skyship|egw	c767972a
+1563	S	v:name	skyship
+1564	S	d:cite	egw 72
+1565	L	v:category	airship	vehicle	subtype
+1566	S	v:rarity	none
+1567	S	v:valueCp	10000000
+1568	M				paraphrase
+1569	M				paraphrase
+1570	M				paraphrase
+1571	M				paraphrase
+1572	D	t:8.d8cc16e2~travel cost per	yes	no	Expected book wording or units differ from or exceed raw evidence
+1573	D	t:12.1f58a8ee~shipping cost per	yes	no	Expected book wording or units differ from or exceed raw evidence
+@named:spell scroll (level 3)|xdmg	9c5769ad
+1574	S	v:name	spell scroll level 3
+1575	S	d:cite	xdmg 305
+1576	S	v:category	scroll
+1577	S	v:rarity	uncommon
+1578	S	t:4.7940e4ad~spell scroll level	yes
+1579	B	pin	as printed	with the record	not-kept-on-purpose
+1580	B	pin	as printed	with the record	not-kept-on-purpose
+1581	S	t:6.a7fbeb12+6.1d9f8006~a spell scroll	yes
+1582	S	t:50.f8d5205d~if the spell	yes
+1583	S	t:23.ac0a3539~if the spell	yes
+1584	S	t:52.686aacce~a wizard spell	yes
+1585	S	hc:2d3cdbb2~copying a scroll	yes
+1586	L	r:skill:1.151afe13:xphb:1.151afe13~skill arcana	link	words only	inline-target
+1587	M				audit cross-check, not one stored fact
+1588	M				no selector
+@named:spell-refueling ring|efa	34099c1d
+1589	S	v:name	spell refueling ring
+1590	S	d:cite	efa 112
+1591	S	v:category	ring
+1592	S	v:rarity	uncommon
+1593	S	d:attunement	requires attunement by a spellcaster
+1594	B	pin	as printed	with the record	not-kept-on-purpose
+1595	S	t:37.eb3cc818~while wearing this	yes
+1596	L	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	inline-target
+1597	M				no stored effect says this; it is description prose
+@named:spyglass|xphb	306cf0f1
+1598	S	v:name	spyglass
+1599	S	d:cite	xphb 229
+1600	S	v:category	gear
+1601	S	v:rarity	none
+1602	S	v:weightLb	1
+1603	S	v:valueCp	100000
+1604	S	t:11.b0a139c5~objects viewed through	yes
+1605	M				audit cross-check, not one stored fact
+@named:stone of good luck|xdmg	c036bf74
+1606	S	v:name	stone of good luck
+1607	S	d:cite	xdmg 312
+1608	M				summary of the name; no stored field holds it
+1609	S	v:category	wondrous item
+1610	S	v:rarity	uncommon
+1611	S	d:attunement	requires attunement
+1612	S	t:19.4c900a19~while this polished	yes
+1613	S	t:5.d0fb53a2~+1 bonus to	yes
+1614	B	pin	as printed	with the record	not-kept-on-purpose
+1615	S	t:19.4c900a19~while this polished	yes
+1616	M				audit cross-check, not one stored fact
+@named:sword of zariel|bgdia	3bd2265e
+1617	S	v:name	sword of zariel
+1618	S	d:cite	bgdia 226
+1619	S	v:category	melee weapon
+1620	S	v:details.weaponCategory	martial
+1621	M				judge and record disagree: the stored base is the other printing
+1622	S	v:rarity	artifact
+1623	S	d:attunement	requires attunement by a creature the sword deems worthy
+1624	S	v:weightLb	3
+1625	S	v:details.damage.versatileDice	1d10
+1626	S	d:count:details.properties	1
+1627	S	d:damage	1d8 slashing
+1628	S	d:versatile	1d10 slashing
+1629	S	t:8.58487982~you have resistance	yes
+1630	S	ef:kind=abilityScore,ability=cha,mode=set,value=20~charisma score becomes	yes
+1631	S	t:18.741792fc~the sword sheds	yes
+1632	S	t:37.6d589b50~as a bonus	yes
+1633	M				flag or grant kept only in description prose
+1634	M				flag or grant kept only in description prose
+1635	S	t:6.aad168cf+6.30e44ea2~this longsword belonged	yes
+1636	S	t:6.608bca62+6.504d2579~the sword allows	yes
+1637	S	li:6	yes
+1638	M				no selector
+1639	S	t:7.7789e71c~you can speak	yes
+1640	M				no selector
+1641	M				two passages share one selector
+1642	M				no selector
+1643	S	t:12.0f72169f~your charisma score	yes
+1644	M				no selector
+1645	S	t:41.5d3c847a~you sprout a	yes
+1646	M				no selector
+1647	S	t:6.c773fd8f+6.953827bf~your eyes become	yes
+1648	M				no selector
+1649	S	t:6.a5cc00c1+6.6cdb8672~you gain new	yes
+1650	L	tn:53a5d999:8::~d8 personality trait	yes	no	nested-table
+1651	S	t:1.340ca71c+5.609c5017~1	yes
+1652	S	t:1.3d0cb547+5.427abe24~8	yes
+1653	L	tn:210b74a6:6::~d6 ideal	yes	no	nested-table
+1654	M				number not held: a stated number can change and the row still passes
+1655	M				number not held: a stated number can change and the row still passes
+1656	L	tn:8608d018:6::~d6 bond	yes	no	nested-table
+1657	M				number not held: a stated number can change and the row still passes
+1658	M				number not held: a stated number can change and the row still passes
+1659	L	tn:415bcdd3:6::~d6 flaw	yes	no	nested-table
+1660	M				number not held: a stated number can change and the row still passes
+1661	M				number not held: a stated number can change and the row still passes
+1662	S	t:46.13389621~the sword sheds	yes
+1663	M				two passages share one selector
+1664	S	t:7.83668433~the sword has	yes
+1665	S	t:54.fcf501ea~the sword deals	yes
+1666	S	t:37.c05c5686~the sword of	yes
+1667	S	t:6.01bfba47+6.92fd28b1~the sword communicates	yes
+1668	S	t:12.eb372d04~while holding the	yes
+1669	S	t:78.86401f99~zariel can destroy	yes
+1670	S	t:26.d81d16b5~if zariel is	yes
+1671	L	t:1.aaec1e46+2.6a9ecd9c+1.e7f89423+1.a10fee1d+1.9c901c9c+2.855e4847+2.d7ee85f3+2.a8462f2f+1.b99ab989+2.72712f7d+3.a7bc41f9~attunement	yes	no	nested-table
+1672	L	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	inline-target
+1673	L	r:table:5.3eee7fe0:dmg:3.1e5e2fc3~table minor beneficial properties	link	words only	inline-target
+1674	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	inline-target
+1675	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	inline-target
+1676	L	r:adventure:3.c02ce927:bgdia:3.c02ce927~adventure shattering the companion	link	words only	inline-target
+1677	M				no selector
+1678	M				paraphrase
+@named:talisman of pure good|xdmg	33d095f6
+1679	S	v:name	talisman of pure good
+1680	S	d:cite	xdmg 314
+1681	S	v:category	wondrous item
+1682	S	v:rarity	legendary
+1683	S	d:attunement	requires attunement by a cleric or paladin
+1684	S	v:weightLb	1
+1685	S	t:6.17f0db2a~+2 bonus to	yes
+1686	S	v:details.charges	7
+1687	B	pin	as printed	with the record	not-kept-on-purpose
+1688	S	t:37.1d266e02~this talisman is	yes
+1689	S	t:24.e2e45d5e~you can use	yes
+1690	S	t:133.d44dec51~the talisman has	yes
+1691	S	hc:b8834789+f71c7605~holy symbol	yes
+1692	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1693	L	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	inline-target
+1694	M				audit cross-check, not one stored fact
+@named:the infernal machine of lum the mad|imr	e9821e1b
+1695	S	v:name	the infernal machine of lum the mad
+1696	S	d:cite	imr 96
+1697	S	v:category	wondrous item
+1698	S	v:rarity	artifact
+1699	S	d:attunement	requires attunement
+1700	S	ef:kind=attack~random attack result	no
+1701	S	ef:kind=defense,mode=resist~random resistance	no
+1702	S	ef:kind=defense,mode=immune~random immunity	no
+1703	S	ef:kind=defense,mode=vulnerable~random vulnerability	no
+1704	S	ef:kind=defense,mode=conditionImmune~random condition immunity	no
+1705	M				no passage can be tied to the statement
+1706	M				paraphrase
+1707	S	ef:kind=spell,name=conjure animals,cost.kind=perrest,cost.uses=1,cost.rest=dawn;kind=spell,name=summon lesser demons,cost.kind=perrest,cost.uses=1,cost.rest=dawn~spells daily 1e	yes
+1708	M				no stored effect says this; it is description prose
+1709	S	t:6.96b36230+6.011e742e~this strange device	yes
+1710	S	t:6.4db4e4da+6.d60588a0~explorers who discovered	yes
+1711	S	t:49.5157ed46~the infernal machine	yes
+1712	S	t:6.c9d32a05+6.1aa76e3c~the infernal machine's	yes
+1713	S	t:6.8b9f6818+6.49eada21~as long as	yes
+1714	S	t:38.389f528d~any effect of	yes
+1715	S	t:6.643d9517+6.8bd6b703~when first used	yes
+1716	S	li:3	yes
+1717	S	t:7.f546ca30~1 day conjure	yes
+1718	S	t:12.5c029b41~1 7 days	yes
+1719	S	t:6.853c8d67~1 month conjure	yes
+1720	M				number not held: a stated number can change and the row still passes
+1721	S	t:91.4d472ae2~there are far	yes
+1722	S	t:6.1cbdda18+6.1f1c6edf~once set these	yes
+1723	S	t:7.4df34625+6.c5cadb87~our thanks to	yes
+1724	S	t:98.f1718944~the infernal machine	yes
+1725	S	tn:8fbed02f:100::~d100 beneficial property	yes
+1726	S	t:1.20ed70ba+5.55f2f2df+3.9463bd24~01	yes
+1727	S	t:1.21ed724d+5.a44196ff+5.8042ac3f~00	yes
+1728	S	hc:8fc15135+7f1ee130+0a57c736+d7ee85f3+d4aa3085+d65bee30~silver wire	yes
+1729	S	r:spell:2.b220ba77:phb:2.b220ba77~spell astral projection	link
+1730	L	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	inline-target
+1731	L	r:status:1.46543136:phb:1.46543136~status concentration	link	words only	inline-target
+1732	S	r:spell:2.6ca57a82:phb:2.6ca57a82~spell conjure animals	link
+1733	S	r:spell:3.81821094:xge:3.81821094~spell summon lesser demons	link
+1734	S	r:spell:3.e3c97f7c:phb:3.e3c97f7c~spell conjure minor elementals	link
+1735	S	r:spell:3.ec12b48b:phb:3.ec12b48b~spell conjure woodland beings	link
+1736	S	r:spell:3.a7217157:xge:3.a7217157~spell summon greater demon	link
+1737	S	r:spell:2.142d86a2:phb:2.142d86a2~spell conjure elemental	link
+1738	S	r:spell:2.e409405f:phb:2.e409405f~spell conjure fey	link
+1739	S	r:spell:1.0a57c736:phb:1.0a57c736~spell wish	link
+1740	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	inline-target
+1741	S	r:spell:3.c63dd35e:phb:3.c63dd35e~spell speak with animals	link
+1742	L	r:skill:2.92951c9a:phb:2.92951c9a~skill animal handling	link	words only	inline-target
+1743	S	r:spell:2.31bc0248:phb:2.31bc0248~spell legend lore	link
+1744	S	r:item:2.20364937:phb:2.20364937~item thieves' tools	link
+1745	S	r:item:2.1cd568a7:phb:2.1cd568a7~item tinker's tools	link
+1746	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	inline-target
+1747	L	r:creature:1.11439fd7:mm:1.11439fd7~creature unicorn	link	words only	inline-target
+1748	L	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	inline-target
+1749	S	r:spell:2.4b8c53a8:phb:2.4b8c53a8~spell cure wounds	link
+1750	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	inline-target
+1751	S	r:spell:2.6a807845:phb:2.6a807845~spell comprehend languages	link
+1752	L	r:creature:1.06745c07:mm:1.06745c07~creature cat	link	words only	inline-target
+1753	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	inline-target
+1754	S	r:spell:3.5c060a7f:phb:3.5c060a7f~spell mordenkainen's faithful hound	link
+1755	L	r:skill:1.568f2a88:phb:1.568f2a88~skill deception	link	words only	inline-target
+1756	L	r:skill:1.c8e931a6:phb:1.c8e931a6~skill persuasion	link	words only	inline-target
+1757	L	r:skill:1.6a0ff11e:phb:1.6a0ff11e~skill intimidation	link	words only	inline-target
+1758	S	r:spell:2.777f4444:phb:2.777f4444~spell gaseous form	link
+1759	S	r:spell:2.4f960ef3:phb:2.4f960ef3~spell raise dead	link
+1760	S	r:spell:1.e7a77a67:phb:1.e7a77a67~spell nondetection	link
+1761	S	r:spell:2.fa422250:phb:2.fa422250~spell disguise self	link
+1762	S	r:spell:2.cbf6b034:phb:2.cbf6b034~spell mage hand	link
+1763	S	r:spell:3.ad47ddaf:phb:3.ad47ddaf~spell speak with plants	link
+1764	S	r:spell:3.ebd22561:phb:3.ebd22561~spell zone of truth	link
+1765	L	r:creature:1.3a43c561:mm:1.3a43c561~creature shadow	link	words only	inline-target
+1766	S	r:spell:1.a98198f8:phb:1.a98198f8~spell goodberry	link
+1767	S	r:spell:1.7f576d76:phb:1.7f576d76~spell prestidigitation	link
+1768	M				no selector
+1769	S	r:spell:2.d6af53dc:phb:2.d6af53dc~spell detect thoughts	link
+1770	S	r:spell:2.1136dae7:phb:2.1136dae7~spell misty step	link
+1771	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	inline-target
+1772	L	r:action:1.3871a3fa:phb:1.3871a3fa~action help	link	words only	inline-target
+1773	L	r:skill:1.a14c78be:phb:1.a14c78be~skill acrobatics	link	words only	inline-target
+1774	S	r:spell:1.30da2927:phb:1.30da2927~spell daylight	link
+1775	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	inline-target
+1776	S	r:spell:1.e29d1e2f:phb:1.e29d1e2f~spell light	link
+1777	S	r:spell:1.cacaf64c:phb:1.cacaf64c~spell divination	link
+1778	S	r:spell:2.0f6703d7:phb:2.0f6703d7~spell remove curse	link
+1779	S	r:spell:2.508abf67:phb:2.508abf67~spell lesser restoration	link
+1780	S	r:spell:2.787997f9:phb:2.787997f9~spell greater restoration	link
+1781	L	r:skill:1.a1e5de1d:phb:1.a1e5de1d~skill medicine	link	words only	inline-target
+1782	S	r:spell:1.e7edcaee:phb:1.e7edcaee~spell invisibility	link
+1783	L	r:table:3.dcfdcafc:phb:3.dcfdcafc~table wild magic surge	link	words only	inline-target
+1784	L	r:creature:2.14a34d6e:mm:2.14a34d6e~creature poisonous snake	link	words only	inline-target
+1785	L	r:creature:2.5409d836:vgm:2.5409d836~creature slithering tracker	link	words only	inline-target
+1786	S	r:spell:2.5fb11e9a:phb:2.5fb11e9a~spell control weather	link
+1787	L	r:creature:2.b4ce691a:mm:2.b4ce691a~creature air elemental	link	words only	inline-target
+1788	L	r:creature:2.2fc0ed38:mm:2.2fc0ed38~creature fire elemental	link	words only	inline-target
+1789	L	r:creature:1.a0a3f168:mm:1.a0a3f168~creature gynosphinx	link	words only	inline-target
+1790	L	r:creature:1.5ee74873:mm:1.5ee74873~creature owlbear	link	words only	inline-target
+1791	S	r:spell:1.c413b8be:phb:1.c413b8be~spell teleport	link
+1792	S	r:spell:1.34f98570:phb:1.34f98570~spell haste	link
+1793	S	r:spell:1.6d9542b8:phb:1.6d9542b8~spell slow	link
+1794	L	r:creature:1.bebfab0e:mm:1.5e239e26~creature octopuses	link	words only	inline-target
+1795	S	r:spell:2.d139ebeb:phb:2.d139ebeb~spell healing word	link
+1796	L	r:creature:2.977cd6f5:mm:2.ff85b4f2~creature water elementals	link	words only	inline-target
+1797	S	r:spell:2.84b4f792:phb:2.84b4f792~spell modify memory	link
+1798	S	r:spell:2.5e1938ac:phb:2.5e1938ac~spell unseen servant	link
+1799	L	r:skill:3.ac434e63:phb:3.ac434e63~skill sleight of hand	link	words only	inline-target
+1800	S	r:item:2.8469fbc0:phb:2.8469fbc0~item artisan's tools	link
+1801	L	r:creature:1.5ff2757f:mm:1.5ff2757f~creature tarrasque	link	words only	inline-target
+1802	M				no selector
+1803	M				no stored effect says this; it is description prose
+1804	M				no stored effect says this; it is description prose
+@named:wand of wonder|xdmg	75ea190a
+1805	S	v:name	wand of wonder
+1806	S	d:cite	xdmg 322
+1807	S	v:category	wand
+1808	S	v:rarity	rare
+1809	S	d:attunement	requires attunement
+1810	S	v:weightLb	1
+1811	S	v:details.charges	7
+1812	S	d:recharge	1d6 + 1 dawn
+1813	M				cannot see spell-cost
+1814	B	pin	as printed	with the record	not-kept-on-purpose
+1815	S	t:98.0e577f7c~this wand has	yes
+1816	S	t:31.081397d4~the wand regains	yes
+1817	S	tn:7d0384ec:18::~1d100 effect	yes
+1818	S	t:1.c081ddef+5.78757e23~01-20	yes
+1819	S	t:1.e69b1c63+5.15d9acbc~98-00	yes
+1820	S	hc:5e70c7c4+268d3b91~regaining charges	yes
+1821	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1822	S	r:spell:1.e8ecdfea:xphb:1.e8ecdfea~spell darkness	link
+1823	S	r:spell:2.b9f9e8ab:xphb:2.b9f9e8ab~spell faerie fire	link
+1824	S	r:spell:1.83bad9b8:xphb:1.83bad9b8~spell fireball	link
+1825	S	r:spell:1.6d9542b8:xphb:1.6d9542b8~spell slow	link
+1826	S	r:spell:2.2615294f:xphb:2.2615294f~spell stinking cloud	link
+1827	L	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	inline-target
+1828	S	r:spell:3.38c0274b:xphb:3.38c0274b~spell gust of wind	link
+1829	L	r:variantrule:4.64db1512:xphb:1.17db1627~variantrule line	link	words only	inline-target
+1830	L	r:variantrule:4.86dba81a:xphb:1.ad1ebfef~variantrule cylinder	link	words only	inline-target
+1831	L	r:variantrule:2.6ccf8909:xphb:2.6ccf8909~variantrule lightly obscured	link	words only	inline-target
+1832	L	r:variantrule:2.b292aa6c:xphb:2.b292aa6c~variantrule heavily obscured	link	words only	inline-target
+1833	S	r:spell:2.6cc08bb8:xphb:2.6cc08bb8~spell lightning bolt	link
+1834	S	r:spell:2.0d304561:xphb:2.0d304561~spell enlarge reduce	link
+1835	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+1836	L	r:creature:1.67befcc3:xmm:1.67befcc3~creature rhinoceros	link	words only	inline-target
+1837	L	r:creature:1.e5f12404:xmm:1.e5f12404~creature elephant	link	words only	inline-target
+1838	L	r:creature:1.40ff0e38:xmm:1.40ff0e38~creature rat	link	words only	inline-target
+1839	L	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	inline-target
+1840	L	r:condition:1.a2734825:xphb:1.a2734825~condition blinded	link	words only	inline-target
+1841	S	r:spell:1.e7edcaee:xphb:1.e7edcaee~spell invisibility	link
+1842	S	r:spell:1.df1e9ff3:xphb:1.df1e9ff3~spell polymorph	link
+1843	L	r:creature:2.73ee8b32:xmm:2.73ee8b32~creature black bear	link	words only	inline-target
+1844	L	r:creature:2.95337e59:xmm:2.95337e59~creature giant wasp	link	words only	inline-target
+1845	L	r:creature:1.9bcd89e7:xmm:1.9bcd89e7~creature frog	link	words only	inline-target
+1846	L	r:condition:1.756edf4c:xphb:1.756edf4c~condition restrained	link	words only	inline-target
+1847	L	r:condition:1.cc8b841f:xphb:1.cc8b841f~condition petrified	link	words only	inline-target
+1848	S	r:spell:2.787997f9:xphb:2.787997f9~spell greater restoration	link
+1849	M				audit cross-check, not one stored fact
+@named:waterskin|xphb	275295bc
+1850	S	v:name	waterskin
+1851	S	d:cite	xphb 229
+1852	S	v:category	gear
+1853	S	v:rarity	none
+1854	M				no selector
+1855	S	v:valueCp	20
+1856	M				summary of the container; no stored field holds it
+1857	S	t:6.bc037502+6.ad9e0151~a waterskin holds	yes
+1858	M				audit cross-check, not one stored fact
+@named:whistle-stick|oga	10ee4525
+1859	S	v:name	whistle stick
+1860	S	d:cite	oga 4
+1861	M				summary of the header; no stored field holds it
+1862	M				summary of the rarity; no stored field holds it
+1863	S	t:6.87e49a72+6.1c82d3ef~the grung of	yes
+1864	L	r:race:1.3c3b0308:oga:1.3c3b0308~race grung	link	words only	inline-target
+1865	L	r:book:3.71083f29:oga:3.71083f29~book one grung above	link	words only	inline-target
+1866	L	r:language:2.d529dcb6:phb:2.d529dcb6~language thieves' cant	link	words only	inline-target
+@named:witchlight vane|wbtw	c6fa6830
+1867	S	v:name	witchlight vane
+1868	S	d:cite	wbtw 27
+1869	M				judge and record disagree: the stored base is the other printing
+1870	M				eligibility rules are stored in another form, not as these words
+1871	S	v:rarity	legendary
+1872	S	d:attunement	requires attunement by a mister light or his handpicked successor
+1873	S	v:weightLb	3
+1874	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+1875	M				cannot see conditional-effect
+1876	S	ef:kind=defense,mode=conditionImmune,value=blinded;kind=defense,mode=conditionImmune,value=deafened;kind=defense,mode=conditionImmune,value=petrified;kind=defense,mode=conditionImmune,value=stunned~condition immunity blinded	yes
+1877	M				no stored effect says this; it is description prose
+1878	M				no stored effect says this; it is description prose
+1879	M				flag or grant kept only in description prose
+1880	S	t:6.36e46ff2+6.30c08c73~this ornate rod	yes
+1881	S	t:45.5226c5d2~in the hands	yes
+1882	S	t:53.a403c72f~while the vane	yes
+1883	S	t:6.39981987+6.66393018~the butterfly shape	yes
+1884	S	t:64.a505d91c~the vane is	yes
+1885	S	t:7.dd8f13ee~the vane has	yes
+1886	S	li:3	yes
+1887	S	t:10.368ac059~the creature holding	yes
+1888	S	t:6.d900802e+6.5ba1294a~the creature attuned	yes
+1889	S	t:65.1938102b~while carrying the	yes
+1890	S	hc:9c305e88+4dcfbbc4+b99ab989+36766d79~magic weapon	yes
+1891	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	inline-target
+1892	L	r:condition:1.d718be73:phb:1.d718be73~condition deafened	link	words only	inline-target
+1893	L	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	inline-target
+1894	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	inline-target
+1895	S	r:spell:2.a0a69ebc:phb:2.a0a69ebc~spell dancing lights	link
+1896	S	r:spell:1.df1e9ff3:phb:1.df1e9ff3~spell polymorph	link
+1897	S	r:spell:3.31e7a5fa:phb:3.31e7a5fa~spell ray of frost	link
+1898	M				no selector
+@family:adamantine ammunition|xge	9f33a4da
+1899	S	v:name	adamantine ammunition
+1900	S	d:cite	xge 78
+1901	B	pin	as printed	with the record	not-kept-on-purpose
+1902	M				summary of the rarity; no stored field holds it
+1903	M				eligibility rules are stored in another form, not as these words
+1904	M				eligibility rules are stored in another form, not as these words
+1905	M				summary of the header; no stored field holds it
+1906	M				no selector
+1907	S	t:6.af53a5b3+6.cd242398~ammunition made of	yes
+1908	S	t:28.db612ec0~the adamantine version	yes
+1909	M				paraphrase; no passage of the book can be picked for it mechanically
+1910	S	t:28.db612ec0~the adamantine version	yes
+@family:adamantine weapon|xge	37ab8e46
+1911	S	v:name	adamantine weapon
+1912	S	d:cite	xge 78
+1913	B	pin	as printed	with the record	not-kept-on-purpose
+1914	B	pin	as printed	with the record	not-kept-on-purpose
+1915	M				summary of the rarity; no stored field holds it
+1916	M				no selector
+1917	M				eligibility rules are stored in another form, not as these words
+1918	M				eligibility rules are stored in another form, not as these words
+1919	M				no selector
+1920	S	t:6.b4548289+6.cd242398~melee weapons made	yes
+1921	S	t:27.2a31b48a~the adamantine version	yes
+1922	M				paraphrase; no passage of the book can be picked for it mechanically
+1923	S	t:27.2a31b48a~the adamantine version	yes
+@family:antimagic armor|bmt	72417736
+1924	S	v:name	antimagic armor
+1925	S	d:cite	bmt 65
+1926	S	v:rarity	very rare
+1927	S	d:attunement	requires attunement
+1928	S	ef:kind=spell,name=antimagic field,cost.kind=perrest,cost.uses=1,cost.rest=dawn~spells daily 1e	yes
+1929	M				eligibility rules are stored in another form, not as these words
+1930	M				no selector
+1931	S	t:6.d1f699eb+6.59f19a9a~while wearing this	yes
+1932	S	t:6.0c584c7d+6.59f19a9a~in addition while	yes
+1933	S	r:spell:2.7433bad0:phb:2.7433bad0~spell antimagic field	link
+@family:armblade|erlw	0da053ee
+1934	S	v:name	armblade
+1935	S	d:cite	erlw 276
+1936	S	v:rarity	common
+1937	S	d:attunement	requires attunement by a warforged
+1938	M				no passage can be tied to the statement
+1939	M				eligibility rules are stored in another form, not as these words
+1940	M				no selector
+1941	S	t:6.e612e852+6.e651a344~an armblade is	yes
+1942	S	t:6.a4eadc94+6.27188dde~as a bonus	yes
+@family:armor of acid resistance|xdmg	194f428c
+1943	S	v:name	armor of acid resistance
+1944	S	d:cite	xdmg 231
+1945	S	v:rarity	rare
+1946	S	d:attunement	requires attunement
+1947	S	t:3.c40d82aa~resistance to acid	yes
+1948	M				eligibility rules are stored in another form, not as these words
+1949	M				no selector
+1950	S	t:11.b846ea16~you have resistance	yes
+1951	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	inline-target
+1952	M				audit cross-check, not one stored fact
+@family:armor of vulnerability (bludgeoning)|xdmg	aa4c72ee
+1953	S	v:name	armor of vulnerability bludgeoning
+1954	S	d:cite	xdmg 231
+1955	S	v:rarity	rare
+1956	S	d:attunement	requires attunement
+1957	S	t:3.3c492c6b~resistance to bludgeoning	yes
+1958	S	t:10.cfc2977c~while cursed you	yes
+1959	M				flag or grant kept only in description prose
+1960	M				eligibility rules are stored in another form, not as these words
+1961	M				no selector
+1962	S	t:10.55423ec6~while wearing this	yes
+1963	S	t:6.59926caf+6.437abae4~this armor is	yes
+1964	S	hc:8d4041f5~curse	yes
+1965	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	inline-target
+1966	S	r:spell:1.b570d41d:xphb:1.b570d41d~spell identify	link
+1967	S	r:spell:2.0f6703d7:xphb:2.0f6703d7~spell remove curse	link
+1968	L	r:variantrule:1.afe4cf71:xphb:1.afe4cf71~variantrule vulnerability	link	words only	inline-target
+1969	M				audit cross-check, not one stored fact
+@family:ascendant wave-swept weapon|au	4d4ec64a
+1970	S	v:name	ascendant wave swept weapon
+1971	S	d:cite	au 129
+1972	S	v:rarity	very rare
+1973	S	d:attunement	requires attunement
+1974	M				summary of the property; no stored field holds it
+1975	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+1976	S	t:26.9df4f255~the wavelike etchings	yes
+1977	L	ef:kind=speed,mode=fly,value=30~fly speed 30	yes	no	fixed-speed
+1978	L	ef:kind=speed,mode=swim,value=30~swim speed 30	yes	no	fixed-speed
+1979	M				eligibility rules are stored in another form, not as these words
+1980	M				no selector
+1981	S	t:6.cd4d2a84+6.a62cd2cc~this weapon is	yes
+1982	S	t:6.7f5ad75d+6.06f55552~barnacles dot this	yes
+1983	S	t:6.6c73ff2d+6.4e973a61~you have a	yes
+1984	S	t:6.bc0f8f28+6.aaa33051~the wavelike etchings	yes
+1985	S	t:34.e1101990~your bonus to	yes
+1986	S	t:6.e16f60e5+6.df6531a3~the sea monsters	yes
+1987	S	t:44.b8e704bb~your bonus to	yes
+1988	S	hc:2d20c841+3e9590b7+16b13950~barnacled	yes
+1989	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+1990	L	r:variantrule:2.ef58a339:xphb:2.ef58a339~variantrule bright light	link	words only	inline-target
+1991	L	r:variantrule:2.8dd5a465:xphb:2.8dd5a465~variantrule dim light	link	words only	inline-target
+1992	L	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link	words only	inline-target
+1993	L	r:variantrule:2.1cdf7599:xphb:2.1cdf7599~variantrule fly speed	link	words only	inline-target
+@family:bloodshed blade|bgg	55fac778
+1994	S	v:name	bloodshed blade
+1995	S	d:cite	bgg 111
+1996	S	v:rarity	very rare
+1997	S	d:attunement	requires attunement
+1998	S	ef:kind=attack,damageBonus=1~+1 bonus to	yes
+1999	M				eligibility rules are stored in another form, not as these words
+2000	M				no selector
+2001	S	t:6.a86d2932+6.4b3fa3a9~the hilt of	yes
+2002	S	t:19.4678860f~you can add	yes
+2003	S	t:62.a6de06e8~when you target	yes
+2004	S	t:6.a39ddd65+6.76c820b6~if this attack	yes
+2005	S	t:6.27d62c89+6.eccb2d2d~once the rune	yes
+2006	S	hc:78c38c13~invoking the rune	yes
+@family:bow of conflagration|bmt	a3260175
+2007	S	v:name	bow of conflagration
+2008	S	d:cite	bmt 66
+2009	S	v:rarity	rare
+2010	S	d:attunement	requires attunement
+2011	M				eligibility rules are stored in another form, not as these words
+2012	M				no selector
+2013	S	t:58.3726f8c5~ammunition fired from	yes
+@family:cast-off armor|xge	da6bf647
+2014	S	v:name	cast off armor
+2015	S	d:cite	xge 136
+2016	B	pin	as printed	with the record	not-kept-on-purpose
+2017	B	pin	as printed	with the record	not-kept-on-purpose
+2018	S	v:rarity	common
+2019	M				eligibility rules are stored in another form, not as these words
+2020	M				no selector
+2021	S	t:8.9cc8f4e9~you can doff	yes
+@family:demonbone polearm|coa	41618782
+2022	S	v:name	demonbone polearm
+2023	S	d:cite	coa 268
+2024	S	v:rarity	very rare
+2025	S	d:attunement	requires attunement
+2026	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2027	M				flag or grant kept only in description prose
+2028	M				eligibility rules are stored in another form, not as these words
+2029	M				no selector
+2030	S	t:40.2fcf7390~you have a	yes
+2031	S	t:6.580df5c3+6.3b610fd7~you're unwilling to	yes
+2032	S	t:82.3e0706f1~whenever a hostile	yes
+2033	S	t:56.681970e8~you're berserk until	yes
+2034	S	t:9.faf41fba~this item corrupts	yes
+2035	S	hc:8d4041f5+0e08f30e~curse	yes
+2036	L	r:action:1.4595b8fd:phb:1.4595b8fd~action attack	link	words only	inline-target
+2037	L	r:skill:1.c8e931a6:phb:1.c8e931a6~skill persuasion	link	words only	inline-target
+2038	S	r:spell:2.0f6703d7:phb:2.0f6703d7~spell remove curse	link
+2039	L	r:adventure:3.c8477a52:coa:3.c8477a52~adventure infernal item corruption	link	words only	inline-target
+2040	M				no stored effect says this; it is description prose
+@family:dragonlance|ftd	a62f5619
+2041	S	v:name	dragonlance
+2042	S	d:cite	ftd 23
+2043	B	t:6.c8439462~also printed in	yes	no	not-kept-on-purpose
+2044	S	v:rarity	legendary
+2045	S	d:attunement	requires attunement
+2046	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+2047	M				eligibility rules are stored in another form, not as these words
+2048	M				no selector
+2049	S	t:6.d43db163+6.753dcb27~a dragonlance is	yes
+2050	S	t:6.84c3d93e+6.786cfb81~you gain a	yes
+2051	S	t:41.42f63af3~when you hit	yes
+@family:efreeti chain|xdmg	34f215e0
+2052	S	v:name	efreeti chain
+2053	S	d:cite	xdmg 257
+2054	S	v:rarity	legendary
+2055	S	d:attunement	requires attunement
+2056	S	ef:kind=armorClass,mode=bonus,value=3~+3 bonus to	yes
+2057	S	t:3.30e9d730~immunity to fire	yes
+2058	M				flag or grant kept only in description prose
+2059	B	pin	as printed	with the record	not-kept-on-purpose
+2060	M				eligibility rules are stored in another form, not as these words
+2061	M				no selector
+2062	S	t:39.02c00e50~while wearing this	yes
+2063	L	r:variantrule:2.a15812c4:xphb:2.a15812c4~variantrule armor class	link	words only	inline-target
+2064	L	r:variantrule:1.66200697:xphb:1.66200697~variantrule immunity	link	words only	inline-target
+@family:elven chain|xdmg	9ce85593
+2065	S	v:name	elven chain
+2066	S	d:cite	xdmg 257
+2067	S	v:rarity	rare
+2068	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2069	M				flag or grant kept only in description prose
+2070	B	pin	as printed	with the record	not-kept-on-purpose
+2071	B	pin	as printed	with the record	not-kept-on-purpose
+2072	M				eligibility rules are stored in another form, not as these words
+2073	M				no selector
+2074	S	t:6.79e86158+6.713457c1~you gain a	yes
+2075	L	r:variantrule:2.a15812c4:xphb:2.a15812c4~variantrule armor class	link	words only	inline-target
+2076	M				audit cross-check, not one stored fact
+@family:enspelled armor (cantrip)|xdmg	d3d36c4b
+2077	S	v:name	enspelled armor cantrip
+2078	S	d:cite	xdmg 258
+2079	S	v:rarity	uncommon
+2080	S	d:attunement	requires attunement
+2081	S	v:details.charges	6
+2082	S	d:recharge	1d6 dawn
+2083	M				summary of the header; no stored field holds it
+2084	M				eligibility rules are stored in another form, not as these words
+2085	M				no selector
+2086	S	t:53.dad15d3f~bound into this	yes
+2087	S	t:13.1485cb97~the spell's saving	yes
+2088	M				no selector
+2089	M				no stored effect says this; it is description prose
+@family:forcebreaker weapon|bmt	a7fa3365
+2090	S	v:name	forcebreaker weapon
+2091	S	d:cite	bmt 67
+2092	S	v:rarity	very rare
+2093	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2094	M				eligibility rules are stored in another form, not as these words
+2095	M				no selector
+2096	S	t:6.b239ddb3+6.786cfb81~you gain a	yes
+2097	S	t:6.4fdd22d8+8.61d06e0a~this weapon was	yes
+2098	S	r:spell:1.e08180fc:phb:1.e08180fc~spell forcecage	link
+2099	S	r:spell:3.e847997d:phb:3.e847997d~spell wall of force	link
+@family:hammer of thunderbolts|xdmg	c3127f90
+2100	S	v:name	hammer of thunderbolts
+2101	S	d:cite	xdmg 265
+2102	S	v:rarity	legendary
+2103	S	d:attunement	requires attunement
+2104	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2105	S	v:details.charges	5
+2106	S	d:recharge	1d4 + 1 dawn
+2107	S	t:23.56244e75~the strength score	yes
+2108	B	pin	as printed	with the record	not-kept-on-purpose
+2109	M				eligibility rules are stored in another form, not as these words
+2110	M				no selector
+2111	S	t:6.79e86158+6.786cfb81~you gain a	yes
+2112	S	t:39.a84edc21~the weapon has	yes
+2113	S	t:71.ba964418~if the attack	yes
+2114	S	t:6.be7314dc+6.04e9b7a0~while you are	yes
+2115	S	li:2	yes
+2116	M				no selector
+2117	S	t:6.b4d767a9+6.073c3049~when you roll	yes
+2118	M				no selector
+2119	S	t:6.4802e2a4+6.d97c4a5d~the strength score	yes
+2120	S	hc:83547524~giant's bane	yes
+2121	L	r:itemproperty:1.f10c3da3:xphb:1.0ca22853~itemproperty thrown	link	words only	inline-target
+2122	L	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	inline-target
+2123	S	r:item:4.ce1e5c09:xdmg:4.ce1e5c09~item belt of giant	link
+2124	S	r:item:4.7f09a6ad:xdmg:4.7f09a6ad~item gauntlets of ogre	link
+2125	M				audit cross-check, not one stored fact
+2126	M				no stored effect says this; it is description prose
+@family:imbued wood (fernian ash)|erlw	c2011367
+2127	S	v:name	imbued wood fernian ash
+2128	S	d:cite	erlw 277
+2129	M				summary of the header; no stored field holds it
+2130	S	v:rarity	common
+2131	S	d:attunement	requires attunement
+2132	M				no stored effect says this; it is description prose
+2133	M				eligibility rules are stored in another form, not as these words
+2134	M				eligibility rules are stored in another form, not as these words
+2135	M				no selector
+2136	S	t:6.c3fc7560+6.1448b97e~an imbued wood	yes
+2137	S	t:27.3c49c55f~when you cast	yes
+@family:luck blade|xdmg	5feb66b5
+2138	S	v:name	luck blade
+2139	S	d:cite	xdmg 275
+2140	S	v:rarity	legendary
+2141	S	d:attunement	requires attunement
+2142	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2143	S	t:5.5847de10~+1 bonus to	yes
+2144	S	v:details.charges	1d3
+2145	S	ef:kind=spell,name=wish,cost.kind=charges,cost.amount=1~spells charges 1	yes
+2146	B	pin	as printed	with the record	not-kept-on-purpose
+2147	M				eligibility rules are stored in another form, not as these words
+2148	M				no selector
+2149	S	t:6.79e86158+6.b8b978fb~you gain a	yes
+2150	S	t:47.724f3a62~if the weapon	yes
+2151	S	t:6.7b31bb76+6.f4fa469e~the weapon has	yes
+2152	S	hc:f70ff370+0a57c736~luck	yes
+2153	L	r:variantrule:2.6a65652f:xphb:2.6a65652f~variantrule d20 test	link	words only	inline-target
+2154	L	r:condition:1.65a493eb:xphb:1.65a493eb~condition incapacitated	link	words only	inline-target
+2155	S	r:spell:1.0a57c736:xphb:1.0a57c736~spell wish	link
+2156	M				audit cross-check, not one stored fact
+@family:mind carapace armor|vgm	9931db51
+2157	S	v:name	mind carapace armor
+2158	S	d:cite	vgm 81
+2159	S	v:rarity	uncommon
+2160	S	d:attunement	requires attunement by a specific individual
+2161	S	ef:kind=defense,mode=conditionImmune,value=frightened~condition immunity frightened	yes
+2162	S	t:2.668ce607~heavy armor	yes
+2163	M				no selector
+2164	S	t:74.b4f6e8e2~any nonmagical suit	yes
+2165	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	inline-target
+@family:mithral +1 armor|ai	15aeb073
+2166	S	v:name	mithral +1 armor
+2167	S	d:cite	ai 156
+2168	S	v:rarity	rare
+2169	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2170	M				summary of the armor; no stored field holds it
+2171	M				summary of the armor; no stored field holds it
+2172	M				eligibility rules are stored in another form, not as these words
+2173	M				eligibility rules are stored in another form, not as these words
+2174	M				no selector
+2175	S	t:11.283aad7a~you have a	yes
+2176	S	t:6.8700d6bf+6.8e5d0f8d~mithral is a	yes
+2177	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	inline-target
+@family:moonblade|xdmg	3918b717
+2178	S	v:name	moonblade
+2179	S	d:cite	xdmg 279
+2180	S	v:rarity	legendary
+2181	S	d:attunement	requires attunement by a creature of the weapon's choice
+2182	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2183	M				flag or grant kept only in description prose
+2184	B	pin	as printed	with the record	not-kept-on-purpose
+2185	M				eligibility rules are stored in another form, not as these words
+2186	M				no selector
+2187	S	t:69.dc787f6c~of all the	yes
+2188	S	t:124.b603c239~every moonblade longs	yes
+2189	S	t:63.86cc5aeb~a moonblade has	yes
+2190	S	t:6.278668d4+6.1a8f760a~in addition to	yes
+2191	S	t:36.289f1f82~a moonblade is	yes
+2192	S	t:6.e5822c81+6.a0d19e5c~the weapon communicates	yes
+2193	S	t:6.eb84f3eb+6.c79fed53~a moonblade has	yes
+2194	S	tn:30a2cea0:7::~1d100 property	yes
+2195	S	t:1.c8775d2b+5.8bd98674~01-60	yes
+2196	S	t:1.6733d49c+5.c208c741~100	yes
+2197	S	hc:504043bf+b99ab989+0e221f23+3b6a43ab~minor property	yes
+2198	L	r:variantrule:2.6a65652f:xphb:2.d99e8fd4~variantrule d20 tests	link	words only	inline-target
+2199	L	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	inline-target
+2200	S	r:spell:2.0f6703d7:xphb:2.0f6703d7~spell remove curse	link
+2201	L	r:sense:1.10eebda9:xphb:1.10eebda9~sense darkvision	link	words only	inline-target
+2202	L	r:itemproperty:1.f10c3da3:xphb:1.0ca22853~itemproperty thrown	link	words only	inline-target
+2203	L	r:variantrule:2.1107debd:xphb:2.1107debd~variantrule critical hit	link	words only	inline-target
+2204	L	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	inline-target
+2205	L	r:variantrule:1.bacd0480:xphb:2.a7f0118e~variantrule total cover	link	words only	inline-target
+2206	L	r:condition:1.a2734825:xphb:1.a2734825~condition blinded	link	words only	inline-target
+2207	L	r:variantrule:2.3c5f20e1:xphb:1.ba226bd5~variantrule short	link	words only	inline-target
+2208	L	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	inline-target
+2209	S	r:item:4.e631ca34:xdmg:4.e631ca34~item ring of spell	link
+2210	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+2211	L	r:creature:1.3a43c561:xmm:1.3a43c561~creature shadow	link	words only	inline-target
+2212	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+2213	M				no passage can be tied to the statement
+@family:repeating shot|efa	ca7f5467
+2214	S	v:name	repeating shot
+2215	S	d:cite	efa 112
+2216	S	v:rarity	uncommon
+2217	S	d:attunement	requires attunement
+2218	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2219	B	pin	as printed	with the record	not-kept-on-purpose
+2220	M				eligibility rules are stored in another form, not as these words
+2221	M				no selector
+2222	S	t:6.7b0cc1ba+6.9e440962~this magic weapon	yes
+2223	S	t:42.f5c8fe86~if the weapon	yes
+2224	L	r:itemproperty:1.4d31d1bd:xphb:1.68cc88b7~itemproperty loading	link	words only	inline-target
+@family:ruidium armor|crcotn	96b2ff10
+2225	S	v:name	ruidium armor
+2226	S	d:cite	crcotn 215
+2227	S	v:rarity	very rare
+2228	S	d:attunement	requires attunement
+2229	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2230	S	t:3.95f2462a~resistance to psychic	yes
+2231	M				no stored effect says this; it is description prose
+2232	M				eligibility rules are stored in another form, not as these words
+2233	M				eligibility rules are stored in another form, not as these words
+2234	M				no selector
+2235	S	t:6.13705615+6.a226921a~this magic armor	yes
+2236	S	li:3	yes
+2237	S	t:6.76cb2d04~you have resistance	yes
+2238	S	t:4.a1d35844~you can breathe	yes
+2239	S	t:10.35baa386~you gain a	yes
+2240	S	t:49.4041b19c~when you roll	yes
+2241	S	t:6.7da1ea6b+6.da55d5dd~if the apotheon	yes
+2242	S	hc:9d054bbb+2eb57292~ruidium corruption	yes
+2243	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	inline-target
+2244	S	r:item:2.ece4c072:dmg:2.ece4c072~item +1 armor	link
+2245	M				no passage can be tied to the statement
+@family:starshot crossbow|bmt	6344aa76
+2246	S	v:name	starshot crossbow
+2247	S	d:cite	bmt 38
+2248	S	v:rarity	rare
+2249	S	d:attunement	requires attunement
+2250	S	v:details.charges	3
+2251	S	d:recharge	1d3 dawn
+2252	M				eligibility rules are stored in another form, not as these words
+2253	M				no selector
+2254	S	t:79.28065b3d~this crossbow is	yes
+2255	S	t:31.3b596ba9~the crossbow is	yes
+2256	S	li:3	yes
+2257	M				no selector
+2258	S	t:45.556bdbb4~the next time	yes
+2259	M				no selector
+2260	S	t:6.5bc6fce6+6.3ecd31ab~until the end	yes
+2261	M				no selector
+2262	S	t:6.5bc6fce6+6.f9ff0674~until the end	yes
+2263	S	hc:86713f71~constellations	yes
+@family:stygian spear|coa	c1c22294
+2264	S	v:name	stygian spear
+2265	S	d:cite	coa 270
+2266	S	v:rarity	very rare
+2267	S	d:attunement	requires attunement
+2268	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2269	M				flag or grant kept only in description prose
+2270	M				eligibility rules are stored in another form, not as these words
+2271	M				no selector
+2272	S	t:45.24084640~you have a	yes
+2273	S	t:6.580df5c3+6.3b610fd7~you're unwilling to	yes
+2274	S	t:6.ca6ddc4e+6.e730663c~whenever you roll	yes
+2275	S	t:51.8b5433d2~if there are	yes
+2276	S	t:9.faf41fba~this item corrupts	yes
+2277	S	hc:8d4041f5+0e08f30e~curse	yes
+2278	S	r:spell:2.0f6703d7:phb:2.0f6703d7~spell remove curse	link
+2279	L	r:adventure:3.c8477a52:coa:3.c8477a52~adventure infernal item corruption	link	words only	inline-target
+@family:vicious +1 weapon|ai	49e0f1f6
+2280	S	v:name	vicious +1 weapon
+2281	S	d:cite	ai 149
+2282	M				summary of the rarity; no stored field holds it
+2283	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2284	M				eligibility rules are stored in another form, not as these words
+2285	M				eligibility rules are stored in another form, not as these words
+2286	M				no selector
+2287	S	t:6.dcfa4838+6.a151fbfd~when you roll	yes
+2288	S	t:6.226be773+6.72a9af71~note according to	yes
+2289	M				no selector
+2290	M				paraphrase; no passage of the book can be picked for it mechanically
+2291	M				no passage can be tied to the statement
+2292	M				paraphrase; no passage of the book can be picked for it mechanically
+2293	M				no selector
+2294	D	pin	as printed	with the record	Expected book wording or units differ from or exceed raw evidence
+@specific:armor of acid resistance|xdmg>scale mail|xphb	8c35b047
+2295	S	v:name	scale mail of acid resistance
+2296	S	d:cite	xdmg 231
+2297	S	v:category	medium armor
+2298	S	v:baseKey	base scale mail xphb
+2299	S	v:rarity	rare
+2300	S	d:attunement	requires attunement
+2301	S	v:weightLb	45
+2302	M				summary of the armor; no stored field holds it
+2303	S	v:details.stealthDisadvantage	true
+2304	S	t:3.c40d82aa~resistance to acid	yes
+2305	M				no selector
+2306	S	t:11.b846ea16~you have resistance	yes
+2307	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	inline-target
+2308	M				no selector
+2309	S	ef:kind=defense,mode=resist,value=acid~resistance to acid	yes
+@specific:enspelled weapon (level 2)|xdmg>musket|xphb	85125b86
+2310	S	v:name	enspelled level 2 musket
+2311	S	d:cite	xdmg 258
+2312	S	v:category	ranged weapon
+2313	S	v:details.weaponCategory	martial
+2314	M				paraphrase
+2315	S	v:baseKey	base musket xphb
+2316	S	v:rarity	rare
+2317	S	d:attunement	requires attunement
+2318	S	v:weightLb	10
+2319	M				cannot see ammo
+2320	S	has:details.properties:1.68cc88b7~loading	yes
+2321	S	has:details.properties:2.043d2653~two handed	yes
+2322	M				cannot see ammo
+2323	S	has:details.mastery:1.6d9542b8~mastery slow	yes
+2324	S	v:details.range	40 120
+2325	M				no selector
+2326	S	d:damage	1d12 piercing
+2327	S	v:details.charges	6
+2328	S	d:recharge	1d6 dawn
+2329	S	t:9.fdeb3264~bound into this	yes
+2330	M				no selector
+2331	S	t:58.24bda6e2~bound into this	yes
+2332	S	t:13.1485cb97~the spell's saving	yes
+2333	M				no selector
+2334	M				no selector
+2335	M				no stored effect says this; it is description prose
+@specific:enspelled weapon (level 3)|xdmg>laser pistol|xdmg	9e5a0090
+2336	S	v:name	enspelled level 3 laser pistol
+2337	S	d:cite	xdmg 258
+2338	S	v:category	ranged weapon
+2339	S	v:details.weaponCategory	martial
+2340	M				paraphrase
+2341	M				paraphrase
+2342	S	v:baseKey	base laser pistol xdmg
+2343	S	v:rarity	rare
+2344	S	d:attunement	requires attunement
+2345	S	v:weightLb	2
+2346	M				cannot see ammo
+2347	M				cannot see reload
+2348	M				cannot see reload
+2349	S	has:details.mastery:1.883071f4~mastery vex	yes
+2350	S	v:details.range	40 120
+2351	M				paraphrase
+2352	M				no selector
+2353	S	d:damage	3d6 radiant
+2354	S	v:details.charges	6
+2355	S	d:recharge	1d6 dawn
+2356	S	t:9.c3b6147f~bound into this	yes
+2357	M				no selector
+2358	S	t:58.6d58b015~bound into this	yes
+2359	S	t:13.3ae285b7~the spell's saving	yes
+2360	M				no selector
+2361	M				no stored effect says this; it is description prose
+@specific:enspelled weapon (level 4)|xdmg>light hammer|xphb	41986f68
+2362	S	v:name	enspelled level 4 light hammer
+2363	S	d:cite	xdmg 258
+2364	S	v:category	melee weapon
+2365	S	v:details.weaponCategory	simple
+2366	S	v:baseKey	base light hammer xphb
+2367	S	v:rarity	very rare
+2368	S	d:attunement	requires attunement
+2369	S	v:weightLb	2
+2370	S	has:details.properties:1.e29d1e2f~light	yes
+2371	S	wr:1.0ca22853:20/60~thrown	yes
+2372	S	d:count:details.properties	2
+2373	S	has:details.mastery:1.1831ab6e~mastery nick	yes
+2374	S	v:details.range	20 60
+2375	S	d:damage	1d4 bludgeoning
+2376	S	v:details.charges	6
+2377	S	d:recharge	1d6 dawn
+2378	S	t:9.969fbe76~bound into this	yes
+2379	M				no selector
+2380	S	t:58.88bb55b8~bound into this	yes
+2381	S	t:13.3ae285b7~the spell's saving	yes
+2382	M				no selector
+2383	M				no selector
+2384	M				no stored effect says this; it is description prose
+@specific:enspelled weapon (level 6)|xdmg>dagger|xphb	14b36897
+2385	S	v:name	enspelled level 6 dagger
+2386	S	d:cite	xdmg 258
+2387	S	v:category	melee weapon
+2388	S	v:details.weaponCategory	simple
+2389	S	v:baseKey	base dagger xphb
+2390	S	v:rarity	legendary
+2391	S	d:attunement	requires attunement
+2392	S	v:weightLb	1
+2393	S	has:details.properties:1.31b0840a~finesse	yes
+2394	S	has:details.properties:1.e29d1e2f~light	yes
+2395	S	wr:1.0ca22853:20/60~thrown	yes
+2396	S	d:count:details.properties	3
+2397	S	has:details.mastery:1.1831ab6e~mastery nick	yes
+2398	S	v:details.range	20 60
+2399	S	d:damage	1d4 piercing
+2400	S	v:details.charges	6
+2401	S	d:recharge	1d6 dawn
+2402	S	t:9.6a60de58~bound into this	yes
+2403	M				no selector
+2404	S	t:58.31f716de~bound into this	yes
+2405	S	t:13.a50548e7~the spell's saving	yes
+2406	M				no selector
+2407	M				no selector
+2408	M				no stored effect says this; it is description prose
+@specific:enspelled weapon (level 7)|xdmg>pike|xphb	361e209c
+2409	S	v:name	enspelled level 7 pike
+2410	S	d:cite	xdmg 258
+2411	S	v:category	melee weapon
+2412	S	v:details.weaponCategory	martial
+2413	S	v:baseKey	base pike xphb
+2414	S	v:rarity	legendary
+2415	S	d:attunement	requires attunement
+2416	S	v:weightLb	18
+2417	S	has:details.properties:1.119f9d40~heavy	yes
+2418	S	has:details.properties:1.4cfd5078~reach	yes
+2419	S	has:details.properties:2.043d2653~two handed	yes
+2420	S	d:count:details.properties	3
+2421	S	has:details.mastery:1.876fffdd~mastery push	yes
+2422	S	d:damage	1d10 piercing
+2423	S	v:details.charges	6
+2424	S	d:recharge	1d6 dawn
+2425	S	t:9.27b54a13~bound into this	yes
+2426	M				no selector
+2427	S	t:58.f91cce11~bound into this	yes
+2428	S	t:13.45f08a6c~the spell's saving	yes
+2429	M				no selector
+2430	M				no selector
+2431	M				no stored effect says this; it is description prose
+@specific:feywrought armor|bmt>hide armor|xphb	1cbedc2c
+2432	S	v:name	feywrought hide armor
+2433	S	d:cite	bmt 67
+2434	S	v:category	medium armor
+2435	S	v:baseKey	base hide armor xphb
+2436	S	v:rarity	rare
+2437	S	d:attunement	requires attunement
+2438	S	v:weightLb	12
+2439	M				summary of the armor; no stored field holds it
+2440	M				summary of the armor; no stored field holds it
+2441	S	v:details.charges	3
+2442	S	d:recharge	1d3 dawn
+2443	S	ef:kind=spell,name=compulsion,cost.kind=charges,cost.amount=1~spells charges 1	yes
+2444	M				no selector
+2445	S	t:6.1a5ec26e+6.90aa8265~this colorful flowery	yes
+2446	S	t:6.8479bf29+6.d7db5b30~while wearing this	yes
+2447	S	t:34.6ea7652d~this armor has	yes
+2448	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	inline-target
+2449	S	r:spell:1.1bf8cee6:phb:1.1bf8cee6~spell compulsion	link
+2450	M				no selector
+2451	M				summary of the armor; no stored field holds it
+@specific:hellfire weapon|bgdia>blowgun|xphb	3335fc7e
+2452	S	v:name	hellfire blowgun
+2453	S	d:cite	bgdia 223
+2454	S	v:category	ranged weapon
+2455	S	v:details.weaponCategory	martial
+2456	S	v:baseKey	base blowgun xphb
+2457	S	v:rarity	uncommon
+2458	S	v:weightLb	1
+2459	M				cannot see ammo
+2460	S	has:details.properties:1.68cc88b7~loading	yes
+2461	M				cannot see ammo
+2462	S	has:details.mastery:1.883071f4~mastery vex	yes
+2463	S	v:details.range	25 100
+2464	M				no selector
+2465	M				no selector
+2466	S	t:22.d6a6316c~this weapon is	yes
+2467	M				no selector
+2468	S	t:6.65c63d37+8.5f86229a~this weapon is	yes
+2469	S	t:6.62572093+6.eaf0faee~any humanoid killed	yes
+2470	L	r:creature:1.2ea29719:mm:1.2ea29719~creature lemure	link	words only	inline-target
+2471	M				no selector
+2472	M				no stored effect says this; it is description prose
+@specific:holy avenger|xdmg>rapier|xphb	8113d334
+2473	S	v:name	holy avenger rapier
+2474	S	d:cite	xdmg 269
+2475	S	v:category	melee weapon
+2476	S	v:details.weaponCategory	martial
+2477	S	v:baseKey	base rapier xphb
+2478	S	v:rarity	legendary
+2479	S	d:attunement	requires attunement by a paladin
+2480	S	v:weightLb	2
+2481	S	has:details.properties:1.31b0840a~finesse	yes
+2482	S	d:count:details.properties	1
+2483	S	has:details.mastery:1.883071f4~mastery vex	yes
+2484	S	d:damage	1d8 piercing
+2485	S	ef:kind=attack,attackBonus=3,damageBonus=3~+3 bonus to	yes
+2486	B	pin	as printed	with the record	not-kept-on-purpose
+2487	B	pin	as printed	with the record	not-kept-on-purpose
+2488	M				no selector
+2489	S	t:6.84c3d93e+6.0c82e9ad~you gain a	yes
+2490	S	t:56.e70ce96e~while you hold	yes
+2491	L	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	inline-target
+2492	L	r:variantrule:2.d9d74e80:xphb:1.cdd4f17e~variantrule friendly	link	words only	inline-target
+2493	L	r:variantrule:1.08986d6a:xphb:1.08986d6a~variantrule advantage	link	words only	inline-target
+2494	M				no selector
+2495	M				audit cross-check, not one stored fact
+@specific:mariner's armor|xdmg>breastplate|xphb	f8b8cd04
+2496	S	v:name	mariner's breastplate
+2497	S	d:cite	xdmg 278
+2498	S	v:category	medium armor
+2499	S	v:baseKey	base breastplate xphb
+2500	S	v:rarity	uncommon
+2501	S	v:weightLb	20
+2502	M				summary of the armor; no stored field holds it
+2503	M				summary of the armor; no stored field holds it
+2504	B	pin	as printed	with the record	not-kept-on-purpose
+2505	B	pin	as printed	with the record	not-kept-on-purpose
+2506	M				no selector
+2507	S	t:41.2d987e25~while wearing this	yes
+2508	S	t:9.0fc9a06f~the armor is	yes
+2509	L	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link	words only	inline-target
+2510	L	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	inline-target
+2511	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+2512	M				no selector
+@specific:mariner's armor|xdmg>chain mail|xphb	c0aefd4d
+2513	S	v:name	mariner's chain mail
+2514	S	d:cite	xdmg 278
+2515	S	v:category	heavy armor
+2516	S	v:baseKey	base chain mail xphb
+2517	S	v:rarity	uncommon
+2518	S	v:weightLb	55
+2519	S	v:details.armorClass	16
+2520	S	v:details.strength	13
+2521	S	v:details.stealthDisadvantage	true
+2522	B	pin	as printed	with the record	not-kept-on-purpose
+2523	B	pin	as printed	with the record	not-kept-on-purpose
+2524	M				no selector
+2525	S	t:41.2d987e25~while wearing this	yes
+2526	S	t:9.0fc9a06f~the armor is	yes
+2527	L	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link	words only	inline-target
+2528	L	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	inline-target
+2529	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+2530	M				no selector
+@specific:mariner's armor|xdmg>chain shirt|xphb	4e7c9098
+2531	S	v:name	mariner's chain shirt
+2532	S	d:cite	xdmg 278
+2533	S	v:category	medium armor
+2534	S	v:baseKey	base chain shirt xphb
+2535	S	v:rarity	uncommon
+2536	S	v:weightLb	20
+2537	M				summary of the armor; no stored field holds it
+2538	M				summary of the armor; no stored field holds it
+2539	B	pin	as printed	with the record	not-kept-on-purpose
+2540	B	pin	as printed	with the record	not-kept-on-purpose
+2541	M				no selector
+2542	S	t:41.2d987e25~while wearing this	yes
+2543	S	t:9.0fc9a06f~the armor is	yes
+2544	L	r:variantrule:2.d74b03e2:xphb:2.d74b03e2~variantrule swim speed	link	words only	inline-target
+2545	L	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	inline-target
+2546	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+2547	M				no selector
+@specific:nine lives stealer|xdmg>handaxe|xphb	83893626
+2548	S	v:name	nine lives stealer handaxe
+2549	S	d:cite	xdmg 281
+2550	S	v:category	melee weapon
+2551	S	v:details.weaponCategory	simple
+2552	S	v:baseKey	base handaxe xphb
+2553	S	v:rarity	very rare
+2554	S	d:attunement	requires attunement
+2555	S	v:weightLb	2
+2556	S	has:details.properties:1.e29d1e2f~light	yes
+2557	S	wr:1.0ca22853:20/60~thrown	yes
+2558	S	d:count:details.properties	2
+2559	S	has:details.mastery:1.883071f4~mastery vex	yes
+2560	S	v:details.range	20 60
+2561	S	d:damage	1d6 slashing
+2562	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2563	S	v:details.charges	1d8 + 1
+2564	B	pin	as printed	with the record	not-kept-on-purpose
+2565	M				no selector
+2566	S	t:6.b239ddb3+6.786cfb81~you gain a	yes
+2567	S	t:87.153b36f0~the weapon has	yes
+2568	S	hc:a6c459e0~life stealing	yes
+2569	L	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	inline-target
+2570	M				no selector
+2571	M				audit cross-check, not one stored fact
+@specific:stirring dragon's wrath weapon|ftd>musket|xphb	b0b20717
+2572	S	v:name	stirring dragon's wrath musket
+2573	S	d:cite	ftd 25
+2574	S	v:category	ranged weapon
+2575	S	v:details.weaponCategory	martial
+2576	M				paraphrase
+2577	S	v:baseKey	base musket xphb
+2578	S	v:rarity	rare
+2579	S	d:attunement	requires attunement
+2580	S	v:weightLb	10
+2581	M				cannot see ammo
+2582	S	has:details.properties:1.68cc88b7~loading	yes
+2583	S	has:details.properties:2.043d2653~two handed	yes
+2584	M				cannot see ammo
+2585	S	has:details.mastery:1.6d9542b8~mastery slow	yes
+2586	S	v:details.range	40 120
+2587	M				no selector
+2588	S	d:damage	1d12 piercing
+2589	S	ef:kind=attack,attackBonus=1,damageBonus=1~+1 bonus to	yes
+2590	M				no selector
+2591	S	t:6.d3b707a7+6.943229aa~this weapon is	yes
+2592	S	t:35.b335b456~whenever you roll	yes
+2593	S	t:33.1344760f~you gain a	yes
+2594	M				no selector
+2595	M				no selector
+@specific:tramontane armor|au>scale mail|xphb	cad9090c
+2596	S	v:name	tramontane scale mail
+2597	S	d:cite	au 124
+2598	S	v:category	medium armor
+2599	S	v:baseKey	base scale mail xphb
+2600	S	v:rarity	very rare
+2601	S	d:attunement	requires attunement
+2602	S	v:weightLb	45
+2603	M				summary of the armor; no stored field holds it
+2604	S	v:details.stealthDisadvantage	true
+2605	S	ef:kind=armorClass,mode=bonus,value=1~+1 bonus to	yes
+2606	M				no selector
+2607	S	t:6.79e86158+6.e8ef1b03~you gain a	yes
+2608	S	t:6.097ef9a3+6.06664ef5~while you're wearing	yes
+2609	S	t:6.c29dd838+6.820871cc~as a magic	yes
+2610	S	t:56.b65b50fb~as a bonus	yes
+2611	S	t:6.7f59c6a0+6.38ab9676~the armor remains	yes
+2612	S	hc:59145de4+a7c776f9~mountain walker	yes
+2613	L	r:variantrule:2.a15812c4:xphb:2.a15812c4~variantrule armor class	link	words only	inline-target
+2614	L	r:variantrule:2.1bd5ff04:xphb:2.1bd5ff04~variantrule difficult terrain	link	words only	inline-target
+2615	L	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	inline-target
+2616	L	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	inline-target
+2617	L	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	inline-target
+2618	L	r:condition:1.d7f6d900:xphb:1.d7f6d900~condition grappled	link	words only	inline-target
+2619	M				no selector
+2620	M				summary of the armor; no stored field holds it
+@specific:wakened dragon's wrath weapon|ftd>quarterstaff|xphb	b3addf60
+2621	S	v:name	wakened dragon's wrath quarterstaff
+2622	S	d:cite	ftd 25
+2623	S	v:category	melee weapon
+2624	S	v:details.weaponCategory	simple
+2625	S	v:baseKey	base quarterstaff xphb
+2626	S	v:rarity	very rare
+2627	S	d:attunement	requires attunement
+2628	S	v:weightLb	4
+2629	S	v:details.damage.versatileDice	1d8
+2630	S	d:count:details.properties	1
+2631	S	has:details.mastery:1.4d9aba87~mastery topple	yes
+2632	S	d:damage	1d6 bludgeoning
+2633	S	d:versatile	1d8 bludgeoning
+2634	S	ef:kind=attack,attackBonus=2,damageBonus=2~+2 bonus to	yes
+2635	M				no selector
+2636	S	t:6.d3b707a7+6.943229aa~this weapon is	yes
+2637	S	t:35.b335b456~whenever you roll	yes
+2638	S	t:33.c8215abb~you gain a	yes
+2639	S	t:68.10c1f6af~as an action	yes
+2640	M				no selector
+2641	M				no selector
+@group:ring of resistance|xdmg	2723ae62
+2642	S	v:name	ring of resistance
+2643	S	d:cite	xdmg 294
+2644	S	v:category	ring
+2645	S	v:rarity	rare
+2646	B	pin	as printed	with the record	not-kept-on-purpose
+2647	S	t:6.d3d30699+6.e5ac91f2~you have resistance	yes
+2648	S	tn:a14551a2:10::~d10 damage type	yes
+2649	S	tr:0b56f0a1~1 acid pearl	yes
+2650	S	tr:69a46c1b~10 thunder spinel	yes
+2651	L	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	inline-target
+2652	S	r:item:4.f86d0ab2:xdmg:1.550683a8~item acid	link
+2653	S	r:item:4.e1ad0f9b:xdmg:1.ea44dd0f~item cold	link
+2654	S	r:item:4.028b80b5:xdmg:1.8eab16d9~item fire	link
+2655	S	r:item:4.5298b478:xdmg:1.79a98884~item force	link
+2656	S	r:item:4.b7e953b3:xdmg:1.e812f405~item lightning	link
+2657	S	r:item:4.a2926334:xdmg:1.c3146e8a~item necrotic	link
+2658	S	r:item:4.024c4959:xdmg:1.cee323b1~item poison	link
+2659	S	r:item:4.0d888e4c:xdmg:1.d45a80a4~item psychic	link
+2660	S	r:item:4.7d30bea4:xdmg:1.866a5974~item radiant	link
+2661	S	r:item:4.103a3273:xdmg:1.931e8091~item thunder	link
+2662	M				no selector
+2663	M				audit cross-check, not one stored fact
+@base:arrows (20)|xphb	da3b0442
+2664	S	v:name	arrows 20
+2665	S	d:cite	xphb 222
+2666	S	v:category	ammunition
+2667	S	v:rarity	none
+2668	S	v:weightLb	1
+2669	S	v:valueCp	100
+2670	S	d:count:relations	1
+2671	S	m:20:1.84542686~arrow	yes
+2672	D	t:39.2f260c65~ammunition is spent	yes	no	Expected book wording or units differ from or exceed raw evidence
+2673	S	t:9.9b060908~arrows are typically	yes
+2674	S	r:item:1.ae9f5e67:xphb:1.ae9f5e67~item quiver	link
+2675	M				no selector
+@named:monster hunter's pack|vrgr	e915e822
+2676	S	v:name	monster hunter's pack
+2677	S	d:cite	vrgr 34
+2678	B	t:6.502a711a~also printed in	yes	no	not-kept-on-purpose
+2679	S	v:category	gear
+2680	S	v:rarity	none
+2681	S	v:weightLb	48 5
+2682	S	v:valueCp	3300
+2683	L	d:count:relations	12	11	loose-pack
+2684	S	m:1:1.7d7eabcb~backpack	yes
+2685	S	m:1:1.98484f56~chest	yes
+2686	S	m:1:1.61dc7ec7~crowbar	yes
+2687	S	m:1:1.74ed5ac7~hammer	yes
+2688	M				no selector
+2689	S	m:1:2.b8834789~holy symbol	yes
+2690	M				summary of the pack; no stored field holds it
+2691	S	m:1:1.be07c409~manacles	yes
+2692	M				summary of the pack; no stored field holds it
+2693	M				summary of the pack; no stored field holds it
+2694	S	m:1:1.5b1b647c~tinderbox	yes
+2695	S	m:3:1.ae349521~torch	yes
+2696	S	t:1.cfdb2d7c~includes	yes
+2697	S	li:11	yes
+2698	S	t:2.44886f31~a chest	yes
+2699	S	t:2.0e4dc334~a crowbar	yes
+2700	S	t:2.f550f47a~a hammer	yes
+2701	S	t:3.868126b6~three wooden stakes	yes
+2702	S	t:3.957e44c6~a holy symbol	yes
+2703	S	t:5.35a9ad79~a flask of	yes
+2704	S	t:4.89d27427~a set of	yes
+2705	S	t:3.658d53be~a steel mirror	yes
+2706	S	t:4.1907ecec~a flask of	yes
+2707	S	t:2.b0045517~a tinderbox	yes
+2708	S	t:2.aba1f2f4~3 torches	yes
+2709	S	r:item:1.98484f56:phb:1.98484f56~item chest	link
+2710	S	r:item:1.61dc7ec7:phb:1.61dc7ec7~item crowbar	link
+2711	S	r:item:1.74ed5ac7:phb:1.74ed5ac7~item hammer	link
+2712	S	r:item:2.b8834789:phb:2.b8834789~item holy symbol	link
+2713	S	r:item:3.778d269f:phb:4.f35bec72~item flask of holy	link
+2714	S	r:item:1.be07c409:phb:1.be07c409~item manacles	link
+2715	S	r:item:2.2e9159cf:phb:2.2e9159cf~item steel mirror	link
+2716	S	r:item:2.6f98fd54:phb:3.e6329f61~item flask of oil	link
+2717	S	r:item:1.5b1b647c:phb:1.5b1b647c~item tinderbox	link
+2718	S	r:item:1.ae349521:phb:1.383c55ed~item torches	link

@@ -1,0 +1,1081 @@
+@classFeature:tinker's magic|artificer|efa|1|efa	8a649754
+0001	S	t:5.45a5c179~you know the	yes
+0002	S	t:29.bf183ce2~as a magic	yes
+0003	L	li:31	yes	no	lists-flattened
+0004	M				cannot see lists-flattened
+0005	S	t:6.8356626f+6.6da3ba23~see the rules	yes
+0006	S	t:6.56004c9a+6.6dd2ae8a~you can use	yes
+0007	M				no selector
+0008	S	hd:5822dc1f~tinker's magic	yes
+0009	L	r:spell:1.f87c1ac3:xphb:1.f87c1ac3~spell mending	link	words only	text-links-stripped
+0010	B	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	the app has no link of this kind
+0011	L	r:item:2.1cd568a7:xphb:2.1cd568a7~item tinker's tools	link	words only	text-links-stripped
+0012	L	r:item:2.13691ae7:xphb:2.13691ae7~item ball bearings	link	words only	text-links-stripped
+0013	L	r:item:1.44a59093:xphb:1.44a59093~item basket	link	words only	text-links-stripped
+0014	L	r:item:1.3804022f:xphb:1.3804022f~item bedroll	link	words only	text-links-stripped
+0015	L	r:item:1.826e1638:xphb:1.826e1638~item bell	link	words only	text-links-stripped
+0016	L	r:item:1.fefb9588:xphb:1.fefb9588~item blanket	link	words only	text-links-stripped
+0017	L	r:item:3.f8928d07:xphb:3.f8928d07~item block and tackle	link	words only	text-links-stripped
+0018	L	r:item:2.919939ed:xphb:2.b5caea11~item bottle glass	link	words only	text-links-stripped
+0019	L	r:item:1.f3788f37:xphb:1.f3788f37~item bucket	link	words only	text-links-stripped
+0020	L	r:item:1.0f37b45f:xphb:1.0f37b45f~item caltrops	link	words only	text-links-stripped
+0021	L	r:item:1.ced96b98:xphb:1.ced96b98~item candle	link	words only	text-links-stripped
+0022	L	r:item:1.61dc7ec7:xphb:1.61dc7ec7~item crowbar	link	words only	text-links-stripped
+0023	L	r:item:1.ac85a870:xphb:1.ac85a870~item flask	link	words only	text-links-stripped
+0024	L	r:item:2.b2fe6a9a:xphb:2.b2fe6a9a~item grappling hook	link	words only	text-links-stripped
+0025	L	r:item:2.df3abee7:xphb:2.df3abee7~item hunting trap	link	words only	text-links-stripped
+0026	L	r:item:1.eabc3f6d:xphb:1.eabc3f6d~item jug	link	words only	text-links-stripped
+0027	L	r:item:1.6bf0ef3b:xphb:1.6bf0ef3b~item lamp	link	words only	text-links-stripped
+0028	L	r:item:1.be07c409:xphb:1.be07c409~item manacles	link	words only	text-links-stripped
+0029	L	r:item:1.25999158:xphb:1.25999158~item net	link	words only	text-links-stripped
+0030	L	r:item:1.c338713b:xphb:1.c338713b~item oil	link	words only	text-links-stripped
+0031	L	r:item:1.2cacaa39:xphb:1.2cacaa39~item paper	link	words only	text-links-stripped
+0032	L	r:item:1.55dd925f:xphb:1.55dd925f~item parchment	link	words only	text-links-stripped
+0033	L	r:item:1.68d67d33:xphb:1.68d67d33~item pole	link	words only	text-links-stripped
+0034	L	r:item:1.1a2509a4:xphb:1.1a2509a4~item pouch	link	words only	text-links-stripped
+0035	L	r:item:1.4044a22d:xphb:1.4044a22d~item rope	link	words only	text-links-stripped
+0036	L	r:item:1.ab1b1f3f:xphb:1.ab1b1f3f~item sack	link	words only	text-links-stripped
+0037	L	r:item:1.714fe8f6:xphb:1.714fe8f6~item shovel	link	words only	text-links-stripped
+0038	L	r:item:2.3510fb16:xphb:2.916e9658~item spikes iron	link	words only	text-links-stripped
+0039	L	r:item:1.17c16538:xphb:1.17c16538~item string	link	words only	text-links-stripped
+0040	L	r:item:1.5b1b647c:xphb:1.5b1b647c~item tinderbox	link	words only	text-links-stripped
+0041	L	r:item:1.ae349521:xphb:1.ae349521~item torch	link	words only	text-links-stripped
+0042	L	r:item:1.e69c0bed:xphb:1.e69c0bed~item vial	link	words only	text-links-stripped
+0043	B	r:book:2.fc020216:xphb:2.fc020216~book player's handbook	link	words only	the app has no link of this kind
+0044	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+@classFeature:replicate magic item|artificer|efa|2|efa	8385fbaf
+0045	S	t:12.b1296618~you have learned	yes
+0046	L	hd:3a7d5f78~plans known	yes	no	nested-headings-run-in
+0047	S	t:68.91b025c9~when you gain	yes
+0048	M				the named part cannot be read
+0049	L	hd:f643ca88~creating an item	yes	no	nested-headings-run-in
+0050	S	t:36.f5736655~when you finish	yes
+0051	M				the named part cannot be read
+0052	M				the named part cannot be read
+0053	M				the named part cannot be read
+0054	L	hd:2fa0fd0d~duration	yes	no	nested-headings-run-in
+0055	S	t:49.5165291d~a magic item	yes
+0056	M				the named part cannot be read
+0057	L	hd:0bffbed6~spellcasting focus	yes	no	nested-headings-run-in
+0058	S	t:6.d492d8a4+6.f38bac0e~you can use	yes
+0059	L	hd:0fceaf4b~crafting more magic	yes	no	nested-headings-run-in
+0060	S	t:6.4dab6fb4+6.e7090930~the replicate magic	yes
+0061	M				the named part cannot be read
+0062	L	tn:88119af5:16:e49a4be5:c8f9013b~magic item plan	yes	no	tables-flattened
+0063	L	t:6.b525b39f+6.e5f5aed9~you can learn	yes	no	table-footnotes
+0064	L	tn:88119af5:22:b0b02c4f:cf712901~magic item plan	yes	no	tables-flattened
+0065	L	tn:88119af5:11:9d793f79:1960aa8c~magic item plan	yes	no	tables-flattened
+0066	L	t:6.b525b39f+6.e5f5aed9~you can learn	yes	no	table-footnotes
+0067	L	tn:88119af5:7:1ab2a980:ce9cda10~magic item plan	yes	no	tables-flattened
+0068	L	t:6.b525b39f+6.e5f5aed9~you can learn	yes	no	table-footnotes
+0069	M				no selector
+0070	M				summary of the order; no stored field holds it
+0071	S	hd:cc54e326~replicate magic item	yes
+0072	B	r:book:3.eaeb051b:xdmg:3.eaeb051b~book dungeon master's guide	link	words only	the app has no link of this kind
+0073	L	r:item:3.04ddf84d:xdmg:3.04ddf84d~item bag of holding	link	words only	text-links-stripped
+0074	L	r:item:4.13141035:xdmg:4.13141035~item cap of water	link	words only	text-links-stripped
+0075	L	r:item:2.8c120981:xdmg:2.8c120981~item sending stones	link	words only	text-links-stripped
+0076	L	r:item:6.69b75807:xdmg:5.dee4bb65~item wand of the	link	words only	text-links-stripped
+0077	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0078	L	r:item:2.1cd568a7:xphb:2.1cd568a7~item tinker's tools	link	words only	text-links-stripped
+0079	B	r:variantrule:1.aaec1e46:xphb:1.aaec1e46~variantrule attunement	link	words only	the app has no link of this kind
+0080	B	r:variantrule:2.0bffbed6:xphb:2.0bffbed6~variantrule spellcasting focus	link	words only	the app has no link of this kind
+0081	L	r:item:2.8469fbc0:xphb:2.8469fbc0~item artisan's tools	link	words only	text-links-stripped
+0082	L	r:item:2.3e3af10e:xdmg:2.3e3af10e~item alchemy jug	link	words only	text-links-stripped
+0083	B	r:filter:11.74919ebd:items:11.74919ebd~filter common magic item	link	words only	the app has no link of this kind
+0084	L	r:item:3.6567424e:xdmg:3.6567424e~item goggles of night	link	words only	text-links-stripped
+0085	L	r:item:2.603f143d:efa:2.603f143d~item manifold tool	link	words only	text-links-stripped
+0086	L	r:item:2.f0902a2a:efa:2.f0902a2a~item repeating shot	link	words only	text-links-stripped
+0087	L	r:item:2.7be4eecb:efa:2.7be4eecb~item returning weapon	link	words only	text-links-stripped
+0088	L	r:item:3.f9ce6171:xdmg:3.f9ce6171~item rope of climbing	link	words only	text-links-stripped
+0089	L	r:item:2.9d6f2e9a:xdmg:2.dc5a6c90~item shield +1	link	words only	text-links-stripped
+0090	L	r:item:4.24c67090:xdmg:4.24c67090~item wand of magic	link	words only	text-links-stripped
+0091	L	r:item:3.15e9442d:xdmg:3.15e9442d~item wand of secrets	link	words only	text-links-stripped
+0092	L	r:item:6.69b75807:xdmg:6.61264197~item wand of the	link	words only	text-links-stripped
+0093	L	r:item:2.e58d5623:xdmg:2.1781b37b~item weapon +1	link	words only	text-links-stripped
+0094	L	r:item:5.bf4aaa5e:xdmg:5.28c745e8~item wraps of unarmed	link	words only	text-links-stripped
+0095	L	r:item:2.ece4c072:xdmg:2.c1fb902c~item armor +1	link	words only	text-links-stripped
+0096	L	r:item:3.64bb6703:xdmg:3.64bb6703~item boots of elvenkind	link	words only	text-links-stripped
+0097	L	r:item:5.85224a51:efa:5.85224a51~item boots of the	link	words only	text-links-stripped
+0098	L	r:item:3.3b1a41b8:xdmg:3.3b1a41b8~item cloak of elvenkind	link	words only	text-links-stripped
+0099	L	r:item:5.6cd980c4:xdmg:5.6cd980c4~item cloak of the	link	words only	text-links-stripped
+0100	L	r:item:2.ed623c5a:efa:2.ed623c5a~item dazzling weapon	link	words only	text-links-stripped
+0101	L	r:item:3.94eb2ce9:xdmg:3.94eb2ce9~item eyes of charming	link	words only	text-links-stripped
+0102	L	r:item:4.19b67c39:xdmg:4.19b67c39~item eyes of minute	link	words only	text-links-stripped
+0103	L	r:item:3.f6316a7a:xdmg:3.f6316a7a~item gloves of thievery	link	words only	text-links-stripped
+0104	L	r:item:3.b9960f17:efa:3.b9960f17~item helm of awareness	link	words only	text-links-stripped
+0105	L	r:item:3.4438bf3b:xdmg:3.4438bf3b~item lantern of revealing	link	words only	text-links-stripped
+0106	L	r:item:2.8e2e9799:efa:2.8e2e9799~item mind sharpener	link	words only	text-links-stripped
+0107	L	r:item:3.adaba85f:xdmg:3.adaba85f~item necklace of adaptation	link	words only	text-links-stripped
+0108	L	r:item:3.c1267fcd:xdmg:3.c1267fcd~item pipes of haunting	link	words only	text-links-stripped
+0109	L	r:item:2.763eb4d9:efa:2.763eb4d9~item repulsion shield	link	words only	text-links-stripped
+0110	L	r:item:3.5f115519:xdmg:3.5f115519~item ring of swimming	link	words only	text-links-stripped
+0111	L	r:item:4.7f9e5f4c:xdmg:4.7f9e5f4c~item ring of water	link	words only	text-links-stripped
+0112	L	r:item:2.65d1f486:xdmg:2.65d1f486~item sentinel shield	link	words only	text-links-stripped
+0113	L	r:item:3.cecc6158:efa:3.cecc6158~item spell refueling ring	link	words only	text-links-stripped
+0114	L	r:item:4.9b68016c:xdmg:4.9b68016c~item wand of magic	link	words only	text-links-stripped
+0115	L	r:item:3.9f2efeb6:xdmg:3.9f2efeb6~item wand of web	link	words only	text-links-stripped
+0116	L	r:item:3.0f2c648e:xdmg:3.0f2c648e~item weapon of warning	link	words only	text-links-stripped
+0117	L	r:item:3.6a7dea26:xdmg:3.6a7dea26~item armor of resistance	link	words only	text-links-stripped
+0118	L	r:item:3.9ccc0b31:xdmg:3.9ccc0b31~item dagger of venom	link	words only	text-links-stripped
+0119	L	r:item:2.fafdb714:xdmg:2.fafdb714~item elven chain	link	words only	text-links-stripped
+0120	L	r:item:4.db5f87b4:xdmg:4.db5f87b4~item ring of feather	link	words only	text-links-stripped
+0121	L	r:item:3.8beb9760:xdmg:3.8beb9760~item ring of jumping	link	words only	text-links-stripped
+0122	L	r:item:4.142f856b:xdmg:4.142f856b~item ring of mind	link	words only	text-links-stripped
+0123	L	r:item:2.cdac7ac1:xdmg:2.df5a7149~item shield +2	link	words only	text-links-stripped
+0124	B	r:filter:6.4cfef4b3:items:6.4cfef4b3~filter uncommon wondrous item	link	words only	the app has no link of this kind
+0125	L	r:item:6.679e0c28:xdmg:6.6226432a~item wand of the	link	words only	text-links-stripped
+0126	L	r:item:2.8395a18c:xdmg:2.1881b50e~item weapon +2	link	words only	text-links-stripped
+0127	L	r:item:5.cc9e3715:xdmg:5.2bc74aa1~item wraps of unarmed	link	words only	text-links-stripped
+0128	L	r:item:2.2eb8532f:xdmg:2.c4fb94e5~item armor +2	link	words only	text-links-stripped
+0129	L	r:item:3.e07aac74:xdmg:3.e07aac74~item arrow catching shield	link	words only	text-links-stripped
+0130	L	r:item:2.e578cbc4:xdmg:2.e578cbc4~item flame tongue	link	words only	text-links-stripped
+0131	B	r:filter:6.56188c1d:items:6.56188c1d~filter rare wondrous item	link	words only	the app has no link of this kind
+0132	L	r:item:4.606c663c:xdmg:4.606c663c~item ring of free	link	words only	text-links-stripped
+0133	L	r:item:3.7c004407:xdmg:3.7c004407~item ring of protection	link	words only	text-links-stripped
+0134	L	r:item:4.ab3c36bb:xdmg:4.ab3c36bb~item ring of the	link	words only	text-links-stripped
+@classFeature:ability score improvement|tce	da5e403e
+0135	B	t:4.341ee1bd~4th level expert	yes	no	not-kept-on-purpose
+0136	B	t:4.8bc1f9b9~8th level expert	yes	no	not-kept-on-purpose
+0137	B	t:4.1522180c~10th level expert	yes	no	not-kept-on-purpose
+0138	B	t:4.f2852e8e~12th level expert	yes	no	not-kept-on-purpose
+0139	B	t:4.e71259ca~16th level expert	yes	no	not-kept-on-purpose
+0140	B	t:4.778a6161~19th level expert	yes	no	not-kept-on-purpose
+0141	B	t:6.93c5df84+6.5fe672f8~at 4th level	yes	no	not-kept-on-purpose
+0142	M				no passage can be tied to the statement
+0143	B	t:4.26a0fef9~4th level spellcaster	yes	no	not-kept-on-purpose
+0144	B	t:4.922da59d~8th level spellcaster	yes	no	not-kept-on-purpose
+0145	B	t:4.25eb4678~12th level spellcaster	yes	no	not-kept-on-purpose
+0146	B	t:4.eda7e4fc~16th level spellcaster	yes	no	not-kept-on-purpose
+0147	B	t:4.b97d294e~18th level spellcaster	yes	no	not-kept-on-purpose
+0148	B	t:6.93c5df84+6.5fe672f8~at 4th level	yes	no	not-kept-on-purpose
+0149	B	t:4.0331dea1~4th level warrior	yes	no	not-kept-on-purpose
+0150	B	t:4.917c109d~8th level warrior	yes	no	not-kept-on-purpose
+0151	B	t:4.79e8deb8~12th level warrior	yes	no	not-kept-on-purpose
+0152	B	t:4.2cd61f6e~14th level warrior	yes	no	not-kept-on-purpose
+0153	B	t:4.dea2d8b4~16th level warrior	yes	no	not-kept-on-purpose
+0154	B	t:4.809e5525~19th level warrior	yes	no	not-kept-on-purpose
+0155	B	t:6.93c5df84+6.5fe672f8~at 4th level	yes	no	not-kept-on-purpose
+0156	M				no selector
+0157	S	hd:354f0ef7~ability score improvement	yes
+0158	B	r:5etools:1.cb3e92e1:feats.html:1.cb3e92e1~5etools feat	link	words only	the app has no link of this kind
+@subclassFeature:experimental elixir|artificer|efa|alchemist|efa|3|efa	67a0d3b2
+0159	S	t:75.c2cbab99~whenever you finish	yes
+0160	S	hd:87e0ed49~drinking an elixir	yes
+0161	S	t:6.3c0775f3+6.95ca048c~as a bonus	yes
+0162	S	hd:eaae9d4b~creating additional elixirs	yes
+0163	S	t:34.ff262137~as a magic	yes
+0164	S	t:35.607f41f8~when you reach	yes
+0165	L	tn:057d147f:6:a3dc0a56:167a3c0e~1d6 effect	yes	no	tables-flattened
+0166	M				no selector
+0167	M				no selector
+0168	M				no selector
+0169	M				no selector
+0170	M				no selector
+0171	M				no selector
+0172	S	hs:87e0ed49+eaae9d4b~drinking an elixir	yes
+0173	S	hd:af201572~experimental elixir	yes
+0174	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0175	L	r:item:2.c7d706d0:xphb:2.c7d706d0~item alchemist's supplies	link	words only	text-links-stripped
+0176	B	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	the app has no link of this kind
+0177	B	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	the app has no link of this kind
+0178	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
+0179	B	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	the app has no link of this kind
+0180	B	r:variantrule:2.1cdf7599:xphb:2.1cdf7599~variantrule fly speed	link	words only	the app has no link of this kind
+@subclassFeature:dreadnaught|artificer|efa|armorer|efa|3|efa	698a8d4c
+0181	S	t:6.e908e0cc+6.016c223b~you design your	yes
+0182	M				summary of the list; no stored field holds it
+0183	S	t:2.f5d10144~force demolisher	yes
+0184	S	t:71.aee3ef07~an arcane wrecking	yes
+0185	S	t:2.8a98cf06~giant stature	yes
+0186	S	t:82.251ed179~as a bonus	yes
+0187	M				no selector
+0188	S	hd:881d57fe~dreadnaught	yes
+0189	B	r:itemproperty:1.f70c4715:xphb:1.4cfd5078~itemproperty reach	link	words only	the app has no link of this kind
+0190	B	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	the app has no link of this kind
+0191	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+@subclassFeature:eldritch cannon|artificer|efa|artillerist|efa|3|efa	8419d475
+0192	S	t:77.24ad59c1~using smith's tools	yes
+0193	S	t:6.9d71547c+6.0083862d~once you create	yes
+0194	M				no selector
+0195	S	hd:d706459d~eldritch cannon	yes
+0196	L	r:item:2.b33dcb29:xphb:2.b33dcb29~item smith's tools	link	words only	text-links-stripped
+0197	L	r:item:2.45c14e82:xphb:2.45c14e82~item woodcarver's tools	link	words only	text-links-stripped
+0198	B	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	the app has no link of this kind
+0199	B	r:object:2.d706459d:efa:2.d706459d~object eldritch cannon	link	words only	the app has no link of this kind
+0200	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
+0201	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+@subclassFeature:fortified position|artificer|tce|artillerist|tce|15|tce	41c39e44
+0202	S	t:6.82a01638+7.aa8cb8b4~starting at 15th	yes
+0203	L	li:2	yes	no	lists-flattened
+0204	M				number not held: a stated number can change and the row still passes
+0205	M				number not held: a stated number can change and the row still passes
+0206	M				no selector
+0207	S	hd:b5b45b7a~fortified position	yes
+0208	B	r:quickref:1.bacd0480:phb:2.f9df4357~quickref half cover	link	words only	the app has no link of this kind
+@class:barbarian|xphb	91a4b4f2
+0209	S	hd:e6bb42c1~barbarian	yes
+0210	S	t:17.90a3abb2~choose a or	yes
+0211	M				paraphrase; no passage of the book can be picked for it mechanically
+0212	M				paraphrase; no passage of the book can be picked for it mechanically
+0213	M				paraphrase; no passage of the book can be picked for it mechanically
+0214	M				paraphrase; no passage of the book can be picked for it mechanically
+0215	M				summary of the heading; no stored field holds it
+0216	M				no selector
+0217	L	r:item:1.dfa8dc6e:xphb:1.dfa8dc6e~item greataxe	link	words only	text-links-stripped
+0218	L	r:item:1.369961bc:xphb:1.c274f8dd~item handaxes	link	words only	text-links-stripped
+0219	L	r:item:2.f2784ce5:xphb:2.f2784ce5~item explorer's pack	link	words only	text-links-stripped
+@classFeature:relentless rage|barbarian|xphb|11|xphb	b63ce93b
+0220	S	t:51.776fdb56~your rage can	yes
+0221	S	t:27.48e12213~each time you	yes
+0222	M				no selector
+0223	S	hd:77d060ad~relentless rage	yes
+0224	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
+0225	B	r:variantrule:2.3c5f20e1:xphb:1.ba226bd5~variantrule short	link	words only	the app has no link of this kind
+0226	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+@subclassFeature:wild surge|barbarian|phb|wild magic|tce|3|tce	6f4f94e8
+0227	S	t:7.ac66ed1f~3rd level path	yes
+0228	S	t:6.f8d4b2ef+6.d2f787ef~the magical energy	yes
+0229	S	t:19.49343fde~if the effect	yes
+0230	L	tn:3606ad5c:8:c0257889:6b35e3be~d8 magical effect	yes	no	tables-flattened
+0231	M				no selector
+0232	M				no selector
+0233	M				no selector
+0234	M				no selector
+0235	M				no selector
+0236	M				no selector
+0237	M				no selector
+0238	M				no selector
+0239	M				no selector
+0240	S	hd:6366a01b~wild surge	yes
+0241	L	r:creature:1.77704779:mm:1.77704779~creature flumph	link	words only	text-links-stripped
+0242	L	r:creature:1.88faf4b0:mm:1.88faf4b0~creature pixie	link	words only	text-links-stripped
+0243	B	r:quickref:2.1bd5ff04:phb:2.1bd5ff04~quickref difficult terrain	link	words only	the app has no link of this kind
+0244	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	text-links-stripped
+@subclassFeature:elemental overload|barbarian|xphb|elements|wow|14|wow	4908c0e2
+0245	S	t:6.2c4a4b7b+6.18c7c487~the power of	yes
+0246	S	hd:8bcdec64~icefury	yes
+0247	S	t:6.f04b41a3+6.3a28f350~whether or not	yes
+0248	S	hd:db851155~lava burst	yes
+0249	S	t:6.7d238033+6.440d2121~whether or not	yes
+0250	S	hd:6cc08bb8~lightning bolt	yes
+0251	S	t:66.28d99195~whether or not	yes
+0252	M				no selector
+0253	S	hs:8bcdec64+db851155+6cc08bb8~icefury lava burst	yes
+0254	S	hd:ca9cb148~elemental overload	yes
+0255	B	r:subclassfeature:2.477162a4:barbarian:2.477162a4~subclassfeature raging elements	link	words only	the app has no link of this kind
+0256	B	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link	words only	the app has no link of this kind
+@subclassFeature:spiritual protectors|barbarian|xphb|spiritual guardian|wow|3|wow	7496284b
+0257	S	t:43.36c8cd9a~your rage summons	yes
+0258	S	hd:68107937~distract	yes
+0259	S	t:6.28e11ef1+6.d19d7f74~until the start	yes
+0260	S	hd:c6a6aa5f~hinder	yes
+0261	S	t:6.b85ca20c+6.13d4bf04~you can activate	yes
+0262	S	hd:25b4af4f~strike	yes
+0263	S	t:6.26fc6dd5+6.02840a37~the target takes	yes
+0264	M				no selector
+0265	S	hs:68107937+c6a6aa5f+25b4af4f~distract hinder strike	yes
+0266	S	hd:90147af5~spiritual protectors	yes
+0267	B	r:classfeature:1.7eb2af0c:barbarian:1.7eb2af0c~classfeature rage	link	words only	the app has no link of this kind
+0268	B	r:variantrule:2.c78be2ed:xphb:2.c78be2ed~variantrule unarmed strike	link	words only	the app has no link of this kind
+0269	B	r:variantrule:1.75a338b4:xphb:1.75a338b4~variantrule disadvantage	link	words only	the app has no link of this kind
+0270	B	r:itemmastery:1.6d9542b8:phb:1.6d9542b8~itemmastery slow	link	words only	the app has no link of this kind
+@subclassFeature:rage of the gods|barbarian|xphb|zealot|xphb|14|xphb	7997d07e
+0271	S	t:44.bdfe2dac~when you activate	yes
+0272	S	t:9.7524e8bd~while in this	yes
+0273	S	hd:e94aebc3~flight	yes
+0274	S	t:12.8915a715~you have a	yes
+0275	S	hd:15b72700~resistance	yes
+0276	S	t:9.3b60df47~you have resistance	yes
+0277	S	hd:b8560b9b~revivification	yes
+0278	S	t:41.5aff233a~when a creature	yes
+0279	M				no selector
+0280	S	hs:e94aebc3+15b72700+b8560b9b~flight resistance revivification	yes
+0281	S	hd:25cc4fa1~rage of the	yes
+0282	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
+0283	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0284	B	r:variantrule:2.1cdf7599:xphb:2.1cdf7599~variantrule fly speed	link	words only	the app has no link of this kind
+0285	B	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	the app has no link of this kind
+0286	B	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	the app has no link of this kind
+0287	B	r:variantrule:1.2925b92a:xphb:1.2925b92a~variantrule reaction	link	words only	the app has no link of this kind
+@subclassFeature:unfailing inspiration|bard|phb|eloquence|tce|6|tce	45e72385
+0288	S	t:6.af36e0ba~6th level college	yes
+0289	S	t:43.b7926b88~your inspiring words	yes
+0290	M				no selector
+0291	S	hd:7641cbfe~unfailing inspiration	yes
+@classFeature:divine order|cleric|xphb|1|xphb	ed3ebb65
+0292	S	t:6.a931eb95+6.7b3b7e34~you have dedicated	yes
+0293	M				no selector
+0294	M				no selector
+0295	S	rf:1.284577b1:1.284577b1~protector	link
+0296	M				no selector
+0297	S	rf:1.83765cc0:1.83765cc0~thaumaturge	link
+0298	M				no selector
+0299	S	hd:48c32e8a~divine order	yes
+@subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge	640531ce
+0300	S	t:6.cad48e94+6.bec97bec~starting at 6th	yes
+0301	L	li:2	yes	no	lists-flattened
+0302	M				number not held: a stated number can change and the row still passes
+0303	M				number not held: a stated number can change and the row still passes
+0304	M				no selector
+0305	S	hd:3d757a77~soul of the	yes
+@subclassFeature:knowledge domain|cleric|xphb|knowledge|frhof|3|frhof	66291d54
+0306	S	t:6.21bc98b1~unearth secrets and	yes
+0307	S	t:6.fcc71491+6.f466038b~the knowledge domain	yes
+0308	S	t:6.2f285ae8+6.fef9d584~gods of knowledge	yes
+0309	M				no selector
+0310	S	rf:3.4fca144e:3.4fca144e~blessings of knowledge	link
+0311	M				no selector
+0312	S	rf:3.745bf130:3.745bf130~knowledge domain spells	link
+0313	M				no selector
+0314	S	rf:2.452834ae:2.452834ae~mind magic	link
+0315	M				no selector
+0316	S	hd:32174f4d~knowledge domain	yes
+0317	B	r:deity:1.727356d7:faerûnian:1.727356d7~deity oghma	link	words only	the app has no link of this kind
+0318	B	r:deity:1.2062ac41:faerûnian:1.2062ac41~deity gond	link	words only	the app has no link of this kind
+@classFeature:fighting style|demon hunter|wow|2|wow	d02012b7
+0319	S	t:6.85751240+6.8ce5b74f~as a demon	yes
+0320	M				no selector
+0321	S	rf:2.016620a5:2.016620a5~druidic warrior	link
+0322	M				no selector
+0323	S	rf:2.abc4bc61:2.abc4bc61~void warrior	link
+0324	M				no selector
+0325	S	hd:06394be6~fighting style	yes
+0326	B	r:filter:3.80c1688e:feats:3.80c1688e~filter fighting style feat	link	words only	the app has no link of this kind
+0327	B	r:feat:2.016620a5:xphb:2.016620a5~feat druidic warrior	link	words only	the app has no link of this kind
+0328	B	r:book:2.fc020216:xphb:2.fc020216~book player's handbook	link	words only	the app has no link of this kind
+0329	B	r:feat:2.abc4bc61:wow:2.abc4bc61~feat void warrior	link	words only	the app has no link of this kind
+@subclassFeature:soul fragments|demon hunter|wow|demon hunter|wow|3|wow	280a51f1
+0330	S	t:84.e9bcb29b~you harvest the	yes
+0331	S	t:6.bd99bf03+6.a8a84964~if a soul	yes
+0332	S	t:34.4611855a~the number of	yes
+0333	S	hd:683f73cb~using soul fragments	yes
+0334	S	t:9.071a2438~you can use	yes
+0335	M				no selector
+0336	M				no selector
+0337	S	rf:2.f0a3cc04:2.f0a3cc04~double jump	link
+0338	M				no selector
+0339	S	rf:2.e341db3e:2.e341db3e~soul cleave	link
+0340	S	hd:9325dbc9~regaining soul fragments	yes
+0341	S	t:23.501597ba~when an enemy	yes
+0342	M				no selector
+0343	S	hs:683f73cb+9325dbc9~using soul fragments	yes
+0344	S	hd:e6440e2b~soul fragments	yes
+0345	D	pin	as printed	with the record	DOUBT row: upstream copy error, converter is faithful
+0346	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0347	B	r:variantrule:1.2925b92a:xphb:1.2925b92a~variantrule reaction	link	words only	the app has no link of this kind
+@subclass:psi warrior|fighter|xphb|xphb	7a2e61d6
+0348	M				summary of the heading; no stored field holds it
+0349	M				no selector
+0350	M				no selector
+@classFeature:weapon mastery|fighter|xphb|1|xphb	5735062d
+0351	S	t:40.cafd9891~your training with	yes
+0352	S	t:6.4b870961+6.9be2b939~when you reach	yes
+0353	M				no selector
+0354	S	hd:74a75378~weapon mastery	yes
+0355	B	r:variantrule:3.3e7009cd:xphb:2.e81fe7a7~variantrule mastery properties	link	words only	the app has no link of this kind
+0356	B	r:filter:1.1666807f:items:1.1666807f~filter simple	link	words only	the app has no link of this kind
+0357	B	r:filter:1.b90bf561:items:1.b90bf561~filter martial	link	words only	the app has no link of this kind
+0358	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+@subclassFeature:rune carver|fighter|phb|rune knight|tce|3|tce	452f7426
+0359	S	t:5.5e8f18d1~3rd level rune	yes
+0360	S	t:65.ae8ccacb~you can use	yes
+0361	S	t:87.1d75c9ac~whenever you finish	yes
+0362	L	tn:ea64590b:4:91bf9456:5a7dddc4~fighter level number	yes	no	tables-flattened
+0363	M				no selector
+0364	M				no selector
+0365	M				no selector
+0366	M				no selector
+0367	S	t:55.78893f16~the following runes	yes
+0368	M				no selector
+0369	M				no selector
+0370	S	rf:2.0d75d0ba:2.0d75d0ba~cloud rune	link
+0371	M				no selector
+0372	S	rf:2.7e64cf5b:2.7e64cf5b~fire rune	link
+0373	M				no selector
+0374	S	rf:2.dc9b6b8f:2.dc9b6b8f~frost rune	link
+0375	M				no selector
+0376	S	rf:2.3b51cc66:2.3b51cc66~stone rune	link
+0377	M				no selector
+0378	M				number not held: a stated number can change and the row still passes
+0379	M				no selector
+0380	M				number not held: a stated number can change and the row still passes
+0381	M				no selector
+0382	S	hd:d545c4e8~rune carver	yes
+@subclassFeature:runic juggernaut|fighter|phb|rune knight|tce|18|tce	e6c61126
+0383	S	t:5.fc21c2b5~18th level rune	yes
+0384	S	t:49.deb5a399~you learn how	yes
+0385	M				no selector
+0386	S	hd:bd509a22~runic juggernaut	yes
+@subclassFeature:elegant courtier|fighter|phb|samurai|xge|7|xge	d9716aee
+0387	S	t:6.42c2434e+6.b9ed3317~starting at 7th	yes
+0388	S	t:7.456de464+6.96ae233f~your self control	yes
+0389	M				no selector
+0390	S	hd:3a40049a~elegant courtier	yes
+0391	B	r:skill:1.c8e931a6:phb:1.c8e931a6~skill persuasion	link	words only	the app has no link of this kind
+@class:monk|xphb	05a9093b
+0392	S	hd:ee86e81e~monk	yes
+0393	S	t:28.ae157650~choose a or	yes
+0394	M				paraphrase; no passage of the book can be picked for it mechanically
+0395	M				paraphrase; no passage of the book can be picked for it mechanically
+0396	M				paraphrase; no passage of the book can be picked for it mechanically
+0397	M				paraphrase; no passage of the book can be picked for it mechanically
+0398	M				paraphrase; no passage of the book can be picked for it mechanically
+0399	M				summary of the heading; no stored field holds it
+0400	M				no selector
+0401	L	r:item:1.9977fc5e:xphb:1.9977fc5e~item spear	link	words only	text-links-stripped
+0402	L	r:item:1.803cd2bb:xphb:1.a7bfd0d8~item daggers	link	words only	text-links-stripped
+0403	L	r:item:2.8469fbc0:xphb:2.8469fbc0~item artisan's tools	link	words only	text-links-stripped
+0404	L	r:item:2.955e2796:xphb:2.955e2796~item musical instrument	link	words only	text-links-stripped
+0405	L	r:item:2.f2784ce5:xphb:2.f2784ce5~item explorer's pack	link	words only	text-links-stripped
+0406	M				summary of the link; no stored field holds it
+@classFeature:monk subclass|monk|xphb|3|xphb	4fe7c655
+0407	S	t:6.d0b7a290+6.a08e8bd8~you gain a	yes
+0408	S	hd:e91b0740~monk subclass	yes
+0409	D	pin	as printed	with the record	SRD-only layout sentence, not in upstream
+@classFeature:psionics|mystic|uathemysticclass|1|uathemysticclass	968ce0aa
+0410	S	t:6.4c57752b+6.4eb9662f~as a student	yes
+0411	S	hd:f86e314d~psionic talents	yes
+0412	S	t:62.a731c2ca~a psionic talent	yes
+0413	S	hd:bf18d1ad~psionic disciplines	yes
+0414	S	t:6.680772fb+6.4e97c6f2~a psionic discipline	yes
+0415	S	t:41.a836df17~at 1st level	yes
+0416	S	t:6.0ecabc6b+6.3cf578a8~in addition whenever	yes
+0417	S	hd:1a5d9226~psi points	yes
+0418	S	t:6.12f413e0+6.7acd0e26~you have an	yes
+0419	S	t:6.600dd3de+6.d33c688c~the number of	yes
+0420	S	hd:9340a914~psi limit	yes
+0421	S	t:89.5f8748b0~though you have	yes
+0422	S	hd:4ee629d4~psychic focus	yes
+0423	S	t:62.a9daf0dc~you can focus	yes
+0424	S	t:6.c73cac1d+6.9231a24f~you can have	yes
+0425	S	hd:074b9908~psionic ability	yes
+0426	S	t:6.4d736e11+6.e043ee4c~intelligence is your	yes
+0427	M				paraphrase
+0428	M				paraphrase
+0429	M				no selector
+0430	S	hs:f86e314d+bf18d1ad+1a5d9226+9340a914+4ee629d4+074b9908~psionic talents psionic	yes
+0431	S	hd:1711a0df~psionics	yes
+0432	B	r:filter:2.abbc4dec:psionics:2.abbc4dec~filter psionic talent	link	words only	the app has no link of this kind
+0433	B	r:filter:2.e224e7cc:psionics:2.e224e7cc~filter psionic discipline	link	words only	the app has no link of this kind
+0434	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	text-links-stripped
+@subclassFeature:oath of the crown|paladin|phb|crown|scag|3|scag	c7486598
+0435	S	t:6.66c4b637+6.f8d12155~the oath of	yes
+0436	M				no selector
+0437	S	rf:4.b244df7f:4.b244df7f~tenets of the	link
+0438	M				no selector
+0439	S	rf:2.306b158c:2.306b158c~oath spells	link
+0440	M				no selector
+0441	S	rf:2.d7ae2d90:2.d7ae2d90~channel divinity	link
+0442	M				no selector
+0443	S	hd:55796ec6~oath of the	yes
+@subclassFeature:efreeti's fury|paladin|xphb|noble genies|frhof|3|frhof	2c2dc6d4
+0444	S	t:37.d0ee0c23~the target of	yes
+0445	S	hd:0261f349~efreeti's fury	yes
+0446	M				paraphrase; no passage of the book can be picked for it mechanically
+@subclassFeature:oath of the noble genies|paladin|xphb|noble genies|frhof|3|frhof	43276fe1
+0447	S	t:6.dbdb7bdd~brandish the elemental	yes
+0448	S	t:64.70c9fbc4~paladins sworn to	yes
+0449	S	t:6.3f71d633+6.f97e7092~paladins who swear	yes
+0450	L	li:3	yes	no	lists-flattened
+0451	M				number not held: a stated number can change and the row still passes
+0452	M				number not held: a stated number can change and the row still passes
+0453	M				number not held: a stated number can change and the row still passes
+0454	M				no selector
+0455	S	rf:2.b754c8d2:2.b754c8d2~elemental smite	link
+0456	M				no selector
+0457	S	rf:2.194150aa:2.194150aa~genie spells	link
+0458	M				no selector
+0459	S	rf:2.772655bc:2.772655bc~genie's splendor	link
+0460	M				no selector
+0461	S	hd:17ded832~oath of the	yes
+@classFeature:pet specialization|ranger|xphb|6|wow	ec86c51a
+0462	L	t:6.bdcbdce2+6.a51f62c1~this feature replaces	yes	no	subclass-tag-source
+0463	S	t:33.28627767~while the beast	yes
+0464	S	hd:5a06e9f3~cunning	yes
+0465	S	t:55.b81c363b~your speed and	yes
+0466	S	hd:96f6d338~ferocity	yes
+0467	S	t:6.e640149c+6.4d5aa158~when your primal	yes
+0468	S	hd:bc27f8c0~tenacity	yes
+0469	S	t:76.fd9bc886~your hit point	yes
+0470	M				no selector
+0471	S	hs:5a06e9f3+96f6d338+bc27f8c0~cunning ferocity tenacity	yes
+0472	S	hd:ed1ef667~pet specialization	yes
+0473	M				no selector
+0474	B	r:classfeature:1.0c49b3e0:ranger:1.0c49b3e0~classfeature roving	link	words only	the app has no link of this kind
+0475	B	r:class:1.ee042273:wow:1.ee042273~class hunter	link	words only	the app has no link of this kind
+0476	M				summary of the link; no stored field holds it
+0477	B	r:subclassfeature:2.8fdacd12:ranger:2.8fdacd12~subclassfeature primal companion	link	words only	the app has no link of this kind
+0478	B	r:book:2.0ae5c9db:wow:2.0ae5c9db~book hunter pets	link	words only	the app has no link of this kind
+0479	B	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	the app has no link of this kind
+0480	L	r:spell:3.88c38153:xphb:3.88c38153~spell freedom of movement	link	words only	text-links-stripped
+0481	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0482	L	r:status:1.676031bb:xphb:1.676031bb~status bloodied	link	words only	text-links-stripped
+0483	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
+0484	L	r:spell:1.34f98570:xphb:1.34f98570~spell haste	link	words only	text-links-stripped
+0485	B	r:variantrule:2.089a0a79:xphb:2.8ec87b30~variantrule hit point	link	words only	the app has no link of this kind
+0486	L	r:spell:1.a6b8db7f:xphb:1.a6b8db7f~spell stoneskin	link	words only	text-links-stripped
+@classFeature:knock out (cost: 6d6)|rogue|xphb|14|xphb	bdde3020
+0487	S	t:46.f087c378~the target must	yes
+0488	S	hd:25ac82e4~knock out cost	yes
+0489	L	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	text-links-stripped
+@subclassFeature:bloodthirst|rogue|xphb|scion of the three|frhof|3|frhof	5889cc1f
+0490	S	t:80.51250e80~when an enemy	yes
+0491	S	hd:4cf21f43~bloodthirst	yes
+0492	L	r:status:1.676031bb:xphb:1.676031bb~status bloodied	link	words only	text-links-stripped
+0493	B	r:variantrule:1.2925b92a:xphb:1.2925b92a~variantrule reaction	link	words only	the app has no link of this kind
+0494	B	r:variantrule:1.3888074f:xphb:1.c413b8be~variantrule teleport	link	words only	the app has no link of this kind
+0495	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+@classFeature:sidekick class|expert sidekick|tce|1|tce	8e04f1ac
+0496	S	t:21.a4d23225~to gain the	yes
+0497	S	t:8.a8aaa8c2~note this class	yes
+0498	M				no selector
+0499	S	hd:7b5f6460~sidekick class	yes
+0500	B	r:variantrule:1.8ed61351:tce:1.8ed61351~variantrule sidekicks	link	words only	the app has no link of this kind
+@classFeature:font of magic|sorcerer|xphb|2|xphb	2f8e5845
+0501	S	t:6.2a689309+6.a3a8c07f~you can tap	yes
+0502	S	t:6.efbcea95+6.6dd2ae8a~you have 2	yes
+0503	S	t:6.ebffde04+6.2e86b4fb~you can use	yes
+0504	L	hd:ec9f1ae8~converting spell slots	yes	no	nested-headings-run-in
+0505	S	t:6.639f678d+6.179fb48c~you can expend	yes
+0506	L	hd:a4e40021~creating spell slots	yes	no	nested-headings-run-in
+0507	S	t:56.4cd79827~as a bonus	yes
+0508	M				the named part cannot be read
+0509	L	tn:0f8474da:5:6b7cfb44:26576722~spell slot level	yes	no	tables-flattened
+0510	M				no selector
+0511	M				no selector
+0512	M				no selector
+0513	M				no selector
+0514	M				no selector
+0515	M				no selector
+0516	M				summary of the order; no stored field holds it
+0517	S	hd:d486ecf6~font of magic	yes
+0518	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0519	B	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	the app has no link of this kind
+@classFeature:metamagic options|sorcerer|xphb|2|xphb	8877815e
+0520	S	t:6.d22a3939+6.c76a36e2~the following options	yes
+0521	M				no selector
+0522	M				no selector
+0523	S	rf:2.86eac509:2.86eac509~careful spell	link
+0524	M				no selector
+0525	S	rf:2.8fbc8f30:2.8fbc8f30~distant spell	link
+0526	M				no selector
+0527	S	rf:2.bf2af577:2.bf2af577~empowered spell	link
+0528	M				no selector
+0529	S	rf:2.dc6041ca:2.dc6041ca~extended spell	link
+0530	M				no selector
+0531	S	rf:2.ea8b4072:2.ea8b4072~heightened spell	link
+0532	M				no selector
+0533	S	rf:2.a724f7f4:2.a724f7f4~quickened spell	link
+0534	M				no selector
+0535	S	rf:2.a64ae5b1:2.a64ae5b1~seeking spell	link
+0536	M				no selector
+0537	S	rf:2.2940f5c2:2.2940f5c2~subtle spell	link
+0538	M				no selector
+0539	S	rf:2.f8ee7f1e:2.f8ee7f1e~transmuted spell	link
+0540	M				no selector
+0541	S	rf:2.48eb5aac:2.48eb5aac~twinned spell	link
+0542	M				no selector
+0543	S	hd:f4c3c719~metamagic options	yes
+@classFeature:subclass feature|sorcerer|xphb|6|xphb	5b1d83c9
+0544	S	t:8.cdfefc90~you gain a	yes
+0545	S	hd:d9e6ef25~subclass feature	yes
+@subclassFeature:storm guide|sorcerer|phb|storm|xge|6|xge	fcb42aaf
+0546	S	t:6.ecd70385+6.3188cbe8~at 6th level	yes
+0547	S	t:34.c0b5e031~if it is	yes
+0548	S	t:51.000fbaab~if it is	yes
+0549	M				no selector
+0550	S	hd:8f57f352~storm guide	yes
+@subclassFeature:psychic defenses|sorcerer|xphb|aberrant|xphb|6|xphb	74282f54
+0551	S	t:6.76cb2d04+6.8b2810bf~you have resistance	yes
+0552	S	hd:c7c316d9~psychic defenses	yes
+0553	B	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	the app has no link of this kind
+0554	B	r:variantrule:1.08986d6a:xphb:1.08986d6a~variantrule advantage	link	words only	the app has no link of this kind
+0555	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	text-links-stripped
+0556	L	r:condition:1.293e41c7:xphb:1.293e41c7~condition frightened	link	words only	text-links-stripped
+@classFeature:eldritch invocation options|warlock|xphb|1|xphb	f24c1e51
+0557	S	t:7.155673ca~eldritch invocation options	yes
+0558	M				no selector
+0559	M				no selector
+0560	S	rf:2.ea1c9d3b:2.ea1c9d3b~agonizing blast	link
+0561	M				no selector
+0562	S	rf:3.1fb49eb4:3.1fb49eb4~armor of shadows	link
+0563	M				no selector
+0564	S	rf:2.26c961f2:2.26c961f2~ascendant step	link
+0565	M				no selector
+0566	S	rf:4.c15b7bd5:4.c15b7bd5~call of the	link
+0567	M				no selector
+0568	S	rf:3.971ec65b:3.971ec65b~curse of corruption	link
+0569	M				no selector
+0570	S	rf:2.eb3db0d2:2.eb3db0d2~devil's sight	link
+0571	M				no selector
+0572	S	rf:2.50c8c5b4:2.50c8c5b4~devouring blade	link
+0573	M				no selector
+0574	S	rf:2.ad99b4a8:2.ad99b4a8~eldritch mind	link
+0575	M				no selector
+0576	S	rf:2.a11528bc:2.a11528bc~eldritch smite	link
+0577	M				no selector
+0578	S	rf:2.178badc9:2.178badc9~eldritch spear	link
+0579	M				no selector
+0580	S	rf:2.2efb98e6:2.2efb98e6~expendable minions	link
+0581	M				no selector
+0582	S	rf:2.0863b474:2.0863b474~fiendish vigor	link
+0583	M				no selector
+0584	S	rf:4.7f0ec712:4.7f0ec712~gaze of two	link
+0585	M				no selector
+0586	S	rf:4.712c111f:4.712c111f~gift of the	link
+0587	M				no selector
+0588	S	rf:4.068f798a:4.068f798a~gift of the	link
+0589	M				no selector
+0590	S	rf:2.c79782e1:2.c79782e1~health funnel	link
+0591	M				no selector
+0592	S	rf:5.f843c557:5.f843c557~investment of the	link
+0593	M				no selector
+0594	S	rf:2.d2b57e2a:2.d2b57e2a~legion summoning	link
+0595	M				no selector
+0596	S	rf:5.08a1e62b:5.08a1e62b~lessons of the	link
+0597	M				no selector
+0598	S	rf:1.5d18a8d0:1.5d18a8d0~lifedrinker	link
+0599	M				no selector
+0600	S	rf:4.fcc89bb7:4.fcc89bb7~mask of many	link
+0601	M				no selector
+0602	S	rf:2.c35297f3:2.c35297f3~master demonologist	link
+0603	M				no selector
+0604	S	rf:4.d0189a01:4.d0189a01~master of myriad	link
+0605	M				no selector
+0606	S	rf:2.d5a001b6:2.d5a001b6~misty visions	link
+0607	M				no selector
+0608	S	rf:3.2be427d0:3.2be427d0~one with shadows	link
+0609	M				no selector
+0610	S	rf:2.f03e31c6:2.f03e31c6~otherworldly leap	link
+0611	M				no selector
+0612	S	rf:4.18aa0bfb:4.18aa0bfb~pact of the	link
+0613	M				no selector
+0614	S	rf:4.00c3f5b4:4.00c3f5b4~pact of the	link
+0615	M				no selector
+0616	S	rf:4.2e327fd9:4.2e327fd9~pact of the	link
+0617	M				no selector
+0618	S	rf:4.c9194050:4.c9194050~pact of the	link
+0619	M				no selector
+0620	S	rf:2.83585b4b:2.83585b4b~repelling blast	link
+0621	M				no selector
+0622	S	rf:2.122898e1:2.122898e1~thirsting blade	link
+0623	M				no selector
+0624	S	rf:4.49051c0a:4.49051c0a~visions of distant	link
+0625	M				no selector
+0626	S	rf:4.3719687d:4.3719687d~whispers of the	link
+0627	M				no selector
+0628	S	rf:2.59dca0d9:2.59dca0d9~witch sight	link
+0629	M				no selector
+0630	S	hd:57779adc~eldritch invocation options	yes
+0631	M				no selector
+@subclassFeature:defy death|warlock|phb|undying|scag|6|scag	6f665168
+0632	S	t:56.8b20a808~starting at 6th	yes
+0633	S	t:6.0a6b1175+6.4d5aa158~once you use	yes
+0634	M				no selector
+0635	S	hd:38a32405~defy death	yes
+0636	L	r:spell:3.1853f8ae:phb:3.1853f8ae~spell spare the dying	link	words only	text-links-stripped
+@subclassFeature:sanctuary vessel|warlock|phb|genie|tce|10|tce	3538c11e
+0637	S	t:4.8e5f46d8~10th level genie	yes
+0638	S	t:40.56f19887~when you enter	yes
+0639	S	t:6.a4eadc94+6.40d81379~as a bonus	yes
+0640	S	t:51.82081c96~in addition anyone	yes
+0641	M				no selector
+0642	S	hd:57fd15bd~sanctuary vessel	yes
+@subclassFeature:vestige companion|warlock|xphb|vestige|au|3|au	18522ac2
+0643	S	t:6.06900aea+6.a7c73b83~the vestige manifests	yes
+0644	S	hd:af0584d8~the vestige in	yes
+0645	S	t:92.1fbd2252~in combat the	yes
+0646	S	hd:f1eef82c~disappearance of the	yes
+0647	S	t:105.5c33ae48~when the vestige	yes
+0648	M				no selector
+0649	S	t:55.9e4f99f2~whenever you finish	yes
+0650	M				no selector
+0651	S	hs:af0584d8+f1eef82c~the vestige in	yes
+0652	S	hd:a1845f00~vestige companion	yes
+0653	L	r:creature:2.a1845f00:au:2.a1845f00~creature vestige companion	link	words only	text-links-stripped
+0654	B	r:variantrule:2.d9d74e80:xphb:1.cdd4f17e~variantrule friendly	link	words only	the app has no link of this kind
+0655	B	r:variantrule:1.2925b92a:xphb:1.2925b92a~variantrule reaction	link	words only	the app has no link of this kind
+0656	B	r:action:1.232c53d0:xphb:1.232c53d0~action dodge	link	words only	the app has no link of this kind
+0657	B	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	the app has no link of this kind
+0658	B	r:action:1.4595b8fd:xphb:1.4595b8fd~action attack	link	words only	the app has no link of this kind
+0659	L	r:condition:1.65a493eb:xphb:1.65a493eb~condition incapacitated	link	words only	text-links-stripped
+0660	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
+0661	B	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	the app has no link of this kind
+0662	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+@lineage:dragonborn (ravenite; green)|dragonborn|phb|egw	0a83d9ef
+0663	S	hd:9f2f9586~dragonborn ravenite green	yes
+0664	S	hd:10eebda9~darkvision	yes
+0665	S	t:36.7f9ffce9~you can see	yes
+0666	S	hd:4acf86fa~vengeful assault	yes
+0667	S	t:6.aab9e911+6.13c55b5c~when you take	yes
+0668	S	hd:8a5ce921~breath weapon	yes
+0669	S	t:6.c9ed70b7+7.f9f45cd4~you can use	yes
+0670	M				number not held: a stated number can change and the row still passes
+0671	S	t:6.58a6e64e+6.27dc4d4c~after you use	yes
+0672	M				no selector
+0673	M				no selector
+0674	M				no selector
+@lineage:variant; aquatic elf descent|half-elf|phb|scag	5d40e795
+0675	S	hd:d285da22~variant feature choose	yes
+0676	L	hd:74a994fc~skill versatility	yes	no	nested-headings-run-in
+0677	S	t:9.ee29357a~you gain proficiency	yes
+0678	L	hd:71da140d~swim	yes	no	nested-headings-run-in
+0679	S	t:8.274b9f6c~you gain a	yes
+0680	M				summary of the order; no stored field holds it
+0681	S	hd:d48c71b5~variant aquatic elf	yes
+0682	M				no selector
+@background:athlete|mot	7d5aa026
+0683	M				summary of the list; no stored field holds it
+0684	S	t:2.c62a93df~skill proficiencies	yes
+0685	S	t:2.033e0f77~acrobatics athletics	yes
+0686	S	t:1.bb953498~languages	yes
+0687	S	t:4.b7ef9e72~one of your	yes
+0688	S	t:2.cb7f77ae~tool proficiencies	yes
+0689	S	in:cb7f77ae:t:2.b3ec9aa9~vehicles land	yes
+0690	S	t:1.ce7228f7~equipment	yes
+0691	S	t:6.ea3708ec+6.42af4bd2~a bronze discus	yes
+0692	S	hd:9ab1fc99~feature echoes of	yes
+0693	M				number not held: a stated number can change and the row still passes
+0694	S	t:6.b604b864+6.8462d7c9~between adventures you	yes
+0695	S	hd:e3ad57ee~favored event	yes
+0696	S	t:6.503f39a6+6.554f984d~while many athletes	yes
+0697	L	tn:25fdd674:8:54620362:4609f57e~d8 favored event	yes	no	tables-flattened
+0698	S	hd:4d839a76~suggested characteristics	yes
+0699	S	t:6.2f651e86+6.861a49c6~competition can forge	yes
+0700	L	tn:53a5d999:8:cb94334b:e033b355~d8 personality trait	yes	no	tables-flattened
+0701	L	tn:210b74a6:6:a70a1650:2f1e729e~d6 ideal	yes	no	tables-flattened
+0702	L	tn:8608d018:6:88c8ea43:17a4acfe~d6 bond	yes	no	tables-flattened
+0703	L	tn:415bcdd3:6:e874136f:b002713f~d6 flaw	yes	no	tables-flattened
+0704	M				no selector
+0705	S	hs:9ab1fc99+e3ad57ee+4d839a76~feature echoes of	yes
+0706	S	hd:29c04700~athlete	yes
+0707	B	r:skill:1.a14c78be:phb:1.a14c78be~skill acrobatics	link	words only	the app has no link of this kind
+0708	B	r:skill:1.e49dc042:phb:1.e49dc042~skill athletics	link	words only	the app has no link of this kind
+0709	B	r:filter:2.b3ec9aa9:items:2.b3ec9aa9~filter vehicles land	link	words only	the app has no link of this kind
+0710	L	r:item:2.e3b9947c:phb:2.e3b9947c~item traveler's clothes	link	words only	text-links-stripped
+0711	L	r:item:1.1a2509a4:phb:1.1a2509a4~item pouch	link	words only	text-links-stripped
+0712	B	r:book:3.d99fa8a2:phb:3.d99fa8a2~book practicing a profession	link	words only	the app has no link of this kind
+0713	B	r:book:2.fc020216:phb:2.fc020216~book player's handbook	link	words only	the app has no link of this kind
+@background:city watch|scag	7e2e56a6
+0714	M				summary of the list; no stored field holds it
+0715	S	t:2.c62a93df~skill proficiencies	yes
+0716	S	t:2.40beceba~athletics insight	yes
+0717	S	t:1.bb953498~languages	yes
+0718	S	t:5.24aaa462~any two of	yes
+0719	S	t:1.ce7228f7~equipment	yes
+0720	S	t:6.4ba77c62+6.42af4bd2~a uniform in	yes
+0721	S	hd:de40109e~feature watcher's eye	yes
+0722	S	t:6.50680f6b+6.33722e56~your experience in	yes
+0723	S	hd:4d839a76~suggested characteristics	yes
+0724	S	t:6.01f59ae2+6.1320a878~use the tables	yes
+0725	S	t:6.57e19a8d+6.e8484b0f~your bond is	yes
+0726	M				no selector
+0727	S	hs:de40109e+4d839a76~feature watcher's eye	yes
+0728	S	hd:621ee685~city watch	yes
+0729	B	r:skill:1.e49dc042:phb:1.e49dc042~skill athletics	link	words only	the app has no link of this kind
+0730	B	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	the app has no link of this kind
+0731	L	r:item:1.a7fc5a40:phb:1.a7fc5a40~item horn	link	words only	text-links-stripped
+0732	L	r:item:1.be07c409:phb:1.be07c409~item manacles	link	words only	text-links-stripped
+0733	L	r:item:1.1a2509a4:phb:1.1a2509a4~item pouch	link	words only	text-links-stripped
+0734	B	r:background:1.9ccd1fb5:phb:1.9ccd1fb5~background soldier	link	words only	the app has no link of this kind
+@background:emerald enclave caretaker|frhof	f2905b7a
+0735	M				summary of the list; no stored field holds it
+0736	S	t:2.bbd038e4~ability scores	yes
+0737	S	t:3.6777bd90~constitution intelligence wisdom	yes
+0738	S	t:1.cb3e92e1~feat	yes
+0739	S	t:3.f8e89065~emerald enclave fledgling	yes
+0740	S	t:2.c62a93df~skill proficiencies	yes
+0741	S	t:3.519dd72f~nature and survival	yes
+0742	S	t:2.cb7f77ae~tool proficiencies	yes
+0743	S	in:cb7f77ae:t:2.978fb06a~herbalism kit	yes
+0744	S	t:1.ce7228f7~equipment	yes
+0745	S	t:22.95d02144~choose a or	yes
+0746	S	hd:e39a6929~emerald enclave caretaker	yes
+0747	B	r:feat:3.f8e89065:frhof:3.f8e89065~feat emerald enclave fledgling	link	words only	the app has no link of this kind
+0748	B	r:skill:1.a6563e8a:xphb:1.a6563e8a~skill nature	link	words only	the app has no link of this kind
+0749	B	r:skill:1.f30d56af:xphb:1.f30d56af~skill survival	link	words only	the app has no link of this kind
+0750	L	r:item:2.978fb06a:xphb:2.978fb06a~item herbalism kit	link	words only	text-links-stripped
+0751	L	r:item:1.1bcb777b:xphb:1.1bcb777b~item shortbow	link	words only	text-links-stripped
+0752	L	r:item:1.84542686:xphb:2.ae079d27~item 20 arrows	link	words only	text-links-stripped
+0753	L	r:item:1.3804022f:xphb:1.3804022f~item bedroll	link	words only	text-links-stripped
+0754	L	r:item:1.fefb9588:xphb:1.fefb9588~item blanket	link	words only	text-links-stripped
+0755	L	r:item:1.1a2509a4:xphb:1.1a2509a4~item pouch	link	words only	text-links-stripped
+0756	L	r:item:1.aa134e60:xphb:1.aa134e60~item tent	link	words only	text-links-stripped
+0757	L	r:item:2.e3b9947c:xphb:2.e3b9947c~item traveler's clothes	link	words only	text-links-stripped
+@background:entertainer|xphb	a170a5a4
+0758	M				summary of the list; no stored field holds it
+0759	S	t:2.bbd038e4~ability scores	yes
+0760	S	t:3.ae9febc6~strength dexterity charisma	yes
+0761	S	t:1.cb3e92e1~feat	yes
+0762	S	t:1.fd469734~musician	yes
+0763	S	t:2.c62a93df~skill proficiencies	yes
+0764	S	t:2.dc47903c~acrobatics performance	yes
+0765	S	t:2.1a0d3d86~tool proficiency	yes
+0766	S	t:6.4ee4f5e2~choose one kind	yes
+0767	S	t:1.ce7228f7~equipment	yes
+0768	S	t:22.f1b68f34~choose a or	yes
+0769	S	hd:a57dc78a~entertainer	yes
+0770	B	r:feat:1.fd469734:xphb:1.fd469734~feat musician	link	words only	the app has no link of this kind
+0771	B	r:skill:1.a14c78be:xphb:1.a14c78be~skill acrobatics	link	words only	the app has no link of this kind
+0772	B	r:skill:1.aece8ca5:xphb:1.aece8ca5~skill performance	link	words only	the app has no link of this kind
+0773	L	r:item:2.955e2796:xphb:2.955e2796~item musical instrument	link	words only	text-links-stripped
+0774	L	r:item:1.9766c891:xphb:2.ee569578~item 2 costumes	link	words only	text-links-stripped
+0775	L	r:item:1.2fc941c2:xphb:1.2fc941c2~item mirror	link	words only	text-links-stripped
+0776	L	r:item:1.2e78840b:xphb:1.2e78840b~item perfume	link	words only	text-links-stripped
+0777	L	r:item:2.e3b9947c:xphb:2.e3b9947c~item traveler's clothes	link	words only	text-links-stripped
+@background:feylost|wbtw	eb4612d4
+0778	M				summary of the list; no stored field holds it
+0779	S	t:2.c62a93df~skill proficiencies	yes
+0780	S	t:2.aa2105ee~deception survival	yes
+0781	S	t:2.cb7f77ae~tool proficiencies	yes
+0782	S	t:5.d26f7519~one type of	yes
+0783	S	t:1.bb953498~languages	yes
+0784	S	t:10.8d844236~one of your	yes
+0785	S	t:1.ce7228f7~equipment	yes
+0786	S	t:29.47b2d1c3~a musical instrument	yes
+0787	S	hd:6e93110b~feature feywild connection	yes
+0788	S	t:45.709169d0~your mannerisms and	yes
+0789	S	hd:75bc1770~fey mark	yes
+0790	S	t:6.09326eb2+6.228ae6ad~you were transformed	yes
+0791	L	tn:6e54d816:8:a7d3c074:c1da3600~d8 fey mark	yes	no	tables-flattened
+0792	M				no selector
+0793	S	hd:42fe9cd5~feywild visitor	yes
+0794	S	t:6.0d64cd49+6.a1736235~whenever you're sound	yes
+0795	L	tn:841bd627:8:4bb1290f:9271491b~d8 visitor	yes	no	tables-flattened
+0796	S	hd:f9e52db5~character traits	yes
+0797	S	t:6.8c57e1c7+6.f3f6c0b3~as the players	yes
+0798	S	t:6.8ff6cef6+6.ed09c583~these tables while	yes
+0799	L	tn:148c76fd:8:9537ae3c:3ca8fcc6~d8 trait	yes	no	tables-flattened
+0800	L	tn:b2496a98:8:a3d2828c:eb27cd1b~d8 ideal	yes	no	tables-flattened
+0801	L	tn:763c580a:8:4bc63075:3dc6f411~d8 bond	yes	no	tables-flattened
+0802	L	tn:969f4ff9:8:24e660d1:bd099979~d8 flaw	yes	no	tables-flattened
+0803	M				no selector
+0804	S	hs:6e93110b+75bc1770+42fe9cd5+f9e52db5~feature feywild connection	yes
+0805	S	hd:36b9997d~feylost	yes
+0806	B	r:skill:1.568f2a88:phb:1.568f2a88~skill deception	link	words only	the app has no link of this kind
+0807	B	r:skill:1.f30d56af:phb:1.f30d56af~skill survival	link	words only	the app has no link of this kind
+0808	B	r:filter:2.955e2796:items:2.955e2796~filter musical instrument	link	words only	the app has no link of this kind
+0809	B	r:language:1.61b99fd6:phb:1.61b99fd6~language elvish	link	words only	the app has no link of this kind
+0810	B	r:language:1.e554d0b8:phb:1.e554d0b8~language gnomish	link	words only	the app has no link of this kind
+0811	B	r:language:1.37d0517e:phb:1.37d0517e~language goblin	link	words only	the app has no link of this kind
+0812	B	r:language:1.93cb3108:phb:1.93cb3108~language sylvan	link	words only	the app has no link of this kind
+0813	L	r:item:2.e3b9947c:phb:4.8075e199~item set of traveler's	link	words only	text-links-stripped
+0814	L	r:item:2.1fa5b804:wbtw:2.48e16355~item feywild trinkets	link	words only	text-links-stripped
+0815	L	r:item:1.1a2509a4:phb:1.1a2509a4~item pouch	link	words only	text-links-stripped
+0816	L	r:spell:1.4082f436:phb:1.4082f436~spell awaken	link	words only	text-links-stripped
+0817	L	r:creature:1.75ef6a2d:mm:1.75ef6a2d~creature centaur	link	words only	text-links-stripped
+0818	L	r:creature:1.50f0eaeb:mm:1.50f0eaeb~creature dryad	link	words only	text-links-stripped
+0819	L	r:creature:3.dd2e78bb:mm:2.bf25f458~creature faerie dragon	link	words only	text-links-stripped
+0820	L	r:creature:1.88faf4b0:mm:1.88faf4b0~creature pixie	link	words only	text-links-stripped
+0821	L	r:creature:1.16fa9448:mm:1.16fa9448~creature satyr	link	words only	text-links-stripped
+0822	L	r:creature:1.81e2581c:mm:1.81e2581c~creature sprite	link	words only	text-links-stripped
+0823	L	r:creature:1.11439fd7:mm:1.11439fd7~creature unicorn	link	words only	text-links-stripped
+0824	B	r:book:2.fc020216:phb:2.fc020216~book player's handbook	link	words only	the app has no link of this kind
+0825	L	r:creature:2.c62ebcb4:wbtw:2.c62ebcb4~creature mister witch	link	words only	text-links-stripped
+0826	L	r:creature:2.0fc7f54b:wbtw:2.0fc7f54b~creature mister light	link	words only	text-links-stripped
+@background:gambler|ai	627c05a2
+0827	M				summary of the list; no stored field holds it
+0828	S	t:2.c62a93df~skill proficiencies	yes
+0829	S	t:2.5f674d1c~deception insight	yes
+0830	S	t:2.cb7f77ae~tool proficiencies	yes
+0831	S	in:cb7f77ae:t:3.723a0bc8~one gaming set	yes
+0832	S	t:1.bb953498~languages	yes
+0833	S	t:5.44b8e930~any one of	yes
+0834	S	t:1.ce7228f7~equipment	yes
+0835	S	t:6.21219f28+6.87c72e93~one gaming set	yes
+0836	S	hd:324d16e3~feature never tell	yes
+0837	S	t:50.e1aee102~odds and probability	yes
+0838	S	hd:4d839a76~suggested characteristics	yes
+0839	S	t:6.53951b20+6.f490e597~some gamble out	yes
+0840	L	tn:53a5d999:8:4f16b2c8:8193527c~d8 personality trait	yes	no	tables-flattened
+0841	L	tn:210b74a6:6:e9111f69:c69afd95~d6 ideal	yes	no	tables-flattened
+0842	L	tn:8608d018:6:c30a29c8:3587b4db~d6 bond	yes	no	tables-flattened
+0843	L	tn:415bcdd3:6:0ac754f1:38483573~d6 flaw	yes	no	tables-flattened
+0844	M				no selector
+0845	S	hs:324d16e3+4d839a76~feature never tell	yes
+0846	S	hd:d00085b1~gambler	yes
+0847	B	r:skill:1.568f2a88:phb:1.568f2a88~skill deception	link	words only	the app has no link of this kind
+0848	B	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	the app has no link of this kind
+0849	B	r:filter:2.0aa16d60:items:2.0aa16d60~filter gaming set	link	words only	the app has no link of this kind
+0850	L	r:item:2.bcac94f5:phb:2.bcac94f5~item fine clothes	link	words only	text-links-stripped
+0851	L	r:item:1.1a2509a4:phb:1.1a2509a4~item pouch	link	words only	text-links-stripped
+@background:house vadalis heir|efa	354d4f0c
+0852	M				summary of the list; no stored field holds it
+0853	S	t:2.bbd038e4~ability scores	yes
+0854	S	t:3.ee6962dd~constitution wisdom charisma	yes
+0855	S	t:1.cb3e92e1~feat	yes
+0856	S	t:3.5ed7d8ee~mark of handling	yes
+0857	S	t:2.c62a93df~skill proficiencies	yes
+0858	S	t:4.3e0e7e9a~animal handling and	yes
+0859	S	t:2.cb7f77ae~tool proficiencies	yes
+0860	S	in:cb7f77ae:t:2.978fb06a~herbalism kit	yes
+0861	S	t:1.ce7228f7~equipment	yes
+0862	S	t:6.2e81b890+6.5289d75a~choose a or	yes
+0863	S	hd:799d863b~house vadalis heir	yes
+0864	B	r:feat:3.5ed7d8ee:efa:3.5ed7d8ee~feat mark of handling	link	words only	the app has no link of this kind
+0865	B	r:skill:2.92951c9a:xphb:2.92951c9a~skill animal handling	link	words only	the app has no link of this kind
+0866	B	r:skill:1.a6563e8a:xphb:1.a6563e8a~skill nature	link	words only	the app has no link of this kind
+0867	L	r:item:2.978fb06a:xphb:2.978fb06a~item herbalism kit	link	words only	text-links-stripped
+0868	L	r:item:2.bcac94f5:xphb:2.bcac94f5~item fine clothes	link	words only	text-links-stripped
+0869	L	r:item:1.25999158:xphb:1.25999158~item net	link	words only	text-links-stripped
+@background:reconstructed runaway|pl	ccc595be
+0870	M				summary of the list; no stored field holds it
+0871	S	t:2.bbd038e4~ability scores	yes
+0872	S	t:3.71e505f2~strength constitution wisdom	yes
+0873	S	t:1.cb3e92e1~feat	yes
+0874	S	t:10.846f6cac~symbiotic being or	yes
+0875	S	t:2.c62a93df~skill proficiencies	yes
+0876	S	t:3.1d0301f5~athletics and medicine	yes
+0877	S	t:2.cb7f77ae~tool proficiencies	yes
+0878	S	in:cb7f77ae:t:5.08119174~smith's tools as	yes
+0879	S	t:1.ce7228f7~equipment	yes
+0880	S	t:38.46916683~choose a or	yes
+0881	S	hd:baf9967f~reconstructed runaway	yes
+0882	B	r:feat:2.01d5d721:rhw:2.01d5d721~feat symbiotic being	link	words only	the app has no link of this kind
+0883	B	r:filter:6.657a4bd6:feats:6.657a4bd6~filter dark gift feat	link	words only	the app has no link of this kind
+0884	B	r:skill:1.e49dc042:xphb:1.e49dc042~skill athletics	link	words only	the app has no link of this kind
+0885	B	r:skill:1.a1e5de1d:xphb:1.a1e5de1d~skill medicine	link	words only	the app has no link of this kind
+0886	L	r:item:2.b33dcb29:xphb:2.b33dcb29~item smith's tools	link	words only	text-links-stripped
+0887	L	r:item:2.d0c185ba:xphb:2.d0c185ba~item bullseye lantern	link	words only	text-links-stripped
+0888	L	r:item:1.0f37b45f:xphb:1.0f37b45f~item caltrops	link	words only	text-links-stripped
+0889	L	r:item:1.60b4a3d6:xphb:1.60b4a3d6~item chain	link	words only	text-links-stripped
+0890	L	r:item:1.61dc7ec7:xphb:1.61dc7ec7~item crowbar	link	words only	text-links-stripped
+0891	L	r:item:2.b2fe6a9a:xphb:2.b2fe6a9a~item grappling hook	link	words only	text-links-stripped
+0892	L	r:item:1.c338713b:xphb:1.c338713b~item oil	link	words only	text-links-stripped
+@background:vampire devotee|abh	8660b8ad
+0893	M				summary of the list; no stored field holds it
+0894	S	t:2.bbd038e4~ability scores	yes
+0895	S	t:3.c4bac2c7~strength constitution charisma	yes
+0896	S	t:1.cb3e92e1~feat	yes
+0897	S	t:2.ce038181~vampire's plaything	yes
+0898	S	t:2.c62a93df~skill proficiencies	yes
+0899	S	t:3.6a6d38f8~persuasion and stealth	yes
+0900	S	t:2.1a0d3d86~tool proficiency	yes
+0901	S	in:1a0d3d86:t:2.8fa0bf1a~cook's utensils	yes
+0902	S	t:1.ce7228f7~equipment	yes
+0903	S	t:26.ab8d16eb~choose a or	yes
+0904	S	hd:d238adf7~vampire devotee	yes
+0905	B	r:feat:2.ce038181:abh:2.ce038181~feat vampire's plaything	link	words only	the app has no link of this kind
+0906	B	r:skill:1.c8e931a6:xphb:1.c8e931a6~skill persuasion	link	words only	the app has no link of this kind
+0907	B	r:skill:1.3752237c:xphb:1.3752237c~skill stealth	link	words only	the app has no link of this kind
+0908	L	r:item:2.8fa0bf1a:xphb:2.8fa0bf1a~item cook's utensils	link	words only	text-links-stripped
+0909	L	r:item:2.bcac94f5:xphb:2.bcac94f5~item fine clothes	link	words only	text-links-stripped
+0910	L	r:item:2.919939ed:xphb:2.d235b3ba~item glass bottles	link	words only	text-links-stripped
+0911	L	r:item:2.cf6efda2:xphb:2.cf6efda2~item healer's kit	link	words only	text-links-stripped
+0912	L	r:item:1.2e78840b:xphb:1.2e78840b~item perfume	link	words only	text-links-stripped
+0913	L	r:item:1.6bf0ef3b:xphb:1.6bf0ef3b~item lamp	link	words only	text-links-stripped
+0914	L	r:item:1.c338713b:xphb:1.c338713b~item oil	link	words only	text-links-stripped
+0915	L	r:item:1.16736f59:xphb:1.16736f59~item waterskin	link	words only	text-links-stripped
+@background:witchlight hand|wbtw	33320532
+0916	M				summary of the list; no stored field holds it
+0917	S	t:2.c62a93df~skill proficiencies	yes
+0918	S	t:4.6bc8394d~performance sleight of	yes
+0919	S	t:2.cb7f77ae~tool proficiencies	yes
+0920	S	t:8.8540f0d5~disguise kit or	yes
+0921	S	t:1.bb953498~languages	yes
+0922	S	t:4.b7ef9e72~one of your	yes
+0923	S	t:1.ce7228f7~equipment	yes
+0924	S	t:34.3e6cb3e7~a disguise kit	yes
+0925	S	hd:dde52a78~feature carnival fixture	yes
+0926	S	t:6.d859372e+6.0e75b02e~the witchlight carnival	yes
+0927	S	hd:7a094229~carnival companion	yes
+0928	S	t:63.9d2e6e28~over the years	yes
+0929	S	t:34.bea67b07~the dm can	yes
+0930	L	tn:ba266027:8:cc9f843b:48d502f1~d8 companion	yes	no	tables-flattened
+0931	M				no selector
+0932	S	hd:f9e52db5~character traits	yes
+0933	S	t:6.8c57e1c7+6.f3f6c0b3~as the players	yes
+0934	S	t:6.8ff6cef6+6.ed09c583~these tables while	yes
+0935	L	tn:148c76fd:8:9537ae3c:3ca8fcc6~d8 trait	yes	no	tables-flattened
+0936	L	tn:b2496a98:8:a3d2828c:eb27cd1b~d8 ideal	yes	no	tables-flattened
+0937	L	tn:763c580a:8:4bc63075:3dc6f411~d8 bond	yes	no	tables-flattened
+0938	L	tn:969f4ff9:8:24e660d1:bd099979~d8 flaw	yes	no	tables-flattened
+0939	M				no selector
+0940	S	hs:dde52a78+7a094229+f9e52db5~feature carnival fixture	yes
+0941	S	hd:ab8f4e9d~witchlight hand	yes
+0942	B	r:skill:1.aece8ca5:phb:1.aece8ca5~skill performance	link	words only	the app has no link of this kind
+0943	B	r:skill:3.ac434e63:phb:3.ac434e63~skill sleight of hand	link	words only	the app has no link of this kind
+0944	L	r:item:2.216f27aa:phb:2.216f27aa~item disguise kit	link	words only	text-links-stripped
+0945	B	r:filter:2.955e2796:items:2.955e2796~filter musical instrument	link	words only	the app has no link of this kind
+0946	L	r:item:2.216f27aa:phb:2.216f27aa~item disguise kit	link	words only	text-links-stripped
+0947	B	r:filter:2.955e2796:items:2.955e2796~filter musical instrument	link	words only	the app has no link of this kind
+0948	L	r:item:2.08d01559:phb:1.9766c891~item costume	link	words only	text-links-stripped
+0949	L	r:item:2.1fa5b804:wbtw:2.48e16355~item feywild trinkets	link	words only	text-links-stripped
+0950	L	r:item:1.1a2509a4:phb:1.1a2509a4~item pouch	link	words only	text-links-stripped
+0951	L	r:creature:3.8a379828:wbtw:2.ab8f4e9d~creature witchlight hand	link	words only	text-links-stripped
+0952	B	r:adventure:2.7a1d60c5:wbtw:2.7a1d60c5~adventure chapter 1	link	words only	the app has no link of this kind
+0953	B	r:book:2.9e34a445:mm:2.9e34a445~book monster manual	link	words only	the app has no link of this kind
+0954	L	r:creature:2.8dcc0a63:mm:2.8dcc0a63~creature blink dog	link	words only	text-links-stripped
+0955	L	r:creature:1.81e2581c:mm:1.81e2581c~creature sprite	link	words only	text-links-stripped
+0956	B	r:book:2.fc020216:phb:2.fc020216~book player's handbook	link	words only	the app has no link of this kind
+0957	L	r:creature:2.c62ebcb4:wbtw:2.c62ebcb4~creature mister witch	link	words only	text-links-stripped
+0958	L	r:creature:2.0fc7f54b:wbtw:2.0fc7f54b~creature mister light	link	words only	text-links-stripped
+@feat:archery|xphb	ac162a56
+0959	S	t:6.b239ddb3+6.63404ad0~you gain a	yes
+0960	S	hd:c863a021~archery	yes
+0961	M				paraphrase
+0962	M				paraphrase
+@feat:keenness of the stone giant|bgg	b99184fc
+0963	S	t:6.2857e4aa+6.0fa57bc8~you've manifested the	yes
+0964	M				summary of the list; no stored field holds it
+0965	S	t:2.af14d630~cavernous sight	yes
+0966	S	t:6.e9de296d+6.f2ec76d0~you gain darkvision	yes
+0967	S	t:2.4e1cf93e~stone throw	yes
+0968	S	t:106.6e73d692~as a bonus	yes
+0969	M				no selector
+0970	S	hd:e1744f5d~keenness of the	yes
+0971	M				paraphrase
+0972	M				no selector
+0973	M				paraphrase; no passage of the book can be picked for it mechanically
+0974	B	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	the app has no link of this kind
+@feat:skilled|xphb	818c62ad
+0975	S	t:14.dc896b84~you gain proficiency	yes
+0976	S	hd:76d8a36e~repeatable	yes
+0977	S	t:8.e4745212~you can take	yes
+0978	M				no selector
+0979	S	hd:5ee038b7~skilled	yes
+0980	M				paraphrase
+0981	M				paraphrase; no passage of the book can be picked for it mechanically
+0982	B	r:table:3.533f3de8:xphb:1.6556dc9f~table skills	link	words only	the app has no link of this kind
+0983	B	r:filter:1.ef46255c:items:1.ef46255c~filter tools	link	words only	the app has no link of this kind
+@optionalFeature:call of the void|wow	3a061736
+0984	S	t:6.1af1e307+6.671ae00b~when you cast	yes
+0985	S	hd:e47c69e0~quick attack	yes
+0986	S	t:6.a4eadc94+6.cfc5359b~as a bonus	yes
+0987	S	hd:42c6e954~your spell attack	yes
+0988	S	t:10.74864c05~the familiar uses	yes
+0989	S	hd:500c89fa~shadow shield	yes
+0990	S	t:6.4f991894+6.7dc4ae12~when your voidwalker	yes
+0991	M				no selector
+0992	S	hs:e47c69e0+42c6e954+500c89fa~quick attack your	yes
+0993	S	hd:c15b7bd5~call of the	yes
+0994	M				paraphrase; no passage of the book can be picked for it mechanically
+0995	M				no selector
+0996	M				no selector
+0997	L	r:spell:2.c2d48a39:xphb:2.c2d48a39~spell find familiar	link	words only	text-links-stripped
+0998	B	r:optfeature:4.2e327fd9:wow:4.2e327fd9~optfeature pact of the	link	words only	the app has no link of this kind
+0999	L	r:creature:2.201a55ee:wow:2.201a55ee~creature fel imp	link	words only	text-links-stripped
+1000	L	r:creature:1.8ef9108d:wow:1.8ef9108d~creature voidwalker	link	words only	text-links-stripped
+1001	B	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	the app has no link of this kind
+1002	B	r:action:1.4595b8fd:xphb:1.4595b8fd~action attack	link	words only	the app has no link of this kind
+1003	B	r:variantrule:1.2925b92a:xphb:1.2925b92a~variantrule reaction	link	words only	the app has no link of this kind
+1004	B	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	the app has no link of this kind
+@optionalFeature:otherworldly leap|xphb	78ef3048
+1005	S	t:11.7e3d4f68~you can cast	yes
+1006	S	hd:f03e31c6~otherworldly leap	yes
+1007	M				paraphrase; no passage of the book can be picked for it mechanically
+1008	M				no selector
+1009	M				no selector
+1010	L	r:spell:1.a73f5c0d:xphb:1.a73f5c0d~spell jump	link	words only	text-links-stripped
+@optionalFeature:stone rune|tce	883fff15
+1011	S	t:6.ef12092d+6.b0021e52~this rune's magic	yes
+1012	S	t:106.e901cf2a~in addition when	yes
+1013	M				no selector
+1014	S	hd:3b51cc66~stone rune	yes
+1015	M				no selector
+1016	S	t:28.d75d83c2~while wearing or	yes
+1017	B	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	the app has no link of this kind
+1018	B	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	the app has no link of this kind
+1019	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	text-links-stripped
+1020	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	text-links-stripped

@@ -538,7 +538,8 @@ test("Cancelling Back keeps the unsaved draft and leaves the tab history availab
   expect(pane(1).getByRole("button", { name: "Forward" })).toBeEnabled();
 });
 
-test("E20: Cancel on a leave question that replaced an earlier one returns focus to the editor, as a single question does.", async () => {
+/** Types " Mine." into Overview's editor; every note address answers with text naming its own path. */
+async function editOverview() {
   const user = userEvent.setup();
   server.use(
     treeResponse(),
@@ -553,6 +554,11 @@ test("E20: Cancel on a leave question that replaced an earlier one returns focus
   await user.click(edit);
   const text = screen.getByRole("textbox", { name: "Note text" });
   await user.type(text, " Mine.");
+  return { user, text };
+}
+
+test("E20: Cancel on a leave question that replaced an earlier one returns focus to the editor, as a single question does.", async () => {
+  const { user, text } = await editOverview();
   expect(text).toHaveFocus();
 
   // A single question first, as the baseline.
@@ -574,20 +580,7 @@ test("E20: Cancel on a leave question that replaced an earlier one returns focus
 });
 
 test("Cancel on a leave question asked by a note address followed from another page returns focus to the editor.", async () => {
-  const user = userEvent.setup();
-  server.use(
-    treeResponse(),
-    http.get("/api/notes/note", ({ request }) => {
-      const path = new URL(request.url).searchParams.get("path")!;
-      return json(noteDto(path, `Text of ${path}`));
-    }),
-  );
-  renderNotes(noteUrl(overview));
-  const edit = await screen.findByRole("button", { name: "Edit" });
-  await waitFor(() => expect(edit).toBeEnabled());
-  await user.click(edit);
-  const text = screen.getByRole("textbox", { name: "Note text" });
-  await user.type(text, " Mine.");
+  const { user, text } = await editOverview();
 
   await go("/compendium?section=items");
   // A browser takes focus off the hidden Notes page; jsdom does not.

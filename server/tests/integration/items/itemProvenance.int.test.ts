@@ -142,6 +142,20 @@ test('resetting an edited imported item restores the official version and leaves
   expect(reset.gm).toMatchObject({ locallyEdited: false, hidden: true });
 });
 
+test('ordinary re-import preserves custom effects on homebrew and edited catalog items', async () => {
+  const { send, create, read, id } = await setup();
+  const effects = [{ kind: 'saves', bonus: 2 }] as const;
+  const local = await create(homebrew({ details: { effects: [...effects] } }));
+  const blade = await read(id('Stonemaker Blade|HB'));
+  await send('put', `/items/${blade.id}`, {
+    ...asInput(blade), details: { ...blade.details, effects },
+  }).expect(200);
+
+  await reimport({ revision: 'revised-effects' });
+  expect((await read(local.id)).details.effects).toEqual(effects);
+  expect((await read(blade.id)).details.effects).toEqual(effects);
+});
+
 test('an import refreshes the official version of an edited item, which a reset then applies', async () => {
   const { send, read, id } = await setup();
   const bladeId = id('Stonemaker Blade|HB');

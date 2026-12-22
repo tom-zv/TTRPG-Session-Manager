@@ -1,4 +1,4 @@
-import { GmReaderContext } from "./ui/gmReader.js";
+import { GmReaderContext, PlayerReaderContext } from "./ui/gmReader.js";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { GiCampfire } from "react-icons/gi";
 import { LuCoffee } from "react-icons/lu";
@@ -51,6 +51,8 @@ export type PcSheetFrameProps = {
   headerAction?: ReactNode;
   /** Host notice under the header, e.g. a load error or stale warning. */
   notice?: ReactNode;
+  /** Host content after the open tab, at the end of the reading page. */
+  footer?: ReactNode;
   variant?: "full" | "quick";
   /** The GM's encounter reader: compact Play with sticky saves and typed pool amounts. */
   gmReader?: boolean;
@@ -321,14 +323,30 @@ function QuickHeader({ quickVitals, headerAction, identitySwitch }: { quickVital
         <span>HP <strong>{vitals.currentHp} / {vitals.maxHp}</strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC {vitals.ac}</span>
       </>)}
       <span className={styles.boardHint}>Change HP on the board.</span>
-      <InspirationToggle short />
       {headerAction}
     </header>
-    {/* Below the pinned switch, so conditions scroll away with the sheet and leave the reading height. */}
-    <div className={styles.playerStatus}><StatusChips sheet={sheet} quick={vitals} /></div>
     </>
   );
+}
 
+/** The player quick sheet's conditions and Inspiration: below the pinned tabs, so they scroll away with the sheet. */
+function PlayerStatus({ quickVitals }: { quickVitals?: PcQuickVitals }) {
+  const { sheet } = usePcSheetAdapter();
+  const combat = sheet.context.authority.kind === "live" ? sheet.context.authority.combat : undefined;
+  const vitals = quickVitals ?? {
+    currentHp: sheet.vitals.currentHp, maxHp: sheet.vitals.maxHp, tempHp: sheet.vitals.tempHp, ac: sheet.calculated.ac.total,
+    conditions: [...sheet.vitals.conditions.map(entry => entry.name), ...(combat?.conditions ?? []).map(entry => entry.name)],
+    exhaustion: sheet.vitals.exhaustion,
+    concentrating: combat?.isConcentrating ?? false,
+    reactionUsed: combat?.reactionUsed ?? false,
+    deathSaves: combat ? { successes: combat.deathSaveSuccesses, failures: combat.deathSaveFailures } : undefined,
+  };
+  return (
+    <div className={styles.playerStatus}>
+      <StatusChips sheet={sheet} quick={vitals} />
+      <InspirationToggle short />
+    </div>
+  );
 }
 
 /**
@@ -355,7 +373,7 @@ function ReconcileNotice() {
 
 /** Header, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
-  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, identitySwitch, liveEncounterName, unavailable,
+  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, identitySwitch, liveEncounterName, unavailable, footer,
 }: PcSheetFrameProps) {
   const rootRef = useRef<HTMLElement>(null);
   const layout = usePcSheetLayout(rootRef, variant === "quick" ? layoutOverride ?? "compact" : layoutOverride);
@@ -366,15 +384,19 @@ export function PcSheetFrame({
     const header = article?.querySelector(":scope > header");
     if (!article || !header || variant !== "quick" || gmReader || typeof ResizeObserver === "undefined") return;
     const tabs = article.querySelector(':scope > [role="tablist"]');
+    const line = article.querySelector(":scope > [data-pinned-notice]");
     const publish = () => {
       const height = header.getBoundingClientRect().height;
+      const rows = height + (tabs?.getBoundingClientRect().height ?? 0);
       article.style.setProperty("--pc-sheet-header", `${height}px`);
-      article.style.setProperty("--pc-sheet-pinned", `${height + (tabs?.getBoundingClientRect().height ?? 0)}px`);
+      article.style.setProperty("--pc-sheet-rows", `${rows}px`);
+      article.style.setProperty("--pc-sheet-pinned", `${rows + (line?.getBoundingClientRect().height ?? 0)}px`);
     };
     publish();
     const observer = new ResizeObserver(publish);
     observer.observe(header);
     if (tabs) observer.observe(tabs);
+    if (line) observer.observe(line);
     return () => observer.disconnect();
   });
   const { sheet } = usePcSheetAdapter();
@@ -460,18 +482,24 @@ export function PcSheetFrame({
     }
   };
 
+  const playerReader = quick && !gmReader;
   return (
     <GmReaderContext.Provider value={gmReader}>
+    <PlayerReaderContext.Provider value={playerReader}>
     <PcSheetStatusContext.Provider value={status}>
       <PcCommandScope>
         <PcSheetContainerContext.Provider value={container}>
           <PcSheetFrameStateContext.Provider value={frameState}>
-            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-quick={variant === "quick" || undefined} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} aria-label={`${(!gmReader && quickVitals?.displayName) || sheet.entity.name} character sheet`}>
+            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-quick={variant === "quick" || undefined} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} data-player-reader={playerReader || undefined} aria-label={`${(!gmReader && quickVitals?.displayName) || sheet.entity.name} character sheet`}>
               {quick ? <QuickHeader quickVitals={quickVitals} headerAction={headerAction} identitySwitch={identitySwitch} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
-              {notice && <div className={styles.notice}>{notice}</div>}
+              {notice && !playerReader && <div className={styles.notice}>{notice}</div>}
               <ReconcileNotice />
               {!tabbed ? (
-                <div className={styles.panel}>{panelFor("play")}</div>
+                <>
+                  {notice && playerReader && <div className={styles.playerNotice} data-pinned-notice>{notice}</div>}
+                  {playerReader && <PlayerStatus quickVitals={quickVitals} />}
+                  <div className={styles.panel}>{panelFor("play")}</div>
+                </>
               ) : (
                 <>
                   <div className={styles.tablist} role="tablist" aria-label="Character sheet sections">
@@ -495,6 +523,8 @@ export function PcSheetFrame({
                       </button>
                     ))}
                   </div>
+                  {notice && playerReader && <div className={styles.playerNotice} data-pinned-notice>{notice}</div>}
+                  {playerReader && <PlayerStatus quickVitals={quickVitals} />}
                   <div
                     id={`${baseId}-panel-${activeTab}`}
                     role="tabpanel"
@@ -505,12 +535,14 @@ export function PcSheetFrame({
                   </div>
                 </>
               )}
+              {footer}
               <div role="status" aria-live="polite" className="visually-hidden">{announcement}</div>
             </article>
           </PcSheetFrameStateContext.Provider>
         </PcSheetContainerContext.Provider>
       </PcCommandScope>
     </PcSheetStatusContext.Provider>
+    </PlayerReaderContext.Provider>
     </GmReaderContext.Provider>
   );
 }

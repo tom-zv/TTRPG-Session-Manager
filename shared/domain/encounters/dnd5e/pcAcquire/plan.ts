@@ -1,0 +1,520 @@
+import type { PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
+import { ABILITY_KEYS } from "../playerCharacter.js";
+import { isPcMasteryChoice } from "../pcMastery.js";
+import { pcWalkingMark } from "../pcSheet.js";
+import {
+  PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, type PcTrainingCategory,
+  pcTrainingIdentity, type PcTrainingList, pcTypedAnswer, pcTypedTraining,
+} from "../pcTraining.js";
+import {
+  abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
+  pcGrantClassId, pcOriginAt, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
+} from "./origins.js";
+import { pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark } from "./marks.js";
+import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
+import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, spellGroup, spellLine, type SpellOffer, spellOffered } from "./casting.js";
+import { pcDefenseValue, pcTraitLabel, readTrait, sameTrait, titleCase, type Trait } from "./traits.js";
+import {
+  autoPicked, type Branched, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcChoiceDefinition, pcReplacedByCustom,
+  selectedBranches, visibleTargets,
+} from "./branches.js";
+import { pcParentGrants, speciesReplaced } from "./lineage.js";
+import { pcAbilityAward } from "./scores.js";
+import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
+
+// ─── Acquiring catalog options ────────────────────────────────────────────────
+// A character keeps a snapshot of what it acquires. resolveAcquirePlan lists what one option adds to
+// a build, for the client's preview and again on the server, which applies only the confirmed lines.
+// refreshPcOrigin brings one held origin up to its option's current version.
+
+const signed = (amount: number) => amount >= 0 ? `+${amount}` : String(amount);
+
+/**
+ * The training the build's owners claim (design §1), by `pcTrainingMark` (`skill:perception`, `expertise.skill:stealth`,
+ * `save:wis`, `tool:lute`): each linked owner's reached plan lines with its stored answers except the lines it marks
+ * `prior.`, each owner's `claim.` marks, and a background's custom skills and tools. `only` limits the owners read. `incomplete` when an owner's
+ * option is not in `options`.
+ */
+export function pcTrainingClaims(
+  build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>, only?: (owner: PcTrainingOwner) => boolean,
+): { identities: Set<string>; incomplete: boolean } {
+  const identities = new Set<string>();
+  let incomplete = false;
+  const characterLevel = Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
+  if (!only || (build.background && only(pcTrainingOwners(build).find(owner => owner.ref === "background")!))) {
+    build.background?.custom?.skills?.forEach(skill => identities.add(`skill:${skill}`));
+    build.background?.custom?.tools?.forEach(tool => identities.add(pcTrainingIdentity("tool", tool)));
+  }
+  for (const owner of pcTrainingOwners(build)) {
+    const { origin, classId, featureId, selections } = owner;
+    if (only && !only(owner)) continue;
+    pcClaimedTraining(origin).forEach(identity => identities.add(identity));
+    if (origin.catalogId === undefined) continue;
+    const option = options.get(origin.catalogId);
+    if (!option) {
+      incomplete = true;
+      continue;
+    }
+    const prior = pcPriorTraining(origin);
+    const { lines } = resolveAcquirePlan(option, { build, characterLevel, classId, featureId, selections, answered: true });
+    for (const { key, apply } of lines) {
+      const identity = pcTrainingMark(apply);
+      if (identity !== undefined && !prior.has(pcLineMark(key))) identities.add(identity);
+    }
+  }
+  return { identities, incomplete };
+}
+
+/**
+ * What an option adds to a build, in the order it is applied. A line the build already satisfies is
+ * marked `alreadyPresent`, so levelling up is the same call with the next class level.
+ */
+export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcquireContext): PcAcquirePlan {
+  const { build, entity } = context;
+  const { metadata } = option;
+  const entry = owningClass(option, context);
+  const classLevel = context.classLevel ?? entry?.level;
+  const limit = CLASS_KINDS.includes(option.kind) && classLevel !== undefined ? classLevel : context.characterLevel;
+  const reached = (level: number | undefined) => level === undefined || level <= limit;
+  const owner = pcAcquireOwner(option, context);
+  const held = ownerFeature(build, owner);
+  const selections = context.selections ?? held?.choices ?? [];
+  const spellAnswers = [...selections, ...storedAnswers(option, context)];
+  const lines = new Map<string, PcAcquireLine>();
+  const add = (kind: PcAcquireLine["kind"], detail: string, label: string, line: {
+    apply?: PcBuildPatch; present?: boolean; unticked?: PcAcquireLine["unticked"]; level?: number;
+  }) => {
+    const key = `${option.id}:${kind}:${detail}`;
+    if (lines.has(key)) return;
+    lines.set(key, {
+      key, kind, label, ...(line.apply ? { apply: line.apply } : {}), ...(line.level !== undefined ? { level: line.level } : {}),
+      ...(line.present ? { alreadyPresent: true } : line.unticked ? { unticked: line.unticked } : {}),
+    });
+  };
+  const choices = pcAcquireChoices(option, context);
+
+  // A class or subclass plan counts its own class's copies, so another class's copy of a shared option
+  // does not stand in for this one's. A copy without a class link counts for every class.
+  const grantClass = isPcOriginKind(option.kind) ? entry?.id : held?.classId;
+  const heldCount = (id: number, planClass: PcClassId | undefined) => build.features.filter(feature => feature.source.catalogId === id
+    && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
+  const seen = new Map<number, number>();
+  const addFeature = (target: { id: number; name: string; kind: PcCatalogKind }, level: number | undefined, choice?: string) => {
+    // A pick is released by its owner and choice. Another answer's copy cannot satisfy it.
+    let detail: string;
+    let present: boolean;
+    if (choice !== undefined) {
+      detail = `choice.${choice}.${target.id}`;
+      present = build.features.some(feature => feature.source.catalogId === target.id
+        && feature.from?.choice === choice && feature.from.ref === owner);
+    } else {
+      const nth = (seen.get(target.id) ?? 0) + 1;
+      seen.set(target.id, nth);
+      detail = nth > 1 ? `${target.id}.${nth}` : String(target.id);
+      present = heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass)) >= nth;
+    }
+    add("feature", detail, target.name, {
+      apply: { kind: "feature", optionId: target.id, name: target.name, optionKind: target.kind, ...(level !== undefined ? { level } : {}) },
+      present, level,
+    });
+  };
+  if (!isPcOriginKind(option.kind)) {
+    add("feature", String(option.id), option.name, {
+      apply: { kind: "feature", optionId: option.id, name: option.name, optionKind: option.kind, ...(option.level !== undefined ? { level: option.level } : {}) },
+      present: owner !== undefined, level: option.level,
+    });
+  }
+
+  if (option.kind === "class" && entry) {
+    const rulesHeld = hasRules(entry, "spellcasting", metadata.spellcasting);
+    if (metadata.hitDie) {
+      const { faces } = metadata.hitDie;
+      add("hitDie", "class", `Hit Die d${faces}`, { apply: { kind: "hitDie", hitDie: faces }, present: entry.hitDie === faces || rulesHeld });
+    }
+    add("classRules", "class", `${option.name} rules`, {
+      apply: { kind: "classRules", block: "spellcasting", ...(metadata.spellcasting ? { spellcasting: metadata.spellcasting } : {}) }, present: rulesHeld,
+    });
+  }
+  if (option.kind === "subclass" && entry && metadata.spellcasting) {
+    add("classRules", "subclass", `${option.name} spellcasting`, {
+      apply: { kind: "classRules", block: "subclassSpellcasting", spellcasting: metadata.spellcasting },
+      present: hasRules(entry, "subclassSpellcasting", metadata.spellcasting),
+    });
+  }
+
+  // Saving throws and full proficiencies come from the starting class only.
+  const starting = isStartingClass(option, build, entry);
+  // A saving throw names its exact code or ability, and keeps the level it arrives at, as every other line (02-R3, R12).
+  const addSave = (value: string, detail = value, level?: number) => {
+    const ability = pcSaveOf(value);
+    if (ability) add("save", detail, `${ability.toUpperCase()} saving throws`, {
+      apply: { kind: "save", ability }, present: ["proficient", "expertise"].includes(build.saves[ability]?.rank ?? ""), level,
+    });
+  };
+  const addSkill = (value: string, detail = value, level?: number) => {
+    const skill = skillOf(value);
+    if (skill) add("skill", detail, titleCase(skill), {
+      apply: { kind: "skill", skill }, present: ["proficient", "expertise"].includes(build.skills[skill]?.rank ?? ""), level,
+    });
+  };
+  const addExpertise = (skill: PcSkill, detail: string, level?: number) => add("skill", detail, `${titleCase(skill)} Expertise`, {
+    apply: { kind: "skill", skill, rank: "expertise" }, present: build.skills[skill]?.rank === "expertise", level,
+  });
+  /** `value` is the name written to the list; `key` the value's stable key when it has one (a typed answer), which identifies it. */
+  const addTraining = (list: PcTrainingList, value: string, detail: string, level?: number, rank?: "expertise", key = value) => add("training", detail, rank ? `${value} Expertise` : value, {
+    apply: { kind: "training", list, value, ...(rank ? { rank } : {}) },
+    present: rank ? list === "tools" && pcHoldsExpertise(build, "tool", key)
+      : build.training[list].some(known => pcHeldIdentity(list, known) === pcHeldIdentity(list, key)),
+    level,
+  });
+  /** One training value into its destination, at its rank (Expertise after the proficiency). */
+  const addTo = (category: PcTrainingCategory, value: string, label: string, detail: string, level?: number, rank?: PcCatalogProficiency["rank"]) => {
+    if (category === "save") return addSave(value, detail, level);
+    if (category === "skill") {
+      const skill = skillOf(value);
+      if (!skill) return;
+      if (rank !== "expertise" || !grantedInPlan("skill", skill)) addSkill(skill, detail, level);
+      if (rank === "expertise") addExpertise(skill, `${detail}.expertise`, level);
+      return;
+    }
+    const list = PC_TRAINING_LISTS[category];
+    if (rank !== "expertise" || !grantedInPlan("tool", value)) addTraining(list, label, detail, level, undefined, value);
+    if (rank === "expertise" && category === "tool") addTraining(list, label, `${detail}.expertise`, level, "expertise", value);
+  };
+  /** Whether an earlier line of this plan gives this training (a fixed grant before the choice that needs it). */
+  const grantedInPlan = (category: PcTrainingCategory, value: string) => {
+    const identity = pcTrainingIdentity(category, value);
+    return [...lines.values()].some(({ apply }) => (apply?.kind === "skill" && !apply.rank && `skill:${apply.skill}` === identity)
+      || (apply?.kind === "save" && `save:${apply.ability}` === identity)
+      || (apply?.kind === "training" && !apply.rank && pcHeldIdentity(apply.list, apply.value) === identity));
+  };
+  const holds = (category: PcTrainingCategory, value: string) => pcHoldsTraining(build, category, value) || grantedInPlan(category, value);
+  const addProficiency = ({ kind, value, label, rank }: PcCatalogProficiency) =>
+    addTo(kind, value, label, kind === "save" || kind === "skill" ? value : `${kind}.${value}`, undefined, rank);
+  if (starting) metadata.savingThrows?.forEach(value => addSave(value));
+  if (option.kind === "class") (starting ? metadata.startingProficiencies : metadata.multiclassProficiencies)?.forEach(addProficiency);
+  // A background's custom part stands in for its standard one: the replaced lines are not offered.
+  const custom = backgroundCustomOf(option, build);
+  // Only the selected alternative's grants (14b), and a species' grants its lineage does not replace.
+  const selected = selectedBranches(option, context);
+  const replaced = option.kind === "species" ? speciesReplaced(option, context) : new Set<string>();
+  const parentGrants = replaced.size > 0 ? pcParentGrants(option) : undefined;
+  const kept = <T extends Branched>(list: readonly T[] | undefined, ids?: readonly { id: string }[]) =>
+    (list ?? []).filter((entry, index) => inSelected(selected)(entry) && !(ids && replaced.has(ids[index].id)));
+  kept(metadata.proficiencies, parentGrants?.proficiencies)
+    .filter(({ kind }) => !(kind === "skill" && custom?.skills) && !(kind === "tool" && custom?.tools)).forEach(addProficiency);
+
+  const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
+  for (const [mode, distance] of Object.entries(metadata.speeds ?? {})) {
+    // A species or lineage sets the walking speed once and marks it (`speed.walk.<distance>`), so a raised
+    // or typed speed is not lowered on later opens while a Compendium speed change offers the new value once.
+    const exact = mode === "walk" && (option.kind === "species" || option.kind === "lineage");
+    const current = entity?.speeds[mode];
+    const mark = exact ? `speed.walk.${distance}` : undefined;
+    add("speed", mode, `${titleCase(mode)} speed ${distance} ft.`, {
+      apply: { kind: "speed", mode, distance },
+      present: mark !== undefined ? applied.includes(mark) || current === distance : current !== undefined && current >= distance,
+    });
+  }
+  // A speed equal to the walking speed is a relation the sheet derives while the line's mark is held (08).
+  for (const relation of metadata.walkingSpeeds ?? []) {
+    const barred = relation.restriction === "noHeavyArmor" ? "heavy armor" : relation.restriction ? "medium or heavy armor" : undefined;
+    add("speed", `${relation.mode}.walking`, `${titleCase(relation.mode)} speed equal to walking speed${barred ? ` (not in ${barred})` : ""}`, {
+      apply: { kind: "speed", mode: relation.mode, relativeTo: "walk", ...(relation.restriction ? { restriction: relation.restriction } : {}) },
+      present: applied.includes(pcWalkingMark(relation)),
+    });
+  }
+  const traits = applied.flatMap(readTrait);
+  const addTrait = (apply: Trait, detail: string, level?: number) => {
+    if (apply.grantId && replaced.has(apply.grantId)) return;
+    add(apply.kind, detail, pcTraitLabel(apply), { apply, present: traits.some(entry => sameTrait(entry, apply)), level });
+  };
+  for (const [sense, distance] of Object.entries(metadata.senses ?? {})) addTrait({ kind: "sense", sense, distance }, `${sense}.${distance}`);
+  for (const [index, effect] of (metadata.senseEffects ?? []).entries()) {
+    const grantId = effect.grantId ?? `${effect.sense}-${effect.mode}-${index + 1}`;
+    addTrait({ kind: "sense", ...effect, grantId }, `${grantId}.${effect.distance}`);
+  }
+  for (const [index, grant] of (metadata.defenses ?? []).entries()) {
+    if (inSelected(selected)(grant)) addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${index + 1}`);
+  }
+
+  const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
+    apply: { kind: "abilityIncrease", ability, amount, mark }, present: applied.includes(mark), unticked: "abilityIncrease", level,
+  });
+  for (const ability of custom?.abilities ? [] : ABILITY_KEYS) {
+    const fixed = kept(metadata.abilityIncreases, parentGrants?.increases.length === metadata.abilityIncreases?.length ? parentGrants?.increases : undefined)
+      .filter(increase => abilityOf(increase.ability) === ability);
+    const amount = fixed.reduce((sum, increase) => sum + increase.amount, 0);
+    if (amount === 0) continue;
+    const mark = `fixed.${ability}`;
+    if (!context.answered && !applied.includes(mark) && entity && fixed.some(entry => entry.ceiling && entity.abilityScores[ability] + amount > entry.ceiling)) continue;
+    addIncrease(ability, amount, mark);
+  }
+
+  // Options offered by a choice are links of the option too, but only a pick grants one.
+  const offered = new Set(option.choices.flatMap(choice => "options" in choice ? choice.options.map(target => target.id) : []));
+  for (const reference of option.references) {
+    if (reference.relation !== "progression" && reference.relation !== "feature" && reference.relation !== "grant") continue;
+    if (custom?.feat !== undefined && reference.option.kind === "feat") continue;
+    const level = reference.level ?? (reference.relation === "grant" ? undefined : reference.option.level);
+    if (reached(level) && !offered.has(reference.option.id)) addFeature(reference.option, level);
+  }
+
+  const withClass = castsWithClass(option, entry);
+  const sources = withClass ? pcClassSpellSources(build, entry) : build.spellSources.filter(ownSource(option, owner));
+  // Number repeated grants within a package before filtering by level, so reaching a
+  // second copy cannot change the identity of one already held.
+  const repeats = new Map<string, Set<string>>();
+  const suggestions = (metadata.spellSuggestions ?? []).flatMap(suggestion => {
+    const { name, source, group, spellGrant, mode, level } = suggestion;
+    if (mode === "expanded") return [];
+    let detail = [group, name, source].filter(Boolean).join("|").toLowerCase();
+    if (spellGrant) {
+      detail = "grant." + pcSpellKey(spellGrant.groupId, name.toLowerCase(), source.toLowerCase());
+      const variants = repeats.get(detail) ?? new Set<string>();
+      // Deduplicate the same offer within this revision only. Keep payment out of the saved key.
+      const variant = JSON.stringify([mode, spellGrant.levelBasis, level, spellGrant.daily?.per]);
+      if (variants.has(variant)) return [];
+      repeats.set(detail, variants.add(variant));
+      if (variants.size > 1) detail += `.${variants.size}`;
+    }
+    return spellOffered(option, suggestion, selected, context, limit) ? [{ suggestion, detail }] : [];
+  });
+  const spellChoices = choices.filter(choice => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-"));
+  const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
+  const grantsCasting = withClass ? metadata.spellcasting !== undefined
+    : suggestions.length > 0 || spellChoices.length > 0 || castingChoice !== undefined
+      || (metadata.spellcasting !== undefined && !CLASS_KINDS.includes(option.kind));
+  if (grantsCasting) {
+    add("spellSource", withClass ? "class" : "own", `${option.name} spells`, {
+      apply: { kind: "spellSource" }, present: sources.some(source => !withClass || source.classId !== undefined),
+      unticked: castingChoice && !castingAbility(option, spellAnswers, castingChoice) ? "choice" : undefined,
+    });
+  }
+  const marks = pcSpellMarks(owner && pcOriginAt(build, owner));
+  const addSpell = (spell: PcGrantSpell, detail: string, offer: SpellOffer, unticked?: "choice") => {
+    const group = spellGroup(option, offer);
+    const ability = group && groupAbility(option, spellAnswers, group);
+    const grant = {
+      ...spell, ...(offer.level ? { level: offer.level } : {}), ...(offer.spellGrant ? { spellGrant: offer.spellGrant } : {}),
+      ...(group?.branch ? { branch: group.branch } : {}), ...(ability ? { ability } : {}),
+    };
+    const line = spellLine(`${option.id}:spell:${detail}`, grant);
+    const present = spell.choice && spell.spellId !== undefined && isPcBookChoice(pcChoiceDefinition(option, spell.choice))
+      ? pcBookChoiceOwns(marks, sources, spell.choice, spell.spellId)
+      : marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
+      || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
+        spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
+          : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
+    // A line's level places it on a Level stop: a slot grant's is a spell rank, so its line carries none.
+    const at = offer.spellGrant?.levelBasis === "slotLevel" ? undefined : offer.level;
+    add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
+  };
+  const packages = option.choices.some(choice => choice.key === "spell-package");
+  for (const { suggestion, detail } of suggestions) {
+    const { name, source, mode } = suggestion;
+    addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, detail, suggestion, packages ? "choice" : undefined);
+  }
+
+  const reservedExpertise = new Set<PcSkill>();
+  const reservedTools = new Set<string>();
+  const substitutes = new Set<string>();
+  for (const choice of choices) {
+    // A group's question makes no line of its own: open until answered, then its alternative's grants are the plan's.
+    if (isPcBranchChoice(choice.key)) {
+      if (!selected.has(choice.key.slice(PC_BRANCH_CHOICE.length))) add("feature", `choice.${choice.key}`, choice.label, { unticked: "choice", level: choice.level });
+      continue;
+    }
+    if (choice.kind === "manual") {
+      // A typed fallback answer is written to its destination, trimmed and checked (design §2). Other notes grant nothing.
+      if (choice.training) {
+        const { kind: category } = choice.training;
+        // Real, distinct values first, then the quota (09-R1): a repeat or a typo never uses up a place.
+        pcTypedAnswer(category, typedAnswers(choice, selections, owner ? pcOriginAt(build, owner) : undefined), choice.training.count).entries
+          .forEach(({ value, key }) => addTo(category, value, value, `choice.${choice.key}.${key}`, choice.level));
+      }
+      continue;
+    }
+    if (isCastingAbilityChoice(choice)) continue;
+    // A weapon mastery award (design §5) grants nothing: its picks are saved answers, checked by `pcMasteryIssue`, and
+    // never reach the training below. It stays open until it holds as many distinct offered kinds as it asks for.
+    if (isPcMasteryChoice(choice)) {
+      const kinds = new Set(selectionsOf(choice, selections).map(pick => pick.key).filter(key => choice.values.some(value => value.value === key)));
+      if (kinds.size < choice.count) add("training", `choice.${choice.key}`, choice.label, { unticked: "choice", level: choice.level });
+      continue;
+    }
+    // A substitute is asked only when the character already had its primary grant before this option gave it.
+    const primary = choice.kind === "proficiency" && choice.substituteFor ? substitutePrimary(option, choice.substituteFor) : undefined;
+    // A replay of stored answers (`answered`) keeps a substitute already taken after its trigger goes (15-R3). One the
+    // option's own grant closed was never taken.
+    if (choice.kind === "proficiency" && choice.substituteFor
+      && (!primary || (!substituteOpen(build, owner, primary) && !(context.answered && keptSubstitute(build, owner, primary) && selectionsOf(choice, selections).length > 0)))) continue;
+    if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
+    let picks = selectionsOf(choice, selections);
+    const at = (value: string | number) => `choice.${choice.key}.${value}`;
+    const saved = primary && context.saved?.find(answer => answer.key === choice.key)?.selections;
+    const replayed = choice.kind === "proficiency" && saved?.length === choice.count && picks.length === choice.count
+      && picks.every(pick => saved.some(entry => entry.key === pick.key));
+    /**
+     * A typed value's pick, by one rule for skill and proficiency choices (design §2, 02-R7, R11): only a real eligible
+     * answer counts, judged before this answer with what the plan gave earlier, and compared by its stable key, never its
+     * label. An answer already taken made its own value held, so only a new one is judged on what the character holds.
+     */
+    const takeTyped = (pick: PcFeatureChoiceSelection, value: PcCatalogValue, typed: { category: PcTrainingCategory; key: string }) => {
+      const identity = pcTrainingIdentity(typed.category, typed.key);
+      const judged = !context.answered && !replayed;
+      const has = holds(typed.category, typed.key);
+      if (judged && value.eligibility === "untrained" && has) return false;
+      // Expertise on a value the character lacks gives the proficiency first (design §2), unless it must be held already.
+      if (value.eligibility === "proficient" && !has) return false;
+      if (judged && value.rank === "expertise" && pcHoldsExpertise(build, typed.category, typed.key)) return false;
+      if (primary) {
+        // A substitute is a different value than its primary, untrained, and fills one slot.
+        if (identity === pcFixedIdentity(primary) || (judged && has) || substitutes.has(identity)) return false;
+        substitutes.add(identity);
+      }
+      addTo(typed.category, typed.key, value.label, at(pick.key), choice.level, value.rank === "expertise" ? "expertise" : undefined);
+      return true;
+    };
+    let kind: PcAcquireLine["kind"];
+    switch (choice.kind) {
+      case "skill":
+        kind = "skill";
+        picks = picks.filter(pick => {
+          const value = choice.values.find(entry => entry.value === pick.key);
+          const typed = value && pcTypedTraining(value);
+          if (typed) return typed.category === "skill" && takeTyped(pick, value!, typed);
+          if (value?.category !== undefined) return false;
+          addSkill(pick.key, at(pick.key), choice.level);
+          return true;
+        });
+        break;
+      case "expertise": {
+        kind = "skill";
+        // A skill this plan gives before the choice counts as held (a feat's own skill pick), unless another answer
+        // claims it, held or not (10cut-A3). A pick the
+        // character is not proficient in adds nothing and leaves the choice open. The request's own answers are judged
+        // in order: a skill an earlier Expertise choice of this plan took is taken (10cut-A3).
+        const granted = [...lines.values()].flatMap(line => line.apply?.kind === "skill" && !line.apply.rank ? [line.apply.skill] : []);
+        const eligible = pcExpertiseSkills(build, owner, [choice.key, ...selections.map(answer => answer.key)], granted);
+        reservedExpertise.forEach(skill => eligible.delete(skill));
+        picks = picks.filter(pick => {
+          const value = choice.values.find(entry => entry.value === pick.key);
+          const typed = value && pcTypedTraining(value);
+          if (value?.category !== undefined && !typed) return false;
+          // A tool at Expertise (PHB Rogue's thieves' tools): held or given earlier in this plan, not raised already.
+          if (typed?.category === "tool") {
+            const identity = pcTrainingIdentity("tool", typed.key);
+            if (!holds("tool", typed.key) || reservedTools.has(identity)) return false;
+            if (!context.answered && pcHoldsExpertise(build, "tool", typed.key)) return false;
+            addTraining("tools", value!.label, at(pick.key), choice.level, "expertise", typed.key);
+            reservedTools.add(identity);
+            return true;
+          }
+          const skill = skillOf(typed?.key ?? pick.key);
+          if (!skill || !eligible.has(skill)) return false;
+          addExpertise(skill, at(typed ? pick.key : skill), choice.level);
+          reservedExpertise.add(skill);
+          return true;
+        });
+        break;
+      }
+      case "proficiency":
+        kind = choice.values.length && choice.values.every(pcDefenseValue) ? "defense" : "training";
+        if (kind === "defense" && (picks.length > choice.count || new Set(picks.map(pick => pick.key)).size !== picks.length)) picks = [];
+        picks = picks.filter(pick => {
+          const value = choice.values.find(entry => entry.value === pick.key);
+          if (value && pcDefenseValue(value)) {
+            const { category } = value;
+            addTrait({ kind: "defense", category, value: value.value.slice(category.length + 1), choice: choice.key, branch: choice.branch }, at(pick.key), choice.level);
+            return true;
+          }
+          const typed = value && pcTypedTraining(value);
+          if (!typed) {
+            // An older untyped value goes where its choice says: a save to saves (07-F002), anything else to its list.
+            if (value?.category !== undefined || (!value && choice.values.length > 0)) return false;
+            const category = pcLegacyChoiceCategory(choice) ?? "tool";
+            if (category === "save") addSave(pick.key, at(pick.key), choice.level);
+            else if (category === "skill") addSkill(pick.key, at(pick.key), choice.level);
+            else addTraining(PC_TRAINING_LISTS[category], pick.label, at(pick.key), choice.level);
+            return true;
+          }
+          return takeTyped(pick, value!, typed);
+        });
+        break;
+      case "ability":
+      case "weightedAbility": {
+        kind = "abilityIncrease";
+        const answer = selections.find(entry => entry.key === choice.key);
+        const abilities = picks.map(pick => pcSaveOf(pick.key));
+        const weights = choice.kind === "weightedAbility" ? choice.distributions.find(distribution =>
+          distribution.length === picks.length && distribution.every((weight, i) => weight === picks[i].weight && (context.answered || weight === answer?.distribution?.[i]))
+          && (context.answered || answer?.distribution?.length === distribution.length)) : undefined;
+        const linked = choice.kind === "ability" && choice.linkedSave;
+        const amount = (i: number) => weights?.[i] ?? ("amount" in choice ? choice.amount : undefined) ?? 1;
+        // Judge the whole distribution before making either line. A stale or malformed answer leaves one open choice.
+        const complete = choice.kind === "weightedAbility" ? !!weights
+          : picks.length <= choice.count && !answer?.distribution && picks.every(pick => pick.weight === undefined);
+        const conflicting = !context.answered && pcAbilityAward(option, choice.key)
+          && selections.some(entry => !option.choices.some(definition => definition.key === entry.key));
+        const legal = complete && !conflicting && new Set(abilities).size === picks.length
+          && selections.filter(entry => entry.key === choice.key).length === 1
+          && abilities.every((ability, i) => ability && choice.values.some(value => value.value === picks[i].key)
+            && (context.answered || applied.includes(at(ability)) || (
+              !(linked === "untrained" && holds("save", ability))
+              && (!entity || !choice.ceiling || entity.abilityScores[ability] + amount(i) <= choice.ceiling)
+            )));
+        if (!legal) picks = [];
+        else abilities.forEach((ability, i) => {
+          if (!ability) return;
+          addIncrease(ability, amount(i), at(ability), choice.level);
+          if (linked) addSave(ability, at(ability), choice.level);
+        });
+        break;
+      }
+      case "spell":
+        kind = "spell";
+        picks.forEach(pick => {
+          const mode = choice.mode ?? /-(innate|prepared)-/.exec(choice.key)?.[1];
+          if (pick.spellId !== undefined) addSpell({ name: pick.label, spellId: pick.spellId, mode: mode === "innate" || mode === "prepared" ? mode : "known", choice: choice.key }, at(pick.spellId), choice);
+        });
+        break;
+      default:
+        kind = "feature";
+        // A feature already shows its picks. A class, species or background keeps none, so each becomes a feature.
+        if (!held && isPcOriginKind(option.kind)) picks.forEach(pick => {
+          if (pick.catalogId === undefined) return;
+          const target = "options" in choice ? choice.options.find(offer => offer.id === pick.catalogId) : undefined;
+          addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature") }, choice.level, choice.key);
+        });
+    }
+    const count = choice.kind === "weightedAbility" ? 1 : choice.count;
+    if (picks.length < count) add(kind, `choice.${choice.key}`, choice.label, { unticked: "choice", level: choice.level });
+  }
+
+  // The selected alternative's linked pick of exactly its visible targets comes with it, as a pick of its choice would.
+  if (!held && isPcOriginKind(option.kind)) {
+    for (const choice of option.choices) {
+      if (!autoPicked(choice) || !inSelected(selected)(choice) || !reached(choice.level) || (custom && pcReplacedByCustom(choice, custom))) continue;
+      for (const target of visibleTargets(choice)) addFeature(target, choice.level, choice.key);
+    }
+  }
+
+  for (const resource of metadata.resources ?? []) {
+    const { capacity } = resource;
+    const byClass = "by" in capacity && capacity.by === "classLevel";
+    // A table resource that starts at a later level joins the plan then.
+    if (capacity.kind === "table") {
+      const level = byClass ? classLevel : context.characterLevel;
+      if (level !== undefined && capacity.table[Math.min(Math.max(level, 1), capacity.table.length) - 1] === 0) continue;
+    }
+    const manual = pcManualClassPool(build, option, resource);
+    const present = build.pools.some(pool => pool !== manual && isPoolOf(pool, option, resource, entry?.id) && !detachedElsewhere(build, pool, entry?.id));
+    if (byClass && !entry) add("pool", resource.key, resource.label, { present, unticked: "class" });
+    // Restoring scaling is an explicit choice. A later level must not restore it by default.
+    else add("pool", resource.key, resource.label, { present, apply: { kind: "pool", resource }, unticked: manual ? "choice" : undefined });
+  }
+  return { lines: [...lines.values()] };
+}
