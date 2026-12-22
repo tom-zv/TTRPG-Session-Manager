@@ -3,7 +3,7 @@ import { HeaderArt, HeaderShield } from "./HeaderArt.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import type React from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FiBookOpen, FiList } from "react-icons/fi";
 import { FiCrosshair, FiMaximize } from "react-icons/fi";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
@@ -137,6 +137,8 @@ const DesktopEncounter = ({ controller, visitName }: {
     node.scrollTop = places.cards.get(selectedEntityId) ?? 0;
   }, [gmBoard, places, selectedEntityId, quickSheetShown, isBootstrapping]);
   const [accessLost, setAccessLost] = useState(false);
+  const forgetSheet = controller.forgetSheet;
+  const onAccessLost = useCallback((instanceId: number) => { setAccessLost(true); forgetSheet(instanceId); }, [forgetSheet]);
   const lastReader = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!isPlayerBoard || !controller.sheetAdmitted) return;
@@ -240,14 +242,22 @@ const DesktopEncounter = ({ controller, visitName }: {
             unanswered={lastSendUnconfirmed} />,
         } : {}),
       }}
-      version={encounter?.version} confirm={isRunning && isWritable && actions
+      version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
         ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />
   );
+  // With several characters the button names where it goes.
+  // It counts the characters the player controls, not the sheets they may open, and a lone Grave sheet says so.
+  const sheetDestination = !gmBoard && !quickSheetShown
+    ? quickSheet.openable.find(pc => pc.instanceId === quickSheet.defaultInstanceId) : undefined;
+  const nameDestination = !!sheetDestination && (controller.sourceCombatants.length > 1 || sheetDestination.inGrave);
+  // One visible connection status: with a sheet shown it carries the line (and Reconnect); the board's line yields.
+  const sheetOwnsStatus = connectionLost && quickSheetShown && !!openQuickSheetPanel;
   const sheet = openQuickSheetPanel && currentUser && (
     <QuickSheetPanel
       key={gmBoard ? `${places.scope}/${openQuickSheetPanel.entity.instanceId}` : undefined}
       places={gmBoard ? places.sheets : undefined}
-      onAccessLost={() => setAccessLost(true)}
+      onAccessLost={onAccessLost}
+      onRetired={controller.noteRetired}
       playerPlaces={isPlayerBoard ? places.sheets : undefined}
       restored={controller.restored}
       entity={openQuickSheetPanel.entity}
@@ -258,6 +268,10 @@ const DesktopEncounter = ({ controller, visitName }: {
       encounterId={encounterId}
       dock={quickSheetDock}
       onSwitch={sheetRoute.switchTo}
+      activeIds={controller.activeIds}
+      severalControlled={controller.sourceCombatants.length > 1}
+      boardOffline={connectionLost}
+      onReconnect={reconnect}
       admitted={controller.sheetAdmitted}
       onClose={sheetRoute.close}
     />
@@ -290,8 +304,7 @@ const DesktopEncounter = ({ controller, visitName }: {
             )}
           </div>
           <div className={layoutStyles.encounterHeaderActions}>
-            {controller.observer && <span role="status">Watching</span>}
-            {isPlayerBoard && isRunning && !controller.unavailable && <span className={styles.round}>Round <b>{encounter?.currentRound}</b></span>}
+                {isPlayerBoard && isRunning && !controller.unavailable && <span className={styles.round}>Round <b>{encounter?.currentRound}</b></span>}
             {canMutate && phase !== "ended" && encounter && actions && (
               <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
                 + Add combatants
@@ -329,7 +342,7 @@ const DesktopEncounter = ({ controller, visitName }: {
           </div>
         </div>
 
-        {connectionLost ? (
+        {connectionLost && !(sheetOwnsStatus) ? (
           <p role="alert" className={`${styles.liveMessageError} ${styles.connectionLost}`}>
             <span>Connection lost. The board is read-only.</span>
             {reconnect && <button type="button" className="btn btn-secondary" onClick={reconnect}>Reconnect</button>}
@@ -458,6 +471,7 @@ const DesktopEncounter = ({ controller, visitName }: {
                       canAdjustHpOf={canAdjustHpOf}
                       hpDisplayFor={hpDisplayForEntity}
                       readOnly={hideHpActions}
+                      watching={controller.observer}
                       actionSource={actionSource}
                       guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
                       selectedEntityId={selectedEntityId}
@@ -574,12 +588,16 @@ const DesktopEncounter = ({ controller, visitName }: {
                 aria-expanded={quickSheetShown} aria-pressed={quickSheetShown}
                 aria-keyshortcuts="q"
                 title="My sheet (q)"
+                aria-label={nameDestination && sheetDestination ? `My sheet · ${sheetDestination.displayName ?? sheetDestination.name}${sheetDestination.inGrave ? " · Grave" : ""}` : undefined}
                 disabled={!quickSheetShown && !controller.sheetAdmitted}
                 onClick={(event) => quickSheetShown
                   ? sheetRoute.close()
                   : openQuickSheet(quickSheet.defaultInstanceId, event.currentTarget)}
               >
-                <FiBookOpen aria-hidden="true" /> My sheet
+                {nameDestination && sheetDestination ? <>
+                  <span>My sheet</span>
+                  <b className={styles.sheetName}>{sheetDestination.displayName ?? sheetDestination.name}{sheetDestination.inGrave ? " · Grave" : ""}</b>
+                </> : <><FiBookOpen aria-hidden="true" /> My sheet</>}
               </button>
             )}
             {tools}

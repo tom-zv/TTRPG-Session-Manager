@@ -362,14 +362,35 @@ export function useLiveEncounterController({
   );
   // A past, ended or deleted board offers no sheet; the URL is dropped without waiting for the board.
   const boardClosed = isHistory || encounterEnded || phase === "ended" || unavailable;
+  const eligibilityNow = !isGm && !boardClosed && !!encounter && !isBootstrapping && authorizedTemplateIds !== undefined;
+  // The last PC this player opened in this encounter; the default only while that PC stays eligible.
+  const [lastSheet, setLastSheet] = useState<{ scope: string; id: number }>();
+  // A refused sheet is not offered, nor remembered again from a stale list, until a fresh list arrives.
+  const [refused, setRefused] = useState<{ id: number; readAt: number }>();
+  const listReadAt = myCharacters.dataUpdatedAt;
+  const currentRead = useRef(listReadAt);
+  useLayoutEffect(() => {
+    currentRead.current = listReadAt;
+  });
+  const forgetSheet = useCallback((instanceId?: number) => {
+    setLastSheet(undefined);
+    if (instanceId !== undefined) setRefused({ id: instanceId, readAt: currentRead.current });
+  }, []);
+  const refusedNow = refused && refused.readAt === listReadAt ? refused : undefined;
+  if (refused && !refusedNow) setRefused(undefined);
+  const offered = refusedNow ? visibleEntities.filter(entity => entity.instanceId !== refusedNow.id) : visibleEntities;
   const quickSheet = quickSheetEligibility({
     viewer,
     isGm,
-    visibleEntities,
+    visibleEntities: offered,
     actionSource,
     authorizedTemplateIds,
     isHistory: boardClosed,
+    activeIds: isGm ? undefined : active?.members.map(member => member.instanceId) ?? [],
+    lastChosenId: lastSheet?.scope === boardScope ? lastSheet.id : undefined,
   });
+  // A choice that lost its eligibility is forgotten, so regaining access starts from the default again.
+  if (lastSheet && eligibilityNow && !quickSheet.openable.some(entity => entity.instanceId === lastSheet.id)) setLastSheet(undefined);
   const isBoardPath = useCallback((pathname: string) => {
     const route = parseEncounterPath(pathname);
     return route?.campaignId === campaignId && route.encounterId === (isPlayerBoard && !isHistory ? null : encounterId);
@@ -389,9 +410,23 @@ export function useLiveEncounterController({
   const inspecting = peek?.scope === inspectionScope;
   const effectiveIsPinned = !!references.active && !inspecting;
   const effectiveUserSelectedId = inspecting ? peek.id : effectiveIsPinned ? references.active?.instanceId : undefined;
+  // A player's pane starts on the sole acting controlled combatant (a companion counts), otherwise the first
+  // controlled one, and keeps it while it stays controlled. Inspection and My Sheet leave it alone.
+  const [entryChoice, setEntryChoice] = useState<{ scope: string; id: number }>();
+  const watching = sourceCombatants.length === 0;
+  const entryId = entryChoice?.scope === boardScope &&
+    (watching ? selectableEntities : sourceCombatants).some(entity => entity.instanceId === entryChoice.id)
+    ? entryChoice.id : undefined;
+  if (isPlayerBoard && boardResolved && entryId === undefined) {
+    // A watcher starts on the first visible member of the current turn, else the first public row.
+    const first = watching ? [...(active?.members ?? []), ...orderedEntities].find(entity => selectableEntities.includes(entity)) : undefined;
+    const acting = sourceCombatants.filter(entity => activeSources.includes(entity));
+    const id = watching ? first?.instanceId : (acting.length === 1 ? acting[0] : sourceCombatants[0]).instanceId;
+    if (id !== undefined && (entryChoice?.scope !== boardScope || entryChoice.id !== id)) setEntryChoice({ scope: boardScope, id });
+  }
   const selectedEntityId = useEntitySelection(
     selectableEntities,
-    effectiveUserSelectedId ?? (isPlayerBoard && sourceCombatants.length === 1 ? sourceCombatants[0].instanceId : undefined),
+    effectiveUserSelectedId ?? (isPlayerBoard ? entryId : undefined),
     active ? activeEntity?.instanceId ?? null : undefined
   );
 
@@ -444,6 +479,9 @@ export function useLiveEncounterController({
   const quickSheetEntity = sheetRoute.requestedId === undefined
     ? undefined
     : quickSheet.openable.find((entity) => entity.instanceId === sheetRoute.requestedId);
+  if (quickSheetEntity && !isGm && (lastSheet?.id !== quickSheetEntity.instanceId || lastSheet.scope !== boardScope)) {
+    setLastSheet({ scope: boardScope, id: quickSheetEntity.instanceId });
+  }
   const { foreign: foreignSheet, requestedId: requestedSheetId, close: closeSheet, discard: discardSheet } = sheetRoute;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const partyQuery = useCampaignParty(campaignId, { enabled: isGm, refetchOnMount: true });
@@ -915,7 +953,7 @@ export function useLiveEncounterController({
     refreshRun: history.retry,
     retryTurn: retryRun || (history.failed && turn && !token) ? history.retry : undefined,
     actionSource, autoCombatant, sourceCombatants, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,
-    restored, quickSheet, authorizedTemplateIds, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
+    restored, quickSheet, authorizedTemplateIds, forgetSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
     pickerBoard: picker?.board, openPicker, closePicker,

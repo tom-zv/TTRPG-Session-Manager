@@ -1,0 +1,44 @@
+/*
+ * Player board only: one quiet line in the bands' rhythm. 07-player-board draws no reminders; their content and
+ * placement belong to 4C.4 (06-reminders). The GM keeps the rules in TurnDock.module.css.
+ */
+.player.player {
+  margin: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid #303d4f;
+  font-size: var(--fs-xs);
+  color: #b9c4d4;
+}
+
+.player.player button {
+  align-items: center;
+  justify-content: flex-start;
+  min-height: var(--control-h-lg);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-xs);
+  color: inherit;
+}
+
+.player.player strong {
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.player.player span {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  -webkit-line-clamp: 1;
+}
+
+.player.player p {
+  margin: 0 0 var(--spacing-xs);
+}
+
+@media (min-width: 821px) and (pointer: fine) {
+  .player.player button {
+    min-height: var(--control-h);
+  }
+}

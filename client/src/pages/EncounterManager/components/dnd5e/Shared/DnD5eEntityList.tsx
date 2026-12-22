@@ -32,6 +32,7 @@ type EntityListProps = {
   hpDisplayFor?: (entity: DnD5eEntity) => HpDisplay;
   /** A board that only follows the fight: rows show no HP actions at all. */
   readOnly?: boolean;
+  watching?: boolean;
   actionSource: CombatEventSource;
   guardedDamageTargetId?: number;
   selectedEntityId?: number;
@@ -67,6 +68,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   canAdjustHpOf,
   hpDisplayFor,
   readOnly = false,
+  watching = false,
   actionSource,
   guardedDamageTargetId,
   selectedEntityId,
@@ -169,6 +171,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
                 canAdjustHp={canAdjustHpOf?.(entity)}
                 hpDisplay={hpDisplayFor?.(entity)}
                 readOnly={readOnly}
+                watching={watching}
                 actionSource={actionSource}
                 guardSelfDamage={entity.instanceId === guardedDamageTargetId}
                 conditionSlots={slotsPerRow}

@@ -1,10 +1,33 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 
-// https://vitejs.dev/config/
+const compressBrotli = promisify(brotliCompress);
+const compressGzip = promisify(gzip);
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'precompress-client',
+      apply: 'build',
+      async writeBundle({ dir }, bundle) {
+        if (!dir) return;
+        await Promise.all(Object.keys(bundle).filter(name => /\.(js|css|html)$/.test(name)).map(async name => {
+          const file = path.join(dir, name);
+          const source = await readFile(file);
+          const [br, gz] = await Promise.all([
+            compressBrotli(source, { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } }),
+            compressGzip(source),
+          ]);
+          await Promise.all([writeFile(file + '.br', br), writeFile(file + '.gz', gz)]);
+        }));
+      },
+    },
+  ],
   resolve: {
     alias: {
       // Define path aliases here to match your tsconfig.json

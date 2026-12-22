@@ -759,3 +759,8 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* The player encounter sheet lists each slot level as a full-width row (07-player-board). */
+:global(article[data-quick]:not([data-gm-reader])) .slotCard {
+  flex-basis: 100%;
+}

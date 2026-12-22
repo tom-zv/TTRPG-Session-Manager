@@ -22,6 +22,12 @@ export type PcSheetAdapter = {
   /** Capabilities and binding (storage S3). Usually `sheet.context`. */
   context: PcSheetContext;
   role: "gm" | "owner";
+  /** The encounter holds this character in its Grave: reading and resource corrections only, no Cast or Use. */
+  inGrave?: boolean;
+  /** The public name of the character a payment charges, set when the player controls several. */
+  owner?: string;
+  /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */
+  retired?: (note: string) => void;
   /** One sheet command (resource spend/restore, HP outside binding, inspiration, rest, preparation, attunement, coins, consume). */
   run(command: PcSheetCommand): Promise<PcCommandOutcome>;
   /** Build/Story edit with the expected build revision. */

@@ -3,7 +3,7 @@ import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
-import { usePcSheetAdapter } from "../adapter.js";
+import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
@@ -85,8 +85,10 @@ type CastPopoverProps = {
  * pool pays (design §4).
  */
 export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverProps) {
-  const { sheet } = usePcSheetAdapter();
+  const { sheet, context, inGrave, owner, retired: tellRetired } = usePcSheetAdapter();
   const command = useCommand();
+  // A chooser opened before burial, a drop or lost permission is retired, not left to pay.
+  const retired = inGrave || !canRun(context, "cast");
   const popoverId = useId();
   const useLabelId = useId();
   const [anchorRef] = useState<RefObject<HTMLElement>>(() => ({ current: anchor }));
@@ -101,8 +103,18 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
     };
   }, []);
 
+  // An accepted send is not a canceled one: only a chooser that had not sent anything says so.
+  const sending = useRef(false);
+  useEffect(() => {
+    sending.current = command.pending;
+  });
+  useEffect(() => {
+    if (!retired) return;
+    if (!sending.current) tellRetired?.("Your unsent cast was canceled: this character can no longer pay.");
+    onClose();
+  }, [retired, onClose, tellRetired]);
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
-  if (!spell) return null;
+  if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const options = pcCastChoices(sheet, sourceId, spellId);
   const details = spell.details;
@@ -148,6 +160,7 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
           </div>
           <p>{facts}</p>
           <p>{casting}</p>
+          {owner && <p>Charges {owner}.</p>}
           {details?.materialCost && <p>Material cost: {details.materialCost}</p>}
         </header>
         {options.length > 0 ? (

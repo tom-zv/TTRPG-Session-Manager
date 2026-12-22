@@ -15,7 +15,6 @@ import { registry, unavailableGroups } from "src/imports/5etools/encounterEffect
 import { installPacks } from "src/imports/5etools/encounterEffects/seed.js";
 import { itemSources } from "../../fixtures/5eToolsItems.js";
 import { createCompendium } from "../../support/compendium.js";
-import { testDatabaseEnv } from "../../support/env.js";
 
 const spell = { name: "Entangle", source: "XPHB", level: 1, school: "C", entries: ["Vines."],
   time: [{ number: 1, unit: "action" }], range: { type: "point", distance: { type: "feet", amount: 90 } },
@@ -49,7 +48,7 @@ async function installFixture(data: Record<string, unknown[]> = { spell: [spell]
 async function installCore() {
   const { stdout } = await promisify(execFile)("server/node_modules/.bin/tsx", [
     "--tsconfig", "server/tsconfig.json", "server/src/imports/5etools/encounterEffects/seed.ts", "--install", "--strict",
-  ], { env: { ...process.env, ...testDatabaseEnv, DOTENV_CONFIG_QUIET: "true" } });
+  ], { env: { ...process.env, DOTENV_CONFIG_QUIET: "true" } });
   const result = JSON.parse(stdout) as Awaited<ReturnType<typeof installPacks>>;
   expect(result.installed).toHaveLength(2232);
   expect(result.unavailable.filter(id => id.startsWith("legendaryGroup:"))).toEqual(unavailableGroups);

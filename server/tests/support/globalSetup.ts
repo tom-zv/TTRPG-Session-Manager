@@ -1,8 +1,6 @@
-import { testDatabaseEnv } from './env.js';
+import { workerPorts } from './env.js';
 
-export default async function setup(): Promise<void> {
-  // Project env applies to workers, not the global setup process.
-  Object.assign(process.env, testDatabaseEnv);
-  const { assertTestDatabase } = await import('./testDb.js');
-  await assertTestDatabase();
+/** The servers belong to runIntegration.ts; without them a bare `vitest` run stops here. */
+export default function setup(): void {
+  if (workerPorts().length === 0) throw new Error('Run integration tests with npm run test:int, which starts their databases.');
 }

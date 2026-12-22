@@ -21,6 +21,8 @@ interface DialogProps {
   contentRef?: React.RefObject<HTMLDivElement | null>;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
+  /** Returning focus must not scroll the page behind (a reader whose scroll position is kept). */
+  keepScrollOnReturn?: boolean;
   className?: string;
   style?: React.CSSProperties;
   noOverlay?: boolean;
@@ -161,6 +163,7 @@ const Dialog: React.FC<DialogProps> = ({
   contentRef: externalContentRef,
   initialFocusRef,
   returnFocusRef,
+  keepScrollOnReturn = false,
   className = "",
   style,
   noOverlay = false,
@@ -322,18 +325,18 @@ const Dialog: React.FC<DialogProps> = ({
             candidate.isConnected &&
             activeTop.getDialogElement()?.contains(candidate)
           ) {
-            candidate.focus();
+            candidate.focus({ preventScroll: keepScrollOnReturn });
           } else {
             activeTop.focusDefault();
           }
           return;
         }
         if (candidate?.isConnected) {
-          candidate.focus();
+          candidate.focus({ preventScroll: keepScrollOnReturn });
         }
       }, 0);
     };
-  }, [focusIntoDialog, isOpen, returnFocusRef, titleId]);
+  }, [focusIntoDialog, isOpen, keepScrollOnReturn, returnFocusRef, titleId]);
 
   // block all drag/drop outside, allow inside
   useEffect(() => {

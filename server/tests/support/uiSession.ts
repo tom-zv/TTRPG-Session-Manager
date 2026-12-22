@@ -1,0 +1,76 @@
+/** Own the disposable server outside Vite, which installs its own process exit handlers. */
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync } from 'node:fs';
+import { testDatabaseEnv } from './env.js';
+import { processInfo, startTestServers, type ServerLoad } from './testServers.js';
+import { hasRoomForUi } from './workerCount.js';
+
+const abort = new AbortController();
+const { signal } = abort;
+for (const stop of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(stop, () => abort.abort());
+
+// A shell wrapper can keep waiting after the host that launched it dies. Watch every
+// original ancestor, even across process groups, and include start times for PID reuse.
+function watchCallers(caller: number) {
+  const ancestors = new Map<number, string>();
+  for (let pid = caller; pid > 1;) {
+    const info = processInfo(pid);
+    if (!info) {
+      abort.abort();
+      break;
+    }
+    ancestors.set(pid, info.started);
+    pid = info.parent;
+  }
+  return setInterval(() => {
+    if (process.ppid !== caller || [...ancestors].some(([pid, started]) => processInfo(pid)?.started !== started)) {
+      abort.abort();
+    }
+  }, 1000).unref();
+}
+
+function requestServer({ owners, startingUi, availableMiB }: ServerLoad): number {
+  const free = Math.floor(availableMiB);
+  if (hasRoomForUi(free, owners.length, startingUi)) return 1;
+  const waitingFor = [...new Set(owners)].join(', ') || 'other processes';
+  console.log(`UI waiting for memory (${free} MiB available) to be released by ${waitingFor}`);
+  return 0;
+}
+
+async function run(file: string): Promise<void> {
+  signal.throwIfAborted();
+  const child = fork(file);
+  const stop = () => child.kill('SIGTERM');
+  signal.addEventListener('abort', stop);
+  try {
+    const [code, reason] = await once(child, 'exit');
+    if (code !== 0) throw new Error(`${file} exited with ${reason ?? code}`);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+async function session(): Promise<void> {
+  const servers = await startTestServers(requestServer, signal, 'ui');
+  try {
+    const tmp = `/tmp/${servers.project}`;
+    for (const dir of ['public/audio', 'public/images', 'vault']) mkdirSync(`${tmp}/${dir}`, { recursive: true });
+    Object.assign(process.env, testDatabaseEnv, {
+      DB_PORT: servers.ports[0], TTRPG_PUBLIC_DIR: tmp + '/public', NOTES_VAULT_DIR: tmp + '/vault',
+    });
+    await run('tests/support/uiSeed.ts');
+    await run('tests/support/uiApp.ts');
+  } finally {
+    await servers.stop();
+  }
+}
+
+const watchdog = watchCallers(Number(process.argv[2]));
+try {
+  await session();
+} catch (error) {
+  if (!signal.aborted) throw error;
+} finally {
+  clearInterval(watchdog);
+}

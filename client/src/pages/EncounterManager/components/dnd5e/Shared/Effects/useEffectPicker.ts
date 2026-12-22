@@ -88,16 +88,24 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
   });
   // A player who loses control of the combatant they acted as keeps no draft that could come back.
   const controlLost = isPlayerBoard && !isHistory && !isBootstrapping && !controller.checkingRun && (controller.controlRevoked ?? hideHpActions);
-  const cancelPlayerTargets = playerTargets.cancel;
-  const hasPlayerTargets = !!playerTargets.draft || playerTargets.ids.length > 0;
-  const playerDraftPending = !!playerTargets.draft?.pending;
-  useEffect(() => {
-    if (controlLost && hasPlayerTargets) cancelPlayerTargets();
-  }, [controlLost, hasPlayerTargets, playerDraftPending, cancelPlayerTargets]);
-  // A dropped connection retires what a player had not sent, and what they set aside. A send that got no
-  // answer stays: it may have applied, and its draft still has to be checked.
   const noteRetired = controller.noteRetired;
   const revokePlayerTargets = playerTargets.revoke;
+  const hasPlayerTargets = !!playerTargets.draft || !!playerTargets.held || playerTargets.ids.length > 0;
+  const playerDraftPending = !!playerTargets.draft?.pending;
+  const draftUnconfirmed = !!playerTargets.draft?.unconfirmed;
+  const hadDraftOrHeld = !!playerTargets.draft || !!playerTargets.held;
+  const headingNode = headingRef;
+  useEffect(() => {
+    // A send without an answer stays: it may have applied, and its draft still has to be checked.
+    if (!controlLost || !hasPlayerTargets || playerDraftPending || draftUnconfirmed) return;
+    revokePlayerTargets();
+    if (hadDraftOrHeld) {
+      noteRetired("You no longer control a combatant here. Your unsent action was canceled.");
+      headingNode.current?.focus();
+    }
+  }, [controlLost, hasPlayerTargets, playerDraftPending, draftUnconfirmed, hadDraftOrHeld, revokePlayerTargets, noteRetired, headingNode]);
+  // A dropped connection retires what a player had not sent, and what they set aside. A send that got no
+  // answer stays: it may have applied, and its draft still has to be checked.
   const retiring = isPlayerBoard && !isHistory && connectionLost && !playerDraftPending && !playerTargets.draft?.unconfirmed &&
     (!!playerTargets.draft || !!playerTargets.held || playerTargets.ids.length > 0);
   const hadWork = !!playerTargets.draft || !!playerTargets.held;

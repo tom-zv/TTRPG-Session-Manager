@@ -126,3 +126,94 @@
     transition: none;
   }
 }
+
+/*
+ * Player board (07-player-board): the Grave is a quiet continuation of the flat roster, not a card. The study's
+ * "Grave · 1" peek is illustrative (UX Q30), so the section stays. The GM board keeps its own look.
+ */
+:global([data-player-rows]) .grave {
+  gap: 0;
+  max-width: none;
+  min-width: 0;
+  margin-top: 0;
+}
+
+:global([data-player-rows]) .header {
+  min-height: var(--control-h-lg);
+  padding: 0 var(--spacing-sm);
+  border-bottom: 1px solid #303d4f;
+  border-radius: 0;
+  font-size: var(--fs-xs);
+}
+
+:global([data-player-rows]) .rows {
+  gap: 0;
+}
+
+:global([data-player-rows]) .rows > [data-entity-instance-id] {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 var(--spacing-xs);
+  max-width: none;
+  min-height: 54px;
+  margin: 0;
+  padding: 2px var(--spacing-xs);
+  border: 0;
+  border-bottom: 1px solid #303d4f;
+  border-radius: 0;
+  background: #18212d;
+  box-shadow: none;
+}
+
+/* Initiative slot, name, vitals. */
+:global([data-player-rows]) .rows > [data-entity-instance-id] > :nth-child(1) {
+  position: static;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  clip-path: none;
+  transform: none;
+  background: none;
+  color: var(--text-secondary);
+}
+
+:global([data-player-rows]) .rows > [data-entity-instance-id] > :nth-child(2) {
+  grid-area: 1 / 2;
+  min-width: 0;
+}
+
+:global([data-player-rows]) .rows > [data-entity-instance-id] > :nth-child(3) {
+  grid-area: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+}
+
+:global([data-player-rows]) .rows > [data-entity-instance-id] > :nth-child(3) > :first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+:global([data-player-rows]) .rows > [data-entity-instance-id] > :nth-child(3) > :first-child > div {
+  flex-direction: row;
+  flex: none;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 1.25;
+}
+
+/* The pin marker of a selected grave row is not a fourth column. */
+:global([data-player-rows]) .rows > [data-entity-instance-id] > :nth-child(n + 4) {
+  grid-column: 3;
+}

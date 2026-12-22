@@ -68,7 +68,7 @@ async function board() {
   </KeyboardShortcutsProvider>, {
     user: testUser({ id: 2, isGm: false }), campaigns: [testCampaign({ id: 1 })], route: "/encounter-manager/1",
   });
-  await screen.findByRole("button", { name: "My Sheet" });
+  await screen.findByRole("button", { name: /^My Sheet/i });
   return userEvent.setup();
 }
 

@@ -51,6 +51,32 @@ describe("quick sheet eligibility", () => {
     expect(player({ visibleEntities: [...visibleEntities, onBoard(2, familiar)], actionSource: combatant(2) }).defaultInstanceId).toBe(0);
   });
 
+  test("P18-C2 · a GM's default is the action source's PC, else the first: no in-play, acting or remembered preference", () => {
+    const gm = (overrides: Partial<QuickSheetEligibilityInput>) => quickSheetEligibility({
+      viewer: { userId: 1, isGm: true }, isGm: true, visibleEntities: [], actionSource: { kind: "unknown" },
+      authorizedTemplateIds: undefined, isHistory: false, ...overrides,
+    });
+    const visibleEntities = [onBoard(0, neris, { inGrave: true }), onBoard(1, bram), onBoard(2, goblin)];
+    // A monster is selected and acting: the first PC opens even though it is in the Grave and the second is alive.
+    expect(gm({ visibleEntities, actionSource: combatant(2), activeIds: [2] }).defaultInstanceId).toBe(0);
+    // The action source's PC wins over the PC that is acting.
+    expect(gm({ visibleEntities, actionSource: combatant(0), activeIds: [1], lastChosenId: 1 }).defaultInstanceId).toBe(0);
+    expect(gm({ visibleEntities, actionSource: combatant(1), activeIds: [0] }).defaultInstanceId).toBe(1);
+    // No source: the Grave-first fallback is the first PC in board order.
+    expect(gm({ visibleEntities, actionSource: { kind: "unknown" } }).defaultInstanceId).toBe(0);
+  });
+
+  test("the default is the last eligible choice, then the sole acting PC, then the first in play before a Grave entry", () => {
+    const visibleEntities = [onBoard(0, neris, { inGrave: true }), onBoard(1, bram), onBoard(2, neris)];
+    const pick = (overrides: Partial<QuickSheetEligibilityInput>) => player({ visibleEntities, ...overrides }).defaultInstanceId;
+    expect(pick({ lastChosenId: 2, activeIds: [1] })).toBe(2);
+    expect(pick({ lastChosenId: 9, activeIds: [2] })).toBe(2);
+    // Two acting PCs are not a sole actor; roster order with the Grave entry last decides.
+    expect(pick({ activeIds: [1, 2] })).toBe(1);
+    expect(pick({ activeIds: [] })).toBe(1);
+    expect(player({ visibleEntities: [onBoard(0, neris, { inGrave: true })] }).defaultInstanceId).toBe(0);
+  });
+
   test("a controlled PC missing from the authorized My Characters list is excluded, as is an unloaded list", () => {
     const visibleEntities = [onBoard(0, neris), onBoard(1, bram)];
     expect(ids(player({ visibleEntities, authorizedTemplateIds: new Set([bram.templateId]) }))).toEqual([1]);

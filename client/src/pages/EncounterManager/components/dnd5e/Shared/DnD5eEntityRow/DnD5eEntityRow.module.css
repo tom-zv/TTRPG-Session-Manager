@@ -1428,6 +1428,11 @@
   box-shadow: none;
 }
 
+/* A watcher has no reaction marks, so their column is not reserved. */
+.playerRow[data-watching] {
+  grid-template-columns: 25px minmax(0, 1fr) auto auto;
+}
+
 .entityRow.playerRow.selected {
   transform: none;
   background: #18212d;
@@ -1701,5 +1706,12 @@
   .playerRow {
     min-height: 48px;
     padding-block: 1px;
+  }
+}
+
+/* Without the reaction column a watcher's HP keeps the study's right inset (07-player-board .entry). */
+@container (max-width: 480px) {
+  .playerRow[data-watching] {
+    padding-inline-end: 13px;
   }
 }

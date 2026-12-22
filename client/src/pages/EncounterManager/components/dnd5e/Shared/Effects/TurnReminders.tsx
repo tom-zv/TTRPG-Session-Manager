@@ -7,6 +7,7 @@ import { getVitalStatus } from "../DnD5eEntityRow/vitalStatus.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import styles from "../../LiveEncounter/TurnDock.module.css";
 import { memberLabel, shownEffectName } from "./useEffectPicker.js";
+import own from "./TurnReminders.module.css";
 
 type Reminder = { summary: string; detail?: string };
 
@@ -98,12 +99,12 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
     const who = names.size === actors.length && actors.length > 1 ? "All " + actors.length : [...names].join(", ");
     lines.push({ summary: `${who} · ${hint}`, detail });
   }
-  return lines.length ? <ReminderList key={controller.sourceScope} lines={lines} /> : null;
+  return lines.length ? <ReminderList key={controller.sourceScope} lines={lines} player={!controller.isGm} /> : null;
 }
 
-function ReminderList({ lines }: { lines: Reminder[] }) {
+function ReminderList({ lines, player }: { lines: Reminder[]; player: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  return <div className={styles.reminders}>
+  return <div className={player ? `${styles.reminders} ${own.player}` : styles.reminders}>
     <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <strong>Reminders</strong>
       {!expanded && <span>{lines.map(line => line.summary).join(" • ")}</span>}

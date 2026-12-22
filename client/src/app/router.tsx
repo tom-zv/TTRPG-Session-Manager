@@ -1,25 +1,45 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import SoundManager from '../pages/SoundManager/components/SoundManager.js';
 import NavBar from '../components/NavBar/NavBar.js';
 import { usePageTransition } from '../hooks/usePageTransition.js';
 import './AppLayout.css';
-import { GmSessionTeardown } from './GmSessionTeardown.js';
+import { GmSessionTeardown, withAudioSession } from './GmSessionTeardown.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.js';
 import { KeyboardShortcutsProvider, useKeyboardShortcuts } from './contexts/KeyboardShortcutsContext.js';
 import { ChordHud } from 'src/components/KeyboardShortcuts/ChordHud.js';
 import { ShortcutsHelpDialog } from 'src/components/KeyboardShortcuts/ShortcutsHelpDialog.js';
 import AuthPage from 'src/pages/auth/AuthPage.js';
 import ProtectedRoute from './ProtectedRoute.js';
-import { EncounterManager } from 'src/pages/EncounterManager/components/EncounterManager.js';
 import { Compendium } from 'src/pages/Compendium/components/Compendium.js';
-import { Campaigns } from 'src/pages/Campaigns/components/Campaigns.js';
 import { PlayerEncounter } from 'src/pages/EncounterManager/components/PlayerEncounter.js';
 import { CampaignSelectionProvider } from './contexts/CampaignSelectionContext.js';
 import { OpenEncounterNotice } from 'src/components/OpenEncounterNotice/OpenEncounterNotice.js';
-import { Home } from 'src/pages/Home/components/Home.js';
-import { Notes } from 'src/pages/Notes/components/Notes.js';
 
+function SectionUnavailable() {
+  return (
+    <div className="page-container" role="alert">
+      <p>This section could not load</p>
+      <button className="btn btn-primary" type="button" onClick={() => window.location.reload()}>Reload</button>
+    </div>
+  );
+}
+
+// Keep the page shells in the DOM for usePageTransition. A failed import only replaces
+// its own section, so the rest of the workspace (including playback) stays mounted.
+function lazySection(load: () => Promise<React.ComponentType>) {
+  const Section = React.lazy(async () => ({ default: await load().catch(() => SectionUnavailable) }));
+  return function LazySection() {
+    return <React.Suspense fallback={null}><Section /></React.Suspense>;
+  };
+}
+
+const Home = lazySection(async () => (await import('src/pages/Home/components/Home.js')).Home);
+const Campaigns = lazySection(async () => (await import('src/pages/Campaigns/components/Campaigns.js')).Campaigns);
+const EncounterManager = lazySection(async () =>
+  (await import('src/pages/EncounterManager/components/EncounterManager.js')).EncounterManager);
+const SoundManager = lazySection(async () =>
+  (await withAudioSession(import('src/pages/SoundManager/components/SoundManager.js'))).default);
+const Notes = lazySection(async () => (await withAudioSession(import('src/pages/Notes/components/Notes.js'))).Notes);
 
 export function AppRoutes() {
   return (

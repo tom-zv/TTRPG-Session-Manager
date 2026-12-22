@@ -47,4 +47,4 @@ fi
 cd "$ROOT"
 npm run --silent test:db:up
 cd server
-exec node_modules/.bin/tsx tests/support/uiSeed.ts
+exec node_modules/.bin/tsx tests/support/uiSeed.ts --shared

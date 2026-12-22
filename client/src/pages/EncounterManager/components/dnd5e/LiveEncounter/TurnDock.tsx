@@ -6,6 +6,9 @@ import { FiChevronDown } from "react-icons/fi";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import { Popover } from "src/components/Popover/Popover.js";
+import { WatchingLabel } from "./WatchingLabel.js";
+import { PersonList } from "./PersonList.js";
+import { initiativeNote } from "./QuickSheet/SheetSwitcher.js";
 import styles from "./TurnDock.module.css";
 
 type TurnDockProps = {
@@ -39,6 +42,10 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   sourceSelector,
   bar = false,
 }) => {
+  // With several controlled characters the button names the one whose turn it ends.
+  const actor = player && player.sourceCombatants.length > 1
+    ? player.activeMembers.filter(member => player.sourceCombatants.some(pc => pc.instanceId === member.instanceId)) : [];
+  const endLabel = actor.length === 1 ? `End ${actor[0].displayName ?? actor[0].name}'s turn` : "End My Turn";
   const nextButton = onNextTurn && (
     <button
       className={styles.nextTurnButton}
@@ -49,9 +56,9 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       }}
       disabled={disabled && !retry}
       aria-keyshortcuts={canMutate ? "t" : undefined}
-      title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : "End your turn"}
+      title={retry ? "Reload turn information" : canMutate ? "Advance to the next turn (t)" : endLabel}
     >
-      <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : "End My Turn"}</span>
+      <span>{retry ? "Retry loading turn" : canMutate ? "Next Turn" : endLabel}</span>
       {canMutate && !disabled && <KeyHint keys={["T"]} variant="button" />}
     </button>
   );
@@ -236,9 +243,16 @@ function PlayerTurns({ controller, toolbar, nextButton }: { controller: LiveEnco
   };
   const mine = (member: typeof activeMembers[number]) => sourceCombatants.some(pc => pc.instanceId === member.instanceId);
   const controls = <div className={styles.orientation}>
-      {!nextButton && <strong className={styles.desktopRound}>Initiative</strong>}
+      {controller.observer && <WatchingLabel />}
+      {!nextButton && !controller.observer && <strong className={styles.desktopRound}>Initiative</strong>}
       {toolbar && nextButton}
       {!quickSheetShown && own && <button type="button" onClick={() => locate(own.instanceId)}><FiUser aria-hidden="true" /> Find me</button>}
+      {!quickSheetShown && !own && sourceCombatants.length > 1 && <PersonList label="Find on board" icon="locate" onChoose={locate} phone={!toolbar}
+        people={sourceCombatants.map(entity => ({
+          id: entity.instanceId, name: entity.displayName ?? entity.name, note: initiativeNote(entity), acting: activeIds.includes(entity.instanceId),
+        }))}
+        trigger={({ ref, open, id, toggle }) => <button type="button" ref={ref} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={toggle}>
+          <FiUser aria-hidden="true" /> Find me</button>} />}
       {!quickSheetShown && <button type="button" aria-pressed={following} onClick={() => {
         setFollowing(!following);
         if (!following) jump(activeIds);

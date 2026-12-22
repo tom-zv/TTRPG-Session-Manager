@@ -199,3 +199,8 @@
 .panel:not([data-placement="inspector"]) .body {
   padding: 0;
 }
+
+/* The player sheet's pinned rows meet the top of the scroller, with no padding for content to show through. */
+.body:has(article[data-quick]:not([data-gm-reader])) {
+  padding-top: 0;
+}

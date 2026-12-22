@@ -57,7 +57,7 @@ function FeedbackControls({ session, version, turnVersion, ownTurn }: {
   }
 
   return <>
-    <button type="button" className="btn btn-secondary" aria-haspopup="dialog" onClick={() => setOpen(true)}>Alerts</button>
+    <button type="button" className="btn btn-secondary" data-alerts="" aria-haspopup="dialog" onClick={() => setOpen(true)}>Alerts</button>
     {open && <Dialog isOpen title="Combat alerts" onClose={() => setOpen(false)}>
       {option("sound", "Play a sound on my turn", !!window.AudioContext)}
       {option("vibration", "Vibrate on my turn", !!navigator.vibrate)}

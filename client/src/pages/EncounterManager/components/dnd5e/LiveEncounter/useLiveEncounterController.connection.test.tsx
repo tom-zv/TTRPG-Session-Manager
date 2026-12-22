@@ -134,7 +134,7 @@ test("a player's phone keeps the board and shows one line with Reconnect", async
     <KeyboardShortcutsProvider><PlayerEncounter /><RouterProbe /></KeyboardShortcutsProvider>,
     { user: player, campaigns: [campaign], route: "/encounter-manager/1" },
   );
-  await screen.findByRole("button", { name: "My Sheet" });
+  await screen.findByRole("button", { name: /^My Sheet/i });
   act(() => socket().serverDisconnect());
   expect(await screen.findByText(/Connection lost/)).toBeInTheDocument();
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
@@ -155,7 +155,7 @@ test("1617 · a rejoin the server refuses hides the player's board and sheet, re
     <KeyboardShortcutsProvider><PlayerEncounter /><RouterProbe /></KeyboardShortcutsProvider>,
     { user: player, campaigns: [campaign], route: "/encounter-manager/1" },
   );
-  await user.click(await screen.findByRole("button", { name: "My Sheet" }));
+  await user.click(await screen.findByRole("button", { name: /^My Sheet/i }));
   const reads = selectionReads;
   socket().autoAck("encounter:join", () => ({ success: false, error: "Encounter not found" }));
   act(() => { socket().serverDisconnect(); socket().serverConnect(); });
@@ -164,7 +164,7 @@ test("1617 · a rejoin the server refuses hides the player's board and sheet, re
   expect(await screen.findByText("This encounter is no longer available to you. Checking your access…")).toBeVisible();
   await waitFor(() => expect(selectionReads).toBeGreaterThan(reads));
   expect(screen.queryByText(/Goblin/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "My Sheet" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^My Sheet/i })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 
   // A transient refusal is not a loss: Reconnect joins again and the board returns.

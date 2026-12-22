@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { testDatabaseEnv } from './server/tests/support/env.js';
+import { NO_DATABASE_PORT, testDatabaseEnv, workerPorts } from './server/tests/support/env.js';
 import react from './client/node_modules/@vitejs/plugin-react/dist/index.js';
 
 const fromRoot = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -36,12 +36,15 @@ export default defineConfig({
         resolve: { alias: { src: fromRoot('./server/src'), shared } },
         test: {
           name: 'server-int',
-          env: testDatabaseEnv,
+          // Each worker replaces the port with its own server's (support/workerDatabase.ts).
+          env: { ...testDatabaseEnv, DB_PORT: NO_DATABASE_PORT },
           globalSetup: ['server/tests/support/globalSetup.ts'],
           setupFiles: ['server/tests/support/setup.ts'],
           include: ['server/tests/integration/**/*.int.test.ts'],
           environment: 'node',
-          fileParallelism: false,
+          // One worker per server that npm run test:int started.
+          maxWorkers: Math.max(1, workerPorts().length),
+          sequence: { groupOrder: 1 },
         },
       },
       {

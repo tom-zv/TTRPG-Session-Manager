@@ -49,6 +49,6 @@ Linting and type checking run with `npm run lint`, `npm run typecheck:server`, a
 
 Unit tests run under Vitest via `npm test` across shared domain rules, server logic, and client components. Pass a file path or pattern to run a focused subset.
 
-With Docker Compose and `flock` installed, run `npm run test:int` to test HTTP and Socket.IO against a disposable MySQL database on port 3307. Remove the test container afterward with `npm run test:db:down`.
+With Docker Compose and `flock` installed, run `npm run test:int` to test HTTP and Socket.IO against disposable MySQL databases. Test files run in parallel, each worker on its own MySQL container, and the containers are removed when the run ends.
 
 The GitHub Actions workflow in `.github/workflows/ci.yml` runs lint, type checks, and unit tests on pull requests, and adds the integration suite on pushes to `main`, manual runs, and a weekly schedule.

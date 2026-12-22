@@ -1,3 +1,4 @@
+import { SheetSwitcher, switcherLabels } from "./SheetSwitcher.js";
 import { useEffect, useLayoutEffect, useState, useMemo, useId, useRef, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { FiX } from "react-icons/fi";
@@ -21,7 +22,9 @@ import styles from "./QuickSheetPanel.module.css";
 export type SheetPlace = { tab: PcSheetTab; offsets: Partial<Record<PcSheetTab, number>> };
 
 export type QuickSheetPanelProps = {
-  onAccessLost?: () => void;
+  onAccessLost?: (instanceId: number) => void;
+  /** Where a canceled, unsent choice is explained. */
+  onRetired?: (note: string) => void;
   playerPlaces?: Map<number, SheetPlace>;
   places?: Map<number, SheetPlace>;
   restored?: boolean;
@@ -36,26 +39,19 @@ export type QuickSheetPanelProps = {
   /** Docked over the side panel's measured box, or a bottom sheet (A11-3). */
   dock: QuickSheetDock;
   onSwitch: (instanceId: number) => void;
+  /** The visible members of the current turn: the switch marks the PCs that are acting. */
+  activeIds?: readonly number[];
+  /** The player controls more than one character in play, so a payment names whom it charges. */
+  severalControlled?: boolean;
+  /** The board's connection is lost: this panel carries the one visible status, with the Reconnect action. */
+  boardOffline?: boolean;
+  onReconnect?: () => void;
   /** This board's join and eligibility are current. Until then the open sheet is readable and its commands paused. */
   admitted: boolean;
   onClose: () => void;
 };
 
 const entityName = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
-
-/** Switcher labels; copies of one name are told apart by their order on the board. */
-function switcherLabels(openable: readonly DnD5eEntity[]): Map<number, string> {
-  const counts = new Map<string, number>();
-  for (const entity of openable) counts.set(entityName(entity), (counts.get(entityName(entity)) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  return new Map(openable.map(entity => {
-    const name = entityName(entity);
-    if ((counts.get(name) ?? 0) < 2) return [entity.instanceId, name];
-    const copy = (seen.get(name) ?? 0) + 1;
-    seen.set(name, copy);
-    return [entity.instanceId, `${name} (copy ${copy})`];
-  }));
-}
 
 /** The full sheet in Compendium (surfaces U8): the owner's My Characters view, the GM's reader. */
 const fullSheetUrl = (templateId: number, isGm: boolean) =>
@@ -66,11 +62,11 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ onAccessLost, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, admitted, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, admitted, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
-  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, boardEncounterId: encounterId, admitted });
+  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired });
   // A GM whose refresh failed sees board vitals and a retry, never the sheet as it was before the failure.
   // A plain reconnect has no error and stays readable with commands paused.
   const refreshFailed = places !== undefined && binding.status === "ready" && !!binding.error;
@@ -94,14 +90,17 @@ export function QuickSheetPanel({ onAccessLost, playerPlaces, places, restored, 
   useEffect(() => {
     if (playerPlaces && binding.status === "unavailable") {
       playerPlaces.delete(entity.instanceId);
-      onAccessLost?.();
+      onAccessLost?.(entity.instanceId);
       onCloseRef.current();
     }
   }, [binding.status, playerPlaces, entity.instanceId, onAccessLost]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const navigation = playerPlaces ?? places;
-  const [tab, setTab] = useState<PcSheetTab>(() => navigation?.get(entity.instanceId)?.tab ?? "play");
-  const [target, setTarget] = useState<PcSheetFocus>();
+  // Tab and focus belong to the open instance: another PC, even a copy of the same template, starts from its own place.
+  const [nav, setNav] = useState<{ id: number; tab: PcSheetTab; target?: PcSheetFocus }>(
+    () => ({ id: entity.instanceId, tab: navigation?.get(entity.instanceId)?.tab ?? "play" }));
+  if (nav.id !== entity.instanceId) setNav({ id: entity.instanceId, tab: navigation?.get(entity.instanceId)?.tab ?? "play" });
+  const { tab, target } = nav;
   const viewer = useMemo(() => ({ userId, campaignId, isGm }), [userId, campaignId, isGm]);
   const catalog = useCompendiumPcCatalog(useMountedViewerScope(viewer));
   useLayoutEffect(() => {
@@ -163,8 +162,11 @@ export function QuickSheetPanel({ onAccessLost, playerPlaces, places, restored, 
         <span>Live updates stopped: {binding.error}</span>
         <Button size="sm" variant="secondary" onClick={binding.retry}>Reconnect</Button>
       </div>
-    ) : !binding.ready ? (
-      <p className={styles.notice} role="status">Reconnecting… changes are paused.</p>
+    ) : !binding.ready || boardOffline ? (
+      <p className={styles.notice} role="status">
+        Reconnecting… changes are paused.
+        {boardOffline && onReconnect && <> <Button size="sm" variant="secondary" onClick={onReconnect}>Reconnect</Button></>}
+      </p>
     ) : undefined;
     body = (
       <PcSheetAdapterContext.Provider value={binding.adapter}>
@@ -176,13 +178,17 @@ export function QuickSheetPanel({ onAccessLost, playerPlaces, places, restored, 
             layout="compact"
             visibleTabs={navigation ? ["play", "spells", "features", "gear"] : undefined}
             tab={tab}
-            onTabChange={(next, destination) => { setTab(next); setTarget(destination); }}
+            onTabChange={(next, destination) => setNav({ id: entity.instanceId, tab: next, target: destination })}
             panels={navigation ? {
               spells: <SpellsTab layout="compact" focus={target && "spellKey" in target ? target : undefined} />,
               features: <FeaturesTab layout="compact" focus={target && "featureId" in target ? target : undefined} />,
               gear: <GearTab layout="compact" />,
             } : undefined}
             quickVitals={boardQuickVitals(entity)}
+            identitySwitch={!isGm && openable.length > 1 ? identity => (
+              <SheetSwitcher openable={openable} open={entity} activeIds={activeIds} disabled={!admitted} onSwitch={onSwitch}
+                tabOf={id => id === entity.instanceId ? tab : navigation?.get(id)?.tab}>{identity}</SheetSwitcher>
+            ) : undefined}
             headerAction={places ? compendiumLink : openable.length === 1 ?
               <button type="button" className={styles.boardLink} aria-label={`Close ${name} quick sheet`} onClick={onClose}>Board</button> : undefined}
             notice={notice}
@@ -229,7 +235,7 @@ export function QuickSheetPanel({ onAccessLost, playerPlaces, places, restored, 
         : undefined}
     >
       {!places && (openable.length !== 1 || !showSheet) && <div className={styles.toolbar}>
-        {openable.length > 1 ? (
+        {openable.length > 1 && (isGm || !showSheet) ? (
           <span className={styles.switcher}>
             <label htmlFor={switcherId}>Character</label>
             <select id={switcherId} value={entity.instanceId} disabled={!admitted} onChange={event => onSwitch(Number(event.target.value))}>

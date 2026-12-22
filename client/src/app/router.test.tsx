@@ -21,6 +21,9 @@ vi.mock("src/services/SocketService/socket.js", async () => {
   return { ...socketModule, getSocket: vi.fn(socketModule.getSocket) };
 });
 
+// Simulate an open tab whose Home chunk disappeared during a rebuild.
+vi.mock("src/pages/Home/components/Home.js", () => { throw new Error("Chunk unavailable"); });
+
 // The other sections have their own suites; here they only show where the app landed.
 const Landing = ({ name }: { name: string }) => <p>{`${name} section at ${useLocation().pathname}`}</p>;
 vi.mock("src/pages/EncounterManager/components/EncounterManager.js", () => ({ EncounterManager: () => <p>Encounter prep mounted</p> }));
@@ -105,6 +108,11 @@ describe("GM audio workspace", () => {
     expect(howl.src).toEqual(["/audio/music/tavern.mp3"]);
     await user.click(within(nav()).getByRole("link", { name: "Compendium" }));
     expect(await screen.findByText("Compendium section at /compendium")).toBeInTheDocument();
+    expect(howl.playing()).toBe(true);
+
+    await user.click(screen.getByRole("link", { name: "Home" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This section could not load");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
     expect(howl.playing()).toBe(true);
 
     let finishLogout!: () => void;

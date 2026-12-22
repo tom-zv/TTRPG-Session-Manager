@@ -80,7 +80,7 @@ test.each(scenarios)("A player's board never shows a combatant that is %s", asyn
     <KeyboardShortcutsProvider><PlayerEncounter /><RouterProbe /></KeyboardShortcutsProvider>,
     { user: player, campaigns: [campaign], route: "/encounter-manager/1" },
   );
-  await screen.findByRole("button", { name: "My Sheet" });
+  await screen.findByRole("button", { name: /^My Sheet/i });
   // The visible goblin proves the board did render its rows.
   expect(screen.getAllByText(/Goblin/).length).toBeGreaterThan(0);
   const text = document.body.textContent ?? "";

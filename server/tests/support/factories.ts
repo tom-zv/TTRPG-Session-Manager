@@ -9,12 +9,14 @@ export const factoryPassword = 'test-password-only';
 let factoryHash: Promise<string> | undefined;
 
 /**
- * One real Argon2 hash of factoryPassword per test file, shared by the synthetic accounts below.
- * Registration and credential tests go through the real endpoint, so they still hash and salt per user.
+ * One real Argon2 hash of factoryPassword per test file, shared by the synthetic accounts below. Its
+ * cost is the lowest Argon2 accepts: a hash carries its own cost, so every factory login is still
+ * verified but takes 1 ms instead of 35. Registration and credential tests go through the real
+ * endpoint, so they still hash and salt per user at full cost.
  * A rejected hash is forgotten, so the next factory call computes it again.
  */
 function factoryPasswordHash() {
-  factoryHash ??= argon2.hash(factoryPassword).catch((error: unknown) => {
+  factoryHash ??= argon2.hash(factoryPassword, { memoryCost: 1024, timeCost: 2, parallelism: 1 }).catch((error: unknown) => {
     factoryHash = undefined;
     throw error;
   });

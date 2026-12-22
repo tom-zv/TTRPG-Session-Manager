@@ -111,7 +111,7 @@ async function board(phone: boolean, strict = false) {
 }
 
 const row = (name: string) => {
-  const rows = screen.getAllByRole("button", { name: new RegExp(name) }).filter(element => element.hasAttribute("aria-pressed"));
+  const rows = screen.getAllByRole("button", { name: new RegExp(name) }).filter(element => element.hasAttribute("aria-pressed") && !/^My sheet/i.test(element.getAttribute("aria-label") ?? ""));
   expect(rows).toHaveLength(1);
   return rows[0];
 };

@@ -288,6 +288,7 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
   const submit = async (
     send: (scope: SheetScope) => Promise<PcCommandOutcome>,
     affectsUsage: boolean,
+    permit?: () => PcCommandOutcome | undefined,
   ): Promise<PcCommandOutcome> => {
     if (!scope) return { kind: "unavailable" };
     const key = PC_SHEET_KEYS.detail(scope.viewer, scope.entityId);
@@ -305,6 +306,9 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
     const version = advance(client, scope);
     await client.cancelQueries({ queryKey: key, exact: true });
     if (!stillCurrent()) return { kind: "unavailable" };
+    // The host's last word, read after every wait and right before the request leaves.
+    const refusal = permit?.();
+    if (refusal) return refusal;
     const result = await send(scope);
     // A sheet refresh or closing this host can supersede the answer, but the commit still changed usage.
     if (result.kind === "ok" && affectsUsage) refreshUsage(client);
@@ -342,11 +346,12 @@ export function usePcSheet(viewer: ItemViewer | null, entityId: number | null, o
     ...query,
     /** The cached sheet, which can be ahead of the rendered `data` right after a write. */
     latest: () => scope ? client.getQueryData<PcSheet | null>(PC_SHEET_KEYS.detail(scope.viewer, scope.entityId)) ?? undefined : undefined,
-    run: (command: PcSheetCommand) => {
+    run: (command: PcSheetCommand, permit?: () => PcCommandOutcome | undefined) => {
       const submitted = structuredClone(command);
       return submit(
         ({ viewer, entityId }) => PcSheetApi.command(viewer.campaignId, entityId, submitted),
         submitted.kind === "refreshOrigin" || submitted.kind === "consumeItem",
+        permit,
       );
     },
     saveBuild: (build: PcBuildSave) => {

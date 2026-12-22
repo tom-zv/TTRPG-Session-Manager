@@ -54,7 +54,8 @@ test("a phone user creates a private effect with only a name and keeps it after 
   await user.click(await button("Save effect"));
   await screen.findByRole("dialog", { name: "Ward" });
   expect(inputs).toEqual([{ name: "Ward" }, { name: "Ward" }]);
-  expect(currentUrl()).toBe("/compendium?effect=7");
+  // The dialog opens with the selection. The address follows in the router's transition.
+  await waitFor(() => expect(currentUrl()).toBe("/compendium?effect=7"));
 });
 
 test("a second writer can explicitly reapply a stale edit without replacing protected fields or the first writer's category", async () => {

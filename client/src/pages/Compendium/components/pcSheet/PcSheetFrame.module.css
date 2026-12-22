@@ -731,8 +731,33 @@
   min-height: var(--control-h-lg);
 }
 
-.playerHeader ul {
-  flex-basis: 100%;
+/* The gap keeps the condition chips off the switch button (07-player-board .profile). */
+.playerStatus {
+  padding: 6px var(--spacing-sm) 4px;
+  font-size: var(--fs-sm);
+}
+
+.playerStatus:empty {
+  display: none;
+}
+
+/* The switch and tabs stay in reach while the sheet scrolls, so each sheet keeps its reading position
+   (07-player-board scrolls only the reading page). */
+.sheet[data-quick]:not([data-gm-reader]) > .playerHeader {
+  position: sticky;
+  top: var(--pc-sheet-notice, 0px);
+  z-index: 3;
+}
+
+.sheet[data-quick]:not([data-gm-reader]) > .tablist {
+  position: sticky;
+  top: calc(var(--pc-sheet-notice, 0px) + var(--pc-sheet-header, 0px));
+  z-index: 3;
+}
+
+/* Focus moving either way stops clear of the pinned rows and the saves strip under them. */
+.sheet[data-quick]:not([data-gm-reader]) .panel :is(button, a[href], input, select, textarea, summary, [tabindex]) {
+  scroll-margin-top: calc(var(--pc-sheet-notice, 0px) + var(--pc-sheet-pinned, 0px) + 52px);
 }
 
 .boardHint {
@@ -752,6 +777,10 @@
 @media (min-width: 821px) {
   .playerHeader {
     padding: 12px var(--spacing-md);
+  }
+
+  .playerStatus {
+    padding-inline: var(--spacing-md);
   }
 }
 

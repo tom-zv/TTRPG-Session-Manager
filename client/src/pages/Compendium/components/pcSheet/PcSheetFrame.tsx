@@ -1,5 +1,5 @@
 import { GmReaderContext } from "./ui/gmReader.js";
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { GiCampfire } from "react-icons/gi";
 import { LuCoffee } from "react-icons/lu";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
@@ -32,6 +32,10 @@ export type PcQuickVitals = {
   concentrating: boolean;
   reactionUsed: boolean;
   deathSaves?: { successes: number; failures: number };
+  /** In the encounter's Grave: the quick header says so. */
+  inGrave?: boolean;
+  /** The public name the board shows, when it differs from the sheet's own. */
+  displayName?: string;
 };
 
 export type PcSheetFrameProps = {
@@ -56,6 +60,8 @@ export type PcSheetFrameProps = {
    */
   visibleTabs?: readonly PcSheetTab[];
   quickVitals?: PcQuickVitals;
+  /** Quick player header: wraps the name and vitals, so a host can make them the character switch. */
+  identitySwitch?: (identity: ReactNode) => ReactNode;
   /** The bound encounter's name when the binding is visible to this viewer ("Live in …"). */
   liveEncounterName?: string;
   /** Replaces the whole frame after a command returns `unavailable`. */
@@ -272,7 +278,7 @@ function FullHeader({ headerAction, liveEncounterName }: Pick<PcSheetFrameProps,
   );
 }
 
-function QuickHeader({ quickVitals, headerAction }: { quickVitals?: PcQuickVitals; headerAction?: ReactNode }) {
+function QuickHeader({ quickVitals, headerAction, identitySwitch }: { quickVitals?: PcQuickVitals; headerAction?: ReactNode; identitySwitch?: (identity: ReactNode) => ReactNode }) {
   const { sheet } = usePcSheetAdapter();
   const gm = useContext(GmReaderContext);
   const authority = sheet.context.authority;
@@ -308,16 +314,19 @@ function QuickHeader({ quickVitals, headerAction }: { quickVitals?: PcQuickVital
     );
   }
   return (
+    <>
     <header className={styles.playerHeader}>
-      <div>
-        <h2 tabIndex={-1}>{sheet.entity.name}</h2>
+      {(identitySwitch ?? ((identity: ReactNode) => <div>{identity}</div>))(<>
+        <h2 tabIndex={-1}>{vitals.displayName ?? sheet.entity.name}{vitals.inGrave && " · Grave"}</h2>
         <span>HP <strong>{vitals.currentHp} / {vitals.maxHp}</strong>{vitals.tempHp > 0 && ` (+${vitals.tempHp} temp)`} · AC {vitals.ac}</span>
-      </div>
+      </>)}
       <span className={styles.boardHint}>Change HP on the board.</span>
       <InspirationToggle short />
       {headerAction}
-      <StatusChips sheet={sheet} quick={vitals} />
     </header>
+    {/* Below the pinned switch, so conditions scroll away with the sheet and leave the reading height. */}
+    <div className={styles.playerStatus}><StatusChips sheet={sheet} quick={vitals} /></div>
+    </>
   );
 
 }
@@ -346,11 +355,28 @@ function ReconcileNotice() {
 
 /** Header, rests, tablist and tab panels for every sheet host (surfaces U3). */
 export function PcSheetFrame({
-  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, liveEncounterName, unavailable,
+  layout: layoutOverride, flush = false, tab, onTabChange, panels = {}, headerAction, notice, variant = "full", gmReader = false, visibleTabs, quickVitals, identitySwitch, liveEncounterName, unavailable,
 }: PcSheetFrameProps) {
   const rootRef = useRef<HTMLElement>(null);
   const layout = usePcSheetLayout(rootRef, variant === "quick" ? layoutOverride ?? "compact" : layoutOverride);
   const container = usePcSheetContainer(rootRef);
+  // The player quick sheet pins its header and tabs; what sticks or takes focus below them needs their heights.
+  useLayoutEffect(() => {
+    const article = rootRef.current;
+    const header = article?.querySelector(":scope > header");
+    if (!article || !header || variant !== "quick" || gmReader || typeof ResizeObserver === "undefined") return;
+    const tabs = article.querySelector(':scope > [role="tablist"]');
+    const publish = () => {
+      const height = header.getBoundingClientRect().height;
+      article.style.setProperty("--pc-sheet-header", `${height}px`);
+      article.style.setProperty("--pc-sheet-pinned", `${height + (tabs?.getBoundingClientRect().height ?? 0)}px`);
+    };
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(header);
+    if (tabs) observer.observe(tabs);
+    return () => observer.disconnect();
+  });
   const { sheet } = usePcSheetAdapter();
   const baseId = useId();
   const tabRefs = useRef<Partial<Record<PcSheetTab, HTMLButtonElement | null>>>({});
@@ -440,8 +466,8 @@ export function PcSheetFrame({
       <PcCommandScope>
         <PcSheetContainerContext.Provider value={container}>
           <PcSheetFrameStateContext.Provider value={frameState}>
-            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-quick={variant === "quick" || undefined} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} aria-label={`${sheet.entity.name} character sheet`}>
-              {quick ? <QuickHeader quickVitals={quickVitals} headerAction={headerAction} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
+            <article ref={rootRef} className={styles.sheet} data-layout={layout} data-quick={variant === "quick" || undefined} data-flush={flush || undefined} data-gm-reader={gmReader || undefined} aria-label={`${(!gmReader && quickVitals?.displayName) || sheet.entity.name} character sheet`}>
+              {quick ? <QuickHeader quickVitals={quickVitals} headerAction={headerAction} identitySwitch={identitySwitch} /> : <FullHeader headerAction={headerAction} liveEncounterName={liveEncounterName} />}
               {notice && <div className={styles.notice}>{notice}</div>}
               <ReconcileNotice />
               {!tabbed ? (

@@ -1,4 +1,4 @@
-import mysql, { type RowDataPacket } from 'mysql2/promise';
+import mysql, { type Connection, type RowDataPacket } from 'mysql2/promise';
 import { dbConfig, type DatabaseConfig } from '../../src/config/server-config.js';
 import {
   applyCreateScripts, createScriptsHash, dropSchemas, readTestSchemaHash, SCHEMAS, TEST_SCHEMA_STATE,
@@ -11,42 +11,103 @@ function assertTestPort(config: DatabaseConfig): void {
   }
 }
 
+async function assertMarker(connection: Connection): Promise<void> {
+  const [rows] = await connection.query<RowDataPacket[]>(
+    "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'ttrpg_test_marker'",
+  );
+  if (rows.length !== 1) {
+    throw new Error('Refusing to use a database without ttrpg_test_marker');
+  }
+}
+
 export async function assertTestDatabase(config: DatabaseConfig = dbConfig): Promise<void> {
   assertTestPort(config);
   const connection = await mysql.createConnection(config);
   try {
-    const [rows] = await connection.query<RowDataPacket[]>(
-      "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'ttrpg_test_marker'",
-    );
-    if (rows.length !== 1) {
-      throw new Error('Refusing to use a database without ttrpg_test_marker');
-    }
+    await assertMarker(connection);
   } finally {
     await connection.end();
   }
 }
 
+/** What the create scripts leave behind, recorded by the build so a reset can compare with it. */
+interface BuiltState {
+  tables: string[];
+  /** The tables the scripts put rows in. Every other table is built empty. */
+  seeds: Record<string, { checksum: number; autoIncrement: number }>;
+}
+
+/** The next AUTO_INCREMENT value of every table, read live. 0 or 1 when none was ever used. */
+async function readAutoIncrements(connection: Connection): Promise<Map<string, number>> {
+  const [rows] = await connection.query<(RowDataPacket & { name: string; next: number })[]>(
+    "SELECT REPLACE(NAME, '/', '.') AS name, AUTOINC AS next FROM information_schema.INNODB_TABLESTATS",
+  );
+  return new Map(rows.map(row => [row.name, row.next]));
+}
+
+async function readChecksums(connection: Connection, tables: readonly string[]): Promise<Map<string, number>> {
+  const [rows] = await connection.query<(RowDataPacket & { Table: string; Checksum: number })[]>(
+    `CHECKSUM TABLE ${tables.join(', ')}`,
+  );
+  return new Map(rows.map(row => [row.Table, row.Checksum]));
+}
+
+async function readFilledTables(connection: Connection, tables: readonly string[]): Promise<Set<string>> {
+  const [rows] = await connection.query<(RowDataPacket & { name: string })[]>(
+    tables.map(table => `SELECT '${table}' AS name FROM DUAL WHERE EXISTS (SELECT 1 FROM ${table})`).join(' UNION ALL '),
+  );
+  return new Set(rows.map(row => row.name));
+}
+
+async function readBuiltState(connection: Connection): Promise<BuiltState> {
+  const [rows] = await connection.query<(RowDataPacket & { name: string })[]>(
+    "SELECT CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA IN (?) AND TABLE_TYPE = 'BASE TABLE' ORDER BY name",
+    [SCHEMAS],
+  );
+  const tables = rows.map(row => row.name);
+  const filled = [...await readFilledTables(connection, tables)];
+  const checksums = await readChecksums(connection, filled);
+  const autoIncrements = await readAutoIncrements(connection);
+  return {
+    tables,
+    seeds: Object.fromEntries(filled.map(table => [
+      table, { checksum: checksums.get(table)!, autoIncrement: autoIncrements.get(table) ?? 0 },
+    ])),
+  };
+}
+
+/** The state the build recorded, or undefined for a server that an older checkout built. */
+async function readRecordedState(connection: Connection): Promise<BuiltState | undefined> {
+  const [rows] = await connection.query<(RowDataPacket & { built_state?: BuiltState })[]>(
+    `SELECT * FROM ${TEST_SCHEMA_STATE} WHERE id = 1`,
+  );
+  return rows[0]?.built_state;
+}
+
 /**
  * Builds core, dnd5e and audio from the create scripts. The marker records the hash of the scripts
  * the build came from; when they have changed since, the three schemas are dropped and rebuilt, so
- * an edited create script never leaves a stale test schema.
+ * an edited create script never leaves a stale test schema. It also records the rows and next IDs
+ * of the build, which is what resetData() restores.
  */
-export async function loadSchema(): Promise<void> {
+export async function loadSchema(config: DatabaseConfig = dbConfig): Promise<void> {
   // Must refuse the development port before connecting.
-  assertTestPort(dbConfig);
-  const connection = await mysql.createConnection({ ...dbConfig, multipleStatements: true });
+  assertTestPort(config);
+  const connection = await mysql.createConnection({ ...config, multipleStatements: true });
   try {
     await connection.query('CREATE DATABASE IF NOT EXISTS ttrpg_test_marker');
-    await assertTestDatabase();
+    await assertMarker(connection);
     const sourceHash = await createScriptsHash();
-    if (await readTestSchemaHash(connection) === sourceHash) return;
+    if (await readTestSchemaHash(connection) === sourceHash && await readRecordedState(connection)) return;
 
     // Cleared first, so an interrupted rebuild is redone on the next load.
     await connection.query(`DROP TABLE IF EXISTS ${TEST_SCHEMA_STATE}, ttrpg_test_marker.schema_loaded`);
     await dropSchemas(connection, SCHEMAS);
     await applyCreateScripts(connection, SCHEMAS);
-    await connection.query(`CREATE TABLE ${TEST_SCHEMA_STATE} (id TINYINT PRIMARY KEY, source_hash CHAR(64) NOT NULL)`);
-    await connection.query(`INSERT INTO ${TEST_SCHEMA_STATE} (id, source_hash) VALUES (1, ?)`, [sourceHash]);
+    await connection.query(`CREATE TABLE ${TEST_SCHEMA_STATE} (id TINYINT PRIMARY KEY, source_hash CHAR(64) NOT NULL, built_state JSON NOT NULL)`);
+    await connection.query(`INSERT INTO ${TEST_SCHEMA_STATE} (id, source_hash, built_state) VALUES (1, ?, ?)`, [
+      sourceHash, JSON.stringify(await readBuiltState(connection)),
+    ]);
   } finally {
     await connection.end();
   }
@@ -65,34 +126,54 @@ export async function rebuildSchema(): Promise<void> {
   await loadSchema();
 }
 
-// Preserve the create scripts' seeds when resetting data created by tests.
-const seedTables = new Set([
-  'core.systems', 'dnd5e.sources', 'dnd5e.vocabulary_terms', 'audio.folders',
-]);
+/** Rows that tests add to a seeded table. Any other difference there takes a full rebuild. */
+const addedSeedRows: Record<string, string> = {
+  'core.systems': "name <> 'dnd5e'",
+  'dnd5e.sources': "kind = 'homebrew' AND code <> 'homebrew'",
+  'dnd5e.vocabulary_terms': 'built_in = 0',
+  'audio.folders': 'id NOT IN (1, 2, 3, 4, 5)',
+};
 
+/** The tables whose rows or next ID differ from the build. Everything else is left alone. */
+async function readChangedTables(connection: Connection, built: BuiltState): Promise<string[]> {
+  const filled = await readFilledTables(connection, built.tables);
+  const autoIncrements = await readAutoIncrements(connection);
+  const checksums = await readChecksums(connection, Object.keys(built.seeds));
+  return built.tables.filter(table => {
+    const seed = built.seeds[table];
+    const next = autoIncrements.get(table) ?? 0;
+    return seed
+      ? checksums.get(table) !== seed.checksum || next !== seed.autoIncrement
+      : filled.has(table) || next > 1;
+  });
+}
+
+/** Puts back what the create scripts built, IDs included, by touching only the tables that differ. */
 export async function resetData(): Promise<void> {
-  await assertTestDatabase();
+  assertTestPort(dbConfig);
   const connection = await mysql.createConnection(dbConfig);
+  let restored = false;
   try {
-    const [tables] = await connection.query<(RowDataPacket & { schemaName: string; tableName: string })[]>(
-      "SELECT TABLE_SCHEMA AS schemaName, TABLE_NAME AS tableName FROM information_schema.TABLES WHERE TABLE_SCHEMA IN ('core', 'dnd5e', 'audio') AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_SCHEMA, TABLE_NAME",
-    );
-    // Cross-schema foreign keys require a single connection with checks disabled.
-    await connection.query('SET FOREIGN_KEY_CHECKS = 0');
-    try {
-      for (const { schemaName, tableName } of tables) {
-        if (!seedTables.has(`${schemaName}.${tableName}`)) {
-          await connection.query(`TRUNCATE TABLE ${mysql.escapeId(schemaName)}.${mysql.escapeId(tableName)}`);
+    await assertMarker(connection);
+    const built = await readRecordedState(connection);
+    if (built) {
+      // Cross-schema foreign keys require a single connection with checks disabled.
+      await connection.query('SET FOREIGN_KEY_CHECKS = 0');
+      const changed = await readChangedTables(connection, built);
+      for (const table of changed) {
+        const seed = built.seeds[table];
+        if (!seed) {
+          await connection.query(`TRUNCATE TABLE ${table}`);
+        } else if (addedSeedRows[table]) {
+          await connection.query(`DELETE FROM ${table} WHERE ${addedSeedRows[table]}`);
+          if (seed.autoIncrement > 0) await connection.query(`ALTER TABLE ${table} AUTO_INCREMENT = ${seed.autoIncrement}`);
         }
       }
-      await connection.query("DELETE FROM core.systems WHERE name <> 'dnd5e'");
-      await connection.query("DELETE FROM dnd5e.sources WHERE kind = 'homebrew' AND code <> 'homebrew'");
-      await connection.query("DELETE FROM dnd5e.vocabulary_terms WHERE built_in = 0");
-      await connection.query('DELETE FROM audio.folders WHERE id NOT IN (1, 2, 3, 4, 5)');
-    } finally {
-      await connection.query('SET FOREIGN_KEY_CHECKS = 1');
+      // Seeds that a test edited or removed are still different here.
+      restored = !changed.some(table => table in built.seeds) || (await readChangedTables(connection, built)).length === 0;
     }
   } finally {
     await connection.end();
   }
+  if (!restored) await rebuildSchema();
 }

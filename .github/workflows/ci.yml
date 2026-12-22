@@ -82,10 +82,3 @@ jobs:
 
       - name: Run integration tests
         run: npm run test:int
-
-      - name: Tear down test database
-        if: always()
-        run: |
-          if [ -f docker-compose.test.yml ]; then
-            npm run test:db:down
-          fi

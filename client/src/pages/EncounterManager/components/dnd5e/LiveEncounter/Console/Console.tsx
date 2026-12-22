@@ -154,6 +154,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
         <div className={styles.bar}>
           <button type="button" className={styles.toggle} aria-expanded={expanded}
             onClick={() => setPrefs({ ...prefs, expanded: !expanded })}>
+            {!expanded && <span className={styles.icon} aria-hidden="true">{TOOL_ICONS.Activity}</span>}
             {expanded ? "Collapse" : "Activity"}
           </button>
           {expanded && available.map(name => (

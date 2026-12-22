@@ -129,18 +129,61 @@ export function createApp() {
   // ----------------------
   // Serve static files
   if (process.env.NODE_ENV === 'production') {
-    app.use(express.static(path.join(serverConfig.rootDir, '../client/dist')));
-
-    // Handle any requests that don't match the API routes
-    app.get('/{*path}', (_req, res) => {
-      res.sendFile(path.join(serverConfig.rootDir, '../client/dist/index.html'));
-    });
+    app.use(clientFiles(path.join(serverConfig.rootDir, '../client/dist')));
   }
 
   app.use(errorHandler);
 
 
   return app;
+}
+
+export function clientFiles(root: string) {
+  const router = express.Router();
+
+  const sendClientFile: express.RequestHandler = (req, res, next) => {
+    const file = req.path.startsWith('/assets/') ? req.path.slice(1) : 'index.html';
+    const compressed = /\.(js|css|html)$/.test(file);
+    const immutable = /-[\w-]{8}\.\w+$/.test(file);
+    if (compressed) res.vary('Accept-Encoding');
+
+    function send(encodings: string[]) {
+      // Browsers usually list gzip first with no weights. Prefer the smaller Brotli
+      // file in that case and leave explicit preferences to Express.
+      const encoding = !req.get('Accept-Encoding')?.includes(';') && encodings.includes('br')
+        ? req.acceptsEncodings('br') || req.acceptsEncodings(encodings)
+        : req.acceptsEncodings(encodings);
+      if (!encoding) {
+        res.sendStatus(406);
+        return;
+      }
+      const suffix = encoding === 'br' ? '.br' : encoding === 'gzip' ? '.gz' : '';
+      res.type(path.extname(file) || 'application/octet-stream');
+      res.sendFile(file + suffix, {
+        root,
+        headers: {
+          'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+          ...(suffix && { 'Content-Encoding': encoding }),
+        },
+      }, error => {
+        if (!error || ('code' in error && error.code === 'ECONNABORTED') ||
+          ('syscall' in error && error.syscall === 'write')) return;
+        if (res.headersSent || !('status' in error) || error.status !== 404) return next(error);
+        // A deployment without sidecars can still serve the original file.
+        if (suffix) return send(encodings.filter(candidate => candidate !== encoding));
+        res.sendStatus(404);
+      });
+    }
+
+    send(compressed ? ['br', 'gzip', 'identity'] : ['identity']);
+  };
+
+  router.get(['/', '/index.html', /^\/assets\/[\w.-]+$/], sendClientFile);
+  // Never return the SPA document for a chunk from a previous build.
+  router.use('/assets', (_req, res) => { res.sendStatus(404); });
+  router.use(express.static(root, { index: false }));
+  router.get('/{*path}', sendClientFile);
+  return router;
 }
 
 export function createServer() {

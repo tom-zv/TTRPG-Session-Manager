@@ -127,7 +127,7 @@ const signal = (campaignId: number) =>
   act(() => fakeSocket("/encounter").serverEmit("campaign:currentEncounterChanged", { campaignId }));
 /** An entity row: the row itself is a pressable button whose name includes the entity's. */
 const row = (name: string) => {
-  const rows = encounterPage().getAllByRole("button", { name: new RegExp(name) }).filter((element) => element.hasAttribute("aria-pressed"));
+  const rows = encounterPage().getAllByRole("button", { name: new RegExp(name) }).filter((element) => element.hasAttribute("aria-pressed") && !/^My sheet/i.test(element.getAttribute("aria-label") ?? ""));
   expect(rows).toHaveLength(1);
   return rows[0];
 };
@@ -436,7 +436,7 @@ describe("player actions and history", () => {
     const user = userEvent.setup();
     states[ambush.id] = fight(ambush.id, { currentTurn: 0, turnGeneration: 7 });
     await openBoard();
-    const end = await screen.findByRole("button", { name: "End My Turn" });
+    const end = await screen.findByRole("button", { name: /^End .*turn$/i });
     await waitFor(() => expect(end).toBeEnabled());
     await user.dblClick(end);
     expect(end).toBeDisabled();
@@ -448,7 +448,7 @@ describe("player actions and history", () => {
     }] }]);
     states[ambush.id] = fight(ambush.id, { version: 5, turnGeneration: 8 });
     act(() => fakeSocket("/encounter").ack("encounter:request", { success: false, error: "Turn changed" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "End My Turn" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^End .*turn$/i })).toBeNull());
     expect(screen.getByText("Current turn Hidden combatant")).toBeVisible();
     expect(requests()).toHaveLength(1);
   });
@@ -478,6 +478,48 @@ describe("player actions and history", () => {
     await screen.findByText(/Waiting for the GM/);
     expect(screen.queryByText(/This is a past fight/)).toBeNull();
     expect(requests()).toEqual([]);
+  });
+
+  test("P18-R5 · losing the last controlled combatant retires an unsent draft and the selection, with a note", async () => {
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    server.use(...previews());
+    await openBoard();
+    await user.click(row("Captain Vex"));
+    await user.click(await encounterPage().findByRole("button", { name: "Damage" }));
+    const amount = await encounterPage().findByLabelText("Amount agreed at the table");
+    await user.keyboard("12");
+    expect(amount).toHaveValue("12");
+    const own = templates.map(candidate => candidate.controllerUserIds);
+    for (const candidate of templates) candidate.controllerUserIds = [];
+    try {
+      for (const templateId of [100, 101, 102]) act(() => fakeSocket("/encounter").serverEmit("encounter:templateUpdated", { templateId }));
+      expect(await encounterPage().findByText(/Your unsent action was canceled/)).toBeVisible();
+      expect(encounterPage().queryByLabelText("Amount agreed at the table")).toBeNull();
+      expect(encounterPage().queryByRole("group", { name: "Board selection" })).toBeNull();
+      expect(requests()).toEqual([]);
+    } finally {
+      templates.forEach((candidate, index) => { candidate.controllerUserIds = own[index]; });
+    }
+  });
+
+  test("P18-R5 · a player cannot set a draft aside: Escape after choosing a source leaves no held draft to resume", async () => {
+    // TargetBar's "Set aside" renders only in the GM side panel (targets.gm), and the player's Escape discards.
+    installMatchMedia(1440);
+    const user = userEvent.setup();
+    server.use(...previews());
+    await openBoard();
+    await user.click(row("Captain Vex"));
+    await user.click(await encounterPage().findByRole("button", { name: "Damage" }));
+    const amount = await encounterPage().findByLabelText("Amount agreed at the table");
+    await user.keyboard("12");
+    await user.click(encounterPage().getByRole("button", { name: "Add source" }));
+    await user.click((await encounterPage().findAllByRole("option", { name: /Bram/ }))[0]);
+    await user.click(amount);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(encounterPage().queryByLabelText("Amount agreed at the table")).toBeNull());
+    expect(encounterPage().queryByRole("button", { name: /^Resume/ })).toBeNull();
+    expect(encounterPage().queryByText(/On hold/)).toBeNull();
   });
 
   test("a player damages a concealed target by the amount agreed at the table, and only that amount is confirmed", async () => {
@@ -952,7 +994,7 @@ describe("archive and Drive link", () => {
     current[ashes.id] = ambush;
     renderShell("/encounter-manager");
     expect(await screen.findByRole("heading", { name: "Ambush at the ford" })).toBeInTheDocument();
-    expect(await within(await encounterPage().findByRole("button", { name: /Bram/, pressed: false })).findByText("33")).toBeInTheDocument();
+    expect(await within(await encounterPage().findByRole("button", { name: /Bram/, pressed: true })).findByText("33")).toBeInTheDocument();
     expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
     expect(navBar().getByRole("link", { name: /Ashes Drive folder/ })).toHaveAttribute("href", driveUrl);
 

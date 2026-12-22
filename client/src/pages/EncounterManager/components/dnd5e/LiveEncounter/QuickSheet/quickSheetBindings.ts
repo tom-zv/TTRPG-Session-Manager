@@ -7,6 +7,11 @@ import type { PcQuickVitals } from "src/pages/Compendium/components/pcSheet/PcSh
 import { refreshMyCharacters, refreshPcSheet, usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";
 import type { ItemViewer } from "src/pages/Compendium/api/query/itemKeys.js";
+import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
+import { ENTITY_KEYS } from "../../../../api/dnd5e/entities/query/keys.js";
 import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services/SocketService/pcSheetUpdates.js";
 
 /**
@@ -17,6 +22,9 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
   "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration", "answerRecovery",
 ];
+
+/** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
+const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["spendPool", "cast", "spendCharge", "answerRecovery"];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 
@@ -32,6 +40,8 @@ export function boardQuickVitals(entity: DnD5eEntity): PcQuickVitals {
     concentrating: entity.isConcentrating,
     reactionUsed: entity.reactionUsed,
     deathSaves: { successes: entity.deathSaveSuccesses, failures: entity.deathSaveFailures },
+    inGrave: entity.inGrave || undefined,
+    displayName: entity.displayName ?? undefined,
   };
 }
 
@@ -86,6 +96,9 @@ function idle(client: QueryClient, key: QueryKey): Promise<void> {
 /** What a command gets when the watch is not ready: the same pause the panel shows, never retried. */
 const PAUSED: PcCommandOutcome = { kind: "failed", message: "Reconnecting… changes are paused.", retryable: false };
 
+/** Why a spend pressed before a drop was not sent. Lost admission or a failed refresh retires it too, so no cause is named. */
+const DROPPED = "This action was canceled before it was sent. Press again if you still want it.";
+
 type WatchState = { scope: string; admitted: boolean; ready: boolean; unavailable: boolean; error?: string };
 
 export type QuickSheetBinding = {
@@ -109,8 +122,10 @@ export type QuickSheetBinding = {
  * `live-vitals` is skipped while the sheet's live authority is this board, whose own stream already
  * drives the quick header.
  */
-export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boardEncounterId, admitted }: {
+export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, instanceId, boardEncounterId, admitted, inGrave = false, owner, onRetired }: {
   userId: number;
+  /** The board copy this render opens: work started here is bound to it, never to the copy shown later. */
+  instanceId: number;
   isGm: boolean;
   campaignId: number;
   templateId: number;
@@ -120,6 +135,12 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
    * commands wait for both; reading the sheet that is already open does not.
    */
   admitted: boolean;
+  /** The open character is in the Grave: no Cast, Use or spend. */
+  inGrave?: boolean;
+  /** The public name a payment charges, given when the player controls several characters. */
+  owner?: string;
+  /** Where a canceled, unsent choice is explained. */
+  onRetired?: (note: string) => void;
 }): QuickSheetBinding {
   const client = useQueryClient();
   const viewer = useMemo<ItemViewer & { campaignId: number }>(() => ({ userId, isGm, campaignId }), [userId, isGm, campaignId]);
@@ -131,6 +152,7 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
   const admittedRef = useRef(admitted);
   useEffect(() => {
     boardRef.current = boardEncounterId;
+    if (admittedRef.current && !admitted) drop();
     admittedRef.current = admitted;
   });
   // Refreshes this watch has started and not yet settled. 08 refuses a command while a refresh of the
@@ -138,6 +160,14 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
   const refreshes = useRef(new Set<Promise<void>>());
   // Whether this scope's watch is ready right now, for a command that waited (review 11-R4).
   const live = useRef(false);
+  // Raised on every drop of the watch or of the board. A spend carries the number it was pressed under and is
+  // not sent once that is old, however quickly both rejoin (UX Q30: never replay a click).
+  const drops = useRef(0);
+  const [connection, setConnection] = useState(0);
+  const drop = useCallback(() => {
+    drops.current += 1;
+    setConnection(drops.current);
+  }, []);
 
   const sheet = usePcSheet(viewer, templateId, { enabled: current.admitted });
   const key = PC_SHEET_KEYS.detail(viewer, templateId);
@@ -146,7 +176,10 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
     let disposed = false;
     const update = (patch: Partial<WatchState>) => {
       if (disposed) return;
-      if (patch.ready !== undefined) live.current = patch.ready;
+      if (patch.ready !== undefined) {
+        if (live.current && !patch.ready) drop();
+        live.current = patch.ready;
+      }
       setWatch(previous => ({ ...(previous.scope === scope ? previous : { scope, admitted: false, ready: false, unavailable: false }), ...patch }));
     };
     const sheetKey = PC_SHEET_KEYS.detail(viewer, templateId);
@@ -192,32 +225,71 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, boa
     });
     return () => {
       disposed = true;
+      if (live.current) drop();
       live.current = false;
       dispose();
     };
-  }, [client, viewer, userId, isGm, campaignId, templateId, scope]);
+  }, [client, viewer, userId, isGm, campaignId, templateId, scope, drop]);
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const data = sheet.data;
   const { run: runSheet, refresh, latest } = sheet;
 
+  /**
+   * Whether this request may leave now, read from the caches (not render state) so a burial or a revoked
+   * grant that landed before React rendered still counts. Spends need the same copy alive, out of the Grave,
+   * still controlled and still authorized; ordinary corrections (restore, set charges, inspiration) stay.
+   * A player's spend pressed before a drop is canceled and says so, as a conflict: nothing was sent, so the
+   * sheet needs no refresh before the next press.
+   */
+  const refuse = (forInstance: number, kind: PcSheetCommandKind, pressedOn: number): PcCommandOutcome | undefined => {
+    const spends = GRAVE_BLOCKED.includes(kind);
+    const sheetNow = latest() ?? data;
+    if (!isGm && spends && pressedOn !== drops.current && sheetNow) {
+      onRetired?.(DROPPED);
+      return { kind: "conflict", sheet: sheetNow, reason: DROPPED, code: "eligibility" };
+    }
+    if (!live.current || !admittedRef.current) return PAUSED;
+    if (isGm) return undefined;
+    const failed = (message: string): PcCommandOutcome => ({ kind: "failed", message, retryable: false });
+    const list = client.getQueryData<readonly { templateId: number }[]>(MY_CHARACTER_KEYS.list(userId, campaignId));
+    if (list && !list.some(summary => summary.templateId === templateId)) return failed("You no longer have access to this character.");
+    if (!spends) return undefined;
+    const board = client.getQueryData<{ encounterState: DnD5eEncounterState }>(ENCOUNTER_KEYS.state(boardRef.current))?.encounterState;
+    const member = board?.entityStates.find(candidate => candidate.instanceId === forInstance);
+    if (board && !member) return failed("This character is no longer in the encounter.");
+    if (member?.inGrave) return failed("This character is in the Grave.");
+    const template = client.getQueryData<DnD5eEntityDetails>(ENTITY_KEYS.template(templateId));
+    if (template && !(template.controllerUserIds ?? []).includes(userId)) return failed("You no longer control this character.");
+    return undefined;
+  };
+
   let adapter: PcSheetAdapter | undefined;
   if (data) {
-    const commands = current.ready && admitted ? data.context.capabilities.commands.filter(kind => QUICK_SHEET_COMMANDS.includes(kind)) : [];
+    const allowed = (kind: PcSheetCommandKind) => QUICK_SHEET_COMMANDS.includes(kind) && !(inGrave && GRAVE_BLOCKED.includes(kind));
+    const commands = current.ready && admitted ? data.context.capabilities.commands.filter(allowed) : [];
     adapter = {
       sheet: data,
       context: { ...data.context, capabilities: { editBuild: false, liveActions: false, commands } },
       role: isGm ? "gm" : "owner",
+      inGrave: inGrave || undefined,
+      owner,
+      retired: onRetired,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
-        if (!QUICK_SHEET_COMMANDS.includes(command.kind)) {
+        // The instance this request was made for, fixed when this adapter was built.
+        const forInstance = instanceId;
+        const pressedOn = connection;
+        if (!allowed(command.kind)) {
           return { kind: "failed", message: "Use the full sheet for this change.", retryable: false };
         }
         // Sent once, after any refresh in flight (a refresh can start another one behind it).
         while (refreshes.current.size > 0) await Promise.all(refreshes.current);
         await idle(client, key);
         // The watch may have dropped or been lost while waiting: the panel is paused, so don't send.
-        if (!live.current || !admittedRef.current) return PAUSED;
-        return runSheet(command);
+        const refusal = refuse(forInstance, command.kind, pressedOn);
+        if (refusal) return refusal;
+        // Read again after the sheet's own refreshes, right before the request leaves.
+        return runSheet(command, () => refuse(forInstance, command.kind, pressedOn));
       },
       saveBuild: async () => ({ kind: "failed", message: "Edit the character in the full sheet.", retryable: false }),
       latest,

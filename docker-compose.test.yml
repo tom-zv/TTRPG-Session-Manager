@@ -1,13 +1,31 @@
 name: ttrpg-tests
 
+# The shared server on :3307 (npm run test:db:up) and, scaled under another project name with
+# TEST_DB_PORT=0 for random free ports, one server per integration worker or browser session (support/testServers.ts).
 services:
   mysql:
     image: mysql:8.0
+    # Nothing here outlives the container, so it skips crash safety and what no test reads.
+    command:
+      - --skip-log-bin
+      - --innodb-flush-log-at-trx-commit=0
+      - --innodb-doublewrite=OFF
+      - --innodb-buffer-pool-size=64M
+      # Tests read lock waits from performance_schema, which works without its instruments.
+      - --performance-schema-instrument=%=OFF
+      - --performance-schema-digests-size=0
+      - --performance-schema-error-size=0
+      - --performance-schema-events-statements-history-long-size=0
+      - --innodb-redo-log-capacity=32M
+      - --mysqlx=OFF
     environment:
+      # The UI seed requires this marker before it can rebuild a fresh session.
+      MYSQL_DATABASE: ttrpg_test_marker
       MYSQL_ROOT_PASSWORD: ttrpg-test-only
       MYSQL_ROOT_HOST: '%'
+      MYSQL_INITDB_SKIP_TZINFO: '1'
     ports:
-      - '127.0.0.1:3307:3306'
+      - '127.0.0.1:${TEST_DB_PORT:-3307}:3306'
     tmpfs:
       - /var/lib/mysql
     healthcheck:
@@ -15,4 +33,5 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
-      start_period: 10s
+      start_period: 60s
+      start_interval: 500ms

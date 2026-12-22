@@ -223,6 +223,19 @@
   height: 19px;
 }
 
+/* 07-player-board #sheetBtn: with several characters the tab names its destination in place of the icon. */
+.tabLabel { font-size: var(--fs-xs); line-height: 1.3; }
+
+.sheetName {
+  display: block;
+  max-width: 80px;
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .navigation button:disabled {
   opacity: 0.7;
 }
@@ -277,9 +290,12 @@ body:has(:global(.app-page.active) .workspace) :global(.dialog-overlay) button {
   justify-content: space-between;
   gap: var(--spacing-sm);
   margin: 0;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  color: var(--danger);
+  padding: 6px 12px;
+  /* 07-player-board #rejoining: one amber line over the last confirmed board. */
+  background: #372f25;
+  color: #f0d4a5;
   font-size: var(--fs-sm);
+  line-height: 1.5;
 }
 
 /* On small phones the decorative brand otherwise takes an entire third navbar line. */
@@ -313,7 +329,7 @@ nav:has(+ .workspace) > div {
   font-size: var(--fs-lg);
 }
 
-.navigation button[aria-haspopup]:last-child::before {
+.navigation button[data-alerts]::before {
   content: "";
   width: 18px;
   height: 18px;
@@ -339,4 +355,14 @@ nav:has(+ .workspace) > div {
 .drawer :global(.dialog-header) {
   padding: 8px 15px 0;
   border: 0;
+}
+
+/* The same quiet line as the connection note: 13px, padded like the bars around it. */
+.retiredNote {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: #d0deee;
+  background: #243246;
 }

@@ -1634,3 +1634,12 @@
   content: "·";
   margin-right: var(--spacing-xs);
 }
+
+/* The player quick sheet pins its header and tabs above this strip. */
+:global(article[data-quick]:not([data-gm-reader])) .stickySaves.stickySaves {
+  top: calc(var(--pc-sheet-notice, 0px) + var(--pc-sheet-pinned, 0px));
+}
+
+:global(article[data-quick]:not([data-gm-reader])) .stickySaves.stickySaves.stickySaves :is(button, [tabindex]) {
+  scroll-margin-top: 0;
+}

@@ -6,7 +6,7 @@ import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/nor
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
@@ -35,6 +35,8 @@ const pc = { ...boundNeris.entity, controllerRevision: 0, controllerUserIds: [pl
 const goblin = { ...pc, templateId: 202, role: "creature", name: "Goblin", ac: 19, controllerUserIds: [] };
 const hidden = { ...goblin, templateId: 203, name: "Invisible foe" };
 const socket = () => fakeSocket("/encounter");
+/** Every sheet command that actually left over HTTP. */
+const posted: unknown[] = [];
 const route = "/encounter-manager/1";
 const sheetUrl = `/api/dnd5e/entities/${pc.templateId}/pc-sheet`;
 const inCampaign = (request: Request) => new URL(request.url).searchParams.get("campaignId") === "1";
@@ -50,6 +52,7 @@ const fight = (hp = 33) => state(3, {
 });
 
 beforeEach(() => {
+  posted.length = 0;
   installLayoutApis();
   installMatchMedia(390, { pointer: "coarse" });
   server.use(
@@ -63,6 +66,10 @@ beforeEach(() => {
     http.get("/api/dnd5e/entities/mine", ({ request }) => inCampaign(request)
       ? json({ entities: [pc] }) : apiError(404, "Wrong campaign")),
     http.get("/api/dnd5e/spells", ({ request }) => inCampaign(request) ? json({ spells: [] }) : apiError(404, "Wrong campaign")),
+    http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      posted.push(await request.json());
+      return json(boundNeris);
+    }),
     http.get(sheetUrl, ({ request }) => inCampaign(request) ? json(boundNeris) : apiError(404, "Wrong campaign")),
   );
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: fight() }));
@@ -76,7 +83,12 @@ const renderPlayer = (url = route) => renderWithProviders(
   <KeyboardShortcutsProvider><PlayerEncounter /><RouterProbe /></KeyboardShortcutsProvider>,
   { user: player, campaigns: [campaign], route: url },
 );
-const sheetButton = () => screen.findByRole("button", { name: "My Sheet" });
+const sheetButton = () => screen.findByRole("button", { name: /^My Sheet/ });
+/** Chooses another eligible character from the open sheet's switch. */
+const switchSheet = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(screen.getByRole("button", { name: /^Switch sheet/ }));
+  await user.click(within(screen.getByRole("dialog", { name: "Switch sheet" })).getByRole("button", { name: new RegExp(name) }));
+};
 const goblinRow = () => screen.getByRole("button", { name: /Goblin/, pressed: false });
 const tab = (name: string) => screen.getByRole("tab", { name });
 
@@ -168,7 +180,7 @@ test("the combat sheet has four usable tabs, no build or inventory editing, and 
   await user.click(opener);
   expect(currentUrl()).toBe(`${route}?sheet=3`);
   expect(await screen.findByRole("tab", { name: "Play" })).toBeVisible();
-  expect(screen.getByRole("region", { name: "My Sheet" })).toHaveFocus();
+  expect(screen.getByRole("region", { name: /^My Sheet/i })).toHaveFocus();
   expect(screen.getAllByRole("tab").map(button => button.textContent)).toEqual(["Play", "Spells", "Features", "Gear"]);
   expect(screen.getByText("33 / 40")).toBeVisible();
   expect(screen.queryByRole("button", { name: /edit build|short rest|long rest/i })).toBeNull();
@@ -200,7 +212,7 @@ test("on a drop and empty board, Spells stays mounted and paused until the watch
   const spells = screen.getByRole("tabpanel", { name: "Spells" });
   const spend = () => within(spells).getByRole("button", { name: /Spend one Pact Magic/ });
   await waitFor(() => expect(spend()).toBeEnabled());
-  const sheet = screen.getByRole("region", { name: "My Sheet" });
+  const sheet = screen.getByRole("region", { name: /^My Sheet/i });
   sheet.scrollTop = 120;
   act(() => socket().serverDisconnect());
   await act(async () => { await queryClient.resetQueries({ queryKey: ENCOUNTER_KEYS.state(encounter.id) }); });
@@ -247,8 +259,7 @@ test("switching between copies uses their live HP and replaces the sheet history
   renderPlayer();
   await user.click(await sheetButton());
   expect(await screen.findByText("33 / 40")).toBeVisible();
-  const characters = screen.getByRole("combobox", { name: "Character" });
-  await user.selectOptions(characters, "6");
+  await switchSheet(user, "copy 2");
   expect(currentUrl()).toBe(`${route}?sheet=6`);
   expect(screen.getByText("12 / 40")).toBeVisible();
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(1);
@@ -274,18 +285,18 @@ test("switching characters keeps focus and both Q and My Sheet restore that char
   renderPlayer();
   await user.click(await sheetButton());
   await screen.findByRole("tab", { name: "Play" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Character" }), "6");
+  await switchSheet(user, "Talia");
   expect(currentUrl()).toBe(`${route}?sheet=6`);
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Character" })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Switch sheet/ })).toHaveFocus());
   await user.click(await screen.findByRole("tab", { name: "Spells" }));
-  screen.getByRole("region", { name: "My Sheet" }).scrollTop = 140;
+  screen.getByRole("region", { name: /^My Sheet/i }).scrollTop = 140;
   for (const launcher of ["Q", "My Sheet"]) {
     await user.click(screen.getByRole("button", { name: "Board" }));
     if (launcher === "Q") await user.keyboard("q");
     else await user.click(await sheetButton());
     expect(currentUrl()).toBe(`${route}?sheet=6`);
     await screen.findByRole("tabpanel", { name: "Spells" });
-    expect(screen.getByRole("region", { name: "My Sheet" }).scrollTop).toBe(140);
+    expect(screen.getByRole("region", { name: /^My Sheet/i }).scrollTop).toBe(140);
   }
 });
 
@@ -294,7 +305,7 @@ test("an ended fight offers the summary and history but never opens a private sh
   renderPlayer(`${route}?sheet=3`);
   expect(await screen.findByRole("button", { name: "Stats & Log" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Past fights" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "My Sheet" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^My Sheet/i })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Activity" }));
   await screen.findByText("No activity yet");
   expect(screen.queryByRole("button", { name: /Undo|Redo|Rewind|End My Turn/ })).toBeNull();
@@ -359,7 +370,7 @@ test.each(["Board", "My Sheet"])("%s reviews and defers only controlled checks",
   await user.click(screen.getByRole("button", { name: "Resolve saves" }));
   expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
   await user.keyboard("{Escape}");
-  const end = screen.getByRole("button", { name: "End My Turn" });
+  const end = screen.getByRole("button", { name: /^End .*turn$/i });
   await waitFor(() => expect(end).toBeEnabled());
   await user.click(end);
   expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
@@ -386,7 +397,7 @@ test.each(["Board", "My Sheet"])("Back and Forward retire the selected turn answ
     await user.click(await sheetButton());
     await screen.findByRole("tab", { name: "Play" });
   }
-  const end = () => screen.getByRole("button", { name: "End My Turn" });
+  const end = () => screen.getByRole("button", { name: /^End .*turn$/i });
   await waitFor(() => expect(end()).toBeEnabled());
   await user.click(end());
   await user.click(screen.getAllByRole("button", { name: "Succeed" })[0]);
@@ -411,11 +422,11 @@ test("a competing resolution keeps only valid choices, then losing control retir
   const { queryClient } = renderPlayer();
   await user.click(await sheetButton());
   await user.click(await screen.findByRole("tab", { name: "Spells" }));
-  screen.getByRole("region", { name: "My Sheet" }).scrollTop = 140;
+  screen.getByRole("region", { name: /^My Sheet/i }).scrollTop = 140;
   await user.click(screen.getByRole("button", { name: "Board" }));
   await user.click(await sheetButton());
   await screen.findByRole("tabpanel", { name: "Spells" });
-  expect(screen.getByRole("region", { name: "My Sheet" }).scrollTop).toBe(140);
+  expect(screen.getByRole("region", { name: /^My Sheet/i }).scrollTop).toBe(140);
   await user.click(screen.getByText(/2 pending/));
   await user.click(screen.getByRole("button", { name: "Resolve saves" }));
   for (const choice of screen.getAllByRole("button", { name: "Fail" })) await user.click(choice);
@@ -447,8 +458,24 @@ test("a refused watch returns to Board without exposing the cached sheet", async
   socket().autoAck("pc-sheet:watch", () => ({ success: false, unavailable: true, error: "Unavailable" }));
   act(() => { socket().serverDisconnect(); socket().serverConnect(); });
   await waitFor(() => expect(currentUrl()).toBe(route));
-  expect(screen.queryByRole("region", { name: "My Sheet" })).toBeNull();
+  expect(screen.queryByRole("region", { name: /^My Sheet/i })).toBeNull();
+  const note = await screen.findByText("My Sheet closed because you no longer have access.");
+  expect(note).toBeVisible();
+  expect(note).toHaveAttribute("role", "status");
   await waitFor(() => expect(goblinRow()).toBeVisible());
+});
+
+test("a board update that removes control before any watch refusal still says why My Sheet closed", async () => {
+  const user = userEvent.setup();
+  renderPlayer();
+  await user.click(await sheetButton());
+  await screen.findByRole("tab", { name: "Play" });
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [
+    { ...pc, controllerUserIds: [], controllerRevision: 1 }, goblin,
+  ] })));
+  act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: /^My Sheet/i })).toBeNull());
+  expect(await screen.findByText("My Sheet closed because you no longer have access.")).toBeVisible();
 });
 
 test.each(["Board", "My Sheet"])("%s discards older activity in flight when visibility changes, then retires an open correction on disconnect", async view => {
@@ -542,10 +569,10 @@ test.each(["live", "remounted"])("returning control restores My Sheet on the %s 
   revision++;
   if (mode === "remounted") await go(-1);
   else signal();
-  await screen.findByRole("button", { name: "End My Turn" });
+  await screen.findByRole("button", { name: /^End .*turn$/i });
   expect(await sheetButton()).toBeVisible();
   expect(currentUrl()).toBe(route);
-  expect(screen.queryByRole("region", { name: "My Sheet" })).toBeNull();
+  expect(screen.queryByRole("region", { name: /^My Sheet/i })).toBeNull();
   await userEvent.click(await sheetButton());
   expect(await screen.findByRole("tab", { name: "Play" })).toBeVisible();
 });
@@ -556,7 +583,7 @@ test("a fast return to another owned turn ignores the second click but accepts f
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
   socket().autoAck("encounter:request", () => ({ success: true }));
   renderPlayer();
-  const end = await screen.findByRole("button", { name: "End My Turn" });
+  const end = await screen.findByRole("button", { name: /^End .*turn$/i });
   await waitFor(() => expect(end).toBeEnabled());
   fireEvent.click(end, { detail: 1 });
   act(() => socket().serverEmit("encounter:operation", {
@@ -642,7 +669,7 @@ test.each(["nextTurn", "restoreCombat", "snapshot", "reveal"])("a buffered turn 
       alertOperation(42, "nextTurn");
     }
     if (type === "nextTurn") await screen.findByText("Current turn Goblin");
-    else await screen.findByRole("button", { name: "End My Turn" });
+    else await screen.findByRole("button", { name: /^End .*turn$/i });
     expect(vibrate).not.toHaveBeenCalledWith(100);
   } finally {
     vi.unstubAllGlobals();
@@ -852,7 +879,7 @@ test.each([390, 1366])("at %i inspecting a different PC stays public and one pri
   expect(await screen.findByRole("group", { name: "Actions for Orin" })).toBeVisible();
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(0);
   if (width === 390) await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: /^My sheet$/i }));
+  await user.click(screen.getByRole("button", { name: /^My sheet/i }));
   await screen.findByRole("tab", { name: "Play" });
   const sheet = screen.getByRole("region", { name: width === 390 ? "My Sheet" : "Sheet reader" });
   expect(within(sheet).getByRole("list", { name: "Saving throws" }).children).toHaveLength(6);
@@ -893,7 +920,7 @@ test.each(["sheet", "drawer", "draft"])("an advance leaves the list alone during
   installMatchMedia(mode === "draft" ? 1366 : 390);
   const user = userEvent.setup();
   renderPlayer();
-  const open = await screen.findByRole("button", { name: /^My sheet$/i });
+  const open = await screen.findByRole("button", { name: /^My sheet/i });
   const rows = document.querySelector<HTMLElement>("[data-player-rows]")!;
   const own = rows.querySelector<HTMLElement>('[data-entity-instance-id="3"]')!;
   vi.spyOn(own, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 200, 300, 50));
@@ -913,7 +940,7 @@ test("desktop explains lost access and forgets the previous reading position", a
   installMatchMedia(1366);
   const user = userEvent.setup();
   const { queryClient } = renderPlayer();
-  const open = () => screen.findByRole("button", { name: /^My sheet$/i });
+  const open = () => screen.findByRole("button", { name: /^My sheet/i });
   await user.click(await open());
   await screen.findByRole("tab", { name: "Play" });
   await user.click(tab("Features"));
@@ -976,4 +1003,433 @@ test.each([390, 1366])("the public inspector at %i opens the permitted reader on
   await user.click(link);
   expect(await screen.findByRole("tab", { name: "Play" })).toBeVisible();
   expect(socket().emitsOf("pc-sheet:watch")).toHaveLength(1);
+});
+
+describe("several controlled characters", () => {
+  const talia = { ...pc, templateId: 103, name: "Talia" };
+  const several = (overrides: { turn?: number; grave?: boolean } = {}) => {
+    const board = fight();
+    board.currentTurn = overrides.turn ?? 0;
+    board.entityStates.push(entity({ instanceId: 6, templateId: talia.templateId, maxHp: 30, currentHp: 20, initiative: 14, inGrave: overrides.grave }));
+    board.initiativeOrder.push(6);
+    board.nextInstanceId = 7;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    server.use(
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden, talia] })),
+      http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc, talia] })),
+      http.get(`/api/dnd5e/entities/${talia.templateId}/pc-sheet`, () => json({ ...boundNeris, entity: talia })),
+    );
+  };
+
+  test("My Sheet names where it goes: the sole acting character, then the one last opened", async () => {
+    const user = userEvent.setup();
+    several({ turn: 3 });
+    renderPlayer();
+    expect(await screen.findByRole("button", { name: /^My Sheet\s*·\s*Talia$/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^My Sheet\s*·\s*Talia$/ }));
+    await switchSheet(user, "Neris");
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(await screen.findByRole("button", { name: /^My Sheet\s*·\s*Neris Voss$/ })).toBeVisible();
+  });
+
+  test("the switch lists initiative, each remembered tab, the open check and who is acting", async () => {
+    const user = userEvent.setup();
+    several({ turn: 3 });
+    renderPlayer();
+    await user.click(await sheetButton());
+    await user.click(await screen.findByRole("tab", { name: "Spells" }));
+    await user.click(screen.getByRole("button", { name: /^Switch sheet/ }));
+    const list = within(screen.getByRole("dialog", { name: "Switch sheet" }));
+    const open = list.getByRole("button", { name: /Talia/ });
+    const other = list.getByRole("button", { name: /Neris Voss/ });
+    expect(open).toHaveTextContent("Talia");
+    expect(open).toHaveTextContent("Initiative 14 · Spells");
+    expect(open).toHaveTextContent("Acting");
+    expect(open).toHaveAttribute("aria-current", "true");
+    expect(other).toHaveTextContent("Neris Voss");
+    expect(other).not.toHaveTextContent("Acting");
+    await user.click(other);
+    await user.click(await screen.findByRole("button", { name: /^Switch sheet/ }));
+    expect(within(screen.getByRole("dialog", { name: "Switch sheet" })).getByRole("button", { name: /Talia/ }))
+      .toHaveTextContent("Spells");
+  });
+
+  test("Find me lists every controlled combatant once, with the acting mark, and locating one pauses following", async () => {
+    const user = userEvent.setup();
+    several({ turn: 3 });
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^Find me/ }));
+    const list = within(screen.getByRole("dialog", { name: "Find on board" }));
+    expect(list.getAllByRole("button", { name: /Initiative/ })).toHaveLength(2);
+    expect(list.getByRole("button", { name: /Talia/ })).toHaveTextContent("Acting");
+    await user.click(list.getByRole("button", { name: /Neris/ }));
+    expect(screen.getByRole("button", { name: /Follow turn/ })).toBeVisible();
+  });
+
+  test("End Turn names the acting character", async () => {
+    several({ turn: 3 });
+    renderPlayer();
+    expect(await screen.findByRole("button", { name: "End Talia's turn" })).toBeVisible();
+  });
+
+  test("a Grave character opens a sheet labeled Grave with no Cast or Use", async () => {
+    const user = userEvent.setup();
+    several({ grave: true });
+    renderPlayer();
+    // In-play characters come first, so the Grave entry is chosen explicitly.
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await switchSheet(user, "Talia");
+    expect(await screen.findByRole("heading", { name: /Talia · Grave/ })).toBeVisible();
+    expect(screen.queryAllByRole("button", { name: /^(Cast|Use)\b/ }).map(b => b.outerHTML.slice(0, 160))).toEqual([]);
+  });
+
+  test("losing access to another character keeps the open sheet; losing the open one returns to Board and forgets it", async () => {
+    const user = userEvent.setup();
+    several({ turn: 3 });
+    const { queryClient } = renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await screen.findByRole("tab", { name: "Play" });
+    const list = MY_CHARACTER_KEYS.list(player.id, campaign.id);
+    // Neris is another character: the open Talia sheet stays.
+    act(() => queryClient.setQueryData(list, [talia]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Switch sheet/ })).toBeNull());
+    expect(screen.getByRole("tab", { name: "Play" })).toBeVisible();
+    // Talia is the open one: back on Board, and the nav no longer names her.
+    act(() => queryClient.setQueryData(list, [pc]));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Play" })).toBeNull());
+    // The nav no longer names her: with Neris still authorized it names Neris.
+    expect(await screen.findByRole("button", { name: /^My Sheet/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^My Sheet.*Talia/ })).toBeNull();
+  });
+
+  test("R1 · burying the open character retires a Cast chooser and removes every way to pay", async () => {
+    const user = userEvent.setup();
+    several({ turn: 3 });
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await user.click(await screen.findByRole("button", { name: /^Cast / }, { timeout: 3000 }));
+    const chooser = await screen.findByRole("dialog", { name: /^Cast / });
+    expect(chooser).toHaveTextContent("Charges Talia");
+    act(() => socket().serverEmit("encounter:operation", {
+      encounterId: encounter.id, operationId: "bury", version: 42, createdAt: encounter.createdAt,
+      appliedEvents: [{ type: "moveToGrave", values: { targetId: 6 } }],
+    }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Cast / })).toBeNull());
+    expect(screen.queryAllByRole("button", { name: /^(Cast|Use)\b/ })).toEqual([]);
+    expect(posted).toEqual([]);
+  });
+
+  test.each([390, 1366])("R2 · each character returns to its own tab, not the last one read at %ipx", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : undefined);
+    const user = userEvent.setup();
+    several({ turn: 3 });
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await user.click(await screen.findByRole("tab", { name: "Spells" }));
+    await switchSheet(user, "Neris");
+    await user.click(await screen.findByRole("tab", { name: "Features" }));
+    await switchSheet(user, "Talia");
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Spells" })).toHaveAttribute("aria-selected", "true"));
+    await switchSheet(user, "Neris");
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Features" })).toHaveAttribute("aria-selected", "true"));
+    expect(socket().emitsOf("pc-sheet:watch").length).toBeGreaterThan(0);
+  });
+});
+
+test.each([390, 1366])("R3 · a watcher sees no reaction marks while a participant keeps theirs at %ipx", async width => {
+  installMatchMedia(width, width < 500 ? { pointer: "coarse" } : undefined);
+  const first = renderPlayer();
+  expect((await screen.findAllByRole("button", { name: /^Reaction (ready|spent)/ })).length).toBeGreaterThan(0);
+  first.unmount();
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({
+    entities: [{ ...pc, controllerUserIds: [] }, goblin, hidden],
+  })));
+  renderPlayer();
+  await screen.findByText("Watching");
+  expect(screen.queryAllByRole("img", { name: /^Reaction/ })).toEqual([]);
+  expect(screen.queryAllByRole("button", { name: /^Reaction/ })).toEqual([]);
+});
+
+test("R4 · a watcher's desktop pane starts on the first public row when the turn is hidden, and keeps an inspection across a turn change", async () => {
+  installMatchMedia(1366);
+  server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...pc, controllerUserIds: [] }, goblin, hidden] })));
+  const user = userEvent.setup();
+  renderPlayer();
+  await screen.findByText("Watching");
+  expect(await screen.findByText("Inspecting")).toBeVisible();
+  expect(screen.getByText("Inspecting").closest("aside, section, div")).toHaveTextContent(/Neris/);
+  await user.click(goblinRow());
+  act(() => socket().serverEmit("encounter:operation", {
+    encounterId: encounter.id, operationId: "op-42", version: 42, createdAt: encounter.createdAt, appliedEvents: [{ type: "nextTurn", values: {} }],
+  }));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /Goblin/, pressed: true }).length).toBeGreaterThan(0));
+});
+
+describe("P18 fix round 2 · several controlled characters through real entries", () => {
+  const talia = { ...pc, templateId: 103, name: "Talia" };
+  const several = (turn = 3) => {
+    const board = fight();
+    board.currentTurn = turn;
+    board.entityStates.push(entity({ instanceId: 6, templateId: talia.templateId, maxHp: 30, currentHp: 20, initiative: 14 }));
+    board.initiativeOrder.push(6);
+    board.nextInstanceId = 7;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    server.use(
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden, talia] })),
+      http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc, talia] })),
+      http.get(`/api/dnd5e/entities/${talia.templateId}/pc-sheet`, () => json({ ...boundNeris, entity: talia })),
+    );
+  };
+  const statusLines = () => screen.queryAllByText(/Connection lost|Reconnecting/);
+  const bury = (version: number, ...ids: number[]) => act(() => {
+    ids.forEach((targetId, index) => socket().serverEmit("encounter:operation", {
+      encounterId: encounter.id, operationId: `bury-${targetId}`, version: version + index, createdAt: encounter.createdAt,
+      appliedEvents: [{ type: "moveToGrave", values: { targetId } }],
+    }));
+  });
+
+  test("losing the last combatant during an open Cast chooser retires the chooser, returns to Board and sends nothing", async () => {
+    const user = userEvent.setup();
+    several();
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await user.click(await screen.findByRole("button", { name: /^Cast / }, { timeout: 3000 }));
+    expect(await screen.findByRole("dialog", { name: /^Cast / })).toHaveTextContent("Charges Talia");
+    bury(42, 3, 6);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Cast / })).toBeNull());
+    expect(screen.queryAllByRole("button", { name: /^(Cast|Use)\b/ })).toEqual([]);
+    expect(posted).toEqual([]);
+  });
+
+  test.each([390, 1366])("disconnect at %ipx keeps the last board read-only and shows one connection status with Reconnect reachable", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : undefined);
+    const user = userEvent.setup();
+    several();
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My sheet/i }));
+    await screen.findByRole("tab", { name: "Play" });
+    act(() => socket().serverDisconnect());
+    await waitFor(() => expect(statusLines().length).toBeGreaterThan(0));
+    expect(statusLines()).toHaveLength(1);
+    // The automatic attempts end when the join is refused: the one status then carries Reconnect.
+    socket().autoAck("encounter:join", () => ({ success: false, error: "Try again" }));
+    act(() => socket().serverConnect());
+    expect(await screen.findByRole("button", { name: "Reconnect" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Reconnect" })).toHaveLength(1);
+    expect(screen.queryAllByRole("button", { name: /^(Cast|Use)\b/ }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+    expect(posted).toEqual([]);
+  });
+
+  test("access loss of the open character returns to Board, forgets the choice, and a regrant does not restore it", async () => {
+    const user = userEvent.setup();
+    several();
+    const { queryClient } = renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await screen.findByRole("tab", { name: "Play" });
+    const list = MY_CHARACTER_KEYS.list(player.id, campaign.id);
+    act(() => queryClient.setQueryData(list, [pc]));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Play" })).toBeNull());
+    await waitFor(() => expect(currentUrl()).toBe(route));
+    act(() => queryClient.setQueryData(list, [pc, talia]));
+    expect(await screen.findByRole("button", { name: /^My Sheet/ })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Play" })).toBeNull();
+    expect(currentUrl()).toBe(route);
+    // The remembered choice is gone: the default comes from the turn again (Talia acts).
+    expect(screen.getByRole("button", { name: /^My Sheet\s*·\s*Talia$/ })).toBeVisible();
+  });
+
+  test("access loss of another character keeps the open sheet and its open valid chooser", async () => {
+    const user = userEvent.setup();
+    several();
+    const { queryClient } = renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await user.click(await screen.findByRole("button", { name: /^Cast / }, { timeout: 3000 }));
+    await screen.findByRole("dialog", { name: /^Cast / });
+    act(() => queryClient.setQueryData(MY_CHARACTER_KEYS.list(player.id, campaign.id), [talia]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Switch sheet/ })).toBeNull());
+    expect(screen.getByRole("dialog", { name: /^Cast / })).toHaveTextContent("Charges Talia");
+  });
+
+  test("two controlled characters with only one authorized sheet still name the destination and offer no switch", async () => {
+    const user = userEvent.setup();
+    several();
+    server.use(http.get("/api/dnd5e/entities/mine", () => json({ entities: [talia] })));
+    renderPlayer();
+    expect(await screen.findByRole("button", { name: /^My Sheet\s*·\s*Talia$/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^My Sheet/ }));
+    expect(await screen.findByRole("heading", { name: /^Talia/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Switch sheet/ })).toBeNull();
+  });
+
+  test("desktop entry: the acting character opens first, switching remembers the choice, and Board then My sheet returns to it", async () => {
+    installMatchMedia(1366);
+    const user = userEvent.setup();
+    several();
+    renderPlayer();
+    const entry = await screen.findByRole("button", { name: /^My sheet\s*·\s*Talia$/i });
+    await user.click(entry);
+    expect((await screen.findAllByRole("heading", { name: /^Talia/ })).length).toBeGreaterThan(0);
+    await switchSheet(user, "Neris");
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(await screen.findByRole("button", { name: /^My sheet\s*·\s*Neris Voss$/i })).toBeVisible();
+  });
+
+  test("each character returns to its own scroll position on the phone", async () => {
+    const user = userEvent.setup();
+    several();
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await screen.findByRole("tab", { name: "Play" });
+    const sheet = () => screen.getByRole("region", { name: "My Sheet" });
+    sheet().scrollTop = 120;
+    await switchSheet(user, "Neris");
+    await screen.findByRole("tab", { name: "Play" });
+    expect(sheet().scrollTop).toBe(0);
+    await switchSheet(user, "Talia");
+    await waitFor(() => expect(sheet().scrollTop).toBe(120));
+  });
+
+  test("R9 · when the focused Find me row disappears, the nearest remaining row takes focus", async () => {
+    const user = userEvent.setup();
+    several();
+    const ilsa = { ...pc, templateId: 104, name: "Ilsa" };
+    const board = fight();
+    board.currentTurn = 3;
+    board.entityStates.push(
+      entity({ instanceId: 6, templateId: talia.templateId, maxHp: 30, currentHp: 20, initiative: 14 }),
+      entity({ instanceId: 7, templateId: ilsa.templateId, maxHp: 30, currentHp: 20, initiative: 13 }),
+    );
+    board.initiativeOrder.push(6, 7);
+    board.nextInstanceId = 8;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    server.use(
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden, talia, ilsa] })),
+      http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc, talia, ilsa] })),
+    );
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^Find me/ }));
+    const rowsNow = () => within(screen.getByRole("dialog", { name: "Find on board" })).getAllByRole("button", { name: /Initiative/ });
+    expect(rowsNow()).toHaveLength(3);
+    act(() => rowsNow()[1].focus());
+    bury(42, 6);
+    await waitFor(() => expect(rowsNow()).toHaveLength(2));
+    await waitFor(() => expect(rowsNow()[1]).toHaveFocus());
+  });
+
+  test("two copies of one template keep independent tabs and scroll offsets", async () => {
+    const user = userEvent.setup();
+    const board = fight();
+    board.currentTurn = 0;
+    board.entityStates.push(entity({ instanceId: 6, templateId: pc.templateId, maxHp: 40, currentHp: 12, initiative: 9 }));
+    board.initiativeOrder.push(6);
+    board.nextInstanceId = 7;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await user.click(await screen.findByRole("tab", { name: "Spells" }));
+    const sheet = () => screen.getByRole("region", { name: "My Sheet" });
+    sheet().scrollTop = 90;
+    await user.click(screen.getByRole("button", { name: /^Switch sheet/ }));
+    const copies = within(screen.getByRole("dialog", { name: "Switch sheet" })).getAllByRole("button", { name: /Initiative/ });
+    await user.click(copies.find(copy => copy.getAttribute("aria-current") !== "true")!);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Play" })).toHaveAttribute("aria-selected", "true"));
+    expect(sheet().scrollTop).toBe(0);
+    await user.click(screen.getByRole("tab", { name: "Features" }));
+    await user.click(screen.getByRole("button", { name: /^Switch sheet/ }));
+    const back = within(screen.getByRole("dialog", { name: "Switch sheet" })).getAllByRole("button", { name: /Initiative/ });
+    await user.click(back.find(copy => copy.getAttribute("aria-current") !== "true")!);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Spells" })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(sheet().scrollTop).toBe(90));
+  });
+
+  test("P18-C4 · on a phone the drawer yields to the cancellation note, which is reachable with focus kept", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("/api/dnd5e/encounters/:id/damage-preview", () => apiError(409, "Not needed here")));
+    renderPlayer();
+    await user.click((await screen.findAllByRole("button", { name: /Goblin/ }))[0]);
+    await user.click(await screen.findByRole("button", { name: "Damage" }));
+    await user.keyboard("5");
+    server.use(
+      http.get("/api/dnd5e/encounters/:id/damage-preview", () => apiError(409, "Not needed here")),
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...pc, controllerUserIds: [] }, goblin, hidden] })),
+    );
+    act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
+    expect(await screen.findByText(/Your unsent action was canceled/)).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goblin" })).toBeNull());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByText(/Your unsent action was canceled/).closest("[inert]")).toBeNull();
+  });
+
+  test("P18-C4 · a lone Cast chooser retired by burial says its unsent cast was canceled", async () => {
+    const user = userEvent.setup();
+    several();
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await user.click(await screen.findByRole("button", { name: /^Cast / }, { timeout: 3000 }));
+    await screen.findByRole("dialog", { name: /^Cast / });
+    bury(42, 3, 6);
+    expect(await screen.findByText(/Your unsent cast was canceled/)).toBeVisible();
+    expect(posted).toEqual([]);
+  });
+
+  test("P18-C5 · a refused character is not remembered or offered again from a stale list, and a fresh read after a regrant offers it", async () => {
+    const user = userEvent.setup();
+    several();
+    const { queryClient } = renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await switchSheet(user, "Neris");
+    await screen.findByRole("tab", { name: "Play" });
+    // The watch is refused and the list refresh fails: the stale list still names Neris.
+    server.use(http.get("/api/dnd5e/entities/mine", () => apiError(500, "List unavailable")));
+    socket().autoAck("pc-sheet:watch", () => ({ success: false, unavailable: true, error: "Unavailable" }));
+    act(() => { socket().serverDisconnect(); socket().serverConnect(); });
+    await waitFor(() => expect(currentUrl()).toBe(route));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Play" })).toBeNull());
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect(currentUrl()).toBe(route);
+    expect(screen.queryByRole("button", { name: /^My Sheet.*Neris/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^My Sheet\s*·\s*Talia$/ })).toBeVisible();
+    // A fresh read after a regrant offers Neris again.
+    socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+    act(() => queryClient.setQueryData(MY_CHARACTER_KEYS.list(player.id, campaign.id), [pc, talia]));
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    await user.click(await screen.findByRole("button", { name: /^Switch sheet/ }));
+    expect(within(screen.getByRole("dialog", { name: "Switch sheet" })).getByRole("button", { name: /Neris Voss/ })).toBeVisible();
+  });
+
+  test("P18-C6 · the player's quick reader is announced under the public label, heading and article alike", async () => {
+    const user = userEvent.setup();
+    several();
+    const board = fight();
+    board.currentTurn = 3;
+    board.entityStates.push(entity({ instanceId: 6, templateId: talia.templateId, maxHp: 30, currentHp: 20, initiative: 14,
+      displayName: "Wisp", displayNameSource: "explicit" }));
+    board.initiativeOrder.push(6);
+    board.nextInstanceId = 7;
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
+    renderPlayer();
+    await user.click(await screen.findByRole("button", { name: /^My Sheet/ }));
+    expect(await screen.findByRole("heading", { name: /^Wisp/ })).toBeVisible();
+    expect(screen.getByRole("article", { name: "Wisp character sheet" })).toBeVisible();
+    expect(screen.queryByRole("article", { name: /Talia/ })).toBeNull();
+  });
+
+  test.each([390, 1366])("a watcher at %ipx has no actions, selection, reaction marks, End Turn, Saves, Find me or Alerts, and keeps an inspection", async width => {
+    installMatchMedia(width, width < 500 ? { pointer: "coarse" } : undefined);
+    const user = userEvent.setup();
+    server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...pc, controllerUserIds: [] }, goblin, hidden] })));
+    renderPlayer();
+    await screen.findByText("Watching");
+    await user.click(screen.getAllByRole("button", { name: /Goblin/ })[0]);
+    expect(screen.queryAllByRole("button", { name: /^Reaction/ })).toEqual([]);
+    expect(screen.queryAllByRole("checkbox", { name: /^Select / })).toEqual([]);
+    expect(screen.queryByRole("button", { name: /^End .*turn$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Find me/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).toBeNull();
+    expect(screen.queryByText(/saving throw|Saves/i)).toBeNull();
+    // The inspection stays open: a pressed row on the desktop pane, the inspector dialog on a phone.
+    const open = width > 500 ? screen.getAllByRole("button", { name: /Goblin/, pressed: true }) : [screen.getByRole("dialog", { name: /Goblin/ })];
+    expect(open.length).toBeGreaterThan(0);
+  });
 });

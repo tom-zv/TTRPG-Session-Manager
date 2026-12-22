@@ -114,7 +114,7 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
 
 function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast; rowKey: string }) {
   const { attack, feature } = parts;
-  const { sheet, context } = usePcSheetAdapter();
+  const { sheet, context, inGrave } = usePcSheetAdapter();
   const roll = attack.roll;
   const spell = roll.kind === "spell"
     ? sheet.calculated.spells.find(entry => entry.sourceId === roll.sourceId && entry.id === roll.spellId)
@@ -153,7 +153,7 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
         )}
         {feature && !spell?.binding && <FeaturePools feature={feature} rowKey={rowKey} />}
         {castable && <SpellSlotState spell={spell} name={attack.name} />}
-        {castable && (
+        {castable && !inGrave && (
           <Button
             size="sm"
             disabled={!canRun(context, "cast")}
@@ -172,7 +172,7 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
 
 /** A spell shown for its timing. Its slots are counted once, in Limited uses; a free cast is worth seeing beside Cast. */
 function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
-  const { sheet, context } = usePcSheetAdapter();
+  const { sheet, context, inGrave } = usePcSheetAdapter();
   const meta = [
     spell.level > 0 ? `Level ${spell.level}` : "Cantrip",
     spell.details?.range,
@@ -186,7 +186,7 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
         <span className={styles.actionName}><SpellActionName spell={spell}>{spell.name}</SpellActionName></span>
         <span className={styles.actionMeta}>{meta}</span>
       </div>
-      {spell.level > 0 && (
+      {spell.level > 0 && !inGrave && (
         <div className={styles.actionSide}>
           {pool && pool.current > 0 && payable && <span className={styles.actionMeta}>
             {spell.binding?.kind === "resource" ? `${pool.label} × ${spell.binding.amount} · ${pool.current} left` : `${pool.current} free`}

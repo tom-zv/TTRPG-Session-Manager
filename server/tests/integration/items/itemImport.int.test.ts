@@ -261,7 +261,7 @@ describe('item import CLI', () => {
         writeFile(files.base, JSON.stringify(sources.base)),
         writeFile(files.variants, JSON.stringify(sources.variants)),
       ]);
-      // process.env carries the isolated test database settings (port 3307), which dotenv does not override.
+      // process.env carries this worker's own test database settings, which dotenv does not override.
       // The fixtures are mostly PHB/DMG records, which the default selection leaves out.
       const { stdout } = await promisify(execFile)(
         tsx,

@@ -1,7 +1,6 @@
 /**
- * Puts the disposable :3307 database into the named state UI checks start from, then prints it.
- * Run it through `npm run test:ui:seed` (uiSeed.sh), which brings the database up and holds
- * /tmp/ttrpg-3307.lock. Everything except the GM flag is created through the app's own HTTP routes
+ * Seeds a fresh browser server or the shared :3307 server under uiSeed.sh's lock.
+ * Everything except the GM flag is created through the app's own HTTP routes
  * and encounter socket; the GM flag has no route, so it goes through authService.registerUser.
  * Every run first rebuilds the schemas, so a second run ends in the same state with the same IDs.
  */
@@ -11,10 +10,12 @@ import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.j
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
 import type { PlayerCharacterInput } from 'shared/domain/encounters/dnd5e/playerCharacter.js';
 import type { UserSessionDTO } from 'shared/DTO/auth/types.js';
-import { testDatabaseEnv } from './env.js';
+import { testDatabaseEnv, uiSessionPort } from './env.js';
 
 // Set these before importing config (dotenv preserves existing environment variables).
-Object.assign(process.env, testDatabaseEnv);
+const shared = process.argv[2] === '--shared';
+if (!shared) process.on('disconnect', () => process.exit(1));
+Object.assign(process.env, testDatabaseEnv, { DB_PORT: shared ? testDatabaseEnv.DB_PORT : uiSessionPort() });
 const { dbConfig } = await import('../../src/config/server-config.js');
 const { rebuildSchema } = await import('./testDb.js');
 const { registerUser } = await import('../../src/api/auth/authService.js');
@@ -36,7 +37,7 @@ const UI_SEED = {
 
 const SHARED = { campaignIds: null, hidden: false };
 
-if (dbConfig.port !== 3307) throw new Error(`UI seed runs only against the :3307 test database, not :${dbConfig.port}`);
+// rebuildSchema checks the explicit non-development port and existing marker before writing.
 // A rebuild rather than a data reset, so edits to the create scripts' own seed rows do not survive.
 await rebuildSchema();
 
@@ -135,6 +136,6 @@ const state = {
     prep: { id: prep, name: UI_SEED.prepEncounter },
   },
 };
-console.log(`UI seed ready on :3307\n${JSON.stringify(state, null, 2)}`);
+console.log(`UI seed ready on :${dbConfig.port}\n${JSON.stringify(state, null, 2)}`);
 // The socket server's disconnect handlers leave engine timers behind; nothing else is pending.
 process.exit(0);

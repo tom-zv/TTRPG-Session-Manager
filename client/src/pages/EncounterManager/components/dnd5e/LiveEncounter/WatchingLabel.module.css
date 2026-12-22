@@ -1,0 +1,11 @@
+/* 07-player-board #watchMode: 14px / 600, an eye in the muted blue. */
+.watching {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: #d0deee;
+}
+
+.watching svg { flex: none; width: 19px; height: 19px; color: #aebfd4; }

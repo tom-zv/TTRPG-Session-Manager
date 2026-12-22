@@ -46,6 +46,8 @@ type DnD5eEntityRowProps = {
   hpDisplay?: HpDisplay;
   /** A board that only follows the fight: no HP actions, not even disabled ones. */
   readOnly?: boolean;
+  /** A player with no combatant in play follows the fight without marks. */
+  watching?: boolean;
   actionSource: CombatEventSource;
   guardSelfDamage: boolean;
   onSelect?: (entityId: number) => void;
@@ -71,6 +73,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   canAdjustHp = canControl,
   hpDisplay = "exact",
   readOnly = false,
+  watching = false,
   actionSource,
   guardSelfDamage,
   onSelect,
@@ -153,7 +156,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const showDeathSaves = vitalStatus === "dying" || vitalStatus === "stable" || vitalStatus === "dead";
   // A player is shown the mark of their own and of the party's characters. The GM sees and corrects every one.
   const inPlay = !entity.inGrave && !entity.inReserve;
-  const showReaction = isLive && inPlay && (gmView || canControl || entity.role === "pc");
+  const showReaction = isLive && inPlay && !watching && (gmView || canControl || entity.role === "pc");
   // With the board's targets the mark waits for a read after a lost reply; without them it is a plain send.
   const markReaction = !readOnly && canControl && !!actions && mode === "live"
     ? (used: boolean) => targets ? targets.mark(entity.instanceId, used) : actions.combat.setReactionUsed(entity.instanceId, used)
@@ -192,6 +195,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         "--hp-fill": hpDisplay !== "exact" ? undefined : `${Math.min(100, entity.currentHp * 100 / Math.max(1, entity.maxHp))}%`,
       } as React.CSSProperties : undefined}
       data-single-effect={statuses.length === 1 || undefined}
+      data-watching={watching || undefined}
       data-compact-row={gmView || undefined}
       onClick={(e) => {
         if (isFromNestedControl(e)) return;
