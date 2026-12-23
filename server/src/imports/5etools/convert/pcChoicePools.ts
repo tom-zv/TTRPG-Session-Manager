@@ -5,7 +5,7 @@ import type { SourceFilter } from "./source-filter.js";
 
 const classic = new Set([
   "PHB", "DMG", "MM", "AAG", "TCE", "MPMM", "GGR", "AI", "SCAG", "TOA", "MOT", "EGW", "BGDIA",
-  "WBTW", "GOS", "SATO", "BGG", "DSOTDQ", "SCC", "BMT", "XGE", "PSK", "ERLW", "PSI", "PSX", "PSZ", "VGM", "PSA", "VRGR",
+  "WBTW", "GOS", "SATO", "BGG", "DSOTDQ", "SCC", "BMT", "XGE", "PSK", "ERLW", "PSI", "PSX", "PSZ", "VGM", "PSA", "PSD", "VRGR", "OGA", "LR", "TTP",
 ]);
 // EFA (Eberron: Forge of the Artificer) prints 2024 rules (15-R10).
 const modern = new Set(["XPHB", "XDMG", "XMM", "FRHOF", "RHW", "EFA"]);
@@ -43,6 +43,9 @@ const RARE_LANGUAGES: Editions<string[]> = {
 };
 const nameKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+/** Magic items copied from a mundane one that keep its type and no rarity, so no other field tells them apart (LLK p15). */
+const MAGIC_COPIES = new Set(["Enchanted Three-Dragon Ante Set|LLK"]);
+
 /** Reference-only PHB names can fill a 2014 proficiency list, never an inventory link. */
 export function toolPools(itemFiles: unknown[], filter: SourceFilter): ChoicePools {
   const empty = (): Editions<PcCatalogValue[]> => ({ "2024": [], "2014": [] });
@@ -54,7 +57,7 @@ export function toolPools(itemFiles: unknown[], filter: SourceFilter): ChoicePoo
       const name = text(item.name);
       const source = text(item.source);
       const rarity = text(item.rarity);
-      if (!name || !source || (rarity && rarity !== "none")) continue;
+      if (!name || !source || (rarity && rarity !== "none") || MAGIC_COPIES.has(`${name}|${source}`)) continue;
       // Upstream's unsuffixed tool types are classic. Modern tools use e.g. INS|XPHB.
       const [type, printing] = (text(item.type) ?? "").split("|");
       const book = source.toUpperCase();

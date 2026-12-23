@@ -1490,6 +1490,19 @@ describe("removing training an answer gave (02)", () => {
     return { ...state, build: applied.build, entity: { ...state.entity, ...applied.entity } };
   }
 
+  // An older catalog's category pick, stored under an ID its label does not spell.
+  test.each([
+    { whose: "typed by hand", applied: ["prior.training:choice.tool-1.tool:anyartisanstool"], left: ["Any Artisans Tool"] },
+    { whose: "from the answer", applied: [], left: [] },
+  ])("a tool category $whose is judged by its owner's mark when the background goes (C14-3-R9)", ({ applied, left }) => {
+    const merchant = option(757, "background", "Merchant", {});
+    const choices = [{ key: "tool-1", selections: [{ key: "tool:anyartisanstool", label: "Any Artisans Tool" }] }];
+    const state = start({ background: { ...pcBuildOrigin(merchant), choices, applied }, training: { armor: [], weapons: [], tools: ["Any Artisans Tool"], languages: [] } });
+    const result = plan(state, { kind: "background" }, new Map([...catalog, [merchant.id, merchant]]));
+    expect(result.build.training.tools).toEqual(left);
+    expect(labels(result.removes, "training")).toHaveLength(1 - left.length);
+  });
+
   test("Perception set by hand before the species came stays when the species goes (case I)", () => {
     const taken = take(astral, start({ skills: { perception: { rank: "proficient" } } }));
     expect(taken.build.species?.applied).toEqual(["prior.skill:perception"]);

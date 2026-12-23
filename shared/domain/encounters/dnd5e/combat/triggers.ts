@@ -51,7 +51,7 @@ function recurring(state: EffectsState, event: TurnBoundary, board: RosterState)
     const { slot } = countedBoundary(event, app.buried);
     for (const recipient of app.recipients) {
       if (recipient.dormant || !active.has(recipient.instanceId)) continue;
-      for (const save of recipientEffect(app, recipient).saves) {
+      for (const [saveIndex, save] of recipientEffect(app, recipient).saves.entries()) {
         const anchor = save.anchor === "target" ? recipient.instanceId :
           save.anchor === "source" ? app.source : save.anchor.instanceId;
         if (save.boundary !== event.boundary || typeof anchor !== "number" ||
@@ -59,7 +59,7 @@ function recurring(state: EffectsState, event: TurnBoundary, board: RosterState)
         prompts.push({
           occurrenceId: state.nextId, id: state.nextId + 1 + prompts.length, revision: 1,
           applicationId: app.id, recipientId: recipient.id, instanceId: recipient.instanceId,
-          reason: "repeat", status: "due", save, turn,
+          reason: "repeat", status: "due", save, saveIndex, turn,
         });
       }
     }

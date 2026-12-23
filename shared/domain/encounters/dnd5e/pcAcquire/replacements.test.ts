@@ -1,3 +1,4 @@
+import { pcOpenSubstitutes } from "./choices.js";
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeature, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
@@ -69,6 +70,19 @@ describe("lineage replacement (14b)", () => {
   });
   const increases = (detail: PcCatalogOptionDetail, build: PcBuild, context: Partial<PcAcquireContext> = {}) =>
     resolveAcquirePlan(detail, { build, entity, characterLevel: 1, ...context }).lines.flatMap(line => line.apply?.kind === "abilityIncrease" ? [line.label] : []);
+
+  test("a lineage that replaces a species' skill takes its substitute with it, though the skill is held from elsewhere (C14-6)", () => {
+    const finding = option(281, "lineage", "Mark of Finding", { metadata: { replacesParentGrants: ["skill-intimidation"] } });
+    const orc = option(280, "species", "Half-Orc", {
+      metadata: { proficiencies: [{ kind: "skill", value: "intimidation", label: "Intimidation", grantId: "skill-intimidation" }] },
+      choices: [lineageChoice([finding]), { kind: "proficiency", key: "skill-intimidation-instead", label: "Instead", count: 1, substituteFor: "skill-intimidation",
+        values: [{ category: "skill", value: "skill:arcana", label: "Arcana", eligibility: "untrained" }] }],
+    });
+    const build: PcBuild = { ...species(orc), skills: { intimidation: { rank: "proficient" } } };
+    const asked = (selections: PcFeatureChoice[]) => pcOpenSubstitutes(orc, { build, characterLevel: 1, selections, taking: true, options: new Map([[finding.id, finding]]) });
+    expect(asked([])).toEqual(["skill-intimidation-instead"]);
+    expect(asked([lineageOf(finding)])).toEqual([]);
+  });
 
   test("Dragonborn with Draconblood offers CHA +1 and not STR +2; High Elf leaves Elf's grants whole", () => {
     expect(increases(dragonborn, species(dragonborn))).toEqual(["STR +2", "CHA +1"]);

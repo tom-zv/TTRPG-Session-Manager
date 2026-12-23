@@ -53,6 +53,9 @@ export interface PendingEffect {
   instanceId: number;
   reason: "repeat" | "concentration";
   save: EffectSnapshot["saves"][number];
+  /** Which of the recipient's own rules asks for a repeat save, so that two equal rules stay two checks. Prompts from
+   * before this was stored lack it. */
+  saveIndex?: number;
   /** Repeat saves name the turn that asked. The same rule asks again at the member's other turn. */
   turn?: SaveTurn;
   status: "due" | "deferred";

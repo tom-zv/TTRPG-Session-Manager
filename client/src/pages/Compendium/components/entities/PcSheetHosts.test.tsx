@@ -348,6 +348,148 @@ describe("leaving a build editor with unsaved changes", () => {
     expect(notes()).toHaveValue("Training soon.");
   };
 
+  describe("from another page, where the editor is not mounted", () => {
+    const fight = "/encounter-manager/1/1";
+    const dialog = () => screen.queryByRole("dialog", { name: "Discard unsaved build changes?" });
+    const answerDialog = async (name: "Discard changes" | "Keep editing") => {
+      const asked = within(await screen.findByRole("dialog", { name: "Discard unsaved build changes?" }));
+      expect(asked.getByText(`Discard unsaved build changes to ${nerisVoss.entity.name}?`)).toBeVisible();
+      await userEvent.click(asked.getByRole("button", { name }));
+      expect(dialog()).not.toBeInTheDocument();
+    };
+
+    async function draftThenFight(isGm = true) {
+      serveCharacters();
+      renderCompendium(isGm ? url : `${url}&view=mine`, isGm);
+      expect(await sheet()).toBeVisible();
+      await openBuild(userEvent.setup());
+      await go(fight);
+      expect(editor()).not.toBeInTheDocument();
+    }
+
+    test.each([true, false])("a link to another character asks each time: keep returns there with the draft, discard follows it (GM %s)", async isGm => {
+      await draftThenFight(isGm);
+      const other = isGm ? bramUrl : `${bramUrl}&view=mine`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await go(other);
+        await answerDialog("Keep editing");
+        await waitFor(() => expect(currentUrl()).toBe(fight));
+      }
+      await go("/compendium");
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+      await go(fight);
+      await go(other);
+      await answerDialog("Discard changes");
+      expect(await sheet("Old Bram")).toBeVisible();
+      expect(editor()).not.toBeInTheDocument();
+    });
+
+    test("a spell opens without a question and keeps the draft; another entity from there asks", async () => {
+      await draftThenFight();
+      await go("/compendium?spell=7");
+      expect(sectionTab("Spells")).toHaveAttribute("aria-selected", "true");
+      expect(dialog()).not.toBeInTheDocument();
+
+      await go(bramUrl);
+      await answerDialog("Keep editing");
+      await waitFor(() => expect(currentUrl()).toBe("/compendium?spell=7"));
+      await go(url);
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+      await go(fight);
+      await go("/compendium?spell=7");
+      await go(bramUrl);
+      await answerDialog("Discard changes");
+      expect(await sheet("Old Bram")).toBeVisible();
+      await go(url);
+      expect(await sheet()).toBeVisible();
+      expect(editor()).not.toBeInTheDocument();
+    });
+
+    test("browser Back while asked closes the question and keeps the draft; the same link asks again", async () => {
+      await draftThenFight();
+      await go("/compendium?spell=7");
+      await go(bramUrl);
+      expect(dialog()).toBeVisible();
+      await go(-2);
+      expect(currentUrl()).toBe(fight);
+      expect(dialog()).not.toBeInTheDocument();
+
+      await go(bramUrl);
+      await answerDialog("Discard changes");
+      expect(await sheet("Old Bram")).toBeVisible();
+    });
+
+    test("a sheet that cannot be read again still asks", async () => {
+      await draftThenFight();
+      serveCharacters(id => id === pcId ? undefined : newPc);
+      await go("/compendium");
+      expect(await screen.findByText("This character is not available to you.")).toBeVisible();
+      await go(fight);
+      await go(bramUrl);
+      await answerDialog("Keep editing");
+      await waitFor(() => expect(currentUrl()).toBe(fight));
+      await go(bramUrl);
+      await answerDialog("Discard changes");
+      expect(await sheet("Old Bram")).toBeVisible();
+    });
+  });
+
+  describe("the editor goes while it asks", () => {
+    /** The question, wherever it is asked now: in the editor or in the dialog. */
+    const asked = () => waitFor(() => within(
+      screen.queryByRole("dialog", { name: "Discard unsaved build changes?" }) ?? screen.getByRole("group", { name: "Discard unsaved build changes?" })));
+    const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+
+    async function askedOnSheet(isGm: boolean, read?: Parameters<typeof serveCharacters>[0]) {
+      serveCharacters(read);
+      const view = isGm ? "" : "&view=mine";
+      renderCompendium(`/compendium?section=entities${view}`, isGm);
+      await go(`${url}${view}`);
+      expect(await sheet()).toBeVisible();
+      await openBuild(userEvent.setup());
+      await go(`${bramUrl}${view}`);
+      expect(question()).toBeVisible();
+      return { own: `${url}${view}`, other: `${bramUrl}${view}` };
+    }
+
+    test.each([
+      { isGm: true, width: 800 }, { isGm: false, width: 820 },
+    ])("across the narrow width and back, it is still asked and both answers work (GM $isGm)", async ({ isGm, width }) => {
+      const { own, other } = await askedOnSheet(isGm);
+      act(() => setViewportWidth(width));
+      await settle();
+      await asked();
+      act(() => setViewportWidth(width + 1));
+      await settle();
+      await userEvent.click((await asked()).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => expect(currentUrl()).toBe(own));
+      expect(await screen.findByRole("textbox", { name: "Progression notes" })).toHaveValue("Training soon.");
+
+      await go(other);
+      await asked();
+      act(() => setViewportWidth(width));
+      await settle();
+      await userEvent.click((await asked()).getByRole("button", { name: "Discard changes" }));
+      expect(await sheet("Old Bram")).toBeVisible();
+      await waitFor(() => expect(currentUrl()).toBe(other));
+      expect(editor()).not.toBeInTheDocument();
+    });
+
+    test.each([true, false])("when the sheet becomes unavailable, it is still asked and both answers work (GM %s)", async isGm => {
+      let allowed = true;
+      const { own, other } = await askedOnSheet(isGm, id => id !== pcId ? newPc : allowed ? nerisVoss : undefined);
+      allowed = false;
+      act(() => fakeSocket("/encounter").serverEmit(PcSheetSocketEvents.CHANGED, { reason: "sheet" }));
+      expect(await screen.findByText("This character is not available to you.")).toBeVisible();
+      await userEvent.click((await asked()).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => expect(currentUrl()).toBe(own));
+      await go(other);
+      await userEvent.click((await asked()).getByRole("button", { name: "Discard changes" }));
+      expect(await sheet("Old Bram")).toBeVisible();
+    });
+  });
+
   test("Back: keep stays on the draft and its address; discard goes back", async () => {
     const user = userEvent.setup();
     serveCharacters();

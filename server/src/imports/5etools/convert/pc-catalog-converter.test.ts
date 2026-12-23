@@ -2520,7 +2520,8 @@ describe("alternative packages and lineage overwrites (14b)", () => {
       ["Cannith", "Deneith", "Ghallanda", "Jorasco", "Kundarak", "Lyrandar", "Medani", "Orien", "Phiarlan", "Sivis", "Tharashk", "Thuranni", "Vadalis"]);
     const packageOf = (house: string) => [
       ...(agent.content.metadata.proficiencies ?? []).filter(entry => entry.branch?.alternativeId === house).map(entry => entry.value),
-      ...agent.content.choices.filter(choice => choice.branch?.alternativeId === house).map(choice => choice.key.replace(`tool-${house}-`, "")),
+      ...agent.content.choices.filter(choice => choice.branch?.alternativeId === house && !(choice.kind === "proficiency" && choice.substituteFor))
+        .map(choice => choice.key.replace(`tool-${house}-`, "")),
     ].sort();
     expect(packageOf("orien")).toEqual(packageOf("deneith"));
     expect(packageOf("deneith")).toEqual(["anyGamingSet", "vehicles (land)"]);
@@ -2529,6 +2530,12 @@ describe("alternative packages and lineage overwrites (14b)", () => {
     expect(packageOf("lyrandar")).toEqual(["navigator's tools", "vehicles (air)", "vehicles (water)"]);
     expect(packageOf("thuranni")).toEqual(["anyMusicalInstrument", "poisoner's kit"]);
     // No unbranched tool grant: the skills stay plain, every tool belongs to one house.
+    // Each house has a grant and a substitute of its own, also where two houses give one tool (C14-6-R6).
+    const fixed = (agent.content.metadata.proficiencies ?? []).filter(entry => entry.kind === "tool");
+    expect(new Set(fixed.map(entry => entry.grantId)).size).toBe(fixed.length);
+    for (const { grantId, branch } of fixed) {
+      expect(agent.content.choices.filter(choice => choice.kind === "proficiency" && choice.substituteFor === grantId)).toMatchObject([{ branch }]);
+    }
     expect((agent.content.metadata.proficiencies ?? []).filter(entry => entry.kind === "tool" && !entry.branch)).toEqual([]);
     expect(agent.content.metadata.proficiencies?.filter(entry => entry.kind === "skill").map(entry => entry.value)).toEqual(["investigation", "persuasion"]);
   });
@@ -2710,7 +2717,7 @@ describe("keyed feature benefits (15)", () => {
 
   test("15-R4: every fixed training grant of the keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
     const records = Object.entries(FEATURE_BENEFITS);
-    expect(records).toHaveLength(291);
+    expect(records).toHaveLength(299);
     const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
     expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
     // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
@@ -4445,5 +4452,55 @@ describe("level two Fighting Style alternatives", () => {
     if (choice.kind !== "feat") throw new Error("Missing style choice");
     expect(rows.filter(row => row.kind === "feat" && row.families.some(code => choice.filter.families.includes(code))).map(row => row.name).sort())
       .toEqual(["Defense", ...alternatives].sort());
+  });
+});
+
+describe("the 2014 substitute for a fixed skill or tool held twice (C14-6)", () => {
+  const background = (name: string, source: string, extra: Record<string, unknown> = {}) => ({ name, source, entries: [name], ...extra });
+  const inputs = {
+    classFiles: [{ file: "class/class-rogue.json", data: {
+      class: [{ name: "Rogue", source: "PHB", startingProficiencies: { tools: ["thieves' tools"] }, multiclassing: { proficienciesGained: { tools: ["thieves' tools"] } } }],
+      classFeature: [], subclass: [], subclassFeature: [],
+    } }],
+    races: { race: [] },
+    backgrounds: { background: [
+      background("Soldier", "PHB", { skillProficiencies: [{ athletics: true }], toolProficiencies: [{ "vehicles (land)": true }], languageProficiencies: [{ dwarvish: true }] }),
+      background("Clan Crafter", "SCAG", { skillProficiencies: [{ history: true }] }),
+      background("Soldier", "XPHB", { edition: "one", skillProficiencies: [{ athletics: true }] }),
+      background("Homebrew Era", "HB", { skillProficiencies: [{ athletics: true }] }),
+    ] },
+    feats: { feat: [{ name: "Trained", source: "PHB", entries: ["Trained."], skillProficiencies: [{ athletics: true }] }] },
+    optionalFeatures: { optionalfeature: [] },
+    itemsBase: { baseitem: [{ name: "Lute", source: "PHB", type: "INS" }, { name: "Thieves' Tools", source: "PHB", type: "T" }] },
+    items: { item: [] },
+  };
+  const substitutes = (filter: SourceFilter) => {
+    const plan = buildPcCatalogImportPlan(inputs, filter);
+    expect(plan.invalid).toEqual([]);
+    return Object.fromEntries(plan.rows.flatMap(row => {
+      const found = row.content.choices.flatMap(choice => choice.kind === "proficiency" && choice.substituteFor
+        ? [[choice.context ?? "", choice.substituteFor, choice.values.map(value => value.value)]] : []);
+      return found.length ? [[`${row.name}|${row.source}`, found]] : [];
+    }));
+  };
+
+  test("is asked per fixed grant of the same kind on 2014 options only, leaving a printed substitute as it is", () => {
+    const all = substitutes(createSourceFilter({ exclude: [], includeReprinted: true }));
+    expect(Object.keys(all).sort()).toEqual(["Clan Crafter|SCAG", "Rogue|PHB", "Soldier|PHB"]);
+    expect(all["Soldier|PHB"]).toEqual([
+      ["", "skill-athletics", expect.arrayContaining(["skill:arcana"])],
+      ["", "tool-vehicles-land", ["tool:lute", "tool:thieves-tools"]],
+    ]);
+    expect(all["Soldier|PHB"][0][2]).not.toContain("skill:athletics");
+    expect(all["Rogue|PHB"]).toEqual([["starting", "starting-tool-thieves-tools", ["tool:lute"]], ["multiclass", "multiclass-tool-thieves-tools", ["tool:lute"]]]);
+    // Its own printed language substitute stays the only one for Dwarvish.
+    expect(all["Clan Crafter|SCAG"].map(([, grant]) => grant)).toEqual(["clan-crafter-dwarvish", "skill-history"]);
+  });
+
+  test("is the same in the default selection, which leaves reprinted options out", () => {
+    const narrow = substitutes(createSourceFilter({}));
+    const wide = substitutes(createSourceFilter({ exclude: [], includeReprinted: true }));
+    for (const [key, found] of Object.entries(narrow)) expect(found).toEqual(wide[key]);
+    expect(Object.keys(narrow)).toContain("Clan Crafter|SCAG");
   });
 });

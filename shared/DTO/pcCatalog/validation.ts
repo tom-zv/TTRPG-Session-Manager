@@ -172,6 +172,8 @@ const metadata = object<PcCatalogMetadata>({
     resourceKey: ruleId, slot: oneOf("create", "recover"), costs: list(object({ points: integer(1, 99), level: optional(level) }), 1, 9),
   })),
   attackBonus: optional(object({ amount: integer(1, PC_VITAL_BONUS_MAX), branch: optional(branch) })),
+  featSpellSlot: optional(object({ resourceKey: ruleId, family: ruleId })),
+  spellUse: optional(object({ resourceKey: ruleId, castLevelAt: list(integer(1, 20), 1) })),
   savingThrows: optional(list(ability)),
   startingProficiencies: optional(list(proficiency)),
   multiclassProficiencies: optional(list(proficiency)),
@@ -212,7 +214,7 @@ const metadata = object<PcCatalogMetadata>({
   }), 1, 4)),
   saveSwaps: optional(list(object({ from: ability, to: ability, branch }))),
   speedBonus: optional(object({
-    amount: integer(1, 999), modes: list(oneOf("walk", "climb", "swim"), 1, 3), when: optional(oneOf("noHeavyArmor")), branches: optional(list(branch)),
+    amount: integer(1, 999), modes: list(oneOf("walk", "climb", "swim"), 1, 3), when: optional(oneOf("noHeavyArmor", "armor")), branches: optional(list(branch)),
   })),
   weaponRules: optional(list(oneOf(...PC_WEAPON_RULES), 1)),
   unarmedRules: optional(list(oneOf(...PC_UNARMED_RULES), 1)),
@@ -220,6 +222,7 @@ const metadata = object<PcCatalogMetadata>({
   unarmoredMovementByLevel: optional(byLevel(distance)),
   initiative: optional(oneOf("proficiency", "plusFive")),
   jackOfAllTrades: optional(oneOf("skills", "skillsAndInitiative")),
+  toolExpertise: optional(oneOf(true)),
   rollBonuses: optional(list(rollBonus, 1)),
   attunementLimit: optional(integer(1, PC_LIMITS.combatBonus)),
   arcaneRecovery: optional(flag),
@@ -254,6 +257,7 @@ const offer = object<PcCatalogValue>({
   value: label, label, item: optional(object({ name: label, source: optional(source) })),
   category: optional(oneOf(...trainingKinds, ...defenseKinds)), rank: optional(rank),
   eligibility: optional(oneOf("proficient", "untrained")),
+  weaponCategory: optional(oneOf("simple", "martial")),
   level: optional((_value, path) => issue(path, "Only a group's alternative has a level.")),
 });
 const finite = {
@@ -267,7 +271,7 @@ const group = (kind: "feat" | "optionalFeature") => object({
 });
 const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
   ability: object({ ...finite, kind: oneOf("ability"), ceiling: optional(ceiling), linkedSave: optional(oneOf("any", "untrained")) }),
-  skill: object({ ...finite, kind: oneOf("skill") }),
+  skill: object({ ...finite, kind: oneOf("skill"), upgrade: optional(oneOf(true)) }),
   expertise: object({ ...finite, kind: oneOf("expertise") }),
   proficiency: object({ ...finite, kind: oneOf("proficiency"), substituteFor: optional(ruleId), mastery: optional(oneOf(true)) }),
   weightedAbility: object({
@@ -281,7 +285,7 @@ const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
   optionalFeature: group("optionalFeature"),
   spell: object({
     ...choiceBase, kind: oneOf("spell"), count, destination: optional(oneOf("book")),
-    mode: optional(spellMode), spellGrant: optional(spellGrant), filter: object<PcCatalogSpellFilter>({
+    startsAs: optional(object({ name: label, source })), mode: optional(spellMode), spellGrant: optional(spellGrant), filter: object<PcCatalogSpellFilter>({
       levels: optional(list(integer(0, 9), 1)), classes: optional(list(label, 1)), sources: optional(list(source, 1)),
       schools: optional(list(oneOf(...SPELL_SCHOOLS), 1, SPELL_SCHOOLS.length)),
       names: optional(list(label, 1)), ritual: optional(oneOf(true)), ownList: optional(oneOf(true)),

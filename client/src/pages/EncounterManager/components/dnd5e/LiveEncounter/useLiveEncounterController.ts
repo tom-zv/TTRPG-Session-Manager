@@ -23,14 +23,14 @@ import {
   turnAccess,
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
-import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import type { ApplicationIntent, SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { boardSeen, forecastReminders, pendingReminders, playVersion, scheduleOf, type ReminderAnswer, type ScheduleCommand } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { useImmunityFeedback } from "../Shared/Effects/immunity.js";
-import { saveRows } from "./Console/Pending.js";
+import { saveRows } from "./Console/saveRows.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import type { TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { currentSlot, isExtraTurn, scheduledSuccessor, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { SlotId, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { currentSlot, isExtraTurn, scheduledSuccessor, turnSlots, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { PlayerSelectionState } from "../../../api/dnd5e/encounters/query/useEncounterListState.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
@@ -49,7 +49,9 @@ import { useMyCharacterSummaries } from "src/pages/Compendium/api/query/useMyCha
 import { quickSheetEligibility } from "./QuickSheet/quickSheetEligibility.js";
 import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
 import { useReminderNotice } from "./useReminderNotice.js";
-import { useTurnReview } from "./useTurnReview.js";
+import { useTurnMoves } from "./useTurnMoves.js";
+import { movedText, useTurnReview } from "./useTurnReview.js";
+import { useCheckNotice } from "./useCheckNotice.js";
 import { useQuickSheetDock } from "./QuickSheet/useQuickSheetDock.js";
 
 export type LiveEncounterProps = {
@@ -102,6 +104,7 @@ export function useLiveEncounterController({
     ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
   const reminders = useReminderNotice(isGm ? `${currentUser.id}/${campaignId}/${encounterId}` : undefined);
   const { receive: receiveReminders, receiveOwn: receiveOwnTurn } = reminders;
+  const { moves: turnMoves, latest: latestMoves, receive: receiveTurn } = useTurnMoves(`${currentUser?.id}/${campaignId}/${encounterId}`);
   // A queue drain can apply several operations before React displays the board.
   // Capture control at entry so a later reveal or grant cannot create a cue.
   const controlled = useRef(new Set<number>());
@@ -130,9 +133,13 @@ export function useLiveEncounterController({
   // The latest party addition this page asked for, read from the operation that request caused.
   const [partyRecord, setPartyRecord] = useState<PartyRecord>();
   const partyReceived = useRef(false);
+  // The last effect command this page sent alone and saw applied, with the version it became.
+  const [ownEffect, setOwnEffect] = useState<{ command: ApplicationIntent; version: number }>();
   const receiveOwn = useCallback((operation: EncounterOperation<DnD5eEncounterEvent>, requested: readonly DnD5eEncounterEvent[],
     state: DnD5eEncounterState) => {
     receiveOwnTurn(operation, requested);
+    const [only] = requested;
+    if (requested.length === 1 && only.type === "effect") setOwnEffect({ command: only.values, version: operation.version });
     const receipt = additionReceipt(operation, requested, state);
     if (!receipt) return;
     partyReceived.current = true;
@@ -146,7 +153,8 @@ export function useLiveEncounterController({
     observedVersion.current = state.version;
     receive?.(state, operation);
     receiveReminders(state, operation);
-  }, [receive, receiveReminders]);
+    receiveTurn(state, operation);
+  }, [receive, receiveReminders, receiveTurn]);
   const {
     encounter,
     hold,
@@ -217,6 +225,19 @@ export function useLiveEncounterController({
     viewer.userId !== undefined && (isHistory ? boardReady && phase === "ended" && playerBoard.runId !== undefined
       : isRunning && (isGm || participates)));
   const run = history.first;
+  // One known action, taken back from where it was made. The console reviews and sends it, as it does its own.
+  const [undoing, setUndoing] = useState<{ version: number; count: number }>();
+  /** What Activity says about an effect command of this page. Undefined while it is not known for certain. */
+  const undoOf = (command: ApplicationIntent) => {
+    if (!isGm || ownEffect?.command !== command) return undefined;
+    const entry = history.entries?.find(row => row.version === ownEffect.version);
+    if (!entry) return undefined;
+    return {
+      undone: !entry.isEffective,
+      run: entry.isEffective && entry.correction?.ok && run?.version === encounter?.version && isWritable && !history.busy
+        ? () => setUndoing(last => ({ version: entry.version, count: (last?.count ?? 0) + 1 })) : undefined,
+    };
+  };
   // A first history read identifies this visit. Only a replacement run expires its drafts.
   const [knownRun, setKnownRun] = useState({ id: run?.runId, revision: 0 });
   if (run && run.runId !== knownRun.id) {
@@ -287,7 +308,7 @@ export function useLiveEncounterController({
   // its slot with visible members, and the scheduled successor can be an insert.
   const board = useMemo(() => isRunning && encounter
     ? rosterState({ ...encounter, entityStates: encounter.entities }) : undefined, [isRunning, encounter]);
-  const { active, next } = useMemo(() => {
+  const { active, next, turnOwner } = useMemo(() => {
     if (!board) return {};
     const visible = new Map(orderedEntities.map(entity => [entity.instanceId, entity]));
     const describe = (slot: TurnSlot | undefined) => {
@@ -303,7 +324,13 @@ export function useLiveEncounterController({
       const label = duplicate ? `${group.name} · ${names}` : group ? group.name : names;
       return { slot, members, label, extra };
     };
-    return { active: describe(currentSlot(board)), next: describe(scheduledSuccessor(board)) };
+    const slots = turnSlots(board);
+    return { active: describe(currentSlot(board)), next: describe(scheduledSuccessor(board)),
+      /** Whose turn a check names. Undefined for one that is no longer in the order or that this viewer is not shown. */
+      turnOwner: (slotId: SlotId) => {
+        const turn = describe(slots.find(slot => slot.id === slotId));
+        return turn?.members.length ? { name: isGm ? turn.label.replace(/ \(extra turn\)$/, "") : turn.members.map(memberName).join(", "), memberIds: turn.slot.memberIds } : undefined;
+      } };
   }, [board, orderedEntities, isGm]);
   const activeEntity = active?.members[0];
   const activeTurnIndex = activeEntity && encounter ? encounter.initiativeOrder.indexOf(activeEntity.instanceId) : undefined;
@@ -658,8 +685,8 @@ export function useLiveEncounterController({
   const due = useMemo(() => board ? pendingForTurn(board) : [], [board]);
   const rows = useMemo(() => board?.effects && isWritable
     ? saveRows(board.effects, due, orderedEntities.filter(canControlEntity), isGm,
-      member => hpDisplayForEntity(member) === "exact", board.settings.automation.concentrationLoss, visibleEntities, viewer) : [],
-  [board, due, orderedEntities, canControlEntity, isGm, hpDisplayForEntity, isWritable, visibleEntities, viewer]);
+      member => hpDisplayForEntity(member) === "exact", board.settings.automation.concentrationLoss, visibleEntities, viewer, turnOwner) : [],
+  [board, due, orderedEntities, canControlEntity, isGm, hpDisplayForEntity, isWritable, visibleEntities, viewer, turnOwner]);
   const turnRows = rows.filter(row => row.prompt.status === "due");
   // What the next advance passes. Only the GM is ever shown it.
   const forecast = useMemo(() => isGm && board ? forecastReminders(board) : [], [isGm, board]);
@@ -673,7 +700,7 @@ export function useLiveEncounterController({
   const reviewActive = !isPlayerBoard || sheetRoute.boardActive;
   const reviewScope = isPlayerBoard ? `${boardScope}/${requestedSheetId}` : boardScope;
   const [reviewing, setReviewing] = useState<{
-    scope: string; runId?: string | null; grant?: string; version: number; edited: boolean;
+    scope: string; runId?: string | null; grant?: string; version: number; edited: boolean; moves: number; whose: string;
   }>();
   const advance = reviewing?.grant !== undefined;
   const reviewRows = advance ? turnRows : storedRows;
@@ -684,6 +711,10 @@ export function useLiveEncounterController({
     const turnLost = advance && (reviewing.grant !== grant ||
       (!reviewing.edited && reviewing.version !== play));
     if (scopeLost || (!suspended && (turnLost || !reviewRows.length))) setReviewing(undefined);
+    // One's own advance moves the turn too. What came of that is said once its answer is in.
+    if (!scopeLost && turnLost && reviewing.edited && reviewing.moves !== turnMoves && !advancing) {
+      setRetiredNote(movedText({ whose: reviewing.whose, how: "unsent" }));
+    }
   }
 
   const submit = async (advance: boolean, results: SaveResolution[], reminded: ReminderAnswer[] = []) => {
@@ -727,13 +758,16 @@ export function useLiveEncounterController({
 
   const openReview = (turnGrant?: string) => {
     if (reviewActive && !reviewing && !advancing && isWritable && board) {
-      setReviewing({ scope: reviewScope, runId: run?.runId, grant: turnGrant, version: play, edited: false });
+      setReviewing({ scope: reviewScope, runId: run?.runId, grant: turnGrant, version: play, edited: false, moves: turnMoves, whose: active?.label ?? "" });
     }
   };
   const turnReview = useTurnReview({
     enabled: isGm && (!phase || isRunning), ready: isWritable && isRunning && !isBootstrapping, scope: boardScope, runId: run?.runId, board, entities: encounter?.entities ?? [],
-    saves: turnRows, reminders: forecast, busy: advancing, send: (results, reminded) => submit(true, results, reminded),
+    held: !!hold, syncs, moves: turnMoves, whose: active?.label ?? "", rows, reminders: forecast, busy: advancing,
+    advance: (results, reminded) => submit(true, results, reminded), save: results => submit(false, results),
   });
+  const checkNotice = useCheckNotice({ scope: `${currentUser?.id}/${campaignId}/${encounterId}/${isGm}`, runId: run?.runId, phase,
+    ready: isGm && isWritable && isRunning && !isBootstrapping, shown: !!turnReview.view, rows: storedRows });
   const requestTurn = () => {
     if (nextTurnDisabled || reviewing || turnReview.view) return;
     if (isGm && (turnRows.length || forecast.length)) turnReview.open();
@@ -741,14 +775,20 @@ export function useLiveEncounterController({
     else void submit(true, []);
   };
   const review = reviewActive && reviewing?.scope === reviewScope ? {
-    rows: reviewRows, version: play, isGm, busy: advancing, advance, suspended,
+    rows: reviewRows, version: play, busy: advancing, advance, suspended,
     onEdit: () => setReviewing(current => current && !current.edited ? { ...current, edited: true } : current),
-    submit: (results: SaveResolution[]) => submit(advance, results),
+    submit: async (results: SaveResolution[]) => {
+      const sent = await submit(advance, results);
+      if (advance && (sent === false || sent === "unanswered") && latestMoves() !== reviewing.moves) {
+        setRetiredNote(movedText({ whose: reviewing.whose, how: sent ? "unknown" : "unsent" }));
+      }
+      return sent;
+    },
     close: () => setReviewing(current => current === reviewing ? undefined : current),
   } : undefined;
   const handleNextTurn = { request: requestTurn, review: advance ? review : undefined };
   const saves = {
-    rows, version, busy: advancing, open: () => openReview(), review: advance ? undefined : review,
+    rows, stored: storedRows, version, busy: advancing, open: () => openReview(), review: advance ? undefined : review,
   };
 
   // One private reminder change. A lost answer reads the board again, which shows whether it was saved.
@@ -1010,9 +1050,13 @@ export function useLiveEncounterController({
     // Automatic attempts ended, or the join after the last reconnect failed.
     reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
-    lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
+    undoing, undoOf, lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
     playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, runsEntity, outOfDate, controlsHeld, reconnecting, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    observer, targets, saves, turnReview: turnReview.view, changeSchedule, dueReminders, reminderNotice: reminders.notice && reminders.notice.version <= version ? reminders.notice : undefined, dismissReminders: reminders.dismiss, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
+    observer, targets, saves, turnReview: turnReview.view, pendingSaves: turnReview.pending, movedNote: turnReview.moved, newChecks: checkNotice.checks,
+    /** Everything the notice over the bar says has been read. The work itself stays. */
+    pendingSeen: () => { reminders.dismiss(); checkNotice.dismiss(); },
+    dismissNotice: () => { reminders.dismiss(); checkNotice.dismiss(); turnReview.dismissMoved(); },
+    turnOwner, changeSchedule, dueReminders, reminderNotice: reminders.notice && reminders.notice.version <= version ? reminders.notice : undefined, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeIds: active?.members.map(member => member.instanceId) ?? [], activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,

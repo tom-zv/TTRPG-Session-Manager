@@ -61,7 +61,7 @@ test("T and the turn button both require explicit defer and keep the review open
   await screen.findByText("9");
   expect(socket.emitsOf("encounter:request")).toHaveLength(0);
   expect(screen.getByText("1 save to Pending")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Advance to Scout" }));
+  await user.click(screen.getByRole("button", { name: "Defer 1 & advance to Scout" }));
   expect(socket.emitsOf("encounter:request").map(args => args[0])).toMatchObject([{ baseVersion: 1,
     requestedEvents: [{ type: "advanceTurn", values: {
       pendingIds: [String(board.effects.nextId + 1)], defer: true,

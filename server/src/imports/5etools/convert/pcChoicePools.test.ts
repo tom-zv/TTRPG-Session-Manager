@@ -39,6 +39,8 @@ test("a SCAG standard language excludes Draconic and Common Sign Language while 
   expect(standard("EFA")).toEqual(modern);
   expect(standard("SCAG", "one")).toEqual(modern);
   expect(standard("XPHB", "classic")).toEqual(classic);
+  // Grung, Locathah, Tortle and Plane Shift: Dominaria are 2014 species books (C14-6-R7).
+  for (const book of ["OGA", "LR", "TTP", "PSD"]) expect(editionOf({}, book)).toBe("2014");
   expect(editionOf({}, "Unknown")).toBeUndefined();
   expect(standard("Unknown")).toEqual(modern);
   const draconic = { category: "language", value: "language:draconic", label: "Draconic" };

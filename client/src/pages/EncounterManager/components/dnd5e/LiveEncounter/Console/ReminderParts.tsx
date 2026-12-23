@@ -7,14 +7,16 @@ import { linkStatus, timeText } from "./scheduleText.js";
 import styles from "./Schedule.module.css";
 
 /** A private tool with its heading, what it lists and one row of actions. */
-export function ReminderPanel({ title, wide, rows, children, foot }: {
+export function ReminderPanel({ title, wide, saves, rows, children, foot }: {
   title: string;
   /** Room for the editor's fields. */
   wide?: boolean;
+  /** Room for a d20 and four answers beside a save. */
+  saves?: boolean;
   rows?: "plan" | "close";
   children: ReactNode; foot: ReactNode;
 }) {
-  return <div className={styles.panel} data-wide={wide || undefined}>
+  return <div className={styles.panel} data-wide={wide || undefined} data-saves={saves || undefined}>
     <div className={styles.head}><h2>{title}</h2><span className={styles.privacy}><FiLock aria-hidden="true" /> GM only</span></div>
     <div className={styles.body} data-rows={rows}>{children}</div>
     <div className={styles.buttons}>{foot}</div>

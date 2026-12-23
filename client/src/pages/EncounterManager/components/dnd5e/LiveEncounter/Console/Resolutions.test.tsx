@@ -72,17 +72,18 @@ async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicat
     requests: () => socket.emitsOf("encounter:request").map(args => args[0]) };
 }
 
-test("six outgoing saves use one reviewed turn, with two successes overriding all fail", async () => {
+test("six outgoing saves use one reviewed turn, with two passes over the filled failures", async () => {
   const { board, user, requests } = await openBoard("end");
-  expect(button("6 pending")).toBeVisible();
+  // Not asked for yet, so nothing is counted.
+  expect(button("Pending")).toBeVisible();
   await user.keyboard("t");
-  await user.click(button("All fail"));
-  const checks = screen.getAllByRole("group", { name: /Binding · #1 · check #/ });
+  await user.click(button("Fail remaining (6)"));
+  const checks = screen.getAllByRole("group", { name: /Binding save/ });
   expect(checks).toHaveLength(6);
   expect(checks[0]).toHaveTextContent("+5");
   expect(checks[1]).toHaveTextContent("-1");
   for (const i of [1, 4]) await user.click(within(checks[i]).getByRole("button", { name: "Pass" }));
-  await user.click(button("Advance to Scout 1"));
+  await user.click(button("Resolve & advance to Scout 1"));
   const due = pendingForTurn(board);
   expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "advanceTurn", values: {
     pendingIds: due.map(p => String(p.id)), defer: false,
@@ -93,16 +94,16 @@ test("six outgoing saves use one reviewed turn, with two successes overriding al
 test("a competing save retires only its pick, says so and leaves the rest for the new version", async () => {
   const { board, user, requests, queryClient } = await openBoard("start");
   await user.click(button(/Next Turn/));
-  await user.click(button("All pass"));
+  for (const pass of screen.getAllByRole("button", { name: "Pass" })) await user.click(pass);
   const [first, ...remaining] = board.effects!.pending;
   const updated = { ...board, version: 4 };
   projectBoard(updated, resolveSaves(board.effects!, [{ pendingId: first.id, revision: 1, outcome: "success" }])!.state);
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
-  expect(await screen.findByText("A save was settled or changed.")).toBeVisible();
+  expect(await screen.findByText("A save was settled or is gone.")).toBeVisible();
   expect(screen.getAllByRole("button", { name: "Pass", pressed: true })).toHaveLength(5);
   await user.click(screen.getAllByRole("button", { name: "Pass" })[0]);
   expect(screen.getByText("1 save to Pending")).toBeVisible();
-  await user.click(button("Advance to Scout 1"));
+  await user.click(button("Resolve 4, defer 1 & advance to Scout 1"));
   expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{ values: {
     pendingIds: remaining.map(p => String(p.id)), defer: true,
     resolutions: remaining.slice(1).map(p => ({ pendingId: p.id, revision: 1, outcome: "success" })),
@@ -114,11 +115,10 @@ test("a player sees only controlled checks, resolves a specific duplicate and lo
   await user.click(button("2 pending"));
   await user.click(button("Resolve saves"));
   const dialog = screen.getByRole("dialog");
-  expect(dialog).not.toHaveTextContent(/Scout 1|\+5|All fail/);
+  expect(dialog).not.toHaveTextContent(/Scout 1|Fail remaining|check #/);
   const second = board.effects!.pending[1];
-  await user.click(within(screen.getByRole("group", { name: new RegExp("Binding · #1 · check #" + second.id + "$") }))
-    .getByRole("button", { name: "Succeed" }));
-  await user.click(button("Resolve selected"));
+  await user.click(within(screen.getByRole("group", { name: /Binding save.* · 2 of 2$/ })).getByRole("button", { name: "Pass" }));
+  await user.click(button("Save results"));
   expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
     type: "resolve", resolutions: [{ pendingId: second.id, revision: 1, outcome: "success" }],
   } }] }]);
@@ -127,7 +127,7 @@ test("a player sees only controlled checks, resolves a specific duplicate and lo
     Object.fromEntries(entities.map(m => [m.templateId, { ...m, controllerUserIds: [], controllerRevision: 4 }]))); });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.queryByRole("button", { name: /pending/i })).toBeNull();
-  expect(document.body).not.toHaveTextContent(/check #/);
+  expect(document.body).not.toHaveTextContent(/Binding save/);
 });
 
 test("a player's turn settles its own prompts and leaves other actors' checks due", async () => {
@@ -143,22 +143,25 @@ test("a player's turn settles its own prompts and leaves other actors' checks du
   } }] }]);
 });
 
-test.each([true, false])("a pending check shows the current loss policy for direct resolution (GM %s)", async gm => {
+test.each([true, false])("a changed loss policy clears the answer to a pending check and is shown before it is sent (GM %s)", async gm => {
   const { board, queryClient, user, requests } = await openBoard("none", gm, false, false, true);
   await user.click(button("1 pending"));
-  expect(screen.getByText(/Failure ends concentration/)).toBeVisible();
-  await user.click(button("Resolve saves"));
+  expect(screen.getByText(/A failure ends concentration/)).toBeVisible();
+  if (!gm) await user.click(button("Resolve saves"));
   await user.click(button("Fail"));
   const updated = structuredClone(board);
   updated.version++;
   updated.settings = { ...updated.settings, automation: { ...updated.settings.automation, concentrationLoss: false } };
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
-  await screen.findByRole("alert");
-  expect(screen.getByRole("dialog")).toHaveTextContent("Failure does not end concentration");
-  expect(document.body).not.toHaveTextContent("Failure ends concentration");
-  await user.click(button("Review changes"));
+  const place = () => gm ? screen.getByRole("region", { name: "Pending" }) : screen.getByRole("dialog");
+  await waitFor(() => expect(place()).toHaveTextContent("A failure does not end concentration"));
+  expect(place()).toHaveTextContent("Changed");
+  expect(document.body).not.toHaveTextContent("A failure ends concentration");
+  expect(within(place()).queryByRole("button", { pressed: true })).toBeNull();
+  expect(button("Save results")).toBeDisabled();
+  if (!gm) await user.click(button("Review changes"));
   await user.click(button("Fail"));
-  await user.click(button("Resolve selected"));
+  await user.click(button("Save results"));
   expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{ type: "effect", values: {
     type: "resolve", resolutions: [{ outcome: "failure" }],
   } }] }]);
@@ -210,22 +213,21 @@ test("grouped expiry after a turn excludes the target whose successful save ende
   expect(screen.queryByRole("button", { name: /\d pending/ })).toBeNull();
 });
 
-test("a refused batch rejoins once without resubmitting and preserves unchanged picks for explicit review", async () => {
+test("refused results rejoin once, are not sent again by themselves and stay marked", async () => {
   const { user, requests } = await openBoard("start");
   const socket = fakeSocket("/encounter");
   const joins = socket.emitsOf("encounter:join").length;
   socket.autoAck("encounter:request", () => ({ success: false, error: "Conflict" }));
   await user.click(button("6 pending"));
-  await user.click(button("Resolve saves"));
-  await user.click(button("All fail"));
-  await user.click(button("Resolve selected"));
+  await user.click(button("Fail remaining (6)"));
+  await user.click(button("Save results"));
   await waitFor(() => expect(socket.emitsOf("encounter:join")).toHaveLength(joins + 1));
-  expect(await screen.findByRole("button", { name: "Review changes" })).toBeEnabled();
-  expect(button("Resolve selected")).toBeDisabled();
+  expect(await screen.findByText(/^Not saved\. Your answers are still here/)).toBeVisible();
+  // Said once, in the place it happened.
+  expect(screen.queryByText(/^Action failed/)).toBeNull();
   expect(requests()).toHaveLength(1);
   socket.autoAck("encounter:request", () => ({ success: true }));
-  await user.click(button("Review changes"));
-  await user.click(button("Resolve selected"));
+  await user.click(button("Save results"));
   expect(requests()).toHaveLength(2);
   expect(requests()[1]).toMatchObject({ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
     type: "resolve", resolutions: Array.from({ length: 6 }, () => ({ outcome: "failure" })),
@@ -247,13 +249,11 @@ test("an earlier request that times out during a refused save's refresh does not
     return { success: true, encounterState: structuredClone(joined) };
   });
   await user.click(button("6 pending"));
-  await user.click(button("Resolve saves"));
-  await user.click(button("All fail"));
-  await user.click(button("Resolve selected"));
+  await user.click(button("Fail remaining (6)"));
+  await user.click(button("Save results"));
   await waitFor(() => expect(waiting()).toHaveLength(2));
   waiting()[1].ack?.({ success: false, error: "Conflict" });
-  await screen.findByRole("button", { name: "Review changes" });
-  expect(await screen.findByText(/Request refused/)).toBeInTheDocument();
+  expect(await screen.findByText(/^Not saved/)).toBeInTheDocument();
   expect(screen.queryByText(/^No answer\./)).toBeNull();
 });
 
@@ -288,19 +288,16 @@ test.each(["Pending", "Next Turn"])("%s keeps its picks on screen while a newcom
   const session = await openBoard("start");
   const { user, requests, board } = session;
   const advance = mode === "Next Turn";
-  if (!advance) await user.click(button("6 pending"));
-  await user.click(button(advance ? /Next Turn/ : "Resolve saves"));
-  await user.click(button("All fail"));
+  await user.click(button(advance ? /Next Turn/ : "6 pending"));
+  await user.click(button("Fail remaining (6)"));
 
-  const send = () => button(advance ? "Advance to Scout 1" : "Resolve selected");
+  const send = () => button(advance ? "Resolve & advance to Scout 1" : "Save results");
   await addNewcomer(session, () => {
     expect(failed()).toHaveLength(6);
     expect(send()).toBeDisabled();
     fireEvent.click(send());
   });
   expect(failed()).toHaveLength(6);
-  // The dialog asks for another look first. The turn review says what changed, and here nothing in it did.
-  if (!advance) await user.click(button("Review changes"));
   await user.click(send());
   expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{
     type: advance ? "advanceTurn" : "effect",
@@ -311,13 +308,13 @@ test.each(["Pending", "Next Turn"])("%s keeps its picks on screen while a newcom
 test("a controller change while a newcomer loads retires only that creature's pick once the board moves on", async () => {
   const session = await openBoard("start");
   await session.user.click(button(/Next Turn/));
-  await session.user.click(button("All fail"));
+  await session.user.click(button("Fail remaining (6)"));
   await addNewcomer(session, () => {
     expect(failed()).toHaveLength(6);
     session.entities[0].controllerRevision++;
     act(() => fakeSocket("/encounter").serverEmit("encounter:templateUpdated", { templateId: session.entities[0].templateId }));
   });
-  expect(await screen.findByText("The saves changed. Check them again.")).toBeVisible();
+  expect(await screen.findByText("A save changed. Check it again.")).toBeVisible();
   expect(failed()).toHaveLength(5);
   expect(screen.getByText("1 save to Pending")).toBeVisible();
   expect(session.requests()).toHaveLength(0);
@@ -347,7 +344,7 @@ test.each(["double click", "held T"])("%s cannot advance twice after fast accept
 
 test("a player's selected check survives revealing its hidden source, which only changes the name shown", async () => {
   const { board, user, queryClient } = await openBoard("start", false, false, false, false, "Carrion Crawler \u2014 Paralyzing Tentacles");
-  await user.click(button(/pending/));
+  await user.click(button("1 pending"));
   await user.click(button("Resolve saves"));
   expect(screen.getByRole("dialog")).toHaveTextContent("Paralyzing Tentacles");
   expect(document.body).not.toHaveTextContent("Carrion Crawler");

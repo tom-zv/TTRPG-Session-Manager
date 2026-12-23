@@ -3,7 +3,8 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogPoolRule } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcInventoryRow, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcPoolRuleMark } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
@@ -949,6 +950,36 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(screen.queryByRole("region", { name: "Compendium changes" })).not.toBeInTheDocument();
   });
 
+  test.each([
+    ["gains a list its one use casts offers the lines ticked", undefined, true],
+    // A mark of other levels: the list was held before, so a line may have been removed on purpose.
+    ["already had the list offers the lines unticked though its levels changed", ["effect.spellUse=wish-magic:1,11"], false],
+  ])("a feat that %s", async (_case, applied, ticked) => {
+    const user = userEvent.setup();
+    const runs: PcSheetCommand[] = [];
+    const genie = catalogOption({ id: 990, kind: "feat", name: "Genie Magic", source: "FRHoF", origin: "imported", metadata: {
+      spellUse: { resourceKey: "wish-magic", castLevelAt: [1, 11, 17] }, spellGroups: [{ id: "spells-1", label: "Spells", ability: "cha" }],
+      spellSuggestions: ["grease", "sleep"].map(name => ({ name, source: "xphb", mode: "known" as const, spellGrant: { groupId: "spells-1" } })),
+    } });
+    const catalog = createFakeCatalog({ options: [genie, ...runeguardCatalog()] });
+    const feature: PcFeature = { id: "genie" as PcFeatureId, name: "Genie Magic", source: { name: "Genie Magic", catalogId: 990, ...(applied ? { applied } : {}) }, category: "feat", choices: [], paragraphs: [] };
+    const sheet = reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, features: [...runeguardTamsin.build.features, feature] } });
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...sheet, catalogStates: { [`feature:${feature.id}`]: "changed" as const } }, run: (command, current) => {
+        runs.push(command);
+        return { kind: "ok", sheet: reprojectSheet(current, { revisions: { ...current.revisions, build: current.revisions.build + 1 } }) };
+      } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Genie Magic" }));
+    const also = within(review.getByRole("group", { name: "Also add" }));
+    for (const name of ["grease", "sleep"]) expect((also.getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(ticked);
+    await user.click(review.getByRole("button", { name: "Update Genie Magic" }));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect((runs[0] as { keys?: string[] }).keys?.length ?? 0).toBe(ticked ? 3 : 0);
+  });
+
   test("keeping a lost rule saves nothing when the update is refused, and once when a retry goes through", async () => {
     const user = userEvent.setup();
     const ref = `class:${NERIS_IDS.wizard}` as const;
@@ -1100,6 +1131,29 @@ describe("Compendium drift (design §2 step 8)", () => {
     const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
     expect(review.getAllByRole("listitem").map(item => item.textContent)).toEqual([`${label} ${change}`]);
     expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
+  });
+
+  // A read-only line the update gives, changes or takes away. [before, after, what the review says].
+  test.each<[string, PcUnarmedRule[], PcUnarmedRule[], RegExp]>([
+    ["a natural attack it newly gives", [], ["claws4"], /^Claws attack none → [+−]\d+, 1d4([+-]\d+)? slashing$/],
+    ["a natural attack that changes", ["claws4"], ["claws6"], /^Claws attack [+−]\d+, 1d4([+-]\d+)? slashing → [+−]\d+, 1d6([+-]\d+)? slashing$/],
+    ["a natural attack it no longer gives", ["claws4"], [], /^Claws attack [+−]\d+, 1d4([+-]\d+)? slashing → none$/],
+    ["an armor weapon it newly gives", [], ["thunderPulse"], /^Thunder Pulse attack none → [+−]\d+, 1d8([+-]\d+)? thunder$/],
+  ])("Update names %s", async (_, was, now, line) => {
+    const user = userEvent.setup();
+    const [runeguardRow, sight, ward, surge] = runeguardCatalog();
+    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, metadata: { ...ward.metadata, unarmedRules: now } }, surge] });
+    const build = { ...runeguardTamsin.build, features: runeguardTamsin.build.features.map(entry => entry.id === RUNE_IDS.wardFeature
+      ? { ...entry, classId: RUNE_IDS.classId, source: { ...entry.source, applied: was.map(rule => `effect.unarmed=${rule}`) } } : entry) };
+    const armor = { rowId: "armor", name: "Leather Armor", quantity: 1, equipped: true, rules: { category: "light armor" } } as PcInventoryRow;
+    const sheet = { ...runeguardTamsin, inventory: { ...runeguardTamsin.inventory, items: [armor] } };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...reprojectSheet(sheet, { build }), catalogStates: { [`feature:${RUNE_IDS.wardFeature}`]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
+    expect(review.getAllByRole("listitem").map(item => item.textContent)).toEqual([expect.stringMatching(line)]);
   });
 
   test("Update from before the attack counts lists what the feature gives now, and not that only hidden details changed", async () => {

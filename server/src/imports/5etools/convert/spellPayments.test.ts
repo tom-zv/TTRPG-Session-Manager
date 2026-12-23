@@ -368,7 +368,7 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     expect(Object.fromEntries(linked)).toEqual({
       ...Object.fromEntries([
         "boon of misty escape|abh", "cloying mists|abh", "cold caster|frhof", "enclave magic|frhof", "fey touched|tce", "fey-touched|xphb",
-        "inscription adept|wow", "light bringer|abh", "ritual caster|xphb", "shadow touched|tce", "shadow-touched|xphb",
+        "genie magic|frhof", "inscription adept|wow", "light bringer|abh", "ritual caster|xphb", "shadow touched|tce", "shadow-touched|xphb",
         "telekinetic|tce", "telekinetic|xphb", "telepathic|tce", "telepathic|xphb", "treacherous allure|abh", "vampire touched|abh",
       ].map(name => [`feat:${name}`, "increase"])),
       ...Object.fromEntries(["black", "red", "white"].map(name => [`feat:adept of the ${name} robes|dsotdq`, robes])),

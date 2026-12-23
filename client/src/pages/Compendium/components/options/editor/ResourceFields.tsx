@@ -81,9 +81,10 @@ function CapacityFields({ resource }: { resource: PcCatalogResource }) {
               return factor === undefined || factor > PC_LIMITS.combatBonus ? { error: "Enter a factor such as ½ or 2." } : { ...value, factor };
             })} /></span>
             <span className={styles.pair}>plus <LiveSpecField spec={numberField(formula, "plus", { id: `${id}.plus`, label: `${label} bonus`, placeholder: "0" }, { min: -PC_LIMITS.combatBonus, max: PC_LIMITS.combatBonus })} /></span>
-            <span className={styles.pair}>plus <LiveSelect id={`${id}.ability`} label={`${label} ability modifier`} value={capacity.ability ?? ""}
+            <span className={styles.pair}>plus {capacity.ability && capacity.abilityTimes && <span>{capacity.abilityTimes} ×</span>} <LiveSelect id={`${id}.ability`} label={`${label} ability modifier`} value={capacity.ability ?? ""}
               options={[{ value: "", label: "no modifier" }, ...ABILITY_OPTIONS]}
-              onChange={ability => change(withField(capacity, "ability", (ability || undefined) as PcAbility | undefined))} /></span>
+              onChange={ability => change(ability ? { ...capacity, ability: ability as PcAbility }
+                : withField(withField(capacity, "ability", undefined), "abilityTimes", undefined))} /></span>
             <span className={styles.pair}>at least <LiveSpecField spec={numberField(formula, "minimum", { id: `${id}.minimum`, label: `${label} minimum`, placeholder: "0" }, { min: 0, max: PC_LIMITS.combatBonus })} /></span>
           </>
         )}

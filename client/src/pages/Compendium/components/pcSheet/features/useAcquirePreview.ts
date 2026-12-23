@@ -10,6 +10,8 @@ export type AcquirePreviewBase = {
   build: PcBuild; entity: DnD5eEntityDetails; previous?: PcBuild; stored?: PcBuild;
   /** Spells the same save takes that `build` does not hold yet, by name (`previewAcquire`'s package defaults). */
   spells?: readonly string[];
+  /** The cantrips a question that starts on one reads it from (`startsAs`). */
+  cantrips?: readonly { id: number; name: string; source?: string }[];
   /** False where nothing draws a package question: a grant with a substitute is then left unanswered. */
   defaults?: boolean;
   /** `PcSheet.leftOutClassFeatures`; the hook takes the open sheet's. */
@@ -31,16 +33,20 @@ export function useAcquirePreview(
   const ids = useMemo(() => [...new Set([...items.map(item => item.optionId), ...found])].sort((a, b) => a - b), [items, found]);
   // The adapter stays the same for the life of the tree, so this is always the same hook.
   const details = (catalog?.useDetails ?? noDetails)(ids);
+  // A cantrip question that starts on a printed cantrip (XPHB p189) needs its spell, looked up once by name.
+  const starts = [...details.options.values()].some(option => option.choices.some(choice => choice.kind === "spell" && choice.startsAs));
+  const cantrips = (catalog?.useSpellSearch ?? noSpells)({ q: "", levels: [0], limit: 2_000 }, { enabled: starts }).data;
   const preview = useMemo(() => {
-    const first = previewAcquire(base, items, answers, details);
+    const reading = { ...base, cantrips };
+    const first = previewAcquire(reading, items, answers, details);
     if (!takeIncreases) return first;
     // In a change plan the old option's increases have already come off the scores.
     const increases = first.nodes.flatMap(node => node.lines.filter(view => view.state === "add"
       && !view.earlier && view.line.unticked === "abilityIncrease" && answers.ticks[view.id] === undefined));
     if (!increases.length) return first;
     const ticks = { ...answers.ticks, ...Object.fromEntries(increases.map(view => [view.id, true])) };
-    return previewAcquire(base, items, { ...answers, ticks }, details);
-  }, [base, items, answers, details, takeIncreases]);
+    return previewAcquire(reading, items, { ...answers, ticks }, details);
+  }, [base, items, answers, details, takeIncreases, cantrips]);
   const missing = preview.needed.filter(id => !ids.includes(id));
   const missingKey = missing.join();
   useEffect(() => {
@@ -49,6 +55,8 @@ export function useAcquirePreview(
   }, [missingKey]);
   return { preview: { ...preview, loading: preview.loading || details.loading || missing.length > 0 }, refresh: details.refresh };
 }
+
+const noSpells = () => ({ data: undefined });
 
 const noDetails = (ids: readonly number[]): PcCatalogDetails =>
   ({ options: new Map(), failed: new Set(ids), loading: false, refresh: () => {} });

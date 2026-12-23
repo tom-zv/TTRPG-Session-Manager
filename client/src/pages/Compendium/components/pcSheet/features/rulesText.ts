@@ -20,11 +20,11 @@ export function scalingText(scaling: Scaling, classes: readonly Pick<PcClass, "i
     const names = [scaling.classId, ...scaling.sharers.map(row => row.classId)].map(id => classes.find(entry => entry.id === id)?.origin.name ?? "Class");
     return `${new Intl.ListFormat("en").format(names)} share it, the larger table counts`;
   }
-  const { factor, plus = 0, ability, minimum } = scaling;
+  const { factor, plus = 0, ability, abilityTimes, minimum } = scaling;
   return [
     factor === 0 ? "" : factor === 1 ? base : `${base} × ${formatFactor(factor)}`,
     plus === 0 && (factor !== 0 || ability) ? "" : `${plus < 0 ? "−" : factor === 0 ? "" : "+"} ${Math.abs(plus)}`.trim(),
-    ability ? `${factor === 0 && plus === 0 ? "" : "+ "}${ability.toUpperCase()} modifier` : "",
+    ability ? `${factor === 0 && plus === 0 ? "" : "+ "}${abilityTimes ? `${abilityTimes} × ` : ""}${ability.toUpperCase()} modifier` : "",
   ].filter(Boolean).join(" ") + (minimum ? `, at least ${minimum}` : "");
 }
 

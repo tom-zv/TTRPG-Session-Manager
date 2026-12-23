@@ -1,9 +1,9 @@
+import type { Pool, PoolConnection } from "mysql2/promise";
 import { isDeepStrictEqual } from "node:util";
-import type { PoolConnection } from "mysql2/promise";
 import { defaultPlacement, type CompendiumCampaigns, type CompendiumPlacement } from "shared/domain/compendiumScope.js";
 import type {
   PcCatalogCampaigns, PcCatalogCampaignsResult, PcCatalogChoiceInput, PcCatalogCreateInput, PcCatalogDeleteConflict, PcCatalogDuplicateInput, PcCatalogKind,
-  PcCatalogOptionAuthoring, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogWriteResult, PcCatalogSectionInput, PcCatalogVisibilityInput,
+  PcCatalogOptionAuthoring, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogOptionInput, PcCatalogWriteResult, PcCatalogSectionInput, PcCatalogVisibilityInput,
 } from "shared/DTO/pcCatalog/types.js";
 import { validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
@@ -12,13 +12,15 @@ import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js
 import type { UserDB } from "src/api/users/types.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
-import { dnd5ePool, withTransaction, type SqlExecutor } from "src/db.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
 import {
   carryPcPrerequisiteRules, insertPcCatalogOption, isPendingLink, lockStoredPcCatalogOption, pcCatalogAuthoring, pcCatalogParentId, readPcCatalogOption,
   resolvePcCatalogOfficial, updatePcCatalogOption, type PcCatalogStoredLink, type PcCatalogStoredOption, type PcCatalogVisibility,
 } from "./pcCatalogOptionModel.js";
 import { notifyRenameRepair, writeWithRepair, prepareRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import * as model from "./pcCatalogModel.js";
+import { fetchSpellRefIndex, readVisibleSpellIds } from "src/api/compendium/spells/spellModel.js";
+import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import type { PcCatalogIncomingLink } from "./types.js";
 
 const parentKinds: Partial<Record<PcCatalogKind, readonly PcCatalogKind[]>> = {
@@ -38,10 +40,23 @@ async function viewerFor(user: Pick<UserDB, "id" | "is_gm">, campaignId: number 
   return { campaignId, includeHidden: user.is_gm };
 }
 
-async function getOption(scope: PcCatalogVisibility, optionId: number, executor?: SqlExecutor) {
+async function getOption(scope: PcCatalogVisibility, optionId: number, executor?: PoolConnection) {
   const option = await readPcCatalogOption({ ...scope, optionId }, executor);
   if (!option) throw notFound();
-  return option;
+  return scope.includeHidden ? option : withoutUnseenSpells(scope, option, executor);
+}
+
+/**
+ * For a player, a list one use casts from (`metadata.spellUse`) names only the spells they can read: the sheet's preview
+ * takes a line for each, and the save leaves the others out.
+ */
+async function withoutUnseenSpells(scope: PcCatalogVisibility, option: PcCatalogOptionDetail, executor: Pool | PoolConnection = dnd5ePool) {
+  const { spellUse, spellSuggestions } = option.metadata;
+  if (!spellUse || !spellSuggestions) return option;
+  const lookup = buildSpellLookup(await fetchSpellRefIndex(executor, spellSuggestions.map(ref => ref.name.trim())));
+  const named = spellSuggestions.map(ref => resolveSpell(lookup, ref)?.id);
+  const seen = await readVisibleSpellIds(executor, named.filter(id => id !== undefined), { isGm: false, campaignId: scope.campaignId });
+  return { ...option, metadata: { ...option.metadata, spellSuggestions: spellSuggestions.filter((_ref, index) => seen.has(named[index]!)) } };
 }
 
 /**

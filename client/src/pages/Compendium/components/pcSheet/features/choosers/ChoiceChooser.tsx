@@ -7,6 +7,7 @@ import type { PcAbility, PcBuild, PcClass, PcClassId } from "shared/DTO/pcSheets
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
+import { pcWeaponTrained } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
 import { isPcTrainingCategory, pcHoldsExpertise, pcHoldsTraining, pcTypedTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
@@ -161,7 +162,9 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
       // A weapon mastery award is no training (design §5): proficiency with the weapon neither blocks nor gives it. The kinds
       // another award holds are left out of its values by the preview.
       if (isPcMasteryChoice(definition)) {
-        const chips: Chip[] = definition.values.map(value => ({ pick: { key: value.value, label: value.label } }));
+        // A kind the character is not trained with is marked, never hidden (D2): the override stays.
+        const chips: Chip[] = definition.values.map(value => ({ pick: { key: value.value, label: value.label },
+          ...(build && value.weaponCategory && !pcWeaponTrained(build.training.weapons, value.weaponCategory, value.label) ? { hint: "Not proficient" } : {}) }));
         body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun="weapons" />;
         break;
       }
@@ -173,7 +176,8 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
       const chips: Chip[] = definition.values.map(value => {
         const has = holds(value.category);
         // A value that raises a trained skill or tool to Expertise is not blocked by the training (09-R5): only by the Expertise.
-        const raises = value.rank === "expertise";
+        // So is one an upgrading choice raises.
+        const raises = value.rank === "expertise" || (definition.kind === "skill" && definition.upgrade === true);
         const expert = raises && holdsExpertise(build, value, definition.kind, own);
         const trained = !raises && has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase()));
         return {
@@ -273,6 +277,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
   }
   return (
     <div className={styles.chooser}>
+      {"missingDefault" in definition && <p className={styles.muted}>Not available in this campaign.</p>}
       {allowance && <p className={styles.muted}>{allowance}</p>}
       {body}
       {error && <p className={styles.error} role="alert">{error}</p>}

@@ -1,3 +1,4 @@
+import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
@@ -213,13 +214,19 @@ function shieldNeedsTraining(build: PcBuild, row: PcInventoryRow): boolean {
   return [book, row.item?.source].some(source => source !== undefined && BOOKS_2024.includes(source));
 }
 
+/** On a class whose record gives no shield (`pcWithOptionMarks`); written here to keep this module below `pcSheet.ts`. */
+export const PC_NO_SHIELD_MARK = `${PC_EFFECT_MARK}shieldTraining=none`;
+
 /**
  * What the character's training and features change about worn armor. The 2024 rules give a shield's Armor Class only with
- * training (SRD 5.2.1 p92), the 2014 rules always. No armor training at all is a sheet that never recorded any: trained.
+ * training (SRD 5.2.1 p92), the 2014 rules always. No armor training at all is a sheet that never recorded any, so it
+ * counts as trained unless every class is known to give no shield.
  */
 export function pcArmorWearer(build: PcBuild, rows: readonly PcInventoryRow[], effects = pcVitalEffects(build)): PcArmorWearer {
   const { armor } = build.training;
-  const trained = armor.length === 0 || armor.some(entry => /shield|\ball\b/i.test(entry));
+  const trained = armor.length === 0
+    ? build.classes.length === 0 || !build.classes.every(entry => entry.origin.applied?.includes(PC_NO_SHIELD_MARK))
+    : armor.some(entry => /shield|\ball\b/i.test(entry));
   return {
     untrainedShields: new Set(trained ? [] : rows
       .filter(row => row.rules?.category === "shield" && shieldNeedsTraining(build, row)).map(row => row.rowId)),

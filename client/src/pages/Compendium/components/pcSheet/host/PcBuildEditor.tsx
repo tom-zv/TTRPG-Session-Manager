@@ -467,13 +467,22 @@ export function useDetailsDraft(owner?: string) {
   const [section, setSection] = useState<DetailsSectionKey | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pendingTraining, setPendingTraining] = useState<Record<Training, string>>(EMPTY_PENDING_TRAINING);
+  const [changed, setChanged] = useState<string | null>(null);
   if (owner !== current) {
     setCurrent(owner);
     setSection(null);
     setDraft(null);
     setPendingTraining(EMPTY_PENDING_TRAINING);
+    setChanged(null);
   }
-  return { section, setSection, draft, setDraft, pendingTraining, setPendingTraining };
+  // The editor can close in the update that empties the draft, before it says so.
+  const stored = draft !== null || Object.values(pendingTraining).some(text => text !== "");
+  return {
+    section, setSection, draft, setDraft, pendingTraining, setPendingTraining,
+    /** The character the draft holds unsaved changes to, as the editor last said; kept while it is unmounted. */
+    unsaved: stored ? changed : null,
+    setChanged,
+  };
 }
 
 export const DetailsDraftContext = createContext<ReturnType<typeof useDetailsDraft> | null>(null);
@@ -515,7 +524,7 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
   const advancementId = useId();
   const fieldsId = useId();
   const layout = useContext(BuildLayoutContext);
-  const { draft, setDraft, pendingTraining, setPendingTraining, section: shown } = details.session;
+  const { draft, setDraft, pendingTraining, setPendingTraining, section: shown, setChanged } = details.session;
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
   const retryRef = useRef<HTMLButtonElement | null>(null);
@@ -591,6 +600,10 @@ export function PcBuildEditor({ onClose, leaveGuard, onGuardedChange, details }:
     onGuardedChange?.(guarded);
   }, [onGuardedChange, guarded]);
   useEffect(() => () => onGuardedChange?.(false), [onGuardedChange]);
+  const changedName = dirty ? sheet.entity.name : null;
+  useEffect(() => {
+    setChanged(changedName);
+  }, [setChanged, changedName]);
   const onDirtyChange = details.onDirtyChange;
   useEffect(() => {
     onDirtyChange(dirty);

@@ -4,10 +4,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { pcUnarmedAttacks, type PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
+import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcCalculatedSheet, PcFeature, PcFeatureChoice, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcCalculatedSheet, PcClass, PcFeature, PcFeatureChoice, PcInventoryRow, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isFirearm } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import { CHOICE_ALLOWANCES, REPEATABLE_OPTIONS } from "./choiceRules.js";
@@ -146,7 +147,7 @@ const PRINTED: Readonly<Record<string, string[]>> = {
     "1 skill acrobatics/athletics/performance/persuasion",
   ],
   "species:dwarf (kaladesh)|psk": ["language:common", "language:dwarvish", "2 tool *!", "resistances:poison", "darkvision 60"],
-  "lineage:keldon|human|phb|psd": ["skill:athletics", "language:keldon", "save:str"],
+  "lineage:keldon|human|phb|psd": ["skill:athletics", "language:keldon", "save:str", "1 skill * instead of skill-athletics"],
 
   "subclassFeature:chemical mastery|artificer|efa|alchemist|efa|15|efa": CHEMIST,
   "subclassFeature:chemical mastery|artificer|tce|alchemist|tce|15|tce": CHEMIST,
@@ -447,6 +448,8 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     test("a species' save DC ability and until-next-rest training are ordinary picks", () => {
       const read = Object.keys(SPECIES_PICKED).filter(key => selected.has(key)).map(key => [key, Object.fromEntries(selected.get(key)!.content.choices.flatMap(choice => {
         if (choice.kind !== "ability" && choice.kind !== "skill" && choice.kind !== "proficiency") return [];
+        // The 2014 substitute for a fixed skill or tool (C14-6) is not a pick of the species' text.
+        if (choice.kind === "proficiency" && choice.substituteFor) return [];
         if (choice.kind === "proficiency" && choice.values.every(({ value }) => value.startsWith("language:"))) return [];
         const of = choice.kind === "ability" ? choice.values.map(({ value }) => value) : choice.kind === "skill" ? ["skill"] : [...new Set(choice.values.map(({ category }) => category))];
         const lacking = choice.kind === "proficiency" && choice.values.every(({ eligibility }) => eligibility === "untrained");
@@ -521,6 +524,9 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
       "subclassFeature:aura of hate|paladin|phb|oathbreaker|dmg|7|dmg": "auraOfHate",
       "optionalFeature:pact of the blade|xphb": "pactBlade", "optionalFeature:pact of the blade|phb": "pactBlade2014",
       "optionalFeature:improved pact weapon|xge": "improvedPactWeapon",
+      // XGE p55 and TCE p48: the two marks in the attack list.
+      "subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge": "hexWarrior",
+      "classFeature:dedicated weapon|monk|phb|2|tce": "dedicatedWeapon",
     });
   });
 
@@ -540,6 +546,10 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
       "species:minotaur|mpmm": "horns6", "species:minotaur|ggr": "horns6", "species:minotaur|mot": "horns6", "species:minotaur (amonkhet)|psa": "horns6Bludgeoning",
       "species:naga|psa": "bite4,constrict6", "species:simic hybrid|ggr": "grapplingAppendage6,acidSpit", "species:satyr|mpmm": "ram6", "species:satyr|mot": "ram4",
       "species:tabaxi|mpmm": "claws6", "species:tabaxi|vgm": "claws4", "species:tortle|mpmm": "claws6", "species:tortle|ttp": "claws4",
+      "subclassFeature:dreadnaught|artificer|efa|armorer|efa|3|efa": "forceDemolisher", "subclassFeature:guardian|artificer|efa|armorer|efa|3|efa": "thunderPulse",
+      "subclassFeature:infiltrator|artificer|efa|armorer|efa|3|efa": "lightningLauncher",
+      "subclassFeature:thunder gauntlets|artificer|tce|armorer|tce|3|tce": "thunderGauntlets",
+      "subclassFeature:lightning launcher|artificer|tce|armorer|tce|3|tce": "lightningLauncher2020",
       "species:tauren|wow": "horns6", "lineage:tauren; highmountain lineage|tauren|wow|wow": "horns6",
       "lineage:tauren; mulgore lineage|tauren|wow|wow": "horns6", "lineage:tauren; taunka lineage|tauren|wow|wow": "horns6",
     });
@@ -579,7 +589,7 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
 
   test("each natural attack's die and damage type are the ones its record prints", () => {
     const lineOf = (rule: PcUnarmedRule) => pcUnarmedAttacks(new Map([[rule, 0]]), {
-      rows: [], weaponRules: new Set(), abilities: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 }, armor: false, shield: false })[0];
+      rows: [], weaponRules: new Set(), abilities: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 }, armor: false, shield: false, simpleWeapons: true })[0];
     const natural = [...rows].filter(([key, row]) => /^(?:species|lineage):|dragon hide|soul knife/.test(key) && row.content.metadata.unarmedRules);
     expect(natural).toHaveLength(31);
     for (const [key, { content }] of natural) {
@@ -921,6 +931,95 @@ const expectValid = (row: PcCatalogImportRow) => expect(validatePcCatalogOption(
 const BEAST = ["Freedom of Movement [beast-cunning]: 1, long, cunning", "Haste [beast-ferocity]: 1, long, ferocity",
   "Stoneskin [beast-tenacity]: 1, long, tenacity"].map(line => `Beast's ${line}`);
 
+describe.skipIf(!existsSync(data))("the armor models' weapons and speed, from the pinned records", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+  const EFA = (name: string) => `subclassFeature:${name}|artificer|efa|armorer|efa|3|efa`;
+  const TCE = (name: string) => `subclassFeature:${name}|artificer|tce|armorer|tce|3|tce`;
+
+  /** A character of Int 20 with the model's rows, in worn light armor unless `armored` is false. */
+  function model(keys: string[], level: number, scores: Partial<Record<PcAbility, number>> = {}, armored = true) {
+    const entity: DnD5eEntityDetails = {
+      templateId: 1, name: "Tinka", createdAt: "", role: "pc", size: "small", alignment: "", hp: 20, ac: 10, speeds: { walk: 30 },
+      abilityScores: { str: 10, dex: 14, con: 10, int: 20, wis: 10, cha: 10, ...scores }, source: "homebrew", imported: false, locallyEdited: false,
+    };
+    const features: PcFeature[] = keys.map((key, index) => ({
+      id: `f${index}` as PcFeature["id"], name: rows.get(key)!.name, category: "subclass", choices: [], paragraphs: [], classId: "c" as PcClass["id"],
+      source: pcWithOptionMarks({ name: rows.get(key)!.name, catalogId: index + 1 },
+        { id: index + 1, kind: rows.get(key)!.kind, metadata: rows.get(key)!.content.metadata, choices: [] } as unknown as PcCatalogOptionDetail),
+    }));
+    const items = armored ? [{ rowId: "armor", name: "Leather Armor", quantity: 1, equipped: true, rules: { category: "light armor" } } as PcInventoryRow] : [];
+    return calculatePcSheet(entity, {
+      ...initialPcBuild(entity), classes: [{ id: "c" as never, origin: { name: "Artificer" }, level, hitDie: 8 }], features,
+    }, initialPcPlayState(), items);
+  }
+  const lines = (sheet: PcCalculatedSheet) => sheet.attacks.filter(({ id }) => id.startsWith("unarmed:")).map(({ name, rollValue, damage, range }) => {
+    const [{ dice, flat, type, ability }] = damage;
+    return `${name}: +${rollValue}, ${dice!.count}d${dice!.sides}${flat ? `+${flat}` : ""}+${ability} ${type}${range ? `, ${range}` : ""}`;
+  });
+
+  // EFA p15-16: [rows, level, line]. Int 20 is +5, the proficiency bonus 2 at level 3, 4 at 9, 5 at 15.
+  test.each<[string, string[], number, string]>([
+    ["Dreadnaught", [EFA("dreadnaught")], 3, "Force Demolisher: +7, 1d10+int force"],
+    ["Dreadnaught", [EFA("dreadnaught")], 9, "Force Demolisher: +10, 1d10+1+int force"],
+    ["Dreadnaught", [EFA("dreadnaught")], 15, "Force Demolisher: +11, 2d6+1+int force"],
+    ["Guardian", [EFA("guardian")], 3, "Thunder Pulse: +7, 1d8+int thunder"],
+    ["Guardian", [EFA("guardian")], 9, "Thunder Pulse: +10, 1d8+1+int thunder"],
+    ["Guardian", [EFA("guardian")], 15, "Thunder Pulse: +11, 1d10+1+int thunder"],
+    ["Infiltrator", [EFA("infiltrator")], 3, "Lightning Launcher: +7, 1d6+int lightning, 90/300 ft."],
+    ["Infiltrator", [EFA("infiltrator")], 9, "Lightning Launcher: +10, 1d6+1+int lightning, 90/300 ft."],
+    ["Infiltrator", [EFA("infiltrator")], 15, "Lightning Launcher: +11, 2d6+1+int lightning, 90/300 ft."],
+    ["2020 Guardian", [TCE("thunder gauntlets")], 3, "Thunder Gauntlets: +7, 1d8+int thunder"],
+    ["2020 Guardian", [TCE("thunder gauntlets")], 15, "Thunder Gauntlets: +10, 1d8+int thunder"],
+    ["2020 Infiltrator", [TCE("lightning launcher"), TCE("powered steps")], 9, "Lightning Launcher: +9, 1d6+int lightning, 90/300 ft."],
+  ])("%s %#", (_, keys, level, line) => {
+    expect(lines(model(keys, level))).toEqual([line]);
+  });
+
+  // PHB p72 and XPHB p209: Archery adds 2 to attack rolls with ranged weapons, and the launcher is one. [level, without, with].
+  test("Archery adds 2 to the launcher's attack roll and nothing to its damage or to a melee model weapon", () => {
+    const ARCHERY = "feat:archery|xphb";
+    for (const [keys, level, plain, aimed] of [
+      [[EFA("infiltrator")], 8, "+8, 1d6+int", "+10, 1d6+int"], [[EFA("infiltrator")], 9, "+10, 1d6+1+int", "+12, 1d6+1+int"],
+      [[TCE("lightning launcher")], 8, "+8, 1d6+int", "+10, 1d6+int"], [[TCE("lightning launcher")], 9, "+9, 1d6+int", "+11, 1d6+int"],
+    ] as [string[], number, string, string][]) {
+      const line = (roll: string) => `Lightning Launcher: ${roll} lightning, 90/300 ft.`;
+      expect(lines(model(keys, level))).toEqual([line(plain)]);
+      expect(lines(model([...keys, ARCHERY], level))).toEqual([line(aimed)]);
+    }
+    for (const melee of [EFA("dreadnaught"), EFA("guardian"), TCE("thunder gauntlets")]) {
+      expect(lines(model([melee, ARCHERY], 9))).toEqual(lines(model([melee], 9)));
+    }
+  });
+
+  test("Strength or Dexterity above Intelligence is used instead, on the melee and the ranged weapon", () => {
+    expect(lines(model([EFA("guardian")], 3, { str: 20, int: 12 }))).toEqual(["Thunder Pulse: +7, 1d8+str thunder"]);
+    expect(lines(model([EFA("infiltrator")], 3, { dex: 18, int: 12 }))).toEqual(["Lightning Launcher: +6, 1d6+dex lightning, 90/300 ft."]);
+  });
+
+  test("Infiltrator armor adds 5 feet of speed, and neither it nor a weapon counts without armor", () => {
+    for (const keys of [[EFA("infiltrator")], [TCE("lightning launcher"), TCE("powered steps")]]) {
+      expect(model(keys, 3).speeds.walk).toBe(35);
+      expect(model(keys, 3, {}, false).speeds.walk).toBe(30);
+      expect(lines(model(keys, 3, {}, false))).toEqual([]);
+    }
+    expect(model([EFA("guardian")], 3).speeds.walk).toBe(30);
+  });
+});
+
+describe.skipIf(!existsSync(data))("2014 Umbral Sight, from the pinned record", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+  const row = () => rows.get("subclassFeature:umbral sight|ranger|phb|gloom stalker|xge|3|xge")!;
+
+  // XGE p41: darkvision 60, or 30 more for a race that gives it.
+  test("asks which of the two it is, each with its own darkvision", () => {
+    expect(row().content.metadata.senseEffects).toMatchObject([
+      { sense: "darkvision", mode: "absolute", distance: 60, branch: { groupId: "umbral-sight", alternativeId: "new" } },
+      { sense: "darkvision", mode: "add", distance: 30, branch: { groupId: "umbral-sight", alternativeId: "race" } },
+    ]);
+    expectValid(row());
+  });
+});
+
 describe.skipIf(!existsSync(data))("counters and free casts, from the pinned records", () => {
   const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
 
@@ -940,6 +1039,49 @@ describe.skipIf(!existsSync(data))("counters and free casts, from the pinned rec
   ])("%s has the printed uses", (key, printed) => {
     const row = rows.get(key)!;
     expect(limits(row)).toEqual(printed);
+    expectValid(row);
+  });
+  // EFA pp. 39-45: the extra slot, and the list it shares with the mark feats. Each mark but the Aberrant one prints a
+  // table of nine spells.
+  test("Potent Dragonmark adds one slot for the spells of the held Dragonmark feat, whose tables are list additions", () => {
+    const row = rows.get("feat:potent dragonmark|efa")!;
+    expect(limits(row)).toEqual(["Potent Dragonmark slot [dragonmark-slot]: 1, short,long"]);
+    expect(row.content.metadata.featSpellSlot).toEqual({ resourceKey: "dragonmark-slot", family: "D" });
+    expectValid(row);
+    const tables = [...rows.values()].filter(entry => entry.kind === "feat" && entry.source === "EFA" && entry.families?.includes("D"))
+      .map(entry => [entry.name, entry.content.metadata.spellSuggestions?.filter(spell => spell.mode === "expanded").length ?? 0]);
+    expect(tables).toHaveLength(13);
+    expect(tables.filter(([, count]) => count !== 9)).toEqual([["Aberrant Dragonmark", 0]]);
+  });
+  // FRHoF p. 39, Wish Magic: every level 1 spell of the XPHB Sorcerer list cast with an action, all on the feat's one use.
+  test("Genie Magic lists its 18 spells, paid by its one use at the feat's level", () => {
+    const row = rows.get("feat:genie magic|frhof")!;
+    expect(limits(row)[0]).toBe("Wish Magic [wish-magic]: 1, long");
+    expect(row.content.metadata.spellUse).toEqual({ resourceKey: "wish-magic", castLevelAt: [1, 11, 17] });
+    expect(row.content.metadata.spellSuggestions!.map(spell => spell.name.toLowerCase())).toEqual([
+      "burning hands", "charm person", "chromatic orb", "color spray", "comprehend languages", "detect magic", "disguise self", "false life",
+      "fog cloud", "grease", "ice knife", "mage armor", "magic missile", "ray of sickness", "silent image", "sleep", "thunderwave", "witch bolt",
+    ]);
+    expect([...rows.values()].filter(entry => entry.content.metadata.spellUse).map(entry => entry.key)).toEqual([row.key]);
+    expectValid(row);
+  });
+  // EFA pp. 11, 13 and TCE pp. 9, 14: [level, Intelligence modifier, uses]. Twice the modifier with a minimum of 2,
+  // and the elixirs a Long Rest makes.
+  test.each<[string, [number, number, number][]]>([
+    ["classFeature:spell-storing item|artificer|efa|11|efa", [[11, 5, 10], [11, 4, 8], [11, 0, 2], [11, -1, 2]]],
+    ["classFeature:spell-storing item|artificer|tce|11|tce", [[11, 4, 8], [12, 5, 10], [11, -1, 2]]],
+    ["subclassFeature:experimental elixir|artificer|efa|alchemist|efa|3|efa", [[3, 5, 2], [4, 5, 2], [5, 5, 3], [9, 5, 4], [15, 5, 5]]],
+    ["subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce", [[3, 5, 1], [5, 5, 1], [6, 5, 2], [15, 5, 3]]],
+  ])("%s counts its uses by level", (key, printed) => {
+    const row = rows.get(key)!;
+    const [{ capacity, recovery }] = row.content.metadata.resources!;
+    const classId = "c" as PcClass["id"];
+    expect(recovery).toEqual([{ on: "long", kind: "all" }]);
+    for (const [level, int, uses] of printed) {
+      expect([level, int, poolCapacity({ capacity: 0, scaling: capacity.kind === "fixed" ? capacity : { ...capacity, classId } }, {
+        classes: [{ id: classId, level } as PcClass], characterLevel: level, proficiency: 2, modifiers: { str: 0, dex: 0, con: 0, int, wis: 0, cha: 0 },
+      })]).toEqual([level, int, uses]);
+    }
     expectValid(row);
   });
   // EFA pp. 43-44 and AU p. 32: a later feat changes an earlier counter, or a counter follows the raised score.
@@ -971,5 +1113,105 @@ describe.skipIf(!existsSync(data))("resistances that follow a subclass's spell p
     expect(validatePcCatalogOption({
       kind: row.kind, name: row.name, description: "Rules.", level: row.level, metadata: row.content.metadata, choices: row.content.choices,
     } as never)).toMatchObject({ ok: true });
+  });
+});
+
+// Records whose tool or language field names a category, or disagrees with their text (C14-3).
+describe.skipIf(!existsSync(data))("origin tool and language picks, from the pinned records", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+  const picksFrom = (key: string) => (rows.get(key)?.content.choices ?? []).flatMap(choice => choice.kind === "proficiency"
+    ? [[choice.label, choice.count, choice.substituteFor, choice.values.map(value => value.value.split(":")[1])] as const] : []);
+  const SETS = ["dice-set", "dragonchess-set", "playing-card-set", "three-dragon-ante-set"];
+
+  test.each<[string, string, number, string[]]>([
+    ["background:carouser|abh", "Choose 1 gaming set", 1, ["dice-set", "playing-cards"]],
+    ["background:far traveler|scag", "Choose 1 musical instrument or gaming set", 1, ["lute", "dice-set"]],
+    ["background:inheritor|scag", "Choose 1 musical instrument or gaming set", 1, ["lute", "dice-set"]],
+    ["background:knight of the order|scag", "Choose 1 musical instrument or gaming set", 1, ["lute", "dice-set"]],
+    ["background:waterdhavian noble|scag", "Choose 1 gaming set or musical instrument", 1, ["lute", "dice-set"]],
+    ["background:prismari student|scc", "Choose 1 artisan's tool or musical instrument", 1, ["lute", "smith-s-tools"]],
+    ["background:selesnya initiate|ggr", "Choose 1 artisan's tool or musical instrument", 1, ["lute", "smith-s-tools"]],
+    ["background:uthgardt tribe member|scag", "Choose 1 musical instrument or artisan's tool", 1, ["lute", "smith-s-tools"]],
+    ["background:urban bounty hunter|scag", "Choose tool proficiencies", 2, ["lute", "dice-set", "thieves-tools"]],
+    ["background:witchlight hand|wbtw", "Choose tool proficiencies", 1, ["lute", "disguise-kit"]],
+    ["background:variant guild artisan (guild merchant)|phb", "Choose 1 artisan's tool, navigator's tools or a language", 1, ["smith-s-tools", "navigator-s-tools", "elvish"]],
+  ])("%s asks which tool, never for the category", (key, label, count, offered) => {
+    const [, asked, , values] = picksFrom(key).find(([name]) => name === label)!;
+    expect(asked).toBe(count);
+    expect(values).toEqual(expect.arrayContaining(offered));
+    expect(values.filter(value => ["gaming-set", "musical-instrument", "any-artisans-tool"].includes(value))).toEqual([]);
+  });
+
+  test("a gaming set pick offers the four printed sets", () => {
+    expect(picksFrom("background:augen trust (spy)|egw").flatMap(([, , instead, values]) => instead ? [] : values)).toEqual(SETS);
+  });
+
+  test("Clan Crafter speaks Dwarvish, and asks another only of a character who already does", () => {
+    const row = rows.get("background:clan crafter|scag")!;
+    expect(row.content.metadata.proficiencies!.filter(entry => entry.kind === "language")).toEqual([{ kind: "language", value: "dwarvish", label: "Dwarvish", grantId: "clan-crafter-dwarvish" }]);
+    expect(picksFrom(row.key).filter(([, , instead]) => instead).map(([, count, instead]) => [count, instead])).toEqual([[1, "clan-crafter-dwarvish"], [1, "skill-history"], [1, "skill-insight"]]);
+    expect(picksFrom(row.key).filter(([label]) => label === "Choose language proficiencies")).toEqual([]);
+  });
+
+  test("Quicksmithing gives quicksmith's tools and asks nothing about tools", () => {
+    expect(rows.get("feat:quicksmithing|psk")!.content.metadata.proficiencies).toEqual([{ kind: "tool", value: "quicksmith's tools", label: "Quicksmith's Tools" }]);
+    expect(picksFrom("feat:quicksmithing|psk")).toEqual([]);
+  });
+});
+
+describe.skipIf(!existsSync(data))("Tool Expertise, from the pinned records", () => {
+  test("the Artificer's doubles every tool check", () => {
+    const row = pinnedRows().find(entry => entry.key === "classFeature:tool expertise|artificer|tce|6|tce");
+    expect(row?.content.metadata.toolExpertise).toBe(true);
+  });
+});
+
+// LFL, WoW p76, XPHB p189 (the lineage cantrips) and TCE pp. 52 and 57 (Blessed and Druidic Warrior).
+describe.skipIf(!existsSync(data))("printed cantrip defaults and exchange lines, from the pinned records", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+  const cantrips = (key: string) => rows.get(key)!.content.choices.flatMap(choice => choice.kind === "spell" && choice.filter.levels?.join() === "0"
+    ? [[choice.startsAs, choice.allowances?.map(line => line.text)] as const] : []);
+
+  test.each<[string, string, string]>([
+    ["lineage:elf; lorwyn lineage|elf|lfl|lfl", "Thorn Whip", "Druid"],
+    ["lineage:elf; blood elf lineage|elf|wow|wow", "Prestidigitation", "Wizard"],
+    ["lineage:elf; high elf lineage|elf|wow|wow", "Prestidigitation", "Wizard"],
+    ["lineage:elf; high elf lineage|elf|xphb|xphb", "Prestidigitation", "Wizard"],
+  ])("%s starts on its cantrip and says it can be exchanged", (key, name, list) => {
+    expect(cantrips(key)).toEqual([[{ name, source: "XPHB" }, [`Whenever you finish a Long Rest, you can replace this cantrip with another ${list} cantrip.`]]]);
+  });
+
+  test.each([["blessed", "Paladin", "Cleric"], ["druidic", "Ranger", "Druid"]])("%s Warrior says a cantrip can be replaced on a level, and starts on none", (name, holder, list) => {
+    expect(cantrips(`optionalFeature:${name} warrior|tce`)).toEqual([[undefined, [`When you gain a ${holder} level, you can replace one of these cantrips with another ${list} cantrip.`]]]);
+  });
+});
+
+describe.skipIf(!existsSync(data))("Draconic, improvised weapons and mastery kinds, from the pinned records", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+
+  // FRHoF p37, PHB p170.
+  test("Cult of the Dragon Initiate gives Draconic and asks a language only of who knows it; Tavern Brawler names improvised weapons", () => {
+    const cult = rows.get("feat:cult of the dragon initiate|frhof")!.content;
+    expect(cult.metadata.proficiencies?.filter(entry => entry.kind === "language")).toEqual([{ kind: "language", value: "draconic", label: "Draconic", grantId: "cult-draconic" }]);
+    expect(cult.choices.filter(choice => choice.kind === "proficiency").map(choice => choice.kind === "proficiency" && [choice.count, choice.substituteFor])).toEqual([[1, "cult-draconic"]]);
+    expect(rows.get("feat:tavern brawler|phb")!.content.metadata.proficiencies).toContainEqual({ kind: "weapon", value: "improvised weapons", label: "Improvised Weapons" });
+  });
+
+  test("every mastery kind says whether it is simple or martial", () => {
+    const [choice] = rows.get("feat:weapon master|xphb")!.content.choices.filter(entry => entry.kind === "proficiency");
+    const category = Object.fromEntries(choice.kind === "proficiency" ? choice.values.map(value => [value.label, value.weaponCategory]) : []);
+    expect([category.Club, category.Battleaxe]).toEqual(["simple", "martial"]);
+  });
+});
+
+// SRD 5.2.1 p92: a shield's Armor Class needs training. The mark says which class records give none.
+describe.skipIf(!existsSync(data))("classes that give no shield training, from the pinned records", () => {
+  test("Sorcerer, Monk, Wizard, Bard, Rogue and Warlock are marked; a class with shields is not", () => {
+    const marked = new Map(pinnedRows().filter(row => row.kind === "class").map(row => [`${row.name}|${row.source}`,
+      pcWithOptionMarks<PcOrigin>({ name: row.name }, { id: 1, kind: row.kind, metadata: row.content.metadata, choices: row.content.choices } as PcCatalogOptionDetail)
+        .applied?.includes("effect.shieldTraining=none") ?? false]));
+    for (const name of ["Sorcerer", "Monk", "Wizard", "Bard", "Rogue", "Warlock"]) expect([name, marked.get(`${name}|XPHB`)]).toEqual([name, true]);
+    for (const name of ["Barbarian", "Cleric", "Druid", "Fighter", "Paladin", "Ranger"]) expect([name, marked.get(`${name}|XPHB`)]).toEqual([name, false]);
+    expect(marked.get("Artificer|EFA")).toBe(false);
   });
 });

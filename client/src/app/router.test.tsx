@@ -23,6 +23,7 @@ vi.mock("src/services/SocketService/socket.js", async () => {
 
 // Simulate an open tab whose Home chunk disappeared during a rebuild.
 vi.mock("src/pages/Home/components/Home.js", () => { throw new Error("Chunk unavailable"); });
+vi.mock("src/components/QuickOpen/QuickOpen.js", () => { throw new Error("Chunk unavailable"); });
 
 // The other sections have their own suites; here they only show where the app landed.
 const Landing = ({ name }: { name: string }) => <p>{`${name} section at ${useLocation().pathname}`}</p>;
@@ -338,4 +339,20 @@ describe("another tab changes the login", () => {
     await screen.findByLabelText("Password");
     expect(stored()).toBe("fresh");
   });
+});
+
+test("a quick open that cannot load says so and leaves the page usable", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<AppRoutes />, { route: "/compendium", user: gm });
+  await screen.findByText("Compendium section at /compendium");
+
+  await user.keyboard("{Control>}k{/Control}");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This section could not load");
+  const dialog = screen.getByRole("dialog", { name: "Quick open" });
+  expect(within(dialog).getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await user.click(within(nav()).getByRole("link", { name: "Encounter Manager" }));
+  expect(await screen.findByText("Encounter prep mounted")).toBeInTheDocument();
 });

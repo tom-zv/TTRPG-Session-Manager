@@ -2,9 +2,11 @@ import { describe, expect, test } from 'vitest';
 import type { PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcBuild, PcFeatureChoice, PcFeatureId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcOpenSubstitutes } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
+import { dnd5ePool } from 'src/db.js';
 import { createHttpAgent } from '../../support/http.js';
 import { catalogIds, ID, setup } from '../../support/pcAcquireSetup.js';
 
@@ -1189,5 +1191,306 @@ describe('a value typed by hand that a later record also gives (C13d)', () => {
     expect(after.build.training.languages).toEqual(['Elvish']);
     expect(after.build.training).toEqual(plan.build.training);
     expect(after.entity.resistances).toEqual([{ damageType: 'fire', conditionNote: null }]);
+  });
+});
+
+describe('a skill pick that upgrades, and Expertise a fixed grant gave (C14-3)', () => {
+  const skills = ['arcana', 'history'].map(value => ({ value, label: value }));
+  const pick = (key: string, value: string): PcFeatureChoice => ({ key, selections: [{ key: value, label: value }] });
+
+  test('a proficient pick gets Expertise and keeps it through a resave, and removal gives the prior rank back', async () => {
+    const { save, read, create, detail, owner } = await setup();
+    const keen = await detail((await create({
+      kind: 'feat', name: 'Keen Mind', description: 'Sharp.',
+      choices: [{ kind: 'skill', key: 'lore', label: 'Lore', count: 1, upgrade: true, values: skills }],
+    })).id);
+    const sage = await detail((await create({
+      kind: 'feat', name: 'Sage', description: 'Wise.', metadata: { proficiencies: [{ kind: 'skill', value: 'history', label: 'History', rank: 'expertise' }] },
+    })).id);
+    const studied = await detail((await create({
+      kind: 'feat', name: 'Studied', description: 'Read.', choices: [{ kind: 'expertise', key: 'raise', label: 'Expertise', count: 1, values: skills }],
+    })).id);
+    const first = await read();
+    let sheet = (await save({ expectedRevision: 0, build: { ...first.build, skills: { arcana: { rank: 'proficient' }, history: { rank: 'proficient' } } } }, owner.token).expect(200)).body as PcSheet;
+
+    const take = async (option: PcCatalogOptionDetail, selections: PcFeatureChoice[], status = 200) => {
+      const featureId = `${option.id}-held` as PcFeatureId;
+      const build: PcBuild = { ...sheet.build, features: [...sheet.build.features,
+        { id: featureId, name: option.name, category: 'feat', paragraphs: [], source: pcBuildOrigin(option), choices: selections }] };
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1, featureId, selections }).lines
+        .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      const response = await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, featureId, selections, keys }] }, owner.token).expect(status);
+      if (status === 200) sheet = response.body as PcSheet;
+    };
+    const held = (name: string) => sheet.build.features.find(feature => feature.name === name);
+
+    await take(keen, [pick('lore', 'arcana')]);
+    expect(sheet.build.skills.arcana?.rank).toBe('expertise');
+    expect(held('Keen Mind')?.choices).toMatchObject([{ key: 'lore', rank: 'expertise' }]);
+    sheet = (await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, skills: { ...sheet.build.skills, stealth: { rank: 'proficient' } } } }, owner.token).expect(200)).body as PcSheet;
+    expect(held('Keen Mind')?.choices).toMatchObject([{ key: 'lore', rank: 'expertise' }]);
+
+    // History is doubled by Sage's fixed grant, so an Expertise choice does not take it again.
+    await take(sage, []);
+    expect(sheet.build.skills.history?.rank).toBe('expertise');
+    await take(studied, [pick('raise', 'history')], 400);
+
+    const gone = { ...sheet.build, features: sheet.build.features.filter(feature => feature.name !== 'Keen Mind') };
+    const removed = (await save({ expectedRevision: sheet.revisions.build, build: gone }, owner.token).expect(200)).body as PcSheet;
+    expect(removed.build.skills.arcana?.rank).toBe('proficient');
+  });
+
+  test('an upgraded skill stays proficient when its other source goes, and the preview says so (C14-3-R2)', async () => {
+    const { save, read, create, detail, edit, owner } = await setup();
+    const arcana = [{ kind: 'skill' as const, value: 'arcana', label: 'Arcana' }];
+    const background = async (name: string, proficiencies: PcCatalogProficiency[]) =>
+      detail((await create({ kind: 'background', name, description: name, metadata: { proficiencies } })).id);
+    const [sage, soldier] = [await background('Sage', arcana), await background('Soldier', [])];
+    const old = await detail((await create({ kind: 'feat', name: 'Keen Mind', description: 'Sharp.', choices: [{ kind: 'skill', key: 'lore', label: 'Lore', count: 1, values: skills }] })).id);
+    const first = await read();
+    const start: PcBuild = { ...first.build, background: pcBuildOrigin(sage) };
+    const taken = (await save({ expectedRevision: 0, build: start, acquire: [{ optionId: sage.id,
+      keys: resolveAcquirePlan(sage, { build: start, entity: first.entity, characterLevel: 1 }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key) }] }, owner.token).expect(200)).body as PcSheet;
+
+    // The new import makes the pick upgrade.
+    await edit(old.id, { choices: [{ kind: 'skill', key: 'lore', label: 'Lore', count: 1, upgrade: true, values: skills }] });
+    const keen = await detail(old.id);
+    const featureId = 'keen' as PcFeatureId;
+    const selections = [pick('lore', 'arcana')];
+    const build: PcBuild = { ...taken.build, features: [{ id: featureId, name: keen.name, category: 'feat', paragraphs: [], source: pcBuildOrigin(keen), choices: selections }] };
+    const keys = resolveAcquirePlan(keen, { build, entity: taken.entity, characterLevel: 1, featureId, selections }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+    const upgraded = (await save({ expectedRevision: taken.revisions.build, build, acquire: [{ optionId: keen.id, featureId, selections, keys }] }, owner.token).expect(200)).body as PcSheet;
+    expect(upgraded.build.skills.arcana?.rank).toBe('expertise');
+
+    const change = async (sheet: PcSheet, to: PcCatalogOptionDetail) => {
+      const options = new Map([sage, soldier, keen].map(option => [option.id, option] as const));
+      const plan = resolveChangePlan(sheet, { kind: 'background', to: { name: to.name, catalogId: to.id } }, options);
+      const acquire = [{ optionId: to.id, keys: resolveAcquirePlan(to, { build: plan.build, entity: plan.entity, characterLevel: 1 }).lines
+        .filter(line => line.apply && !line.alreadyPresent).map(line => line.key) }];
+      const saved = (await save({ expectedRevision: sheet.revisions.build, build: plan.build, entity: plan.entity, acquire }, owner.token).expect(200)).body as PcSheet;
+      return { plan, saved };
+    };
+    const left = await change(upgraded, soldier);
+    expect(left.plan.build.skills.arcana?.rank).toBe('proficient');
+    expect(left.plan.keeps.map(entry => entry.label)).toContain('Arcana');
+    expect(left.saved.build.skills.arcana?.rank).toBe('proficient');
+    expect(left.saved.build.features[0].choices[0]).not.toHaveProperty('rank');
+    // The training coming back leaves it as the feat gives it now.
+    expect((await change(left.saved, sage)).saved.build.skills.arcana?.rank).toBe('proficient');
+
+    // Without a change plan, as a client that only replaces the background sends it, the save settles the same way.
+    const again = (await save({ expectedRevision: (await read()).revisions.build, build: (await read()).build }, owner.token).expect(200)).body as PcSheet;
+    expect(again.build.skills.arcana?.rank).toBe('proficient');
+  });
+
+  test('a tool category kept under an older ID goes with the Update that names it and with a change of background (C14-3-R3)', async () => {
+    const { save, read, create, detail, edit, command, owner } = await setup();
+    const old = { value: 'tool:anyartisanstool', label: 'Any Artisans Tool', category: 'tool' as const };
+    const tools = (value: PcCatalogValue) => [{ kind: 'proficiency' as const, key: 'tool-1', label: 'A tool', count: 1, values: [value] }];
+    const background = async (name: string) => detail((await create({ kind: 'background', name, description: name, choices: tools(old) })).id);
+    const [merchant, student] = [await background('Merchant'), await background('Student')];
+    const soldier = await detail((await create({ kind: 'background', name: 'Soldier', description: 'Marches.' })).id);
+    const first = await read();
+    const answers = [{ key: 'tool-1', selections: [{ key: old.value, label: old.label }] }];
+    const take = async (option: PcCatalogOptionDetail, sheet: PcSheet) => {
+      const build: PcBuild = { ...sheet.build, background: pcBuildOrigin(option) };
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1, selections: answers }).lines
+        .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      return (await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, selections: answers, keys }] }, owner.token).expect(200)).body as PcSheet;
+    };
+    const taken = await take(merchant, first);
+    expect(taken.build.training.tools).toEqual(['Any Artisans Tool']);
+    const replaced = { value: 'tool:smith-s-tools', label: "Smith's Tools", category: 'tool' as const };
+    await edit(merchant.id, { choices: tools(replaced) });
+    await edit(student.id, { choices: tools(replaced) });
+    const refreshed = (await command({ kind: 'refreshOrigin', originRef: 'background', expected: { build: taken.revisions.build } }).expect(200)).body as PcSheet;
+    expect(refreshed.refreshIssues).toEqual([{ field: 'choices.tool-1', message: 'A tool no longer fits and was removed: Any Artisans Tool.' }]);
+    expect(refreshed.build.training.tools).toEqual([]);
+
+    // Without an Update: the change of background releases it, and the preview says so.
+    await edit(student.id, { choices: tools(old) });
+    const again = await take(await detail(student.id), await read());
+    await edit(student.id, { choices: tools(replaced) });
+    const options = new Map([[student.id, await detail(student.id)], [soldier.id, soldier]]);
+    const plan = resolveChangePlan(again, { kind: 'background', to: { name: soldier.name, catalogId: soldier.id } }, options);
+    expect(plan.build.training.tools).toEqual([]);
+    const left = (await save({ expectedRevision: again.revisions.build, build: plan.build, entity: plan.entity, acquire: [{ optionId: soldier.id, keys: [] }] }, owner.token).expect(200)).body as PcSheet;
+    expect(left.build.training.tools).toEqual([]);
+  });
+});
+
+describe('a substitute added to a row a character already took (C14-3-R1)', () => {
+  const draconic = { kind: 'language' as const, value: 'draconic', label: 'Draconic' };
+  const language = (key: string, label: string, extra: Partial<PcCatalogValue> = {}): PcCatalogValue => ({ value: `language:${key}`, label, category: 'language', ...extra });
+  const instead = (grantId: string) => ({ kind: 'proficiency' as const, key: 'language-instead', label: 'A language instead', count: 1, substituteFor: grantId,
+    values: [language('orc', 'Orc', { eligibility: 'untrained' })] });
+  const extra = { kind: 'proficiency' as const, key: 'extra', label: 'A language', count: 1, values: [language('elvish', 'Elvish')] };
+
+  test('the option that gave the language itself asks nothing before or after Update, and one taken knowing it asks', async () => {
+    const { save, read, create, detail, edit, command, owner } = await setup();
+    const cult = await detail((await create({ kind: 'feat', name: 'Initiate', description: 'Sworn.', metadata: { proficiencies: [draconic] }, choices: [extra] })).id);
+    const first = await read();
+    const featureId = 'initiate' as PcFeatureId;
+    const elvish = [{ key: 'extra', selections: [{ key: 'language:elvish', label: 'Elvish' }] }];
+    const take = (option: PcCatalogOptionDetail, sheet: PcSheet, selections: PcFeatureChoice[]) => {
+      const build: PcBuild = { ...sheet.build, features: [...sheet.build.features,
+        { id: featureId, name: option.name, category: 'feat', paragraphs: [], source: pcBuildOrigin(option), choices: selections }] };
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1, featureId, selections }).lines
+        .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      return save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, featureId, selections, keys }] }, owner.token);
+    };
+    const taken = (await take(cult, first, elvish).expect(200)).body as PcSheet;
+    expect(taken.build.training.languages).toEqual(['Draconic', 'Elvish']);
+
+    await edit(cult.id, { metadata: { proficiencies: [{ ...draconic, grantId: 'cult-draconic' }] }, choices: [extra, instead('cult-draconic')] });
+    const current = await detail(cult.id);
+    const open = (sheet: PcSheet) => pcOpenSubstitutes(current, { build: sheet.build, characterLevel: 1, featureId });
+    const answered = [...elvish, { key: 'language-instead', selections: [{ key: 'language:orc', label: 'Orc' }] }];
+    const answer = (sheet: PcSheet) => save({ expectedRevision: sheet.revisions.build, build: sheet.build,
+      acquire: [{ optionId: cult.id, featureId, selections: answered, keys: [`${cult.id}:training:choice.language-instead.language:orc`] }] }, owner.token);
+    expect(open(await read())).toEqual([]);
+    await answer(await read()).expect(400);
+
+    const updated = (await command({ kind: 'refreshOrigin', originRef: `feature:${featureId}`, expected: { build: taken.revisions.build } }).expect(200)).body as PcSheet;
+    expect(updated.build.training.languages).toEqual(['Draconic', 'Elvish']);
+    expect(open(await read())).toEqual([]);
+    await answer(await read()).expect(400);
+
+    // A character who knew Draconic first takes the same row now: it is asked, answered, and stays open to change.
+    const second = await setup();
+    const fresh = await second.read();
+    const known = (await second.save({ expectedRevision: 0, build: { ...fresh.build, training: { ...fresh.build.training, languages: ['Draconic'] } } }, second.owner.token).expect(200)).body as PcSheet;
+    const build: PcBuild = { ...known.build, features: [{ id: featureId, name: current.name, category: 'feat', paragraphs: [], source: pcBuildOrigin(current), choices: answered }] };
+    const keys = resolveAcquirePlan(current, { build, entity: known.entity, characterLevel: 1, featureId, selections: answered, taking: true }).lines
+      .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+    const asked = (await second.save({ expectedRevision: known.revisions.build, build, acquire: [{ optionId: current.id, featureId, selections: answered, keys }] }, second.owner.token).expect(200)).body as PcSheet;
+    expect(asked.build.training.languages).toEqual(['Draconic', 'Elvish', 'Orc']);
+    expect(open(asked)).toEqual(['language-instead']);
+  });
+
+  /** The stored character as one saved before `own.` marks existed (22 December 2026). */
+  const withoutOwnMarks = async (id: number, build: PcBuild) => {
+    const strip = (_: string, value: unknown) => Array.isArray(value) ? value.filter(entry => typeof entry !== 'string' || !entry.startsWith('own.')) : value;
+    const older = JSON.stringify(build, strip);
+    expect(older).not.toBe(JSON.stringify(build));
+    await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = ? WHERE entity_id = ?', [older, id]);
+  };
+
+  test.each([
+    { known: 'nothing', before: false, other: false, asked: false, mark: 'own.training:language.dwarvish' },
+    { known: 'the language before', before: true, other: false, asked: true, mark: 'prior.training:language.dwarvish' },
+    { known: 'the language from another owner', before: false, other: true, asked: true, mark: 'share.crafter-dwarvish=language:dwarvish' },
+  ])('an owner saved before its own marks existed, whose character knew $known: Update asks $asked', async ({ before, other, asked, mark }) => {
+    const { id, save, read, create, detail, edit, command, owner } = await setup();
+    const dwarvish = { kind: 'language' as const, value: 'dwarvish', label: 'Dwarvish' };
+    const crafter = await detail((await create({ kind: 'background', name: 'Crafter', description: 'Of a clan.', metadata: { proficiencies: [dwarvish] } })).id);
+    const soldier = await detail((await create({ kind: 'background', name: 'Soldier', description: 'Marches.' })).id);
+    const dwarf = await detail((await create({ kind: 'species', name: 'Dwarf', description: 'Stout.', metadata: { proficiencies: [dwarvish] } })).id);
+    const take = async (sheet: PcSheet, option: PcCatalogOptionDetail, kind: 'species' | 'background') => {
+      const build: PcBuild = { ...sheet.build, [kind]: pcBuildOrigin(option) };
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1 }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      return (await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, keys }] }, owner.token).expect(200)).body as PcSheet;
+    };
+    let sheet = await read();
+    if (before) sheet = (await save({ expectedRevision: 0, build: { ...sheet.build, training: { ...sheet.build.training, languages: ['Dwarvish'] } } }, owner.token).expect(200)).body as PcSheet;
+    if (other) sheet = await take(sheet, dwarf, 'species');
+    sheet = await take(sheet, crafter, 'background');
+    if (!before) await withoutOwnMarks(id, sheet.build);
+
+    await edit(crafter.id, { metadata: { proficiencies: [{ ...dwarvish, grantId: 'crafter-dwarvish' }] }, choices: [instead('crafter-dwarvish')] });
+    const current = await detail(crafter.id);
+    const open = (held: PcSheet) => pcOpenSubstitutes(current, { build: held.build, characterLevel: 1 });
+    await command({ kind: 'refreshOrigin', originRef: 'background', expected: { build: (await read()).revisions.build } }).expect(200);
+    const updated = await read();
+    expect(updated.build.training.languages).toEqual(['Dwarvish']);
+    expect(updated.build.background?.applied).toEqual([mark]);
+    expect(open(updated)).toEqual(asked ? ['language-instead'] : []);
+
+    // The language goes with the background only where nothing else gave it.
+    const plan = resolveChangePlan(updated, { kind: 'background', to: { name: soldier.name, catalogId: soldier.id } }, new Map([crafter, current, soldier, dwarf].map(option => [option.id, option])));
+    const left = (await save({ expectedRevision: updated.revisions.build, build: plan.build, entity: plan.entity, acquire: [{ optionId: soldier.id, keys: [] }] }, owner.token).expect(200)).body as PcSheet;
+    expect(left.build.training.languages).toEqual(asked ? ['Dwarvish'] : []);
+  });
+
+  test.each([['the species first', ['species', 'background']], ['the background first', ['background', 'species']]] as const)(
+    'two older owners of one language, updated with %s: it stays with the species and the substitute is asked (C14-3-R12)', async (_, order) => {
+      const { id, save, read, create, detail, edit, command, owner } = await setup();
+      const dwarvish = { kind: 'language' as const, value: 'dwarvish', label: 'Dwarvish' };
+      const crafter = await detail((await create({ kind: 'background', name: 'Crafter', description: 'Of a clan.', metadata: { proficiencies: [dwarvish] } })).id);
+      const soldier = await detail((await create({ kind: 'background', name: 'Soldier', description: 'Marches.' })).id);
+      const dwarf = await detail((await create({ kind: 'species', name: 'Dwarf', description: 'Stout.', metadata: { proficiencies: [dwarvish] } })).id);
+      let sheet = await read();
+      for (const [kind, option] of [['species', dwarf], ['background', crafter]] as const) {
+        const build: PcBuild = { ...sheet.build, [kind]: pcBuildOrigin(option) };
+        const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1 }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+        sheet = (await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, keys }] }, owner.token).expect(200)).body as PcSheet;
+      }
+      await withoutOwnMarks(id, sheet.build);
+      await edit(dwarf.id, { description: 'Stout and stubborn.' });
+      await edit(crafter.id, { metadata: { proficiencies: [{ ...dwarvish, grantId: 'crafter-dwarvish' }] }, choices: [instead('crafter-dwarvish')] });
+      for (const originRef of order) await command({ kind: 'refreshOrigin', originRef, expected: { build: (await read()).revisions.build } }).expect(200);
+      const updated = await read();
+      const current = await detail(crafter.id);
+      expect(pcOpenSubstitutes(current, { build: updated.build, characterLevel: 1 })).toEqual(['language-instead']);
+
+      const options = new Map([current, soldier, await detail(dwarf.id)].map(option => [option.id, option] as const));
+      const plan = resolveChangePlan(updated, { kind: 'background', to: { name: soldier.name, catalogId: soldier.id } }, options);
+      const left = (await save({ expectedRevision: updated.revisions.build, build: plan.build, entity: plan.entity, acquire: [{ optionId: soldier.id, keys: [] }] }, owner.token).expect(200)).body as PcSheet;
+      expect(left.build.training.languages).toEqual(['Dwarvish']);
+    });
+});
+
+describe('a substitute added to fixed 2014 grants, for a character saved before the import (C14-6)', () => {
+  const skill = { kind: 'skill' as const, value: 'intimidation', label: 'Intimidation' };
+  const instead = { kind: 'proficiency' as const, key: 'skill-instead', label: 'A skill instead', count: 1, substituteFor: 'soldier-intimidation',
+    values: [{ value: 'skill:arcana', label: 'Arcana', category: 'skill' as const, eligibility: 'untrained' as const }] };
+
+  test.each([
+    { saved: 'gave the skill itself', marks: ['own.skill:intimidation'], asked: false },
+    { saved: 'had the skill set by hand', marks: ['prior.skill:intimidation'], asked: true },
+    { saved: 'shares the skill with the species', marks: ['share.soldier-intimidation=skill:intimidation'], asked: true },
+    { saved: 'is older than the marks', marks: [], asked: false },
+  ])('the owner $saved: nothing is asked and no save refused until Update, then asked $asked', async ({ marks, asked }) => {
+    const { id, save, read, create, detail, edit, command, owner, runeguard, levelTo } = await setup();
+    const shared = marks[0]?.startsWith('share.');
+    const granted = shared ? { ...skill, grantId: 'soldier-intimidation' } : skill;
+    const orc = await detail((await create({ kind: 'species', name: 'Half-Orc', description: 'Fierce.', metadata: { proficiencies: [skill] } })).id);
+    const soldier = await detail((await create({ kind: 'background', name: 'Soldier', description: 'Marches.', metadata: { proficiencies: [granted] } })).id);
+    const take = async (sheet: PcSheet, option: PcCatalogOptionDetail, kind: 'species' | 'background') => {
+      const build: PcBuild = { ...sheet.build, [kind]: pcBuildOrigin(option) };
+      const keys = resolveAcquirePlan(option, { build, entity: sheet.entity, characterLevel: 1 }).lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+      return (await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: option.id, keys }] }, owner.token).expect(200)).body as PcSheet;
+    };
+    let sheet = await read();
+    if (marks[0]?.startsWith('prior.')) sheet = (await save({ expectedRevision: 0, build: { ...sheet.build, skills: { intimidation: { rank: 'proficient' } } } }, owner.token).expect(200)).body as PcSheet;
+    if (shared) sheet = await take(sheet, orc, 'species');
+    sheet = await take(sheet, soldier, 'background');
+    if (!marks.length) {
+      const older = { ...sheet.build, background: { ...sheet.build.background!, applied: undefined } };
+      await dnd5ePool.execute('UPDATE dnd5e.pc_sheets SET build = ? WHERE entity_id = ?', [JSON.stringify(older), id]);
+    }
+    expect((await read()).build.background?.applied ?? []).toEqual(marks);
+
+    await edit(soldier.id, { metadata: { proficiencies: [{ ...skill, grantId: 'soldier-intimidation' }] }, choices: [instead] });
+    const current = await detail(soldier.id);
+    const open = async () => {
+      const { build } = await read();
+      return pcOpenSubstitutes(current, { build, characterLevel: Math.max(1, build.classes[0]?.level ?? 1) });
+    };
+    expect(await open()).toEqual([]);
+    const now = await read();
+    await save({ expectedRevision: now.revisions.build, build: { ...now.build, training: { ...now.build.training, languages: ['Orc'] } } }, owner.token).expect(200);
+    expect(await open()).toEqual([]);
+    const { option } = await runeguard();
+    await save(levelTo(await read(), option, 1)).expect(200);
+    await save(levelTo(await read(), option, 2)).expect(200);
+    expect(await open()).toEqual([]);
+    const two = await read();
+    const undo = resolveChangePlan(two, { kind: 'removeLevels', fromLevel: 2 }, new Map([[option.id, option], [current.id, current], [orc.id, orc]]));
+    await save({ expectedRevision: two.revisions.build, build: undo.build, entity: undo.entity }).expect(200);
+    expect(await open()).toEqual([]);
+
+    await command({ kind: 'refreshOrigin', originRef: 'background', expected: { build: (await read()).revisions.build } }).expect(200);
+    expect(await open()).toEqual(asked ? ['skill-instead'] : []);
   });
 });

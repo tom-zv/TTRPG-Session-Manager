@@ -2,6 +2,7 @@ import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEven
 import type { PcFeature, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
+import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
 import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
@@ -56,8 +57,9 @@ function TrainingSection() {
   const { sheet } = usePcSheetAdapter();
   const headingId = useId();
   const { training } = sheet.build;
+  const expert = pcExpertTools(sheet.build);
   const rows: [string, string[]][] = [
-    ["Armor", training.armor], ["Weapons", training.weapons], ["Tools", training.tools], ["Languages", training.languages],
+    ["Armor", training.armor], ["Weapons", training.weapons], ["Tools", training.tools.map(tool => expert.has(tool) ? `${tool} (Expertise)` : tool)], ["Languages", training.languages],
   ];
   return (
     <section className={styles.section} aria-labelledby={headingId}>

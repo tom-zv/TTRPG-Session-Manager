@@ -43,8 +43,24 @@ const maneuvers = [
 const runes = [rule("RN", "When you gain a Fighter level, you can replace one rune with a different one.")];
 const disciplines = [rule("ED", "When you learn a new discipline, you can also replace one you know.")];
 
+/**
+ * Lineages whose cantrip is printed as the one you know, and may be exchanged after a Long Rest (LFL, WoW p76, XPHB p189):
+ * the question starts on it. A pick the player changed or saved stays.
+ */
+const STARTING_CANTRIPS: ReadonlyMap<string, readonly [name: string, list: string]> = new Map([
+  ["lineage:elf; lorwyn lineage|elf|lfl|lfl", ["Thorn Whip", "Druid"]],
+  ["lineage:elf; blood elf lineage|elf|wow|wow", ["Prestidigitation", "Wizard"]],
+  ["lineage:elf; high elf lineage|elf|wow|wow", ["Prestidigitation", "Wizard"]],
+  ["lineage:elf; high elf lineage|elf|xphb|xphb", ["Prestidigitation", "Wizard"]],
+]);
+
 /** XGE p10, XPHB p153 and p91, PHB pp. 73, 80, 105, TCE pp. 41, 44, 65, 70, 79, 80, AU pp. 9, 31, XPHB pp. 141, 209, 210, RHW p33, WoW pp. 29, 65. */
-export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map([
+export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map<string, readonly Rule[]>([
+  ...[...STARTING_CANTRIPS].map(([key, [, list]]) => [key, [rule("spell",
+    `Whenever you finish a Long Rest, you can replace this cantrip with another ${list} cantrip.`)]] as const),
+  // TCE pp. 52 and 57.
+  ["optionalFeature:blessed warrior|tce", [rule("spell", "When you gain a Paladin level, you can replace one of these cantrips with another Cleric cantrip.")]],
+  ["optionalFeature:druidic warrior|tce", [rule("spell", "When you gain a Ranger level, you can replace one of these cantrips with another Druid cantrip.")]],
   ["class:artificer|tce", [rule("AI", "When you gain an Artificer level, you can replace one infusion you learned with a new one.")]],
   // EFA p. 8, and p. 16 for the Armorer's own plan.
   ["classFeature:replicate magic item|artificer|efa|2|efa", [rule("item-plan",
@@ -99,6 +115,8 @@ export const CHOICE_ALLOWANCES: ReadonlyMap<string, readonly Rule[]> = new Map([
 /** Puts the reviewed repeat flag, distinct packages and exchange lines on a converted record. */
 export function applyChoiceRules({ key, content }: PcCatalogImportRow): void {
   if (REPEATABLE_OPTIONS.has(key)) content.metadata.repeatable = true;
+  const starting = STARTING_CANTRIPS.get(key)?.[0];
+  if (starting) for (const choice of content.choices) if (choice.kind === "spell" && choice.filter.levels?.join() === "0") choice.startsAs = { name: starting, source: "XPHB" };
   if (DISTINCT_PACKAGES.has(key)) {
     for (const group of content.metadata.groups ?? []) if (group.id === "spell-package") group.distinct = true;
   }

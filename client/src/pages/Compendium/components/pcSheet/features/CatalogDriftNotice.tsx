@@ -1,7 +1,9 @@
 import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcCalculatedModifier, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCalculatedAttack, PcCalculatedModifier, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { parsePcOriginRef, pcBuildOrigins, pcFamilyPickIds } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcHeldFeatSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { PC_SPELL_USE_MARK } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { PC_REPLACED_FIELD, pcLineageChain, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
@@ -112,6 +114,25 @@ type Difference = { label: string } & ({ before: string; after: string } | { bef
 
 const JACK_TEXT = { skills: "on skills", skillsAndInitiative: "on skills and initiative" } as const;
 
+/** "+7, 1d8+4 thunder", or "DC 14, 2d10 acid". */
+const lineText = ({ roll, rollValue, damageValues }: PcCalculatedAttack) => [
+  typeof rollValue === "number" ? roll.kind === "save" ? `DC ${rollValue}` : formatModifier(rollValue) : rollValue,
+  ...damageValues.map(damage => `${damage.expression} ${damage.type}`),
+].filter(Boolean).join(", ");
+
+/**
+ * The read-only attack lines owners give (natural attacks, the weapons of worn armor) by name, which a changed rule keeps
+ * where its ID is new. Two lines of one name read together.
+ */
+function ownerAttacks(attacks: readonly PcCalculatedAttack[]): Map<string, string> {
+  const lines = new Map<string, string>();
+  for (const attack of attacks.filter(({ id }) => id.startsWith("unarmed:"))) {
+    const held = lines.get(attack.name);
+    lines.set(attack.name, held ? `${held} · ${lineText(attack)}` : lineText(attack));
+  }
+  return lines;
+}
+
 function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Difference[] {
   const before = sheet.build;
   const changes: Difference[] = [];
@@ -176,6 +197,7 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
         ...SKILL_ORDER.map(skill => [skillName(skill), calculated.skills[skill]] as const),
       ],
       passive: String(calculated.passivePerception.total),
+      lines: ownerAttacks(calculated.attacks),
       pools: new Map(calculated.pools.map(pool => [pool.id, pool])),
     };
   };
@@ -199,6 +221,7 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
   add("Speed", was.speeds, now.speeds);
   add("Attacks per action", was.attacks, now.attacks);
   add("Pact weapon attacks", was.pactAttacks, now.pactAttacks);
+  for (const name of new Set([...was.lines.keys(), ...now.lines.keys()])) add(`${name} attack`, was.lines.get(name), now.lines.get(name));
   return changes;
 }
 
@@ -246,6 +269,8 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   const subclassId = option?.kind === "class"
     ? sheet.build.classes.find(entry => `class:${entry.id}` === drift.ref)?.subclass?.catalogId : undefined;
   const subclass = catalog.useDetails(subclassId === undefined ? [] : [subclassId]);
+  // A feat with a slot for other held feats' spells offers their list from them.
+  const slotFeats = catalog.useDetails(option?.metadata.featSpellSlot ? pcHeldFeatSources(option, sheet.build) : []);
   const lineage = useLineageTakes(catalog, sheet.build, option);
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [keep, setKeep] = useState<Record<string, boolean>>({});
@@ -295,10 +320,10 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
     );
   }
 
-  if (!option || lineage.loading) {
+  if (!option || lineage.loading || slotFeats.loading) {
     return (
       <div id={id} className={styles.review} role="status">
-        {details.loading || lineage.loading || catalogId === undefined ? "Reading the Compendium…" : "This option is not available to you now."}
+        {details.loading || lineage.loading || slotFeats.loading || catalogId === undefined ? "Reading the Compendium…" : "This option is not available to you now."}
       </div>
     );
   }
@@ -318,16 +343,22 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
     build: refreshed, entity: sheet.entity, characterLevel: characterLevelOf(refreshed),
     ...(kind === "class" || kind === "subclass" ? { classId: localId as PcClassId } : {}),
     ...(kind === "feature" ? { featureId: localId as PcFeatureId } : {}),
-    options: new Map([...picked.options, ...subclass.options]),
+    options: new Map([...picked.options, ...subclass.options, ...slotFeats.options]),
     leftOut: sheet.leftOutClassFeatures,
   });
   // Lines the update could also add. They start unticked: the player may have left them out on purpose.
   const extra = plan.lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked && line.key !== `${option.id}:feature:${option.id}`);
 
+  // A feat that gains a list its one use casts from (Genie Magic) holds none of it yet, so nothing was left out on
+  // purpose: its lines start ticked, this once.
+  const newList = option.metadata.spellUse !== undefined
+    && !pcBuildOrigins(sheet.build).find(entry => entry.ref === drift.ref)?.origin.applied?.some(mark => mark.startsWith(PC_SPELL_USE_MARK));
+  const ticked = (line: (typeof extra)[number]) => ticks[line.key] ?? (newList && (line.kind === "spell" || line.kind === "spellSource"));
+
   const confirm = async () => {
     const before = sheet.build;
     const kept = lost.filter(rule => keep[rule.label]);
-    const keys = extra.filter(line => ticks[line.key]).map(line => line.key);
+    const keys = extra.filter(ticked).map(line => line.key);
     // Stay on screen when the origin stops drifting, to report what the update dropped.
     onHold();
     const outcome = await command.submit(
@@ -379,7 +410,7 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
           <legend className={styles.changeLabel}>Also add</legend>
           {extra.map(line => (
             <label key={line.key} className={styles.check}>
-              <input type="checkbox" checked={ticks[line.key] ?? false} onChange={event => setTicks({ ...ticks, [line.key]: event.target.checked })} />
+              <input type="checkbox" checked={ticked(line)} onChange={event => setTicks({ ...ticks, [line.key]: event.target.checked })} />
               <span>{line.label}</span>
             </label>
           ))}

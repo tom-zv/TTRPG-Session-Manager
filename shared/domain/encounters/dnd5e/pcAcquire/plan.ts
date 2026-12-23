@@ -6,15 +6,15 @@ import { isPcMasteryChoice } from "../pcMastery.js";
 import { pcWalkingMark } from "../pcSheet.js";
 import {
   PC_TRAINING_LISTS, pcFixedIdentity, pcHeldIdentity, pcHoldsExpertise, pcHoldsTraining, pcLegacyChoiceCategory, pcSaveOf, type PcTrainingCategory,
-  pcTrainingIdentity, type PcTrainingList, pcTypedAnswer, pcTypedTraining,
+  pcTrainingIdentity, type PcTrainingList, pcTypedAnswer, pcTypedTraining, pcPickLabelIdentity,
 } from "../pcTraining.js";
 import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
   pcFitsFamily, pcGrantClassId, pcHeldCopy, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark } from "./marks.js";
-import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
-import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered } from "./casting.js";
+import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark, pcPriorTraining } from "./marks.js";
+import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers, pcUpgradeAnswers, type PcUpgradeAnswer } from "./choices.js";
+import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered, pcSlotFeatSpells } from "./casting.js";
 import { pcReplacesClassFeature } from "./classReplacements.js";
 import { branchOfSpeed, pcDefenseValue, pcTraitLabel, readTrait, sameTrait, titleCase, type Trait } from "./traits.js";
 import {
@@ -40,6 +40,8 @@ export interface PcTrainingClaims {
   /** What an owner surely gave: it may go with that owner. */
   certain: Set<string>;
   incomplete: boolean;
+  /** The upgrade picks held at Expertise: each gives the proficiency itself once nothing else does. */
+  upgraded: PcUpgradeAnswer[];
 }
 
 /**
@@ -84,8 +86,15 @@ export function pcTrainingClaims(
       if (ownership === "owned") claim(identity);
       else identities.add(identity);
     }
+    // What a stored pick's label put on the sheet, where the pick's own ID names something else.
+    for (const answer of selections) {
+      for (const pick of answer.selections) {
+        const labelled = pcPickLabelIdentity(pick);
+        if (labelled && !pcPriorTraining(origin).has(`training:choice.${answer.key}.${pick.key}`)) claim(labelled);
+      }
+    }
   }
-  return { identities, certain, incomplete };
+  return { identities, certain, incomplete, upgraded: pcUpgradeAnswers(build, options) };
 }
 
 /**
@@ -339,8 +348,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   });
   const spellChoices = choices.filter(choice => choice.kind === "spell" && !choice.filter.known && !choice.key.includes("-expanded-"));
   const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
+  const slotSpells = pcSlotFeatSpells(option, context);
   const grantsCasting = withClass ? metadata.spellcasting !== undefined
-    : suggestions.length > 0 || spellChoices.length > 0 || castingChoice !== undefined
+    : suggestions.length > 0 || slotSpells.length > 0 || spellChoices.length > 0 || castingChoice !== undefined
       || (metadata.spellcasting !== undefined && !CLASS_KINDS.includes(option.kind) && !replaced.has(PC_SPECIES_SPELLS));
   if (grantsCasting) {
     add("spellSource", withClass ? "class" : "own", `${option.name} spells`, {
@@ -375,6 +385,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     const { name, source, mode } = suggestion;
     addSpell({ name, source, mode: mode === "known" || mode === "innate" ? mode : "prepared" }, detail, suggestion, packages ? "choice" : undefined);
   }
+  for (const { spell, offer, detail } of slotSpells) addSpell(spell, detail, offer);
 
   const reservedExpertise = new Set<PcSkill>();
   const reservedTools = new Set<string>();
@@ -408,7 +419,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     // A replay of stored answers (`answered`) keeps a substitute already taken after its trigger goes (15-R3). One the
     // option's own grant closed was never taken.
     if (choice.kind === "proficiency" && choice.substituteFor
-      && (!primary || (!substituteOpen(build, owner, primary) && !(context.answered && keptSubstitute(build, owner, primary) && selectionsOf(choice, selections).length > 0)))) continue;
+      && (!primary || (!substituteOpen(option, context, owner, primary) && !(context.answered && keptSubstitute(build, owner, primary) && selectionsOf(choice, selections).length > 0)))) continue;
     if (choice.kind === "spell" && !spellChoices.includes(choice)) continue;
     let picks = selectionsOf(choice, selections);
     const at = (value: string | number) => `choice.${choice.key}.${value}`;
@@ -438,17 +449,24 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     };
     let kind: PcAcquireLine["kind"];
     switch (choice.kind) {
-      case "skill":
+      case "skill": {
         kind = "skill";
+        // An upgrading pick keeps what it was taken as: by its stored answer, else by what the character holds now.
+        const taken = !choice.upgrade ? undefined : context.answered ? selections.find(answer => answer.key === choice.key)
+          : (context.persisted ?? context.saved)?.find(answer => answer.key === choice.key
+            && picks.length === answer.selections.length && picks.every(pick => answer.selections.some(entry => entry.key === pick.key)));
         picks = picks.filter(pick => {
           const value = choice.values.find(entry => entry.value === pick.key);
           const typed = value && pcTypedTraining(value);
           if (typed) return typed.category === "skill" && takeTyped(pick, value!, typed);
           if (value?.category !== undefined) return false;
-          addSkill(pick.key, at(pick.key), choice.level);
+          const skill = skillOf(pick.key);
+          if (choice.upgrade && skill && (taken ? taken.rank === "expertise" : holds("skill", skill))) addExpertise(skill, `${at(pick.key)}.expertise`, choice.level);
+          else addSkill(pick.key, at(pick.key), choice.level);
           return true;
         });
         break;
+      }
       case "expertise": {
         kind = "skill";
         // A skill this plan gives before the choice counts as held (a feat's own skill pick), unless another answer
@@ -458,6 +476,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         const granted = [...lines.values()].flatMap(line => line.apply?.kind === "skill" && !line.apply.rank ? [line.apply.skill] : []);
         const eligible = pcExpertiseSkills(build, owner, [choice.key, ...selections.map(answer => answer.key)], granted);
         reservedExpertise.forEach(skill => eligible.delete(skill));
+        if (!context.answered) {
+          context.doubled?.forEach(skill => eligible.delete(skill));
+          for (const { apply } of lines.values()) if (apply?.kind === "skill" && apply.rank) eligible.delete(apply.skill);
+        }
         picks = picks.filter(pick => {
           const value = choice.values.find(entry => entry.value === pick.key);
           const typed = value && pcTypedTraining(value);

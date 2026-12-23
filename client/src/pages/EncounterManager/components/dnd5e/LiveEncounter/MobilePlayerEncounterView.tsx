@@ -33,6 +33,7 @@ import { Activity, type Review } from "./Console/Activity.js";
 import { ReversalPanel } from "./Console/ReversalPanel.js";
 import { useHistory } from "../../../api/dnd5e/encounters/query/useHistory.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
+import { CauseDialog } from "../Shared/Effects/CauseDialog.js";
 import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./QuickSheet/quickSheetBindings.js";
@@ -61,7 +62,8 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
     canEndTurn, endTurnHeld, handleNextTurn, nextTurnDisabled, retryTurn, saves, nextEntityName,
     reconnecting,
   } = controller;
-  const check = saves.rows[0];
+  // One that this turn's end will ask for is told, never counted.
+  const [check] = saves.stored.length ? saves.stored : saves.rows;
 
   return (
     <header className={styles.strip}>
@@ -89,8 +91,8 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
             canMutate={false}
           />
           {check ? (
-            <details className={styles.pending} key={check.identity}>
-              <summary>{saves.rows.length} pending · {check.prompt.save.ability.toUpperCase()} DC {check.prompt.save.dc ?? "manual"}</summary>
+            <details className={styles.pending}>
+              <summary>{saves.stored.length ? `${saves.stored.length} pending` : "At turn end"} · {check.prompt.save.ability.toUpperCase()} DC {check.prompt.save.dc ?? "manual"}</summary>
               <Pending controller={controller} />
             </details>
           ) : <TurnReminders controller={controller} />}
@@ -400,6 +402,7 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
   return (
     <EncounterCampaignId.Provider value={campaignId}>
      <PlayerActionNoticeProvider epoch={controller.syncs}>
+      <CauseDialog board={effectBoard} />
       <div className={styles.workspace}>
         <TurnStrip controller={controller} endSlot={panel ? endSlot : null} sheetOpen={!!panel} />
         <BoardHoldNotice />

@@ -309,7 +309,8 @@ describe('exclusive background packages (14b)', () => {
     const rewarded = await detail('background', 'Rewarded');
     const sheet = await read();
     const asked = pcAcquireChoices(rewarded, { build: { ...sheet.build, background: pcBuildOrigin(rewarded) }, characterLevel: 1 });
-    expect(asked.map(choice => [choice.key, 'values' in choice ? choice.values.map(value => value.label) : []]))
+    // The substitutes for its fixed skills (C14-6) are asked only of a character who holds one.
+    expect(asked.filter(choice => !(choice.kind === 'proficiency' && choice.substituteFor)).map(choice => [choice.key, 'values' in choice ? choice.values.map(value => value.label) : []]))
       .toEqual([['branch.feats', ['Lucky', 'Magic Initiate', 'Skilled']]]);
 
     const twice = await takeBackground(rewarded, [{ key: 'branch.feats', selections: [{ key: 'feats-1', label: 'Lucky' }, { key: 'feats-2', label: 'Magic Initiate' }] }]);
@@ -545,7 +546,7 @@ describe('switching and customizing a package (14b-R1–R6)', () => {
     const custom = await save({ expectedRevision: held.revisions.build, build: { ...held.build,
       background: { ...held.build.background!, custom: { feat: 'feature-initiate' } }, features: [...held.build.features, own('feature-initiate', initiate)] } });
     expect(custom.build.features.map(feature => feature.name).sort()).toEqual([initiate.name, 'Skilled'].sort());
-    expect(pcAcquireChoices(rewarded, { build: custom.build, characterLevel: 1 }).map(choice => choice.key)).toEqual([]);
+    expect(pcAcquireChoices(rewarded, { build: custom.build, characterLevel: 1 }).filter(choice => !(choice.kind === 'proficiency' && choice.substituteFor)).map(choice => choice.key)).toEqual([]);
     const target = rewarded.choices.find(choice => choice.key === 'feats-1');
     const luckyLine = `${rewarded.id}:feature:choice.feats-1.${target && 'options' in target ? target.options[0].id : 0}`;
     const again = await put({ expectedRevision: custom.revisions.build, build: custom.build, acquire: [{ optionId: rewarded.id, keys: [luckyLine] }] });

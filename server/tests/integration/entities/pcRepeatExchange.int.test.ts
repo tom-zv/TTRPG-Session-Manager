@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { PcEligibilityPage } from 'shared/DTO/pcCatalog/eligibility.js';
@@ -11,6 +11,7 @@ import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pin
 import { asToken } from '../../support/http.js';
 
 // D2 marks and D4 exchanges on the pinned records (01b77a4f): XPHB p153 Eldritch Invocations, TCE p80 Fighting Initiate.
+const pinned = existsSync(join(pinnedData, 'class/class-warlock.json'));
 
 function records(file: string, field: string, ...names: [name: string, source: string][]): object[] {
   const found = (JSON.parse(readFileSync(join(pinnedData, file), 'utf8')) as Record<string, { name: string; source: string }[]>)[field]
@@ -49,7 +50,7 @@ async function world() {
   return { ...made, warlock, first, second, byName, link, held, without, eligible };
 }
 
-describe('a saved answer exchanged', () => {
+describe.skipIf(!pinned)('a saved answer exchanged', () => {
   test('an invocation exchanged at a level saves, reloads and goes once with that level', async () => {
     const { warlock, first, second, byName, link, held, without, levelTo, read, save, saved, asks, undo } = await world();
     const [shadows, mind, mask] = [await byName('Armor of Shadows'), await byName('Eldritch Mind'), await byName('Mask of Many Faces')];
@@ -99,7 +100,7 @@ describe('a saved answer exchanged', () => {
   });
 });
 
-test('a held option is marked in another printing too, a repeatable one is not, and nothing is left out', async () => {
+test.skipIf(!pinned)('a held option is marked in another printing too, a repeatable one is not, and nothing is left out', async () => {
   const { byName, eligible } = await world();
   const [shadows, older, blast, mind] = [await byName('Armor of Shadows'), await byName('Armor of Shadows', 'PHB'),
     await byName('Agonizing Blast'), await byName('Eldritch Mind')];

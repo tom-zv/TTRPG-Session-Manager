@@ -78,7 +78,7 @@ function SpellSlotState({ spell, name }: { spell: PcSpellView; name: string }) {
 function SlotNote({ spell }: { spell: PcSpellView }) {
   const { sheet } = usePcSheetAdapter();
   const pools = new Set(pcCastChoices(sheet, spell.sourceId, spell.id).flatMap(choice => "poolId" in choice.payment ? [choice.payment.poolId] : []));
-  const left = sheet.calculated.pools.filter(pool => pools.has(pool.id) && (pool.kind === "slot" || pool.kind === "pact"));
+  const left = sheet.calculated.pools.filter(pool => pools.has(pool.id) && (pool.kind === "slot" || pool.kind === "pact" || pool.slotFor));
   if (left.length === 0) return null;
   return <span className={styles.playerNote}>L{spell.level} · {left.reduce((sum, pool) => sum + pool.current, 0)} left</span>;
 }
@@ -108,29 +108,28 @@ type AttackParts = {
 
 const attacksText = (attacks: number) => `${attacks} ${attacks === 1 ? "attack" : "attacks"}`;
 
-/**
- * Marks this attack as the pact weapon's, one at a time. Marking another moves the mark.
- */
-function PactWeaponToggle({ attack }: { attack: Attack }) {
+/** Marks this attack's weapon for one feature, one attack at a time. Marking another moves the mark. */
+function WeaponMarkToggle({ attack, field, label }: { attack: Attack; field: "pactWeaponId" | "dedicatedWeaponId"; label: string }) {
   const { sheet } = usePcSheetAdapter();
   const { save, command, localIssues } = useBuildSave();
+  const noun = label.startsWith("Hex ") ? label : label.toLowerCase();
   return (
     <>
       <label className={styles.chooseOption}>
         <input
           type="checkbox"
-          checked={sheet.build.pactWeaponId === attack.id}
+          checked={sheet.build[field] === attack.id}
           disabled={command.locked}
           onChange={event => {
-            const pactWeaponId = event.target.checked ? attack.id : undefined;
+            const id = event.target.checked ? attack.id : undefined;
             void save(build => {
-              const next = { ...build, pactWeaponId };
-              if (!pactWeaponId) delete next.pactWeaponId;
+              const next = { ...build, [field]: id };
+              if (!id) delete next[field];
               return next;
-            }, { describe: () => pactWeaponId ? `${attack.name} is your pact weapon.` : `${attack.name} is no longer your pact weapon.` });
+            }, { describe: () => id ? `${attack.name} is your ${noun}.` : `${attack.name} is no longer your ${noun}.` });
           }}
         />
-        <span>Pact weapon</span>
+        <span>{label}</span>
       </label>
       {localIssues.map((entry, index) => <p key={index} role="alert">{entry.message}</p>)}
       <CommandNote command={command} />
@@ -138,13 +137,18 @@ function PactWeaponToggle({ attack }: { attack: Attack }) {
   );
 }
 
+const pactWeaponName = (hexOnly: boolean) => hexOnly ? "Hex Warrior weapon" : "Pact weapon";
+
 /** What a weapon or other attack rolls, then its feature's text, with its editor one press away. */
 function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackParts) {
   const { sheet, context } = usePcSheetAdapter();
   const close = useCloseSheetPreview();
   const edit = context.capabilities.editBuild ? onEdit : undefined;
-  // A weapon put away shows no number, so it can lose the mark but not take it.
-  const markable = canBePactWeapon(attack) && (sheet.build.pactWeaponId === attack.id || isPcAttackAtHand(attack.id, sheet.inventory.items));
+  // A weapon put away shows no number, so it can lose a mark but not take it.
+  const { pactWeapon, dedicatedWeapon } = sheet.calculated;
+  const pactMarkable = pactWeapon && canBePactWeapon(attack) && (sheet.build.pactWeaponId === attack.id
+    || (pactWeapon.hexOffered ? pactWeapon.hexOffered.includes(attack.id) : isPcAttackAtHand(attack.id, sheet.inventory.items)));
+  const dedicatable = dedicatedWeapon && (sheet.build.dedicatedWeaponId === attack.id || dedicatedWeapon.offered.includes(attack.id));
   const facts = [
     ["Roll", rollText(attack)],
     ["Damage", damageText(attack)],
@@ -160,7 +164,8 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
         {facts.map(([label, value]) => <div key={label} className={styles.breakdownRow}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
       {attack.notes && <p>{attack.notes}</p>}
-      {edit && sheet.calculated.pactWeapon && markable && <PactWeaponToggle attack={attack} />}
+      {edit && pactMarkable && <WeaponMarkToggle attack={attack} field="pactWeaponId" label={pactWeaponName(!!pactWeapon.hexOffered)} />}
+      {edit && dedicatable && <WeaponMarkToggle attack={attack} field="dedicatedWeaponId" label="Dedicated weapon" />}
       {feature && <FeatureDetail feature={feature} />}
       {(edit || (feature && onOpenInFeatures)) && (
         <footer className={styles.featurePreviewFooter}>
@@ -188,9 +193,10 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
   const player = useContext(PlayerReaderContext);
   const spent = (gm || player) && !!castable && !spell.binding && !inGrave && pcCastChoices(sheet, spell.sourceId, spell.id).length === 0;
   const spentId = useId();
-  const { pactWeapon } = sheet.calculated;
+  const { pactWeapon, dedicatedWeapon } = sheet.calculated;
   const meta = [
-    pactWeapon?.attackId === attack.id ? pactWeapon.attacks ? attacksText(pactWeapon.attacks) : "Pact weapon" : undefined,
+    pactWeapon?.attackId === attack.id ? pactWeapon.attacks ? attacksText(pactWeapon.attacks) : pactWeaponName(!!pactWeapon.hexOffered) : undefined,
+    dedicatedWeapon?.attackId === attack.id ? "Dedicated weapon" : undefined,
     written,
     attack.range,
     spell && spell.level > 0 ? `Level ${spell.level} spell` : undefined,

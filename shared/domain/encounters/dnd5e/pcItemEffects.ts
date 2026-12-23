@@ -6,7 +6,7 @@ import type {
 import type { DnD5eEntityDetails } from "./entity.js";
 import { pcMartialArtsDie, type PcUnarmedRules } from "./pcUnarmedRules.js";
 import { canBePactWeapon, isPcAttackAtHand } from "./pcAttackCount.js";
-import { isFirearm, pcPactWeaponAttack, pcWeaponUse, type PcWeaponRule } from "./pcWeaponRules.js";
+import { fightsAsMonk, hasPcPactRule, isFirearm, pcMarkedWeaponAttack, pcWeaponHas, pcWeaponUse, type PcWeaponRule } from "./pcWeaponRules.js";
 
 // What carried items do on a player character's sheet. Only `calculatePcSheet` applies it, from the
 // `rules` the server adds to a row (see DnD5eInventoryItemRules): a hidden or deleted item has none.
@@ -195,10 +195,15 @@ export function itemDefenses(modifiers: readonly PcItemModifier[], entity: Defen
  * character can use it.
  */
 function isTrained(training: readonly string[], row: PcInventoryRow): boolean {
-  const words = [row.rules?.weapon?.weaponCategory, row.name].flatMap(word => word?.toLowerCase() ?? []);
-  return training.length === 0 || training.some(entry => {
+  return isFirearm(row) && training.some(entry => /\bfirearms?\b/i.test(entry))
+    || pcWeaponTrained(training, row.rules?.weapon?.weaponCategory, row.name);
+}
+
+/** Whether these training entries cover a weapon of this category and name. Improvised weapons alone record nothing else. */
+export function pcWeaponTrained(training: readonly string[], category: string | undefined, name: string): boolean {
+  const words = [category, name].flatMap(word => word?.toLowerCase() ?? []);
+  return training.every(entry => /improvised/i.test(entry)) || training.some(entry => {
     const text = entry.trim().toLowerCase();
-    if (/\bfirearms?\b/.test(text) && isFirearm(row)) return true;
     return text !== "" && words.some(word => text.includes(word) || word.includes(text.replace(/s$/, "")));
   });
 }
@@ -213,12 +218,13 @@ export function suggestedAttacks(
 ): PcAttack[] {
   const worn = pcWornArmor(rows);
   const unarmored = worn.armor.size === 0 && !worn.shield && !ownShield;
-  const martialArtsDie = pcMartialArtsDie(unarmed, rows, unarmored);
+  const dedicated = pcDedicatedRow(build, rows, rules)?.rowId;
+  const martialArtsDie = pcMartialArtsDie(unarmed, rows, unarmored, dedicated);
   return rows.flatMap((row): PcAttack[] => {
     const weapon = row.rules?.weapon;
     if (!weapon || !row.equipped) return [];
     const own = ofKind(modifiers, "attack").filter(modifier => modifier.rowId === row.rowId);
-    const use = pcWeaponUse(row, rows, rules, unarmored, abilities.cha, martialArtsDie);
+    const use = pcWeaponUse(row, rows, rules, unarmored, abilities.cha, martialArtsDie, dedicated);
     const adjustment = sum(own.map(({ effect }) => effect.attackBonus ?? 0)) + use.attack;
     const flat = sum(own.map(({ effect }) => effect.damageBonus ?? 0)) + use.damage;
     const ability = use.abilities.reduce((best, candidate) => abilities[candidate] > abilities[best] ? candidate : best);
@@ -240,24 +246,97 @@ export function suggestedAttacks(
   });
 }
 
+/** The equipped weapon a mark or an attack names. */
+const markedRow = (rows: readonly PcInventoryRow[], id: PcAttackId | undefined) =>
+  rows.find(entry => `item:${entry.rowId}` === id && entry.equipped && entry.rules?.weapon);
+
+const PACT_BLADES = ["pactBlade", "pactBlade2014"] as const;
+
 /**
- * The build's attacks with the pact weapon's rules on the marked one, while its item is equipped. No mark: unchanged.
+ * TCE p48: simple or martial, proficient, neither Heavy nor Special. A pact weapon is proficient, and so is a weapon whose
+ * own attack has proficiency ticked.
  */
-export function withPactWeapon(
+function canDedicate(build: PcBuild, row: PcInventoryRow, rules: ReadonlySet<PcWeaponRule>): boolean {
+  const category = row.rules?.weapon?.weaponCategory;
+  return (category === "simple" || category === "martial") && !pcWeaponHas(row, "heavy") && !pcWeaponHas(row, "special")
+    && (isTrained(build.training.weapons, row) || (build.pactWeaponId === `item:${row.rowId}` && PACT_BLADES.some(rule => rules.has(rule)))
+      || build.attacks.some(attack => attack.id === `item:${row.rowId}` && attack.roll.kind === "attack" && attack.roll.proficient));
+}
+
+/**
+ * The dedicated weapon while its mark counts: the feature held, its attack in the build (the row the mark is cleared on),
+ * and the item equipped and still one the print allows.
+ */
+export function pcDedicatedRow(build: PcBuild, rows: readonly PcInventoryRow[], rules: ReadonlySet<PcWeaponRule>): PcInventoryRow | undefined {
+  const listed = build.attacks.some(attack => attack.id === build.dedicatedWeaponId && canBePactWeapon(attack));
+  const row = rules.has("dedicatedWeapon") && listed ? markedRow(rows, build.dedicatedWeaponId) : undefined;
+  return row && canDedicate(build, row, rules) ? row : undefined;
+}
+
+/**
+ * XGE p55: a weapon the holder is proficient with that lacks Two-Handed. An attack with no readable item says only whether
+ * it is proficient.
+ */
+function canHex(build: PcBuild, rows: readonly PcInventoryRow[], attack: PcAttack): boolean {
+  const row = markedRow(rows, attack.id);
+  return row ? !pcWeaponHas(row, "two-handed") && isTrained(build.training.weapons, row) : attack.roll.kind === "attack" && attack.roll.proficient;
+}
+
+/**
+ * The attacks the Hex Warrior and Dedicated Weapon marks are offered on, and which carries the latter. `hexOffered` is set
+ * only without a Pact of the Blade feature, whose own mark may go on any weapon.
+ */
+export function pcWeaponMarks(build: PcBuild, rows: readonly PcInventoryRow[], rules: ReadonlySet<PcWeaponRule> = new Set()): {
+  hexOffered?: PcAttackId[];
+  dedicatedWeapon?: NonNullable<PcCalculatedSheet["dedicatedWeapon"]>;
+} {
+  const markable = build.attacks.filter(attack => canBePactWeapon(attack) && isPcAttackAtHand(attack.id, rows));
+  const dedicated = pcDedicatedRow(build, rows, rules);
+  const attackId = dedicated && markable.find(attack => attack.id === `item:${dedicated.rowId}`)?.id;
+  return {
+    ...(rules.has("hexWarrior") && !hasPcPactRule(rules)
+      ? { hexOffered: markable.filter(attack => canHex(build, rows, attack)).map(attack => attack.id) } : {}),
+    ...(rules.has("dedicatedWeapon") ? { dedicatedWeapon: {
+      offered: markable.filter(attack => {
+        const row = markedRow(rows, attack.id);
+        return row && canDedicate(build, row, rules);
+      }).map(attack => attack.id),
+      ...(attackId ? { attackId } : {}),
+    } } : {}),
+  };
+}
+
+/**
+ * The build's attacks with the rules of the two weapon marks on the marked ones, while their item is equipped. No mark:
+ * unchanged.
+ */
+export function withMarkedWeapons(
   build: PcBuild, rows: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[], abilities: Record<PcAbility, number>,
-  rules: ReadonlySet<PcWeaponRule> = new Set(), ownShield = false,
+  rules: ReadonlySet<PcWeaponRule> = new Set(), ownShield = false, unarmed: PcUnarmedRules = new Map(),
 ): PcAttack[] {
+  const worn = pcWornArmor(rows);
+  const unarmored = worn.armor.size === 0 && !worn.shield && !ownShield;
+  const dedicated = pcDedicatedRow(build, rows, rules)?.rowId;
+  const monk = dedicated !== undefined && (["monk2024", "monk2014"] as const)
+    .some(rule => rules.has(rule) && fightsAsMonk(rule, rows, unarmored, dedicated));
+  const martialArtsDie = monk ? pcMartialArtsDie(unarmed, rows, unarmored, dedicated) : undefined;
   return build.attacks.map(attack => {
-    if (attack.id !== build.pactWeaponId || !canBePactWeapon(attack) || !isPcAttackAtHand(attack.id, rows)) return attack;
-    const worn = pcWornArmor(rows);
+    if (!canBePactWeapon(attack) || !isPcAttackAtHand(attack.id, rows)) return attack;
+    const pact = attack.id === build.pactWeaponId;
+    const asMonk = monk && attack.id === `item:${dedicated}`;
+    if (!pact && !asMonk) return attack;
     const row = rows.find(entry => `item:${entry.rowId}` === attack.id && entry.rules?.weapon);
-    const usual: readonly PcAbility[] = row
-      ? pcWeaponUse(row, rows, rules, worn.armor.size === 0 && !worn.shield && !ownShield, abilities.cha).abilities : ["str", "dex"];
+    const use = row && pcWeaponUse(row, rows, rules, unarmored, abilities.cha, martialArtsDie, dedicated);
     // An item whose rules cannot be read now (hidden or deleted) left its bonus in the attack stored from it.
     const unread = attack.id.startsWith("item:") && !rows.find(entry => `item:${entry.rowId}` === attack.id)?.rules;
     const bonused = unread ? attack.roll.kind === "attack" && (attack.roll.adjustment ?? 0) > 0
       : ofKind(modifiers, "attack").some(({ rowId, effect }) => rowId === row?.rowId && (effect.attackBonus || effect.damageBonus));
-    return pcPactWeaponAttack(attack, rules, usual, abilities, bonused);
+    return pcMarkedWeaponAttack(attack, {
+      charisma: pact && (rules.has("pactBlade") || (rules.has("hexWarrior") && (PACT_BLADES.some(rule => rules.has(rule)) || canHex(build, rows, attack)))),
+      proficient: pact && PACT_BLADES.some(rule => rules.has(rule)),
+      extra: pact && rules.has("improvedPactWeapon") && !bonused ? 1 : 0,
+      ...(asMonk && row ? { monk: { die: use?.die, own: row.rules!.weapon!.damage.dice } } : {}),
+    }, use?.abilities ?? ["str", "dex"], abilities);
   });
 }
 

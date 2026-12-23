@@ -19,6 +19,8 @@ export interface PinnedRecords {
   races?: object[];
   subraces?: object[];
   optionalFeatures?: object[];
+  /** Records of items-base.json: the tool lists come from them. */
+  baseItems?: object[];
   /** Records of psionics.json. Absent: an input without the file. */
   psionics?: object[];
   /** One class file: `class`, `classFeature`, `subclass`, `subclassFeature`. */
@@ -60,7 +62,7 @@ export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent
   const load = async (records: PinnedRecords, before: EarlierContent = {}) => {
     const plan = buildPcCatalogImportPlan({
       classFiles: records.classFile ? [{ file: 'class/class-pinned.json', data: records.classFile }] : [], races: { race: records.races ?? [], subrace: records.subraces ?? [] },
-      backgrounds: { background: records.backgrounds ?? [] }, feats: { feat: records.feats ?? [] }, optionalFeatures: { optionalfeature: records.optionalFeatures ?? [] },
+      backgrounds: { background: records.backgrounds ?? [] }, itemsBase: { baseitem: records.baseItems ?? [] }, items: { item: [] }, feats: { feat: records.feats ?? [] }, optionalFeatures: { optionalfeature: records.optionalFeatures ?? [] },
       ...(records.psionics ? { psionics: { psionic: records.psionics } } : {}),
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     plan.rows = plan.rows.map(row => ({ ...row, content: { ...row.content, ...before[row.key] } }));

@@ -82,7 +82,6 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     && effective.some((rule, index) => rule?.concentration && !recipientEffect(app, affected[index]).concentration);
   const invalidDC = patch.saves?.some(s => s.dc.kind !== "fixed" && (typeof source === "number" || s.dc.kind !== "manual"));
   const conditions = patch.conditions ?? current.conditions;
-  const suppressed = patch.suppress ?? current.suppress;
   const error = conditions.some(c => c.name === "exhaustion") ? "Use the Exhaustion control separately."
     : invalidDC ? "Enter a fixed DC for the edited save."
     : invalidAnchor ? "Choose an available combatant for each turn."
@@ -106,8 +105,8 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
       ...(needsChoice && stands && agreed.replaces && { replaces: agreed.replaces }) });
   };
   return <div className={styles.form}>
-    <strong>{recipient ? "Edit this target" : "Edit whole application"} · {shownEffectName(board.viewer, board.members, app, current.name)}</strong>
-    <p>Base means current tracking. Only changed fields are sent. Existing checks stay separate.</p>
+    <strong>{recipient ? "Edit this target" : "Edit for everyone"} · {shownEffectName(board.viewer, board.members, app, current.name)}</strong>
+    <p>{recipient ? "Other targets keep their timing. " : ""}Only what you change here is changed. Saves already waiting stay as they are.</p>
     {!recipient && <div className={styles.line}>
       <label>Application source<select value={source} onChange={e => {
         const value = e.target.value;
@@ -127,15 +126,9 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
         change({ duration: { kind: "manual" }, saves: [], concentration: false });
       }}>Set manual tracking</Button>
     </div>}
-    <TrackingFields base={base} rules={{ ...patch, reference: patch.reference ?? undefined }} change={change} />
+    <TrackingFields base={base} combatants={members.map(m => ({ id: m.instanceId, name: memberLabel(m, board.viewer.isGm) }))} rules={{ ...patch, reference: patch.reference ?? undefined }} change={change} />
     {base.reference && <label><input type="checkbox" checked={patch.reference === null}
       onChange={e => change({ reference: e.target.checked ? null : undefined })} /> Clear reference</label>}
-    {suppressed.length > 0 && <Button size="sm" onClick={() => change({ suppress: [] })}>
-      Restore suppressed conditions ({suppressed.join(", ")})
-    </Button>}
-    <details><summary>Combatant IDs for other turns</summary>
-      {members.map(m => <p key={m.instanceId}>{m.instanceId} · {memberLabel(m, board.viewer.isGm)}</p>)}
-    </details>
     {needsChoice && !recipient && hold && <p>{hold.ends}</p>}
     {needsChoice && !recipient && <div className={styles.line}>
       {conflict && <Button size="sm" aria-pressed={choice === "replace"} onClick={() => setChoice({ source, play, replaces: hold?.held })}>

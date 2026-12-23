@@ -6,8 +6,8 @@ import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationE
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { StatusBadges } from "./StatusBadges.js";
-import { EffectBoard, type Board } from "./useEffectPicker.js";
+import { BadgesWithView } from "src/test/causeView.js";
+import type { Board } from "./useEffectPicker.js";
 
 const NAME = "Carrion Crawler \u2014 Paralyzing Tentacles";
 
@@ -25,7 +25,7 @@ function badge(gm: boolean, sources: [number, number]) {
     .map(m => ({ ...m, name: m.instanceId === 0 ? "Seren" : "Carrion Crawler", displayName: undefined })) as unknown as DnD5eEntity[];
   const board = { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
     open: vi.fn(), targets: undefined } as unknown as Board;
-  render(<EffectBoard.Provider value={board}><StatusBadges member={members.find(m => m.instanceId === 0)!} /></EffectBoard.Provider>);
+  render(<BadgesWithView board={board} member={members.find(m => m.instanceId === 0)!} />);
 }
 
 describe("two applications of one preset on one target", () => {

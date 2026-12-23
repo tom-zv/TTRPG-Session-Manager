@@ -67,10 +67,10 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
   }, [recent]);
 
   const lines = isGm ? [...recent] : [];
-  const due = saves.rows.filter(row => row.prompt.status === "due");
-  if (due.length) lines.push({
-    summary: due.length === 1 ? "1 save due" : `${due.length} saves due`,
-    detail: due.map(({ label, prompt }) => `${label} · ${prompt.save.ability.toUpperCase()} DC ${prompt.save.dc ?? "manual"}`).join(" • "),
+  const { stored } = saves;
+  if (stored.length) lines.push({
+    summary: stored.length === 1 ? "1 save pending" : `${stored.length} saves pending`,
+    detail: stored.map(({ label }) => label).join(" • "),
   });
   const hints = new Map<string, { names: Set<string>; detail?: string }>();
   const actors = isGm ? activeMembers : activeMembers.filter(controller.outOfDate ? controller.runsEntity : controller.canControlEntity);

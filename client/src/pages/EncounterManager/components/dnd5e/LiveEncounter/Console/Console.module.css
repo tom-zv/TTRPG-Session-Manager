@@ -183,6 +183,12 @@
   line-height: 1.32;
 }
 
+/* The open editor stands above the tray on the right. The tools that link to effects and saves make room for it. */
+[data-tools][data-draft] .body:is([data-tab="Effects"], [data-tab="Pending"], [data-tab="Review"]) {
+  left: 0;
+  transform: none;
+}
+
 [data-tools] .body > h2 {
   position: sticky;
   top: 0;
@@ -204,6 +210,13 @@
   background: #192431;
 }
 
+[data-tools] .body[data-tab="Effects"] {
+  max-height: min(560px, 66dvh);
+  overflow: hidden;
+  padding: 0;
+  background: #202c3b;
+}
+
 /* The reminder tools take the narrower popup of 06-reminders, with their own scrolling between head and buttons. */
 [data-tools] .body:is([data-tab="Schedule"], [data-tab="Pending"], [data-tab="Review"]) {
   width: min(578px, calc(100% - 24px));
@@ -215,6 +228,11 @@
   border-bottom: 0;
   border-radius: 11px 11px 0 0;
   box-shadow: 0 -11px 38px #030a1570;
+}
+
+/* A save with its d20 and four answers in one row. */
+[data-tools] .body:is([data-tab="Pending"], [data-tab="Review"]):has([data-saves]) {
+  width: min(718px, calc(100% - 24px));
 }
 
 [data-tools] .body[data-tab="Schedule"]:has([data-wide]) {

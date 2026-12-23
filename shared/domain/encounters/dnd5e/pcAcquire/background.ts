@@ -1,9 +1,9 @@
 import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcAcquireEntity, PcAcquireLine, PcBuild, PcBuildOrigin, PcClassId, PcOrigin, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireEntity, PcAcquireLine, PcBuild, PcBuildOrigin, PcClassId, PcFeatureChoice, PcOrigin, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "../pcSheet.js";
 import { isPcOriginText, isStartingClass, markOf, replaceWhere, same } from "./origins.js";
 import { pcAcquireChoices, skillOf } from "./choices.js";
-import { inSelected, isPcToolChoice, pcReplacedByCustom, pcSelectedBranches, valueCategory } from "./branches.js";
+import { inSelected, isPcSubstituteChoice, isPcToolChoice, pcReplacedByCustom, pcSelectedBranches, valueCategory } from "./branches.js";
 import { clampScore, pcAppliedIncreases } from "./scores.js";
 import { fixedLineKey, isPcCappedMarkOf, pcLineOwnership } from "./marks.js";
 import { withoutFeature } from "./refresh.js";
@@ -26,10 +26,10 @@ export function pcSamePlacements(a: PcOriginCustom["abilities"], b: PcOriginCust
  * The skills and tools a build's other held sources give, besides its background (p4e-R3): what a background's
  * part may not take away when it goes. A class, subclass or species keeps no answers to its choices, only the
  * skills and tools they gave, so each such choice is kept as its list and count: as many of its values stay
- * held as it asks.
+ * held as it asks. A substitute counts only by its stored answer.
  */
 export interface PcOtherGrants {
-  /** Given outright by another held option, or picked in a choice a held feature keeps. */
+  /** Given outright by another held option, picked in a choice a held feature keeps, or taken as a substitute. */
   skills: ReadonlySet<PcSkill>;
   tools: readonly string[];
   choices: readonly { skills?: readonly PcSkill[]; tools?: readonly string[]; count: number }[];
@@ -57,8 +57,24 @@ export function pcOtherGrants(build: PcBuild, options: ReadonlyMap<number, PcCat
     if (skill) skills.add(skill);
     else if (kind === "tool") tools.push(label);
   });
-  const asked = (option: PcCatalogOptionDetail, classId?: PcClassId) => {
+  /** What the picks of a stored answer gave. */
+  const picked = (option: PcCatalogOptionDetail, answer: PcFeatureChoice) => {
+    const choice = option.choices.find(entry => entry.key === answer.key);
+    // An upgrade pick at Expertise gives no proficiency (`pcUpgradeAnswers`).
+    if (answer.rank === "expertise" && choice?.kind === "skill" && choice.upgrade) return;
+    for (const pick of answer.selections) {
+      const value = choice?.kind === "proficiency" ? choice.values.find(entry => entry.value === pick.key) ?? { value: pick.key } : undefined;
+      const category = choice?.kind === "skill" ? "skill" : choice && value ? valueCategory(choice, value) : undefined;
+      const skill = category === "skill" ? skillOf(pick.key) ?? skillOf(pick.label) : undefined;
+      if (skill) skills.add(skill);
+      else if (category === "tool") tools.push(pick.label);
+    }
+  };
+  const asked = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, classId?: PcClassId) => {
+    // A substitute is seldom asked, so its list says nothing about what was given. Its stored answer was.
+    origin.choices?.filter(answer => option.choices.some(choice => choice.key === answer.key && isPcSubstituteChoice(choice))).forEach(answer => picked(option, answer));
     for (const choice of pcAcquireChoices(option, { build, classId, characterLevel })) {
+      if (isPcSubstituteChoice(choice)) continue;
       if (choice.kind === "skill") {
         const values = choice.values.length > 0 ? choice.values.flatMap(value => skillOf(value.value) ?? skillOf(value.label) ?? []) : Object.keys(PC_SKILL_ABILITIES) as PcSkill[];
         choices.push({ skills: values, count: choice.count });
@@ -77,34 +93,25 @@ export function pcOtherGrants(build: PcBuild, options: ReadonlyMap<number, PcCat
     if (own) {
       fixed(isStartingClass(own, build, entry) ? own.metadata.startingProficiencies : own.metadata.multiclassProficiencies);
       fixed(own.metadata.proficiencies);
-      asked(own, entry.id);
+      asked(own, entry.origin, entry.id);
     }
     const subclass = entry.subclass?.catalogId === undefined ? undefined : options.get(entry.subclass.catalogId);
-    if (subclass) {
+    if (entry.subclass && subclass) {
       fixed(subclass.metadata.proficiencies);
-      asked(subclass, entry.id);
+      asked(subclass, entry.subclass, entry.id);
     }
   }
   const species = build.species?.catalogId === undefined ? undefined : options.get(build.species.catalogId);
-  if (species) {
+  if (build.species && species) {
     fixed(species.metadata.proficiencies);
-    asked(species);
+    asked(species, build.species);
   }
   for (const feature of build.features) {
     if (isPcOriginText(build, feature)) continue;
     const option = feature.source.catalogId === undefined || feature.source.catalogId === build.background?.catalogId ? undefined : options.get(feature.source.catalogId);
     if (!option) continue;
     fixed(option.metadata.proficiencies);
-    for (const answer of feature.choices) {
-      const choice = option.choices.find(entry => entry.key === answer.key);
-      for (const pick of answer.selections) {
-        const value = choice?.kind === "proficiency" ? choice.values.find(entry => entry.value === pick.key) ?? { value: pick.key } : undefined;
-        const category = choice?.kind === "skill" ? "skill" : choice && value ? valueCategory(choice, value) : undefined;
-        const skill = category === "skill" ? skillOf(pick.key) ?? skillOf(pick.label) : undefined;
-        if (skill) skills.add(skill);
-        else if (category === "tool") tools.push(pick.label);
-      }
-    }
+    feature.choices.forEach(answer => picked(option, answer));
   }
   return { skills, tools, choices };
 }
@@ -187,6 +194,13 @@ export function applyPcBackgroundCustom(
     for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) {
       const skill = skillOf(entry.value);
       if (entry.kind === "skill" && skill && ownedLine(fixedLineKey(standard, entry), "skill", { kind: "skill", skill })) result = withSkill(result, skill, false, others);
+    }
+    // As with the tools below, only the picks a stored answer names go.
+    for (const choice of standard.choices.filter(entry => pcReplacedByCustom(entry, { skills: [] }) && held(entry))) {
+      for (const pick of now?.choices?.find(entry => entry.key === choice.key)?.selections ?? []) {
+        const skill = skillOf(pick.key);
+        if (skill && ownedLine(`${standard.id}:skill:choice.${choice.key}.${pick.key}`, "skill", { kind: "skill", skill })) result = withSkill(result, skill, false, others);
+      }
     }
   }
   for (const skill of was.skills ?? []) if (!next.skills?.includes(skill)) result = withSkill(result, skill, false, others);

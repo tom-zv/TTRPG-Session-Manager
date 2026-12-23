@@ -175,7 +175,7 @@ export function useLineageChange(target: LineageTarget, answers: AcquireAnswers)
     const owners = pcTrainingOwners(build);
     const hidden = owners.some(owner => owner.origin.catalogId === undefined && sheet.catalogStates?.[owner.ref]);
     const ranks = pcPriorRanks(owners.map(owner => owner.origin));
-    const after = pcWithoutReleasedTraining(projected, was.certain, claims.identities, ranks);
+    const after = pcWithoutReleasedTraining(projected, was.certain, claims.identities, ranks, claims.upgraded);
     for (const selection of old.choices.flatMap(answer => answer.selections)) {
       const skill = pcSkillOf(selection.key.replace(/^skill:/i, ""));
       if (!skill) continue;

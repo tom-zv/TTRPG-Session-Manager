@@ -7,6 +7,7 @@ import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { dnd5ePool } from 'src/db.js';
+import { asToken } from '../../support/http.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
@@ -24,19 +25,29 @@ type Preview = {
 type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
 type Item = { option: PcCatalogOptionDetail; featureId?: string };
 
-const WORLD = pinnedClasses(['cleric', 'PHB', 'Life|PHB'], ['ranger', 'PHB', 'Beast Master|PHB'], ['artificer', 'EFA', 'Armorer|EFA'], ['artificer', 'TCE', 'Armorer|TCE'],
-  ['ranger', 'XPHB', 'Beast Master|XPHB', 'Hunter|XPHB'], ['hunter', 'WoW', 'Beast Master|WoW', 'Hunter|WoW']);
+/** The classes a case takes, and no others: every option is imported and read for each case. */
+const CLERIC = () => pinnedClasses(['cleric', 'PHB', 'Life|PHB']);
+const RANGER = () => pinnedClasses(['ranger', 'PHB', 'Beast Master|PHB']);
+const ARTIFICER = (book: 'EFA' | 'TCE') => () => pinnedClasses(['artificer', book, `Armorer|${book}`]);
+// The WoW Hunter is printed as a copy of the 2024 Ranger, subclasses included.
+const HUNTER = () => pinnedClasses(['ranger', 'XPHB', 'Beast Master|XPHB', 'Hunter|XPHB'], ['hunter', 'WoW', 'Beast Master|WoW', 'Hunter|WoW']);
 
-async function world(earlier?: Parameters<typeof pinnedWorld>[1]) {
-  const made = await pinnedWorld({ classFile: WORLD }, earlier);
+async function world(classes: () => ReturnType<typeof pinnedClasses>, earlier?: Parameters<typeof pinnedWorld>[1]) {
+  const classFile = classes();
+  const made = await pinnedWorld({ classFile }, earlier);
   /** What the last preview said its save removes. */
   const removed: string[] = [];
   const options = new Map<number, PcCatalogOptionDetail>();
   const readAll = async () => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
-    for (const { id } of rows as { id: number }[]) options.set(id, await made.detail(id));
+    for (const option of await Promise.all((rows as { id: number }[]).map(({ id }) => made.detail(id)))) options.set(option.id, option);
   };
   await readAll();
+  /** Imports the classes as they are now, over what `earlier` gave. */
+  const reimport = async () => {
+    await made.load({ classFile });
+    await readAll();
+  };
   const held = (sheet: PcSheet) => sheet.build.features.map(feature => feature.name);
   const featureOf = (sheet: PcSheet, name: string) => sheet.build.features.find(feature => feature.name === name)!;
   /** The save of what the client's preview sends for these options, each answered as given. */
@@ -91,7 +102,7 @@ async function world(earlier?: Parameters<typeof pinnedWorld>[1]) {
     const entry = pool(sheet, label);
     return entry ? sheet.play.spent[entry.id] ?? 0 : undefined;
   };
-  return { ...made, removed, options, readAll, held, featureOf, take, level, open, named, pool, spend, spent };
+  return { ...made, removed, options, reimport, held, featureOf, take, level, open, named, pool, spend, spent };
 }
 
 const group = (id: string, choice: string, label: string) => picks(`branch.${id}`, [choice, label]);
@@ -102,7 +113,7 @@ const answers = (sheet: PcSheet) => sheet.build.classes[0]?.subclass?.choices?.m
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a printed class feature or its replacement', () => {
   // PHB p. 61 and TCE p. 30: Blessed Strikes "replaces the Divine Strike feature".
   test('a Life Cleric takes one of the two, changes it, keeps it through a reload, and loses answer and feature with the level', async () => {
-    const { named, level, take, open, held, unchanged, undo, options } = await world();
+    const { named, level, take, open, held, unchanged, undo, options } = await world(CLERIC);
     const [cleric, life] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB')];
     const both = ['Divine Strike', 'Blessed Strikes'];
     const chosen = (sheet: PcSheet) => held(sheet).filter(name => both.includes(name));
@@ -125,7 +136,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a pri
   });
 
   test('a hidden replacement leaves the printed feature without a question, and a later answer swaps it', async () => {
-    const { named, level, take, open, held, hide, detail, options, unchanged, read } = await world();
+    const { named, level, take, open, held, hide, detail, options, unchanged, read } = await world(CLERIC);
     const [cleric, life, blessed] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB'), await named('subclassFeature', 'Blessed Strikes', 'TCE')];
     await hide(blessed.id);
     options.set(life.id, await detail(life.id));
@@ -143,14 +154,13 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a pri
   test('a character from before holds both, keeps both through an import and Update, and the answer adds no copy', async () => {
     // What the converter gave before: every entry granted, no question.
     const life = 'subclass:life|cleric|phb|phb';
-    const { named, level, take, open, held, load, readAll, command, read } = await world({ [life]: { choices: [], metadata: { subclassEntryLevel: 1 } } });
+    const { named, level, take, open, held, reimport, command, read } = await world(CLERIC, { [life]: { choices: [], metadata: { subclassEntryLevel: 1 } } });
     const [cleric, domain] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB')];
     let sheet = await level(cleric, 8, domain);
     const both = (from: PcSheet) => held(from).filter(name => name === 'Divine Strike' || name === 'Blessed Strikes').sort();
     expect(both(sheet)).toEqual(['Blessed Strikes', 'Divine Strike']);
 
-    await load({ classFile: WORLD });
-    await readAll();
+    await reimport();
     await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await read()).revisions.build } }).expect(200);
     sheet = await read();
     const fresh = await named('subclass', 'Life Domain', 'PHB');
@@ -161,7 +171,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a pri
 
   // TCE pp. 55-57: each optional Ranger feature "replaces" one printed feature.
   test('a Ranger keeps four pairs apart, their improvements follow, and a spent use survives a change and back', async () => {
-    const { named, level, take, held, spend, spent, unchanged, undo, options } = await world();
+    const { named, level, take, held, spend, spent, unchanged, undo, options } = await world(RANGER);
     const ranger = await named('class', 'Ranger', 'PHB');
     const chosen = (to: 'printed' | 'replacement') => {
       const make = to === 'printed' ? printed : replacement;
@@ -196,7 +206,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a pri
   });
 
   test('a Beast Master takes one companion feature', async () => {
-    const { named, level, take, held, featureOf, open } = await world();
+    const { named, level, take, held, featureOf, open } = await world(RANGER);
     const [ranger, beasts] = [await named('class', 'Ranger', 'PHB'), await named('subclass', 'Beast Master', 'PHB')];
     const feature = await named('subclassFeature', 'Beast Master', 'PHB');
     let sheet = await level(ranger, 3, beasts);
@@ -213,7 +223,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a pri
 // TCE p. 15 and EFA p. 15: one armor model, which Perfected Armor's benefits depend on.
 describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an Artificer armor model', () => {
   test('EFA: the model and its Perfected Armor counter follow one answer, and spent uses survive a change and back', async () => {
-    const { named, level, take, held, featureOf, spend, spent, unchanged, undo, options } = await world();
+    const { named, level, take, held, featureOf, spend, spent, unchanged, undo, options } = await world(ARTIFICER('EFA'));
     const [artificer, armorer] = [await named('class', 'Artificer', 'EFA'), await named('subclass', 'Armorer', 'EFA')];
     const model = await named('subclassFeature', 'Armor Model', 'EFA');
     const target = async (name: string) => await named('subclassFeature', name, 'EFA');
@@ -242,8 +252,57 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an
     expect([models(sheet), spent(sheet, 'Guardian'), held(sheet).includes('Perfected Armor')]).toEqual([['Guardian'], undefined, false]);
   });
 
+  // EFA p. 11 and p. 15-16: the model's weapon and Infiltrator's speed come with the worn armor and the level.
+  test('EFA: the model weapon and speed follow the model and level, and the stored spell counter spends, rests and goes with Undo', async () => {
+    const made = await world(ARTIFICER('EFA'));
+    const { named, level, take, featureOf, pool, spend, spent, unchanged, undo, options, read, save, command, gm, http, replaceInventory } = made;
+    const [artificer, armorer] = [await named('class', 'Artificer', 'EFA'), await named('subclass', 'Armorer', 'EFA')];
+    const model = await named('subclassFeature', 'Armor Model', 'EFA');
+    const { body } = await asToken(http.post('/api/dnd5e/items'), gm.token).send({ source: 'XPHB', rarity: 'none', requiresAttunement: false, aliases: [],
+      name: 'Leather Armor', category: 'light armor', details: { armorClass: 11, effects: [{ kind: 'armorClass', mode: 'base', value: 11 }] }, placement: { campaignIds: null, hidden: false } }).expect(201);
+    const lines = (sheet: PcSheet) => sheet.calculated.attacks.filter(entry => entry.id.startsWith('unarmed:'))
+      .map(entry => [entry.name, entry.rollValue, entry.damageValues[0].expression]);
+    const counter = 'Spell-Storing Item (refills when you store a spell after a Long Rest)';
+
+    const first = await read();
+    await save({ expectedRevision: first.revisions.build, build: first.build, entity: { abilityScores: { ...first.entity.abilityScores, int: 20 } } }, gm.token).expect(200);
+    let sheet = await level(artificer, 15, armorer);
+    const owner = featureOf(sheet, 'Armor Model').id;
+    const choose = async (name: string) => take([{ option: model, featureId: owner }],
+      [[model, [picks('armor-model', ['new-1', name, { catalogId: (await named('subclassFeature', name, 'EFA')).id }])]]]);
+    sheet = await choose('Guardian');
+    // Without armor the sheet gives no weapon.
+    expect(lines(sheet)).toEqual([]);
+    await replaceInventory([{ name: 'Leather Armor', quantity: 1, itemId: (body as { item: { id: number } }).item.id, equipped: true }]);
+    sheet = await read();
+    const walk = sheet.calculated.speeds.walk!;
+    // Int 20 is +5, the proficiency bonus at 15 is +5.
+    expect(lines(sheet)).toEqual([['Thunder Pulse', 11, '1d10+6']]);
+    sheet = await choose('Infiltrator');
+    expect([lines(sheet), sheet.calculated.speeds.walk]).toEqual([[['Lightning Launcher', 11, '2d6+6']], walk + 5]);
+    const { before, after } = await unchanged();
+    expect(after).toEqual(before);
+    expect(after.build.attacks).toEqual([]);
+
+    expect(pool(after, counter)).toBeDefined();
+    expect(after.calculated.pools.find(entry => entry.id === pool(after, counter)!.id)?.capacity).toBe(10);
+    await spend(after, counter);
+    sheet = await read();
+    expect(spent(sheet, counter)).toBe(1);
+    await command({ kind: 'rest', expected: { build: sheet.revisions.build, play: sheet.revisions.play }, rest: { kind: 'long', completed: true } }).expect(200);
+    expect(spent(await read(), counter)).toBe(0);
+
+    // Below level 15 the die goes back, below 9 the +1.
+    sheet = await undo(15, [...options.values()]);
+    expect(lines(sheet)).toEqual([['Lightning Launcher', 11, '1d6+6']]);
+    sheet = await undo(9, [...options.values()]);
+    expect([lines(sheet), sheet.calculated.speeds.walk, spent(sheet, counter)]).toEqual([[['Lightning Launcher', 8, '1d6+5']], walk + 5, undefined]);
+    sheet = await undo(3, [...options.values()]);
+    expect(lines(sheet)).toEqual([]);
+  });
+
   test('TCE: a model is a package of its parts, Perfected Armor takes its upgrade, and both follow a change', async () => {
-    const { named, level, take, held, featureOf, spend, spent } = await world();
+    const { named, level, take, held, featureOf, spend, spent } = await world(ARTIFICER('TCE'));
     const [artificer, armorer] = [await named('class', 'Artificer', 'TCE'), await named('subclass', 'Armorer', 'TCE')];
     const model = await named('subclassFeature', 'Armor Model', 'TCE');
     const parts = (sheet: PcSheet) => held(sheet).filter(name => ['Thunder Gauntlets', 'Defensive Field', 'Lightning Launcher', 'Powered Steps',
@@ -280,21 +339,16 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
     await made.command({ kind: 'refreshOrigin', originRef, expected: { build: (await made.read()).revisions.build } }).expect(200);
     return made.read();
   };
-  /** The character as saved before, on the catalog as it is now. */
-  const migrate = async (made: Awaited<ReturnType<typeof world>>) => {
-    await made.load({ classFile: WORLD });
-    await made.readAll();
-  };
 
   test('EFA: Update keeps both counters, and the answer adopts the held model, keeps the others and swaps only the linked one', async () => {
-    const made = await world(ARMOR);
+    const made = await world(ARTIFICER('EFA'), ARMOR);
     const { named, level, take, held, featureOf, spend, spent } = made;
     let sheet = await level(await named('class', 'Artificer', 'EFA'), 15, await named('subclass', 'Armorer', 'EFA'));
     const models = (from: PcSheet) => names(held(from), 'Dreadnaught', 'Guardian', 'Infiltrator');
     expect(models(sheet)).toEqual(['Dreadnaught', 'Guardian', 'Infiltrator']);
     await spend(sheet, 'Guardian');
 
-    await migrate(made);
+    await made.reimport();
     sheet = await update(made, `feature:${featureOf(sheet, 'Perfected Armor').id}`);
     expect([spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator')]).toEqual([1, 0]);
 
@@ -311,14 +365,14 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
   });
 
   test('TCE: the answer adds no second part or upgrade, and a changed one swaps the linked ones', async () => {
-    const made = await world(ARMOR);
+    const made = await world(ARTIFICER('TCE'), ARMOR);
     const { named, level, take, held, featureOf } = made;
     let sheet = await level(await named('class', 'Artificer', 'TCE'), 15, await named('subclass', 'Armorer', 'TCE'));
     const parts = (from: PcSheet) => names(held(from), 'Thunder Gauntlets', 'Defensive Field', 'Lightning Launcher', 'Powered Steps', 'Dampening Field', 'Guardian', 'Infiltrator');
     const before = parts(sheet);
     expect(before).toHaveLength(7);
 
-    await migrate(made);
+    await made.reimport();
     const model = await named('subclassFeature', 'Armor Model', 'TCE');
     const owner = featureOf(sheet, 'Armor Model').id;
     const choose = (id: string, name: string) => take([{ option: model, featureId: owner }], [[model, [group('armor-model', id, name)]]]);
@@ -330,11 +384,11 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
 
   /** A Life Cleric 8 from before who holds only Divine Strike, on the catalog as it is now. */
   const striker = async (change: (sheet: PcSheet) => PcSheet['build'] = sheet => sheet.build) => {
-    const made = await world(LIFE);
+    const made = await world(CLERIC, LIFE);
     let sheet = await made.level(await made.named('class', 'Cleric', 'PHB'), 8, await made.named('subclass', 'Life Domain', 'PHB'));
     sheet = { ...sheet, build: { ...sheet.build, features: sheet.build.features.filter(feature => feature.name !== 'Blessed Strikes') } };
     await made.save({ expectedRevision: sheet.revisions.build, build: change(sheet) }).expect(200);
-    await migrate(made);
+    await made.reimport();
     const life = await made.named('subclass', 'Life Domain', 'PHB');
     const answer = (to: 'printed' | 'replacement') => made.take([{ option: life }], [[life, [to === 'printed'
       ? printed('replaces-divine-strike', 'Divine Strike') : replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
@@ -391,9 +445,9 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
   });
 
   test('holding both, the answer links the chosen one and a change swaps only that one', async () => {
-    const made = await world(LIFE);
+    const made = await world(CLERIC, LIFE);
     let sheet = await made.level(await made.named('class', 'Cleric', 'PHB'), 8, await made.named('subclass', 'Life Domain', 'PHB'));
-    await migrate(made);
+    await made.reimport();
     const life = await made.named('subclass', 'Life Domain', 'PHB');
     const strikes = (from: PcSheet) => names(made.held(from), 'Divine Strike', 'Blessed Strikes');
     sheet = await made.take([{ option: life }], [[life, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
@@ -403,7 +457,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
   });
 
   test('a saved replacement that is hidden now keeps its question, offering the printed feature only', async () => {
-    const made = await world();
+    const made = await world(CLERIC);
     const { named, level, take, held, hide, detail, owner, options, read } = made;
     const [cleric, life, blessed] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB'), await named('subclassFeature', 'Blessed Strikes', 'TCE')];
     await level(cleric, 8, life);
@@ -451,7 +505,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a sub
   };
 
   test('a Beast Master gets Pet Specialization and no Roving, other subclasses keep Roving, and a change swaps them', async () => {
-    const made = await world();
+    const made = await world(HUNTER);
     const { level, unchanged, undo, options } = made;
     const { klass, beasts, other } = await hunter(made);
 
@@ -473,7 +527,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a sub
   });
 
   test('a Beast Master chosen late takes the Roving the character already holds', async () => {
-    const made = await world();
+    const made = await world(HUNTER);
     const { level } = made;
     const { klass, beasts } = await hunter(made);
     let sheet = await level(klass, 6);
@@ -483,7 +537,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a sub
   });
 
   test('a Beast Master hidden from the player still takes no Roving when the player levels up', async () => {
-    const made = await world();
+    const made = await world(HUNTER);
     const { level, hide, levelTo, read, save, owner, gm, named, command } = made;
     const { klass, beasts } = await hunter(made);
     await level(klass, 5, beasts);
@@ -516,7 +570,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a sub
   };
 
   test('a Beast Master chosen at a level-up gives up the held Roving, as the level-up sends it', async () => {
-    const made = await world();
+    const made = await world(HUNTER);
     const { level, levelTo, read, save, options } = made;
     const { klass, beasts } = await hunter(made);
     await level(klass, 6);
@@ -533,7 +587,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a sub
   });
 
   test('a player whose Beast Master is hidden is shown no Roving, at the level-up or as an open decision', async () => {
-    const made = await world();
+    const made = await world(HUNTER);
     const { level, hide, levelTo, read, save, owner, gm, named, command, options } = made;
     const { klass, beasts } = await hunter(made);
     await level(klass, 5, beasts);
@@ -562,8 +616,8 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a sub
 
   test.each([['removes Roving', false], ['keeps a Roving whose text the player edited', true]])('a character from before holds both until Update, which %s', async (_, edited) => {
     const before = { 'subclass:beast master|hunter|wow|wow': { metadata: { subclassEntryLevel: 3 } } };
-    const made = await world(before);
-    const { level, load, readAll, command, read, save } = made;
+    const made = await world(HUNTER, before);
+    const { level, reimport, command, read, save } = made;
     const { klass, beasts } = await hunter(made);
     let sheet = await level(klass, 6, beasts);
     expect([pets(sheet), speed(sheet)]).toEqual([BOTH, 40]);
@@ -571,8 +625,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a sub
       await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build,
         features: sheet.build.features.map(feature => feature.name === 'Roving' ? { ...feature, paragraphs: ['Mine.'], sourceParagraphs: feature.paragraphs } : feature) } }).expect(200);
     }
-    await load({ classFile: WORLD });
-    await readAll();
+    await reimport();
     await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await read()).revisions.build } }).expect(200);
     sheet = await read();
     expect([pets(sheet), speed(sheet)]).toEqual(edited ? [BOTH, 40] : [['Pet Specialization'], 30]);

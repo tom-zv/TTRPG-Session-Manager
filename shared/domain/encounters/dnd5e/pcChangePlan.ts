@@ -19,11 +19,12 @@ import {
   branchOfSpeed, pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, sensePattern,
 } from "./pcAcquire/traits.js";
 import { resolveAcquirePlan } from "./pcAcquire/plan.js";
+import { pcUpgradeAnswers, pcWithoutUpgradeRanks, type PcUpgradeAnswer } from "./pcAcquire/choices.js";
 import { pcTraitsThroughLevel } from "./pcAcquire/traits.js";
 import { PC_BRANCH_CHOICE, pcAskedAnswers, pcBranchChoices, pcDisplacedPools, pcSelectedBranches } from "./pcAcquire/branches.js";
 import { detachRemovedClasses, relinkFeaturePreferences, withoutFeature } from "./pcAcquire/refresh.js";
 import { pcOtherGrants, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
-import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
+import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory, pcPickLabelIdentity } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
@@ -1011,6 +1012,10 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     const had = pcPriorTraining(origin);
     const selections = feature?.choices ?? origin.choices ?? [];
     const option = origin.catalogId === undefined ? undefined : draft.options.get(origin.catalogId);
+    for (const { key, pick } of selections.flatMap(answer => answer.selections.map(pick => ({ key: answer.key, pick })))) {
+      const labelled = pcPickLabelIdentity(pick);
+      if (labelled && !had.has(`training:choice.${key}.${pick.key}`)) add(PC_TRAINING_LISTS[labelled.slice(0, labelled.indexOf(":")) as Exclude<PcTrainingCategory, "skill" | "save">], pick.label);
+    }
     for (const answer of selections) {
       if (answer.rank !== "expertise") continue;
       if (aboveLevel !== undefined && (option?.choices.find(choice => choice.key === answer.key)?.level ?? 0) <= aboveLevel) continue;
@@ -1061,7 +1066,8 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
   for (const feature of build.features) {
     if (draft.goneFeatures.has(feature.id) === removed && !isPcOriginText(build, feature)) read(feature.source, feature.classId, feature);
   }
-  return { skills, expertise, saves, toolExpertise, lists, incomplete, origins };
+  const held = removed ? [] : pcUpgradeAnswers({ ...build, features: build.features.filter(feature => !draft.goneFeatures.has(feature.id)) }, draft.options);
+  return { skills, expertise, saves, toolExpertise, lists, incomplete, origins, upgraded: held };
 }
 
 function settledTraining(draft: Draft, build: PcBuild): PcBuild {
@@ -1094,16 +1100,20 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   };
   // A leaving owner's baseline ranks: the server keeps each on a claimant of its value (`pcWithCarriedRanks`, 15-R9).
   const priorRanks = pcPriorRanks(gone.origins);
+  const lowered: PcUpgradeAnswer[] = [];
   for (const skill of new Set([...gone.skills, ...gone.expertise])) {
     const rank = skills[skill]?.rank;
     if (rank !== "proficient" && rank !== "expertise") continue;
-    const proficient = stays.skills.has(skill) || !gone.skills.has(skill);
+    // A staying upgrade pick gives the proficiency once its other source goes.
+    const picks = stays.incomplete || stays.skills.has(skill) || !gone.skills.has(skill) ? [] : stays.upgraded.filter(entry => entry.skill === skill);
+    lowered.push(...picks);
+    const proficient = stays.skills.has(skill) || !gone.skills.has(skill) || picks.length > 0;
     // Expertise that no leaving or remaining answer gives was set by hand and stays, however many proficiencies remain
     // (15-R11). Otherwise, when the last proficiency goes, the skill returns to the half rank its grant raised, or none.
     // Expertise an answer gives needs a proficiency too (02).
     const manual = rank === "expertise" && !stays.expertise.has(skill) && !gone.expertise.has(skill);
     const next = stays.incomplete || manual ? rank : !proficient ? priorRanks.get(`skill:${skill}`) ?? "none"
-      : rank === "expertise" && stays.expertise.has(skill) ? "expertise" : "proficient";
+      : rank === "expertise" && stays.expertise.has(skill) && !picks.length ? "expertise" : "proficient";
     if (rank !== next) skills[skill] = { ...skills[skill], rank: next };
     if (rank === "expertise" && (next !== rank || (unknown && !manual && (!proficient || !stays.expertise.has(skill))))) {
       record(`${titleCase(skill)} Expertise`, false);
@@ -1143,7 +1153,7 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
   const next: PcBuild = { ...build, skills, saves, training };
   if (toolExpertise.length > 0) next.toolExpertise = toolExpertise;
   else delete next.toolExpertise;
-  return next;
+  return pcWithoutUpgradeRanks(next, lowered);
 }
 
 /**
@@ -1156,6 +1166,7 @@ function settledTraining(draft: Draft, build: PcBuild): PcBuild {
  */
 export function pcWithoutReleasedTraining(
   build: PcBuild, released: Iterable<string>, claims: ReadonlySet<string> | undefined, priorRanks: ReadonlyMap<string, PcRank> = new Map(),
+  upgraded: readonly PcUpgradeAnswer[] = [],
 ): PcBuild {
   if (!claims) return build;
   let next = build;
@@ -1173,7 +1184,10 @@ export function pcWithoutReleasedTraining(
       // another owner: that Expertise needs the proficiency (02, Q58), as a change plan reads it. Expertise no grant gives
       // (set by hand) stays (15-R11). Otherwise the half rank the grant raised comes back.
       const granted = releasing.has(`expertise.skill:${skill}`) || claims.has(`expertise.skill:${skill}`);
-      const kept = expertise ? "proficient" : rank === "expertise" && !granted ? "expertise" : priorRanks.get(identity) ?? "none";
+      // An upgrade pick of this skill gives the proficiency once nothing else does, and no longer Expertise.
+      const picks = expertise ? [] : upgraded.filter(entry => entry.skill === skill);
+      const kept = expertise || picks.length ? "proficient" : rank === "expertise" && !granted ? "expertise" : priorRanks.get(identity) ?? "none";
+      next = pcWithoutUpgradeRanks(next, picks);
       if (kept === "expertise") continue;
       next = { ...next, skills: { ...next.skills, [skill]: { ...next.skills[skill], rank: kept } } };
     } else if (category === "save") {

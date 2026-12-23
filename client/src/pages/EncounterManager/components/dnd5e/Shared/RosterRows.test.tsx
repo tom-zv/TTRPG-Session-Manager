@@ -9,6 +9,7 @@ import { installLayoutApis } from "src/test/fakes/matchMedia.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { DnD5eEntityList } from "./DnD5eEntityList.js";
 import { EffectBoard, type Board } from "./Effects/useEffectPicker.js";
+import { BadgesWithView } from "src/test/causeView.js";
 import { StatusBadges } from "./Effects/StatusBadges.js";
 import { GraveMove } from "./graveMove.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -159,7 +160,7 @@ function seren(gm: boolean, hideSecond = false) {
 test("two real causes of one condition show a count on the icon, name both everywhere, and stay apart from +N", async () => {
   const { board, member } = seren(true);
   const user = userEvent.setup();
-  render(<EffectBoard.Provider value={board}><StatusBadges member={member} slots={4} /></EffectBoard.Provider>);
+  render(<BadgesWithView board={board} member={member} slots={4} />);
   const trigger = screen.getByRole("button", { name: /^Inspect Seren/ });
   // Five conditions in four slots: three icons and +2. The hand carries its own 2.
   expect(trigger).toHaveTextContent("+2");

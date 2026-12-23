@@ -237,6 +237,21 @@ describe("Option editor", () => {
     });
   });
 
+  test("an ability counted twice says so, and clearing the ability drops the count with it", async () => {
+    const recovery: PcCatalogResource["recovery"] = [{ on: "long", kind: "all" }];
+    const authoring: PcCatalogOptionAuthoring = {
+      ...runeWarden(), metadata: { resources: [{
+        key: "stored-spell", label: "Stored", capacity: { kind: "formula", by: "classLevel", factor: 0, ability: "int", abilityTimes: 2, minimum: 2 }, recovery,
+      }] },
+    };
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, authoring);
+    expect(group("Stored").getByText("2 ×")).toBeInTheDocument();
+    await user.selectOptions(pick("Stored ability modifier"), "no modifier");
+    expect(group("Stored").queryByText("2 ×")).not.toBeInTheDocument();
+    await save(user);
+    expect(catalog.calls.updates[0]?.input.metadata?.resources?.[0].capacity).toStrictEqual({ kind: "formula", by: "classLevel", factor: 0, minimum: 2 });
+  });
+
   test("a stored combat floor survives editing another rule and a GM can add empty-only combat recovery", async () => {
     const authoring: PcCatalogOptionAuthoring = {
       ...runeWarden(), metadata: { resources: [{

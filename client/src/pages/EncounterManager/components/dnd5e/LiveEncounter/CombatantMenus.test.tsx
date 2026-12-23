@@ -52,6 +52,8 @@ function board(snapshot = fight(), isGm = true, width = 1440, userId = isGm ? 1 
   server.use(
     previewHandler(() => snapshot.version),
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
+    http.get("/api/dnd5e/effects", () => json([])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([])),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...encounter, id: snapshot.id }] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [scout, seren] })),
     http.get(`/api/dnd5e/encounters/${snapshot.id}/history`, () => json({
@@ -124,7 +126,7 @@ test("Select, Pin and Add effect act on the copy whose menu was opened", async (
   await tiles(user);
   await user.click(screen.getByRole("button", { name: "More actions for copy 7 · Lookout 7" }));
   await user.click(within(menu("Actions for Lookout 7")).getByRole("button", { name: /^Add effect/ }));
-  expect(within(screen.getByRole("group", { name: "Effect targets" })).getByRole("button", { name: "Remove Lookout 7 from targets" })).toBeVisible();
+  expect(within(screen.getByRole("group", { name: "Effect targets" })).getByRole("button", { name: /^Lookout 7/, expanded: false })).toBeVisible();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "More actions for copy 7 · Lookout 7" }));
   await user.click(within(menu("Actions for Lookout 7")).getByRole("button", { name: /^Pin in inspector/ }));

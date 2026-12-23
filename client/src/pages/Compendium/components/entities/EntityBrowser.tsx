@@ -1,5 +1,5 @@
 import { CatalogEditor } from "./art/CatalogEditor.js";
-import React, { useDeferredValue, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import {
@@ -31,6 +31,7 @@ import { EntityFilters } from "./EntityFilters.js";
 import { EntityList } from "./EntityList.js";
 import { EntitySheet } from "./EntitySheet.js";
 import { DetailsDraftContext, useDetailsDraft } from "../pcSheet/host/PcBuildEditor.js";
+import { useReportKeptDraft } from "../pcSheet/host/keptDraft.js";
 import { PcSheetHost, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import {
   EntityEditor,
@@ -155,6 +156,8 @@ export const EntityBrowser: React.FC<EntityBrowserProps> = ({ viewer, sheetNavig
   const createCharacter = useCreateDnD5eEntity();
   const buildOpen = building === `${campaignId}:${selectedId}`;
   const details = useDetailsDraft(buildOpen ? `${viewer.userId}:${campaignId}:${selectedId}` : undefined);
+  const closeBuild = useCallback(() => setBuilding(undefined), []);
+  useReportKeptDraft(details.unsaved, closeBuild, sheetNavigation.onDraftKept);
   const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
   const campaign = useSelectedCampaign();
   const campaignList = useCampaignList();

@@ -1,52 +1,20 @@
-import { useContext, useRef, useState } from "react";
-import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
-import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
+import { useContext, useEffect, useRef, useState } from "react";
+import { FiShield } from "react-icons/fi";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
-import { calcMod, formatSignedValue } from "../../Shared/dnd5eUtils.js";
-import { memberLabel, shownEffectName } from "../../Shared/Effects/useEffectPicker.js";
 import type { LiveEncounterController } from "../useLiveEncounterController.js";
-import { saveRule, type SaveRow } from "./SaveGrid.js";
+import { lostText } from "../useTurnReview.js";
+import { EffectsLinkContext } from "./effectsLink.js";
 import { ReminderPanel, ReminderRow } from "./ReminderParts.js";
-import { SaveLine } from "./TurnReview.js";
+import { SaveList } from "./SaveList.js";
+import { outcomeOf } from "./saveOutcome.js";
+import { EffectBoard } from "../../Shared/Effects/useEffectPicker.js";
 import { ToolClose } from "../../Shared/toolClose.js";
+import { once } from "../../Shared/PlayerActions/PlayerDraftParts.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import reminderStyles from "./Schedule.module.css";
 import styles from "../TurnDock.module.css";
 import { useBoardHeld } from "../../Shared/BoardHold.js";
-
-export function saveRows(effects: EffectsState, due: PendingEffect[], members: DnD5eEntity[], gm: boolean,
-  exact: (member: DnD5eEntity) => boolean, concentrationLoss?: boolean, sources: DnD5eEntity[] = members,
-  viewer: EncounterViewer = { userId: undefined, isGm: gm }): SaveRow[] {
-  const actors = new Map(members.map(m => [m.instanceId, m]));
-  const stored = new Set(effects.pending.map(p => p.id));
-  const apps = new Map(effects.applications.map(app => [app.id, shownEffectName(viewer, sources, app)]));
-  // The identity keeps the stored name: revealing a source changes what is shown, not which check this is.
-  const storedApps = new Map(effects.applications.map(app => [app.id, app.snapshot.name]));
-  const checks = [...effects.pending, ...due.filter(p => !stored.has(p.id))];
-  return checks.flatMap(prompt => {
-    const member = actors.get(prompt.instanceId);
-    if (!member) return [];
-    const { applicationId, id, save } = prompt;
-    const name = applicationId === 0 ? "Manual concentration" : `${apps.get(applicationId) ?? "Application"} · #${applicationId}`;
-    const who = memberLabel(member, gm);
-    const label = `${who} · ${name} · check #${id}`;
-    const storedLabel = `${who} · ${applicationId === 0 ? name : `${storedApps.get(applicationId) ?? "Application"} · #${applicationId}`} · check #${id}`;
-    const score = member.abilityScores?.[save.ability];
-    const value = member.saves?.[save.ability] ?? (Number.isFinite(score) ? calcMod(score) : undefined);
-    const modifier = exact(member) && value !== undefined ? formatSignedValue(value) : undefined;
-    const projected = !stored.has(id);
-    // Projected IDs can be reused for a different recipient after an intervening edit.
-    const rule = saveRule(prompt, concentrationLoss);
-    const identity = JSON.stringify([prompt, projected, member.controllerRevision, storedLabel, modifier, rule]);
-    return [{ prompt, label, identity, projected, modifier, rule }];
-  }).sort((a, b) => priority(a) - priority(b));
-}
-
-function priority({ prompt }: SaveRow) {
-  return prompt.status === "deferred" ? 2 : prompt.reason === "concentration" ? 0 : 1;
-}
 
 export function Pending({ controller, disabled }: { controller: LiveEncounterController; disabled?: boolean }) {
   return controller.isGm ? <GmPending controller={controller} disabled={disabled} /> : <PlayerPending controller={controller} />;
@@ -55,14 +23,18 @@ export function Pending({ controller, disabled }: { controller: LiveEncounterCon
 /** Saves and private reminders that wait for the GM. Settling one leaves the turn and every other one alone. */
 function GmPending({ controller, disabled }: { controller: LiveEncounterController; disabled?: boolean }) {
   const close = useContext(ToolClose);
+  const leadsBack = useContext(EffectsLinkContext)?.leadsBack;
   const held = useBoardHeld();
-  const { saves, handleNextTurn, nextTurnDisabled, dueReminders, board, changeSchedule } = controller;
+  const { saves, pendingSaves, movedNote, handleNextTurn, nextTurnDisabled, dueReminders, board, changeSchedule } = controller;
+  const { rows, marks, save } = pendingSaves;
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ id: string; unanswered: boolean }>();
   const closeButton = useRef<HTMLButtonElement>(null);
-  const total = saves.rows.length + dueReminders.length;
-  // Disconnected, no save is listed, though the board last read may hold some or be about to.
-  const savesHidden = disabled && !!board && (!!board.effects?.pending.length || pendingForTurn(board).length > 0);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const upcoming = saves.rows.length - rows.length;
+  const total = rows.length + dueReminders.length;
+  // Disconnected, no save is listed, though the board last read may hold some.
+  const savesHidden = disabled && !!board?.effects?.pending.length;
   async function done(id: string) {
     if (sending) return;
     setSending(id);
@@ -72,21 +44,42 @@ function GmPending({ controller, disabled }: { controller: LiveEncounterControll
     if (result === "accepted") closeButton.current?.focus({ preventScroll: true });
     else setProblem({ id, unanswered: result === "unanswered" });
   }
+  const wasSaving = useRef(pendingSaves.sending);
+  useEffect(() => {
+    // The rows that were saved are gone, and the button that saved them has nothing left to do.
+    if (wasSaving.current && !pendingSaves.sending && (document.activeElement === document.body || document.activeElement?.matches(":disabled"))) {
+      (saveButton.current?.disabled === false ? saveButton : closeButton).current?.focus({ preventScroll: true });
+    }
+    wasSaving.current = pendingSaves.sending;
+  }, [pendingSaves.sending]);
+  const outcome = outcomeOf(useContext(EffectBoard), rows, marks.answers, board?.settings.automation.concentrationLoss !== false);
+  const { resolutions, later, open, invalid, gone } = outcome;
+  const left = open.filter(({ key }) => !gone.has(key)).length;
+  const answered = resolutions.length + later.length, tooMany = answered > PC_LIMITS.entries;
   // A lost answer matters only while the board still shows the reminder.
   const failed = problem && dueReminders.some(item => item.id === problem.id) ? problem : undefined;
-  return <ReminderPanel title={`Pending${!saves.rows.length && total > 1 ? ` · ${total}` : ""}`} rows={total > 2 ? "close" : undefined} foot={<>
-    <small>{total > 0 && "Settling an item keeps the current turn."}</small>
-    {saves.rows.some(row => row.projected) && <button type="button" className={reminderStyles.secondary} disabled={nextTurnDisabled}
-      onClick={handleNextTurn.request}>Review turn end</button>}
-    {saves.rows.some(row => !row.projected) && <button type="button" className={reminderStyles.secondary} disabled={saves.busy}
-      onClick={saves.open}>Resolve saves</button>}
-    <button ref={closeButton} type="button" className={reminderStyles.secondary} onClick={close}>Close</button>
+  return <ReminderPanel title={`Pending${!rows.length && total > 1 ? ` · ${total}` : ""}`} rows={total > 2 ? "close" : undefined} saves={rows.length > 0} foot={<>
+    <small aria-live="polite">{answered ? `${answered} answered · ${left} left open` : total > 0 && "Settling an item keeps the current turn."}</small>
+    <button ref={closeButton} type="button" className={reminderStyles.secondary} onClick={close}>{leadsBack ? "Back to Effects" : "Close"}</button>
+    {rows.length > 0 && <button ref={saveButton} type="button" className={reminderStyles.primary} disabled={disabled || held || marks.busy || invalid || tooMany || !answered}
+      onKeyDown={event => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }} onClick={once(save)}>Save results</button>}
   </>}>
+    {movedNote && <div role="status" className={reminderStyles.changed}>{movedNote}</div>}
     {/* Saves are not known until the board is current again, so nothing is called empty. */}
     {disabled ? <p role="status" className={reminderStyles.empty}>The board cannot be changed right now.{savesHidden && " Saves show again once connected."}</p>
       : !total && <p className={reminderStyles.empty}>Nothing pending.</p>}
+    {pendingSaves.problem && <div role="alert" className={reminderStyles.changed}>{pendingSaves.problem === "unanswered" ? NO_ANSWER_NOTICE
+      : `Not saved. ${pendingSaves.kept ? "Your answers are still here" : "Not every answer fits the board any more"}. Check the board, then save again.`}</div>}
+    {marks.lost > 0 && <div role="status" className={reminderStyles.changed}>{lostText(marks.lost)}</div>}
+    {tooMany && <p role="alert" className={reminderStyles.warn}>Choose at most {PC_LIMITS.entries} saves.</p>}
     {failed && <div role="alert" className={reminderStyles.changed}>{failed.unanswered ? NO_ANSWER_NOTICE : "Not cleared. Check the board and try again."}</div>}
-    {saves.rows.map(row => <div key={row.identity} className={reminderStyles.event} data-save-group><SaveLine row={row} /></div>)}
+    <SaveList rows={rows} marks={marks} outcome={outcome} />
+    {upcoming > 0 && <div className={reminderStyles.event}>
+      <span className={`${reminderStyles.bell} ${reminderStyles.soon}`}><FiShield aria-hidden="true" /></span>
+      <div className={reminderStyles.copy}><p>{upcoming} {upcoming === 1 ? "save" : "saves"} at the end of this turn</p>
+        <div className={reminderStyles.dest}>Not due yet. {upcoming === 1 ? "It comes" : "They come"} up with the next turn.</div></div>
+      <button type="button" className={reminderStyles.secondary} disabled={nextTurnDisabled} onClick={handleNextTurn.request}>Review turn end</button>
+    </div>}
     {board && dueReminders.map(item => <ReminderRow key={item.id} item={item} board={board} link={item.id}>
       <button type="button" className={reminderStyles.secondary} disabled={disabled || held || !!sending} aria-label={`Done · ${item.text}`}
         onClick={() => void done(item.id)}>Done</button>
@@ -96,7 +89,7 @@ function GmPending({ controller, disabled }: { controller: LiveEncounterControll
 
 function PlayerPending({ controller }: { controller: LiveEncounterController }) {
   const { saves, handleNextTurn, nextTurnDisabled, canEndTurn } = controller;
-  const stored = saves.rows.some(row => !row.projected);
+  const stored = saves.stored.length > 0;
   const projected = saves.rows.some(row => row.projected);
   return <div className={styles.checks}>
     <div className={styles.line}>
@@ -106,7 +99,7 @@ function PlayerPending({ controller }: { controller: LiveEncounterController }) 
         : <span>Turn-end saves can be settled when the turn advances.</span>)}
     </div>
     {!saves.rows.length && <p>No pending saves</p>}
-    {saves.rows.map(({ prompt, label, projected, rule }) => <p key={prompt.id}>
+    {saves.rows.map(({ prompt, key, label, projected, rule }) => <p key={key}>
       <strong>{projected ? "Turn end" : prompt.status === "deferred" ? "Deferred" : "Due"}</strong>
       {" · "}{label} · {rule}
     </p>)}

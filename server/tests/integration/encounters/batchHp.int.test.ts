@@ -16,7 +16,7 @@ import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.j
 import { reviewed } from "../../fixtures/lifecycle.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
-async function table(guardCount = 2) {
+async function table() {
   const http = createHttpAgent();
   const host = await createGm();
   const player = await createPlayer();
@@ -36,7 +36,7 @@ async function table(guardCount = 2) {
   const server = await startSocketServer();
   const joinGm = async () => scriptedEncounterClient(await server.connect("/encounter", host.token), id, "GM");
   const gm = await joinGm();
-  await gm.send([addEntity(scout), ...Array.from({ length: guardCount }, () => addEntity(guard)), { type: "startCombat", values: {} }]);
+  await gm.send([addEntity(scout), addEntity(guard), addEntity(guard), { type: "startCombat", values: {} }]);
   const member = await scriptedEncounterClient(await server.connect("/encounter", player.token), id, "Player");
   const path = `/api/dnd5e/encounters/${id}`;
   const history = async () => (await asToken(http.get(path + "/history"), host.token).expect(200)).body as EncounterHistory;
@@ -119,12 +119,13 @@ test.each(["removed", "hidden"] as const)("a %s second target refuses the whole 
   expect(member.state.entityStates[1].currentHp).toBe(10);
 });
 
+// Missing targets are refused with another reply, so 501 IDs prove the limit without 501 creatures on the board.
 test.each([2, 501])("raw player damage refuses %i hits with duplicate or excessive targets", async count => {
-  const { member, saved, operations, submit } = await table(count);
+  const { member, saved, operations, submit } = await table();
   const before = await saved();
   const hits = Array.from({ length: count }, (_, i) => damage(count === 2 ? 1 : i + 1, 3));
   const request = encounterRequest(hits, { encounterId: member.state.id, baseVersion: member.state.version });
-  expect(await submit(request)).toMatchObject({ success: false });
+  expect(await submit(request)).toEqual({ success: false, error: "Choose up to 500 distinct HP targets" });
   expect(await saved()).toEqual(before);
   expect(operations).toEqual([]);
   expect(member.state).toEqual(before.snapshot);

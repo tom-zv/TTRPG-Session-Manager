@@ -1,3 +1,4 @@
+import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { afterDamage, pendingForTurn, resolveSaves, triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
@@ -66,6 +67,8 @@ beforeEach(() => {
     http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin, hidden] })),
     http.get("/api/dnd5e/entities/mine", ({ request }) => inCampaign(request)
       ? json({ entities: [pc] }) : apiError(404, "Wrong campaign")),
+    http.get("/api/dnd5e/effects", () => json([])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([])),
     http.get("/api/dnd5e/spells", ({ request }) => inCampaign(request) ? json({ spells: [] }) : apiError(404, "Wrong campaign")),
     http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
       posted.push(await request.json());
@@ -150,9 +153,12 @@ test("the drawer stays on the inspected combatant through a turn advance and red
   operate(43, { type: "setHidden", values: { targetId: 4, hidden: true } });
   await screen.findByText("Unavailable target");
   expect(drawer).not.toHaveTextContent(/Goblin|#4/);
-  expect(screen.getByRole("button", { name: "Prone" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Prone" }));
+  expect(screen.getByRole("button", { name: /^Apply to/ })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Remove unavailable target" }));
   expect(drawer).toHaveTextContent("0 targets");
+  expect(screen.getByRole("button", { name: /^Apply to/ })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Back to library" }));
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -366,7 +372,7 @@ test.each(["Board", "My Sheet"])("%s reviews and defers only controlled checks",
     await user.click(sheet);
     await screen.findByRole("tab", { name: "Play" });
   }
-  await user.click(screen.getByText(/2 pending/));
+  await user.click(screen.getByText(/^2 pending/));
   expect(document.body).not.toHaveTextContent(/Invisible foe|check #3|check #4/);
   await user.click(screen.getByRole("button", { name: "Resolve saves" }));
   expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
@@ -376,7 +382,7 @@ test.each(["Board", "My Sheet"])("%s reviews and defers only controlled checks",
   await user.click(end);
   expect(screen.getByRole("dialog")).toHaveTextContent("0 of 2");
   expect(screen.getByRole("dialog")).not.toHaveTextContent(/Invisible foe|All fail/);
-  await user.click(screen.getAllByRole("button", { name: "Succeed" })[1]);
+  await user.click(screen.getAllByRole("button", { name: "Pass" })[1]);
   await user.dblClick(screen.getByRole("button", { name: "Resolve, defer rest and advance" }));
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     baseVersion: 41, requestedEvents: [{ type: "advanceTurn", values: {
@@ -401,7 +407,7 @@ test.each(["Board", "My Sheet"])("Back and Forward retire the selected turn answ
   const end = () => screen.getByRole("button", { name: /^End .*turn$/i });
   await waitFor(() => expect(end()).toBeEnabled());
   await user.click(end());
-  await user.click(screen.getAllByRole("button", { name: "Succeed" })[0]);
+  await user.click(screen.getAllByRole("button", { name: "Pass" })[0]);
   expect(screen.getByRole("dialog")).toHaveTextContent("1 of 2");
 
   const distance = view === "My Sheet" ? 2 : 1;
@@ -428,7 +434,7 @@ test("a competing resolution keeps only valid choices, then losing control retir
   await user.click(await sheetButton());
   await screen.findByRole("tabpanel", { name: "Spells" });
   expect(screen.getByRole("region", { name: /^My Sheet/i }).scrollTop).toBe(140);
-  await user.click(screen.getByText(/2 pending/));
+  await user.click(screen.getByText(/^2 pending/));
   await user.click(screen.getByRole("button", { name: "Resolve saves" }));
   for (const choice of screen.getAllByRole("button", { name: "Fail" })) await user.click(choice);
   const updated = { ...board, version: 42 };
@@ -437,7 +443,7 @@ test("a competing resolution keeps only valid choices, then losing control retir
   ])!.state);
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
   expect(await screen.findByRole("alert")).toHaveTextContent(/1 resolved/);
-  expect(screen.getByRole("button", { name: "Resolve selected" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save results" })).toBeDisabled();
   expect(screen.getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(1);
   server.use(http.post("/api/dnd5e/entities/batch", () => json({ entities: [
     { ...pc, controllerUserIds: [], controllerRevision: 1 }, goblin, hidden,
@@ -449,6 +455,55 @@ test("a competing resolution keeps only valid choices, then losing control retir
   expect(document.body).not.toHaveTextContent(/Pact Magic|check #|pending/i);
   await waitFor(() => expect(screen.getByRole("heading", { name: "Ford" })).toHaveFocus());
   await waitFor(() => expect(goblinRow()).toBeVisible());
+});
+
+test("a hit beside an open list of saves leaves it open, and beside open answers leaves those, with nothing of a hidden creature", async () => {
+  const user = userEvent.setup();
+  const board = withSaves();
+  const held = changeEffects(board.effects!, board, { type: "apply", source: 3, preset: { name: "Focus", concentration: true }, targets: [{ instanceId: 3 }] })!;
+  projectBoard(board, changeEffects(held, board, { type: "apply", source: 5, preset: { name: "Lure", concentration: true }, targets: [{ instanceId: 5 }] })!);
+  const { queryClient } = renderPlayer();
+  await sheetButton();
+  const show = (effects: NonNullable<typeof board.effects>, version: number) => {
+    const next = { ...structuredClone(board), version };
+    projectBoard(next, effects);
+    act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: next }); });
+  };
+  const list = (await screen.findByText(/^2 pending/)).closest("details")!;
+  await user.click(screen.getByText(/^2 pending/));
+  expect(list.open).toBe(true);
+  // One hit on the player's own caster, and one on the hidden one, which only the GM hears of.
+  const one = afterDamage(afterDamage(board.effects!, 3, 4, false), 5, 4, false);
+  show(one, 42);
+  expect(await screen.findByText(/^3 pending/)).toBeVisible();
+  expect(list).toBeInTheDocument();
+  expect(list.open).toBe(true);
+  expect(list).toHaveTextContent(/Concentration/);
+  await user.click(screen.getByRole("button", { name: "Resolve saves" }));
+  const dialog = screen.getByRole("dialog");
+  await user.click(within(dialog).getAllByRole("button", { name: "Pass" })[1]);
+  show(afterDamage(one, 3, 6, false), 43);
+  await waitFor(() => expect(dialog).toHaveTextContent("1 of 4 selected"));
+  expect(within(dialog).getByRole("button", { name: "Save results" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Review changes" }));
+  expect(within(dialog).getByRole("button", { name: "Save results" })).toBeEnabled();
+  expect(document.body.innerHTML).not.toMatch(/Invisible foe|Lure/);
+});
+
+test("a player's answers to a turn the GM ended are not sent, and one line says whose turn it was", async () => {
+  const user = userEvent.setup();
+  withSaves();
+  renderPlayer();
+  await sheetButton();
+  const end = screen.getByRole("button", { name: /^End .*turn$/i });
+  await waitFor(() => expect(end).toBeEnabled());
+  await user.click(end);
+  await user.click(screen.getAllByRole("button", { name: "Pass" })[0]);
+  act(() => socket().serverEmit("encounter:operation", { encounterId: 7, operationId: "42", version: 42, createdAt: encounter.createdAt,
+    appliedEvents: [{ type: "nextTurn", values: {} }] }));
+  expect(await screen.findByText(`${possessive(pc.name)} turn moved on. Your marked saves were not sent.`)).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(socket().emitsOf("encounter:request")).toHaveLength(0);
 });
 
 test("a refused watch returns to Board without exposing the cached sheet", async () => {
@@ -610,7 +665,7 @@ test("changing the concentration rule retires a failure before a phone player ca
   const { queryClient } = renderPlayer();
   await user.click(await sheetButton());
   await screen.findByRole("tab", { name: "Play" });
-  await user.click(screen.getByText(/1 pending/));
+  await user.click(screen.getByText(/^1 pending/));
   await user.click(screen.getByRole("button", { name: "Resolve saves" }));
   await user.click(screen.getByRole("button", { name: "Fail" }));
   const updated = structuredClone(board);
@@ -619,11 +674,11 @@ test("changing the concentration rule retires a failure before a phone player ca
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
   await screen.findByRole("alert");
   const dialog = screen.getByRole("dialog");
-  expect(dialog).toHaveTextContent("Failure does not end concentration");
+  expect(dialog).toHaveTextContent("A failure does not end concentration");
   await user.click(within(dialog).getByRole("button", { name: "Review changes" }));
-  expect(within(dialog).getByRole("button", { name: "Resolve selected" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Save results" })).toBeDisabled();
   await user.click(within(dialog).getByRole("button", { name: "Fail" }));
-  await user.click(within(dialog).getByRole("button", { name: "Resolve selected" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save results" }));
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     baseVersion: 42, requestedEvents: [{ type: "effect", values: { resolutions: [{ outcome: "failure" }] } }],
   }]]);

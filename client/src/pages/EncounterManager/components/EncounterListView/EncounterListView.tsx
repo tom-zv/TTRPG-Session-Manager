@@ -262,7 +262,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
         ? [
             {
               id: 'enc-search',
-              bindings: [{ key: '/' }, { key: 'k', ctrlOrMeta: true, allowInInput: true }],
+              bindings: [{ key: '/' }],
               label: 'Search encounters',
               section: 'view' as const,
               action: () => {

@@ -1,30 +1,6 @@
-.dialog {
-  width: min(36rem, 100%);
-  overflow-wrap: anywhere;
-}
-
-.root {
-  outline: none;
-}
-
-/* Stays at the top of the dialog's scrolling content so the reason the form is disabled is never off-screen. */
-.prompt {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-sticky);
-  margin: 0 0 var(--spacing-sm);
-  padding: var(--spacing-sm);
-  border: 1px solid var(--warning);
-  border-radius: var(--radius-md);
-  background: var(--surface-popover);
-  color: var(--warning);
-  font-size: var(--fs-sm);
-}
-
+/* The tracking form inside the cause view. */
 .panel,
-.form,
-.panel section,
-.target {
+.form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
@@ -32,41 +8,31 @@
 }
 
 .panel {
-  margin: 0;
-  padding: 0;
-  border: none;
   font-size: var(--fs-sm);
 }
 
-.panel section,
-.form {
-  border-top: 1px solid var(--border-color);
-  padding-block-start: var(--spacing-sm);
-}
-
-.target {
-  border-radius: var(--radius-md);
-  padding: var(--spacing-sm);
-  background: var(--bg-secondary);
-}
-
 .panel :is(p, fieldset) {
-  margin: 0;
   min-width: 0;
+  margin: 0;
 }
 
 .panel p {
-  color: var(--text-secondary);
+  color: #c0cde0;
+}
+
+.panel fieldset {
+  padding: 8px 10px;
+  border: 1px solid #394757;
+  border-radius: 6px;
+}
+
+.panel legend {
+  padding-inline: 4px;
+  color: #b0bfd2;
 }
 
 .panel [role="alert"] {
   color: var(--warning);
-}
-
-.panel summary {
-  padding-block: var(--spacing-sm);
-  cursor: pointer;
-  color: var(--accent-text);
 }
 
 .line {
@@ -74,68 +40,40 @@
   align-items: end;
   gap: var(--spacing-xs);
   flex-wrap: wrap;
-  margin-block: var(--spacing-xs);
 }
 
 .panel label {
   min-width: 0;
+  color: #b0bfd2;
 }
 
-.panel :is(input, select) {
-  min-width: 0;
-  max-width: 100%;
-  min-height: var(--control-h-sm);
+.panel label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .panel :is(input:not([type="checkbox"]), select) {
   display: block;
   width: 100%;
-  background: var(--input-bg);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  margin-top: 4px;
+  padding: 6px 9px;
+  border: 1px solid #425269;
+  border-radius: 6px;
+  background: #131d29;
+  color: #eef3fc;
 }
 
 .panel button[aria-pressed="true"] {
-  background: var(--selected-bg);
   border-color: var(--selected-border);
+  background: var(--selected-bg);
 }
 
 @media (pointer: coarse) {
-  .panel :is(button, input, select, summary) {
+  .panel :is(button, input:not([type="checkbox"]), select) {
     min-height: var(--control-h-lg);
   }
-}
-
-.dialog.causes {
-  font-size: var(--fs-md);
-  line-height: 1.4;
-}
-
-.causes .panel {
-  font-size: inherit;
-  gap: 0;
-}
-
-.causes .panel > section:not(.line),
-.causes :global(.dialog-content) > div > section {
-  display: grid;
-  gap: 6px 14px;
-  padding: 15px 0;
-  border-top: 1px solid var(--enc-line);
-}
-
-.causes section > strong {
-  font-size: var(--fs-lead);
-}
-
-.causes section > p {
-  color: #b6c7de;
-  font-size: var(--fs-sm);
-  margin: 0;
-}
-
-.causes .line button {
-  padding: 6px 8px;
-  font-size: var(--fs-sm);
 }

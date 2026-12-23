@@ -5,14 +5,16 @@ import type { LibraryEffect } from "shared/DTO/effects/library.js";
 import type { PcCondition, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { heldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { dnd5ePool } from "src/db.js";
-import { addEntity, damage, removeEntity } from "../../fixtures/encounters.js";
+import { addEntity, damage, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { asOlderServer } from "../../support/olderWithdrawals.js";
@@ -482,4 +484,146 @@ test("An edit's replacement is refused when the effect now belongs to another so
   const edit = (source: number) => effect({ type: "edit", applicationId: mark.id, revision: mark.revision, overrides: { concentration: true },
     concentration: "replace", replaces: { source, manual: false, applications: [] } });
   expect(await refuse(gm, edit(0))).toBe("Concentration changed. Choose again.");
+});
+
+/** Two effects frighten the first Guard. A concentration holds one of them, on the Scout and the second Guard too. */
+async function twoCauses() {
+  const fixture = await table();
+  const { gm, stored } = fixture;
+  await gm.send(start);
+  const frighten = (name: string, source: number, targets: number[], more: object = {}) => effect({ type: "apply", source,
+    targets: targets.map(instanceId => ({ instanceId })), preset: { name, conditions: [{ name: "frightened" }], ...more } });
+  await gm.send(frighten("Dread gaze", 1, [0, 2, 3], { concentration: true }));
+  await gm.send(frighten("War cry", 0, [2]));
+  await gm.send(effect({ type: "apply", source: 1, targets: [{ instanceId: 0 }], preset: { name: "Trapped", endsWhen: ["sourceConcentrationEnds"] } }));
+  const [gaze, cry, trapped] = (await stored()).effects!.applications;
+  const on = async (instanceId: number) => (await stored()).effects!.applications
+    .filter(app => app.recipients.some(r => r.instanceId === instanceId)).map(app => app.snapshot.name);
+  const frightened = async (instanceId: number) => (await stored()).entityStates[instanceId].conditions?.some(c => c.name.toLowerCase() === "frightened");
+  const guard = { applicationId: gaze.id, revision: gaze.revision };
+  return { ...fixture, gaze, cry, trapped, guard, on, frightened, here: gaze.recipients[1].id };
+}
+
+test("Ending or stopping one of two causes leaves the other, and comes back and goes again around another action", async () => {
+  const { gm, stored, correction, guard, here, on, frightened, gaze, refuseAt } = await twoCauses();
+  const old = (await stored()).version;
+  await gm.send(effect({ type: "remove", ...guard, recipientId: here }));
+  const ended = (await stored()).version;
+  expect([await on(0), await on(2), await on(3)]).toEqual([["Dread gaze", "Trapped"], ["War cry"], ["Dread gaze"]]);
+  expect(await frightened(2)).toBe(true);
+  // A question that was asked of the older board cannot end it for everyone now.
+  await refuseAt(gm, old, effect({ type: "remove", ...guard }));
+
+  await gm.send(await correction(ended));
+  expect(await on(2)).toEqual(["Dread gaze", "War cry"]);
+  await gm.send(damage(2, 3));
+  await gm.send(await correction(ended));
+  expect([await on(2), await frightened(2)]).toEqual([["War cry"], true]);
+  await gm.send(await correction(ended));
+  const back = (await stored()).effects!.applications[0];
+  expect(back.recipients).toEqual(gaze.recipients);
+
+  // The same around one condition of an effect that goes on.
+  await gm.send(effect({ type: "suppress", applicationId: back.id, revision: back.revision, recipientId: here, condition: "frightened" }));
+  const stopped = (await stored()).version;
+  const suppress = async () => (await stored()).effects!.applications[0].recipients[1].overrides.suppress ?? [];
+  expect([await suppress(), await frightened(2)]).toEqual([["frightened"], true]);
+  await gm.send(await correction(stopped));
+  await gm.send(damage(2, 1));
+  expect(await suppress()).toEqual([]);
+  await gm.send(await correction(stopped));
+  expect(await suppress()).toEqual(["frightened"]);
+});
+
+test("An end for everyone takes the concentration and what hangs on it, and brings all of it back around another action", async () => {
+  const { gm, stored, correction, guard, gaze, cry, trapped } = await twoCauses();
+  const whole = (await stored()).effects!.applications;
+  await gm.send(effect({ type: "remove", ...guard }));
+  const ended = (await stored()).version;
+  expect(names(await stored())).toEqual(["War cry"]);
+  expect((await stored()).entityStates[1].isConcentrating).toBe(false);
+  await gm.send(await correction(ended));
+  expect((await stored()).effects!.applications).toEqual(whole);
+  expect((await stored()).entityStates[1].isConcentrating).toBe(true);
+  await gm.send(damage(2, 2));
+  await gm.send(await correction(ended));
+  expect((await stored()).effects!.applications).toEqual([cry]);
+  await gm.send(await correction(ended));
+  expect((await stored()).effects!.applications).toEqual([gaze, cry, trapped]);
+});
+
+test("A timing edit keeps the order of the saves, and is no longer undone alone once a turn used its clock", async () => {
+  const { gm, stored, history, correction, one } = await table();
+  await gm.send(start);
+  const save = (ability: "wis" | "con") => ({ ability, dc: 12, anchor: "target" as const, boundary: "start" as const, onSuccess: "endRecipient" as const, onFailure: "continue" as const });
+  const clock = (count: number) => ({ kind: "rounds" as const, count, anchor: "target" as const, boundary: "end" as const });
+  await gm.send(effect({ type: "apply", source: "manual", targets: [0, 1, 2, 3].map(instanceId => ({ instanceId })), preset: { name: "Venom", duration: clock(5),
+    saves: [{ ...save("wis"), dc: { kind: "fixed", value: 12 } }, { ...save("con"), dc: { kind: "fixed", value: 12 } }] } }));
+  const app = (await stored()).effects!.applications[0];
+  const edit = effect({ type: "edit", applicationId: app.id, revision: app.revision, overrides: { duration: clock(3) } });
+  await gm.send(edit);
+  const edited = await stored();
+  expect(edited.effects!.applications[0].snapshot.saves).toEqual(app.snapshot.saves);
+  // Alone it goes back and forth.
+  await gm.send(await correction(edited.version));
+  expect((await stored()).effects!.applications[0]).toEqual(app);
+  await gm.send(await correction(edited.version));
+  expect((await stored()).effects!.applications[0]).toEqual(edited.effects!.applications[0]);
+
+  await gm.send(turnRequest(await stored(), (await history()).runId, [{ controllerUserIds: [one.user.id], controllerRevision: 1 }]));
+  expect((await history()).entries.find(entry => entry.version === edited.version)?.correction).toMatchObject({ ok: false });
+});
+
+test("1584 · Damage and a manual effect are two actions, so the damage goes back while the effect stays", async () => {
+  const { gm, stored, correction } = await table();
+  await gm.send(start);
+  await gm.send(damage(2, 4));
+  const hit = (await stored()).version;
+  await gm.send(flash(2));
+  const { effects } = await stored();
+  await gm.send(await correction(hit));
+  expect((await stored()).entityStates[2].currentHp).toBe(10);
+  expect((await stored()).effects).toEqual(effects);
+  await gm.send(await correction(hit));
+  expect((await stored()).entityStates[2].currentHp).toBe(6);
+  expect((await stored()).effects).toEqual(effects);
+});
+
+test("1584 · Damage that ended the caster's concentration cannot go back alone once the caster holds another effect", async () => {
+  const { gm, stored, history } = await table();
+  await gm.send(start);
+  await gm.send(effect(concentrate("Hold", [2])));
+  await gm.send(damage(1, 10));
+  const hit = (await stored()).version;
+  expect(names(await stored())).toEqual([]);
+  await gm.send({ type: "heal", values: { targetId: 1, amount: 5 } } as unknown as DnD5eEncounterEvent);
+  await gm.send(effect(concentrate("Ward", [2])));
+  expect((await history()).entries.find(entry => entry.version === hit)?.correction).toMatchObject({ ok: false });
+  expect(names(await stored())).toEqual(["Ward"]);
+});
+
+test("An advance goes back with every save it settled and put off, and goes again as recorded around another action", async () => {
+  const { gm, stored, correction, one } = await table();
+  const save = { ability: "wis", dc: { kind: "fixed", value: 14 }, anchor: "source", boundary: "end", onSuccess: "endRecipient", onFailure: "continue" } as const;
+  await gm.send(start);
+  await gm.send(effect({ type: "apply", source: 0, targets: [1, 2, 3].map(instanceId => ({ instanceId })),
+    preset: { name: "Roar", conditions: [{ name: "frightened" }], saves: [save, save] } }));
+  const before = await stored();
+  const due = pendingForTurn(rosterState(before));
+  expect(due.map(p => [p.instanceId, p.saveIndex])).toEqual([1, 2, 3].flatMap(id => [[id, 0], [id, 1]]));
+  const run = (await actionModel.currentRun(gm.state.id, dnd5ePool))!;
+  const { values } = turnRequest(gm.state, run.runId, [{ controllerUserIds: [one.user.id], controllerRevision: 1 }]);
+  await gm.send({ type: "advanceTurn", values: { ...values, pendingIds: due.map(p => String(p.id)), defer: true,
+    resolutions: [{ pendingId: due[0].id, revision: 1, outcome: "success" }, { pendingId: due[2].id, revision: 1, outcome: "failure" }] } });
+  const advanced = await stored();
+  // Each check that was not settled waits once. The pass took the other check of that target with it.
+  const waiting = advanced.effects!.pending.map(p => [p.instanceId, p.saveIndex, p.status]);
+  expect(waiting).toEqual([[2, 1, "deferred"], [3, 0, "deferred"], [3, 1, "deferred"]]);
+  await gm.send(await correction(advanced.version));
+  expect((await stored()).effects!.pending).toEqual([]);
+  expect((await stored()).effects!.applications).toEqual(before.effects!.applications);
+  await gm.send(damage(2, 1));
+  await gm.send(await correction(advanced.version));
+  expect((await stored()).effects).toEqual(advanced.effects);
+  expect((await stored()).entityStates[2].currentHp).toBe(9);
 });

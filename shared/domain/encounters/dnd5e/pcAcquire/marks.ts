@@ -1,6 +1,8 @@
 import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
+import { PC_NO_SHIELD_MARK } from "../pcVitals.js";
 import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcFeatureChoice, PcFeatureChoiceSelection, PcOrigin, PcOriginRef, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SPELL_MARK } from "../pcSpellGrants.js";
+import { PC_SPELL_USE_MARK, pcSpellUseMark } from "../pcFeatSpellSlot.js";
 import { pcBranchedMark, pcMarkSelected } from "../pcBranchMarks.js";
 import { PC_ATTACK_COUNT_MARKS, pcAttacksMark, pcPactAttacksMark } from "../pcAttackCount.js";
 import { PC_SLOT_CONVERSION_MARK, pcSlotConversionMark } from "../pcSlotConversion.js";
@@ -23,9 +25,11 @@ import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin }
 // `share.<grantId>=<identity>` says the owner accepted its named fixed grant while another owner already gave that value
 // (a second claim, Q57): it names the app-owned training the owner claims through the last release, so a refresh that
 // drops the grant releases it after the first owner left, and it never touches a substitute's trigger, which reads
-// `grant.` alone. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
-// its answer gave after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal
-// releases it, unless another owner claims it, until the pick is acquired again. `own.<line>` is the opposite of `prior.`:
+// `grant.` alone. It becomes `grant.` once its owner is the only one left that claims the value and has not answered the
+// grant's substitute (`BuildResolver.soleGrants`).
+// `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency its answer gave
+// after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal releases it, unless another
+// owner claims it, until the pick is acquired again. `own.<line>` is the opposite of `prior.`:
 // the owner gave, or accepted as a second claim, a line that leaves no `grant.` or `share.` mark (a grant without an ID).
 // Only the marks and the stored answers say what an owner gave once its record has changed (`pcLineOwnership`). The server
 // writes them all (`BuildResolver`); a request can neither add nor drop one.
@@ -134,6 +138,16 @@ export function pcWithShareMarks(build: PcBuild, ref: PcOriginRef, option: PcCat
   return updateOwnerOrigin(build, ref, entry => ({ ...entry, applied: [...entry.applied ?? [], ...add] }));
 }
 
+/**
+ * `build` with these `share.` marks of `ref` made the `grant.` marks beside them: no other owner gives the value any more,
+ * so the grant is this owner's alone, and its substitute is not asked.
+ */
+export function pcWithSoleGrants(build: PcBuild, ref: PcOriginRef, grants: readonly { mark: string; share: string }[]): PcBuild {
+  if (grants.length === 0) return build;
+  const marks = new Map(grants.map(({ mark, share }) => [share, mark]));
+  return updateOwnerOrigin(build, ref, origin => ({ ...origin, applied: (origin.applied ?? []).map(mark => marks.get(mark) ?? mark) }));
+}
+
 /** `build` with these marks gone from one owner (a refresh's obsolete grant marks, 15-R4). */
 export function pcWithoutOwnerMarks(build: PcBuild, ref: PcOriginRef, marks: ReadonlySet<string>): PcBuild {
   if (marks.size === 0 || !pcOriginAt(build, ref)?.applied?.some(mark => marks.has(mark))) return build;
@@ -232,16 +246,22 @@ export function pcWithCarriedRanks(
  * drops one drops its mark. What only one alternative of a group gives waits for its answer (`pcWithBranchEffects`).
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, initiative, jackOfAllTrades, rollBonuses, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, armorBonus, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, attackBonus, slotConversion } = option.metadata;
+  const { attunementLimit, initiative, jackOfAllTrades, rollBonuses, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, spellUse, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, armorBonus, mediumArmorDexterity, sizeByLevel, featureDice, featureValues, attacksByLevel, pactWeaponAttacks, attackBonus, slotConversion } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
   const branched = new Set(branchMarks(option).map(entry => entry.mark));
-  const automatic = [...(["initiative", "jack", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK];
+  // A record that states no proficiency at all says nothing about shields either.
+  const trains = [...option.metadata.startingProficiencies ?? [], ...option.metadata.multiclassProficiencies ?? []];
+  const noShield = option.kind === "class" && trains.length > 0 && !trains
+    .some(entry => entry.kind === "armor" && /shield|\ball\b/i.test(`${entry.value} ${entry.label}`));
+  const automatic = [...(["initiative", "jack", "toolExpertise", "bonus", "hp", "armor", "armorBonus", "attackBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "saveSwap", "weapon", "unarmed", "poolRule", "shieldTraining"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, PC_FEATURE_VALUE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK, PC_SPELL_USE_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
     .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
   const applied = [
     ...kept, ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
     ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
+    ...option.metadata.toolExpertise ? [pcEffectMark("toolExpertise", "all")] : [],
+    ...noShield ? [PC_NO_SHIELD_MARK] : [],
     ...(rollBonuses ?? []).map(pcRollBonusMark),
     ...hitPointBonus ? [pcEffectMark("hp", `${hitPointBonus.by}:${hitPointBonus.amount}`)] : [],
     ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
@@ -254,6 +274,7 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     })] : []),
     ...speedBonus && !speedBonus.branches ? [pcSpeedBonusMark(speedBonus)] : [],
     ...(weaponRules ?? []).map(rule => pcEffectMark("weapon", rule)),
+    ...spellUse ? [pcSpellUseMark(spellUse)] : [],
     ...(option.metadata.poolRules ?? []).map(pcPoolRuleMark),
     ...(unarmedRules ?? []).filter(rule => !unarmedBranches?.[rule]).map(rule => pcEffectMark("unarmed", rule)),
     ...featureDice?.length ? [pcFeatureDiceMark(featureDice)] : [],
@@ -261,7 +282,8 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...attacksByLevel?.length ? [pcAttacksMark(attacksByLevel)] : [], ...pactWeaponAttacks ? [pcPactAttacksMark(pactWeaponAttacks)] : [],
     ...slotConversion ? [pcSlotConversionMark(slotConversion)] : [],
   ];
-  if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
+  // The same marks in another order are no change: a refresh must not rewrite an origin that gains nothing.
+  if (applied.length === (origin.applied ?? []).length && applied.every(mark => origin.applied?.includes(mark))) return origin;
   const next: T = { ...origin, applied };
   if (applied.length === 0) delete next.applied;
   return next;
@@ -303,7 +325,7 @@ export const pcPriorTraining = (origin: PcOrigin | undefined): Set<string> =>
   new Set((origin?.applied ?? []).filter(mark => mark.startsWith(PC_PRIOR_MARK)).map(mark => mark.slice(PC_PRIOR_MARK.length)));
 
 /** Whether an owner's record changed after the owner was taken or last updated. An owner without a revision has nothing to compare. */
-const isOutdated = (origin: PcOrigin, option: PcCatalogOptionDetail): boolean =>
+export const pcIsOutdated = (origin: PcOrigin, option: PcCatalogOptionDetail): boolean =>
   origin.catalogRevision !== undefined && option.revision !== undefined && origin.catalogRevision < option.revision;
 
 /**
@@ -330,7 +352,7 @@ function hasEvidence(origin: PcOrigin, line: PcAcquireLine): boolean {
  */
 export function pcLineOwnership(origin: PcOrigin, option: PcCatalogOptionDetail, line: PcAcquireLine): "none" | "owned" | "uncertain" {
   if (origin.applied?.includes(`${PC_PRIOR_MARK}${pcLineMark(line.key)}`)) return "none";
-  return isOutdated(origin, option) && needsEvidence(line.key) && !hasEvidence(origin, line) ? "uncertain" : "owned";
+  return pcIsOutdated(origin, option) && needsEvidence(line.key) && !hasEvidence(origin, line) ? "uncertain" : "owned";
 }
 
 /** `build` with an `own.` mark on `ref` for each of these training lines, its own now, that no other mark says it gave. */

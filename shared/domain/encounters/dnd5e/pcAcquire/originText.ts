@@ -7,7 +7,7 @@ import { withoutFeature } from "./refresh.js";
 // A species and a background are held on the build itself, which keeps no text. A feature that links the same option
 // shows it (`isPcOriginText`): one entry, that gives nothing. An imported lineage prints its species' traits again, so the
 // save that takes one leaves its own feature as the copy. A homebrew lineage holds only what the GM wrote: both stay.
-// The entry comes with a newly linked origin or an explicit update, never by itself.
+// The entry comes with a newly linked origin, an explicit update or the player asking for missing text, never by itself.
 
 const TEXT_ORIGINS = ["species", "background"] as const;
 export type PcTextOrigin = typeof TEXT_ORIGINS[number];
@@ -58,11 +58,12 @@ const isUntouched = (build: PcBuild, feature: PcFeature) => feature.name === fea
  * `build`, a save of `previous`, with one copy of its species' and background's text. An origin linked now gets it, and so
  * does a species whose last lineage went, or the origin an explicit update names (`updated`). The save that takes a lineage
  * takes the held entry away, unless the player made it their own. A feature of that name the player typed stands for it.
+ * `missing`: the player asked for what is not there, so an origin held all along gets it too.
  * `options`: the origins' details as the viewer's campaign offers them; one that is missing or hidden gets no text.
  */
 export function pcSettledOriginTexts(
   previous: PcBuild | null, build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>,
-  { newId, updated }: { newId: () => PcFeatureId; updated?: PcTextOrigin },
+  { newId, updated, missing }: { newId: () => PcFeatureId; updated?: PcTextOrigin; missing?: boolean },
 ): PcBuild {
   let next = build;
   for (const kind of TEXT_ORIGINS) {
@@ -77,7 +78,7 @@ export function pcSettledOriginTexts(
       }
       continue;
     }
-    const due = previous?.[kind]?.catalogId !== option.id || updated === kind || (kind === "species" && holdsLineage(previous, option));
+    const due = missing || previous?.[kind]?.catalogId !== option.id || updated === kind || (kind === "species" && holdsLineage(previous, option));
     if (!due || linked.length > 0 || option.placement?.hidden || option.sections.length === 0
       || next.features.some(feature => feature.source.catalogId === undefined && same(feature.name, option.name))) continue;
     next = { ...next, features: [...next.features, {

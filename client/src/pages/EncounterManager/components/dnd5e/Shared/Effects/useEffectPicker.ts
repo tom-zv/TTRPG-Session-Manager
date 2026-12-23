@@ -1,10 +1,12 @@
 import { createContext, useEffect, useRef, useState } from "react";
 import type { EffectSuggestion, LibraryEffect } from "shared/DTO/effects/library.js";
-import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
-import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectDuration, EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
+import { activeConditions, changeEffects, type EffectChange, heldConcentration, recipientEffect, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { boardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
@@ -18,8 +20,16 @@ export type EffectPick = {
   installed?: LibraryEffect;
   suggestion?: EffectSuggestion;
   variantKey?: string;
+  /** The source was changed since, and what the new one offers for this effect is not known yet. */
+  moved?: true;
   overrides: EffectOverrides;
   custom?: EffectPreset;
+  /** Chosen as a condition, so it goes by that name. */
+  condition?: true;
+  /** The level to set, for exhaustion. */
+  level?: number;
+  /** What spoke against somebody, word for word, when the person chose to keep them all the same. */
+  kept?: string[];
   usePresetDefaults?: boolean;
   saveName?: string;
   concentration?: "replace" | "without";
@@ -28,14 +38,21 @@ export type EffectPick = {
 };
 
 export type Editor = {
-  tab: "Conditions" | "Effects";
   source: ApplicationSource;
   search: string;
   pick?: EffectPick;
-  quickName?: string;
+  /** How much of the library is listed. */
+  shown?: number;
+  /** The advanced fields are open. */
+  adjusting?: boolean;
   /** The effect chosen before could not be kept, and has to be chosen again. */
   again?: true;
+  /** What was chosen before the source changed to one that has no use of it. Its name and timing can still be used. */
+  unusable?: { name: string; duration?: EffectDuration };
 };
+
+/** What the draft will apply, as far as it was named. */
+export const pickedName = ({ pick }: Partial<Editor> = {}) => pick?.installed?.preset.name ?? (pick?.custom?.name.trim() || undefined);
 
 export type Board = ReturnType<typeof useEffectPicker>;
 export const EffectBoard = createContext<Board | null>(null);
@@ -54,6 +71,20 @@ export function warnings(members: DnD5eEntity[], conditions: string[], gm: boole
   return members.flatMap(member => (member.conditionImmunities ?? [])
     .filter(rule => conditions.includes(rule.conditionName.toLowerCase()))
     .map(rule => [memberLabel(member, gm), rule.conditionName, rule.conditionNote].filter(Boolean).join(" · ")));
+}
+
+/** What speaks for a second look before a condition goes on `member`: a possible immunity, which only the GM reads, and having it already. */
+export function concerns({ viewer, members, effects, impliedConditions }: Board, member: DnD5eEntity, conditions: string[]) {
+  const immune = viewer.isGm ? (member.conditionImmunities ?? []).filter(rule => conditions.includes(rule.conditionName.toLowerCase()))
+    .map(rule => ["Possible immunity to " + rule.conditionName, rule.conditionNote].filter(Boolean).join(" · ")) : [];
+  const already = conditions.filter(name => member.conditions?.some(condition => condition.name.toLowerCase() === name)).map(name => {
+    const from = effects?.applications.filter(app => {
+      const recipient = app.recipients.find(({ instanceId }) => instanceId === member.instanceId);
+      return recipient && activeConditions(recipientEffect(app, recipient), impliedConditions).has(name as StandardCondition);
+    }).map(app => shownEffectName(viewer, members, app)).filter(shown => shown.toLowerCase() !== name) ?? [];
+    return `Already ${name}${from.length ? ` from ${[...new Set(from)].join(" and ")}` : ""}`;
+  });
+  return [...immune, ...already];
 }
 
 /** A disguised combatant as a player has it: nothing may be read or offered from its template. */
@@ -91,7 +122,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     phase: encounter?.phase, seen: boardSeen(encounter), actions, actionSource, heading: headingRef, lastSendUnconfirmed, lastSendUnsent, paused: !!controller.hold,
     syncs: controller.syncs, recheck: controller.refreshBoard, readFailed: controller.readFailed, showActivity: controller.showActivity,
   });
-  const [editor, setEditor] = useState<Editor>({ tab: "Conditions", source: "manual", search: "" });
+  const [editor, setEditor] = useState<Editor>({ source: "manual", search: "" });
   // Nothing outlives a board that is gone or refused, not even an action that has to be checked.
   const { retire, revoke, dismiss } = playerTargets;
   const gone = isPlayerBoard && (controller.unavailable || controller.encounterEnded);
@@ -126,7 +157,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     ? { ...selection, members: selection.members.map(member => ({ ...member, conditionImmunities: undefined })) }
     : selection;
   // Suggestions come from the source's real template, so one chosen before a disguise goes with it.
-  if (editor.pick?.suggestion && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
+  if (editor.pick?.suggestion && !editor.pick.moved && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
     setEditor({ ...editor, pick: undefined });
   }
   const open = (row?: number) => {
@@ -134,7 +165,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     const actor = targets.nomination?.source ?? actionSource;
     const source = actor.kind === "combatant" ? actor.instanceId
       : actor.kind === "environment" ? "environment" : "manual";
-    setEditor({ tab: "Conditions", source, search: "" });
+    setEditor({ source, search: "" });
     targets.begin("effect", row);
   };
   /** A player's Damage, Heal or Effect: for `row`, or for everyone selected. */
@@ -180,7 +211,24 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
       section: "view", action: (event: KeyboardEvent) => { if (!event.repeat) dismiss(editor); },
     }] : [],
   });
+  // The cause view is one for the whole board, so it outlives the control that opened it.
+  const [managing, setManaging] = useState<{ instanceId: number; first?: string; opening: number; trigger: HTMLElement }>();
+  const manageable = managing && encounter?.entities.some(({ instanceId }) => instanceId === managing.instanceId)
+    && (isGm || controller.visibleEntities.some(({ instanceId }) => instanceId === managing.instanceId));
+  if (managing && encounter && !manageable) setManaging(undefined);
   return {
+    /** One viewer on one run of one board. */
+    scope: controller.boardScope,
+    managing,
+    /** Open everything on one combatant, at the condition or effect that was pressed. */
+    manage: (instanceId: number, trigger: HTMLElement, first?: string) =>
+      setManaging(last => ({ instanceId, first, trigger, opening: (last?.opening ?? 0) + 1 })),
+    closeManaging: () => setManaging(undefined),
+    heading: headingRef,
+    /** The effects after a command, by the server's own rules on the board shown. Null when they refuse it. */
+    dryRun: (command: EffectChange) => encounter?.effects
+      ? changeEffects(encounter.effects, rosterState({ ...encounter, entityStates: encounter.entities }), command) : null,
+    undoOf: controller.undoOf, turnOwner: controller.turnOwner,
     targets, editor, setEditor, open, start, lastSendUnconfirmed,
     /** A player leaves the open draft: work is set aside, anything untouched closes. Answers whether it left the screen. */
     leave: () => targets?.dismiss(editor) ?? true,
@@ -246,11 +294,16 @@ export function usePickerLibrary(board: ReturnType<typeof useEffectPicker>, acto
       onUnavailable: () => setRead("denied"), onError: () => setRead(undefined),
     });
   }, [campaignId, entityId, pc, watch, viewer.userId, viewer.isGm]);
-  const authorized = !!actor && ready && suggestions.isFetchedAfterMount && suggestions.isSuccess
-    && suggestions.fetchStatus === "idle";
+  const idle = ready && suggestions.isFetchedAfterMount && suggestions.fetchStatus === "idle";
+  const answered = entityId === undefined || read === "denied" || idle && suggestions.isSuccess;
+  const authorized = !!actor && idle && suggestions.isSuccess;
   // The last loaded list stays on screen while it refreshes. Only a first load with nothing cached waits.
   return {
     authorized,
+    /** What this source may use is known: its own suggestions were answered, and the list was read at least once. */
+    settled: answered && list.data !== undefined,
+    /** That could not be read, and nothing is asking any more. */
+    unread: !answered && idle && suggestions.isError || list.isError && !list.isFetching && list.data === undefined,
     draftLibrary: read === "denied" ? undefined : list.data,
     library: list.data ?? [],
     suggested: authorized ? suggestions.data : [],

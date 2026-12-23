@@ -205,7 +205,8 @@ const Dialog: React.FC<DialogProps> = ({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        // A held key closes one thing, not whatever that leaves on top.
+        if (!event.repeat) onClose();
         return;
       }
 

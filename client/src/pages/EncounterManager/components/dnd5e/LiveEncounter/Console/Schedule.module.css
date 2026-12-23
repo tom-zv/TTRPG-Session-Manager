@@ -113,7 +113,20 @@
   margin-top: 10px;
 }
 
-.save .bell {
+/* A canceled check keeps its place until the one it hangs on is answered otherwise. */
+.saveLine[data-inactive] {
+  opacity: 0.6;
+}
+
+.saveLine:focus,
+.saveLine:focus-within {
+  background: #2a3d55;
+  box-shadow: 0 0 0 5px #2a3d55, -7px 0 #8cbdff;
+  outline: none;
+}
+
+.save .bell,
+.bell.soon {
   background: #293f5e;
   color: var(--blue);
 }
@@ -163,6 +176,67 @@
   margin-top: 5px;
   color: var(--mut);
   font-size: var(--fs-sm);
+}
+
+.dest[data-bad] {
+  color: #ffb6b6;
+}
+
+.changedMark {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #4b3d29;
+  color: #ffda9c;
+  font-weight: 600;
+}
+
+/* What a save is answered with: a d20 against its DC, or the result itself. */
+.controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+}
+
+.die {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.panel .die input {
+  width: 48px;
+  padding: 6px 4px;
+  color: #fff;
+  background: #141e2a;
+  border-color: #4c5e76;
+  border-radius: 5px;
+  text-align: center;
+}
+
+.panel .die input::placeholder {
+  color: #b0becf;
+}
+
+.panel .die input[aria-invalid] {
+  border-color: #ff8989;
+}
+
+.die output {
+  width: 35px;
+  color: var(--blue);
+  font-size: var(--fs-sm);
+}
+
+.event .cascade {
+  margin-top: 11px;
+  padding: 9px 11px;
+  border-radius: 6px;
+  color: #f7d8a1;
+  background: #443526;
+  font-size: var(--fs-sm);
+  font-weight: 400;
 }
 
 .panel button {
@@ -270,6 +344,38 @@
   background: #254a42;
 }
 
+.panel .controls .pick {
+  gap: 2px;
+  padding: 2px;
+}
+
+/* Wide enough for the mark, so pressing one moves nothing beside it. */
+.panel .controls .pick button {
+  min-width: 58px;
+  padding: 5px 7px;
+}
+
+.panel .controls .pick button[aria-pressed="true"]::before {
+  margin-right: 3px;
+  content: "✓";
+  font-size: var(--fs-3xs);
+}
+
+.panel .pick button[data-choice="success"][aria-pressed="true"] {
+  color: #8bf0c9;
+  background: #245443;
+}
+
+.panel .pick button[data-choice="failure"][aria-pressed="true"] {
+  color: #ffb6b6;
+  background: #5d353a;
+}
+
+.panel .controls .pick button[data-choice="later"][aria-pressed="true"] {
+  color: #ffda9c;
+  background: #4b3d29;
+}
+
 .buttons {
   display: flex;
   flex: none;
@@ -331,11 +437,35 @@
 /* The checks of one effect that can be settled together. */
 .group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  margin-bottom: 6px;
   color: var(--mut);
   font-size: var(--fs-sm);
+}
+
+.group b {
+  color: #e3edfb;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.mass {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-left: auto;
+}
+
+.panel .mass button {
+  padding: 4px 9px;
+  font-size: var(--fs-xs);
+}
+
+.panel .mass .fill {
+  color: #c1dafc;
+  border-color: #4e6480;
 }
 
 .editor {
@@ -481,7 +611,27 @@
   transform: translateX(-50%);
 }
 
-.cue > svg {
+/* One line for each thing it tells, in one box. */
+.cueLines {
+  display: grid;
+  flex: 1;
+  gap: 9px;
+  min-width: 0;
+}
+
+.cueLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+}
+
+.cueLine + .cueLine {
+  padding-top: 9px;
+  border-top: 1px solid #52667e80;
+}
+
+.cueLine > svg {
   flex: none;
   width: 18px;
   height: 18px;
@@ -493,7 +643,7 @@
   border-color: #476171;
 }
 
-.cue[data-settled] > svg {
+.cue[data-settled] .cueLine > svg {
   color: #8de2c1;
 }
 

@@ -1,0 +1,370 @@
+/* The cause view, from the effects study's "In play". */
+.dialog {
+  --ink: #eef3fc;
+  --mut: #b0bfd2;
+  --line: #394757;
+  --link: #a3c7ff;
+  --gold: #f2c98a;
+  --red: #ffb4b4;
+
+  width: min(46rem, 100%);
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: #1b2532;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.root {
+  color: var(--ink);
+  outline: none;
+  container-type: inline-size;
+}
+
+/* Stays at the top of the dialog's scrolling content so the reason the form is disabled is never off-screen. */
+.prompt {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  margin: 0 0 var(--spacing-sm);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  color: var(--warning);
+  font-size: var(--fs-sm);
+}
+
+.refused,
+.warning {
+  margin: 0;
+  padding: 8px 11px;
+  border: 1px solid #634e33;
+  border-radius: 6px;
+  background: #362e25;
+  color: #f4ce96;
+  font-size: var(--fs-sm);
+}
+
+.entry > .warning {
+  grid-column: 1 / -1;
+}
+
+.panel {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.panel :is(p, h3) {
+  margin: 0;
+}
+
+.panel :where(button:not(:global(.btn))) {
+  min-height: 30px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.panel :where(button:not(:global(.btn)):hover:not(:disabled)) {
+  background: #2a3a50;
+}
+
+.panel :where(button:disabled) {
+  opacity: 0.45;
+}
+
+.panel :where(button:focus-visible) {
+  outline: 2px solid #82adf5;
+  outline-offset: 1px;
+}
+
+.whoNow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.whoNow b {
+  display: block;
+  color: var(--ink);
+  font-size: var(--fs-base);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.whoNow small {
+  display: block;
+  color: var(--mut);
+  font-size: var(--fs-xs);
+}
+
+.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-inline-start: auto;
+  padding: 2px;
+  border-radius: 6px;
+  background: #131d2b;
+}
+
+.seg button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  color: #afbed2;
+}
+
+.seg button[aria-pressed="true"] {
+  background: #334f74;
+  color: #f2f6ff;
+}
+
+.seg button > :first-child {
+  margin: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.heading h3 {
+  font-size: var(--fs-lead);
+  font-weight: 700;
+}
+
+.heading span {
+  color: var(--mut);
+  font-size: var(--fs-xs);
+}
+
+.reminder {
+  margin-top: 4px;
+  color: var(--mut);
+  font-size: var(--fs-xs);
+}
+
+.rows {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-lead);
+}
+
+.title small {
+  color: var(--mut);
+  font-size: var(--fs-sm);
+}
+
+.glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  color: #ceb8ff;
+}
+
+.glyph > * {
+  margin: 0;
+}
+
+.glyph svg {
+  color: inherit;
+}
+
+.info {
+  margin-inline-start: 27px;
+  color: #b6c7de;
+  font-size: var(--fs-sm);
+}
+
+.dot {
+  display: inline-block;
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 6px;
+  border-radius: 50%;
+  background: #ffce7e;
+  vertical-align: middle;
+}
+
+.buttons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.secondary {
+  border: 1px solid #425269;
+  background: #253347;
+  white-space: nowrap;
+}
+
+.secondary:hover:not(:disabled) {
+  background: #2a3a50;
+}
+
+.panel .red {
+  color: var(--red);
+}
+
+.link {
+  color: var(--link);
+}
+
+.more {
+  display: inline-flex;
+  align-items: center;
+  color: var(--mut);
+  font-size: var(--fs-pane);
+}
+
+.right {
+  margin-inline-start: auto;
+}
+
+.details {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  padding: 12px;
+  border-radius: 6px;
+  background: #131e2b;
+}
+
+.details > p {
+  margin: 4px 0 8px;
+  color: #c0cde0;
+  font-size: var(--fs-sm);
+}
+
+.amber {
+  color: var(--gold);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.who {
+  margin-inline-end: auto;
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 12px 0;
+  color: #ccd9ec;
+  font-size: var(--fs-sm);
+}
+
+.note .link {
+  margin-inline-start: auto;
+}
+
+.note[data-updated] {
+  color: #89e2c5;
+}
+
+.side {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.side > .heading {
+  margin-top: 0;
+}
+
+.check {
+  padding-bottom: 12px;
+  font-size: var(--fs-sm);
+}
+
+:is(.side, .check) p {
+  color: #b6c7de;
+}
+
+:is(.side, .check) summary {
+  padding-block: 6px;
+  color: var(--link);
+  cursor: pointer;
+}
+
+:is(.side, .check) label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mut);
+  white-space: nowrap;
+}
+
+:is(.side, .check) :is(input, select) {
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid #425269;
+  border-radius: 6px;
+  background: #131d29;
+  color: var(--ink);
+}
+
+@container (max-width: 540px) {
+  .entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .whoNow,
+  .title {
+    flex-wrap: wrap;
+  }
+
+  .seg {
+    margin-inline-start: 0;
+  }
+
+  .buttons {
+    margin-inline-start: 20px;
+  }
+}
+
+@media (pointer: coarse) {
+  .panel :where(button, summary),
+  :is(.side, .check) :is(input, select) {
+    min-height: var(--control-h-lg);
+  }
+}

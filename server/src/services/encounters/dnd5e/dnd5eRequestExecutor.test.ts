@@ -104,6 +104,14 @@ test("A stale heal delta can still reach all 500 distinct recipients.", async ()
   expect(engine.snapshot().entityStates.map(row => row.currentHp)).toEqual(Array(500).fill(8));
 });
 
+test("A hit on 501 combatants who are all in the fight is refused before it can write.", async () => {
+  const entities = Array.from({ length: 501 }, (_, id) => encounterEntity(id));
+  const engine = new RecordingEncounterEngine(encounterState(entities));
+  const before = engine.snapshot();
+  await expect(engine.dispatch(encounterRequest(entities.map(row => damage(row.instanceId, 1))), gm)).rejects.toThrow();
+  expectNoWrites(engine, before);
+});
+
 test("An invalid source shape rejects the whole HP batch before it can write.", async () => {
   const engine = new RecordingEncounterEngine();
   const before = engine.snapshot();

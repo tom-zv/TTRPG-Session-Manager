@@ -262,8 +262,12 @@
 }
 
 .drawer fieldset[aria-label="Effect targets"] {
+  --panel: #202d3e;
+
   max-height: none;
   overflow: visible;
+  padding: 0;
+  border: 0;
 }
 
 .drawer button,

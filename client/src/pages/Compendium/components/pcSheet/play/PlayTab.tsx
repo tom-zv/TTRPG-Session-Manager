@@ -2,6 +2,7 @@ import { useContext, useId, useRef, useState, type ComponentProps, type ReactNod
 import { FiChevronRight, FiPlus } from "react-icons/fi";
 import type { PcFeatureId, PcPoolView, PcRecoveryRule, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DamageModifier } from "shared/domain/encounters/dnd5e/entity.js";
+import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { Button } from "src/components/Button/Button.js";
 import { usePcSheetAdapter, type PcSheetTabChange } from "../adapter.js";
 import { AddMenu } from "../features/AddMenu.js";
@@ -235,10 +236,11 @@ function defenseRows(sheet: PcSheet): FactRow[] {
 
 const trainingRows = (sheet: PcSheet): FactRow[] => {
   const { training } = sheet.build;
+  const expert = pcExpertTools(sheet.build);
   return [
     { label: "Armor", values: training.armor },
     { label: "Weapons", values: training.weapons },
-    { label: "Tools", values: training.tools },
+    { label: "Tools", values: training.tools.map(tool => expert.has(tool) ? `${tool} (Expertise)` : tool) },
     { label: "Languages", values: training.languages },
   ];
 };

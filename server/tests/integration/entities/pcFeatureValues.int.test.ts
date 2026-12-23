@@ -24,26 +24,35 @@ type PreviewAcquire = (base: Pick<PcSheet, 'build' | 'entity'> & { previous: PcB
 const readData = (file: string) => JSON.parse(readFileSync(join(pinnedData, file), 'utf8')) as Record<string, { name: string; source: string }[]>;
 const named = (file: string, field: string, ...names: string[]) => readData(file)[field].filter(({ name, source }) => names.includes(`${name}|${source}`));
 
-function records(): PinnedRecords {
-  return {
-    classFile: pinnedClasses(['fighter', 'XPHB', 'Battle Master|XPHB'], ['rogue', 'XPHB'], ['bard', 'XPHB'], ['druid', 'XPHB', 'Sea|XPHB'],
-      ['monk', 'XPHB', 'Ascendant Dragon|FTD'], ['monk', 'PHB', 'Ascendant Dragon|FTD']),
-    races: named('races.json', 'race', 'Dragonborn|XPHB', 'Dragonborn|PHB', 'Aasimar|XPHB', 'Aasimar|MPMM'),
-    feats: named('feats.json', 'feat', 'Mark of Detection|EFA', 'Greater Mark of Detection|EFA', 'Dragon Fear|XGE', 'Poisoner|XPHB', 'Familiar Friend|AU', 'Elemental Familiar|AU'),
-  };
-}
+type TakenClass = Parameters<typeof pinnedClasses>[0];
+const FIGHTER: TakenClass = ['fighter', 'XPHB'];
+const MONK: TakenClass = ['monk', 'PHB', 'Ascendant Dragon|FTD'];
+// The 2024 Monk's Ascendant Dragon is printed as a copy of the 2014 one, features included.
+const MONK_2024: TakenClass[] = [['monk', 'XPHB', 'Ascendant Dragon|FTD'], MONK];
+/** The records a case takes, and no others: every option is imported and read for each case. */
+const classes = (...taken: TakenClass[]): PinnedRecords => ({ classFile: pinnedClasses(...taken) });
+const fighterAnd = (...species: string[]): PinnedRecords => ({ ...classes(FIGHTER), races: named('races.json', 'race', ...species) });
+const feats = (...names: string[]): PinnedRecords => ({ feats: named('feats.json', 'feat', ...names) });
 
 type Level = { name: 'fighter' | 'rogue' | 'bard' | 'druid' | 'monk'; book?: 'phb'; subclass?: string; level: number };
 const classKey = ({ name, book }: Level) => `class:${name}|${book ?? 'xphb'}`;
 type Earlier = Parameters<typeof pinnedWorld>[1];
 
-async function world(earlier?: Earlier) {
-  const made = await pinnedWorld(records(), earlier);
+async function world(records: PinnedRecords, earlier?: Earlier) {
+  const made = await pinnedWorld(records, earlier);
   const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewAcquire };
-  const catalog = async () => {
+  const readCatalog = async () => {
     const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, import_key FROM dnd5e.pc_catalog_options');
     const details = await Promise.all((rows as { id: number }[]).map(({ id }) => made.detail(id)));
     return { options: new Map(details.map(entry => [entry.id, entry])), byKey: new Map(rows.map((row, index) => [row.import_key as string, details[index]])) };
+  };
+  let held: ReturnType<typeof readCatalog> | undefined;
+  /** Every option as the client holds it: read once, and again after an import. */
+  const catalog = () => held ??= readCatalog();
+  /** Imports the records as they are now, over what `earlier` gave. */
+  const reimport = async () => {
+    await made.load(records);
+    held = undefined;
   };
   const option = async (key: string) => {
     const found = (await catalog()).byKey.get(key);
@@ -96,7 +105,7 @@ async function world(earlier?: Earlier) {
     await made.save({ expectedRevision: sheet.revisions.build, build, acquire: [{ ...request, keys: request.keys.filter(line => !line.includes(':spell')) }] }).expect(200);
     return made.read();
   };
-  return { ...made, catalog, option, scores, levels, species, feat };
+  return { ...made, catalog, reimport, option, scores, levels, species, feat };
 }
 
 /** What each feature that shows a number shows, in the reader's own words. */
@@ -107,7 +116,7 @@ const shown = ({ build, calculated }: PcSheet) => Object.fromEntries(build.featu
 
 describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and save DCs through the real save', () => {
   test('Fighter 5 / Rogue 1 Second Wind reads 1d10+5; a Battle Master with Strength 18 reads DC 15; a player sees it, a save changes nothing and Undo lowers it', async () => {
-    const made = await world();
+    const made = await world(classes(['fighter', 'XPHB', 'Battle Master|XPHB'], ['rogue', 'XPHB']));
     await made.scores({ str: 18, dex: 13 });
     const five = await made.levels({ name: 'fighter', subclass: 'subclass:battle master|fighter|xphb|xphb', level: 5 }, { name: 'rogue', level: 1 });
     expect(shown(five)).toMatchObject({ 'Second Wind': ['1d10+5'], 'Combat Superiority': ['4d8', 'Maneuver DC 15'] });
@@ -121,18 +130,20 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
     expect(shown(two)).toEqual({ 'Second Wind': ['1d10+2'] });
   });
 
-  test('a Bard 10 reads d10 on Bardic Inspiration once, and a Druid of the Sea with Wisdom 10 reads 1d6', async () => {
-    const made = await world();
+  test('a Bard 10 reads d10 on Bardic Inspiration once', async () => {
+    const made = await world(classes(['bard', 'XPHB']));
     await made.scores({ wis: 10 });
-    const ten = await made.levels({ name: 'bard', level: 10 });
-    expect(shown(ten)).toEqual({ 'Bardic Inspiration': ['1d10'] });
-    const sea = await world();
-    await sea.scores({ wis: 10 });
-    expect(shown(await sea.levels({ name: 'druid', subclass: 'subclass:sea|druid|xphb|xphb', level: 3 }))['Wrath of the Sea']).toEqual(['1d6']);
+    expect(shown(await made.levels({ name: 'bard', level: 10 }))).toEqual({ 'Bardic Inspiration': ['1d10'] });
+  });
+
+  test('a Druid of the Sea with Wisdom 10 reads 1d6', async () => {
+    const made = await world(classes(['druid', 'XPHB', 'Sea|XPHB']));
+    await made.scores({ wis: 10 });
+    expect(shown(await made.levels({ name: 'druid', subclass: 'subclass:sea|druid|xphb|xphb', level: 3 }))['Wrath of the Sea']).toEqual(['1d6']);
   });
 
   test('a Red Dragonborn at 11 with Constitution 15 shows 3d10 and DC 14 once, also to a player the GM hides it from', async () => {
-    const made = await world();
+    const made = await world(fighterAnd('Dragonborn|XPHB'));
     await made.scores({ con: 15 });
     await made.levels({ name: 'fighter', level: 11 });
     const species = await made.species('species:dragonborn|xphb');
@@ -151,7 +162,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
   });
 
   test('a 2014 Dragonborn at 11 shows 4d6, an Aasimar at 9 shows 4d4 for Healing Hands, and level Undo lowers both', async () => {
-    const made = await world();
+    const made = await world(fighterAnd('Dragonborn|PHB', 'Aasimar|XPHB'));
     await made.levels({ name: 'fighter', level: 11 });
     expect(Object.values(shown(await made.species('species:dragonborn|phb'))).flat()).toContain('Breath Weapon 4d6');
     const aasimar = await made.species('species:aasimar|xphb');
@@ -163,7 +174,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
   });
 
   test('a Greater Mark raises its Mark\'s die and shows none of its own; without the Mark there is no die', async () => {
-    const made = await world();
+    const made = await world(feats('Mark of Detection|EFA', 'Greater Mark of Detection|EFA'));
     expect(shown(await made.feat('feat:greater mark of detection|efa', 'greater'))).toEqual({});
     expect(shown(await made.feat('feat:mark of detection|efa', 'mark'))).toEqual({ 'Mark of Detection': ['Deductive Intuition 1d6'] });
   });
@@ -171,7 +182,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
   test.each([
     ['xphb', ['2d6', '2d8', '3d10', '3d12']], ['phb', ['2d4', '2d6', '3d8', '3d10']],
   ] as const)('Breath of the Dragon rolls the %s Monk\'s Martial Arts die at levels 3, 5, 11 and 17', async (book, expected) => {
-    const made = await world();
+    const made = await world(classes(...book === 'phb' ? [MONK] : MONK_2024));
     const monk = (level: number): Level => ({ name: 'monk', ...(book === 'phb' ? { book } : {}), subclass: `subclass:ascendant dragon|monk|${book}|ftd`, level });
     const seen: string[] = [];
     for (const level of [3, 5, 11, 17]) seen.push(...shown(await made.levels(monk(level)))['Breath of the Dragon']);
@@ -179,7 +190,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
   });
 
   test('a multiclass Monk\'s breath follows the Monk level alone', async () => {
-    const made = await world();
+    const made = await world(classes(...MONK_2024, FIGHTER));
     const sheet = await made.levels({ name: 'monk', subclass: 'subclass:ascendant dragon|monk|xphb|ftd', level: 5 }, { name: 'fighter', level: 6 });
     expect(sheet.build.features.find(entry => entry.name === 'Breath of the Dragon')?.classId).toBe('monk');
     expect(shown(sheet)['Breath of the Dragon']).toEqual(['2d8']);
@@ -191,7 +202,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
   test.each([
     ['necrotic shroud', ['Healing Hands 3d4', 'Necrotic Shroud DC 11']], ['radiant consumption', ['Healing Hands 3d4']], ['radiant soul', ['Healing Hands 3d4']],
   ] as const)('an MPMM Aasimar with %s shows what that revelation prints', async (name, expected) => {
-    const made = await world();
+    const made = await world(fighterAnd('Aasimar|MPMM'));
     await made.levels({ name: 'fighter', level: 5 });
     expect(numbers(await made.species('species:aasimar|mpmm', revelation(name)))).toEqual(expected);
   });
@@ -202,10 +213,10 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
       { kind: 'dc' as const, label: 'Necrotic Shroud', abilities: ['cha' as const], from: 3 },
     ];
     const soul = revelation('radiant soul');
-    const made = await world({ 'species:aasimar|mpmm': { metadata: { featureValues: values } }, [soul]: { metadata: { featureValues: values } } });
+    const made = await world(fighterAnd('Aasimar|MPMM'), { 'species:aasimar|mpmm': { metadata: { featureValues: values } }, [soul]: { metadata: { featureValues: values } } });
     await made.levels({ name: 'fighter', level: 5 });
     expect(numbers(await made.species('species:aasimar|mpmm', soul))).toContain('Necrotic Shroud DC 11');
-    await made.load(records());
+    await made.reimport();
     const held = await made.read();
     const lineage = held.build.features.find(entry => entry.from?.ref === 'species')!;
     await made.command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: held.revisions.build } }).expect(200);
@@ -217,21 +228,20 @@ describe.skipIf(!existsSync(join(pinnedData, 'races.json')))('feature dice and s
   });
 
   test('a feat\'s DC by "the ability increased" follows the increase the player answered', async () => {
-    const made = await world();
+    const made = await world(feats('Poisoner|XPHB'));
     await made.scores({ int: 14, dex: 18 });
     const sheet = await made.feat('feat:poisoner|xphb', 'poisoner', [picks('ability-1', ['int', 'Intelligence'])]);
     expect(shown(sheet).Poisoner).toEqual([`DC ${8 + 2 + Math.floor((sheet.entity.abilityScores.int - 10) / 2)}`]);
   });
 
   test('Update gives a Fighter from before the values its Second Wind; until then the old sheet saves unchanged', async () => {
-    const pinned = records();
     const old = { 'classFeature:second wind|fighter|xphb|1|xphb': { metadata: {} }, 'species:dragonborn|xphb': { metadata: {} } };
-    const made = await world(old);
+    const made = await world(fighterAnd('Dragonborn|XPHB'), old);
     await made.levels({ name: 'fighter', level: 3 });
     await made.species('species:dragonborn|xphb');
     const { before, after } = await made.unchanged();
     expect([after.build, shown(after)]).toEqual([before.build, {}]);
-    await made.load(pinned);
+    await made.reimport();
     const held = await made.read();
     const feature = held.build.features.find(entry => entry.name === 'Second Wind')!;
     expect(held.catalogStates?.[`feature:${feature.id}`]).toBe('changed');

@@ -3,103 +3,215 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { scheduleOf, type PlannedReminder, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { RosterState, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { currentSlot, scheduledSuccessor, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { countOf, turnLabel } from "../Shared/turnText.js";
-import type { SaveRow } from "./Console/SaveGrid.js";
+import {
+  answer, answerFor, failBlanks, filledIn, isAnswered, matchAnswers, rollFor, settle, type SaveAnswers, type SaveOutcome,
+} from "./Console/saveAnswers.js";
+import type { SaveRow } from "./Console/saveRows.js";
 import { movedTo, reminderKey } from "./Console/scheduleText.js";
+import { turnKey } from "./useTurnMoves.js";
 
-/** A save's result, or what happens to a reminder. `later` sends either to Pending, as no choice does. */
-export type ReviewChoice = SaveResolution["outcome"] | "later" | "done";
-export type TurnSent = boolean | "unsent" | "unanswered";
+/** What happens to a reminder. `later` sends it to Pending, as no choice does. */
+export type ReminderChoice = "done" | "later";
+export type SaveSent = boolean | "unsent" | "unanswered";
 
-interface Shown { board: RosterState; entities: readonly DnD5eEntity[]; reminders: PlannedReminder[]; saves: string[] }
+interface Shown { board: RosterState; entities: readonly DnD5eEntity[]; reminders: PlannedReminder[]; saves: SaveRow[] }
+type Failure = "refused" | "unanswered";
 
-interface Review {
-  /** The turn it would end. Another turn is another review. */
-  turn: string;
-  runId?: string | null;
+interface Work {
   scope: string;
+  runId?: string | null;
+  /** The turn the next advance ends, and how often it had moved by then. Another turn is another review. */
+  turn?: string;
+  moves: number;
+  /** Whose turn that is, for the line that says it is over. */
+  whose: string;
   open: boolean;
-  choices: Record<string, ReviewChoice>;
-  /** The board it was opened on, to say what changed since. */
-  from: Shown;
-  problem?: "refused" | "unanswered";
+  /** The saves answered so far, in the review or in Pending: a check in both has one answer. */
+  answers: SaveAnswers;
+  /** Answers whose check has gone, until the next one is given. */
+  lost: number;
+  choices: Record<string, ReminderChoice>;
+  /** The board the review was opened on, to say what changed since. */
+  from?: Shown;
+  /** What is on its way, and the checks it answers. */
+  sending?: { what: "turn" | "saves"; keys: ReadonlySet<string> };
+  /** `given`: the checks it answered. */
+  problem?: { what: "turn" | "saves"; how: Failure; given: string[] };
+  /** The requests without a reply since the board was last read whole, and how often it had been when the last of them
+   * left. See `unsureOf`. */
+  doubt?: { what: "turn" | "saves"; keys: ReadonlySet<string>; syncs: number; read?: true };
+  /** The turn ended elsewhere while answers waited for it. `unknown`: they were sent and no answer came. */
+  moved?: { whose: string; count: number; how: "unsent" | "sending" | "unknown" };
 }
 
 interface Options {
   enabled: boolean;
   /** The board can be changed and is known to be of this run. Until then nothing is shown and nothing forgotten. */
   ready: boolean;
+  /** A newer board is being read. What is on screen stays as it is until that one is shown. */
+  held: boolean;
+  /** How often the board has been read whole. */
+  syncs: number;
   scope: string;
   runId?: string | null;
   board?: RosterState;
+  /** See `useTurnMoves`. */
+  moves: number;
+  whose: string;
   entities: readonly DnD5eEntity[];
-  saves: SaveRow[];
+  /** Every check, stored or asked for when this turn ends. */
+  rows: SaveRow[];
   reminders: PlannedReminder[];
   busy: boolean;
-  send: (resolutions: SaveResolution[], reminders: ReminderAnswer[]) => Promise<TurnSent>;
+  advance: (resolutions: SaveResolution[], reminders: ReminderAnswer[]) => Promise<SaveSent>;
+  save: (resolutions: SaveResolution[]) => Promise<SaveSent>;
 }
 
-const turnKey = (board: RosterState) => {
-  const { occurrence } = board.roster.schedule;
-  return [board.currentRound, occurrence?.id ?? board.turnGeneration, currentSlot(board)?.id].join("/");
+const isDue = (row: SaveRow) => row.prompt.status === "due";
+const omit = <T,>(record: Readonly<Record<string, T>>, gone: (key: string) => boolean) => {
+  const kept = Object.entries(record).filter(([key]) => !gone(key));
+  return kept.length === Object.keys(record).length ? record : Object.fromEntries(kept);
 };
 
-/** The GM's review of what the next advance passes. It follows the board: a choice stays while its save or reminder
- * is still part of this advance, and goes with it otherwise. Only an accepted advance uses the choices. */
-export function useTurnReview({ enabled, ready, scope, runId, board, entities, saves, reminders, busy, send }: Options) {
-  const [review, setReview] = useState<Review>();
-  const turn = board && turnKey(board);
-  const over = !!review && (!enabled || review.scope !== scope || (ready && (review.turn !== turn ||
-    (review.runId !== undefined && runId !== undefined && review.runId !== runId))));
-  const current = over ? undefined : review;
-  if (over) setReview(undefined);
-  const known = new Set([...saves.map(row => row.identity), ...reminders.map(reminderKey)]);
-  if (current && ready && Object.keys(current.choices).some(key => !known.has(key))) {
-    setReview({ ...current, choices: Object.fromEntries(Object.entries(current.choices).filter(([key]) => known.has(key))) });
+/** The checks that requests without a reply may have settled or put off. Whatever happened to them is not called a loss,
+ * until a board read whole has shown what became of it and the GM has gone on from the line that says so. After that
+ * an answer still there is one like any other. */
+const unsureOf = ({ doubt, problem }: Work) => doubt && (!doubt.read || problem?.how === "unanswered") ? doubt.keys : undefined;
+
+/** Another request without a reply. What an earlier one may have done is still open while no board has been read since. */
+const doubted = (earlier: Work["doubt"], { what, keys, syncs }: NonNullable<Work["doubt"]>): Work["doubt"] => !earlier || earlier.read ? { what, keys, syncs }
+  : { what: earlier.what === "turn" ? "turn" : what, keys: new Set([...earlier.keys, ...keys]), syncs };
+
+/** Carries the work to the board on screen. Returns the same object when nothing about it changes. */
+function follow(work: Work, turn: string, { moves, whose, runId, rows, reminders, syncs }: Options): Work {
+  const unsure = unsureOf(work);
+  const doubt = work.doubt && !work.doubt.read && syncs > work.doubt.syncs ? { ...work.doubt, read: true as const } : work.doubt;
+  if (work.turn === undefined) return { ...work, turn, moves, whose, runId };
+  if (work.turn !== turn || work.moves !== moves) {
+    // The answers belong to the turn that is over. Only one to a stored check that still waits, unchanged, is still an
+    // answer to anything, unless the same turn came back: whatever happened in between was not seen.
+    const stored = new Map(work.turn === turn ? [] : rows.filter(row => !row.projected).map(row => [row.key, row]));
+    const answers = omit(work.answers, key => !stored.has(key) || !isAnswered(answerFor(work.answers, stored.get(key)!)));
+    const ownSaves = work.sending?.what === "saves" ? work.sending.keys : undefined;
+    const count = Object.entries(work.answers).filter(([key, given]) => !(key in answers) && isAnswered(given) && !unsure?.has(key) && !ownSaves?.has(key)).length;
+    const how = work.sending?.what === "turn" ? "sending" : unsure && work.doubt?.what === "turn" ? "unknown" : "unsent";
+    return { scope: work.scope, runId, turn, moves, whose, open: false, answers, lost: 0, choices: {}, sending: work.sending, doubt,
+      problem: work.problem?.what === "saves" ? work.problem : undefined,
+      moved: count || how !== "unsent" ? { whose: work.whose, count, how } : work.moved };
   }
-  const edit = (change: (review: Review) => Partial<Review>) => setReview(latest => latest && { ...latest, ...change(latest) });
+  const own = work.sending?.keys;
+  const matched = matchAnswers(work.answers, rows, unsure);
+  const lost = work.lost + matched.lost.filter(key => !own?.has(key)).length;
+  const planned = new Set(reminders.map(reminderKey));
+  const choices = omit(work.choices, key => !planned.has(key));
+  return matched.answers === work.answers && choices === work.choices && whose === work.whose && lost === work.lost && runId === work.runId && doubt === work.doubt ? work
+    : { ...work, runId, whose, answers: matched.answers, lost, choices, doubt };
+}
+
+/** What the GM has marked but not sent: the saves, in the turn review and in Pending, and the reminders the next advance
+ * passes. It follows the board. A choice stays while its save or reminder is still the same one, and goes with it
+ * otherwise. Only an accepted request uses the choices. */
+export function useTurnReview(options: Options) {
+  const { enabled, ready, held, scope, runId, board, moves, entities, rows, reminders, busy } = options;
+  const fresh = (): Work => ({ scope, runId, moves, whose: "", open: false, answers: {}, lost: 0, choices: {} });
+  const [stored, setWork] = useState(fresh);
+  let work = stored;
+  const turn = board && turnKey(board);
+  const replaced = work.scope !== scope || (!enabled && work.turn !== undefined) ||
+    (ready && work.runId != null && runId != null && work.runId !== runId);
+  if (replaced) work = fresh();
+  if (enabled && ready && !held && turn !== undefined) work = follow(work, turn, options);
+  if (work !== stored) setWork(work);
+
+  const due = rows.filter(isDue), pending = rows.filter(row => !row.projected);
+  /** Every change by hand answers what was last said about the work. */
+  const edit = (change: (work: Work) => Partial<Work>) =>
+    setWork(latest => ({ ...latest, problem: undefined, moved: undefined, lost: 0, ...change(latest) }));
+  const mark = (change: (answers: SaveAnswers) => SaveAnswers) => edit(latest => ({ answers: change(latest.answers) }));
 
   const open = () => {
-    if (!enabled || !ready || !board || turn === undefined || busy) return;
-    const from = { board, entities, reminders, saves: saves.map(row => row.identity) };
-    setReview({ turn, runId, scope, open: true, choices: current?.choices ?? {}, from });
+    if (!enabled || !ready || !board || busy) return;
+    edit(() => ({ open: true, from: { board, entities, reminders, saves: due } }));
   };
-  const close = () => edit(() => ({ open: false, problem: undefined }));
 
-  async function submit(all?: "later" | "done") {
-    if (!current || busy) return;
-    const chosen = (key: string) => all ?? current.choices[key];
-    const resolutions = saves.flatMap(({ identity, prompt }): SaveResolution[] => {
-      const outcome = current.choices[identity];
-      return outcome && outcome !== "later" && outcome !== "done" ? [{ pendingId: prompt.id, revision: prompt.revision, outcome }] : [];
+  async function send(what: "turn" | "saves", answered: SaveRow[], request: () => Promise<SaveSent>) {
+    const keys = new Set(answered.map(({ key }) => key));
+    const given = answered.filter(row => isAnswered(answerFor(work.answers, row))).map(({ key }) => key);
+    setWork(latest => ({ ...latest, sending: { what, keys }, problem: undefined, moved: undefined, doubt: latest.doubt?.read ? undefined : latest.doubt }));
+    const sent = await request();
+    setWork(latest => {
+      const { moved, ...rest } = { ...latest, sending: undefined };
+      const over = moved?.how === "sending";
+      if (sent === true) {
+        return { ...rest, ...(!over && { moved }), answers: omit(latest.answers, key => keys.has(key)),
+          // Once the turn has moved, what is open now belongs to the next one.
+          ...(what === "turn" && !over && { open: false, choices: {}, from: undefined }) };
+      }
+      const how = sent === "unanswered" ? "unanswered" : "refused";
+      if (over) return { ...rest, ...((moved.count > 0 || how === "unanswered") && { moved: { ...moved, how: how === "unanswered" ? "unknown" : "unsent" } }) };
+      return { ...rest, moved, ...(how === "unanswered" && { doubt: doubted(latest.doubt, { what, keys, syncs: options.syncs }),
+        // What changed meanwhile may have been put off by this very request.
+        answers: omit(latest.answers, key => keys.has(key) && !!latest.answers[key].changed) }), ...(sent !== "unsent" && { problem: { what, how, given } }) };
     });
-    const sent = await send(resolutions, reminders.map(item => ({ reminderId: item.reminderId, round: item.round, revision: item.revision,
-      ...(chosen(reminderKey(item)) === "done" && { done: true as const }) })));
-    if (sent === true) setReview(latest => latest?.turn === current.turn ? undefined : latest);
-    else if (sent !== "unsent") edit(() => ({ problem: sent === "unanswered" ? "unanswered" : "refused" }));
   }
 
-  const view = current?.open && ready && board ? {
-    saves, reminders, board, entities, busy, problem: current.problem, choices: current.choices,
-    changes: changesSince(current.from, { board, entities, reminders, saves: saves.map(row => row.identity) }),
-    choose: (keys: string[], choice?: ReviewChoice) => edit(latest => {
-      const choices = { ...latest.choices };
-      for (const key of keys) {
-        if (choice) choices[key] = choice;
-        else delete choices[key];
-      }
-      return { choices, problem: undefined };
-    }),
-    submit: (all?: "later" | "done") => void submit(all), close,
+  function submit(all?: ReminderChoice) {
+    if (busy) return;
+    void send("turn", due, () => options.advance(settle(work.answers, due).resolutions, reminders.map(item => ({
+      reminderId: item.reminderId, round: item.round, revision: item.revision,
+      ...((all ?? work.choices[reminderKey(item)]) === "done" && { done: true as const }) }))));
+  }
+  function save() {
+    const { canceled, resolutions, later, invalid } = settle(work.answers, pending);
+    const deferred = later.filter(isDue).map(({ prompt }): SaveResolution => ({ pendingId: prompt.id, revision: prompt.revision, outcome: "defer" }));
+    const all = [...resolutions, ...deferred], ids = new Set(all.map(({ pendingId }) => pendingId));
+    if (busy || invalid || !all.length) return;
+    // A canceled check goes with the failure before it, and so does an answer it had.
+    void send("saves", pending.filter(({ key, prompt }) => ids.has(prompt.id) || canceled.has(key)), () => options.save(all));
+  }
+
+  const marks: SaveMarks = {
+    answers: work.answers, busy, lost: work.lost,
+    choose: (chosen, outcome) => mark(answers => answer(answers, chosen, outcome)),
+    roll: (row, text) => mark(answers => rollFor(answers, row, text)),
+    fill: chosen => mark(answers => failBlanks(answers, chosen)),
+    unfill: chosen => mark(answers => answer(answers, filledIn(answers, chosen))),
+  };
+  const kept = !work.problem?.given.some(key => !isAnswered(work.answers[key]));
+  const view = work.open && work.from && ready && board ? {
+    saves: due, marks, reminders, board, entities, busy, problem: work.problem?.what === "turn" ? work.problem.how : undefined, kept, choices: work.choices,
+    changes: changesSince(work.from, { board, entities, reminders, saves: due }, work.lost),
+    choose: (key: string, choice?: ReminderChoice) => edit(latest => ({
+      choices: choice ? { ...latest.choices, [key]: choice } : omit(latest.choices, other => other === key) })),
+    submit, close: () => edit(() => ({ open: false })),
   } : undefined;
-  return { open, view };
+  return {
+    open, view,
+    pending: { rows: pending, marks, save, sending: work.sending?.what === "saves", problem: work.problem?.what === "saves" ? work.problem.how : undefined, kept },
+    moved: work.moved && work.moved.how !== "sending" ? movedText({ ...work.moved, how: work.moved.how }) : undefined,
+    dismissMoved: () => setWork(({ moved: _, ...rest }) => rest),
+  };
+}
+
+/** The answers given so far, and what can be done with them, for every list that shows a save to the GM. */
+export interface SaveMarks {
+  answers: SaveAnswers;
+  busy: boolean;
+  /** How many answers went with a check that is gone. */
+  lost: number;
+  choose: (rows: SaveRow[], outcome?: SaveOutcome) => void;
+  roll: (row: SaveRow, text: string) => void;
+  fill: (rows: SaveRow[]) => void;
+  unfill: (rows: SaveRow[]) => void;
 }
 
 export type TurnReviewView = NonNullable<ReturnType<typeof useTurnReview>["view"]>;
 
 /** What moved between the board the review was opened on and this one, as far as it matters to this advance. */
-function changesSince(from: Shown, now: Shown): string[] {
+function changesSince(from: Shown, now: Shown, lost: number): string[] {
   const lines: string[] = [];
   const name = ({ board, entities }: Shown, slot: TurnSlot) => turnLabel(board.roster.groups, entities, slot.id, slot.memberIds);
   const [before, after] = [from, now].map(({ board }) => scheduledSuccessor(board));
@@ -126,10 +238,24 @@ function changesSince(from: Shown, now: Shown): string[] {
   }
   const added = now.reminders.filter(item => !old.has(reminderKey(item)));
   if (added.length) lines.push(added.length === 1 ? `“${added[0].text}” now comes up here.` : `${added.length} more reminders now come up here.`);
-  const saves = now.saves.filter(key => !from.saves.includes(key)).length;
-  const gone = from.saves.filter(key => !now.saves.includes(key)).length;
-  if (saves || gone) lines.push(saves ? "The saves changed. Check them again." : gone === 1 ? "A save was settled or changed." : `${gone} saves were settled or changed.`);
+  const was = new Map(from.saves.map(row => [row.key, row.signature])), current = new Map(now.saves.map(row => [row.key, row.signature]));
+  const count = (keys: Iterable<[string, string]>, test: (key: string, signature: string) => boolean) => [...keys].filter(one => test(...one)).length;
+  const say = (n: number, one: string, many: string) => { if (n) lines.push(n === 1 ? one : `${n} ${many}`); };
+  say(count(current, key => !was.has(key)), "A save was added. It has no answer yet.", "saves were added. They have no answer yet.");
+  say(count(current, (key, signature) => was.has(key) && was.get(key) !== signature), "A save changed. Check it again.", "saves changed. Check them again.");
+  say(count(was, key => !current.has(key)), "A save was settled or is gone.", "saves were settled or are gone.");
+  if (lost) lines.push(lostText(lost));
   return lines;
 }
 
 const sharedVerb = (slot: TurnSlot) => slot.memberIds.length > 1 ? "act" : "acts";
+
+export const lostText = (lost: number) => lost === 1 ? "One answer went with its save. Nothing was sent for it."
+  : `${lost} answers went with their saves. Nothing was sent for them.`;
+
+/** One line for answers that waited for a turn which is over. It names the turn as this viewer may read it. */
+export function movedText({ whose, count, how }: { whose: string; count?: number; how: "unsent" | "unknown" }) {
+  const turn = whose ? `${possessive(whose)} turn` : "The turn";
+  if (how === "unknown") return `${turn} moved on, and no answer came for it. Activity shows what was saved.`;
+  return `${turn} moved on. ${count === undefined ? "Your marked saves were" : count === 1 ? "One marked save was" : `${count} marked saves were`} not sent.`;
+}

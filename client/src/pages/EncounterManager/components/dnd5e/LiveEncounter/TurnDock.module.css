@@ -283,6 +283,13 @@
   flex: 1 1 12rem;
 }
 
+/* The answers of one check stay together, under its name where both do not fit in one line. */
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .line small {
   color: var(--text-secondary);
 }

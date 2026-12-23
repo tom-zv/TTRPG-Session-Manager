@@ -8,6 +8,8 @@ import type { DnD5eEntityDetails } from "./entity.js";
 import { resolveAcquirePlan } from "./pcAcquire/plan.js";
 import { applyAcquireLines } from "./pcAcquire/apply.js";
 import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
+import { pcHeldSpellUse, pcSpellUseMark, pcSpellUsePayments } from "./pcFeatSpellSlot.js";
+import { pcSpellMark } from "./pcSpellGrants.js";
 import { recoverPcInitiative } from "./pcInitiativeRecovery.js";
 import { recoveryOffers } from "./pcRecoveryOffers.js";
 import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand, type PcCommandResult } from "./pcResources.js";
@@ -1393,4 +1395,13 @@ describe("uses without a limit (2014 Rage at 20, character-rules C4-3)", () => {
     const short = rest("short");
     expect(short.ok && (short.change.play ?? { spent: { [rages]: 6 } }).spent).toEqual({ [rages]: 6 });
   });
+});
+
+test("a feat's one use casts each of its spells at the level that follows the character's", () => {
+  const origin = { name: "Genie Magic", catalogId: 7, applied: [pcSpellUseMark({ resourceKey: "wish-magic", castLevelAt: [1, 11, 17] }),
+    pcSpellMark("grease" as PcSpellId, "grease-line", 0)] };
+  const use = pcHeldSpellUse(origin.applied[0], origin)!;
+  const build = { pools: [{ id: "wish", resourceKey: "wish-magic", source: { name: "Genie Magic", catalogId: 7 } }] } as unknown as PcBuild;
+  expect([1, 10, 11, 16, 17, 20].map(level => pcSpellUsePayments(build, [use], level).get("grease" as PcSpellId)?.castLevel)).toEqual([1, 1, 2, 2, 3, 3]);
+  expect(pcSpellUsePayments({ pools: [] } as unknown as PcBuild, [use], 5).size).toBe(0);
 });

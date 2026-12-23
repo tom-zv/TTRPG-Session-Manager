@@ -5,6 +5,7 @@ import type { PcSheetLayout } from "../usePcSheetLayout.js";
 import { AcquiredReader } from "./AcquiredReader.js";
 import { AddMenu } from "./AddMenu.js";
 import { CatalogDriftNotice } from "./CatalogDriftNotice.js";
+import { OriginTextOffer } from "./OriginTextOffer.js";
 
 export type FeaturesTabProps = {
   layout: PcSheetLayout;
@@ -30,6 +31,7 @@ export function FeaturesTab({ layout, focus, onFocusChange }: FeaturesTabProps) 
   return (
     <>
       <CatalogDriftNotice />
+      <OriginTextOffer />
       <AcquiredReader
       layout={layout}
       focusFeatureId={selection && selection.under === hostFeatureId ? selection.featureId : hostFeatureId}

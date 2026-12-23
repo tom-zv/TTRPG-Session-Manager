@@ -2,6 +2,8 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
+import { pcFeatSpellSlotMark } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
+import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcCommandOutcome } from "../adapter.js";
 import { boundNeris, emptyCaster, NERIS_IDS, nerisVoss, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
@@ -729,6 +731,28 @@ describe("a granted spell's payment flags reach the cast popup (12, step 10)", (
     const again = labels(await cast(user));
     expect(again.some(label => /^Magic Initiate free cast/.test(label))).toBe(false);
     expect(again.some(label => /^Level 1 slot/.test(label))).toBe(true);
+  });
+
+  test("a feat's own slot is offered to the spells it covers, at its level, and paid from its counter", async () => {
+    const user = userEvent.setup();
+    const base = granted({ withSlot: true, ritual: false });
+    const sheet = reprojectSheet(base, { build: {
+      ...base.build,
+      features: [...base.build.features, {
+        id: "potent" as PcFeatureId, name: "Potent Dragonmark", category: "feat", choices: [], paragraphs: [],
+        source: { name: "Potent Dragonmark", catalogId: 99,
+          applied: [pcFeatSpellSlotMark("dragonmark-slot", []), pcSpellMark(NERIS_IDS.findFamiliar, "familiar")] },
+      }],
+      pools: [...base.build.pools, {
+        id: "potent-slot" as PcManualPoolId, label: "Potent Dragonmark slot", resourceKey: "dragonmark-slot",
+        source: { name: "Potent Dragonmark", catalogId: 99 }, capacity: 0, scaling: { kind: "fixed", amount: 1 },
+        recovery: [{ on: "short", kind: "all" }],
+      }],
+    } });
+    const level = sheet.calculated.pools.find(pool => pool.id === "potent-slot")!.slotLevel;
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet });
+    await user.click(castChoices(await cast(user)).find(button => button.textContent?.startsWith(`Potent Dragonmark slot (level ${level})`))!);
+    await waitFor(() => expect(recorder.runs).toMatchObject([{ kind: "cast", payment: { kind: "slot", poolId: "potent-slot" } }]));
   });
 
   test("a grant without slot permission offers its free use alone, and nothing once it is spent", async () => {

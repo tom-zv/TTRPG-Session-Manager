@@ -1,6 +1,7 @@
 import type { PcCatalogChoice, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcSkill } from "shared/DTO/pcSheets/types.js";
-import { PC_LIMITS, PC_SKILL_ABILITIES } from "./pcSheet.js";
+import { PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark } from "./pcSheet.js";
+import { pcEffectOwners } from "./pcVitals.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
 
 // ─── Training identities ──────────────────────────────────────────────────────
@@ -98,6 +99,19 @@ export function pcValueIdentity(value: Pick<PcCatalogValue, "value" | "category"
   return fallback ? pcTrainingIdentity(fallback, value.value || value.label) : undefined;
 }
 
+/**
+ * The identity a typed pick's label names when it is not the one its key names. The sheet's list holds the label, so a
+ * pick stored under an ID the label does not spell (an older catalog's `tool:anyartisanstool`, "Any Artisans Tool") is
+ * released by this one too.
+ */
+export function pcPickLabelIdentity({ key, label }: { key: string; label: string }): string | undefined {
+  const typed = /^(tool|language|weapon|armor):(.+)$/.exec(key);
+  if (!typed) return undefined;
+  const category = typed[1] as PcTrainingCategory;
+  const identity = pcTrainingIdentity(category, label);
+  return identity === pcTrainingIdentity(category, typed[2]) ? undefined : identity;
+}
+
 /** The identity of a held training entry as the sheet stores it (a name in one of the lists). */
 export const pcHeldIdentity = (list: PcTrainingList, name: string): string => {
   const category = (Object.entries(PC_TRAINING_LISTS) as [PcTrainingCategory, PcTrainingList][]).find(([, entry]) => entry === list)![0];
@@ -116,6 +130,16 @@ export function pcHoldsTraining(build: PcBuild, category: PcTrainingCategory, ke
   }
   const identity = pcTrainingIdentity(category, key);
   return build.training[PC_TRAINING_LISTS[category]].some(name => pcTrainingIdentity(category, name) === identity);
+}
+
+/**
+ * The tools of the character's list a check doubles Proficiency Bonus for: the ones raised by name, or every one of them
+ * while a held owner says so (`effect.toolExpertise`).
+ */
+export function pcExpertTools(build: PcBuild): Set<string> {
+  const all = pcEffectOwners(build).some(({ origin }) => origin.applied?.includes(pcEffectMark("toolExpertise", "all")));
+  const raised = new Set(build.toolExpertise?.map(name => pcTrainingIdentity("tool", name)));
+  return new Set(build.training.tools.filter(name => all || raised.has(pcTrainingIdentity("tool", name))));
 }
 
 /** Whether the build holds Expertise in this skill or tool. */

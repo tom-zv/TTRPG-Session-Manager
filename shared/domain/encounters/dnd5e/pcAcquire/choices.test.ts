@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcObsoleteGrantMarks, pcPriorRanks, pcWithCarriedRanks, pcWithShareMarks } from "./marks.js";
-import { pcAcquireChoices, pcExpertiseSkills, pcOpenSubstitutes, pcSubstitutesForReview } from "./choices.js";
+import { pcAcquireChoices, pcDoubledSkills, pcExpertiseSkills, pcOpenSubstitutes, pcSubstitutesForReview } from "./choices.js";
 import { pcBuildOrigin, pcCatalogOrigin } from "./origins.js";
 import { resolveAcquirePlan, pcTrainingClaims } from "./plan.js";
 import { refreshPcOrigin } from "./refresh.js";
@@ -392,5 +392,44 @@ describe("a feat that follows a held Magic Initiate", () => {
     const open = [lists, ["int", "wis", "cha"]];
     expect(offered(holding([alert, undefined]))).toEqual(open);
     expect(offered(both, undefined, new Map())).toEqual(open);
+  });
+});
+
+describe("a skill pick that upgrades, and Expertise a fixed grant already gave", () => {
+  const skills = ["arcana", "history"].map(value => ({ value, label: value }));
+  const keen = option(300, "feat", "Keen Mind", { choices: [{ kind: "skill", key: "skill-1", label: "Skill", count: 1, upgrade: true, values: skills }] });
+  const sage = option(301, "feat", "Sage", { metadata: { proficiencies: [{ kind: "skill", value: "history", label: "History", rank: "expertise" }] } });
+  const studied = option(302, "feat", "Studied", { choices: [{ kind: "expertise", key: "raise", label: "Expertise", count: 1, values: skills }] });
+  const pick = (rank?: "expertise"): PcFeatureChoice[] => [{ key: "skill-1", ...(rank ? { rank } : {}), selections: [{ key: "arcana", label: "arcana" }] }];
+  const taken = (build: PcBuild) => acquire(keen, build, { selections: pick(), featureId: "keen" as PcFeatureId }).build.skills.arcana?.rank;
+  const trained = (patch: PcBuild["skills"]) => withClass(classOf(), { skills: patch });
+
+  test("an untrained pick becomes proficient, a proficient one gets Expertise instead", () => {
+    expect(taken(trained({}))).toBe("proficient");
+    expect(taken(trained({ arcana: { rank: "proficient" } }))).toBe("expertise");
+  });
+
+  test("a stored answer claims what it was taken as, however the skill stands now", () => {
+    const claims = (rank?: "expertise") => {
+      const build = withClass(classOf(), {
+        skills: { arcana: { rank: "expertise" } },
+        features: [{ id: "keen" as PcFeatureId, name: "Keen Mind", category: "feat", paragraphs: [], source: { name: "Keen Mind", catalogId: 300 }, choices: pick(rank) }],
+      });
+      return [...pcTrainingClaims(build, new Map([[300, keen]])).identities];
+    };
+    expect(claims("expertise")).toEqual(["expertise.skill:arcana"]);
+    expect(claims()).toEqual(["skill:arcana"]);
+  });
+
+  test("an Expertise choice leaves out a skill a held option's grant already doubled, and keeps one doubled by hand", () => {
+    const build = withClass(classOf(), {
+      skills: { history: { rank: "expertise" }, arcana: { rank: "expertise" } },
+      features: [{ id: "sage" as PcFeatureId, name: "Sage", category: "feat", paragraphs: [], source: { name: "Sage", catalogId: 301 }, choices: [] }],
+    });
+    const options = new Map([[301, sage]]);
+    expect([...pcDoubledSkills(build, options)]).toEqual(["history"]);
+    const offered = (key: string) => resolveAcquirePlan(studied, { build, entity, characterLevel: 3, doubled: pcDoubledSkills(build, options),
+      selections: [{ key: "raise", selections: [{ key, label: key }] }] }).lines.some(line => line.apply?.kind === "skill" && line.apply.rank === "expertise" && line.apply.skill === key);
+    expect([offered("history"), offered("arcana")]).toEqual([false, true]);
   });
 });

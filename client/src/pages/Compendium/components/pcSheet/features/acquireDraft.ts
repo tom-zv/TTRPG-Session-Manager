@@ -14,7 +14,7 @@ import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/o
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcDefaultPackage, pcHeldFeatSources, pcSameListPicks, pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import {
-  pcAcquireChoices, pcGrantedPackages, pcExpertiseOffers, pcExpertiseSkillOf, pcExpertiseSkills,
+  pcAcquireChoices, pcGrantedPackages, pcExpertiseOffers, pcExpertiseSkillOf, pcDoubledSkills, pcExpertiseSkills,
 } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcAcquireEntity } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcAbilityIssue } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
@@ -30,7 +30,7 @@ import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/appl
 import { poolCapacity, poolUnlimited } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcAwaitsAbility, pcHeldPoolRule, pcPoolRuleMark, pcRuledPools } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
 import { isPcMasteryChoice, pcMasteryOwnerIds, pcMasteryTaken } from "shared/domain/encounters/dnd5e/pcMastery.js";
-import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { pcHoldsTraining, pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import {
   calculatePcSheet, initialPcPlayState, isPcManualPoolId, PC_LIMITS, pcGrantedEffects, pcJackOfAllTrades,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -296,7 +296,7 @@ function planAcquire(
     const claims = pcTrainingClaims(next, catalog.options);
     const ranks = pcPriorRanks(pcTrainingOwners(held).map(owner => owner.origin));
     return {
-      build: pcWithoutReleasedTraining(next, was.certain, claims.incomplete ? undefined : claims.identities, ranks),
+      build: pcWithoutReleasedTraining(next, was.certain, claims.incomplete ? undefined : claims.identities, ranks, claims.upgraded),
       ...(goneUnread || claims.incomplete ? { unsure: identity => !claims.identities.has(identity) && (goneUnread || was.certain.has(identity)) } : {}),
     };
   };
@@ -376,6 +376,16 @@ function planAcquire(
         drafts.push(draftedPackage);
       }
     }
+    // A cantrip the text says you know until you exchange it starts the question (XPHB p189). One taken already is left alone.
+    // That printing only: with it hidden, filtered or not imported nothing is preselected and the question says so (D3).
+    const missingDefaults = new Set<string>();
+    for (const choice of taken || base.defaults === false ? [] : option.choices) {
+      if (choice.kind !== "spell" || !choice.startsAs || !base.cantrips || typed[choice.key] || feature?.choices.some(entry => entry.key === choice.key)) continue;
+      const { name, source } = choice.startsAs;
+      const spell = base.cantrips.find(entry => entry.name === name && entry.source === source);
+      if (spell) typed[choice.key] = { picks: [{ key: `new-spell-${spell.id}`, label: spell.name, spellId: spell.id }], dirty: true, fallback: true };
+      else missingDefaults.add(choice.key);
+    }
     // A pick that follows another feature's saved answer is made by it, for a feature taken now or when that answer moves.
     const followed = fresh || item.following ? pcFollowedPicks(option, build, feature?.classId ?? classId) : new Map<string, never>();
     for (const [key, target] of followed) {
@@ -387,7 +397,7 @@ function planAcquire(
       if (feature?.choices.find(answer => answer.key === key)?.selections[0]?.key === alternative.key) delete typed[key];
       else typed[key] = { picks: [alternative], dirty: true, fallback: true };
     }
-    const reachedWith = (drafted?: PcFeatureChoice[], lineages?: readonly number[]) => askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted, lineages },
+    const reachedWith = (drafted?: PcFeatureChoice[], lineages?: readonly number[]) => askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted, lineages, taking: !taken },
       pcAcquireChoices(option, { build, classId, featureId, characterLevel, options: catalog.options, selections: drafted, lineages })).choices
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     // A package or lineage drafted here decides which choices are asked (14b): the questions are read again with it.
@@ -412,7 +422,7 @@ function planAcquire(
     const { choices: given, errors } = choicesFromDrafts(reached, typed);
     const selections = given.length > 0 ? pcAskedAnswers(option, answersMerged(feature?.choices ?? [], given)) : undefined;
     // A substitute kept after its trigger went is asked again, as a row to look at, though it is answered (09-R3).
-    const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections, lineages }, reached);
+    const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections, lineages, taking: !taken }, reached);
     const asked = reached.filter(choice => !item.only && !followed.has(choice.key)).filter(choice => fresh || item.editing || !isAnswered(choice) || review.includes(choice.key));
     let dropped: UnsureTraining | undefined;
     const featuresBefore = build.features;
@@ -454,7 +464,15 @@ function planAcquire(
       needed.add(pickId);
       if (!catalog.options.has(pickId) && !catalog.failed.has(pickId)) loading = true;
     }
-    const context = { build, entity, classId, featureId, characterLevel, selections, saved, options: catalog.options, lineages, leftOut: base.leftOut };
+    // Expertise is not offered again on a skill a held option already doubled: read the owners that say so.
+    if (option.choices.some(choice => choice.kind === "expertise")) {
+      for (const ownerId of pcTrainingOwnerIds(build)) {
+        needed.add(ownerId);
+        if (!catalog.options.has(ownerId) && !catalog.failed.has(ownerId)) loading = true;
+      }
+    }
+    const context = { build, entity, classId, featureId, characterLevel, selections, saved, options: catalog.options, lineages, leftOut: base.leftOut, taking: !taken,
+      doubled: pcDoubledSkills(build, catalog.options) };
     const ownLine = `${option.id}:feature:${option.id}`;
     const owningClassId = (featureId ? feature?.classId : undefined) ?? classId;
     const lines = resolveAcquirePlan(option, context).lines.filter(line => line.key !== ownLine && (item.only?.includes(line.key) ?? true)).map((line): AcquireLineView => {
@@ -506,6 +524,7 @@ function planAcquire(
     for (const choice of reached) {
       if (choice.kind !== "expertise") continue;
       const eligible = pcExpertiseSkills(build, owner, [choice.key, ...planned.map(answer => answer.key)], givenHere);
+      pcDoubledSkills(build, catalog.options).forEach(skill => eligible.delete(skill));
       reserved.forEach(skill => eligible.delete(skill));
       for (const pick of planned.find(answer => answer.key === choice.key)?.selections ?? []) {
         const skill = pcExpertiseSkillOf(pick.key);
@@ -543,6 +562,9 @@ function planAcquire(
       const own = heldAnswers?.find(answer => answer.key === choice.key)?.selections.map(pick => pick.key) ?? [];
       // A typed value (`skill:stealth`, `tool:thieves-tools`) is offered as the plan judges it.
       const offers = (key: string) => {
+        // A skill the saved answer raised stays its own pick while it is held, though a fixed grant doubles it too.
+        const skill = pcExpertiseSkillOf(key);
+        if (own.includes(key) && skill && pcHoldsTraining(build, "skill", skill)) return true;
         const value = choice.values.find(entry => entry.value === key);
         return value ? pcExpertiseOffers(value, eligible, build, toolsHere, own) : eligible.has(key as PcSkill);
       };
@@ -556,7 +578,8 @@ function planAcquire(
     const gone = () => featuresBefore.filter(entry => !build.features.some(kept => kept.id === entry.id)).map(entry => entry.name);
     const node: AcquireNode = {
       id, option, removes: gone(), depth, ...(depth > 0 && feature ? { ownerId: feature.id } : {}), fresh, lines, errors, review, given,
-      choices: offered.filter(choice => !earlierQuestions.has(choice.key)), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)), reached: offered,
+      choices: offered.filter(choice => !earlierQuestions.has(choice.key))
+        .map(choice => missingDefaults.has(choice.key) ? { ...choice, missingDefault: true } : choice), earlierChoices: offered.filter(choice => earlierQuestions.has(choice.key)), reached: offered,
       drafts: {
         // A half-answered typed training choice starts from the values it still holds, one per line.
         ...Object.fromEntries(Object.entries(item.partial ?? {}).map(([key, picks]) => [key, manualKeys.has(key) ? { picks: [], text: picks.map(pick => pick.label).join("\n") } : { picks }])),

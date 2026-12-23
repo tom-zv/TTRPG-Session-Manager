@@ -26,6 +26,7 @@ import { BuildStatusScope } from "../build/BuildStatusScope.js";
 import { BuildChip } from "../build/BuildChip.js";
 import { BuildView, SHEET_SCREEN_SELECTOR } from "../build/BuildView.js";
 import { useCompendiumPcCatalog } from "./compendiumBindings.js";
+import type { KeptDraft } from "./keptDraft.js";
 import styles from "./PcSheetHost.module.css";
 
 export type PcSheetNavigation = {
@@ -35,6 +36,8 @@ export type PcSheetNavigation = {
   leaveGuard?: RefObject<LeaveGuard | null>;
   /** The open build editor reports whether leaving it needs `leaveGuard`, for URL changes. */
   onBuildGuardedChange?: (guarded: boolean) => void;
+  /** The browser reports the unsaved Details draft it stores, also while the editor is unmounted. */
+  onDraftKept?: (draft: KeptDraft | null) => void;
 };
 
 type PcSheetHostProps = PcSheetNavigation & {

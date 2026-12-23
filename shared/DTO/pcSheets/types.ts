@@ -231,7 +231,7 @@ export interface PcFeatureChoice {
   key: string;
   /** weightedAbility: the chosen distribution, whose ordered weights the selections take. */
   distribution?: number[];
-  /** An `expertise` choice's answer: its skills were proficient already and got Expertise, so it gives no proficiency. */
+  /** An `expertise` choice's answer, and an `upgrade` skill pick that was proficient already: it got Expertise, so it gives no proficiency. */
   rank?: "expertise";
   /**
    * A skill or proficiency choice's answer with untyped picks: the destination the server accepted them into, so a
@@ -478,6 +478,8 @@ export interface PcBuild {
    * the invocation is gone, so it can name none of the build's attacks.
    */
   pactWeaponId?: PcAttackId;
+  /** The attack the player marked as the Monk's dedicated weapon (TCE p48), kept and ignored in the same way. */
+  dedicatedWeaponId?: PcAttackId;
   skills: Partial<Record<PcSkill, PcModifierInput>>;
   saves: Partial<Record<PcAbility, PcModifierInput>>;
   /**
@@ -572,6 +574,8 @@ export interface PcPoolView {
   spent: number;
   /** Uses without a limit (`unlimitedFrom`): nothing is counted, and the stored count waits for a level below it. */
   unlimited?: true;
+  /** A counter a feat adds as a spell slot (`slotLevel`): the only spells it casts. */
+  slotFor?: PcSpellId[];
   /**
    * An item spell's uses spent before its effect was linked to the spell's ID, under the spell's name.
    * Counted while `id` holds no count; any write to the pool clears it.
@@ -628,7 +632,10 @@ export interface PcCalculatedSheet {
   /** Attacks one Attack action gives with any weapon, 1 without a feature that says more. */
   attacksPerAction: number;
   /** Only with a feature that gives the pact weapon its own number. `attackId`: the marked attack, while it can be made. */
-  pactWeapon?: { attacks?: number; attackId?: PcAttackId };
+  /** `hexOffered`: the mark is Hex Warrior's alone, and these are the attacks that may take it. */
+  pactWeapon?: { attacks?: number; attackId?: PcAttackId; hexOffered?: PcAttackId[] };
+  /** Present while a feature gives the mark: the attacks that may take it, and the one it counts on now. */
+  dedicatedWeapon?: { offered: PcAttackId[]; attackId?: PcAttackId };
   itemModifiers: PcItemModifier[];
   itemSpells: PcItemSpellSource[];
   /** The stat block's speeds and defenses with those of items. The stat block itself never holds item effects on them. */
@@ -846,6 +853,8 @@ export interface PcBuildSave {
    * save under lock would unprepare others, it is refused as stale and nothing changes. Absent: the save is not checked.
    */
   unprepared?: PcSpellId[];
+  /** Adds the printed text of the species and background the build links and shows no entry for, as its players read it. */
+  originTexts?: true;
 }
 
 interface PcRestSelection {

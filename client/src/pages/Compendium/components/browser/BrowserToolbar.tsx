@@ -1,6 +1,6 @@
 import React, { useCallback, useContext, useId, useRef } from "react";
 import { FiSliders } from "react-icons/fi";
-import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { useKeyboardShortcuts, useShortcutRegistrySnapshot } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import { useBrowserChrome } from "./BrowserChrome.js";
 import { BrowserActiveContext } from "./BrowserLayout.js";
@@ -59,6 +59,8 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   actions,
 }) => {
   const { condensed, setMode } = useBrowserChrome();
+  // Only a GM has quick open, which then holds Ctrl+K.
+  const quickOpen = useShortcutRegistrySnapshot().groups.some(group => group.id === "quick-open");
   const isActive = useContext(BrowserActiveContext);
   const trayId = useId();
   const internalSearchRef = useRef<HTMLInputElement | null>(null);
@@ -79,7 +81,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
     shortcuts: [
       {
         id: "compendium-search",
-        bindings: [{ key: "/" }, { key: "k", ctrlOrMeta: true, allowInInput: true }],
+        bindings: quickOpen ? [{ key: "/" }] : [{ key: "/" }, { key: "k", ctrlOrMeta: true, allowInInput: true }],
         label: "Focus search",
         section: "view",
         action: () => {

@@ -757,8 +757,9 @@ describe("a held substitute is read again as answered, and only as saved (catalo
   });
 
   test("an answer only drafted here, and a second copy's repeat of the first's, are not replayed", () => {
-    // Held, but never answered: the trained tool cannot be drafted as its replacement.
-    const unanswered: PcBuild = { ...saved, features: [copy("feat-1", [])] };
+    // Held, but never answered: the trained tool cannot be drafted as its replacement. Its mark says the tool was held before.
+    const unmarked = copy("feat-1", []);
+    const unanswered: PcBuild = { ...saved, features: [{ ...unmarked, source: { ...unmarked.source, applied: ["prior.training:tool.smith's tools"] } }] };
     const first = previewAcquire({ build: unanswered, entity: emptyCaster.entity }, [item], drafted(`${trades.id}@feat-1`, leather), catalog);
     expect(open(first.nodes)).toHaveLength(1);
     const second = previewAcquire(
@@ -1098,4 +1099,44 @@ test("a background's feat starts on the one package the background leaves it, an
   };
   expect(asked(["cleric"])).toEqual(["cleric"]);
   expect(asked(["cleric", "druid"])).toBeUndefined();
+});
+
+test("a cantrip question that starts on a printed cantrip is answered with it until the player picks another or clears it", () => {
+  const lineage: PcCatalogOptionDetail = { ...skillExpert, id: 91, kind: "lineage", name: "High Elf", choices: [
+    { key: "cantrip", label: "Cantrip", kind: "spell", count: 1, startsAs: { name: "Prestidigitation", source: "XPHB" }, filter: { levels: [0], classes: ["Wizard"] } },
+  ] };
+  const cantrips = [{ id: 7, name: "Prestidigitation", source: "PHB" }, { id: 8, name: "Prestidigitation", source: "XPHB" }];
+  const picked = (drafted?: AcquireAnswers["choices"][string], held?: boolean) => previewAcquire({
+    build: held ? { ...build, species: { name: lineage.name, catalogId: 91, choices: [] } } : build, entity: emptyCaster.entity, cantrips,
+    ...(held ? { previous: { ...build, species: { name: lineage.name, catalogId: 91, choices: [] } } } : {}),
+  }, [{ optionId: 91 }], { ticks: {}, choices: drafted ? { "91": drafted } : {} }, { options: new Map([[91, lineage]]), failed: new Set() })
+    .nodes[0].drafts.cantrip?.picks.map(pick => pick.spellId) ?? [];
+  expect(picked()).toEqual([8]);
+  expect(picked({ cantrip: { picks: [{ key: "new-spell-3", label: "Fire Bolt", spellId: 3 }], dirty: true } })).toEqual([3]);
+  expect(picked({ cantrip: { picks: [], dirty: true } })).toEqual([]);
+
+  // Another printing or a homebrew spell of the name is not that cantrip: the question is open and says so.
+  const node = (visible: typeof cantrips) => previewAcquire({ build, entity: emptyCaster.entity, cantrips: visible }, [{ optionId: 91 }], { ticks: {}, choices: {} },
+    { options: new Map([[91, lineage]]), failed: new Set() }).nodes[0];
+  for (const visible of [[cantrips[0]], [{ id: 9, name: "Prestidigitation", source: "IRONVALE" }], []]) {
+    expect(node(visible).drafts.cantrip).toBeUndefined();
+    expect(node(visible).choices).toMatchObject([{ key: "cantrip", missingDefault: true }]);
+  }
+  expect(node(cantrips).choices[0]).not.toHaveProperty("missingDefault");
+});
+
+test("a saved Expertise pick stays eligible while its question is edited, after a fixed grant doubles that skill", () => {
+  const studied: PcCatalogOptionDetail = { ...skillExpert, choices: [{ key: "expertise-1", label: "Choose skills for Expertise", kind: "expertise", count: 2, values: SKILLS }] };
+  const anatomy: PcCatalogOptionDetail = { ...skillExpert, id: 92, name: "Aberrant Anatomy", choices: [],
+    metadata: { proficiencies: [{ kind: "skill", value: "perception", label: "Perception", rank: "expertise" }] } };
+  const picks = (...skills: string[]) => skills.map(skill => ({ key: skill, label: skill }));
+  const feature = (id: string, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]) =>
+    ({ id: id as PcFeatureId, name: option.name, category: "feat" as const, paragraphs: [], source: { name: option.name, catalogId: option.id }, choices });
+  const held: PcBuild = { ...emptyCaster.build,
+    skills: { perception: { rank: "expertise" }, stealth: { rank: "expertise" }, acrobatics: { rank: "proficient" } },
+    features: [feature("studied", studied, [{ key: "expertise-1", selections: picks("perception", "stealth"), rank: "expertise" }]), feature("anatomy", anatomy, [])] };
+  const node = previewAcquire({ build: held, previous: held, entity: emptyCaster.entity }, [{ optionId: studied.id, featureId: "studied" as PcFeatureId, editing: true }],
+    { ticks: {}, choices: { [`${studied.id}@studied`]: { "expertise-1": { picks: picks("perception", "acrobatics"), dirty: true } } } },
+    { options: new Map([[studied.id, studied], [anatomy.id, anatomy]]), failed: new Set() }).nodes[0];
+  expect(node.errors).toEqual({});
 });

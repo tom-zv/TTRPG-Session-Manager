@@ -208,7 +208,7 @@ const unaffected = (...values: string[]) => defenses("conditionImmunities", valu
 const traits = (...entries: Defense[][]): FeatureBenefit => ({ defenses: entries.flat() });
 const sense = (name: Sense["sense"], distance: number, mode: Sense["mode"] = "absolute"): Sense => ({ sense: name, mode, distance });
 const senses = (...entries: Sense[]): FeatureBenefit => ({ senses: entries });
-const faster = (amount: number, when?: "noHeavyArmor"): FeatureBenefit => ({ speedBonus: { amount, modes: ["walk"], ...(when ? { when } : {}) } });
+const faster = (amount: number, when?: "noHeavyArmor" | "armor"): FeatureBenefit => ({ speedBonus: { amount, modes: ["walk"], ...(when ? { when } : {}) } });
 const unarmed = (...unarmedRules: NonNullable<FeatureBenefit["unarmedRules"]>): FeatureBenefit => ({ unarmedRules });
 const attacks = (...from: NonNullable<FeatureBenefit["attacks"]>): FeatureBenefit => ({ attacks: from });
 /** The steps as a class-level table from level one, 1 before the first. */
@@ -515,7 +515,8 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
     picks: [pick("resistance-1", "Choose a damage type to resist", [{ resistances: ["acid", "cold", "fire", "lightning", "poison"] }])],
   },
   "subclassFeature:wind speaker|sorcerer|phb|storm|xge|1|xge": grant(language("Primordial")),
-  "subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge": grant(MEDIUM, SHIELD, MARTIAL),
+  // XGE p55: the same text gives one weapon Charisma for attack and damage.
+  "subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge": { ...grant(MEDIUM, SHIELD, MARTIAL), weaponRules: ["hexWarrior"] },
   // The record's own skill pick stays with the text reader.
   "subclassFeature:training in war and song|wizard|xphb|bladesinger|frhof|3|frhof": { fixed: BLADESINGER_WEAPONS },
   "subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce": {
@@ -611,6 +612,11 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:aura of devotion|paladin|xphb|devotion|xphb|7|xphb": traits(defenses("conditionImmunities", ["charmed"], AURA)),
   "subclassFeature:aura of warding|paladin|xphb|ancients|xphb|7|xphb": traits(defenses("resistances", ["necrotic", "psychic", "radiant"], AURA)),
   "classFeature:feral senses|ranger|xphb|18|xphb": senses(sense("blindsight", 30)),
+  // XGE p41: 60 feet, or 30 more for darkvision from the race. The sheet cannot tell the race's from another, so it asks.
+  "subclassFeature:umbral sight|ranger|phb|gloom stalker|xge|3|xge": ask("umbral-sight", "Umbral Sight: your darkvision", [
+    { id: "new", label: "Darkvision 60 ft.", sense: sense("darkvision", 60) },
+    { id: "race", label: "30 ft. more than your race's darkvision", sense: sense("darkvision", 30, "add") },
+  ]),
   "subclassFeature:umbral sight|ranger|xphb|gloom stalker|xphb|3|xphb": senses(sense("darkvision", 60, "add")),
   "subclassFeature:frigid explorer|ranger|xphb|winter walker|frhof|3|frhof": traits(resist("cold")),
   "subclassFeature:ancient might|ranger|xphb|hollow warden|rhw|15|rhw": traits(unaffected("exhaustion")),
@@ -685,6 +691,8 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   // The marked pact weapon. XPHB p156: the necrotic, psychic or radiant damage type stays text. PHB p107 gives no Charisma.
   "optionalFeature:pact of the blade|xphb": { weaponRules: ["pactBlade"] },
   "optionalFeature:pact of the blade|phb": { weaponRules: ["pactBlade2014"] },
+  // TCE p48: the chosen weapon counts as a Monk weapon.
+  "classFeature:dedicated weapon|monk|phb|2|tce": { weaponRules: ["dedicatedWeapon"] },
   // XGE p57: the spellcasting focus and the bow and crossbow forms stay text.
   "optionalFeature:improved pact weapon|xge": { weaponRules: ["improvedPactWeapon"] },
 
@@ -771,6 +779,13 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "classFeature:replicate magic item|artificer|efa|2|efa": { saved: ITEM_PLANS },
   "subclassFeature:improved armorer|artificer|efa|armorer|efa|9|efa": { saved: [ARMOR_PLAN] },
   "optionalFeature:replicate magic item|tce": { saved: [REPLICATED_ITEM] },
+  // EFA p15-16 and TCE p15: the armor model's weapon (`pcModelWeapons.ts`). Infiltrator armor is 5 feet faster.
+  "subclassFeature:dreadnaught|artificer|efa|armorer|efa|3|efa": unarmed("forceDemolisher"),
+  "subclassFeature:guardian|artificer|efa|armorer|efa|3|efa": unarmed("thunderPulse"),
+  "subclassFeature:infiltrator|artificer|efa|armorer|efa|3|efa": { ...unarmed("lightningLauncher"), ...faster(5, "armor") },
+  "subclassFeature:thunder gauntlets|artificer|tce|armorer|tce|3|tce": unarmed("thunderGauntlets"),
+  "subclassFeature:lightning launcher|artificer|tce|armorer|tce|3|tce": unarmed("lightningLauncher2020"),
+  "subclassFeature:powered steps|artificer|tce|armorer|tce|3|tce": faster(5, "armor"),
   "subclassFeature:extra attack|artificer|efa|armorer|efa|5|efa": attacks([5, 2]),
   "subclassFeature:extra attack|artificer|efa|battle smith|efa|5|efa": attacks([5, 2]),
   "subclassFeature:extra attack|artificer|tce|armorer|tce|5|tce": attacks([5, 2]),

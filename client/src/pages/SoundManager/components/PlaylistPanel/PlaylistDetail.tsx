@@ -127,7 +127,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({
         ? [
             {
               id: "sm-filter-tracks",
-              bindings: [{ key: "/" }, { key: "k", ctrlOrMeta: true, allowInInput: true }],
+              bindings: [{ key: "/" }],
               label: "Filter playlist tracks",
               section: "view" as const,
               action: () => {

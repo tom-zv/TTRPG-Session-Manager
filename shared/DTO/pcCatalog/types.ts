@@ -104,6 +104,8 @@ export interface PcCatalogValue {
   eligibility?: "proficient" | "untrained";
   /** The Compendium item this value names, by name and source. */
   item?: { name: string; source?: string };
+  /** A weapon mastery kind's category, so one the character is not trained with can be marked (XPHB p209). */
+  weaponCategory?: "simple" | "martial";
   /** The level that opens it. Only a group's question has it, from its alternative. */
   level?: number;
 }
@@ -197,6 +199,8 @@ export type PcCatalogChoice =
       linkedSave?: "any" | "untrained";
       /** Offer these values only if the named fixed proficiency was already held. */
       substituteFor?: string;
+      /** A `skill` choice whose pick the character is proficient in gets Expertise instead (XPHB p205, Keen Mind). */
+      upgrade?: true;
       /** A finite weapon-kind answer that grants no proficiency. */
       mastery?: true;
       /** `lineage`: every lineage of the species settles it, so it is asked only once the pick leaves it open. */
@@ -217,6 +221,8 @@ export type PcCatalogChoice =
     })
   | (PcCatalogChoiceBase & {
       kind: "spell"; count: number; filter: PcCatalogSpellFilter;
+      /** The spell the text says you know until you exchange it: the question starts on that printing of it. */
+      startsAs?: { name: string; source: string };
       /** An addition to the owning class's spellbook, independent of ordinary spell grants. */
       destination?: "book";
       mode?: PcCatalogSuggestion["mode"]; spellGrant?: PcCatalogSpellGrant;
@@ -347,6 +353,8 @@ export interface PcCatalogResource {
         factor: number;
         plus?: number;
         ability?: PcAbility;
+        /** How often the ability modifier counts: "twice your Intelligence modifier". Once without it. */
+        abilityTimes?: number;
         minimum?: number;
       };
   recovery: PcRecoveryRule[];
@@ -422,6 +430,17 @@ export interface PcCatalogMetadata {
   attacksByLevel?: number[];
   /** Added to every attack roll the sheet calculates, spell attacks included. */
   attackBonus?: { amount: number; branch?: PcCatalogBranch };
+  /**
+   * The counter of `resourceKey` is a spell slot of half the character level, rounded up, at most 5, for the spells this
+   * option and the held feats of `family` granted. Those feats' list additions are also prepared by a character with
+   * Spellcasting or Pact Magic.
+   */
+  featSpellSlot?: { resourceKey: string; family: string };
+  /**
+   * The option's counter pays for one cast of any spell it grants. `castLevelAt`: the character levels from which that
+   * cast is made at level 1, 2 and so on.
+   */
+  spellUse?: { resourceKey: string; castLevelAt: number[] };
   /** Attacks per Attack action with the character's pact weapon only. */
   pactWeaponAttacks?: number;
   savingThrows?: string[];
@@ -470,7 +489,7 @@ export interface PcCatalogMetadata {
   /** Worn armor that takes one of `speeds` away. */
   speedRestrictions?: Array<{ mode: "climb" | "swim" | "fly" | "burrow"; restriction: "noHeavyArmor" | "noMediumOrHeavyArmor" }>;
   /** A bonus to speeds the character already has. With `branches`, held only while one of those alternatives is. */
-  speedBonus?: { amount: number; modes: Array<"walk" | "climb" | "swim">; when?: "noHeavyArmor"; branches?: PcCatalogBranch[] };
+  speedBonus?: { amount: number; modes: Array<"walk" | "climb" | "swim">; when?: "noHeavyArmor" | "armor"; branches?: PcCatalogBranch[] };
   /** Proficiency in the `to` save instead of a held one in `from`, while its alternative is held. */
   saveSwaps?: Array<{ from: PcAbility; to: PcAbility; branch: PcCatalogBranch }>;
   /** Rules for the attacks of equipped weapons, by ID. */
@@ -483,6 +502,8 @@ export interface PcCatalogMetadata {
   unarmoredMovementByLevel?: PcProgressionTable;
   initiative?: "proficiency" | "plusFive";
   jackOfAllTrades?: "skills" | "skillsAndInitiative";
+  /** Doubled Proficiency Bonus on every tool check the character is proficient in, tools learned later too (TCE p9, Tool Expertise). */
+  toolExpertise?: true;
   rollBonuses?: PcRollBonus[];
   attunementLimit?: number;
   arcaneRecovery?: boolean;

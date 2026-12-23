@@ -7,8 +7,8 @@ const METADATA_KEYS = [
   "hitDie", "savingThrows", "startingProficiencies", "multiclassProficiencies", "proficiencies", "abilityIncreases",
   "subclassEntryLevel", "sizes", "speeds", "speedBranches", "senses", "spellSuggestions", "spellLists", "equipmentSuggestions", "spellcastingAbility",
   "spellcasting", "spellChanges", "repeatable", "resources", "poolRules", "primaryAbilities", "groups", "replacesParentGrants", "replacesClassFeatures", "defenses", "senseEffects",
-  "walkingSpeeds", "speedRestrictions", "speedBonus", "saveSwaps", "weaponRules", "unarmedRules", "unarmedBranches", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "rollBonuses", "attunementLimit", "arcaneRecovery",
-  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "mediumArmorDexterity", "sizeByLevel", "featureDice", "featureValues", "attacksByLevel", "attackBonus", "pactWeaponAttacks", "slotConversion", "owes", "grantedPackages",
+  "walkingSpeeds", "speedRestrictions", "speedBonus", "saveSwaps", "weaponRules", "unarmedRules", "unarmedBranches", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "toolExpertise", "rollBonuses", "attunementLimit", "arcaneRecovery",
+  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "mediumArmorDexterity", "sizeByLevel", "featureDice", "featureValues", "attacksByLevel", "attackBonus", "featSpellSlot", "spellUse", "pactWeaponAttacks", "slotConversion", "owes", "grantedPackages",
   "multiclassRequirements", "requiredSpecies",
 ] as const satisfies readonly (keyof PcCatalogMetadata)[];
 // Fails to compile when the contract gains a metadata field this editor does not carry.

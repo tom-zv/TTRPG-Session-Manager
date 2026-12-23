@@ -343,6 +343,30 @@ export function dragonmarkAbility({ build, options }: PcAcquireContext): PcAbili
   return abilities.size === 1 ? [...abilities][0] : undefined;
 }
 
+/** The held feats of the family whose spells an option's spell slot pays for (`featSpellSlot`). */
+export function pcSlotFeats(option: PcCatalogOptionDetail, { build, options }: PcAcquireContext): PcCatalogOptionDetail[] {
+  const family = option.metadata.featSpellSlot?.family;
+  if (family === undefined) return [];
+  return build.features.flatMap(({ source }) => {
+    const held = source.catalogId === undefined || source.catalogId === option.id ? undefined : options?.get(source.catalogId);
+    return held?.kind === "feat" && held.families?.includes(family) ? [held] : [];
+  });
+}
+
+/**
+ * The spells those feats add to a class spell list, which the option keeps always prepared, whatever the character's
+ * slots reach. Only a character with Spellcasting or Pact Magic has a list to add them to.
+ */
+export function pcSlotFeatSpells(option: PcCatalogOptionDetail, context: PcAcquireContext) {
+  if (!context.build.classes.some(entry => classCasting(entry).maxSpellLevel >= 0)) return [];
+  return pcSlotFeats(option, context).flatMap(feat => (feat.metadata.spellSuggestions ?? []).filter(spell => spell.mode === "expanded")
+    .map(({ name, source }) => ({
+      spell: { name, source, mode: "prepared" as const },
+      offer: { mode: "prepared" as const, spellGrant: { groupId: "featSpellSlot", withSlot: true } },
+      detail: "slot." + pcSpellKey(feat.id, name.toLowerCase(), source.toLowerCase()),
+    })));
+}
+
 /**
  * Whether the class writes in a spellbook. An older sheet may not say so by its table: its source is marked or holds a
  * book spell, or the class is the Wizard. Only the Wizard and the Warcraft Mage have Arcane Recovery; the name covers rules saved before it.

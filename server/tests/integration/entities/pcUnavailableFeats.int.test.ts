@@ -1,3 +1,4 @@
+import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import { describe, expect, test } from 'vitest';
 import type { PcAcquireRequest, PcFeature, PcFeatureId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcUnavailableFeat } from 'shared/domain/encounters/dnd5e/pcAcquire/branches.js';
@@ -49,6 +50,9 @@ async function world(feats: object[]) {
 const feat = (source: PcFeature['source']): PcFeature =>
   ({ id: `own-${source.catalogId ?? 'typed'}` as PcFeatureId, name: 'Tough', source, category: 'feat', choices: [], paragraphs: ['Hardy.'] });
 
+/** A choice of the background's own: not the 2014 substitute for one of its fixed skills or tools (C14-6). */
+const notSubstitute = (choice: PcCatalogOptionDetail['choices'][number]) => !(choice.kind === 'proficiency' && choice.substituteFor);
+
 describe('a background whose printed feat is not available', () => {
   test('left out by the import: the notice at 39 HP, and the other printing is never offered or counted as it', async () => {
     const { take, said, background, option, detail, tokens, withFeature } = await world([xphb]);
@@ -57,7 +61,7 @@ describe('a background whose printed feat is not available', () => {
     expect([held.vitals.maxHp, await said()]).toEqual([39, { player: NOTICE, gm: NOTICE }]);
     for (const token of Object.values(tokens)) {
       const { references, choices, unavailableFeat } = await detail(background.id, token);
-      expect([references, choices, unavailableFeat]).toEqual([[], [], true]);
+      expect([references, choices.filter(notSubstitute), unavailableFeat]).toEqual([[], [], true]);
     }
     expect(JSON.stringify(await detail(background.id, tokens.player))).not.toContain('feat:tough');
     // The XPHB feat taken by hand is another feat, and a typed one has no link.
@@ -74,7 +78,8 @@ describe('a background whose printed feat is not available', () => {
     expect([held.vitals.maxHp, await said()]).toEqual([39, { player: NOTICE, gm: NOTICE }]);
     const player = [await detail(background.id, tokens.player), await read(tokens.player)];
     expect(JSON.stringify(player)).not.toMatch(/Tough/);
-    expect(player[0]).toMatchObject({ unavailableFeat: true, references: [], choices: [] });
+    expect(player[0]).toMatchObject({ unavailableFeat: true, references: [] });
+    expect((player[0] as PcCatalogOptionDetail).choices.filter(notSubstitute)).toEqual([]);
 
     // Asked for by ID, it is refused without its name.
     const sheet = await read();

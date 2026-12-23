@@ -1,4 +1,5 @@
 import { pcBranchedMark, pcPlainMark } from "./pcBranchMarks.js";
+import { pcHeldFeatSpellSlot, pcHeldSpellUse, pcSpellUsePayments, pcWithFeatSpellSlots, type PcFeatSpellSlot, type PcSpellUse } from "./pcFeatSpellSlot.js";
 import { pcHeldPoolRule, pcRuledPools, type PcHeldPoolRule } from "./pcPoolRules.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import type {
@@ -13,7 +14,7 @@ import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
-  overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks, withPactWeapon,
+  overruleItemArmorClass, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, suggestedAttacks, withMarkedWeapons,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
@@ -244,7 +245,10 @@ export function pcFollowPreparation(spells: PcSpellView[], build: PcBuild): PcSp
   return spells;
 }
 
-function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: { attack: number; dc: number }): PcSpellView[] {
+function spellViews(
+  build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: { attack: number; dc: number },
+  paid: ReturnType<typeof pcSpellUsePayments>,
+): PcSpellView[] {
   let grantRights: ReturnType<typeof pcSpellRights> | undefined;
   return pcFollowPreparation(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
@@ -260,7 +264,7 @@ function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbili
       // A known caster's book entries and slotless extras are not spells known.
       const known = casting?.knowsSpells && spell.availability === "learned" && !spell.inSpellbook && spell.withSlot !== false;
       return {
-        ...spell, sourceId: source.id, ability, abilityModifier, proficiency, eligible,
+        ...spell, ...paid.get(spell.id), sourceId: source.id, ability, abilityModifier, proficiency, eligible,
         ...(spell.binding ? { rights: rights ?? { withSlot: false, ritual: false, atWill: false } } : {}),
         prepared: eligible && (spell.level === 0 || spell.availability === "alwaysPrepared" || known === true
           || (spell.availability === "preparable" && play.preparedSpellIds.includes(spell.id))),
@@ -270,6 +274,18 @@ function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbili
       };
     });
   }), build);
+}
+
+/** Attacks per action with the two weapon marks. A Hexblade's mark without a pact counts only where it is offered. */
+function weaponMarkViews(
+  build: PcBuild, items: readonly PcInventoryRow[], rules: ReadonlySet<PcWeaponRule> = new Set(),
+): Pick<PcCalculatedSheet, "attacksPerAction" | "pactWeapon" | "dedicatedWeapon"> {
+  const { hexOffered, dedicatedWeapon } = pcWeaponMarks(build, items, rules);
+  const { attacksPerAction, pactWeapon } = pcAttacksPerAction(build, items, hasPcPactRule(rules) || rules.has("hexWarrior"));
+  const marks = { attacksPerAction, ...(dedicatedWeapon ? { dedicatedWeapon } : {}) };
+  if (!pactWeapon || !hexOffered || pactWeapon.attacks !== undefined) return { ...marks, ...(pactWeapon ? { pactWeapon } : {}) };
+  const { attackId } = pactWeapon;
+  return { ...marks, pactWeapon: { hexOffered, ...(attackId && hexOffered.includes(attackId) ? { attackId } : {}) } };
 }
 
 function deriveAttacks(
@@ -397,12 +413,14 @@ export function calculatePcSheet(
   const worn = pcWornArmor(items);
   const unarmedAttacks = effects.unarmedRules ? pcUnarmedAttacks(effects.unarmedRules, {
     rows: items, weaponRules: effects.weaponRules ?? new Set(), abilities: modifiers, armor: worn.armor.size > 0, shield: worn.shield || ownShield > 0,
+    simpleWeapons: build.training.weapons.length === 0 || build.training.weapons.some(entry => /\bsimple\b/i.test(entry)),
+    dedicated: pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId,
   }) : [];
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = {
     attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")) + (effects.attackBonus ?? 0), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
   };
-  const spells = spellViews(build, play, modifiers, proficiency, itemCasting);
+  const spells = spellViews(build, play, modifiers, proficiency, itemCasting, pcSpellUsePayments(build, effects.spellUses ?? [], level));
   const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
     .flatMap(ability => ability === undefined ? [] : [modifiers[ability]]);
   const itemCast = proficiency + (castingAbilities.length > 0 ? Math.max(...castingAbilities) : 0);
@@ -421,7 +439,8 @@ export function calculatePcSheet(
   });
   const ruled = effects.poolRules ? { ...build, pools: pcRuledPools(build, effects.poolRules) } : build;
   const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context), pcCreatedSlots(build, play));
-  const poolViews = [...pools, ...itemSpellPools(itemSpells)].map(pool => {
+  const slotted = pcWithFeatSpellSlots(pools, build, effects.featSpellSlots ?? [], level);
+  const poolViews = [...slotted, ...itemSpellPools(itemSpells)].map(pool => {
     if (poolUnlimited(pool, context)) return { ...pool, spent: 0, current: pool.capacity, unlimited: true as const };
     const spent = pcPoolUsed(play.spent, pool);
     return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
@@ -437,10 +456,10 @@ export function calculatePcSheet(
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
-    attacks: deriveAttacks([...withPactWeapon(build, items, itemModifiers, modifiers, effects.weaponRules, ownShield > 0), ...unarmedAttacks], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
+    attacks: deriveAttacks([...withMarkedWeapons(build, items, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules), ...unarmedAttacks], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
     suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
       .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
-    ...pcAttacksPerAction(build, items, hasPcPactRule(effects.weaponRules ?? new Set())),
+    ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, items, itemModifiers, ownShield > 0),
@@ -459,11 +478,13 @@ export function calculatePcSheet(
 
 /**
  * Server-owned on an accepted owner's `applied`: an effect its option grants. `effect.initiative=proficiency` or `=plusFive`,
- * `effect.jack=skills` or `=skillsAndInitiative`, a bonus to saves, checks, initiative or a passive score
+ * `effect.jack=skills` or `=skillsAndInitiative`, `effect.toolExpertise=all`, a bonus to saves, checks, initiative or a passive score
  * `effect.bonus=…` (`pcRollBonuses.ts`), and an accepted speed equal to the walking speed,
  * `effect.walking=fly` or `effect.walking=fly/noMediumOrHeavyArmor`. The sheet derives from the owners that remain, so
  * a removed owner takes its effect with it. A bonus to speeds is `effect.speedBonus=10:walk/noHeavyArmor` or
  * `effect.speedBonus=10:walk+climb+swim`;
+ * `effect.shieldTraining=none` on a class whose record gives no shield, so a character known to lack the training gets
+ * no Armor Class from a 2024 shield (`pcArmorWearer`);
  * A bonus to every attack roll is `effect.attackBonus=2`; the highest counts.
  * a rule for the attacks of equipped weapons is `effect.weapon=<id>` (`PC_WEAPON_RULES`), once however many owners hold it;
  * an unarmed strike or natural attack is `effect.unarmed=<id>` (`PC_UNARMED_RULES`), whose die can follow the owner's class level. A speed of
@@ -471,7 +492,7 @@ export function calculatePcSheet(
  * An effect one alternative of a group gives names it at the end (`pcBranchMarks.ts`).
  */
 export { PC_EFFECT_MARK };
-export const pcEffectMark = (effect: "initiative" | "jack" | "bonus" | "walking" | "hp" | "armor" | "armorBonus" | "attackBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
+export const pcEffectMark = (effect: "initiative" | "jack" | "toolExpertise" | "bonus" | "walking" | "hp" | "armor" | "armorBonus" | "attackBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule" | "shieldTraining" | "featSpellSlot", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
 export const pcWalkingMark = ({ mode, restriction, branch }: PcWalkingSpeed): string =>
   pcBranchedMark(pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode), branch);
 export const pcSpeedBonusMark = ({ amount, modes, when }: PcSpeedBonus): string =>
@@ -504,6 +525,8 @@ export interface PcGrantedEffects extends PcVitalEffects {
   bonuses?: PcHeldBonus[];
   /** Changes a held option makes to a counter. */
   poolRules?: PcHeldPoolRule[];
+  featSpellSlots?: PcFeatSpellSlot[];
+  spellUses?: PcSpellUse[];
 }
 
 function fixedSpeed(value: string): PcFixedSpeed | undefined {
@@ -514,8 +537,8 @@ function fixedSpeed(value: string): PcFixedSpeed | undefined {
 }
 
 function speedBonus(value: string): PcSpeedBonus | undefined {
-  const match = /^([1-9]\d{0,2}):((?:walk|climb|swim)(?:\+(?:walk|climb|swim))*)(\/noHeavyArmor)?$/.exec(value);
-  return match ? { amount: Number(match[1]), modes: match[2].split("+") as PcSpeedBonus["modes"], ...(match[3] ? { when: "noHeavyArmor" } : {}) } : undefined;
+  const match = /^([1-9]\d{0,2}):((?:walk|climb|swim)(?:\+(?:walk|climb|swim))*)(?:\/(noHeavyArmor|armor))?$/.exec(value);
+  return match ? { amount: Number(match[1]), modes: match[2].split("+") as PcSpeedBonus["modes"], ...(match[3] ? { when: match[3] as PcSpeedBonus["when"] } : {}) } : undefined;
 }
 
 /** The fixed speeds the build's owners give, by their marks. */
@@ -543,6 +566,14 @@ export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
     else if (effect === "poolRule") {
       const held = pcHeldPoolRule(mark, choices);
       if (held) (effects.poolRules ??= []).push(held);
+    }
+    else if (effect === "featSpellSlot") {
+      const slot = pcHeldFeatSpellSlot(mark, origin);
+      if (slot) (effects.featSpellSlots ??= []).push(slot);
+    }
+    else if (effect === "spellUse") {
+      const use = pcHeldSpellUse(mark, origin);
+      if (use) (effects.spellUses ??= []).push(use);
     }
     else if (effect === "attackBonus") {
       if (/^[1-9]\d?$/.test(value)) effects.attackBonus = Math.max(effects.attackBonus ?? 0, Number(value));
@@ -632,7 +663,8 @@ export function pcSpeeds(
   const bonus = Math.max(0, ...build.classes.map(entry => atLevel(entry.rules?.unarmoredMovementByLevel ?? [], entry.level)));
   if (bonus > 0 && base.walk !== undefined && worn.armor.size === 0 && !worn.shield && !ownShield) base.walk += bonus;
   const added = (mode: PcSpeedBonus["modes"][number]) => (effects.speedBonus ?? [])
-    .reduce((sum, entry) => sum + (entry.modes.includes(mode) && !(entry.when && worn.armor.has("heavy")) ? entry.amount : 0), 0);
+    .reduce((sum, entry) => sum + (entry.modes.includes(mode)
+      && !(entry.when === "noHeavyArmor" && worn.armor.has("heavy")) && !(entry.when === "armor" && worn.armor.size === 0) ? entry.amount : 0), 0);
   if (base.walk !== undefined && (own.walk ?? 0) > 0) base.walk += added("walk");
   if (base.walk !== undefined && slowedByArmor(build, strength, items, modifiers)) base.walk = Math.max(0, base.walk - 10);
   const speeds = itemSpeeds(modifiers, base);

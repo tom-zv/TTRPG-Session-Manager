@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import NavBar from '../components/NavBar/NavBar.js';
 import { usePageTransition } from '../hooks/usePageTransition.js';
@@ -14,6 +14,9 @@ import { Compendium } from 'src/pages/Compendium/components/Compendium.js';
 import { PlayerEncounter } from 'src/pages/EncounterManager/components/PlayerEncounter.js';
 import { CampaignSelectionProvider } from './contexts/CampaignSelectionContext.js';
 import { OpenEncounterNotice } from 'src/components/OpenEncounterNotice/OpenEncounterNotice.js';
+import Dialog from 'src/components/Dialog/Dialog.js';
+import type { QuickOpenProps } from 'src/components/QuickOpen/QuickOpen.js';
+import { emptyMemory, movedTo } from 'src/components/QuickOpen/returnPlace.js';
 
 function SectionUnavailable() {
   return (
@@ -40,6 +43,65 @@ const EncounterManager = lazySection(async () =>
 const SoundManager = lazySection(async () =>
   (await withAudioSession(import('src/pages/SoundManager/components/SoundManager.js'))).default);
 const Notes = lazySection(async () => (await withAudioSession(import('src/pages/Notes/components/Notes.js'))).Notes);
+
+type QuickOpenRequest = Pick<QuickOpenProps, 'returnFocusTo'>;
+
+/** Holds the keys until the box is there, and says so when it cannot load. */
+function QuickOpenShell({ returnFocusTo, onClose, children }: QuickOpenRequest & { onClose: () => void; children: React.ReactNode }) {
+  const returnFocusRef = useRef(returnFocusTo);
+  return (
+    <Dialog isOpen onClose={onClose} title="Quick open" returnFocusRef={returnFocusRef} keepScrollOnReturn>
+      {children}
+    </Dialog>
+  );
+}
+
+// Loaded on first open, so a player downloads none of it. Not through React.lazy, which holds its
+// fallback for 300ms while the GM is already typing.
+const loadQuickOpen = (): Promise<React.ComponentType<QuickOpenProps>> =>
+  import('src/components/QuickOpen/QuickOpen.js').then(
+    module => module.QuickOpen,
+    () => (props: QuickOpenProps) => <QuickOpenShell {...props}><SectionUnavailable /></QuickOpenShell>,
+  );
+
+interface QuickOpenLauncherProps {
+  request: QuickOpenRequest | null;
+  onOpen: () => void;
+  onClose: () => void;
+}
+
+/** The GM's Ctrl+K, and the box's memory of the way back while it is closed. */
+const QuickOpenLauncher: React.FC<QuickOpenLauncherProps> = ({ request, onOpen, onClose }) => {
+  const { pathname } = useLocation();
+  const memory = useRef(emptyMemory);
+  useEffect(() => {
+    memory.current = movedTo(memory.current, pathname);
+  }, [pathname]);
+
+  const [Box, setBox] = useState<React.ComponentType<QuickOpenProps> | null>(null);
+  const wanted = request !== null;
+  useEffect(() => {
+    if (wanted && !Box) void loadQuickOpen().then(loaded => setBox(() => loaded));
+  }, [wanted, Box]);
+
+  useKeyboardShortcuts({
+    id: 'quick-open',
+    title: 'Quick open',
+    priority: 20,
+    enabled: true,
+    shortcuts: [{
+      id: 'quick-open',
+      bindings: [{ key: 'k', ctrlOrMeta: true, allowInInput: true }],
+      label: 'Quick open',
+      section: 'global',
+      action: onOpen,
+    }],
+  });
+
+  if (!request) return null;
+  if (!Box) return <QuickOpenShell {...request} onClose={onClose}><p role="status">Loading…</p></QuickOpenShell>;
+  return <Box {...request} memory={memory} onClose={onClose} />;
+};
 
 export function AppRoutes() {
   return (
@@ -176,6 +238,13 @@ const AppLayout: React.FC = () => {
   const { currentUser } = useAuth();
   const { pathname } = useLocation();
   const isGm = currentUser?.isGm === true;
+  const [quickOpen, setQuickOpen] = useState<QuickOpenRequest | null>(null);
+  const openQuickOpen = useCallback(() => {
+    // Taken now: the box's own field has focus by the time its dialog could ask.
+    const focused = document.activeElement;
+    setQuickOpen({ returnFocusTo: focused instanceof HTMLElement ? focused : null });
+  }, []);
+  const closeQuickOpen = useCallback(() => setQuickOpen(null), []);
   if (!currentUser) return null;
   // A player has Compendium and the Encounter destination of the selected campaign.
   const section = pathname.split('/')[1];
@@ -187,7 +256,7 @@ const AppLayout: React.FC = () => {
       <KeyboardShortcutsProvider>
         <GlobalNavigationShortcuts isGm={isGm} />
         <div className="app-shell">
-          <NavBar isGm={isGm} />
+          <NavBar isGm={isGm} onQuickOpen={isGm ? openQuickOpen : undefined} />
           {!isGm && <OpenEncounterNotice />}
           <main className="app-content">
             <AppPages isGm={isGm} userId={currentUser.id} />
@@ -195,6 +264,7 @@ const AppLayout: React.FC = () => {
         </div>
         <ChordHud />
         <ShortcutsHelpDialog />
+        {isGm && <QuickOpenLauncher request={quickOpen} onOpen={openQuickOpen} onClose={closeQuickOpen} />}
       </KeyboardShortcutsProvider>
     </CampaignSelectionProvider>
   );

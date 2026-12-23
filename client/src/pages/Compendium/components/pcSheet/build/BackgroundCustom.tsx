@@ -2,9 +2,10 @@ import { useId, useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice, PcFeatureId, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
 import {
-  isPcBranchChoice, isPcToolChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcInSelectedBranch,
+  isPcBranchChoice, isPcToolChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcReplacedByCustom, pcInSelectedBranch,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcOtherGrantIds, pcOtherGrants, type PcOtherGrants } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
+import { skillOf } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcOriginPackage, type PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -122,7 +123,7 @@ export function partOfChoice(choice: PcCatalogChoice, option?: PcCatalogOptionDe
   }
   if (choice.kind === "weightedAbility" || (choice.kind === "ability" && choice.context !== "spellcasting")) return "abilities";
   if (choice.kind === "feat") return "feat";
-  return choice.kind === "skill" || isPcToolChoice(choice) ? "proficiencies" : undefined;
+  return pcReplacedByCustom(choice, { skills: [], tools: [] }) ? "proficiencies" : undefined;
 }
 
 /**
@@ -300,7 +301,7 @@ export function partsOf(option: PcCatalogOptionDetail | undefined, owed: OwedPar
 }
 
 /** A tool choice's values as chips, with the Compendium items they name. */
-const choiceToolChips = (option: PcCatalogOptionDetail) => option.choices.flatMap(choice => choice.kind === "proficiency" && isPcToolChoice(choice)
+const choiceToolChips = (option: PcCatalogOptionDetail) => option.choices.flatMap(choice => choice.kind === "proficiency" && !choice.substituteFor && isPcToolChoice(choice)
   ? choice.values.map((value): Chip => ({ pick: { key: value.label, label: value.label }, ...(value.item ? { item: value.item } : {}) })) : []);
 
 /**
@@ -426,12 +427,23 @@ export function heldBesides(build: PcBuild, option: PcCatalogOptionDetail | unde
   const ownSkills = new Set<string>(custom?.skills ?? []);
   const ownTools = [...custom?.tools ?? []];
   // Only the package the background selects is its own: another house's tools held are the character's (14b-R5).
-  const held = option ? pcInSelectedBranch(option, build.background?.catalogId === option.id ? build.background.choices ?? [] : []) : () => true;
+  const answers = option && build.background?.catalogId === option.id ? build.background.choices ?? [] : [];
+  const held = option ? pcInSelectedBranch(option, answers) : () => true;
   for (const { kind, value, label } of (option?.metadata.proficiencies ?? []).filter(held)) {
     if (kind === "skill") ownSkills.add(value.trim().toLowerCase());
     else if (kind === "tool") ownTools.push(label);
   }
   for (const choice of (option?.choices ?? []).filter(held)) {
+    // A substitute's list is what may be taken in place of a held grant: only its answer is the background's.
+    if (choice.kind === "proficiency" && choice.substituteFor) {
+      const picked = new Set(answers.find(answer => answer.key === choice.key)?.selections.map(pick => pick.key));
+      for (const value of choice.values.filter(entry => picked.has(entry.value))) {
+        const skill = skillOf(value.value);
+        if (skill) ownSkills.add(skill);
+        else ownTools.push(value.label);
+      }
+      continue;
+    }
     if (choice.kind === "skill") (choice.values.length > 0 ? choice.values.map(value => value.value) : SKILLS).forEach(value => ownSkills.add(value.trim().toLowerCase()));
     else if (choice.kind === "proficiency" && isPcToolChoice(choice)) ownTools.push(...choice.values.map(value => value.label));
   }

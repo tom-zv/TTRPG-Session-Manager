@@ -1,4 +1,5 @@
-import type { PcAbility, PcAttack, PcAttackId, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcAttackId, PcInventoryRow, PcInventoryRowId } from "shared/DTO/pcSheets/types.js";
+import { isPcModelWeapon, PC_MODEL_WEAPONS, pcModelWeaponAttack, pcModelWeaponFollowsClass, type PcModelWeapon } from "./pcModelWeapons.js";
 import { fightsAsMonk, heldWeapons, type PcWeaponRule } from "./pcWeaponRules.js";
 
 // The unarmed strikes and natural attacks held features give. An option names its rule by ID, a mark holds only that ID, and
@@ -12,6 +13,8 @@ interface NaturalAttack {
   /** The ability printed for the attack roll and for the damage. Without one: the unarmed strike's, normally Strength. */
   attack?: "con" | "finesse";
   damage?: "con" | "finesse";
+  /** A simple melee weapon, so a Monk's Martial Arts applies: Dexterity where higher, and the Martial Arts die where bigger. */
+  monkWeapon?: boolean;
   properties?: string[];
   notes?: string;
 }
@@ -37,7 +40,7 @@ const NATURAL_ATTACKS = {
   /** RHW p28: an Unarmed Strike with Constitution for its damage alone. */
   vampiricBiteDamage: { name: "Vampiric Bite", die: 4, type: "piercing", damage: "con" },
   /** VRGR p16: a simple melee weapon with Constitution for both rolls. */
-  vampiricBite: { name: "Vampiric Bite", die: 4, type: "piercing", attack: "con", damage: "con" },
+  vampiricBite: { name: "Vampiric Bite", die: 4, type: "piercing", attack: "con", damage: "con", monkWeapon: true },
   /** UATheMysticClass p7: a martial melee weapon with Finesse and Light. */
   psychicKnives: {
     name: "Psychic Knives", die: 8, type: "psychic", attack: "finesse", damage: "finesse", properties: ["Finesse", "Light"], notes: "Needs empty hands",
@@ -67,8 +70,8 @@ const STRIKE_RULES = [
   "slashing",
 ] as const;
 
-export type PcUnarmedRule = typeof STRIKE_RULES[number] | NaturalRule | "acidSpit";
-export const PC_UNARMED_RULES: readonly PcUnarmedRule[] = [...STRIKE_RULES, ...Object.keys(NATURAL_ATTACKS) as NaturalRule[], "acidSpit"];
+export type PcUnarmedRule = typeof STRIKE_RULES[number] | NaturalRule | PcModelWeapon | "acidSpit";
+export const PC_UNARMED_RULES: readonly PcUnarmedRule[] = [...STRIKE_RULES, ...Object.keys(NATURAL_ATTACKS) as NaturalRule[], ...PC_MODEL_WEAPONS, "acidSpit"];
 export const isPcUnarmedRule = (id: string): id is PcUnarmedRule => PC_UNARMED_RULES.some(rule => rule === id);
 
 /** The held rules, each with the level of the class that gives it: 0 where no class does. */
@@ -87,12 +90,15 @@ export const pcMartialArtsDieAt = (rule: "monk2024" | "monk2014", level: number)
   DIE_BY_LEVEL[rule].find(([from]) => level >= from)?.[1];
 
 /** Whether a rule's die grows with the class that gives it. */
-export const pcUnarmedDieFollowsClass = (rule: PcUnarmedRule): boolean => Object.hasOwn(DIE_BY_LEVEL, rule);
+export const pcUnarmedDieFollowsClass = (rule: PcUnarmedRule): boolean =>
+  Object.hasOwn(DIE_BY_LEVEL, rule) || (isPcModelWeapon(rule) && pcModelWeaponFollowsClass(rule));
 
 const MONKS = ["monk2024", "monk2014"] as const;
 /** The Martial Arts die the holder may roll now for an unarmed strike or a Monk weapon. */
-export function pcMartialArtsDie(rules: PcUnarmedRules, rows: readonly PcInventoryRow[], unarmored: boolean): number | undefined {
-  const dice = MONKS.flatMap(rule => fightsAsMonk(rule, rows, unarmored) ? dieAt(rule, rules) ?? [] : []);
+export function pcMartialArtsDie(
+  rules: PcUnarmedRules, rows: readonly PcInventoryRow[], unarmored: boolean, dedicated?: PcInventoryRowId,
+): number | undefined {
+  const dice = MONKS.flatMap(rule => fightsAsMonk(rule, rows, unarmored, dedicated) ? dieAt(rule, rules) ?? [] : []);
   return dice.length ? Math.max(...dice) : undefined;
 }
 
@@ -102,18 +108,23 @@ export interface PcUnarmedHolder {
   abilities: Record<PcAbility, number>;
   armor: boolean;
   shield: boolean;
+  /** Whether simple weapons are trained. */
+  simpleWeapons: boolean;
+  /** The row of the dedicated weapon, which counts as a Monk weapon. */
+  dedicated?: PcInventoryRowId;
 }
 
 /**
  * One attack per printed natural attack, and one for the plain unarmed strike when a held feature changes it, with the damage
- * that is highest on average. Everyone is proficient. None is saved. Names and notes never say which feature gives an attack:
+ * that is highest on average. Everyone is proficient with these; the weapons of worn armor (`pcModelWeapons.ts`) are simple
+ * weapons and need the armor. None is saved. Names and notes never say which feature gives an attack:
  * it can be hidden from the player.
  */
-export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abilities, armor, shield }: PcUnarmedHolder): PcAttack[] {
+export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abilities, armor, shield, simpleWeapons, dedicated }: PcUnarmedHolder): PcAttack[] {
   const unarmored = !armor && !shield;
   const best = (...allowed: PcAbility[]) => allowed.reduce((held, next) => abilities[next] > abilities[held] ? next : held);
   // The Monk's Dexterity for unarmed strikes comes with that for Monk weapons, under the same condition.
-  const dexterous = MONKS.some(rule => weaponRules.has(rule) && fightsAsMonk(rule, rows, unarmored));
+  const dexterous = MONKS.some(rule => weaponRules.has(rule) && fightsAsMonk(rule, rows, unarmored, dedicated));
   const bard = rules.has("bardicDamage") && unarmored;
   const toHit = best("str", ...(dexterous || bard ? ["dex" as const] : []));
   const toDamage = best("str", ...(dexterous ? ["dex" as const] : []));
@@ -128,13 +139,13 @@ export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abi
     if (rules.has("tavernBrawler")) options.push({ die: 4, ability: toDamage });
     if (rules.has("unarmedFighting")) options.push(emptyHands
       ? { die: 8, ability: toDamage, note: "1d6 while holding a weapon or shield" } : { die: 6, ability: toDamage, note: "1d8 without a weapon or shield in hand" });
-    const martial = pcMartialArtsDie(rules, rows, unarmored);
+    const martial = pcMartialArtsDie(rules, rows, unarmored, dedicated);
     if (martial) options.push({ die: martial, ability: toDamage });
     const bardic = bard ? dieAt("bardicDamage", rules) : undefined;
     if (bardic) options.push({ die: bardic, ability: "dex" });
     const average = ({ die, ability }: typeof options[number]) => (die ? (die + 1) / 2 : 1) + abilities[ability];
     const { die, ability, note } = options.reduce((held, next) => average(next) > average(held) ? next : held);
-    const limited = (rules.has("bardicDamage") && !bard) || MONKS.some(rule => rules.has(rule) && !fightsAsMonk(rule, rows, unarmored));
+    const limited = (rules.has("bardicDamage") && !bard) || MONKS.some(rule => rules.has(rule) && !fightsAsMonk(rule, rows, unarmored, dedicated));
     const notes = [...(note ? [note] : []), ...(limited ? ["Limited by worn armor, a shield or an equipped weapon"] : [])];
     attacks.push(attack("strike", "Unarmed Strike", toHit, {
       type: rules.has("slashing") ? "slashing" : "bludgeoning", ...(die ? { dice: { count: 1, sides: die } } : { flat: 1 }), ability,
@@ -144,9 +155,14 @@ export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abi
     printed === "finesse" ? best("str", "dex") : printed ?? usual;
   for (const rule of [...rules.keys()].filter(isNatural)) {
     const natural: NaturalAttack = NATURAL_ATTACKS[rule];
-    attacks.push(attack(rule, natural.name, abilityOf(natural.attack, toHit),
-      { type: natural.type, dice: { count: 1, sides: natural.die }, ability: abilityOf(natural.damage, toDamage) },
+    const asMonk = (ability: PcAbility) => natural.monkWeapon && dexterous ? best(ability, "dex") : ability;
+    const die = natural.monkWeapon ? Math.max(natural.die, pcMartialArtsDie(rules, rows, unarmored, dedicated) ?? 0) : natural.die;
+    attacks.push(attack(rule, natural.name, asMonk(abilityOf(natural.attack, toHit)),
+      { type: natural.type, dice: { count: 1, sides: die }, ability: asMonk(abilityOf(natural.damage, toDamage)) },
       { ...(natural.properties ? { properties: [...natural.properties] } : {}), ...(natural.notes ? { notes: natural.notes } : {}) }));
+  }
+  for (const [rule, level] of armor ? rules : []) {
+    if (isPcModelWeapon(rule)) attacks.push(pcModelWeaponAttack(rule, level, abilities, simpleWeapons, weaponRules.has("archery")));
   }
   if (rules.has("acidSpit")) attacks.push({ id: "unarmed:acidSpit" as PcAttackId, ...ACID_SPIT });
   return attacks;

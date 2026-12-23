@@ -361,6 +361,15 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
     case "feat:lucky|xphb":
       metadata.resources = [counter("luck-points", "Luck Points", key === "feat:lucky|phb" ? { kind: "fixed", amount: 3 } : proficiency)];
       break;
+    // EFA p. 45: the extra slot. The sheet gives it its level and the spells it casts.
+    case "feat:potent dragonmark|efa":
+      metadata.resources = [use("dragonmark-slot", "Potent Dragonmark slot", once, shortOrLong)];
+      metadata.featSpellSlot = { resourceKey: "dragonmark-slot", family: "D" };
+      break;
+    // FRHoF p. 39, Wish Magic: the one use casts any of the feat's spells, at the level the feat gives.
+    case "feat:genie magic|frhof":
+      metadata.spellUse = { resourceKey: "wish-magic", castLevelAt: [1, 11, 17] };
+      break;
     // FRHoF p. 25: once per Long Rest. Paying Sorcery Points to restore it is by hand, at the cost the feature links.
     case "subclassFeature:crown of spellfire|sorcerer|xphb|spellfire|frhof|18|frhof":
       metadata.resources = [counter("crown-of-spellfire", "Crown of Spellfire", once)];
@@ -497,6 +506,19 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
     case "subclassFeature:dreadnaught|artificer|efa|armorer|efa|3|efa":
       metadata.resources = [counter("giant-stature", "Giant Stature", {
         kind: "formula", by: "classLevel", factor: 0, ability: "int", minimum: 1,
+      })];
+      break;
+    // EFA p. 11 and TCE p. 9: the stored spell works twice Intelligence modifier times, and only storing again refills it.
+    case "classFeature:spell-storing item|artificer|efa|11|efa":
+    case "classFeature:spell-storing item|artificer|tce|11|tce":
+      metadata.resources = [counter("spell-storing-item", "Spell-Storing Item (refills when you store a spell after a Long Rest)",
+        { kind: "formula", by: "classLevel", factor: 0, ability: "int", abilityTimes: 2, minimum: 2 })];
+      break;
+    // EFA p. 13 and TCE p. 14: the elixirs a Long Rest makes. Those made with a spell slot are not counted.
+    case "subclassFeature:experimental elixir|artificer|efa|alchemist|efa|3|efa":
+    case "subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce":
+      metadata.resources = [counter("experimental-elixir", "Experimental Elixirs from a Long Rest (not those made with a spell slot)", {
+        kind: "table", by: "classLevel", table: key.includes("|efa|3|") ? steps([3, 2], [5, 3], [9, 4], [15, 5]) : steps([3, 1], [6, 2], [15, 3]),
       })];
       break;
     case "species:dragonborn|phb":

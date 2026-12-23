@@ -322,7 +322,7 @@ export function NoteTree({
     shortcuts: [
       {
         id: "notes-filter",
-        bindings: [{ key: "/" }, { key: "k", ctrlOrMeta: true, allowInInput: true }],
+        bindings: [{ key: "/" }],
         label: "Filter notes",
         section: "view",
         action: () => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { FiPlus } from "react-icons/fi";
 import { MdEdit } from "react-icons/md";
@@ -25,6 +25,7 @@ import { EntityList } from "./EntityList.js";
 import { ActionMenu } from "../ActionMenu/ActionMenu.js";
 import { openOnClassPicker } from "../pcSheet/build/LevelStop.js";
 import { DetailsDraftContext, useDetailsDraft } from "../pcSheet/host/PcBuildEditor.js";
+import { useReportKeptDraft } from "../pcSheet/host/keptDraft.js";
 import { PcSheetHost, PcSheetUnavailable, type PcSheetNavigation } from "../pcSheet/host/PcSheetHost.js";
 import { PlayerCharacterForm } from "./PlayerCharacterForm.js";
 import { sortEntities } from "./entityFilters.js";
@@ -80,6 +81,8 @@ export const MyCharactersBrowser: React.FC<MyCharactersBrowserProps> = ({ viewer
   const [buildId, setBuildId] = useState<number>();
   const buildOpen = buildId !== undefined && selectedId === buildId;
   const details = useDetailsDraft(buildOpen ? `${viewer.userId}:${campaignId}:${selectedId}` : undefined);
+  const closeBuild = useCallback(() => setBuildId(undefined), []);
+  useReportKeptDraft(details.unsaved, closeBuild, sheetNavigation.onDraftKept);
   const mayLeaveBuild = leaveThrough(sheetNavigation.leaveGuard);
   // The pane beside the column, on desktop only: its narrow dialog starts below the mobile width.
   const detailState = useBrowserDetail();

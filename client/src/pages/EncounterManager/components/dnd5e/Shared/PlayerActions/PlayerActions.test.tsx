@@ -77,6 +77,8 @@ beforeEach(() => {
     http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
     http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
     http.post("/api/dnd5e/entities/batch", () => json({ entities: templates })),
+    http.get("/api/dnd5e/effects", () => json([])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([])),
     http.get("/api/dnd5e/entities/mine", () => json({ entities: [seren] })),
     http.get(`/api/dnd5e/encounters/${encounter.id}/damage-preview`, async ({ request }) => {
       await held;

@@ -39,6 +39,7 @@ import { draftKind, TargetBar } from "../Shared/TargetBar.js";
 import { OpenMySheet, PlayerActions, PublicSummary } from "../Shared/PlayerActions/PlayerActions.js";
 import { PlayerBar, useOutsideLeave, useSecondPress } from "../Shared/PlayerActions/PlayerDraftParts.js";
 import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
+import { CauseDialog } from "../Shared/Effects/CauseDialog.js";
 import { StatusBadges, statusEntries } from "../Shared/Effects/StatusBadges.js";
 import { type Board, EffectBoard, useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
@@ -84,6 +85,7 @@ function EncounterBoard({ controller, ...props }: LiveEncounterProps & { control
 }
 
 function WideBoard(props: Omit<DesktopProps, "effectBoard">) {
+  useSecondPress();
   return <DesktopEncounter {...props} effectBoard={useEffectPicker(props.controller)} />;
 }
 
@@ -257,13 +259,13 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
       campaignId={campaignId} encounterId={encounterId} isGm={gmBoard}
       reveal={controller.activityRequest}
       review={controller.turnReview && { node: <TurnReview review={controller.turnReview} next={controller.nextEntityName ?? "the next turn"} />, close: controller.turnReview.close }}
-      cue={gmBoard && isRunning && encounter ? openPending => controller.reminderNotice && <ReminderCue key={controller.reminderNotice.key} encounter={encounter}
-        notice={controller.reminderNotice} dismiss={controller.dismissReminders} open={openPending} /> : undefined}
-      pendingSeen={controller.dismissReminders}
+      cue={gmBoard && isRunning && encounter ? openPending => <ReminderCue encounter={encounter} notice={controller.reminderNotice}
+        checks={controller.newChecks} moved={controller.movedNote} dismiss={controller.dismissNotice} open={openPending} /> : undefined}
+      pendingSeen={controller.pendingSeen}
       marks={gmBoard ? { Schedule: <ScheduleMark userId={currentUser.id} encounterId={encounterId} />,
         Notes: <NotesMark userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} /> } : undefined}
       show={found?.place === "reserve" ? { tab: "Reserves", count: found.count } : found?.place === "grave" ? { tab: "Grave", count: found.count } : undefined}
-      pendingCount={isRunning ? controller.saves.rows.length + controller.dueReminders.length : 0}
+      pendingCount={isRunning ? controller.saves.stored.length + controller.dueReminders.length : 0}
       toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
         onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}><FiMaximize aria-hidden="true" />{focusMode ? "Exit focus" : "Focus"}</button>}
       counts={{
@@ -292,14 +294,15 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
         // The GM's stays open and read-only through a disconnect, so a reminder notice still leads to its reminder.
         Pending: isRunning && (gmBoard ? !isHistory : isWritable && controller.saves.rows.length > 0)
           && <Pending controller={controller} disabled={!isWritable} />,
-        Effects: gmBoard && isRunning && isWritable && <Overview controller={controller} />,
+        // Its links and place outlast a short disconnect, so nobody is sent to another tool while the board is read again.
+        Effects: gmBoard && isRunning && !isHistory && <Overview controller={controller} />,
         Schedule: gmBoard && isRunning && !isHistory && encounter && <Schedule encounter={encounter} userId={currentUser.id} disabled={!isWritable || !!controller.hold}
           send={controller.changeSchedule} />,
         // It stays open and read-only while the board cannot be changed, so a draft outlives a short disconnect.
         Reserves: gmBoard && isRunning && !isHistory && actions && encounter && <Reserves encounter={encounter} disabled={!isWritable}
           apply={(version, command) => actions.roster.apply(version, command)} />,
       }}
-      find={desk.search} version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
+      find={desk.search} undoing={controller.undoing} reviewTurn={handleNextTurn.request} version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
         ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />
   );
   // With several characters the button names where it goes.
@@ -340,8 +343,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
 
   // The turn review says its failed advance, the roster its failed Add party, the Grave its failed move or restore. The page line leaves out that
   // message alone, until it expires or another replaces it. Every other error is shown, also beside them.
-  const ownWaiting = desk.sending || !!controller.turnReview?.busy || phase === "setup" && addingParty;
-  const ownFailed = desk.failed || !!controller.turnReview?.problem || phase === "setup" && partyFailed;
+  const ownWaiting = desk.sending || !!controller.turnReview?.busy || controller.pendingSaves.sending || phase === "setup" && addingParty;
+  const ownFailed = desk.failed || !!(controller.turnReview?.problem ?? controller.pendingSaves.problem) || phase === "setup" && partyFailed;
   const [own, setOwn] = useState({ waiting: false, failed: false, before: commandError, said: null as string | null, roster: null as string | null });
   if (own.waiting !== ownWaiting || own.failed !== ownFailed || (own.said !== null && own.said !== commandError)) {
     // What already stood when the request began is not its answer: an addition that never left has none.
@@ -377,6 +380,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
     <EffectBoard value={effectBoard}>
     <GraveMove value={gmBoard ? desk.pressMove : undefined}>
     <MoveReview desk={desk} />
+    <CauseDialog board={effectBoard} />
     <PlayerActionNoticeProvider epoch={controller.syncs}>
     {phase !== "ended" && !encounterEnded && saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">

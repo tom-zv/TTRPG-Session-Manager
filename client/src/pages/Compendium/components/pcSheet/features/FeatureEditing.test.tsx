@@ -451,7 +451,8 @@ describe("training substitutes by owner and by trigger", () => {
 
   test("editing the first copy asks its own slots: none while its own grant is held, as before", async () => {
     const first = copy(FIRST, ["grant.tool-lute=tool:lute", "grant.tool-drum=tool:drum"], []);
-    const second = copy(SECOND, [], []);
+    // The second copy found both held when it was taken, which its share marks record.
+    const second = copy(SECOND, ["share.tool-lute=tool:lute", "share.tool-drum=tool:drum"], []);
     const catalog = catalogFor();
     renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><Controls id={SECOND} /></PcCatalogAdapterContext.Provider>, { sheet: sheetOf([first, second], ["Lute", "Drum"]) });
     await userEvent.setup().click(await screen.findByRole("button", { name: "Edit choices" }));

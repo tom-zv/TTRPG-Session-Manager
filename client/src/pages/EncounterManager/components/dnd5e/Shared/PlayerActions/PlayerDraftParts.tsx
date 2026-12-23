@@ -4,7 +4,7 @@ import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js"
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
-import { memberLabel, type Board } from "../Effects/useEffectPicker.js";
+import { memberLabel, pickedName, type Board } from "../Effects/useEffectPicker.js";
 import { targetCount } from "../HpEditor.js";
 import { usableSource } from "./playerSource.js";
 import styles from "./PlayerActions.module.css";
@@ -21,10 +21,11 @@ export function draftTitle({ action, before }: Draft) {
 }
 
 /** "Damage · Goblin" or "Heal · 3 targets". Whoever left still counts, and is never named. */
-function heldName({ action, ids, left = [] }: Draft, members: DnD5eEntity[]) {
+function heldName({ action, ids, left = [], effect }: Draft, members: DnD5eEntity[]) {
   const count = ids.length + left.length;
   const only = members.find(member => member.instanceId === ids[0]);
-  return `${titles[action] ?? ""} · ${count !== 1 ? targetCount(count) : left.length ? "Unavailable target" : only ? label(only) : "1 target"}`;
+  const name = pickedName(effect);
+  return `${titles[action] ?? ""}${name ? ` · ${name}` : ""} · ${count !== 1 ? targetCount(count) : left.length ? "Unavailable target" : only ? label(only) : "1 target"}`;
 }
 
 /** One press, one change: the second press of a double-click is not another. */

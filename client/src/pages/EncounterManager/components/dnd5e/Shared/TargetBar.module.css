@@ -366,6 +366,20 @@
   display: contents;
 }
 
+/* The effect picker has its own frame, and scrolls with what is under it. */
+.overlay:has(> [data-effect-picker]) {
+  padding: 0;
+  background: #1b2532;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: 0 18px 56px #02071099;
+}
+
+.overlay > [data-effect-picker] {
+  max-height: none;
+  overflow: visible;
+}
+
 .overlay:has(> .hp) {
   inset: 52px 0 auto;
   margin-inline: auto;

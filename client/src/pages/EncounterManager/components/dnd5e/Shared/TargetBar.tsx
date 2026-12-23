@@ -7,7 +7,7 @@ import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
 import { departedNotice, DraftRecovery, NOT_SENT_NOTICE } from "./DraftRecovery.js";
 import { HpEditor, preventRepeatedEnter, targetCount, targetName, type HpAction } from "./HpEditor.js";
 import { MemberShortcuts, memberSets } from "./MemberShortcuts.js";
-import { EffectBoard } from "./Effects/useEffectPicker.js";
+import { EffectBoard, pickedName } from "./Effects/useEffectPicker.js";
 import { HeldDraft } from "./PlayerActions/PlayerDraftParts.js";
 import { StatusPicker } from "./Effects/StatusPicker.js";
 import { ActionMenu, type ActionMenuItem } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
@@ -41,9 +41,10 @@ export function draftKind(draft: CombatTargets["draft"]) {
 }
 
 /** "Damage · 3 targets", or the one it is for. Whoever left the board no longer counts. */
-function draftName({ action, ids }: NonNullable<CombatTargets["draft"]>, members: DnD5eEntity[]) {
+function draftName({ action, ids, effect }: NonNullable<CombatTargets["draft"]>, members: DnD5eEntity[]) {
   const left = members.filter(member => ids.includes(member.instanceId));
-  return `${draftTitles[action]} · ${left.length === 1 ? targetName(left[0]) : targetCount(left.length)}`;
+  const name = pickedName(effect);
+  return `${draftTitles[action]}${name ? ` · ${name}` : ""} · ${left.length === 1 ? targetName(left[0]) : targetCount(left.length)}`;
 }
 
 const isHpAction = (action: string): action is HpAction =>
@@ -82,7 +83,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
   const restore = (effect: NonNullable<typeof held>["effect"]) => { if (effect) board?.setEditor(effect); };
   const setAside = !held && draft?.source && <button type="button" className={styles.aside} disabled={draft.pending}
     onClick={() => targets.dismiss(effect, true)}>Set aside</button>;
-  const form = board && draft?.action === "effect" ? <StatusPicker key={draft.opening} board={board} targets={targets} />
+  const form = board && draft?.action === "effect" ? <StatusPicker key={draft.opening} board={board} targets={targets} aside={setAside} />
     : !draft || !gm || draft.action === "effect" ? null
     : isHpAction(draft.action) ? <HpEditor key={draft.opening} targets={targets} action={draft.action} aside={setAside} />
     : <RosterEditor targets={targets} action={draft.action} />;
@@ -94,7 +95,6 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
     }
   }}>
     {form}
-    {draft?.action === "effect" && setAside}
     {held && draft && <div className={styles.handoff}>
       {draft.blocked && <p role="alert" className={styles.parkNote}>Both drafts have changes. Switch between them, or finish or cancel one to return to the board.</p>}
       <span>Set aside</span><strong>{draftName(held, targets.members)}</strong>

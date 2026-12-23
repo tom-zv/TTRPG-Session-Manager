@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild } from "shared/DTO/pcSheets/types.js";
-import { heldBesides, toolChips } from "./BackgroundCustom.js";
+import type { PcBuild, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import { heldBesides, partOfChoice, toolChips } from "./BackgroundCustom.js";
 
 const background = (id: number, name: string, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail => ({
   id, kind: "background", name, source: "IRONVALE", origin: "homebrew", sections: [], references: [], metadata: {}, choices: [], ...patch,
@@ -22,6 +22,20 @@ describe("the tools a custom tool part offers (owner's eye)", () => {
 
   test("another loaded option's Compendium tools are offered after the background's own", () => {
     expect(labels(toolChips(sage, [], [sage, busker]))).toEqual(["Calligrapher's Supplies", "Lute", "Drum"]);
+  });
+
+  test("a substitute for a fixed grant is not one of the background's own tools, and goes with the proficiencies part (C14-6)", () => {
+    const instead = (category: "skill" | "tool", value: string) => ({ kind: "proficiency" as const, key: `${category}-instead`, label: "Instead", count: 1, substituteFor: category,
+      values: [{ category, value: `${category}:${value.toLowerCase()}`, label: value }] });
+    const criminal = background(91, "Criminal", { choices: [instead("skill", "Arcana"), instead("tool", "Lute")] });
+    expect(labels(toolChips(criminal, [], [], [{ name: "Drum", source: "PHB" }]))).toEqual(["Drum"]);
+    expect(criminal.choices.map(choice => partOfChoice(choice))).toEqual(["proficiencies", "proficiencies"]);
+    // A tool on the substitute's list, held from elsewhere, is the character's own. One taken as the substitute is the background's.
+    const held = (choices: PcFeatureChoice[]) => heldBesides({ background: { name: "Criminal", catalogId: 91, choices }, skills: { arcana: { rank: "proficient" } },
+      training: { tools: ["Lute"] } } as unknown as PcBuild, criminal);
+    expect(held([])).toMatchObject({ skills: ["arcana"], tools: ["Lute"] });
+    expect(held([{ key: "tool-instead", selections: [{ key: "tool:lute", label: "Lute" }] }, { key: "skill-instead", selections: [{ key: "skill:arcana", label: "Arcana" }] }]))
+      .toMatchObject({ skills: [], tools: [] });
   });
 
   test("with no Compendium tools loaded, the rules' list is the fallback; a typed pick stays", () => {

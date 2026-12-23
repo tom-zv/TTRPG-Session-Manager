@@ -25,6 +25,9 @@ export function valueCategory(choice: PcCatalogChoice, value: Pick<PcCatalogValu
 const isToolValues = (choice: PcCatalogChoice) => choice.kind === "proficiency"
   && (choice.values.length === 0 ? pcLegacyChoiceCategory(choice) === "tool" : choice.values.every(value => valueCategory(choice, value) === "tool"));
 
+/** A choice asked only in place of a fixed grant the character already holds. */
+export const isPcSubstituteChoice = (choice: PcCatalogChoice) => choice.kind === "proficiency" && choice.substituteFor !== undefined;
+
 /** A background's choice of tools: its training list is tools, or it is typed under a tool-like key ("Choose 1 musical instrument"). */
 export const isPcToolChoice = (choice: PcCatalogChoice) => isToolValues(choice)
   || (choice.kind === "manual" && (choice.training ? choice.training.kind === "tool" : /tool|instrument|gaming|kit/i.test(choice.key)));
@@ -39,7 +42,8 @@ export function pcBackgroundGrantCounts(option: PcCatalogOptionDetail | undefine
   const selected = pcSelectedBranches(option, answers);
   const count = (kind: "skill" | "tool", member: (entry: Branched) => boolean) =>
     (option.metadata.proficiencies ?? []).filter(entry => entry.kind === kind && member(entry)).length
-    + option.choices.filter(choice => member(choice) && (kind === "skill" ? choice.kind === "skill" : isPcToolChoice(choice)))
+    // A substitute for a fixed grant is that grant taken another way, not one more.
+    + option.choices.filter(choice => member(choice) && !isPcSubstituteChoice(choice) && (kind === "skill" ? choice.kind === "skill" : isPcToolChoice(choice)))
       .reduce((sum, choice) => sum + ("count" in choice ? choice.count : 1), 0);
   const total = (kind: "skill" | "tool") => count(kind, entry => entry.branch === undefined)
     + (option.metadata.groups ?? []).reduce((sum, group) => {
@@ -74,7 +78,8 @@ export function pcCustomPartIssue(
 export function pcReplacedByCustom(choice: PcCatalogChoice, custom: PcOriginCustom): boolean {
   return (custom.abilities !== undefined && (choice.kind === "weightedAbility" || (choice.kind === "ability" && !isCastingAbilityChoice(choice))))
     || (custom.feat !== undefined && (choice.kind === "feat" || (choice.kind === "catalog" && choice.options.every(target => target.kind === "feat"))))
-    || (custom.skills !== undefined && choice.kind === "skill")
+    || (custom.skills !== undefined && (choice.kind === "skill"
+      || (choice.kind === "proficiency" && isPcSubstituteChoice(choice) && choice.values.every(value => valueCategory(choice, value) === "skill"))))
     || (custom.tools !== undefined && isPcToolChoice(choice));
 }
 

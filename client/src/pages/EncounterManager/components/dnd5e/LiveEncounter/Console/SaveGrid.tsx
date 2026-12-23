@@ -1,27 +1,17 @@
 import { useRef, useState } from "react";
 import type { SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import type { PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
+import { answer, answerFor, matchAnswers, OUTCOMES, settle, type SaveAnswers, type SaveOutcome } from "./saveAnswers.js";
+import { groupChecks, type SaveRow } from "./saveRows.js";
 import styles from "../TurnDock.module.css";
 import { BoardHoldNotice, useBoardHeld } from "../../Shared/BoardHold.js";
 
-export type SaveRow = {
-  prompt: PendingEffect;
-  label: string;
-  rule: string;
-  modifier?: string;
-  projected: boolean;
-  identity: string;
-};
-
-type Outcome = SaveResolution["outcome"];
 type Props = {
   rows: SaveRow[];
   version: number;
-  isGm: boolean;
   busy: boolean;
   advance: boolean;
   suspended: boolean;
@@ -32,30 +22,14 @@ type Props = {
   close: () => void;
 };
 
-export function saveRule({ save, reason }: PendingEffect, concentrationLoss = true) {
-  const result = reason === "concentration" ? (concentrationLoss ? "Failure ends concentration" : "Failure does not end concentration")
-    : save.onSuccess === "endApplication" ? "Success ends the whole application"
-    : save.onSuccess === "endRecipient" ? "Success ends this target’s effect" : "Manual result";
-  return `${save.ability.toUpperCase()} DC ${save.dc ?? "manual"} · ${result}`;
-}
+const seenAs = ({ key, signature }: SaveRow) => `${key}|${signature}`;
 
-export function groupChecks(rows: SaveRow[]) {
-  const groups = new Map<string, SaveRow[]>();
-  for (const row of rows) {
-    const { applicationId, reason, save, status } = row.prompt;
-    const key = JSON.stringify([applicationId, reason, save, status]);
-    const group = groups.get(key) ?? [];
-    group.push(row);
-    groups.set(key, group);
-  }
-  return groups;
-}
-
-export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit, submit, close }: Props) {
+/** A player's saves in a dialog of their own. The GM answers them in the lists of the console. */
+export function SaveGrid({ rows, version, busy, advance, suspended, onEdit, submit, close }: Props) {
   const held = useBoardHeld();
   const cancel = useRef<HTMLButtonElement>(null);
-  const [picks, setPicks] = useState(new Map<string, Outcome>());
-  const [review, setReview] = useState({ version, identities: rows.map(r => r.identity), suspended: false });
+  const [picks, setPicks] = useState<SaveAnswers>({});
+  const [review, setReview] = useState({ version, seen: rows.map(seenAs), suspended: false });
   const [refused, setRefused] = useState<"refused" | "unanswered">();
   // A missing template map is not an empty set of checks. Hide the entire dialog
   // until we can compare the draft with the newly authorized rows.
@@ -63,28 +37,21 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
     if (!review.suspended) setReview({ ...review, suspended: true });
     return null;
   }
-  const identities = new Set(rows.map(r => r.identity));
-  const gone = review.identities.filter(key => !identities.has(key)).length;
-  const stale = review.suspended || !!refused || version !== review.version || !!gone || identities.size !== review.identities.length;
+  const shown = rows.map(seenAs);
+  const gone = review.seen.filter(one => !shown.includes(one)).length;
+  const stale = review.suspended || !!refused || version !== review.version || !!gone || shown.length !== review.seen.length;
   // Retire invalid choices even if a later undo brings back an old revision.
-  if (Array.from(picks.keys()).some(key => !identities.has(key))) {
-    setPicks(new Map([...picks].filter(([key]) => identities.has(key))));
-  }
-  const results = rows.flatMap(({ prompt, identity }) => {
-    const outcome = picks.get(identity);
-    return outcome ? [{ pendingId: prompt.id, revision: prompt.revision, outcome }] : [];
-  });
-  const choose = (group: SaveRow[], outcome?: Outcome) => {
+  const { answers } = matchAnswers(picks, rows);
+  if (answers !== picks) setPicks(answers);
+  const { resolutions, later } = settle(answers, rows);
+  const results: SaveResolution[] = [...resolutions,
+    ...later.map(({ prompt }) => ({ pendingId: prompt.id, revision: prompt.revision, outcome: "defer" as const }))];
+  const choose = (row: SaveRow, outcome?: SaveOutcome) => {
     onEdit?.();
-    const next = new Map(picks);
-    for (const { identity } of group) {
-      if (outcome) next.set(identity, outcome);
-      else next.delete(identity);
-    }
-    setPicks(next);
+    setPicks(answer(answers, [row], outcome));
   };
   const remaining = rows.length - results.length;
-  const submitLabel = !advance ? "Resolve selected" : !results.length ? "Defer and advance"
+  const submitLabel = !advance ? "Save results" : !results.length ? "Defer and advance"
     : remaining ? "Resolve, defer rest and advance" : "Resolve and advance";
   const tooMany = results.length > PC_LIMITS.entries;
   return <Dialog isOpen title={advance ? "Saves before advancing" : "Resolve pending saves"}
@@ -97,34 +64,24 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
           : "Board changed. Review the current checks."}
         {!!gone && ` ${gone} resolved, changed or no longer available. Unchanged choices kept.`}
         <Button size="sm" disabled={busy} onClick={() => {
-          setReview({ version, identities: [...identities], suspended: false });
+          setReview({ version, seen: shown, suspended: false });
           setRefused(undefined);
         }}>Review changes</Button>
       </div>}
       {tooMany && <p role="alert">Choose at most {PC_LIMITS.entries} checks.</p>}
       {[...groupChecks(rows)].map(([key, group]) => <section key={key}>
-        <div className={styles.line}>
-          <strong>{group[0].rule}</strong>
-          {isGm && group.length > 1 && <>
-            <Button size="sm" disabled={busy} onClick={() => choose(group, "failure")}>All fail</Button>
-            <Button size="sm" disabled={busy} onClick={() => choose(group, "success")}>All succeed</Button>
-            <Button size="sm" disabled={busy} onClick={() => choose(group)}>Clear</Button>
-          </>}
-        </div>
+        <div className={styles.line}><strong>{group[0].rule}</strong></div>
         {group.map(row => {
-          const { label, identity, modifier, prompt } = row;
-          const choice = picks.get(identity);
-          return <div key={identity} role="group" aria-label={label} className={styles.line}>
-            <span>{label} {modifier && <strong>{modifier}</strong>}
-              <small> · {row.projected ? "Turn end" : prompt.status} · occurrence {prompt.occurrenceId}</small>
-            </span>
-            {(["failure", "success", "dismiss", "defer"] as const).map(outcome =>
-              (outcome !== "defer" || (!advance && prompt.status === "due")) &&
-              <Button key={outcome} size="sm" disabled={busy} aria-pressed={choice === outcome}
-                onClick={() => choose([row], choice === outcome ? undefined : outcome)}>
-                {choice === outcome && <span aria-hidden="true">✓ </span>}
-                {{ failure: "Fail", success: "Succeed", dismiss: "Dismiss", defer: "Defer" }[outcome]}
-              </Button>)}
+          const given = answerFor(answers, row);
+          return <div key={row.key} role="group" aria-label={row.label} className={styles.line}>
+            <span>{row.label}{given?.changed ? <small> · Changed</small> : row.prompt.status === "deferred" && <small> · Deferred</small>}</span>
+            <div className={styles.choices}>{(["success", "failure", "later", "dismiss"] as const).map(outcome =>
+              (outcome !== "later" || (!advance && row.prompt.status === "due")) &&
+              <Button key={outcome} size="sm" disabled={busy} aria-pressed={given?.outcome === outcome}
+                onClick={() => choose(row, given?.outcome === outcome ? undefined : outcome)}>
+                {given?.outcome === outcome && <span aria-hidden="true">✓ </span>}
+                {OUTCOMES[outcome]}
+              </Button>)}</div>
           </div>;
         })}
       </section>)}

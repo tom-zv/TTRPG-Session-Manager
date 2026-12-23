@@ -85,7 +85,7 @@ describe("weapon mastery is a saved answer, never training (catalog-effects-gaps
   test("the training a mastery answer stands for is nothing, in claims, other grants and the legacy destination; a typed weapon proficiency still trains", () => {
     const fighter = classIn(FIGHTER, fighterClass, 4, [answer("weapon-mastery-1", "Longsword", "Javelin", "Greatsword"), answer("weapon-mastery-4", "Longbow")]);
     const build = buildOf([fighter], [featHeld(fieldMaster, [answer("mastery-1", "Maul")])]);
-    expect(pcTrainingClaims(build, catalog)).toEqual({ identities: new Set(), certain: new Set(), incomplete: false });
+    expect(pcTrainingClaims(build, catalog)).toEqual({ identities: new Set(), certain: new Set(), incomplete: false, upgraded: [] });
     expect(pcOtherGrants(build, catalog)).toEqual({ skills: new Set(), tools: [], choices: [] });
     expect(pcLegacyChoiceCategory(fighterClass.choices[0])).toBeUndefined();
     const before = buildOf([classIn(FIGHTER, fighterClass, 1)]);

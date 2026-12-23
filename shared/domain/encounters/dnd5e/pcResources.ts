@@ -246,7 +246,7 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
       if (pact && pool?.kind !== "pact") return conflict("eligibility", "This spell takes a Pact Magic slot.", "build");
       if (pact && !rights?.poolId) return conflict("eligibility", "The spell grant is unavailable.", "build");
       if (spell.level === 0 || !spell.prepared || !(pact || (rights?.withSlot ?? spell.withSlot ?? source.classId !== undefined))
-        || pool?.slotLevel === undefined || pool.slotLevel < spell.level) {
+        || pool?.slotLevel === undefined || pool.slotLevel < spell.level || (pool.slotFor && !pool.slotFor.includes(spell.id))) {
         return conflict("eligibility", "This spell cannot use the selected slot.", "build");
       }
       cast.castLevel = pool.slotLevel;

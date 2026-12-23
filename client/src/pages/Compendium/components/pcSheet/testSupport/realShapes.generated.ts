@@ -3650,6 +3650,15 @@ export const REAL_OPTIONS: PcRealOption[] = [
       "Wizard"
      ]
     },
+    "startsAs": {
+     "name": "Prestidigitation",
+     "source": "XPHB"
+    },
+    "allowances": [
+     {
+      "text": "Whenever you finish a Long Rest, you can replace this cantrip with another Wizard cantrip."
+     }
+    ],
     "spellGrant": {
      "groupId": "spells-1",
      "levelBasis": "characterLevel"
@@ -5487,6 +5496,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "name": "Bard",
       "page": 58,
       "applied": [
+       "effect.shieldTraining=none",
        "own.save:dex",
        "own.save:cha",
        "own.training:weapon.simple",
@@ -5994,6 +6004,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "name": "Monk",
       "page": 100,
       "applied": [
+       "effect.shieldTraining=none",
        "own.save:str",
        "own.save:dex",
        "own.training:weapon.simple"
@@ -6340,10 +6351,10 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "name": "Dragonborn",
     "page": 187,
     "applied": [
-     "speed.walk.30",
-     "trait.{\"kind\":\"sense\",\"sense\":\"darkvision\",\"distance\":60}",
      "effect.value={\"by\":\"characterLevel\",\"kind\":\"dice\",\"label\":\"Breath Weapon\",\"steps\":[{\"count\":1,\"faces\":10,\"level\":1},{\"count\":2,\"faces\":10,\"level\":5},{\"count\":3,\"faces\":10,\"level\":11},{\"count\":4,\"faces\":10,\"level\":17}]}",
      "effect.value={\"kind\":\"dc\",\"label\":\"Breath Weapon\",\"abilities\":[\"con\"]}",
+     "speed.walk.30",
+     "trait.{\"kind\":\"sense\",\"sense\":\"darkvision\",\"distance\":60}",
      "replaced.resist-1"
     ],
     "choices": [

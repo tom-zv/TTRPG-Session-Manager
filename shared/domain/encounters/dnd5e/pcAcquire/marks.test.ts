@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { PcAcquireLine } from "shared/DTO/pcSheets/types.js";
-import { pcLineOwnership, pcWithReleasedLines } from "./marks.js";
+import type { PcAcquireLine, PcOrigin } from "shared/DTO/pcSheets/types.js";
+import { pcLineOwnership, pcWithOptionMarks, pcWithReleasedLines } from "./marks.js";
 import { option } from "./fixtures.testSupport.js";
 
 describe("what a partial background retake gives up (Q39)", () => {
@@ -92,5 +92,13 @@ describe("whose a training line is once the record may have changed (C13d)", () 
   test("released fixed training loses its own mark", () => {
     expect(pcWithReleasedLines(at(1, "own.training:armor.medium", "own.skill:insight"), { lines: [medium] }).applied)
       .toEqual(["own.skill:insight", "prior.training:armor.medium"]);
+  });
+});
+
+describe("the mark of a feat's one use for its spells", () => {
+  test("an update with other levels replaces the mark, it does not add a second one", () => {
+    const at = (castLevelAt: number[]) => option(42, "feat", "Genie Magic", { metadata: { spellUse: { resourceKey: "wish-magic", castLevelAt } } });
+    const held = pcWithOptionMarks<PcOrigin>({ name: "Genie Magic", catalogId: 42 }, at([1, 11]));
+    expect(pcWithOptionMarks(held, at([1, 11, 17])).applied).toEqual(["effect.spellUse=wish-magic:1,11,17"]);
   });
 });

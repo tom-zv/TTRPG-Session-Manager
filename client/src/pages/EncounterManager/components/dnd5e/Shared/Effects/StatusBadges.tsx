@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type CSSProperties } from "react";
+import { useContext, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -6,15 +6,13 @@ import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
-import Dialog from "src/components/Dialog/Dialog.js";
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
-import { describe, references, StatusDetails } from "./StatusDetails.js";
-import details from "./StatusDetails.module.css";
+import { describe, effectKey, references } from "./causes.js";
+import { titleCase } from "./effectText.js";
 import { memberLabel, shownEffectName, EffectBoard, type useEffectPicker } from "./useEffectPicker.js";
 import styles from "./StatusPicker.module.css";
 import slotStyles from "./StatusBadges.module.css";
 
-export const titleCase = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useEffectPicker> | null) {
   const effects = board?.effects;
   const projection = effects && projectEffects(effects, member.instanceId);
@@ -22,14 +20,17 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
     key: string; name: string; code?: string; glyph?: string; tint?: string; details: string[]; count: number;
     /** The effects behind a standard condition with who caused each, as the viewer is allowed to name them. */
     causes: string[];
+    /** A clock behind it is in its last round. */
+    last?: boolean;
   }>();
   // Group by the stored and the shown name together, so two sources the viewer tells apart stay two entries.
   const add = (name: string, details: string, code?: string, glyph?: string, tint?: string, stored = name) => {
-    const key = code ?? `effect:${stored}|${name}`;
+    const key = code ?? effectKey(stored, name);
     const entry = entries.get(key) ?? { key, name, code, glyph, tint, details: [], count: 0, causes: [] };
     entry.count++;
     if (details) entry.details.push(details);
     entries.set(key, entry);
+    return entry;
   };
   if (board && controlsEntity(board.viewer, member) && effects?.pending.some(p => p.instanceId === member.instanceId)) {
     add("Pending save", "", undefined, "hourglass");
@@ -59,6 +60,7 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
     const held = [...projection?.badges ?? []].filter(([key, causes]) => entries.has(key) &&
       causes.some(c => c !== "fall" && "applicationId" in c && c.applicationId === applicationId && c.recipientId === recipientId))
       .map(([key]) => key);
+    const last = remaining === 1;
     if (snapshot.suppress.some(name => name === code) && !active) {
       add(shown + " (suppressed)", detail, undefined, snapshot.glyph, snapshot.tint, snapshot.name + " (suppressed)");
     } else if (held.length) {
@@ -66,9 +68,13 @@ export function statusEntries(member: DnD5eEntity, board: ReturnType<typeof useE
       for (const key of held) {
         const entry = entries.get(key)!;
         if (detail) entry.details.push(detail);
+        if (last) entry.last = true;
         entry.causes.push(source ? `${shown} (${source})` : shown);
       }
-    } else add(shown, detail, undefined, snapshot.glyph, snapshot.tint, snapshot.name);
+    } else {
+      const entry = add(shown, detail, undefined, snapshot.glyph, snapshot.tint, snapshot.name);
+      if (last) entry.last = true;
+    }
   }
   if (!entries.size && board?.viewer.isGm && effects?.applications.some(app => references(app, member.instanceId))) {
     add("Linked effects", "Review sources and turns before removing this combatant");
@@ -83,7 +89,7 @@ const focusVisible = (element: Element) => {
 type Entry = ReturnType<typeof statusEntries>[number];
 const causeNames = (entry: Entry) => [...new Set(entry.causes)].join(", ");
 const entryLabel = (entry: Entry) =>
-  entry.name + (entry.count > 1 ? " ×" + entry.count : "") + (entry.causes.length ? " from " + causeNames(entry) : "");
+  entry.name + (entry.count > 1 ? " ×" + entry.count : "") + (entry.causes.length ? " from " + causeNames(entry) : "") + (entry.last ? " · last round" : "");
 const entryTitle = (e: Entry) =>
   [e.name, e.causes.length && "From " + causeNames(e), isStandardCondition(e.code) && CONDITION_REMINDERS[e.code], ...e.details]
     .filter(Boolean).join(" · ");
@@ -102,20 +108,15 @@ export function StatusBadges({ member, className, manage, slots = 4, size = 19, 
   row?: boolean;
 }) {
   const board = useContext(EffectBoard);
-  // A late acknowledgement may close only the opening that sent the change.
-  const [opened, setOpened] = useState<{ instanceId: number }>();
-  const trigger = useRef<HTMLElement | null>(null);
   // Hover has the native title. A keyboard user gets the same lines as a visible hint.
   const [hint, setHint] = useState<DOMRect>();
-  const open = (event: { currentTarget: HTMLElement }) => {
-    trigger.current = event.currentTarget;
-    setOpened({ instanceId: member.instanceId });
-  };
-  const close = () => setOpened(current => current === opened ? undefined : current);
+  // One button and one tab stop. A press opens at the icon under it, the keyboard at the first.
+  const open = (event: MouseEvent<HTMLElement>) => board?.manage(member.instanceId, event.currentTarget,
+    (event.target instanceof Element ? event.target.closest<HTMLElement>("[data-slot]")?.dataset.slot : undefined) ?? entries[0]?.key);
   const entries = statusEntries(member, board);
   const name = memberLabel(member, !!board?.viewer.isGm);
   const available = add && board?.targets?.phase !== "ended" && board?.targets?.members.some(m => m.instanceId === member.instanceId);
-  if (!entries.length && !available && !manage && !opened) return null;
+  if (!entries.length && !available && !manage) return null;
   const visible = entries.length > slots ? entries.slice(0, slots - 1) : entries;
   const rest = entries.slice(visible.length);
   const summary = entries.map(entryLabel).join(", ");
@@ -125,12 +126,13 @@ export function StatusBadges({ member, className, manage, slots = 4, size = 19, 
         title={entries.map(entryTitle).join("\n")} onClick={open}
         onFocus={event => setHint(focusVisible(event.currentTarget) ? event.currentTarget.getBoundingClientRect() : undefined)}
         onBlur={() => setHint(undefined)}>
-        {visible.map(entry => <span key={entry.key} className={slotStyles.slot} title={entryTitle(entry)}>
+        {visible.map(entry => <span key={entry.key} data-slot={entry.key} className={slotStyles.slot} title={entryTitle(entry)}>
           {isStandardCondition(entry.code) ? <ConditionIcon code={entry.code} size={size} tone="ivory" decorative />
             : <span className={styles.round}><EffectIcon glyph={entry.glyph} tint={entry.tint} /></span>}
           {entry.count > 1 && <span className={slotStyles.causes} aria-hidden="true">{entry.count}</span>}
+          {entry.last && <span className={slotStyles.last} aria-hidden="true" />}
         </span>)}
-        {rest.length > 0 && <span className={`${slotStyles.slot} ${slotStyles.more}`} title={rest.map(entryTitle).join("\n")}>+{rest.length}</span>}
+        {rest.length > 0 && <span data-slot={rest[0].key} className={`${slotStyles.slot} ${slotStyles.more}`} title={rest.map(entryTitle).join("\n")}>+{rest.length}</span>}
       </button>}
     {hint && createPortal(<div role="presentation" aria-hidden="true" className={slotStyles.hint}
       style={{ insetInlineStart: Math.max(8, hint.right - 280), ...(hint.bottom > window.innerHeight * 0.6
@@ -140,14 +142,5 @@ export function StatusBadges({ member, className, manage, slots = 4, size = 19, 
     {!manage && available && <button type="button" className={`${styles.open} ${slotStyles.add}`} aria-label={`Conditions and effects for ${name}`}
       title="Conditions and effects" onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
       onClick={() => board?.open(member.instanceId)}>＋</button>}
-    {opened?.instanceId === member.instanceId && <Dialog isOpen title={name} onClose={close} returnFocusRef={trigger} className={board?.viewer.isGm ? `${details.dialog} ${details.causes}` : details.dialog}>
-      <div className={styles.details}>{entries.map(entry => <section key={entry.key}>
-        <strong>{entry.name}{entry.count > 1 && " ×" + entry.count}</strong>
-        {entry.causes.length > 0 && <p>From {causeNames(entry)}</p>}
-        {isStandardCondition(entry.code) && <p><ConditionIcon code={entry.code} size={40} tone="ivory" decorative /> {CONDITION_REMINDERS[entry.code]}</p>}
-      </section>)}
-      {board && <StatusDetails key={board.targets?.scope} board={board} member={member} close={close} />}
-      </div>
-    </Dialog>}
   </div>;
 }

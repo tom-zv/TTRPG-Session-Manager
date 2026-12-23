@@ -88,6 +88,17 @@
   text-align: center;
 }
 
+/* A clock behind this one is in its last round. */
+.last {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 0;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: #ffce7e;
+}
+
 /* The keyboard focus hint: the lines the native title shows on hover. */
 .hint {
   position: fixed;

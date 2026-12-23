@@ -1485,7 +1485,7 @@ describe("a held feature's typed training choice on its finished stop (09-R6)", 
     const all = [...catalogOptions(), ironMind];
     const sheet = tracked();
     const held = reprojectSheet(sheet, { build: { ...sheet.build, saves: { ...sheet.build.saves, wis: { rank: "proficient" }, int: { rank: "proficient" } }, features: [...sheet.build.features, {
-      id: "feature-iron-mind" as PcFeatureId, name: "Iron Mind", source: { name: "Iron Mind", book: "IRONVALE", catalogId: IRON_MIND, catalogRevision: 1 },
+      id: "feature-iron-mind" as PcFeatureId, name: "Iron Mind", source: { name: "Iron Mind", book: "IRONVALE", catalogId: IRON_MIND, catalogRevision: 1, applied: ["prior.save:wis"] },
       category: "subclass", level: 2, acquiredAtLevel: 2, classId, choices: [], paragraphs: [],
     }] } });
     renderTrack(held, createFakeCatalog({ options: all }).adapter, all);

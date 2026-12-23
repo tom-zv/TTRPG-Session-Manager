@@ -6,7 +6,7 @@ import { changeEffects, type EffectChange } from "shared/domain/encounters/dnd5e
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -17,13 +17,13 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
+import { BadgesWithView } from "src/test/causeView.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { LiveEncounter } from "../../LiveEncounter/LiveEncounterView.js";
 import { StatusDetails } from "./StatusDetails.js";
-import { StatusBadges } from "./StatusBadges.js";
 import { TurnReminders } from "./TurnReminders.js";
-import { saveRows } from "../../LiveEncounter/Console/Pending.js";
-import { EffectBoard, type Board } from "./useEffectPicker.js";
+import { saveRows } from "../../LiveEncounter/Console/saveRows.js";
+import type { Board } from "./useEffectPicker.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -89,6 +89,22 @@ async function board(snapshot: ReturnType<typeof fight>, gm = true, autoAccept =
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+type User = ReturnType<typeof userEvent.setup>;
+/** The draft for one target sits behind the list of targets, the one for all of them behind More. */
+async function editHere(user: User) {
+  await user.click(screen.getAllByRole("button", { name: /^\d+ targets? ⌄/ })[0]);
+  await user.click(button(/^Edit for/));
+}
+async function editWhole(user: User) {
+  await user.click(screen.getAllByRole("button", { name: /^More for/ })[0]);
+  await user.click(button("Edit tracking"));
+}
+/** What a bare board answers about its own effects. */
+const answers = (snapshot: ReturnType<typeof fight>) => ({
+  scope: "fight",
+  reads: { count: 0, failed: false, again: vi.fn() }, undoOf: () => undefined,
+  dryRun: (command: EffectChange) => changeEffects(snapshot.effects!, snapshot, command),
+});
 const save = { ability: "wis", dc: { kind: "fixed", value: 15 }, boundary: "end", anchor: "source",
   onSuccess: "endRecipient", onFailure: "continue" } as const;
 const flash = {
@@ -109,13 +125,13 @@ test("a pinned inspector leaves removal on the picked tile, for just one source 
   await user.click(button(/^Pin entity:/));
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button("Conditions of Lookout 7 · Blinded ×2 from Flash (Seren), Flash (Lookout 4)"));
-  const second = within(screen.getByRole("region", { name: "Flash application 4" }));
-  expect(second.getByText(/Source · Lookout 4/)).toBeInTheDocument();
-  expect(second.getAllByText(/2 remaining/)[0]).toBeInTheDocument();
-  await user.click(second.getByRole("button", { name: "Remove from target" }));
+  const second = within(screen.getByRole("region", { name: "Flash from Lookout 4" }));
+  expect(second.getByText(/2 rounds left/)).toBeInTheDocument();
+  await user.click(second.getByRole("button", { name: "End here" }));
   expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
     type: "remove", applicationId: 4, recipientId: 5, revision: 1,
   } }] });
+  await user.keyboard("{Escape}");
   expect(button("Pinned · Lookout 4")).toHaveAttribute("aria-pressed", "false");
 });
 
@@ -126,9 +142,10 @@ test("a participant can suppress one condition without caster control or access 
   const { user } = await board(snapshot, false);
   await user.click(button(/^Inspect Scout 2 ·/));
   const dialog = screen.getByRole("dialog");
-  expect(dialog).not.toHaveTextContent(/Lookout|Whole application|Scout 3|immunity/i);
+  expect(dialog).not.toHaveTextContent(/Lookout|everyone|2 targets|Scout 3|immunity/i);
   expect(within(dialog).queryByLabelText("Exhaustion level")).toBeNull();
-  await user.click(button("End only blinded"));
+  await user.click(button("More for Flash"));
+  await user.click(button("Stop blinded"));
   expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
     type: "suppress", applicationId: 1, recipientId: 2, condition: "blinded", revision: 1,
   } }] });
@@ -140,8 +157,7 @@ test("the source picker validates each target's own save before converting to ma
   const { user } = await board(snapshot);
   await user.click(button("Conditions and effects for Seren"));
   await user.click(button("Manage Seren"));
-  await user.click(screen.getByText(/^Whole application/));
-  await user.click(button("Edit application"));
+  await editWhole(user);
   await user.click(button("Set manual tracking"));
   expect(button("Save tracking")).toBeDisabled();
   expect(screen.getByText(/change all source turns/)).toBeInTheDocument();
@@ -161,7 +177,7 @@ test("a refused edit keeps the frozen draft and a later operation asks once befo
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  await user.click(button("Edit target"));
+  await editHere(user);
   await user.type(screen.getByLabelText("Reference"), "corrected");
   await user.click(button("Save tracking"));
   await screen.findByText(/Change refused/);
@@ -205,12 +221,11 @@ test("a controller can adjust only the pending occurrence and loses the open con
   expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
     type: "resolve", outcome: "override", ability: "dex", dc: null, pendingId: 5, revision: 2,
   } }] });
-  await user.click(button(/^Inspect Scout 2 ·/));
   await user.click(screen.getByText("Override this check only"));
   act(() => { queryClient.setQueriesData({ queryKey: ENCOUNTER_KEYS.entityTemplates(7) },
     { 100: { ...scout, controllerUserIds: [], controllerRevision: 4 }, 101: seren }); });
   await screen.findByLabelText("Inspect Scout 2 · Blinded from Flash (Seren)");
-  expect(screen.queryByText(/Flash · #1 · check/)).toBeNull();
+  expect(screen.queryByText(/^Flash save/)).toBeNull();
   expect(screen.queryByLabelText("Check DC")).toBeNull();
 });
 
@@ -237,10 +252,10 @@ test("replacing manual concentration needs an explicit choice on the captured so
   projectBoard(snapshot, afterDamage(snapshot.effects!, 0, 3, false));
   const { user } = await board(snapshot);
   await user.click(button("Inspect Seren · Pending save, Concentrating"));
-  expect(screen.getByText(/Manual concentration · check #/)).toBeVisible();
+  expect(screen.getByText(/^Manual concentration · CON DC/)).toBeVisible();
   expect(button("End manual concentration")).toBeEnabled();
-  await user.click(screen.getByText(/^Whole application/));
-  await user.click(button("Edit application"));
+  // The spell they hold on others is listed with them.
+  await editWhole(user);
   await user.selectOptions(screen.getByLabelText("Concentration"), "true");
   expect(button("Save tracking")).toBeDisabled();
   await user.click(button("Replace concentration"));
@@ -259,9 +274,7 @@ test.each([true, false])("restoring a target uses the application's frozen impli
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/Conditions of Lookout 7 · Shock/));
-  await user.click(button("Edit target"));
-  expect(screen.queryByText(/Possible immunity/)).toBeNull();
-  await user.click(button(/Restore suppressed conditions/));
+  expect(button("Restore")).toBeEnabled();
   expect(!!screen.queryByText(/Possible immunity · Lookout 7 · incapacitated · in sunlight/)).toBe(implied);
 });
 
@@ -272,10 +285,9 @@ test("after reload a suppressed namesake stays editable without presenting an ac
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button("Conditions of Lookout 7 · Blinded (suppressed)"));
-  expect(screen.queryByText(/Cannot see/)).toBeNull();
-  await user.click(button("Edit target"));
-  await user.click(button(/Restore suppressed conditions/));
-  await user.click(button("Save tracking"));
+  expect(screen.getByText("0 active causes")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "End here" })).toBeNull();
+  await user.click(button("Restore"));
   expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ values: {
     type: "recipient", applicationId: 1, revision: 2, recipientId: 2, overrides: { suppress: [] },
   } }] });
@@ -287,7 +299,7 @@ test("editing a frozen actor save never substitutes an unverified fallback DC", 
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  await user.click(button("Edit target"));
+  await editHere(user);
   await user.click(screen.getByLabelText(/Override saves/));
   expect(screen.getByLabelText("DC")).toHaveValue(15);
   await user.selectOptions(screen.getByLabelText("DC from"), "sourceDC");
@@ -318,9 +330,10 @@ test("coincident repeat saves identify the application and update only the selec
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 · Pending save/));
-  expect(screen.getByRole("region", { name: "Flash · #1 · check #6" })).toHaveTextContent("Flash · #1 · check #6");
-  const second = within(screen.getByRole("region", { name: "Flash · #3 · check #7" }));
-  expect(second.getByText("Flash · #3 · check #7")).toBeVisible();
+  // Told apart by who caused them, never by a number of the database.
+  expect(screen.getByRole("region", { name: "Lookout 7 · Repeat save · Flash save · WIS DC 15 · from Seren" })).toBeVisible();
+  const second = within(screen.getByRole("region", { name: "Lookout 7 · Repeat save · Flash save · WIS DC 15 · from Lookout 4" }));
+  expect(document.body).not.toHaveTextContent(/check #/);
   await user.click(second.getByText("Override this check only"));
   await user.clear(second.getByLabelText("Check DC"));
   await user.type(second.getByLabelText("Check DC"), "17");
@@ -345,14 +358,15 @@ test("the GM can end a grave member's self-link before removal without restoring
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.queryByLabelText("Exhaustion level")).toBeNull();
   expect(dialog.queryByRole("button", { name: /Add another/ })).toBeNull();
-  await user.click(dialog.getByText(/^Whole application/));
-  await user.click(button("Edit application"));
+  expect(dialog.getByText(/^Before removing this combatant/)).toBeInTheDocument();
+  await editWhole(user);
   expect(button("Set manual tracking")).toBeEnabled();
   expect(within(screen.getByLabelText("Application source")).getByRole("option", { name: "Seren" })).toBeEnabled();
-  await user.click(button("End whole application"));
+  await user.click(button("End here"));
   expect(request()).toMatchObject({ baseVersion: 3, requestedEvents: [{ type: "effect", values: {
-    type: "remove", applicationId: 1, revision: 1,
+    type: "remove", applicationId: 1, recipientId: 2, revision: 1,
   } }] });
+  await user.keyboard("{Escape}{Escape}");
   await user.click(button(/^Remove .* from the encounter$/));
   await user.click(button(/^Permanently remove/));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "removeEntity", values: { instanceId: 8 } }] });
@@ -363,27 +377,30 @@ test("a participating player can inspect but cannot edit a buried combatant's li
   await user.click(button(/in the grave/));
   await user.click(button(/^Ward/));
   const dialog = screen.getByRole("dialog");
-  expect(dialog).toHaveTextContent("Ward · #1");
-  expect(dialog).not.toHaveTextContent(/Whole application|Edit target|Remove from target|Add another/);
+  expect(dialog).toHaveTextContent("Wardfrom Scout 3");
+  expect(dialog).not.toHaveTextContent(/everyone|Edit|End here|Add another/);
 });
 
-test("a late success cannot dismiss a new draft opened on the same badge", async () => {
+test("a late answer to a closed view leaves a new draft in the next one alone", async () => {
   const snapshot = fight();
   apply(snapshot, flash);
   const { user } = await board(snapshot, true, false);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  await user.click(button("Refresh target"));
-  expect(button("Refresh target")).toBeDisabled();
+  await user.click(button("More for Flash"));
+  await user.click(button("Restart for Lookout 7"));
+  expect(button("Restart for Lookout 7")).toBeDisabled();
   await user.keyboard("{Escape}");
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  await user.click(button("Edit target"));
+  await editHere(user);
   await user.type(screen.getByLabelText("Reference"), "new draft");
   await act(async () => socket().ack("encounter:request", { success: true }));
   expect(screen.getByLabelText("Reference")).toHaveValue("new draft");
 });
 
 // A player facing a link to a creature they cannot see may remove the effect from their target, nothing else.
+/** Without the drawings, whose paths are full of numbers. */
+const markup = (element: Element) => element.innerHTML.replace(/<svg.*?<\/svg>/gs, "");
 const SECRET = /Lookout|Warlock Vex|\b(?:4|8)\b/;
 type Links = { source?: number; preset?: object; recipient?: object; other?: object; hide: number[]; set?: [number, Partial<DnD5eEntity>] };
 
@@ -414,15 +431,14 @@ const hiddenCases: [string, Links][] = [
   ["override save anchor", { recipient: { saves: [wisSave(anchor4)] }, hide: [4] }],
 ];
 
-test.each(hiddenCases)("a player gets only Remove from target when the %s is hidden", async (_, links) => {
+test.each(hiddenCases)("a player gets only End here when the %s is hidden", async (_, links) => {
   const { user, dialog } = await inspectAsPlayer(links);
-  expect(dialog.getByText(/^Source · /)).toBeInTheDocument();
-  expect(dialog.getAllByRole("button", { name: /^(Edit|Refresh|End only|Remove|End whole)/ }).map(b => b.textContent))
-    .toEqual(["Remove from target"]);
-  expect(dialog.queryByText(/Whole application/)).toBeNull();
+  expect(dialog.getAllByRole("button", { name: /^(Edit|Restart|Stop|End|Restore)/ }).map(b => b.textContent))
+    .toEqual(["End here"]);
+  expect(dialog.queryByText(/everyone/)).toBeNull();
   expect(screen.getByRole("dialog")).not.toHaveTextContent(SECRET);
-  expect(screen.getByRole("dialog").innerHTML).not.toMatch(SECRET);
-  await user.click(dialog.getByRole("button", { name: "Remove from target" }));
+  expect(markup(screen.getByRole("dialog"))).not.toMatch(SECRET);
+  await user.click(dialog.getByRole("button", { name: "End here" }));
   const sent = request() as { requestedEvents: { values: object }[] };
   expect(sent.requestedEvents[0].values).toEqual({ type: "remove", applicationId: 1, recipientId: 2, revision: 1 });
 });
@@ -437,28 +453,29 @@ const deadLinks: [string, Links][] = [
 
 test.each(deadLinks)("a player can remove an effect from their target when the %s is visible but not eligible", async (_, links) => {
   const { user, dialog } = await inspectAsPlayer(links);
-  expect(dialog.getAllByRole("button", { name: /^(Edit|Refresh|End only|Remove|End whole)/ }).map(b => b.textContent))
-    .toEqual(["Remove from target"]);
-  expect(dialog.queryByText(/Whole application/)).toBeNull();
-  await user.click(dialog.getByRole("button", { name: "Remove from target" }));
+  expect(dialog.getAllByRole("button", { name: /^(Edit|Restart|Stop|End|Restore)/ }).map(b => b.textContent))
+    .toEqual(["End here"]);
+  expect(dialog.queryByText(/everyone/)).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "End here" }));
   const sent = request() as { requestedEvents: { values: object }[] };
   expect(sent.requestedEvents[0].values).toEqual({ type: "remove", applicationId: 1, recipientId: 2, revision: 1 });
 });
 
 test("a hidden anchor that applies only to another recipient's override leaves the player's own edit alone", async () => {
-  const { dialog } = await inspectAsPlayer({ other: { saves: [wisSave(anchor4)] }, hide: [4] });
-  expect(dialog.getByRole("button", { name: "Edit target" })).toBeInTheDocument();
-  expect(dialog.getByRole("button", { name: "Remove from target" })).toBeInTheDocument();
-  expect(dialog.queryByText(/Whole application/)).toBeNull();
+  const { user, dialog } = await inspectAsPlayer({ other: { saves: [wisSave(anchor4)] }, hide: [4] });
+  await user.click(dialog.getByRole("button", { name: "2 targets ⌄" }));
+  expect(dialog.getByRole("button", { name: /^Edit for Scout/ })).toBeInTheDocument();
+  expect(dialog.getByRole("button", { name: "End here" })).toBeInTheDocument();
+  expect(dialog.queryByText(/everyone/)).toBeNull();
 });
 
 test("with every link visible a player's forms are as before", async () => {
   const { user, dialog } = await inspectAsPlayer({ source: 0, preset: { saves: [wisSave(anchor4)] }, hide: [] });
-  await user.click(dialog.getByRole("button", { name: "Edit target" }));
+  await editHere(user);
   expect(screen.getByRole("button", { name: "Save tracking" })).toBeInTheDocument();
   await user.click(button("Cancel edit"));
-  await user.click(dialog.getByText(/^Whole application/));
-  expect(dialog.getByRole("button", { name: "Edit application" })).toBeInTheDocument();
+  await user.click(dialog.getByRole("button", { name: "More for Hex" }));
+  expect(dialog.getByRole("button", { name: "Edit tracking" })).toBeInTheDocument();
 });
 
 test("a form open on an effect is closed, with nothing of the creature left, when a link becomes hidden", async () => {
@@ -467,19 +484,19 @@ test("a form open on an effect is closed, with nothing of the creature left, whe
     const members = snapshot.entityStates.filter(m => !m.inReserve && !(hide && m.instanceId === 4))
       .map(m => m.instanceId === 4 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 4" } : m);
     return { viewer: { isGm: false, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
-      open: vi.fn(), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
+      open: vi.fn(), ...answers(snapshot), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
         actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
   };
   const member = snapshot.entityStates.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
   const view = render(<StatusDetails board={named(false)} member={member} close={vi.fn()} />);
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Edit target" }));
+  await editHere(user);
   await user.type(screen.getByLabelText("Reference"), "draft");
   view.rerender(<StatusDetails board={named(true)} member={member} close={vi.fn()} />);
   expect(screen.queryByLabelText("Reference")).toBeNull();
   expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Remove from target" })).toBeInTheDocument();
-  expect(view.container.innerHTML).not.toMatch(/Warlock Vex|Lookout 4|\b4\b/);
+  expect(screen.getByRole("button", { name: "End here" })).toBeInTheDocument();
+  expect(markup(view.container)).not.toMatch(/Warlock Vex|Lookout 4|\b4\b/);
   view.rerender(<StatusDetails board={named(false)} member={member} close={vi.fn()} />);
   expect(screen.queryByLabelText("Reference")).toBeNull();
 });
@@ -490,10 +507,10 @@ test("the GM's forms for hidden links are as before, with a dead source labelled
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  expect(screen.getByText(/^Source · .*\(dead\)$/)).toBeInTheDocument();
-  await user.click(button("Edit target"));
+  expect(screen.getByText(/^from .*\(dead\)$/)).toBeInTheDocument();
+  await editHere(user);
   await user.click(screen.getByLabelText(/Override saves/));
-  expect(screen.getByLabelText("Combatant ID")).toHaveValue(8);
+  expect(screen.getAllByLabelText("Whose turn").at(-1)).toHaveDisplayValue("Lookout 8");
 });
 
 // A draft names creatures the player picked: once one of them is hidden the form closes and nothing of it is left.
@@ -501,7 +518,7 @@ function draftBoard(snapshot: ReturnType<typeof fight>, hidden: number[], gm = f
   const members = snapshot.entityStates.filter(m => !m.inReserve && !hidden.includes(m.instanceId))
     .map(m => m.instanceId === 8 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 8" } : m);
   return { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
-    open: vi.fn(), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
+    open: vi.fn(), ...answers(snapshot), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
       actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
 }
 const SELECTED = /Warlock Vex|Lookout 8|Unavailable|Replace concentration|\b8\b/;
@@ -517,63 +534,46 @@ function openDraft(snapshot: ReturnType<typeof fight>, gm = false) {
 test("a source the player selected in an open draft closes the form when it is hidden, and its later concentration stays unseen", async () => {
   const snapshot = linked({ source: 0, hide: [] });
   const { view, show, user } = openDraft(snapshot);
-  await user.click(screen.getByText(/^Whole application/));
-  await user.click(button("Edit application"));
+  await editWhole(user);
   await user.selectOptions(screen.getByLabelText("Application source"), "8");
   await user.selectOptions(screen.getByLabelText("Concentration"), "true");
   view.rerender(show([8]));
   expect(screen.queryByLabelText("Application source")).toBeNull();
   expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
-  expect(view.container.innerHTML).not.toMatch(SELECTED);
+  expect(markup(view.container)).not.toMatch(SELECTED);
   const later = structuredClone(snapshot);
   apply(later, { type: "apply", source: 8, targets: [{ instanceId: 8 }],
     preset: { name: "Hold", conditions: [], concentration: true } } as EffectChange);
   view.rerender(show([8], later.effects));
-  expect(view.container.innerHTML).not.toMatch(SELECTED);
+  expect(markup(view.container)).not.toMatch(SELECTED);
   expect(screen.queryByLabelText("Application source")).toBeNull();
 });
 
-test("a save anchor the player typed in the recipient override closes the form when that creature is hidden", async () => {
+test("a save anchor the player chose in the recipient override closes the form when that creature is hidden", async () => {
   const snapshot = linked({ source: 0, preset: { saves: [wisSave(anchor4)] }, hide: [] });
   const { view, show, user } = openDraft(snapshot);
-  await user.click(screen.getByRole("button", { name: "Edit target" }));
+  await editHere(user);
   await user.click(screen.getByLabelText(/Override saves/));
-  const input = screen.getByLabelText("Combatant ID");
-  await user.clear(input);
-  await user.type(input, "8");
+  await user.selectOptions(screen.getByLabelText("Whose turn"), "8");
   view.rerender(show([8]));
-  expect(screen.queryByLabelText("Combatant ID")).toBeNull();
+  expect(screen.queryByLabelText("Whose turn")).toBeNull();
   expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
-  expect(view.container.innerHTML).not.toMatch(SELECTED);
+  expect(markup(view.container)).not.toMatch(SELECTED);
 });
 
 test("a draft survives a board update while every creature it selected stays visible", async () => {
   const snapshot = linked({ source: 0, hide: [] });
   const { view, show, user } = openDraft(snapshot);
-  await user.click(screen.getByText(/^Whole application/));
-  await user.click(button("Edit application"));
+  await editWhole(user);
   await user.selectOptions(screen.getByLabelText("Application source"), "8");
   view.rerender(show([5]));
   expect(screen.getByLabelText("Application source")).toHaveValue("8");
 });
 
-test("an id typed that never matched a visible creature does not close the form", async () => {
-  const snapshot = linked({ source: 0, preset: { saves: [wisSave(anchor4)] }, hide: [] });
-  const { view, show, user } = openDraft(snapshot);
-  await user.click(screen.getByRole("button", { name: "Edit target" }));
-  await user.click(screen.getByLabelText(/Override saves/));
-  const input = screen.getByLabelText("Combatant ID");
-  await user.clear(input);
-  await user.type(input, "5");
-  view.rerender(show([8]));
-  expect(screen.getByLabelText("Combatant ID")).toHaveValue(5);
-});
-
 test("the GM's open draft keeps a hidden creature it selected", async () => {
   const snapshot = linked({ source: 0, hide: [] });
   const { view, show, user } = openDraft(snapshot, true);
-  await user.click(screen.getByText(/^Whole application/));
-  await user.click(button("Edit application"));
+  await editWhole(user);
   await user.selectOptions(screen.getByLabelText("Application source"), "8");
   view.rerender(show([8]));
   expect(screen.getByLabelText("Application source")).toBeInTheDocument();
@@ -599,13 +599,13 @@ test("a change to the edited effect is announced with its current values and kee
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  await user.click(button("Edit target"));
+  await editHere(user);
   await user.type(screen.getByLabelText("Reference"), "corrected");
   const next = changeEffects(snapshot.effects!, snapshot, { type: "edit", applicationId: 1, revision: 1,
     overrides: { conditions: [{ name: "poisoned" }], reference: "page 9" } })!;
   changeBoard(4, snapshot.effects, next);
-  expect(screen.getByRole("alert")).toHaveTextContent("Flash · #1 changed. The current values are shown");
-  expect(screen.getAllByText("page 9")[0]).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Flash changed. Check the current values below.");
+  expect(screen.getByPlaceholderText("page 9")).toBeInTheDocument();
   expect(button("Save tracking")).toBeDisabled();
   await user.click(button("Continue"));
   expect(screen.getByLabelText("Reference")).toHaveValue("corrected");
@@ -621,7 +621,7 @@ test.each([true, false])("a private schedule edit leaves open effect details alo
   const { user } = await board(snapshot, gm);
   await user.click(button(gm ? /^Copy 7 · Lookout 7/ : /^Inspect Scout 2 ·/));
   if (gm) await user.click(button(/^Conditions of Lookout 7 ·/));
-  await user.click(screen.getAllByRole("button", { name: "Edit target" })[0]);
+  await editHere(user);
   await user.type(screen.getByLabelText("Reference"), "corrected");
   operate(4, { type: "schedule", values: { type: "create", id: 1, plan: { text: "ZZ gate", round: 2, repeat: false, count: 20, side: "end" } } });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
@@ -636,9 +636,9 @@ test("an effect that ended while it was being edited is named", async () => {
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  await user.click(button("Edit target"));
+  await editHere(user);
   changeBoard(4, snapshot.effects, { ...snapshot.effects!, applications: [] });
-  expect(screen.getByRole("alert")).toHaveTextContent("No longer here: Flash · #1.");
+  expect(screen.getByText("Flash is no longer here, so what you had open was closed.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save tracking" })).toBeNull();
 });
 
@@ -648,6 +648,7 @@ test("a player is not told that something about a hidden creature on the same ef
   snapshot.entityStates.find(m => m.instanceId === 8)!.hidden = true;
   const { user } = await board(snapshot, false);
   await user.click(button(/^Inspect Scout 2 ·/));
+  await editHere(user);
   const next = changeEffects(snapshot.effects!, snapshot, { type: "remove", applicationId: 1, revision: 1,
     recipientId: snapshot.effects!.applications[0].recipients[1].id })!;
   changeBoard(4, snapshot.effects, next);
@@ -676,7 +677,7 @@ describe.each([
 
   test.each([true, false])("badge, tooltip and details dialog (GM: %s)", async gm => {
     const { board, member } = surfaces(gm);
-    render(<EffectBoard.Provider value={board}><StatusBadges member={member} /></EffectBoard.Provider>);
+    render(<BadgesWithView board={board} member={member} />);
     expect(screen.getByRole("button", { name: /^Inspect/ }).getAttribute("title") ?? "").toContain("Paralyzing Tentacles");
     await userEvent.setup().click(screen.getByRole("button", { name: /^Inspect/ }));
     expect(shown(gm)).toEqual({ full: gm, ability: true });
@@ -701,7 +702,7 @@ describe.each([
 
   test.each([true, false])("turn reminders (GM: %s)", async gm => {
     const { snapshot, members, member, viewer } = surfaces(gm);
-    const controller = { board: { effects: snapshot.effects, version: 3 }, saves: { rows: [] }, activeMembers: [member], isGm: gm,
+    const controller = { board: { effects: snapshot.effects, version: 3 }, saves: { rows: [], stored: [] }, activeMembers: [member], isGm: gm,
       lastOperation: undefined, canControlEntity: () => true, hpDisplayForEntity: () => "exact", visibleEntities: members,
       currentUser: { id: viewer.userId }, sourceScope: "s" } as unknown as Parameters<typeof TurnReminders>[0]["controller"];
     render(<TurnReminders controller={controller} />);
@@ -743,12 +744,11 @@ describe("a publicly renamed source's preset name", () => {
     const { board, member } = view(gm);
     render(<StatusDetails board={board} member={member} close={vi.fn()} />);
     const user = userEvent.setup();
-    const seen = () => ({ full: document.body.textContent.includes("Constrictor Snake"), ability: /Edit (this target|whole application) · Constrict/.test(document.body.textContent) });
-    await user.click(screen.getByRole("button", { name: "Edit target" }));
+    const seen = () => ({ full: document.body.textContent.includes("Constrictor Snake"), ability: /Edit (this target|for everyone) · Constrict/.test(document.body.textContent) });
+    await editHere(user);
     expect(seen()).toEqual({ full: gm, ability: true });
     await user.click(screen.getByRole("button", { name: "Cancel edit" }));
-    await user.click(screen.getByText(/^Whole application/));
-    await user.click(screen.getByRole("button", { name: "Edit application" }));
+    await editWhole(user);
     expect(seen()).toEqual({ full: gm, ability: true });
   });
 
@@ -760,7 +760,7 @@ describe("a publicly renamed source's preset name", () => {
     board.effects = snapshot.effects;
     // The live board gives a player only the combatants they are shown.
     board.members = board.members.filter(m => m.instanceId !== 8);
-    render(<EffectBoard.Provider value={board}><StatusBadges member={member} /></EffectBoard.Provider>);
+    render(<BadgesWithView board={board} member={member} />);
     const trigger = screen.getByRole("button", { name: /^Inspect/ });
     // Each application is the named cause of its own condition icon, as this viewer may know it.
     const causes = (trigger.getAttribute("title") ?? "").split("\n").map(line => /From ([^·]+)/.exec(line)?.[1].trim());
@@ -776,9 +776,8 @@ test("the board-changed prompt takes focus from a control it disables, and leave
   const { user } = await board(snapshot);
   await user.click(button(/^Copy 7 · Lookout 7/));
   await user.click(button(/^Conditions of Lookout 7 ·/));
-  const edit = button("Edit target");
-  edit.focus();
-  expect(edit).toHaveFocus();
+  await editHere(user);
+  screen.getByLabelText("Reference").focus();
   const change = (version: number) => act(() => socket().serverEmit("encounter:operation", {
     encounterId: 7, operationId: `op-${version}`, version, createdAt: encounter.createdAt,
     appliedEvents: [{ type: "damage", values: { targetId: 0, amount: 1 } }],
@@ -793,4 +792,360 @@ test("the board-changed prompt takes focus from a control it disables, and leave
   change(5);
   await screen.findByText(/Board changed/);
   expect(close).toHaveFocus();
+});
+
+// Ending one cause, on the whole board: what is asked first, what is said afterwards, and what stays.
+const gaze = { type: "apply", source: 0, preset: { name: "Dread gaze", conditions: [{ name: "frightened" }], concentration: true, saves: [{ ...save, anchor: "target" }],
+  duration: { kind: "rounds", count: 8, anchor: "source", boundary: "start" } }, targets: [{ instanceId: 7 }, { instanceId: 8 }] } satisfies EffectChange;
+const cry = { type: "apply", source: 4, preset: { name: "War cry", conditions: [{ name: "frightened" }],
+  duration: { kind: "nextTurn", anchor: "source", boundary: "end" } }, targets: [{ instanceId: 7 }] } satisfies EffectChange;
+const requests = () => socket().emitsOf("encounter:request").map(([sent]) => sent as { requestId: string; baseVersion: number; requestedEvents: { values: EffectChange }[] });
+
+function frightened(...commands: EffectChange[]) {
+  const snapshot = fight();
+  for (const command of commands) apply(snapshot, command);
+  return snapshot;
+}
+/** Open the view of Lookout 7 at the condition pressed. */
+async function openAt(user: User, slot = "frightened") {
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/).querySelector(`[data-slot="${slot}"]`)!);
+  return within(screen.getByRole("dialog", { name: "Active effects" }));
+}
+const cause = (name: RegExp | string) => within(screen.getByRole("region", { name }));
+/** The server takes the last request: its operation, then its answer. Returns the effects after it. */
+async function accept(snapshot: ReturnType<typeof fight>, version = 4) {
+  const sent = requests().at(-1)!;
+  const after = changeEffects(snapshot.effects!, snapshot, sent.requestedEvents[0].values)!;
+  const keys = { applications: [...new Set([...snapshot.effects!.applications, ...after.applications].map(app => app.id))], legacy: [], pending: [], manualConcentration: [], fallenProne: [] };
+  await act(async () => {
+    socket().serverEmit("encounter:operation", { encounterId: 7, operationId: `op-${version}`, version, createdAt: encounter.createdAt, causedByRequestId: sent.requestId,
+      appliedEvents: [{ type: "effectChange", values: { kind: "manual", keys, resolved: effectSlice(after, keys), nextId: after.nextId, affectedIds: [], references: [] } }] });
+    socket().ack("encounter:request", { success: true });
+  });
+  return after;
+}
+
+test("End here ends the one named cause, says which cause is left, and keeps the view open", async () => {
+  const snapshot = frightened(gaze, cry);
+  const { user } = await board(snapshot, true, false);
+  const view = await openAt(user);
+  expect(view.getByText("2 active causes")).toBeInTheDocument();
+  expect(view.getByRole("status")).toHaveTextContent("Ending one cause leaves Lookout 7 frightened until the other ends.");
+  expect(cause("War cry from Lookout 4").getByRole("img", { name: "Last round" })).toBeInTheDocument();
+  await user.click(cause("Dread gaze from Seren").getByRole("button", { name: "End here" }));
+  expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ values: { type: "remove", applicationId: 1, recipientId: 2, revision: 1 } }] }]);
+  const after = await accept(snapshot);
+  expect(view.getByRole("status")).toHaveTextContent("Dread gaze ended for Lookout 7. Still frightened from War cry.");
+  expect(screen.queryByRole("region", { name: /Dread gaze/ })).toBeNull();
+  // The keyboard goes to what can be ended next, and the other target keeps its effect.
+  expect(cause("War cry from Lookout 4").getByRole("button", { name: "End here" })).toHaveFocus();
+  expect(after.applications[0].recipients.map(r => r.instanceId)).toEqual([8]);
+});
+
+test("the last cause of all leaves the view open to say so", async () => {
+  const snapshot = frightened(cry);
+  const { user } = await board(snapshot, true, false);
+  const view = await openAt(user);
+  await user.click(view.getByRole("button", { name: "End here" }));
+  await accept(snapshot);
+  expect(screen.getByRole("dialog")).toHaveTextContent("War cry ended for Lookout 7. Lookout 7 is no longer frightened.");
+  expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+});
+
+test("the last target of a concentration is asked about, and a held Enter or a double-click answers nothing", async () => {
+  const snapshot = frightened({ ...gaze, targets: [{ instanceId: 7 }] });
+  const { user } = await board(snapshot, true, false);
+  const view = await openAt(user);
+  await user.dblClick(view.getByRole("button", { name: "End here" }));
+  const question = within(view.getByRole("group", { name: "End Dread gaze for Lookout 7?" }));
+  expect(question.getByText("Ends Seren’s concentration.")).toBeInTheDocument();
+  expect(requests()).toHaveLength(0);
+  question.getByRole("button", { name: "End effect" }).focus();
+  await user.keyboard("{Enter>5/}");
+  expect(requests()).toHaveLength(1);
+});
+
+test("ending for everyone names the targets, the concentration and what is bound to it, and asks again on a new board", async () => {
+  const bound = { type: "apply", source: 0, preset: { name: "Trapped", endsWhen: ["sourceConcentrationEnds"] }, targets: [{ instanceId: 4 }] } as EffectChange;
+  const snapshot = frightened(gaze, bound);
+  const { user } = await board(snapshot, true, false);
+  const view = await openAt(user);
+  await user.click(view.getByRole("button", { name: "2 targets ⌄" }));
+  await user.click(view.getByRole("button", { name: "End for everyone…" }));
+  const question = () => view.getByRole("group", { name: "End Dread gaze for all remaining targets?" });
+  expect(within(question()).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(question()).toHaveTextContent("Lookout 7 · Lookout 8");
+  expect(question()).toHaveTextContent("Also ends Trapped on Lookout 4.");
+  expect(question()).toHaveTextContent("Ends Seren’s concentration.");
+  // Another target left meanwhile.
+  const next = changeEffects(snapshot.effects!, snapshot, { type: "remove", applicationId: 1, revision: 1, recipientId: 3 })!;
+  changeBoard(4, snapshot.effects, next);
+  expect(question()).not.toHaveTextContent("Lookout 8");
+  expect(within(question()).getByRole("button", { name: "End effect" })).toBeDisabled();
+  await user.click(button("Continue"));
+  await user.click(within(question()).getByRole("button", { name: "End effect" }));
+  expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{ values: { type: "remove", applicationId: 1, revision: 2 } }] }]);
+  expect(requests()[0].requestedEvents[0].values).not.toHaveProperty("recipientId");
+});
+
+test("an effect seen from its source shows its targets' own clock, or that they differ", async () => {
+  const each = { ...gaze, preset: { ...gaze.preset, duration: { kind: "rounds", count: 8, anchor: "target", boundary: "start" } } } satisfies EffectChange;
+  const snapshot = frightened(each);
+  const { user } = await board(snapshot, true, false);
+  await user.click(button("Inspect Seren · Concentrating"));
+  const dialog = within(screen.getByRole("region", { name: "Dread gaze from Seren" }));
+  expect(dialog.getByText(/^8 rounds left/)).toBeInTheDocument();
+  const next = structuredClone(snapshot.effects!);
+  next.applications[0].recipients[1].clock!.remaining = 1;
+  next.applications[0].revision++;
+  changeBoard(4, snapshot.effects, next);
+  expect(dialog.getByText(/^Varies by target/)).toBeInTheDocument();
+  expect(dialog.getByRole("img", { name: "Last round" })).toBeInTheDocument();
+});
+
+test("a draft for a target that left closes and says so", async () => {
+  const snapshot = frightened(gaze);
+  const { user } = await board(snapshot, true, false);
+  const view = await openAt(user);
+  await user.click(view.getByRole("button", { name: "2 targets ⌄" }));
+  await user.click(view.getByRole("button", { name: "Edit for Lookout 7" }));
+  const one = changeEffects(snapshot.effects!, snapshot, { type: "remove", applicationId: 1, revision: 1, recipientId: 2 })!;
+  changeBoard(4, snapshot.effects, one);
+  expect(screen.getByText(/^Dread gaze is no longer on that target, so/)).toBeInTheDocument();
+});
+
+test("a question about a concentration that ended meanwhile closes and says so", async () => {
+  const snapshot = frightened(gaze);
+  const { user } = await board(snapshot, true, false);
+  await user.click(button("Inspect Seren · Concentrating"));
+  await user.click(button("End concentration"));
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  changeBoard(4, snapshot.effects, { ...snapshot.effects!, applications: [] });
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(screen.getByText(/^Seren is no longer concentrating, so/)).toBeInTheDocument();
+  expect(requests()).toHaveLength(0);
+});
+
+test("Escape takes back the question, then the list, then the view, and a held key only the first", async () => {
+  const { user } = await board(frightened(gaze));
+  const view = await openAt(user);
+  await user.click(view.getByRole("button", { name: "2 targets ⌄" }));
+  await user.click(view.getByRole("button", { name: "End for everyone…" }));
+  await user.keyboard("{Escape>4/}");
+  expect(view.queryByRole("group", { name: /^End Dread gaze/ })).toBeNull();
+  expect(view.getByRole("button", { name: "End for everyone…" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(view.queryByRole("button", { name: "End for everyone…" })).toBeNull();
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(requests()).toHaveLength(0);
+});
+
+test("the keyboard goes into a form that opens from a list, and back to its effect when it is left", async () => {
+  const { user } = await board(frightened(gaze, cry), true, false);
+  await openAt(user);
+  await user.click(button("More for Dread gaze"));
+  await user.click(button("Edit tracking"));
+  const entry = screen.getByRole("region", { name: "Dread gaze from Seren" });
+  expect(document.activeElement).toMatchObject({ tagName: expect.stringMatching(/INPUT|SELECT/) });
+  expect(entry).toContainElement(document.activeElement as HTMLElement);
+  await user.keyboard("{Escape}");
+  expect(within(entry).queryByRole("button", { name: "Save tracking" })).toBeNull();
+  expect(within(entry).getByRole("button", { name: /^2 targets/ })).toHaveFocus();
+});
+
+test("an End here without an answer is read back once and never sent again", async () => {
+  const snapshot = frightened(gaze, cry);
+  const { user } = await board(snapshot, true, false);
+  const view = await openAt(user);
+  const joins = socket().emitsOf("encounter:join").length;
+  // It was applied, and only the answer was lost.
+  const ended = structuredClone(snapshot);
+  apply(ended, { type: "remove", applicationId: 1, recipientId: 2, revision: 1 });
+  ended.version = 4;
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(ended) }));
+  server.use(http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version: 4, phase: "running", runId: "fight", entries: [], nextCursor: null })));
+  await user.click(cause("Dread gaze from Seren").getByRole("button", { name: "End here" }));
+  await act(async () => socket().ack("encounter:request", { success: false, error: "timeout", unconfirmed: true }));
+  await view.findByText(/^No answer came, so the board was read again/);
+  expect(screen.queryByRole("region", { name: /Dread gaze/ })).toBeNull();
+  expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1);
+  expect(requests()).toHaveLength(1);
+  await waitFor(() => expect(cause("War cry from Lookout 4").getByRole("button", { name: "End here" })).toHaveFocus());
+});
+
+test("a refused End here says so, keeps the cause and sends nothing by itself", async () => {
+  const { user } = await board(frightened(gaze, cry));
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  const view = await openAt(user);
+  await user.click(cause("Dread gaze from Seren").getByRole("button", { name: "End here" }));
+  expect(await view.findByRole("alert")).toHaveTextContent("Change refused. Nothing was changed.");
+  expect(view.getByRole("button", { name: "OK" })).toHaveFocus();
+  await user.click(view.getByRole("button", { name: "OK" }));
+  expect(cause("Dread gaze from Seren").getByRole("button", { name: "End here" })).toBeEnabled();
+  expect(requests()).toHaveLength(1);
+});
+
+test("a draft is still there, and can be sent, after the board was read again whole", async () => {
+  const snapshot = frightened(gaze, cry);
+  const { user } = await board(snapshot);
+  await openAt(user);
+  await editHere(user);
+  await user.type(screen.getByLabelText("Reference"), "page 9");
+  const later = { ...structuredClone(snapshot), version: 6 };
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(later) }));
+  server.use(http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version: 6, phase: "running", runId: "fight", entries: [], nextCursor: null })));
+  // A gap in the versions has the board read again.
+  operate(6, { type: "damage", values: { targetId: 0, amount: 1 } });
+  await user.click(await screen.findByRole("button", { name: "Continue" }));
+  expect(screen.getByLabelText("Reference")).toHaveValue("page 9");
+  await user.click(button("Save tracking"));
+  expect(requests()).toMatchObject([{ baseVersion: 6, requestedEvents: [{ values: { type: "recipient", overrides: { reference: "page 9" } } }] }]);
+});
+
+test("two effects of one name and one source are told apart, and each ends by its own ID", async () => {
+  const plain = { ...gaze, preset: { ...gaze.preset, concentration: false }, targets: [{ instanceId: 7 }] };
+  const { user } = await board(frightened(plain, plain));
+  await openAt(user);
+  await user.click(cause("Dread gaze · #3 from Seren").getByRole("button", { name: "End here" }));
+  expect(requests()).toMatchObject([{ requestedEvents: [{ values: { type: "remove", applicationId: 3, recipientId: 4 } }] }]);
+});
+
+test("the slot that was pressed decides the condition shown, and the keyboard opens the first", async () => {
+  const { user } = await board(frightened(cry, flash));
+  const view = await openAt(user, "blinded");
+  expect(view.getByRole("button", { name: "Blinded" })).toHaveAttribute("aria-pressed", "true");
+  await user.keyboard("{Escape}");
+  button(/^Conditions of Lookout 7 ·/).focus();
+  await user.keyboard("{Enter}");
+  const again = within(screen.getByRole("dialog"));
+  expect(again.getAllByRole("button", { pressed: true })).toEqual([again.getByRole("button", { name: "Frightened" })]);
+});
+
+test("Restore gives back one condition and leaves another stopped one stopped", async () => {
+  const snapshot = frightened({ ...flash, preset: { name: "Shock", conditions: [{ name: "blinded" }, { name: "prone" }] } });
+  apply(snapshot, { type: "suppress", applicationId: 1, recipientId: 2, revision: 1, condition: "blinded" });
+  apply(snapshot, { type: "suppress", applicationId: 1, recipientId: 2, revision: 2, condition: "prone" });
+  const { user } = await board(snapshot);
+  await user.click(button(/^Copy 7 · Lookout 7/));
+  await user.click(button(/^Conditions of Lookout 7 ·/));
+  await user.click(button("Prone · stopped"));
+  await user.click(button("Restore"));
+  expect(requests()).toMatchObject([{ requestedEvents: [{ values: { type: "recipient", recipientId: 2, overrides: { suppress: ["blinded"] } } }] }]);
+});
+
+test("Undo beside the result opens the console's own review of exactly that action, and its answer is said in place", async () => {
+  const snapshot = frightened(gaze, cry);
+  const { user } = await board(snapshot, true, false);
+  let effective = true;
+  const row = (version: number, summary: string, isEffective = true) => ({ operationId: `op-${version}`, version, round: 1, createdAt: encounter.createdAt, actorUserId: 1, source: "gm",
+    summary, affected: [], results: [], isEffective, reversal: null,
+    correction: { ok: true, preview: { kind: "undo", encounterId: 7, runId: "fight", version: effective ? 4 : 5, targets: [{ operationId: `op-${version}`, expectedLastReversalId: null }] } } });
+  server.use(http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version: effective ? 4 : 5, phase: "running", runId: "fight", nextCursor: null,
+    entries: [row(4, "Dread gaze ended", effective), row(3, "Older")] })));
+  const view = await openAt(user);
+  await user.click(cause("Dread gaze from Seren").getByRole("button", { name: "End here" }));
+  await accept(snapshot);
+  await user.click(await view.findByRole("button", { name: "Undo" }));
+  const review = within(screen.getByRole("dialog", { name: "Undo activity" }));
+  expect(review.getByText(/Dread gaze ended/)).toBeInTheDocument();
+  expect(review.queryByText(/Older/)).toBeNull();
+  await user.click(review.getByRole("button", { name: "Confirm undo" }));
+  expect(requests()).toHaveLength(2);
+  effective = false;
+  changeBoard(5, snapshot.effects, snapshot.effects!);
+  await act(async () => socket().ack("encounter:request", { success: true }));
+  await view.findByText("Undone. The previous state is back.");
+  expect(view.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test("a player is asked and told only about what they are shown", async () => {
+  const snapshot = frightened({ ...gaze, source: 4 }, { ...cry, source: 8 });
+  for (const id of [4, 8]) snapshot.entityStates.find(m => m.instanceId === id)!.hidden = true;
+  const { user } = await board(snapshot, false, false);
+  await user.click(button(/^Inspect Scout[ \d]*·/));
+  const dialog = screen.getByRole("dialog");
+  expect(cause(/^Dread gaze/).getByRole("button", { name: "1 target ⌄" })).toBeInTheDocument();
+  // The hidden caster keeps a hidden target. That this ends nothing else is not said, nor that more would.
+  await user.click(cause(/^Dread gaze/).getByRole("button", { name: "End here" }));
+  expect(requests()).toHaveLength(1);
+  await accept(snapshot);
+  expect(within(dialog).getByRole("status")).toHaveTextContent(/^Dread gaze ended for Scout[ \d]*\. Still frightened from War cry\.$/);
+  expect(within(dialog).queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(markup(dialog)).not.toMatch(/Lookout|concentration\./);
+});
+
+/** One press of a double-click, as a browser counts it. */
+const press = (target: Element, detail: number) => {
+  fireEvent.mouseDown(target, { detail });
+  fireEvent.mouseUp(target, { detail });
+  fireEvent.click(target, { detail });
+};
+
+test("a held Enter on End here ends one cause, also when the answer comes in between", async () => {
+  const snapshot = frightened(gaze, cry);
+  const { user } = await board(snapshot, true, false);
+  await openAt(user);
+  screen.getAllByRole("button", { name: "End here" })[0].focus();
+  await user.keyboard("{Enter>}");
+  expect(requests()).toHaveLength(1);
+  await accept(snapshot);
+  expect(screen.getByRole("button", { name: "End here" })).toHaveFocus();
+  // The browser presses the focused button for every repeat that nobody stops.
+  expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false);
+});
+
+test("a double-click on Restart sends it once", async () => {
+  const snapshot = frightened(gaze);
+  const { user } = await board(snapshot, true, false);
+  await openAt(user);
+  await user.click(button("More for Dread gaze"));
+  press(button("Restart for everyone"), 1);
+  await accept(snapshot);
+  press(button("Restart for everyone"), 2);
+  expect(requests()).toHaveLength(1);
+});
+
+test("a player's action that lands between an End here and its answer makes the open draft ask", async () => {
+  const snapshot = frightened(gaze, cry);
+  const { user } = await board(snapshot, true, false);
+  await openAt(user);
+  await editHere(user);
+  await user.type(screen.getByLabelText("Reference"), "p. 9");
+  await user.click(cause("War cry from Lookout 4").getByRole("button", { name: "End here" }));
+  const sent = requests().at(-1)!;
+  const own = changeEffects(snapshot.effects!, snapshot, sent.requestedEvents[0].values)!;
+  const keys = { applications: own.applications.map(a => a.id).concat(4), legacy: [], pending: [], manualConcentration: [], fallenProne: [] };
+  act(() => socket().serverEmit("encounter:operation", { encounterId: 7, operationId: "op-4", version: 4, createdAt: encounter.createdAt, causedByRequestId: sent.requestId,
+    appliedEvents: [{ type: "effectChange", values: { kind: "manual", keys, resolved: effectSlice(own, keys), nextId: own.nextId, affectedIds: [], references: [] } }] }));
+  const other = changeEffects(own, snapshot, { type: "recipient", applicationId: 1, recipientId: 2, revision: 1, overrides: { reference: "from a player" } })!;
+  changeBoard(5, own, other);
+  await act(async () => socket().ack("encounter:request", { success: true }));
+  expect(screen.getByText(/Board changed/)).toHaveTextContent("Dread gaze changed");
+  expect(button("Save tracking")).toBeDisabled();
+});
+
+test("OK after a refusal keeps the keyboard in the view", async () => {
+  const { user } = await board(frightened(gaze, cry));
+  socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
+  await openAt(user);
+  await user.click(cause("Dread gaze from Seren").getByRole("button", { name: "End here" }));
+  (await screen.findByRole("button", { name: "OK" })).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+});
+
+test("a question about a concentration does not return by itself with the concentration", async () => {
+  const snapshot = frightened(gaze);
+  const { user } = await board(snapshot, true, false);
+  await user.click(button(/^Conditions of Seren ·|^Inspect Seren ·/));
+  await user.click(button("End concentration"));
+  const next = changeEffects(snapshot.effects!, snapshot, { type: "endConcentration", instanceId: 0 })!;
+  changeBoard(4, snapshot.effects, next);
+  const go = screen.queryByRole("button", { name: "Continue" });
+  if (go) await user.click(go);
+  changeBoard(5, next, snapshot.effects!);
+  expect(screen.queryByRole("group", { name: /^End Seren/ })).toBeNull();
 });

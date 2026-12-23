@@ -219,3 +219,152 @@ describe("the marked pact weapon", () => {
     expect(sheetOf(["pactBlade"], [longsword], own({ override: 9 })).attacks).toEqual(["+9 1d8+4"]);
   });
 });
+
+// Hex Warrior (XGE p55) and Dedicated Weapon (TCE p48), each on the one attack its mark names.
+describe("the Hex Warrior and Dedicated Weapon marks", () => {
+  const scores = { str: 8, dex: 16, cha: 18 };
+  const id = (row: PcInventoryRow) => `item:${row.rowId}` as PcAttack["id"];
+  /** An attack as added from the sheet's suggestion: the weapon's own die on Strength. */
+  const added = (row: PcInventoryRow, sides = 8, ability: PcAbility = "str"): PcAttack => ({
+    id: id(row), name: row.name, timing: "action",
+    roll: { kind: "attack", ability, proficient: true }, damage: [{ type: "slashing", dice: { count: 1, sides }, ability }],
+  });
+  const sheetOf = (rules: (PcWeaponRule | PcFeature)[], rows: PcInventoryRow[], change: Partial<PcBuild>, weapons = ["Simple", "Martial"]) => {
+    const entity = entityOf(scores);
+    const base = initialPcBuild(entity);
+    const features = rules.map(rule => typeof rule === "string" ? feature([rule]) : rule);
+    const build: PcBuild = { ...base, features, training: { ...base.training, weapons }, ...change };
+    const calculated = calculatePcSheet(entity, build, initialPcPlayState(), rows);
+    expect(build.attacks).toEqual(change.attacks);
+    return {
+      ...calculated,
+      lines: calculated.attacks.filter(attack => attack.id.startsWith("item:"))
+        .map(({ rollValue, damageValues }) => `${Number(rollValue) < 0 ? "" : "+"}${rollValue} ${damageValues[0].expression}`),
+    };
+  };
+  const greatsword = weapon("Greatsword", "martial", ["Heavy", "Two-Handed"], { dice: "1d12" });
+  const lance = weapon("Lance", "martial", ["Reach", "Special"], { dice: "1d12" });
+
+  test("Hex Warrior: Charisma, only where proficient and without Two-Handed, and no proficiency of its own", () => {
+    const one = { attacks: [added(longsword)], pactWeaponId: id(longsword) };
+    const marked = sheetOf(["hexWarrior"], [longsword], one);
+    expect(marked.lines).toEqual(["+6 1d8+4"]);
+    expect(marked.pactWeapon).toEqual({ hexOffered: [id(longsword)], attackId: id(longsword) });
+    expect(sheetOf(["hexWarrior"], [longsword], { attacks: [added(longsword)] }).lines).toEqual(["+1 1d8-1"]);
+    expect(sheetOf([], [longsword], one).pactWeapon).toBeUndefined();
+
+    const two = { attacks: [added(greatsword)], pactWeaponId: id(greatsword) };
+    expect(sheetOf(["hexWarrior"], [greatsword], two).pactWeapon).toEqual({ hexOffered: [] });
+    expect(sheetOf(["hexWarrior"], [greatsword], two).lines).toEqual(["+1 1d8-1"]);
+    expect(sheetOf(["hexWarrior"], [longsword], one, ["Simple"]).pactWeapon).toEqual({ hexOffered: [] });
+  });
+
+  test("with a Pact of the Blade the pact weapon qualifies whatever its type, and is named as before", () => {
+    const two = { attacks: [added(greatsword)], pactWeaponId: id(greatsword) };
+    const marked = sheetOf(["hexWarrior", "pactBlade2014"], [greatsword], two);
+    expect(marked.lines).toEqual(["+6 1d8+4"]);
+    expect(marked.pactWeapon).toEqual({ attackId: id(greatsword) });
+    expect(sheetOf(["pactBlade2014"], [greatsword], two).lines).toEqual(["+1 1d8-1"]);
+  });
+
+  const monk = (): PcFeature => ({
+    ...feature(["monk2014", "dedicatedWeapon"], "monk"), classId: "monk" as PcFeature["classId"],
+    source: { name: "monk", applied: ["effect.weapon=monk2014", "effect.weapon=dedicatedWeapon", "effect.unarmed=monk2014"] },
+  });
+  const level = (to: number) => ({ classes: [{ id: "monk", origin: { name: "Monk" }, level: to, hitDie: 8 }] }) as unknown as Partial<PcBuild>;
+
+  test("Dedicated Weapon: a Monk weapon, so Dexterity, the Martial Arts die and the unarmed strike follow", () => {
+    const build = { ...level(11), attacks: [added(longsword)], dedicatedWeaponId: id(longsword) };
+    const marked = sheetOf([monk()], [longsword], build);
+    expect(marked.lines).toEqual(["+7 1d8+3"]);
+    expect(marked.dedicatedWeapon).toEqual({ offered: [id(longsword)], attackId: id(longsword) });
+    expect(sheetOf([monk()], [longsword], { ...build, ...level(17) }).lines).toEqual(["+9 1d10+3"]);
+    const unmarked = sheetOf([monk()], [longsword], { ...build, dedicatedWeaponId: undefined });
+    expect(unmarked.lines).toEqual(["+3 1d8-1"]);
+    // Armor, a shield, or no feature: the stored attack's own numbers.
+    for (const rows of [[longsword, leather], [longsword, shield]]) expect(sheetOf([monk()], rows, build).lines).toEqual(["+3 1d8-1"]);
+    expect(sheetOf(["monk2014"], [longsword], build).lines).toEqual(["+3 1d8-1"]);
+    // The player's own die and ability stay.
+    expect(sheetOf([monk()], [longsword], { ...build, ...level(17), attacks: [added(longsword, 6, "cha")] }).lines).toEqual(["+10 1d6+4"]);
+  });
+
+  test("Dedicated Weapon is not offered on a Heavy, Special or unproficient weapon", () => {
+    for (const row of [greatsword, lance]) {
+      const marked = sheetOf([monk()], [row], { ...level(3), attacks: [added(row)], dedicatedWeaponId: id(row) });
+      expect([marked.dedicatedWeapon, marked.lines]).toEqual([{ offered: [] }, ["+1 1d8-1"]]);
+    }
+    const unticked: PcAttack = { ...added(longsword), roll: { kind: "attack", ability: "str", proficient: false } };
+    expect(sheetOf([monk()], [longsword], { ...level(3), attacks: [unticked] }, ["Simple"]).dedicatedWeapon).toEqual({ offered: [] });
+  });
+
+  test("Dedicated Weapon takes proficiency ticked on the weapon's own attack, as Hex Warrior does for a typed one", () => {
+    const marked = sheetOf([monk()], [longsword], { ...level(11), attacks: [added(longsword)], dedicatedWeaponId: id(longsword) }, ["Simple"]);
+    expect([marked.dedicatedWeapon, marked.lines]).toEqual([{ offered: [id(longsword)], attackId: id(longsword) }, ["+7 1d8+3"]]);
+  });
+
+  // The mark has no row left to clear it on once its attack is removed, so it must not count until the attack is back.
+  test("a dedicated weapon whose attack is removed counts nowhere, and leaves no number in what is added again", () => {
+    const bite: PcFeature = { ...feature([], "bite"), source: { name: "bite", applied: ["effect.unarmed=vampiricBite"] } };
+    const marked = { ...level(17), dedicatedWeaponId: id(longsword) };
+    const strikes = (attacks: PcAttack[], change: Partial<PcBuild> = marked) => {
+      const calculated = sheetOf([monk(), bite], [longsword], { ...change, attacks });
+      return {
+        unarmed: calculated.attacks.filter(attack => !attack.id.startsWith("item:")).map(({ name, rollValue, damageValues }) => `${name} ${rollValue} ${damageValues[0].expression}`),
+        suggested: calculated.suggestedAttacks.map(attack => [attack.roll.kind === "attack" && attack.roll.ability, attack.damage[0].dice?.sides]),
+      };
+    };
+    const plain = strikes([], { ...marked, dedicatedWeaponId: undefined });
+    const removed = strikes([]);
+    expect(removed).toEqual(plain);
+    expect(removed.suggested).toEqual([["str", 8]]);
+    // Added again from that suggestion: the mark counts again, and clearing it leaves the weapon's own numbers.
+    const attacks = [added(longsword)];
+    expect(sheetOf([monk(), bite], [longsword], { ...marked, attacks }).lines).toEqual(["+9 1d10+3"]);
+    expect(strikes(attacks)).not.toEqual(strikes(attacks, { ...marked, dedicatedWeaponId: undefined }));
+    expect(sheetOf([monk(), bite], [longsword], { ...level(17), attacks }).lines).toEqual(["+5 1d8-1"]);
+  });
+
+  test("a Hex Warrior or pact mark whose attack is removed changes nothing that is added again", () => {
+    for (const rules of [["hexWarrior"], ["hexWarrior", "pactBlade"]] as PcWeaponRule[][]) {
+      const removed = sheetOf(rules, [longsword], { attacks: [], pactWeaponId: id(longsword) });
+      expect(removed.suggestedAttacks).toEqual(sheetOf(rules, [longsword], { attacks: [] }).suggestedAttacks);
+      expect(removed.suggestedAttacks.map(attack => attack.roll.kind === "attack" && attack.roll.ability)).toEqual(["str"]);
+      expect(sheetOf(rules, [longsword], { attacks: [added(longsword)] }).lines).toEqual(["+1 1d8-1"]);
+    }
+  });
+
+  test("one weapon with both marks takes the best ability once", () => {
+    const build = { ...level(3), attacks: [added(longsword)], pactWeaponId: id(longsword), dedicatedWeaponId: id(longsword) };
+    expect(sheetOf([monk(), "hexWarrior"], [longsword], build).lines).toEqual(["+6 1d8+4"]);
+  });
+});
+
+// VRGR p16: the bite is a simple melee weapon, so a Monk's Martial Arts applies to it. The RHW bite (p28) is a strike.
+describe("the VRGR Dhampir's bite", () => {
+  const held = (monk: "monk2024" | "monk2014" | undefined, level: number, rows: PcInventoryRow[], scores: Partial<Record<PcAbility, number>>, bite = "vampiricBite") => {
+    const entity = entityOf(scores);
+    const source = (applied: string[]) => ({ name: "held", applied });
+    const features: PcFeature[] = [
+      { ...feature([], "bite"), source: source([`effect.unarmed=${bite}`]) },
+      ...(monk ? [{ ...feature([], "monk"), classId: "monk" as PcFeature["classId"], source: source([`effect.weapon=${monk}`, `effect.unarmed=${monk}`]) }] : []),
+    ];
+    const build = { ...initialPcBuild(entity), features, classes: [{ id: "monk", origin: { name: "Monk" }, level, hitDie: 8 }] } as unknown as PcBuild;
+    const attack = calculatePcSheet(entity, build, initialPcPlayState(), rows).attacks.find(entry => entry.name === "Vampiric Bite")!;
+    return `+${attack.rollValue} ${attack.damageValues[0].expression}`;
+  };
+
+  test("the bigger die and the higher of Constitution and Dexterity, under Martial Arts' own conditions", () => {
+    const quick = { con: 12, dex: 18 };
+    for (const monk of ["monk2024", "monk2014"] as const) {
+      expect(held(monk, 11, [], quick)).toBe(monk === "monk2024" ? "+8 1d10+4" : "+8 1d8+4");
+      // Constitution stays where it is higher.
+      expect(held(monk, 1, [], { con: 18, dex: 12 })).toBe(monk === "monk2024" ? "+6 1d6+4" : "+6 1d4+4");
+      for (const rows of [[leather], [shield], [longbow]]) expect(held(monk, 11, rows, quick)).toBe("+5 1d4+1");
+    }
+    expect(held(undefined, 11, [], quick)).toBe("+5 1d4+1");
+  });
+
+  test("the RHW bite keeps Constitution for its damage alone and its own die", () => {
+    expect(held("monk2024", 11, [], { con: 12, dex: 18 }, "vampiricBiteDamage")).toBe("+8 1d4+1");
+  });
+});

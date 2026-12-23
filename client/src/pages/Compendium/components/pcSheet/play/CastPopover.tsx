@@ -30,7 +30,12 @@ export function castPoolId(spell: PcSpellView) {
 }
 
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
-  if (!spell.binding) return "No slot left";
+  if (!spell.binding) {
+    // A spell no slot pays for has only its counter's use.
+    const use = sheet.calculated.pools.find(entry => entry.id === spell.freeUsePoolId);
+    if (spell.withSlot !== false || !use || use.current > 0) return "No slot left";
+    return use.recovery.some(rule => rule.on === "short") ? "Spent · short or long rest" : "Spent · long rest";
+  }
   if (spell.binding.kind === "atWill" && spell.binding.whilePrepared && spell.eligible && !spell.prepared) return "At will while prepared";
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
   // The use is still there, so the Pact Magic slot it also takes is what is missing.
@@ -53,8 +58,8 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
     { payment: { kind: "atWill" }, label: spell.binding?.kind === "chain" ? "Magic action, no slot" : "At will" },
     { payment: { kind: "ritual" }, label: "Ritual, no slot" },
     ...(poolId ? [{ payment: { kind: resource ? "resource" : "freeUse", poolId } as const, label: "Free use" }] : []),
-    // Spellcasting slots by level, then Pact Magic: display order only; eligibility comes from the planner.
-    ...[...pools.filter(pool => pool.kind === "slot"), ...pools.filter(pool => pool.kind === "pact")]
+    // A feat's own slot, Spellcasting slots by level, then Pact Magic: display order only; eligibility comes from the planner.
+    ...[...pools.filter(pool => pool.slotFor), ...pools.filter(pool => pool.kind === "slot"), ...pools.filter(pool => pool.kind === "pact")]
       .map(pool => ({ payment: { kind: "slot", poolId: pool.id } as const, label: pool.label })),
   ];
   const expected = { build: sheet.revisions.build, play: sheet.revisions.play };

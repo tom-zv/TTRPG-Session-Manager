@@ -231,6 +231,6 @@ export function poolCapacity({ capacity, scaling }: Pick<PcPoolDefinition, "capa
     proficiency: context.proficiency,
   }[scaling.by];
   if (scaling.kind === "table") return atLevel(scaling.table, amount) ?? 0;
-  const total = roundDown(amount * scaling.factor) + (scaling.plus ?? 0) + (scaling.ability ? context.modifiers[scaling.ability] : 0);
+  const total = roundDown(amount * scaling.factor) + (scaling.plus ?? 0) + (scaling.ability ? context.modifiers[scaling.ability] * (scaling.abilityTimes ?? 1) : 0);
   return Math.max(scaling.minimum ?? 0, total, 0);
 }

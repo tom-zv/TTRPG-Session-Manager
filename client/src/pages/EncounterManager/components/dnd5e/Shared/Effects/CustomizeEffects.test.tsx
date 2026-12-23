@@ -1,5 +1,5 @@
-import { act, screen } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -10,6 +10,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { applyButton, chooseRecipients } from "src/test/effectRecipients.js";
 import { LiveEncounter } from "../../LiveEncounter/LiveEncounterView.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -62,22 +63,62 @@ async function board(firstRead?: () => Promise<Response>) {
   );
   const user = userEvent.setup();
   await user.click(await screen.findByLabelText("Conditions and effects for Seren"));
-  await user.click(button("Effects"));
-  if (!firstRead) await screen.findByText("Suggested");
+  if (!firstRead) await screen.findByText(/^Suggested for/);
   return user;
 }
+
+const pickSleep = async (user: UserEvent) => {
+  await user.click(screen.getAllByText("Sleep")[0]);
+  expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
+};
+
+test("a new source keeps what was changed and gives everything else its own value", async () => {
+  const user = await board();
+  await pickSleep(user);
+  await user.click(screen.getByText("Adjust tracking for this use"));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Duration" }), "rounds");
+  await user.selectOptions(screen.getByLabelText("Effect source"), "4");
+  await vi.waitFor(() => expect(screen.getByLabelText("WIS DC")).toHaveValue(12));
+  expect(screen.getByRole("combobox", { name: "Duration" })).toHaveValue("rounds");
+  fireEvent.change(screen.getByLabelText("WIS DC"), { target: { value: "19" } });
+  await user.selectOptions(screen.getByLabelText("Effect source"), "0");
+  await vi.waitFor(() => expect(screen.getByLabelText("WIS DC")).toHaveValue(19));
+  expect(screen.getByRole("combobox", { name: "Duration" })).toHaveValue("rounds");
+});
+
+test("an effect the new source has no use of leaves its name and timing for a one-off", async () => {
+  const user = await board();
+  const own = { ...effect, id: 77, preset: { name: "Own hymn", duration: { kind: "rounds", count: 4, anchor: "source", boundary: "end" } } };
+  server.use(http.get("/api/dnd5e/effects/suggestions/101", () => json([{ effect: own, matchedSources: [], snapshot: { saves: [] } }])));
+  await user.click(button("Refresh"));
+  await user.click(await screen.findByText("Own hymn"));
+  await user.selectOptions(screen.getByLabelText("Effect source"), "4");
+  expect(await screen.findByText(/Own hymn is not available for this source/)).toBeVisible();
+  await user.click(button("use its name and timing as a one-off"));
+  expect(screen.getByLabelText("Effect name")).toHaveValue("Own hymn");
+  expect(screen.getByLabelText("Rounds")).toHaveValue(4);
+});
+
+test("while a new source cannot be read the effect is kept, and nothing can be applied", async () => {
+  const user = await board();
+  await pickSleep(user);
+  server.use(http.get("/api/dnd5e/effects/suggestions/100", () => HttpResponse.json({ error: "Down" }, { status: 500 }), { once: true }));
+  await user.selectOptions(screen.getByLabelText("Effect source"), "4");
+  expect(await screen.findByText(/Could not check what this source may use. Sleep is kept/, {}, { timeout: 8000 })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Apply to/ })).toBeNull();
+  await user.click(button("Try again"));
+  await vi.waitFor(() => expect(screen.getByLabelText("WIS DC")).toHaveValue(12));
+  expect(applyButton()).toBeEnabled();
+}, 15_000);
 
 test("changing recipients keeps the casting PC, switching casters replaces DC and revoked access blocks review", async () => {
   const user = await board();
   await user.click(screen.getAllByText("Sleep")[0]);
   expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
-  await user.selectOptions(screen.getByLabelText("Add recipient"), "4");
-  await user.click(button("Remove Seren from targets"));
+  await chooseRecipients(user, { add: ["4"], skip: ["Seren"] });
   expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
   await user.selectOptions(screen.getByLabelText("Effect source"), "4");
-  await screen.findByText("Suggested");
-  await user.click(screen.getAllByText("Sleep")[0]);
-  expect(screen.getByLabelText("WIS DC")).toHaveValue(12);
+  await vi.waitFor(() => expect(screen.getByLabelText("WIS DC")).toHaveValue(12));
   server.use(http.get("/api/dnd5e/effects/suggestions/100", () => json([])));
   act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
   await screen.findByText(/Effect or source changed/);
@@ -115,7 +156,7 @@ test("character defaults preserve clears, hide beats pin and reset deletes only 
   await screen.findByText("Character preferences saved.");
   expect(writes).toEqual([["?campaignId=1", { choice: { hidden: true, pinned: true, overrides } }]]);
   await user.click(button("Back to library"));
-  expect(screen.queryByText("Suggested")).toBeNull();
+  expect(screen.queryByText(/^Suggested for/)).toBeNull();
   await user.click(button("Customize for Seren"));
   await user.click(await screen.findByRole("button", { name: "Reset character preferences" }));
   await screen.findByText("Character preferences saved.");
@@ -123,14 +164,17 @@ test("character defaults preserve clears, hide beats pin and reset deletes only 
   expect(socket().emitsOf("encounter:request")).toEqual([]);
 });
 
-test("a live tracking change cannot borrow the character DC or write character preferences", async () => {
+test("only a changed save needs its DC again, and no live change writes character preferences", async () => {
   const user = await board();
   await user.click(screen.getAllByText("Sleep")[0]);
   expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
   await user.click(screen.getByText("Adjust tracking for this use"));
-  await user.selectOptions(screen.getByLabelText("Concentration"), "false");
+  await user.click(screen.getByLabelText("Concentration"));
+  expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
+  expect(applyButton()).toBeEnabled();
+  await user.click(screen.getByLabelText(/Override saves/));
   expect(screen.getByLabelText("WIS DC")).toHaveValue(null);
-  expect(button("Apply")).toBeDisabled();
+  expect(applyButton()).toBeDisabled();
   await user.click(button("Back to library"));
   await user.click(screen.getAllByText("Sleep")[0]);
   expect(screen.getByLabelText("WIS DC")).toHaveValue(17);
@@ -159,9 +203,9 @@ test.each(["sheet", "reconnect"])("%s during initial load requires fresh suggest
     }
   });
   await act(async () => release.resolve());
-  expect(screen.queryByText("Suggested")).toBeNull();
+  expect(screen.queryByText(/^Suggested for/)).toBeNull();
   fresh.resolve();
-  await screen.findByText("Suggested");
+  await screen.findByText(/^Suggested for/);
   await user.click(screen.getAllByText("Sleep")[0]);
   expect(screen.getByLabelText("WIS DC")).toHaveValue(12);
 });
@@ -242,9 +286,9 @@ test("a vitals signal neither re-keys nor refetches suggestions, while a sheet c
   act(() => socket().serverEmit("pc-sheet:changed", { reason: "live-vitals" }));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
   expect(reads).toBe(0);
-  expect(screen.getByText("Suggested")).toBeInTheDocument();
+  expect(screen.getByText(/^Suggested for/)).toBeInTheDocument();
   expect(user).toBeDefined();
   act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
   await vi.waitFor(() => expect(reads).toBe(1));
-  await screen.findByText("Suggested");
+  await screen.findByText(/^Suggested for/);
 });

@@ -1,0 +1,51 @@
+import type { EffectSuggestion } from "shared/DTO/effects/library.js";
+import type { EffectDuration, EffectPreset, EffectSave, EffectTiming } from "shared/DTO/effects/types.js";
+
+export const titleCase = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+
+/** Whose turn a timing counts on, as this viewer is told. */
+export type TurnOwners = {
+  /** The source, when it is one combatant. */
+  source?: string;
+  /** The one target. Several each have their own turn. */
+  target?: string;
+  /** Undefined for whoever this viewer cannot know. */
+  name: (instanceId: number) => string | undefined;
+};
+const turnOf = ({ anchor }: EffectTiming, { source, target, name }: TurnOwners) =>
+  `${anchor === "source" ? source ?? "the source" : anchor === "target" ? target ?? "each target" : name(anchor.instanceId) ?? "another combatant"}’s`;
+const edge = ({ boundary }: EffectTiming) => boundary === "start" ? "Start" : "End";
+const counted = (count: number, unit: "rounds" | "minutes") => `${count} ${count === 1 ? unit.slice(0, -1) : unit}`;
+
+/** When a duration ends: "End of Seren’s next turn". */
+export function durationText(duration: EffectDuration, owners: TurnOwners) {
+  if (duration.kind === "manual") return "Until removed";
+  return duration.kind === "nextTurn" ? `${edge(duration)} of ${turnOf(duration, owners)} next turn` : counted(duration.count, duration.kind);
+}
+
+/** What choosing a duration does, in one line. */
+export function expiryText(duration: EffectDuration, owners: TurnOwners) {
+  if (duration.kind === "manual") return "No automatic expiry";
+  if (duration.kind === "nextTurn") return duration.anchor === "target" && !owners.target ? `${edge(duration)} of each target’s next turn, separately`
+    : `${durationText(duration, owners)}${owners.target || duration.anchor === "target" ? "" : " · together"}`;
+  return `Expires after ${counted(duration.count, duration.kind)}, at the ${duration.boundary} of ${turnOf(duration, owners)} turn`;
+}
+
+/** "WIS 15 at the end of Seren’s turn" */
+export const saveText = ({ ability, dc, ...timing }: EffectSave<number | null>, owners: TurnOwners) =>
+  `${ability.toUpperCase()} ${dc ?? "save"} at the ${timing.boundary} of ${turnOf(timing, owners)} turn`;
+
+/** A saved effect in one line of the list: "Frightened · WIS 15 at turn end". */
+export function effectDetail(preset: EffectPreset, suggestion?: EffectSuggestion) {
+  const { choice, snapshot } = suggestion ?? {};
+  const rules = snapshot ?? { ...preset, ...preset.variants?.find(({ key }) => key === choice?.variantKey)?.rules, ...choice?.overrides };
+  const { conditions = [], concentration, duration, saves: [save] = [] } = rules;
+  const dc = typeof save?.dc === "number" ? save.dc : save?.dc?.kind === "fixed" ? save.dc.value : "save";
+  return [
+    ...conditions.map(({ name }) => titleCase(name)),
+    save && `${save.ability.toUpperCase()} ${dc} at ${save.anchor === "source" ? "source’s " : ""}turn ${save.boundary}`,
+    concentration && "Concentration",
+    duration && duration.kind !== "manual" && (duration.kind !== "nextTurn" ? counted(duration.count, duration.kind)
+      : `${edge(duration)} of ${duration.anchor === "source" ? "source’s" : duration.anchor === "target" ? "target’s" : "a"} next turn`),
+  ].filter(Boolean).join(" · ") || "Until removed";
+}

@@ -33,6 +33,12 @@ export const FIELD_CORRECTIONS: Readonly<Record<string, Correction>> = {
   // spells must be of 1st through 3rd level." The record holds it as text only, and names no casting ability.
   "subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass":
     fields({ additionalSpells: [{ prepared: { _: [{ choose: "level=1;2;3|class=Wizard", count: 3 }] } }] }),
+  // PSK p13: "proficiency with artisan's tools (quicksmith's tools)". The field asks for any artisan's tool.
+  "feat:quicksmithing|psk": fields({ toolProficiencies: [{ "quicksmith's tools": true }] }),
+
+  // PHB p170: "You are proficient with improvised weapons." No field says it.
+  "feat:tavern brawler|phb": fields({ weaponProficiencies: [{ "improvised weapons": true }] }),
+
   "species:aasimar|mpmm": AASIMAR_LIGHT,
   "lineage:aasimar; necrotic shroud|aasimar|mpmm|mpmm": AASIMAR_LIGHT,
   "lineage:aasimar; radiant consumption|aasimar|mpmm|mpmm": AASIMAR_LIGHT,

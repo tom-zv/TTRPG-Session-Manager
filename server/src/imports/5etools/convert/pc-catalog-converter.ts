@@ -1,7 +1,7 @@
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import {
   PC_CATALOG_KINDS,
-  type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcAbilityMinimums, type PcCatalogMetadata,
+  type PcCatalogBranch, type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcAbilityMinimums, type PcCatalogMetadata,
   type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogResource, type PcCatalogSection,
   type PcCatalogEquipmentSuggestion, type PcCatalogSpellcastingRules, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
   type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcProgressionTable,
@@ -642,6 +642,18 @@ const POOL_PHRASES: Record<string, string> = {
   anyMusicalInstrument: "musical instrument", anyArtisansTool: "artisan's tool", anyGamingSet: "gaming set", anyStandard: "standard language",
 };
 
+/** Upstream names a tool category where its text means "one of these" (SCAG p148: "a gaming set"), by the pool it asks from. */
+const TOOL_CATEGORIES: Readonly<Record<string, string>> = {
+  "gaming set": "anyGamingSet", "musical instrument": "anyMusicalInstrument", anyartisanstool: "anyArtisansTool",
+};
+const toolCategory = (name: string): string | undefined => TOOL_CATEGORIES[name.toLowerCase()];
+
+/** "If you already have proficiency in it, you gain Expertise in it" (XPHB p205), by catalog key. */
+const SKILL_UPGRADES = new Set(["feat:keen mind|xphb", "feat:observant|xphb"]);
+
+/** Tool picks whose text also offers an extra language instead (PHB p133, Guild Merchant), by catalog key. */
+const OR_A_LANGUAGE = new Set(["background:variant guild artisan (guild merchant)|phb"]);
+
 /** The label of alternatives merged into one pick, naming every pool ("Choose 1 artisan's tool or musical instrument"). The key and values stay those of the first pool. */
 function mergedLabel(kind: string, count: number, poolKeys: string[]): string {
   const names = [...new Set(poolKeys.map(key => POOL_PHRASES[key]))];
@@ -754,6 +766,11 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
             manualTraining(context, `${prefix}-other`, "language", 1, "Other language", LANGUAGE_FALLBACK, phase);
             context.unsupported("The \"other\" language is not named in the rules text.");
           }
+        } else if (enabled === true && kind === "tool" && toolCategory(value)) {
+          const pool = toolCategory(value)!;
+          const values = poolFor(kind, pool, context);
+          if (values?.length) context.row.content.choices.push({ kind: "proficiency", key: `${prefix}-${pool}`, label: `Choose 1 ${POOL_PHRASES[pool]}`, context: phase, count: 1, values });
+          else context.unsupported(`Unsupported ${kind} proficiency choice.`);
         } else if (enabled === true) {
           add(value);
         } else if (filter !== undefined && kind === "weapon" && (value === "all" || value === "choose")) {
@@ -769,7 +786,8 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
           if (kind === "skill") {
             const values = valuesOf(isRecord(enabled) ? strings(enabled.from) : skills);
             if (count && values.length >= count) {
-              context.row.content.choices.push({ kind: "skill", key: prefix, label: "Choose skill proficiencies", context: phase, count, values });
+              context.row.content.choices.push({ kind: "skill", key: prefix, label: "Choose skill proficiencies", context: phase, count, values,
+                ...(SKILL_UPGRADES.has(context.row.key) ? { upgrade: true as const } : {}) });
             } else context.unsupported(`Unsupported ${kind} proficiency choice.`);
             continue;
           }
@@ -783,9 +801,21 @@ function normalizeProficiencies(raw: UpstreamRecord, context: NormalizeContext, 
             continue;
           }
           const named = from.flatMap(name => name !== "other" ? [name] : kind === "language" ? other() ?? [] : []);
-          const values = uniqueBy(named.flatMap(name => typedValue(kind, name, context) ?? []), entry => entry.value);
+          const categories = kind === "tool" ? named.flatMap(name => toolCategory(name) ?? []) : [];
+          const values = uniqueBy([
+            // A category is its tools; with none imported it stays the category itself, so the pick is not lost.
+            ...named.flatMap(name => {
+              const pool = kind === "tool" ? toolCategory(name) : undefined;
+              const tools = pool ? poolFor(kind, pool, context) : undefined;
+              return tools?.length ? tools : typedValue(kind, name, context) ?? [];
+            }),
+            ...kind === "tool" && OR_A_LANGUAGE.has(context.row.key) ? poolFor("language", "anyStandard", context) ?? [] : [],
+          ], entry => entry.value);
           if (count && values.length >= count) {
-            context.row.content.choices.push({ kind: "proficiency", key: prefix, label: `Choose ${kind} proficiencies`, context: phase, count, values });
+            const label = OR_A_LANGUAGE.has(context.row.key) && kind === "tool" ? "Choose 1 artisan's tool, navigator's tools or a language"
+              : categories.length && categories.length === named.length ? `Choose ${count} ${categories.map(pool => POOL_PHRASES[pool]).join(" or ")}`
+              : `Choose ${kind} proficiencies`;
+            context.row.content.choices.push({ kind: "proficiency", key: prefix, label, context: phase, count, values });
           } else context.unsupported(`Unsupported ${kind} proficiency choice.`);
         } else if (integer(enabled) && (poolFor(kind, value, context)?.length ?? 0) >= integer(enabled)!) {
           const values = poolFor(kind, value, context)!;
@@ -1025,6 +1055,8 @@ const heavyArmor = (context: NormalizeContext) => addFixed(context, { kind: "arm
  * other keyed tool grants of these rows belong to step 15.
  */
 const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => void>> = {
+  // TCE p9: "Your proficiency bonus is now doubled for any ability check you make that uses your proficiency with a tool."
+  "classFeature:tool expertise|artificer|tce|6|tce": context => { context.row.content.metadata.toolExpertise = true; },
   // "Two of your choice": the printed rule, two from languages and tools together. The raw third alternative,
   // `anyTool: 1`, gives one (02-D2); its separate two standard languages are the same two picks.
   "background:custom background|phb": context => {
@@ -1265,6 +1297,22 @@ const printsBookLanguages = (raw: UpstreamRecord, row: PcCatalogImportRow) =>
  * neither asks for typed input.
  */
 const CURATED_LANGUAGES: Readonly<Record<string, (context: NormalizeContext) => PcCatalogProficiency[]>> = {
+  // FRHoF p37: "You know Draconic. If you already know Draconic when you select this feat, you instead learn one language".
+  "feat:cult of the dragon initiate|frhof": context => {
+    const values = poolFor("language", "any", context);
+    if (values) context.row.content.choices.push({
+      kind: "proficiency", key: "language-instead", label: "Choose a language instead of Draconic", count: 1, substituteFor: "cult-draconic", values,
+    });
+    return [{ kind: "language", value: "draconic", label: "Draconic", grantId: "cult-draconic" }];
+  },
+  // SCAG p145: "Dwarvish or one of your choice if you already speak Dwarvish": one language (ruled, background-143).
+  "background:clan crafter|scag": context => {
+    const values = poolFor("language", "anyStandard", context);
+    if (values) context.row.content.choices.push({
+      kind: "proficiency", key: "language-instead", label: "Choose a language instead of Dwarvish", count: 1, substituteFor: "clan-crafter-dwarvish", values,
+    });
+    return [{ kind: "language", value: "dwarvish", label: "Dwarvish", grantId: "clan-crafter-dwarvish" }];
+  },
   // Common and one standard language, asked once. The national variant stays in the description for manual adjustment.
   "species:human (ixalan)|psx": commonAndOne,
   "species:kor|psz": () => [COMMON, { kind: "language", value: pcTrainingKey("Kor Silent Speech"), label: "Kor Silent Speech" }],
@@ -3112,6 +3160,40 @@ function markSettledChoices(rows: PcCatalogImportRow[]): void {
   }
 }
 
+const sameBranch = (a: PcCatalogBranch | undefined, b: PcCatalogBranch | undefined) => a?.groupId === b?.groupId && a?.alternativeId === b?.alternativeId;
+
+/**
+ * The 2014 rule for any two sources of one proficiency (SRD 5.1, Backgrounds): a fixed skill or tool of a 2014
+ * background, species, lineage or class that the character already holds may be taken as another of the same kind, asked
+ * on the option taken second (`substituteFor`). The grant ID is the one a lineage names the grant it replaces by. A grant
+ * with a printed substitute of its own keeps that one.
+ */
+function sameProficiencySubstitutes({ content: { metadata, choices } }: PcCatalogImportRow, tools: readonly PcCatalogValue[]): void {
+  const lists = [
+    ["", metadata.proficiencies, undefined], ["starting-", metadata.startingProficiencies, "starting"],
+    ["multiclass-", metadata.multiclassProficiencies, "multiclass"],
+  ] as const;
+  for (const [prefix, list, phase] of lists) {
+    for (const [index, entry] of (list ?? []).entries()) {
+      if ((entry.kind !== "skill" && entry.kind !== "tool") || entry.rank === "expertise") continue;
+      // Two alternatives of a group may give one value (House Agent's thieves' tools): each has a grant and a question of its own.
+      const grantId = entry.grantId ?? `${prefix}${entry.kind}-${pcTrainingKey(entry.value)}${entry.branch ? `-${entry.branch.alternativeId}` : ""}`;
+      if (choices.some(choice => choice.kind === "proficiency" && choice.substituteFor === grantId && sameBranch(choice.branch, entry.branch))) continue;
+      const own = pcFixedIdentity(entry);
+      const values = (entry.kind === "skill" ? skills.map(skill => typedSkill(skill)) : tools)
+        .filter(value => typedIdentity(value) !== own).map(value => ({ ...value, eligibility: "untrained" as const }));
+      if (values.length === 0) continue;
+      list![index] = { ...entry, grantId };
+      choices.push({
+        kind: "proficiency", key: `${grantId}-instead`, label: `Choose a ${entry.kind} instead of ${entry.label}`, count: 1, substituteFor: grantId,
+        values, ...(phase ? { context: phase } : {}), ...(entry.branch ? { branch: entry.branch } : {}),
+      });
+    }
+  }
+}
+
+const SAME_PROFICIENCY_KINDS = new Set<PcCatalogKind>(["background", "species", "lineage", "class"]);
+
 export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: SourceFilter = createSourceFilter({})): PcCatalogImportPlan {
   const counts = Object.fromEntries(PC_CATALOG_KINDS.map(kind => [kind, 0])) as Record<PcCatalogKind, number>;
   const plan: PcCatalogImportPlan = { counts, rows: [], invalid: [], excluded: [], unresolved: [], cyclic: [], unsupported: [] };
@@ -3296,6 +3378,12 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   // Last, so the choices a progression adds are there to be marked.
   plan.rows.forEach(applyPackageResistances);
   plan.rows.forEach(applyChoiceRules);
+  // After the lineages are reduced and replace their species' grants, which read the grants without these IDs.
+  for (const row of plan.rows) {
+    const input = index.get(row.key);
+    if (!SAME_PROFICIENCY_KINDS.has(row.kind) || !input || poolEditionOf(input.normalized, row.source) !== "2014") continue;
+    sameProficiencySubstitutes(row, pooledValues("tool", "any", { row: { edition: "2014" }, pools: pools.tools }) ?? []);
+  }
 
   const classResources = plan.rows.flatMap(row => row.kind === "class" ? row.content.metadata.resources ?? [] : []);
   // A kept subclass printing on another class reuses features written for a class this selection leaves out. Their Channel

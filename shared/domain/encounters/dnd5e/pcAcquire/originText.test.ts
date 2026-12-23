@@ -38,6 +38,15 @@ describe("adding an origin's text", () => {
     expect(names(settle(older, older, "species"))).toEqual(["Dwarf"]);
   });
 
+  test("asking for missing text gives it to an origin held all along, once, and not beside its lineage", () => {
+    const ask = (build: PcBuild) => pcSettledOriginTexts(build, build, options, { newId: () => "asked" as PcFeatureId, missing: true });
+    const asked = ask(holding({ background: pcBuildOrigin(sage), species: pcBuildOrigin(dwarf) }));
+    expect(names(asked)).toEqual(["Dwarf", "Sage"]);
+    expect(ask(asked)).toEqual(asked);
+    const withHill = holding({ species: pcBuildOrigin(dwarf), features: [taken(hill, { category: "species" })] });
+    expect(names(ask(withHill))).toEqual(["Hill Dwarf"]);
+  });
+
   test("a typed entry of that name stands for it; a hidden, missing or empty option gives none", () => {
     const typed = taken(sage, { source: { name: "Sage" }, name: "sage" });
     const build = holding({ background: pcBuildOrigin(sage), features: [typed] });

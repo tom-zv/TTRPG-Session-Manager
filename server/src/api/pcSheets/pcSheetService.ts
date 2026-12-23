@@ -198,9 +198,11 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
     // A species or background linked here shows its printed text; a lineage taken or gone moves which copy that is.
     // Compared with the stored build: a background taken anew keeps the entry it has.
-    state = { ...state, build: await resolver.originTexts(state.build, stored) };
+    state = { ...state, build: await resolver.originTexts(state.build, stored, { missing: save.originTexts }) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(stored, state.build) };
+    // A duplicate this save ended is no longer asked about.
+    state = { ...state, build: await resolver.soleGrants(state.build) };
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
@@ -510,9 +512,10 @@ async function refreshOrigin(
     const unreplaced = state;
     const replaced = await resolver.lineageReplacement(state, lineageRefresh ? undefined : build);
     if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
-    state = { ...state, build: await resolver.originTexts(state.build, build, kind === "species" || kind === "background" ? kind : undefined) };
+    state = { ...state, build: await resolver.originTexts(state.build, build, { updated: kind === "species" || kind === "background" ? kind : undefined }) };
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
+    state = { ...state, build: await resolver.soleGrants(state.build) };
     await new FreePickTracker(build).refuse(resolver, state.build);
     const taken = replaced !== unreplaced ? pcLineageLosses(unreplaced, state) : undefined;
     const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {},

@@ -20,7 +20,7 @@ export function masteryKinds(itemsBase: unknown, meleeOnly = false): PcCatalogVa
     if (!name) continue;
     const label = name === "Staff" || name === "Wooden Staff" ? "Quarterstaff" : name;
     const value = `weapon:${pcTrainingKey(label)}`;
-    kinds.set(value, { label, value });
+    kinds.set(value, { label, value, weaponCategory: item.weaponCategory });
   }
   return [...kinds.values()].sort((a, b) => a.value.localeCompare(b.value));
 }

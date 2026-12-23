@@ -362,3 +362,52 @@ describe('the text of a species', () => {
     expect(texts((await read()).build)).toEqual([hill.name]);
   });
 });
+
+// Features offers a character from before the text was kept what is missing: a save that asks for it (`originTexts`).
+describe('asking for the missing text', () => {
+  const ask = async ({ read, save }: Awaited<ReturnType<typeof world>>, token: string, revision?: number) => {
+    const sheet = await read(token);
+    return save({ expectedRevision: revision ?? sheet.revisions.build, build: sheet.build, originTexts: true }, token);
+  };
+
+  test.each(['owner', 'gm'] as const)('adds what a character held from before lacks, once, asked by the %s', async who => {
+    const made = await world();
+    const { change, older, read, anthropologist, dwarf, texts, unchanged } = made;
+    await change('background', anthropologist);
+    await change('species', dwarf);
+    const old = await older();
+    expect(old.build.features).toEqual([]);
+    await unchanged();
+
+    const { token } = made[who];
+    expect((await ask(made, token)).status).toBe(200);
+    const added = await read();
+    expect(texts(added.build)).toEqual(['Dwarf', 'Anthropologist']);
+    expect(added.build.features.map(feature => feature.paragraphs.length > 0)).toEqual([true, true]);
+    expect((await ask(made, token)).status).toBe(200);
+    expect((await read()).build.features).toEqual(added.build.features);
+    expect((await ask(made, token, old.revisions.build)).status).toBe(409);
+
+    // Deleted, it is missing again: only that one comes back.
+    const sheet = await read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.slice(1) } }, made.owner.token).expect(200);
+    expect(texts((await read()).build)).toEqual(['Anthropologist']);
+    expect((await ask(made, token)).status).toBe(200);
+    expect(texts((await read()).build)).toEqual(['Anthropologist', 'Dwarf']);
+  });
+
+  test('gives no text of a hidden origin, nor of a species whose lineage is held', async () => {
+    const made = await world();
+    const { change, pickLineage, older, hide, read, anthropologist, dwarf, hill, texts } = made;
+    await change('background', anthropologist);
+    await change('species', dwarf);
+    await pickLineage(hill);
+    await older([anthropologist.id]);
+    await hide(anthropologist.id);
+    for (const token of [made.gm.token, made.owner.token]) {
+      expect((await ask(made, token)).status).toBe(200);
+      expect(texts((await read()).build)).toEqual([hill.name]);
+      expect(JSON.stringify((await read()).build.features)).not.toContain('Adept Linguist');
+    }
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcArmorId, PcBuild, PcClass, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import { initialPcBuild, pcEffectMark, pcGrantedEffects, validatePcBuild } from "./pcSheet.js";
-import { pcAdjustedMaximum, pcArmorBonus, pcArmorFormulas, pcDerivedSize, pcHitPointBonus, pcOwedHitPoints } from "./pcVitals.js";
+import { pcAdjustedMaximum, pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcHitPointBonus, pcOwedHitPoints } from "./pcVitals.js";
 
 const base = initialPcBuild({
   templateId: 7, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 28, ac: 12,
@@ -224,4 +224,17 @@ test("malformed and unknown marks grant nothing, including a partly malformed si
   expect(pcArmorBonus(build, [])).toBe(0);
   expect(pcDerivedSize(build, 5)).toBeUndefined();
   expect(pcGrantedEffects(build)).toEqual(pcGrantedEffects(base));
+});
+
+// SRD 5.2.1 p92, p177: no Armor Class from a 2024 shield without training. An empty training list alone proves nothing.
+test("with no armor training recorded, a shield counts unless every class is known to give none", () => {
+  const marked = (name: string, book: string): PcClass => ({ ...pcClass(name, 4), origin: { name, book, catalogId: 1, choices: [], applied: ["effect.shieldTraining=none"] } });
+  const untrained = (classes: PcClass[], armorTraining: string[] = []) =>
+    pcArmorWearer({ ...base, classes, training: { ...base.training, armor: armorTraining } }, [shield]).untrainedShields?.size;
+  expect(untrained([marked("Sorcerer", "XPHB")])).toBe(1);
+  expect(untrained([marked("Sorcerer", "XPHB"), marked("Monk", "XPHB")])).toBe(1);
+  expect(untrained([marked("Sorcerer", "XPHB"), pcClass("Typed", 1)])).toBe(0);
+  expect(untrained([])).toBe(0);
+  expect(untrained([marked("Sorcerer", "XPHB")], ["Shields"])).toBe(0);
+  expect(untrained([marked("Sorcerer", "PHB")])).toBe(0);
 });

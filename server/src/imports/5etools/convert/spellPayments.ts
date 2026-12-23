@@ -397,6 +397,13 @@ const printedSpells = new Map<string, PrintedSpell[]>([
   ["subclassFeature:shapechanger|wizard|phb|transmutation|phb|10|phb", [
     { spell: "polymorph", level: 10, book: true }, { spell: "polymorph", level: 10, terms: once, withSlot: false },
   ]],
+  // FRHoF p. 39, Wish Magic: every level 1 spell of the XPHB Sorcerer list with a casting time of an action. The feat's
+  // one use pays (`metadata.spellUse`).
+  ["feat:genie magic|frhof", [
+    "burning hands", "charm person", "chromatic orb", "color spray", "comprehend languages", "detect magic", "disguise self",
+    "false life", "fog cloud", "grease", "ice knife", "mage armor", "magic missile", "ray of sickness", "silent image", "sleep",
+    "thunderwave", "witch bolt",
+  ].map(name => ({ spell: `${name}|xphb` }))],
 ]);
 
 /** Spells the player picks from their own spellbook, on a feature upstream gives no spell list. */

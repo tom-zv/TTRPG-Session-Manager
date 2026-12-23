@@ -26,7 +26,7 @@ describe('Other proficiencies follow the house the save selects (14b-R5, fix rou
     const custom = { tools: ["Thieves' Tools", 'Forgery Kit'] };
     const build: PcBuild = { ...first.build, background: { ...pcBuildOrigin(agent), custom } };
     // The house question stays asked while Other proficiencies stands in for its tools.
-    expect(pcAcquireChoices(agent, { build, characterLevel: 1 }).map(choice => choice.key)).toEqual(['branch.house']);
+    expect(pcAcquireChoices(agent, { build, characterLevel: 1 }).filter(choice => !(choice.kind === 'proficiency' && choice.substituteFor)).map(choice => choice.key)).toEqual(['branch.house']);
     const lyrandar = await put({ expectedRevision: first.revisions.build, build, acquire: [request(agent, first, build, [pick('branch.house', 'lyrandar')])] });
     expect(lyrandar.status).toBe(400);
     expect(lyrandar.body.details).toEqual([expect.objectContaining({ path: 'build.background.custom.tools', message: expect.stringContaining('Choose 3 tools') })]);

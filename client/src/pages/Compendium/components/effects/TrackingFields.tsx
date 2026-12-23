@@ -7,8 +7,22 @@ import { replaceAt } from "./effectDraft.js";
 import { changeDuration, NEW_SAVE } from "./trackingRules.js";
 import styles from "./TrackingFields.module.css";
 
-function Timing({ value, change }: { value: EffectTiming; change: (next: EffectTiming) => void }) {
+type Combatants = { id: number; name: string }[];
+
+function Timing({ value, change, combatants }: { value: EffectTiming; change: (next: EffectTiming) => void; combatants?: Combatants }) {
   const { anchor, boundary } = value;
+  const other = typeof anchor === "object" ? anchor.instanceId : undefined;
+  if (combatants) return <>
+    <label>Boundary<select value={boundary} onChange={e => change({ anchor, boundary: e.target.value as EffectTiming["boundary"] })}>
+      <option value="start">Start of turn</option><option value="end">End of turn</option>
+    </select></label>
+    <label>Whose turn<select value={other === undefined ? String(anchor) : combatants.some(({ id }) => id === other) ? other : "gone"}
+      onChange={e => change({ boundary, anchor: e.target.value === "source" || e.target.value === "target" ? e.target.value : { instanceId: Number(e.target.value) } })}>
+      <option value="source">Source</option><option value="target">Target</option>
+      {other !== undefined && !combatants.some(({ id }) => id === other) && <option value="gone" disabled>Unavailable combatant</option>}
+      {combatants.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+    </select></label>
+  </>;
   return <>
     <label>Boundary<select value={boundary} onChange={e => change({ anchor, boundary: e.target.value as EffectTiming["boundary"] })}>
       <option value="start">Start of turn</option><option value="end">End of turn</option>
@@ -45,13 +59,13 @@ function Difficulty({ dc, change }: { dc: EffectValue; change: (dc: EffectValue)
   </>;
 }
 
-function SaveFields({ save, change }: { save: EffectSave; change: (save: EffectSave) => void }) {
+function SaveFields({ save, change, combatants }: { save: EffectSave; change: (save: EffectSave) => void; combatants?: Combatants }) {
   return <div className={styles.grid}>
     <label>Ability<select value={save.ability} onChange={e => change({ ...save, ability: e.target.value as EffectSave["ability"] })}>
       {["str", "dex", "con", "int", "wis", "cha"].map(key => <option key={key} value={key}>{key.toUpperCase()}</option>)}
     </select></label>
     <Difficulty dc={save.dc} change={dc => change({ ...save, dc })} />
-    <Timing value={save} change={next => change({ ...save, ...next })} />
+    <Timing value={save} combatants={combatants} change={next => change({ ...save, ...next })} />
     <label>Success<select value={save.onSuccess} onChange={e => change({ ...save, onSuccess: e.target.value as EffectSave["onSuccess"] })}>
       <option value="endRecipient">End for target</option><option value="endApplication">End for everyone</option>
       <option value="manual">Manual</option>
@@ -62,10 +76,16 @@ function SaveFields({ save, change }: { save: EffectSave; change: (save: EffectS
   </div>;
 }
 
-type Props = { rules: EffectRules; change: (patch: EffectRules) => void; base?: EffectRules };
+type Props = {
+  rules: EffectRules; change: (patch: EffectRules) => void; base?: EffectRules;
+  /** Everyone on the board, to choose a turn by name. Without a board a turn has the ID of its combatant. */
+  combatants?: Combatants;
+  /** False where concentration has a control of its own. */
+  concentration?: boolean;
+};
 
 /** The tracking form of the encounter screens. The Compendium edits an effect's own rules in RuleFields. */
-export function TrackingFields({ rules, change, base }: Props) {
+export function TrackingFields({ rules, change, base, combatants, concentration = true }: Props) {
   const { duration, conditions = [], saves = [], reminders = [] } = rules;
   const listMode = (key: "conditions" | "saves" | "reminders") => base && (
     <label>
@@ -83,13 +103,13 @@ export function TrackingFields({ rules, change, base }: Props) {
       </select></label>
       {duration && "count" in duration && <label>Count<input type="number" min="1" required value={duration.count || ""}
         onChange={e => change({ duration: { ...duration, count: Number(e.target.value) } })} /></label>}
-      {duration && duration.kind !== "manual" && <Timing value={duration}
+      {duration && duration.kind !== "manual" && <Timing value={duration} combatants={combatants}
         change={next => change({ duration: { ...duration, ...next } })} />}
-      <label>Concentration<select value={rules.concentration === undefined ? "" : String(rules.concentration)}
+      {concentration && <label>Concentration<select value={rules.concentration === undefined ? "" : String(rules.concentration)}
         onChange={e => change({ concentration: e.target.value ? e.target.value === "true" : undefined })}>
         <option value="">{base ? "Use base concentration" : "Default (off)"}</option>
         <option value="true">Required</option><option value="false">Off</option>
-      </select></label>
+      </select></label>}
       <label>Reference<input placeholder={base?.reference ?? "Book or page"} value={rules.reference ?? ""}
         onChange={e => change({ reference: e.target.value || undefined })} /></label>
     </div>
@@ -118,7 +138,7 @@ export function TrackingFields({ rules, change, base }: Props) {
       <legend>Repeat saves</legend>
       {listMode("saves")}
       {saves.map((save, i) => <div key={i} className={styles.group}>
-        <SaveFields save={save} change={next => change({ saves: replaceAt(saves, i, next) })} />
+        <SaveFields save={save} combatants={combatants} change={next => change({ saves: replaceAt(saves, i, next) })} />
         <Button onClick={() => change({ saves: saves.filter((_, index) => index !== i) })}>Remove save</Button>
       </div>)}
       {(!base || rules.saves) && <Button onClick={() => change({ saves: [...saves, NEW_SAVE] })}>Add save</Button>}

@@ -1,17 +1,17 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeatureChoice, PcOrigin, PcOriginRef, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireLine, PcBuild, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "../pcSheet.js";
 import { pcHoldsExpertise, pcHoldsTraining, pcSaveOf, pcSkillOf, pcTrainingIdentity, pcTypedTraining } from "../pcTraining.js";
 import {
   backgroundCustomOf, CLASS_KINDS, isPcBuildOriginRef, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner, pcBuildOrigins,
-  pcOriginAt, selectionsOf, storedAnswers,
+  pcOriginAt, pcTrainingOwners, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { autoPicked, isPcPrintedPairChoice, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcBranchChoices, pcHeldElsewhere, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
+import { autoPicked, isPcPrintedPairChoice, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcBranchChoices, pcHeldElsewhere, pcChoiceReplacedByCustom, pcSelectedBranches, selectedBranches } from "./branches.js";
 import { PC_SPECIES_SPELLS, speciesLineage, speciesReplaced } from "./lineage.js";
 import { pcIgnoredIncreases } from "./originPackage.js";
 import { dragonmarkAbility, PC_INITIATE_ABILITY, PC_INVOCATION_ABILITY, pcDefaultPackage, pcFollowedAbilities, pcGivenCopy, pcInitiatePackages, spellOffered } from "./casting.js";
 import { pcFollowedPackages, pcFollowedPicks } from "./follows.js";
-import { hasGrantMark, PC_AWARD_MARK } from "./marks.js";
+import { fixedLineKey, hasGrantMark, PC_AWARD_MARK, PC_OWN_MARK, PC_PRIOR_MARK, PC_SHARE_MARK, pcIsOutdated, pcLineMark } from "./marks.js";
 
 // ─── Asked choices ────────────────────────────────────────────────────────────
 
@@ -41,6 +41,67 @@ export function pcExpertiseSkills(build: PcBuild, asker?: PcOriginRef, choiceKey
     const rank = build.skills[skill]?.rank;
     return (rank === "proficient" || rank === "expertise" || given.has(skill)) && !claimed.has(skill);
   }));
+}
+
+/**
+ * The skills at Expertise that an option some owner holds grants outright (Aberrant Anatomy's Perception). Expertise on
+ * them again gives nothing, so no Expertise choice offers them. An owner whose option is not in `options` is not read.
+ */
+export function pcDoubledSkills(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): Set<PcSkill> {
+  return new Set(pcTrainingOwners(build).flatMap(({ origin, selections }) => {
+    const option = origin.catalogId === undefined ? undefined : options.get(origin.catalogId);
+    if (!option) return [];
+    const selected = pcSelectedBranches(option, [], selections);
+    return (option.metadata.proficiencies ?? []).flatMap(entry => {
+      const skill = entry.kind === "skill" && entry.rank === "expertise" && inSelected(selected)(entry) ? skillOf(entry.value) : undefined;
+      return skill && build.skills[skill]?.rank === "expertise" ? [skill] : [];
+    });
+  }));
+}
+
+/**
+ * `build` with `rank` on each upgrade answer of the feature `ref` whose accepted lines (`added`) raised its pick to
+ * Expertise, so a replay gives that and no proficiency.
+ */
+export function pcWithUpgradeRanks(build: PcBuild, ref: PcOriginRef, option: PcCatalogOptionDetail, added: readonly PcAcquireLine[]): PcBuild {
+  const raised = new Set(option.choices.flatMap(choice => choice.kind === "skill" && choice.upgrade
+    && added.some(line => line.apply?.kind === "skill" && line.apply.rank && line.key.startsWith(`${option.id}:skill:choice.${choice.key}.`)) ? [choice.key] : []));
+  if (!raised.size) return build;
+  return { ...build, features: build.features.map(feature => `feature:${feature.id}` !== ref ? feature
+    : { ...feature, choices: feature.choices.map(answer => raised.has(answer.key) ? { ...answer, rank: "expertise" as const } : answer) }) };
+}
+
+/** An upgrading skill pick that got Expertise, by its holding feature. */
+export interface PcUpgradeAnswer {
+  featureId: PcFeatureId;
+  key: string;
+  skill: PcSkill;
+}
+
+export function pcUpgradeAnswers(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): PcUpgradeAnswer[] {
+  return build.features.flatMap(feature => {
+    const option = feature.source.catalogId === undefined ? undefined : options.get(feature.source.catalogId);
+    return feature.choices.flatMap(answer => answer.rank !== "expertise"
+      || !option?.choices.some(choice => choice.key === answer.key && choice.kind === "skill" && choice.upgrade) ? []
+      : answer.selections.flatMap(pick => {
+        const skill = skillOf(pick.key);
+        return skill ? [{ featureId: feature.id, key: answer.key, skill }] : [];
+      }));
+  });
+}
+
+/**
+ * `build` with no rank on the upgrade answers of these skills, whose last other proficiency goes: the pick then gives the
+ * proficiency itself (XPHB p205), and keeps doing so if the training comes back.
+ */
+export function pcWithoutUpgradeRanks(build: PcBuild, answers: readonly PcUpgradeAnswer[]): PcBuild {
+  if (answers.length === 0) return build;
+  return { ...build, features: build.features.map(feature => ({ ...feature, choices: feature.choices.map(answer => {
+    if (!answers.some(entry => entry.featureId === feature.id && entry.key === answer.key)) return answer;
+    const plain = { ...answer };
+    delete plain.rank;
+    return plain;
+  }) })) };
 }
 
 /** The skill an Expertise answer names, plain (`stealth`) or typed (`skill:stealth`). */
@@ -117,7 +178,8 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const selected = selectedBranches(option, context);
   const replaced = option.kind === "species" ? speciesReplaced(option, context) : undefined;
   const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !isPcPrintedPairChoice(option, choice) && !replaced?.has(choice.key) && !(entry && choice.key === PC_INVOCATION_ABILITY)
-    && !(replaced?.has(PC_SPECIES_SPELLS) && (choice.kind === "spell" || isCastingAbilityChoice(choice))));
+    && !(replaced?.has(PC_SPECIES_SPELLS) && (choice.kind === "spell" || isCastingAbilityChoice(choice)))
+    && !(choice.kind === "proficiency" && choice.substituteFor !== undefined && replaced?.has(choice.substituteFor)));
   // A character granted the named spell before the grant had packages, and holding it from nothing else, was granted
   // rightly: the question stays closed.
   const holder = pcAcquireOwner(option, context);
@@ -186,12 +248,25 @@ export function substitutePrimary(option: PcCatalogOptionDetail, grantId: string
 }
 
 /**
- * Whether a substitute is asked (policy 1): the character holds the primary and this option did not give it. Once the
- * option gave it (`grant.<grantId>`), reopening asks nothing; a primary held before stays the trigger.
+ * Whether a substitute is asked (policy 1): the character holds the primary and this option did not give it. While the
+ * option is being taken that is any held primary. Of an owner held before, its `prior.` or `share.` mark says the value
+ * came from elsewhere, once the owner is up to date (an outdated one is asked nothing before Update), and a substitute it
+ * already answered was asked then. Otherwise the value may be its own, and it is not asked. Its `own.` mark says so
+ * outright.
  */
-export function substituteOpen(build: PcBuild, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
-  const marks = (owner && pcOriginAt(build, owner)?.applied) ?? [];
-  return pcHoldsTraining(build, primary.kind, primary.value || primary.label) && !(primary.grantId && hasGrantMark(marks, primary.grantId));
+export function substituteOpen(option: PcCatalogOptionDetail, context: PcAcquireContext, owner: PcOriginRef | undefined, primary: PcCatalogProficiency): boolean {
+  if (!pcHoldsTraining(context.build, primary.kind, primary.value || primary.label)) return false;
+  const origin = owner && pcOriginAt(context.build, owner);
+  const marks = origin?.applied ?? [];
+  const line = pcLineMark(fixedLineKey(option, primary));
+  if ((primary.grantId && hasGrantMark(marks, primary.grantId)) || marks.includes(`${PC_OWN_MARK}${line}`)) return false;
+  const saved = context.persisted ?? context.saved ?? ownerFeature(context.build, owner)?.choices
+    ?? (isPcBuildOriginRef(owner) ? pcOriginAt(context.build, owner)?.choices : undefined) ?? [];
+  return context.taking === true || origin?.catalogId !== option.id
+    || option.choices.some(choice => choice.kind === "proficiency" && choice.substituteFor === primary.grantId
+      && selectionsOf(choice, [...saved]).length > 0)
+    || (!pcIsOutdated(origin, option)
+      && marks.some(mark => mark === `${PC_PRIOR_MARK}${line}` || (primary.grantId !== undefined && mark.startsWith(`${PC_SHARE_MARK}${primary.grantId}=`))));
 }
 
 /** Whether a substitute the owner answered stays its own while its trigger is gone: the option did not give the primary itself. */
@@ -210,7 +285,7 @@ export function pcOpenSubstitutes(option: PcCatalogOptionDetail, context: PcAcqu
   return pcAcquireChoices(option, context).flatMap(choice => {
     if (choice.kind !== "proficiency" || !choice.substituteFor) return [];
     const primary = substitutePrimary(option, choice.substituteFor);
-    return primary && substituteOpen(context.build, owner, primary) ? [choice.key] : [];
+    return primary && substituteOpen(option, context, owner, primary) ? [choice.key] : [];
   });
 }
 
@@ -225,7 +300,7 @@ export function pcSubstitutesForReview(option: PcCatalogOptionDetail, context: P
   return pcAcquireChoices(option, { ...context, answered: true }).flatMap(choice => {
     if (choice.kind !== "proficiency" || !choice.substituteFor || selectionsOf(choice, answers).length === 0) return [];
     const primary = substitutePrimary(option, choice.substituteFor);
-    return primary && !substituteOpen(context.build, owner, primary) && keptSubstitute(context.build, owner, primary) ? [choice.key] : [];
+    return primary && !substituteOpen(option, context, owner, primary) && keptSubstitute(context.build, owner, primary) ? [choice.key] : [];
   });
 }
 

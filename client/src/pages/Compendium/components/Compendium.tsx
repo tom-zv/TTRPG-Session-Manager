@@ -23,6 +23,7 @@ import { BrowserActiveContext, BrowserDetailSlot, NARROW_BROWSER_QUERY } from ".
 import { CompendiumModeSwitch, type CompendiumMode } from "./CompendiumModeSwitch.js";
 import { LibraryDialog } from "./library/LibraryDialog.js";
 import { EntityBrowser } from "./entities/EntityBrowser.js";
+import { useKeptDraftGuard, type KeptDraft } from "./pcSheet/host/keptDraft.js";
 import { EffectBrowser } from "./effects/EffectBrowser.js";
 import { ItemBrowser } from "./items/ItemBrowser.js";
 import { PlayerEntities } from "./entities/PlayerEntities.js";
@@ -56,12 +57,19 @@ export const Compendium: React.FC = () => {
   const leaveGuard = useRef<LeaveGuard | null>(null);
   const mayLeaveSheet = leaveThrough(leaveGuard);
   const [buildGuarded, setBuildGuarded] = useState(false);
+  // The browser keeps the editor's draft while another page or section is shown, when no editor is
+  // mounted to ask; a link to another entity from there asks here.
+  const [keptDraft, setKeptDraft] = useState<KeptDraft | null>(null);
+  const kept = useKeptDraftGuard(keptDraft);
   const {
     section, selection, edits, showSection, select, editRecord, endEdit,
     playerView, changeEntityView, sheetTab, sheetFeature, changeSheetTab,
-  } = useCompendiumUrl(isActive, { guarded: buildGuarded, mayLeave: mayLeaveSheet });
+  } = useCompendiumUrl(isActive, {
+    guarded: buildGuarded, kept: keptDraft !== null, mayLeave: leaveThrough(leaveGuard, kept.guard),
+  });
   const sheetNavigation = {
     tab: sheetTab, feature: sheetFeature, onTabChange: changeSheetTab, leaveGuard, onBuildGuardedChange: setBuildGuarded,
+    onDraftKept: setKeptDraft,
   };
   const { isLoading: authLoading } = useAuth();
   // Item, spell and entity reads, My Characters and the GM's Party badges follow the campaign selected in the shell.
@@ -151,6 +159,7 @@ export const Compendium: React.FC = () => {
 
   return (
     <div className={styles.compendium} data-mobile-sheet={mobileSheet || undefined}>
+      {kept.question}
       {/* The same Group in both layouts, so the column (and every browser's state) never remounts. The
           library hit-tests every press on the document by position, so a hidden page's handle would catch it. */}
       <Group orientation="horizontal" className={styles.panels} disabled={!isActive || mobileSheet}>

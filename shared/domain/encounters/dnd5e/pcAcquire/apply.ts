@@ -3,12 +3,13 @@ import type { PcAcquireEntity, PcAcquireLine, PcBuild, PcClass, PcFeatureChoice,
 import { isPcBookChoice, pcSpellMark } from "../pcSpellGrants.js";
 import { pcEffectMark, pcOptionResource, pcRestingPools, pcWalkingMark } from "../pcSheet.js";
 import { pcHeldIdentity } from "../pcTraining.js";
+import { pcWithFeatSpellSlot } from "../pcFeatSpellSlot.js";
 import {
   CLASS_KINDS, followsOneClass, isPcBuildOriginRef, pcHoldsClassSpells, isPcOriginKind, ownerFeature, owningClass, PC_KIND_CATEGORY, type PcAcquireContext, pcAcquireOwner,
   pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcPickIsFeature, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
   updateOwnerOrigin,
 } from "./origins.js";
-import { bindSpell, castingAbility, castsWithClass, grantedSpell, ownSource, pcClassSpellSources, pcGivenBranch, selectedCastingChoice, spellLine, withRules } from "./casting.js";
+import { bindSpell, castingAbility, castsWithClass, grantedSpell, dragonmarkAbility, ownSource, pcClassSpellSources, pcSlotFeats, pcGivenBranch, selectedCastingChoice, spellLine, withRules } from "./casting.js";
 import { pcChoiceDefinition, selectedBranches } from "./branches.js";
 import { pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
@@ -93,7 +94,9 @@ export function applyAcquireLines(
       return existing.id;
     }
     const id = data.newId("source") as PcSpellSourceId;
-    const ability = withClass ? undefined : castingAbility(option, spellAnswers, castingChoice);
+    const ability = withClass ? undefined : castingAbility(option, spellAnswers, castingChoice)
+      // A feat with a slot for another feat's spells casts with that feat's ability.
+      ?? (option.metadata.featSpellSlot ? dragonmarkAbility({ ...context, build }) : undefined);
     const featureId = withClass ? undefined : ownerFeature(build, owner)?.id;
     // Class features and school awards use the class's source. The class's marks and answers
     // stay on the class alone: a copy here would be read past the class's redaction (10cut-A2).
@@ -285,6 +288,12 @@ export function applyAcquireLines(
   const heldBefore = owner !== undefined && data.stored != null && pcOriginAt(data.stored, owner)?.catalogId === option.id;
   if (owner && !heldBefore && pcOriginAt(build, owner)?.catalogId === option.id) {
     build = updateOwnerOrigin(build, owner, origin => pcWithOptionMarks(origin, option));
+  }
+  // The feats whose spells the option's slot pays for are read again at each acquisition of its lines.
+  const { featSpellSlot } = option.metadata;
+  if (owner && featSpellSlot && pcOriginAt(build, owner)?.catalogId === option.id) {
+    const feats = pcSlotFeats(option, { ...context, build }).map(feat => feat.id);
+    build = updateOwnerOrigin(build, owner, origin => pcWithFeatSpellSlot(origin, featSpellSlot.resourceKey, feats));
   }
   // An answer given here gives its alternative's effects, also on an owner held before.
   if (owner && pcHasBranchEffects(option)) {

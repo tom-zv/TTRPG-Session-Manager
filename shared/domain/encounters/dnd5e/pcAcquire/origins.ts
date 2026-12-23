@@ -1,6 +1,6 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
 import { parseRichTextBlocks } from "../../../dnd5e/richText.js";
-import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireEntity, PcBuild, PcSkill, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { pcUnarmedDieFollowsClass } from "../pcUnarmedRules.js";
 import { pcValueFollowsClass } from "../pcFeatureValueMarks.js";
@@ -139,6 +139,8 @@ export interface PcAcquireContext {
    * all made, is read again for what it gave: the training it gave itself does not rule it out. Other picks are judged.
    */
   saved?: readonly PcFeatureChoice[];
+  /** The owner's saved answers, as the server holds them: an `upgrade` pick among them is read as it was taken, not judged again. */
+  persisted?: readonly PcFeatureChoice[];
   /**
    * Other options the plan reads: the held feats of Potent Dragonmark, a species' lineages, and for a species or lineage
    * both origins and the starting class (`pcOriginPackageIds`). Without those, its increases are offered as printed.
@@ -152,6 +154,10 @@ export interface PcAcquireContext {
   lineages?: readonly number[];
   /** The sheet read's `leftOutClassFeatures`. */
   leftOut?: PcSheet["leftOutClassFeatures"];
+  /** The save takes this option: the stored build did not hold its owner with it. A substitute is then asked of a held primary. */
+  taking?: boolean;
+  /** Skills a held option's fixed grant has doubled (`pcDoubledSkills`): an Expertise choice does not offer them again. */
+  doubled?: ReadonlySet<PcSkill>;
 }
 
 export const CLASS_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];

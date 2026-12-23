@@ -68,6 +68,8 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
   const { lines } = resolveAcquirePlan(option, { build: updated, classId, featureId, characterLevel, selections, answered: true });
   const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[spellLine(key, apply.spell), apply.spell] as const] : []));
   const ability = castingAbility(option, selections, selectedCastingChoice(option, pcSelectedBranches(option, selections)));
+  // The spells and ability of a feat's slot come from other held feats, which are not read here: they stay as they are.
+  const fromOthers = option.metadata.featSpellSlot !== undefined;
   let next = updated;
   const retained = new Map<string, string>();
   const spellSources = updated.spellSources.map(source => {
@@ -82,7 +84,10 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
         return spell;
       }
       const offer = offers.get(mark.line);
-      if (!offer) return spell;
+      if (!offer) {
+        if (fromOthers) retained.set(mark.mark, mark.mark);
+        return spell;
+      }
       const basis = offer.spellGrant?.levelBasis ?? (CLASS_KINDS.includes(option.kind) ? "classLevel" : "characterLevel");
       retained.set(mark.mark, pcSpellMark(spell.id, mark.line, offer.level, basis, offer.choice, pcGivenBranch(option, ref, offer.branch)));
       const copy = { ...spell };
@@ -95,7 +100,7 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
       next = bindSpell(next, ref, option, refreshed, mark.line, offer, entry);
       return refreshed;
     });
-    return { ...source, spells, ...(ownSource(option, ref)(source) ? { ability } : {}) };
+    return { ...source, spells, ...(ownSource(option, ref)(source) && (ability || !fromOthers) ? { ability } : {}) };
   });
   // A school's named cantrip stays as it was when no line grants it now: another package answered, or a grant from before them.
   const given = new Set(pcGivenCopy(option, updated, ref));

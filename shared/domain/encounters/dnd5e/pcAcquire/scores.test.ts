@@ -131,6 +131,16 @@ describe("points released once per decrease (14-R1, 14b)", () => {
     expect(once.entity.abilityScores).toMatchObject({ str: 10, dex: 10 });
     expect(shared.get("str")).toBe(0);
   });
+
+  // DMG p282: a Bullywug's penalties are increases below 0, and go when the background takes over (species-1068).
+  test("a released penalty comes back, whatever the request lowered", () => {
+    const bullywug = option(261, "species", "Bullywug", { metadata: { abilityIncreases: [{ ability: "int", amount: -2 }, { ability: "cha", amount: -2 }] } });
+    const build = holder(["fixed.int", "fixed.cha"]);
+    const lowered = { ...scores, abilityScores: { ...scores.abilityScores, int: 8, cha: 8 } };
+    const released = pcReleaseIncreaseMarks({ build, entity: lowered }, BOON, build.features[0].source, bullywug, [], new Map([["cha", 1]]));
+    expect(released.entity.abilityScores).toMatchObject({ int: 10, cha: 10 });
+    expect(released.build.features[0].source.applied).toBeUndefined();
+  });
 });
 
 describe("a fixed increase stops at its printed maximum", () => {

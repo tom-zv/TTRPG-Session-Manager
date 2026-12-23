@@ -286,7 +286,7 @@ describe("training by destination (02)", () => {
       choices: [{ key: "skill-instead", label: "Instead", kind: "proficiency", count: 1, substituteFor: "royal-envoy", values: [insight] }],
     });
     expect(acquire(envoy, held(envoy)).build.skills).toEqual({ persuasion: { rank: "expertise" } });
-    const { build } = acquire(envoy, held(envoy, { skills: { persuasion: { rank: "proficient" } } }), { selections: [pick("skill-instead", insight)] });
+    const { build } = acquire(envoy, held(envoy, { skills: { persuasion: { rank: "proficient" } } }), { taking: true, selections: [pick("skill-instead", insight)] });
     expect(build.skills).toEqual({ persuasion: { rank: "expertise" }, insight: { rank: "proficient" } });
   });
 
@@ -376,13 +376,18 @@ describe("training by destination (02)", () => {
       expect(first.build.background?.applied).toEqual(["grant.lute=tool:lute"]);
       const again = fresh(bard, first.build, { selections: [pick("lute-substitute", flute)] });
       expect(again.some(line => line.label === "Flute")).toBe(false);
-      expect(fresh(bard, withLute(), { selections: [pick("lute-substitute", flute)] }).map(line => line.label)).toContain("Flute");
+      expect(fresh(bard, withLute(), { taking: true, selections: [pick("lute-substitute", flute)] }).map(line => line.label)).toContain("Flute");
+      // Of an owner already held, only a mark saying the value came from elsewhere asks: its own never does, and no mark is no evidence.
+      for (const [applied, asked] of [[undefined, false], [["own.training:tool.lute"], false], [["prior.training:tool.lute"], true], [["share.lute=tool:lute"], true]] as const) {
+        const lines = fresh(bard, withLute(applied && [...applied]), { selections: [pick("lute-substitute", flute)] });
+        expect([applied, lines.some(line => line.label === "Flute")]).toEqual([applied, asked]);
+      }
     });
 
     test("replays the saved pick whose own training it reads, and judges any other answer", () => {
       const build = held(bard, { training: { armor: [], weapons: [], tools: ["Lute", "Flute"], languages: [] } });
       const saved = [pick("lute-substitute", flute)];
-      const lines = (context: Partial<PcAcquireContext>) => resolveAcquirePlan(bard, { build, entity, characterLevel: 3, selections: saved, ...context })
+      const lines = (context: Partial<PcAcquireContext>) => resolveAcquirePlan(bard, { build, entity, characterLevel: 3, selections: saved, taking: true, ...context })
         .lines.filter(line => line.key.includes(":choice."));
       expect(lines({ saved }).map(line => [line.label, line.alreadyPresent])).toEqual([["Flute", true]]);
       // Without the saved answer the flute is already trained, so the slot is open.
@@ -422,7 +427,7 @@ describe("training by destination (02)", () => {
         ] }],
       });
       const build = held(smithing, { training: { armor: [], weapons: [], tools: ["Smith's Tools"], languages: [] } });
-      const lines = (value: PcCatalogValue) => resolveAcquirePlan(smithing, { build, entity, characterLevel: 3, selections: [pick("smith-substitute", value)] })
+      const lines = (value: PcCatalogValue) => resolveAcquirePlan(smithing, { build, entity, characterLevel: 3, taking: true, selections: [pick("smith-substitute", value)] })
         .lines.filter(line => line.apply && line.key.includes(":choice."));
       expect(lines({ ...smith, label: "Smithing Kit" })).toEqual([]);
       expect(lines(lute).map(line => line.label)).toEqual(["Lute"]);

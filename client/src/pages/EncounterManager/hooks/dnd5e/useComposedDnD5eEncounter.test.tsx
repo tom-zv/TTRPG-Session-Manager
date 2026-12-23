@@ -12,7 +12,7 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, testUser } from "src/test/render.js";
-import { saveRows } from "../../components/dnd5e/LiveEncounter/Console/Pending.js";
+import { saveRows } from "../../components/dnd5e/LiveEncounter/Console/saveRows.js";
 import { shownEffectName } from "../../components/dnd5e/Shared/Effects/useEffectPicker.js";
 import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";

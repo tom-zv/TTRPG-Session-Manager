@@ -26,6 +26,8 @@ type CompendiumState = {
   edits: Record<CompendiumSection, EditLocation | null>;
   /** A followed URL held back until the leave guard answers; see useCompendiumUrl. */
   held: CompendiumLocation | null;
+  /** The URL last followed was declined: while it stays the last one seen, following it again must ask again. */
+  declined: boolean;
 };
 
 const SECTION_PARAM = "section";
@@ -43,6 +45,7 @@ const INITIAL_STATE: CompendiumState = {
   selection: { spells: null, entities: null, items: null, options: null, effects: null },
   edits: { entities: null, items: null, spells: null, options: null, effects: null },
   held: null,
+  declined: false,
 };
 
 const parseId = (value: string | null): number | null => {
@@ -163,8 +166,14 @@ const sameEdit = (a: EditLocation | null, b: EditLocation | null) =>
 // Whether adopting `location` changes what the Entities reader shows: another section, entity, edit or view.
 const leavesEntitySheet = (state: CompendiumState, location: CompendiumLocation) => {
   const next = adopt(state, location);
-  return (state.section === "entities" && next.section !== "entities")
-    || next.selection.entities !== state.selection.entities
+  return (state.section === "entities" && next.section !== "entities") || replacesEntitySheet(state, location);
+};
+
+// Whether adopting `location` changes the entity, edit or view itself. Work kept while the reader is
+// hidden survives a move to another section, not this.
+const replacesEntitySheet = (state: CompendiumState, location: CompendiumLocation) => {
+  const next = adopt(state, location);
+  return next.selection.entities !== state.selection.entities
     || !sameEdit(next.edits.entities, state.edits.entities)
     || next.playerView !== state.playerView;
 };
@@ -220,18 +229,20 @@ const countedIndex = (indices: Map<string, number>, previous: HistoryEntry | nul
  */
 export type LeaveGuard = (onLeave: () => void, onStay?: () => void) => (() => void) | void;
 
-/** Asks the guard the ref holds now (an open build editor), or leaves at once when there is none. */
-export const leaveThrough = (guard: RefObject<LeaveGuard | null> | undefined): LeaveGuard => (onLeave, onStay) => {
-  const ask = guard?.current;
+/** Asks the guard the ref holds now (an open build editor), or `otherwise`, or leaves at once when there is neither. */
+export const leaveThrough = (guard: RefObject<LeaveGuard | null> | undefined, otherwise?: LeaveGuard): LeaveGuard => (onLeave, onStay) => {
+  const ask = guard?.current ?? otherwise;
   if (ask) return ask(onLeave, onStay);
   onLeave();
 };
 
 /**
  * Asked before a URL change leaves unsaved work in the Entities reader (an open build editor).
- * `guarded` says there is such work now; `mayLeave` asks the user, who answers later.
+ * `guarded` says there is such work now; `mayLeave` asks the user, who answers later. `kept` says a
+ * hidden reader's unsaved work is stored (another page or section is shown): it is lost only when the
+ * entity, edit or view changes, so only that asks.
  */
-export type CompendiumLeaveGuard = { guarded: boolean; mayLeave: LeaveGuard };
+export type CompendiumLeaveGuard = { guarded: boolean; kept?: boolean; mayLeave: LeaveGuard };
 
 /** The history state of the Compendium's own URL writes; a link from anywhere else does not carry it. */
 const OWN_WRITE = { compendiumWrite: true } as const;
@@ -263,7 +274,8 @@ export function useFollowedEntityLink(isActive: boolean): string | null {
  * while the leave waited, or when the entry's position is not known).
  * A later URL replaces a held one, and only the last one's answer applies. A held URL that stops
  * being held without its answer (Back to the editor's own address, a later URL) is withdrawn from
- * the guard.
+ * the guard. So is one whose page is left while it waits. One whose editor goes while the work is
+ * kept is asked again.
  */
 export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -283,17 +295,24 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     setSeenKey(urlKey);
     const location = readLocation(searchParams);
     // Leaving unsaved work waits for the guard, which asks the user: in the effect, never in render.
-    const hold = location !== null && guard?.guarded === true && leavesEntitySheet(state, location);
-    if (hold) setState(previous => ({ ...previous, held: location }));
-    else if (location) setState(previous => ({ ...adopt(previous, location), held: null }));
-    else if (state.held) setState(previous => ({ ...previous, held: null }));
+    const hold = location !== null && ((guard?.guarded === true && leavesEntitySheet(state, location))
+      || (guard?.kept === true && replacesEntitySheet(state, location)));
+    if (hold) setState(previous => ({ ...previous, held: location, declined: false }));
+    else if (location) setState(previous => ({ ...adopt(previous, location), held: null, declined: false }));
+    else if (state.held || state.declined) setState(previous => ({ ...previous, held: null, declined: false }));
+  } else if (urlKey === null && (state.held || state.declined)) {
+    // The page was left with that URL waiting or declined, not adopted: the same link asks again.
+    setSeenKey(null);
+    setState(previous => ({ ...previous, held: null, declined: false }));
   }
 
   const mayLeave = guard?.mayLeave;
-  const guarded = guard?.guarded === true;
+  const editing = guard?.guarded === true;
+  const guarded = editing || guard?.kept === true;
   const { held } = state;
-  // The held location the guard was last asked about, so each one is asked once, and how to withdraw it.
-  const asked = useRef<{ location: CompendiumLocation; withdraw?: () => void } | null>(null);
+  // The held location the guard was last asked about, so each one is asked once, how to withdraw it, and
+  // whether an editor with unsaved work was open meanwhile, which takes the question with it when it goes.
+  const asked = useRef<{ location: CompendiumLocation; editing: boolean; withdraw?: () => void } | null>(null);
   // The entry the state is on, which a declined leave returns to. It is gone (null) once a newer entry
   // is pushed over it or replaces it while a leave waits; a decline then writes the address in place.
   // While the browser steps back to it, `leftKey` is the entry being left: it is not written over,
@@ -310,18 +329,21 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
         || (navigationType === "REPLACE" && at.index === stay.current.index))) stay.current = null;
   }, [locationKey, held, entries, navigationType]);
   useEffect(() => {
-    if (!isActive) return;
     // No longer held, answered or not: a question still waiting on it asks about nothing. It is
     // withdrawn after a newer held location is asked, so a question replaced in place keeps focus.
     const stale = asked.current && asked.current.location !== held ? asked.current : null;
     if (stale) asked.current = null;
+    if (!isActive) {
+      stale?.withdraw?.();
+      return;
+    }
     if (held) {
       // Applies only while `held` is still the location asked about. Declined: the state stays, and
       // the browser steps back to the entry that was left, or else the next run writes the state's
       // canonical URL over the one that was followed.
       const answer = (leave: boolean) => setState(previous => previous.held !== held
         ? previous
-        : { ...(leave ? adopt(previous, held) : previous), held: null });
+        : { ...(leave ? adopt(previous, held) : previous), held: null, declined: !leave });
       const decline = () => {
         const from = stay.current;
         const at = entries.current.current;
@@ -335,10 +357,15 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
         // Nothing is left to protect (the editor closed without an answer): follow the URL.
         // eslint-disable-next-line react-hooks/set-state-in-effect -- the held URL is settled after render
         answer(true);
-      } else if (!asked.current) {
-        const entry: { location: CompendiumLocation; withdraw?: () => void } = { location: held };
+      } else if (!asked.current || (asked.current.editing && !editing)) {
+        // Asked for the first time, or again: the editor went without an answer (the window crossed the
+        // narrow width, the sheet became unavailable) and its work is kept.
+        asked.current?.withdraw?.();
+        const entry: NonNullable<typeof asked.current> = { location: held, editing };
         asked.current = entry;
         entry.withdraw = mayLeave(() => answer(true), decline) ?? undefined;
+      } else if (editing) {
+        asked.current.editing = true;
       }
       stale?.withdraw?.();
       return;
@@ -349,7 +376,7 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     if (ownedParamsKey(canonical) !== ownedParamsKey(searchParams)) {
       setSearchParams(canonical, { replace: true, state: OWN_WRITE });
     }
-  }, [isActive, searchParams, setSearchParams, state, held, mayLeave, guarded, navigate, entries]);
+  }, [isActive, searchParams, setSearchParams, state, held, mayLeave, guarded, editing, navigate, entries]);
 
   /** Moves to `next` as a new history entry, so Back returns to where this was. */
   const push = (next: CompendiumState) => {

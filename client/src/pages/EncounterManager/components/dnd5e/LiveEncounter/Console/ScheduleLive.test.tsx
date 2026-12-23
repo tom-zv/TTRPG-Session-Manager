@@ -118,7 +118,7 @@ test("the review keeps a save's answer when a creature acts next, drops the remi
   await user.keyboard("t");
   const review = () => within(screen.getByRole("region", { name: "Before advancing" }));
   expect(review().getAllByRole("group").map(row => row.getAttribute("aria-label"))).toEqual([
-    expect.stringMatching(/^Captain · Venom/), `Round 1 · Initiative 20 · End · ${TEXT}`, "Round 1 · Initiative 19 · Start · Signal"]);
+    "Captain · End of turn · Round 1 · Venom save · CON +0 vs DC 13", `Round 1 · Initiative 20 · End · ${TEXT}`, "Round 1 · Initiative 19 · Start · Signal"]);
   expect(review().getByText("1 save + 2 reminders to Pending")).toBeVisible();
   await user.click(review().getByRole("button", { name: "Pass" }));
   await user.click(review().getAllByRole("button", { name: "Done" })[0]);
@@ -141,7 +141,7 @@ test("the review keeps a save's answer when a creature acts next, drops the remi
   expect(review().getByRole("button", { name: "Pass", pressed: true })).toBeVisible();
   expect(review().queryByRole("button", { name: "Done" })).toBeNull();
   expect(review().getByText("Nothing to defer")).toBeVisible();
-  await user.click(review().getByRole("button", { name: "Advance to Moss" }));
+  await user.click(review().getByRole("button", { name: "Resolve & advance to Moss" }));
   expect(requests()).toMatchObject([{ baseVersion: board.version + 1, requestedEvents: [{ type: "advanceTurn", values: { defer: false, resolutions: [{ outcome: "success" }] } }] }]);
   expect(requests()[0].requestedEvents[0].values).not.toHaveProperty("reminders");
 });

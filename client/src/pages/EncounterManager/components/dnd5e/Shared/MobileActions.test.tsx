@@ -12,6 +12,7 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { applyButton, chooseRecipients } from "src/test/effectRecipients.js";
 import { LiveEncounter } from "../LiveEncounter/LiveEncounterView.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
@@ -122,13 +123,13 @@ test("changing recipients preserves the actor, selection and focus without showi
   const launch = button("Effect");
   await user.click(launch);
   expect(screen.getByRole("dialog")).toHaveTextContent("2 targets");
-  await user.click(button("Remove Seren from targets"));
+  await chooseRecipients(user, { skip: ["Seren"] });
   expect(screen.getByLabelText("Effect source")).toHaveDisplayValue("Seren");
   expect(document.body).not.toHaveTextContent(/Secret|Archer [123]|93|105|26|27|⚠/);
   await user.click(button("Prone"));
   // Choosing only opens the review. Nothing goes out until the player applies it.
   expect(socket().emitsOf("encounter:request")).toHaveLength(0);
-  await user.click(button("Apply"));
+  await user.click(applyButton());
   await waitFor(() => expect(launch).toHaveFocus());
   expect(socket().emitsOf("encounter:request")).toMatchObject([[{
     requestedEvents: [{ type: "effect", values: { source: 0, targets: [{ instanceId: 1 }] } }],
@@ -146,17 +147,16 @@ test("the picker drops stale private suggestions on a sheet signal and disconnec
   const user = await board();
   await user.click(screen.getByRole("heading", { name: "Archer" }));
   await user.click(button("Effect"));
-  await user.click(button("Effects"));
-  await screen.findByText("Suggested");
+  await screen.findByText(/^Suggested for/);
   const fresh = Promise.withResolvers<void>();
   server.use(http.get("/api/dnd5e/effects/suggestions/:id", async () => {
     await fresh.promise;
     return json([{ effect, matchedSources: [], snapshot: { saves: [] } }]);
   }));
   act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
-  await waitFor(() => expect(screen.queryByText("Suggested")).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/^Suggested for/)).toBeNull());
   fresh.resolve();
-  await screen.findByText("Suggested");
+  await screen.findByText(/^Suggested for/);
   act(() => socket().serverDisconnect());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   // The unsent effect is retired with the drop and the player is told, so nothing private is left to come back.
@@ -165,7 +165,7 @@ test("the picker drops stale private suggestions on a sheet signal and disconnec
   act(() => socket().serverConnect());
   await waitFor(() => expect(screen.queryByText(/^Reconnecting/)).toBeNull());
   expect(screen.queryByText("Library")).toBeNull();
-  expect(screen.queryByText("Suggested")).toBeNull();
+  expect(screen.queryByText(/^Suggested for/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Customize for Seren" })).toBeNull();
   expect(socket().emitsOf("encounter:request")).toHaveLength(0);
 });
@@ -175,7 +175,6 @@ test("a failed personal save preserves the draft until the source loses control"
   const user = await board();
   server.use(http.get(path, () => json(null)), http.put(path, () => apiError(400, "Try again")));
   await user.click(button("Conditions and effects for Archer"));
-  await user.click(button("Effects"));
   await user.click(await screen.findByRole("button", { name: "Customize for Seren" }));
   await user.selectOptions(screen.getByLabelText("Catalog effect"), "42");
   await user.click(await screen.findByLabelText("Pin"));
@@ -191,17 +190,17 @@ test("a failed personal save preserves the draft until the source loses control"
 /** Sends an effect from the picker, gets no answer, loses the connection for a moment and reviews what is left. */
 async function loseEffect(from: "Suggested" | "Library") {
   const user = await board();
+  if (from === "Library") server.use(http.get("/api/dnd5e/effects/suggestions/:id", () => json([])));
   await user.click(screen.getByRole("heading", { name: "Archer" }));
   await user.click(button("Effect"));
-  await user.click(button("Effects"));
-  await screen.findByText("Suggested");
-  await user.click(screen.getAllByRole("button", { name: "Breeze" })[from === "Suggested" ? 0 : 1]);
+  const group = await screen.findByRole("group", { name: from === "Library" ? "All effects" : /^Suggested for/ });
+  await user.click(await within(group).findByRole("button", { name: "Breeze" }));
   let answer!: (error: Error) => void;
   vi.spyOn(socket(), "timeout").mockReturnValueOnce({ emit: (event, ...args) => {
     answer = args.pop() as typeof answer;
     return socket().emit(event, ...args);
   } });
-  await user.click(button("Apply"));
+  await user.click(applyButton());
   const [[first]] = socket().emitsOf("encounter:request");
   await act(async () => answer(new Error("operation has timed out")));
   await screen.findByRole("button", { name: "Review again" });
@@ -219,17 +218,17 @@ const sentAgain = async (first: { requestedEvents: object[] }) => {
 test("an effect from the library without an answer is still chosen after a drop", async () => {
   const { user, first } = await loseEffect("Library");
   expect(screen.queryByText(/could not be kept/)).toBeNull();
-  await user.click(button("Apply"));
+  await user.click(applyButton());
   await sentAgain(first);
 });
 
 test("an effect the character's sheet suggested has to be chosen again after a drop, and the player is told", async () => {
   const { user, first } = await loseEffect("Suggested");
   expect(screen.getByText("The chosen effect could not be kept. Choose it again.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
-  await screen.findByText("Suggested");
+  expect(screen.queryByRole("button", { name: /^Apply to/ })).toBeNull();
+  await screen.findByText(/^Suggested for/);
   await user.click(screen.getAllByRole("button", { name: "Breeze" })[0]);
   expect(screen.queryByText(/could not be kept/)).toBeNull();
-  await user.click(button("Apply"));
+  await user.click(applyButton());
   await sentAgain(first);
 });

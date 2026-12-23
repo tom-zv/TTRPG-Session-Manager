@@ -1,58 +1,92 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { hashKey } from "@tanstack/react-query";
-import type { EffectSnapshot, EffectTiming } from "shared/DTO/effects/types.js";
+import { FiMoreHorizontal } from "react-icons/fi";
+import type { EffectSnapshot } from "shared/DTO/effects/types.js";
+import type { StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
-import { linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { activeConditions, linked, recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectApplication, EffectRecipient, EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { controlsEntity } from "shared/domain/encounters/dnd5e/view.js";
 import { Button } from "src/components/Button/Button.js";
+import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
+import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
+import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
-import { TrackingForm } from "./TrackingForm.js";
-import { memberLabel, shownEffectName, type Board } from "./useEffectPicker.js";
-import styles from "./StatusDetails.module.css";
 import { useBoardHeld } from "../BoardHold.js";
+import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
+import {
+  causeGroups, clockOf, clockText, describe, effectKey, endingOf, isActive, needsConsent, references, remainingCauses, savesText,
+  shownRecipients, sourceName, type Cause, type CauseGroup,
+} from "./causes.js";
+import { titleCase } from "./effectText.js";
+import { saveTexts, type SaveText } from "../../LiveEncounter/Console/saveRows.js";
+import { TrackingForm } from "./TrackingForm.js";
+import { shownEffectName, warnings, type Board } from "./useEffectPicker.js";
+import { useEscapeStep } from "./useEscapeStep.js";
+import forms from "./StatusDetails.module.css";
+import styles from "./CauseView.module.css";
 
-type Send = (command: ApplicationIntent) => void;
-type DetailsProps = { board: Board; member: DnD5eEntity; close: () => void };
+/** What was done, to be said once it is accepted. `ended` names the conditions another cause may still give. */
+type Said = { text: string; ended?: string[]; /** It came from the open form, which is finished with it. */ form?: true };
+type Send = (command: ApplicationIntent, said: Said) => void;
+type DetailsProps = {
+  board: Board; member: DnD5eEntity; close: () => void;
+  /** The condition or effect that was pressed. */
+  first?: string;
+  /** Where the keyboard begins: the condition that is shown. */
+  start?: RefObject<HTMLElement | null>;
+};
+type EffectCause = Extract<Cause, { kind: "effect" }>;
+
+/** One step inside the view, which Escape takes back. An effect is named by its ID, a recipient by theirs. */
+type Layer =
+  | { kind: "panel"; app: number; part: "targets" | "more" }
+  | { kind: "form"; app: number; recipient?: number }
+  | { kind: "confirm"; app: number; recipient?: number }
+  | { kind: "confirm"; concentration: true };
 
 /** Everything here acts at once, so nothing is offered while the board waits for a newer one. */
-function SendButton({ disabled, ...props }: ComponentProps<typeof Button>) {
+function Act({ disabled, ...props }: ComponentProps<"button">) {
+  const held = useBoardHeld();
+  return <button type="button" {...props} disabled={disabled || held} />;
+}
+const SendButton = ({ disabled, ...props }: ComponentProps<typeof Button>) => {
   const held = useBoardHeld();
   return <Button {...props} disabled={disabled || held} />;
-}
+};
 
-function Exhaustion({ instanceId, current, send }: { instanceId: number; current: number; send: Send }) {
+function Exhaustion({ name, instanceId, current, send }: { name: string; instanceId: number; current: number; send: Send }) {
   const [level, setLevel] = useState(current);
   const [confirm, setConfirm] = useState(false);
-  return <section className={styles.line}>
+  const said = { text: `${name} is at exhaustion ${level}.` };
+  return <section className={`${styles.side} ${styles.line}`} data-section="exhaustion">
     <label>Exhaustion level<select value={level} onChange={e => setLevel(Number(e.target.value))}>
       {[0, 1, 2, 3, 4, 5, 6].map(n => <option key={n} value={n}>{n}</option>)}
     </select></label>
     <SendButton size="sm" disabled={level === current} onClick={() => {
       if (level === 6) setConfirm(true);
-      else send({ type: "exhaustion", instanceId, level });
+      else send({ type: "exhaustion", instanceId, level }, said);
     }}>Set level</SendButton>
     {confirm && <ConfirmDialog isOpen title="Lethal exhaustion?" danger confirmLabel="Apply level six"
       message="Level six causes death. The combatant will remain on the board."
       onCancel={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false);
-        send({ type: "exhaustion", instanceId, level: 6, confirmed: true });
+        send({ type: "exhaustion", instanceId, level: 6, confirmed: true }, said);
       }} />}
   </section>;
 }
 
-function Check({ prompt, application, send, board }: { prompt: PendingEffect; application?: EffectApplication; send?: Send; board: Board }) {
-  const { id, save, revision, applicationId } = prompt;
-  const origin = applicationId === 0 ? "Manual concentration" : `${application ? shownEffectName(board.viewer, board.members, application) : "Application"} · #${applicationId}`;
-  const label = `${origin} · check #${id}`;
+function Check({ prompt, text, send }: { prompt: PendingEffect; text: SaveText; send?: Send }) {
+  const { id, save, revision } = prompt;
+  const { label, when, round, what, check, apart } = text;
   const [ability, setAbility] = useState(save.ability);
   const [dc, setDC] = useState(String(save.dc ?? ""));
-  return <section aria-label={label}>
-    <strong>{label}</strong>
-    <p>{prompt.reason === "concentration" ? "Concentration" : "Repeat"} · {save.ability.toUpperCase()} DC {save.dc ?? "manual"}</p>
-    <p>{prompt.status} · occurrence {prompt.occurrenceId}</p>
+  return <section aria-label={label} className={styles.check}>
+    <strong>{[when, round !== undefined && `Round ${round}`, prompt.status === "deferred" && "Deferred"].filter(Boolean).join(" · ")}</strong>
+    <p>{[what, check, apart].filter(Boolean).join(" · ")}</p>
     {send && <details><summary>Override this check only</summary>
       <div className={styles.line}>
         <label>Check ability<select value={ability} onChange={e => setAbility(e.target.value as typeof ability)}>
@@ -60,107 +94,23 @@ function Check({ prompt, application, send, board }: { prompt: PendingEffect; ap
         </select></label>
         <label>Check DC<input type="number" min="1" max={Number.MAX_SAFE_INTEGER} placeholder="Manual" value={dc} onChange={e => setDC(e.target.value)} /></label>
         <SendButton size="sm" disabled={!!dc && (!Number.isSafeInteger(Number(dc)) || Number(dc) < 1)}
-          onClick={() => send({ type: "resolve", outcome: "override", pendingId: id, revision, ability, dc: dc ? Number(dc) : null })}>
+          onClick={() => send({ type: "resolve", outcome: "override", pendingId: id, revision, ability, dc: dc ? Number(dc) : null }, { text: "Check updated." })}>
           Update check</SendButton>
       </div>
     </details>}
   </section>;
 }
 
-/** A combatant as this viewer may name it. One they are not shown is only "unavailable". */
-export function describe(board: Board, id: number) {
-  const member = board.members.find(m => m.instanceId === id);
-  return member ? memberLabel(member, board.viewer.isGm) : "Unavailable combatant";
-}
-
-function timing(board: Board, { anchor, boundary }: EffectTiming) {
-  return boundary + " of " + (typeof anchor === "object" ? describe(board, anchor.instanceId) : anchor) + " turn";
-}
-
-function Rules({ board, snapshot, remaining }: { board: Board; snapshot: EffectSnapshot; remaining?: number }) {
-  const { duration, concentration, conditions, implications, suppress, saves, reminders, reference } = snapshot;
-  return <>
-    <p>{duration.kind === "manual" ? "Manual duration" :
-      (duration.kind === "nextTurn" ? "Next turn" : duration.count + " " + duration.kind) + " · " + timing(board, duration)}
-      {remaining !== undefined && ` · ${remaining} remaining`}{concentration && " · Requires concentration"}</p>
-    {conditions.map(c => <p key={c.name}>{c.name}{c.dependsOn && " depends on " + c.dependsOn}
-      {suppress.includes(c.name) && " · suppressed"}</p>)}
-    {implications.map(({ parent, child }) => <p key={parent + child}>{parent} implies {child}</p>)}
-    {saves.map((s, i) => <p key={i}>{s.ability.toUpperCase()} DC {s.dc ?? "manual"} · {timing(board, s)}
-      {" · success "}{s.onSuccess === "endRecipient" ? "ends for target" : s.onSuccess === "endApplication" ? "ends for everyone" : "manual"}
-      {" · failure "}{s.onFailure}</p>)}
-    {reminders?.map((r, i) => <p key={i}>{r.context} · {r.text}</p>)}
-    {reference && <p>{reference}</p>}
-  </>;
-}
-
-export function references(app: EffectApplication, id: number) {
-  return app.source === id || effectAnchors(app.snapshot).includes(id)
-    || app.recipients.some(r => effectAnchors(r.overrides).includes(id));
-}
-
-function Application({ board, app, instanceId, send }: {
-  board: Board; app: EffectApplication; instanceId: number; send?: Send;
-}) {
-  const [editing, setEditing] = useState<"whole" | number>();
+/** What a player may change on an effect, as the server allows it. The GM may change all of it. */
+function rights(board: Board, app: EffectApplication, may: boolean) {
   const { viewer, targets } = board;
-  const { source, snapshot, recipients } = app;
-  const eligible = (id: number) => targets?.members.some(m => m.instanceId === id);
-  const accessible = viewer.isGm || ((typeof source !== "number" || eligible(source))
-    && effectAnchors(snapshot).every(eligible));
+  const eligible = (id: number) => !!targets?.members.some(m => m.instanceId === id);
+  const accessible = viewer.isGm || ((typeof app.source !== "number" || eligible(app.source)) && effectAnchors(app.snapshot).every(eligible));
   const canEdit = (r: EffectRecipient) => viewer.isGm || (eligible(r.instanceId) && effectAnchors(r.overrides).every(eligible));
-  const whole = send && accessible && recipients.every(canEdit);
   // A player never edits an effect linked to a creature that is not eligible for them, but may remove it from their
   // own eligible target whatever state its source or anchor is in, as the server allows.
-  const editable = (r: EffectRecipient) => !!send && accessible && canEdit(r);
-  const removable = (r: EffectRecipient) => editable(r) || (!!send && eligible(r.instanceId));
-  if (editing !== undefined && !(editing === "whole" ? whole : recipients.some(r => r.id === editing && editable(r)))) setEditing(undefined);
-  const deadSource = viewer.isGm && typeof source === "number" && board.members.some(m => m.instanceId === source && m.inGrave);
-  const identity = { applicationId: app.id, revision: app.revision };
-  const anchor = viewer.isGm && references(app, instanceId);
-  const visible = recipients.filter(r => r.instanceId === instanceId || anchor
-    || (app.source === instanceId && board.members.some(m => m.instanceId === r.instanceId)));
-  if (!visible.length && !anchor) return null;
-  const shownName = shownEffectName(viewer, board.members, app, snapshot.name);
-  return <section aria-label={shownName + " application " + app.id}>
-    <strong>{shownName} · #{app.id}{snapshot.variant && " · " + snapshot.variant.name}</strong>
-    <p>Source · {typeof source === "number" ? describe(board, source) + (deadSource ? " (dead)" : "") : source}</p>
-    {anchor && <p>Before removing this combatant, reassign the source or turn, switch to manual tracking or end the effect.</p>}
-    {visible.map(r => {
-      const target = { ...identity, recipientId: r.id };
-      const effect = recipientEffect(app, r);
-      const clock = r.clock === undefined ? app.clock : r.clock;
-      return <div key={r.id} className={styles.target}>
-        <strong>{describe(board, r.instanceId)} · temporary{r.dormant && " · dormant"}</strong>
-        <Rules board={board} snapshot={effect} remaining={clock?.remaining} />
-        {send && removable(r) && <>
-          <div className={styles.line}>
-            {editable(r) && <>
-              <Button size="sm" onClick={() => setEditing(r.id)}>Edit target</Button>
-              {clock && <SendButton size="sm" onClick={() => send({ ...target, type: "recipient", overrides: {}, refresh: true })}>
-                Refresh target</SendButton>}
-              {effect.conditions.filter(c => !effect.suppress.includes(c.name)).map(c =>
-                <SendButton key={c.name} size="sm" onClick={() => send({ ...target, type: "suppress", condition: c.name })}>
-                  End only {c.name}</SendButton>)}
-            </>}
-            <SendButton size="sm" variant="danger-ghost" onClick={() => send({ ...target, type: "remove" })}>Remove from target</SendButton>
-          </div>
-          {editing === r.id && editable(r) && <TrackingForm board={board} app={app} recipient={r} send={send} cancel={() => setEditing(undefined)} />}
-        </>}
-      </div>;
-    })}
-    {whole && <details>
-      <summary>Whole application · {recipients.map(r => describe(board, r.instanceId)).join(", ")}</summary>
-      <Rules board={board} snapshot={snapshot} remaining={app.clock?.remaining} />
-      <div className={styles.line}>
-        <Button size="sm" onClick={() => setEditing("whole")}>Edit application</Button>
-        {snapshot.duration.kind !== "manual" && <SendButton size="sm" onClick={() => send({ ...identity, type: "edit", refresh: true })}>
-          Refresh application</SendButton>}
-        <SendButton size="sm" variant="danger-ghost" onClick={() => send({ ...identity, type: "remove" })}>End whole application</SendButton>
-      </div>
-      {editing === "whole" && <TrackingForm board={board} app={app} send={send} cancel={() => setEditing(undefined)} />}
-    </details>}
-  </section>;
+  const editable = (r: EffectRecipient) => may && accessible && canEdit(r);
+  return { editable, removable: (r: EffectRecipient) => editable(r) || (may && eligible(r.instanceId)), whole: may && accessible && app.recipients.every(canEdit) };
 }
 
 /** The effects this panel showed at the last review that now show something else or are gone. */
@@ -173,7 +123,7 @@ function changedEffects(board: Board, instanceId: number, before?: EffectsState)
   const content = ({ source, snapshot, clock, recipients }: EffectApplication) => hashKey([JSON.parse(JSON.stringify(
     { source, snapshot, clock, recipients: recipients.filter(r => seen(r.instanceId)) },
     (key, value: unknown) => (key === "source" || key === "instanceId") && typeof value === "number" && !seen(value) ? null : value))]);
-  const label = (app: EffectApplication) => `${shownEffectName(viewer, members, app)} · #${app.id}`;
+  const label = (app: EffectApplication) => shownEffectName(viewer, members, app);
   const changed: string[] = [];
   const ended: string[] = [];
   for (const old of before?.applications.filter(shown) ?? []) {
@@ -193,68 +143,388 @@ function BoardChanged({ changed, ended, proceed }: ReturnType<typeof changedEffe
       continueRef.current?.focus();
     }
   }, []);
-  return <p role="alert" className={styles.prompt}>Board changed. {changed.length > 0 && `${changed.join(", ")} changed. The current values are shown, so check them against your draft. `}
+  return <p role="alert" className={styles.prompt}>Board changed. {changed.length > 0 && `${changed.join(", ")} changed. Check the current values below. `}
     {ended.length > 0 && `No longer here: ${ended.join(", ")}. `}
     {!changed.length && !ended.length && "The effects shown here are the same. "}
     <Button size="sm" ref={continueRef} onClick={proceed}>Continue</Button></p>;
 }
 
-export function StatusDetails({ board, member, close }: DetailsProps) {
-  const { effects, viewer, targets } = board;
+const GroupIcon = ({ group, size }: { group: Pick<CauseGroup, "condition" | "glyph" | "tint">; size: number }) =>
+  group.condition ? <ConditionIcon code={group.condition} size={size} tone="ivory" decorative /> : <EffectIcon glyph={group.glyph} tint={group.tint} />;
+
+export function StatusDetails({ board: current, member, first, start, close }: DetailsProps) {
+  // While the board is read again nobody may act. A draft waits on the last one, and nothing is sent from it.
+  const [kept, setKept] = useState(current.targets);
+  if (current.targets && current.targets.version !== kept?.version) setKept(current.targets);
+  const away = !current.targets && !!kept;
+  const board = away ? { ...current, targets: kept } : current;
+  const { effects, viewer, members, targets } = board;
   const { instanceId } = member;
   const held = useBoardHeld();
+  const who = describe(board, instanceId);
+  const play = targets?.seen.play;
   // A correction can restore an old application revision. Keep the board it was read on too.
-  const [reviewed, setReviewed] = useState({ play: targets?.seen.play, effects });
+  const [reviewed, setReviewed] = useState({ play, effects });
   const [status, setStatus] = useState<"ready" | "sending" | "failed" | "unconfirmed">("ready");
-  const moved = reviewed.play !== targets?.seen.play || effects?.applications.some(app =>
-    reviewed.effects?.applications.find(old => old.id === app.id)?.revision !== app.revision);
-  // The viewer's own change arrives before its acknowledgement.
-  const stale = moved && status !== "sending";
+  /** How often the board had been read whole when a send went without an answer. */
+  const [since, setSince] = useState(0);
+  const [done, setDone] = useState<Said & { command?: ApplicationIntent }>();
+  const groups = causeGroups(board, instanceId);
+  const [picked, setPicked] = useState(() => first ?? groups[0]?.key);
+  const [stack, setLayers] = useState<Layer[]>([]);
+
   const writable = targets?.actions && targets.phase !== "ended";
-  const targetable = writable && targets.members.some(m => m.instanceId === instanceId);
-  const grave = writable && viewer.isGm && member.inGrave && board.selected?.instanceId === instanceId;
-  const submit: Send | undefined = targetable || grave ? async command => {
-    if (held || moved || status !== "ready" || !targets.actions) return;
-    setStatus("sending");
-    if (await targets.actions.effects.apply(targets.version, command)) close();
-    else setStatus(board.lastSendUnconfirmed() ? "unconfirmed" : "failed");
-  } : undefined;
-  const send = targetable ? submit : undefined;
-  const checks = controlsEntity(viewer, member) ? effects?.pending.filter(p => p.instanceId === instanceId) : [];
+  const targetable = !!writable && targets.members.some(m => m.instanceId === instanceId);
+  const grave = !!writable && viewer.isGm && member.inGrave && board.selected?.instanceId === instanceId;
+  const may = (app: EffectApplication) => targetable || (!!grave && references(app, instanceId));
+  const application = (id: number) => effects?.applications.find(app => app.id === id);
   const manual = effects?.manualConcentration.includes(instanceId);
   const mayEnd = manual || effects?.applications.some(app => app.source === instanceId && app.recipients.some(r => linked(app, r))
     && (viewer.isGm || app.recipients.every(r => targets?.members.some(m => m.instanceId === r.instanceId))));
-  // Continue removes itself and the form is disabled until then, so focus moves to this stable container first.
+  // A step belongs to an effect. It goes when the effect, its recipient or the right to change it goes.
+  const stands = (layer: Layer) => {
+    if ("concentration" in layer) return targetable && !!mayEnd;
+    const app = application(layer.app);
+    if (!app || layer.kind === "panel") return !!app;
+    const { editable, removable, whole } = rights(board, app, may(app));
+    if (layer.recipient === undefined) return whole;
+    const recipient = app.recipients.find(({ id }) => id === layer.recipient);
+    return !!recipient && (layer.kind === "form" ? editable : removable)(recipient);
+  };
+  const layers = stack.every(stands) ? stack : stack.filter(stands);
+  if (layers !== stack) {
+    setLayers(layers);
+    // The board took away what a draft or a question was about. One's own send does so too, and says what it did.
+    const lost = stack.find((layer): layer is Exclude<Layer, { kind: "panel" }> => layer.kind !== "panel" && !layers.includes(layer));
+    if (lost && status !== "sending") {
+      const old = "app" in lost && reviewed.effects?.applications.find(({ id }) => id === lost.app);
+      const name = old && shownEffectName(viewer, members, old), now = "app" in lost && application(lost.app);
+      const why = name && !now ? `${name} is no longer here`
+        : name && now && lost.recipient !== undefined && !now.recipients.some(({ id }) => id === lost.recipient) ? `${name} is no longer on that target`
+          : "concentration" in lost && targetable ? `${who} is no longer concentrating` : "You can no longer change this";
+      setDone({ text: `${why}, so what you had open was closed.` });
+    }
+  }
+  const open = (next: Layer) => setLayers([...layers.filter(({ kind }) => kind !== next.kind), next]);
+  const shut = (kind: Layer["kind"]) => setLayers(layers.filter(layer => layer.kind !== kind));
+  const panel = layers.find(layer => layer.kind === "panel");
+  const form = layers.find(layer => layer.kind === "form");
+  const confirm = layers.find(layer => layer.kind === "confirm");
+
+  // Only a draft or a question was made for one board. Without either, the newest board is simply what is shown.
+  const moved = reviewed.play !== play || !!effects?.applications.some(app =>
+    reviewed.effects?.applications.find(old => old.id === app.id)?.revision !== app.revision);
+  if (moved && !away && status === "ready" && !form && !confirm) setReviewed({ play, effects });
+  // The viewer's own change arrives before its acknowledgement.
+  const stale = moved && !away && status !== "sending" && !!(form || confirm);
+  if (status === "unconfirmed" && board.reads.count > since) {
+    setStatus("ready");
+    setDone({ text: "No answer came, so the board was read again. It shows what is saved." });
+  }
+
+  const latest = useRef({ play, effects });
   const root = useRef<HTMLDivElement>(null);
-  return <div ref={root} tabIndex={-1} className={styles.root}>
+  const pressed = useRef<Element>(undefined);
+  useLayoutEffect(() => {
+    latest.current = { play, effects };
+    // A change that took the pressed button away, or disabled it for the send, gives the keyboard to the next sensible one.
+    const from = pressed.current;
+    if (!from || away || status === "sending" || status === "unconfirmed") return;
+    pressed.current = undefined;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(":disabled")) return;
+    const next = from.isConnected && !from.matches(":disabled") ? from
+      : root.current?.querySelector('[role="alert"] button:enabled') ?? root.current?.querySelector("[data-end]:enabled") ?? root.current?.querySelector('[aria-pressed="true"]:enabled') ?? root.current;
+    if (next instanceof HTMLElement) next.focus({ preventScroll: true });
+  });
+
+  // A step that opens or closes can take the pressed button with it. The keyboard goes on in the step, or at the effect it was about.
+  const before = useRef(layers);
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = layers;
+    if (was === layers || document.activeElement && document.activeElement !== document.body) return;
+    const step = layers.at(-1), about = step ?? was.at(-1);
+    const entry = about && "app" in about ? root.current?.querySelector(`[data-app="${about.app}"]`) : root.current;
+    const next = entry?.querySelector<HTMLElement>(step?.kind === "form" ? "input:enabled, select:enabled" : "[aria-expanded]:enabled") ?? root.current;
+    next?.focus({ preventScroll: true });
+  });
+
+  const busy = held || away || moved || status !== "ready" || !!targets?.draft?.pending;
+  const send: Send = async (command, said) => {
+    if (busy || !targets?.actions) return;
+    const { version } = targets;
+    const reads = board.reads.count;
+    pressed.current = document.activeElement ?? undefined;
+    setStatus("sending");
+    setDone(undefined);
+    if (shown) setPicked(shown.key);
+    if (await targets.actions.effects.apply(version, command)) {
+      setStatus("ready");
+      setLayers(current => current.filter(({ kind }) => kind !== "confirm" && (kind !== "form" || !said.form)));
+      // Nothing else happened in between, so a draft that is still open was made for this board too.
+      if (play !== undefined && latest.current.play === play + 1) setReviewed(latest.current);
+      setDone({ ...said, command });
+    } else if (board.lastSendUnconfirmed()) {
+      setSince(reads);
+      setStatus("unconfirmed");
+      board.reads.again();
+    } else setStatus("failed");
+  };
+  const wholeText = (app: EffectApplication) => `${shownEffectName(viewer, members, app)} ended for everyone.`;
+  /** End at once, or ask first when more is lost than what was pressed. */
+  const end = (app: EffectApplication, recipient: EffectRecipient | undefined, ended?: string[]) => {
+    const command = { type: "remove", applicationId: app.id, revision: app.revision, ...(recipient && { recipientId: recipient.id }) } as const;
+    if (needsConsent(endingOf(board, command))) return open({ kind: "confirm", app: app.id, recipient: recipient?.id });
+    send(command, { text: recipient ? `${shownEffectName(viewer, members, app)} ended for ${describe(board, recipient.instanceId)}.` : wholeText(app), ended });
+  };
+
+  useEscapeStep(root, layers.length > 0 && status !== "sending", () => setLayers(layers.slice(0, -1)));
+
+  const group = groups.find(({ key }) => key === picked) ?? groups.find(({ causes }) => causes.some(cause => cause.kind === "effect"
+    && [cause.effect.name, cause.effect.name + " (suppressed)"].some(name => picked?.startsWith(effectKey(name, "")))));
+  // The tab of a cause that just ended stays, to say so.
+  const shown = group ?? (done?.ended ? undefined : groups[0]);
+  const active = shown?.causes.filter(isActive).length ?? 0;
+  const own = shown?.causes.filter((cause): cause is EffectCause => cause.kind === "effect") ?? [];
+
+  /** Set apart what has one name and one source. */
+  const twin = (app: EffectApplication, among: EffectApplication[]) => among.some(other => other.id !== app.id
+    && shownEffectName(viewer, members, other) === shownEffectName(viewer, members, app) && sourceName(board, other) === sourceName(board, app));
+
+  const confirming = (layer: Extract<Layer, { kind: "confirm" }>, app?: EffectApplication): ReactNode => {
+    const recipient = app && "app" in layer ? app.recipients.find(({ id }) => id === layer.recipient) : undefined;
+    const command: ApplicationIntent = app ? { type: "remove", applicationId: app.id, revision: app.revision, ...(recipient && { recipientId: recipient.id }) }
+      : { type: "endConcentration", instanceId };
+    const ending = endingOf(board, command);
+    const name = app && shownEffectName(viewer, members, app);
+    const others = ending?.effects.filter(({ id }) => id !== app?.id) ?? [];
+    return <Confirm title={!name ? `End ${who}’s concentration?` : recipient ? `End ${name} for ${describe(board, recipient.instanceId)}?` : `End ${name} for all remaining targets?`}
+      label={app ? "End effect" : "End concentration"} disabled={busy} cancel={() => shut("confirm")}
+      confirm={() => send(command, { text: !name ? `${who} stopped concentrating.` : recipient ? `${name} ended for ${describe(board, recipient.instanceId)}.` : wholeText(app),
+        ended: own.find(cause => cause.app.id === app?.id && !cause.stopped) && shown?.condition ? conditionsOf(app!) : undefined })}>
+      {app && !recipient && <p>{shownRecipients(board, app).map(r => describe(board, r.instanceId)).join(" · ")}</p>}
+      {others.map(({ id, name: other, from }) => <p key={id}>{app ? "Also ends " : "Ends "}{other} on {from.join(", ")}.</p>)}
+      {!!ending?.released.length && app && <p>Ends {ending.released.join("’s and ")}’s concentration.</p>}
+      {!ending && <p role="alert">This cannot be ended on the current board.</p>}
+    </Confirm>;
+  };
+  /** The conditions an effect gives this combatant now. */
+  const conditionsOf = (app: EffectApplication) => groups.filter(({ condition, causes }) => condition
+    && causes.some(cause => cause.kind === "effect" && cause.app.id === app.id && isActive(cause))).map(({ key }) => key);
+
+  /** One effect: on this combatant (`cause`), or one they hold or time for others. */
+  const row = (app: EffectApplication, among: EffectApplication[], cause?: EffectCause) => {
+    const { editable, removable, whole } = rights(board, app, may(app));
+    const recipient = cause?.recipient;
+    const effect = cause?.effect ?? app.snapshot;
+    const name = shownEffectName(viewer, members, app, effect.name) + (twin(app, among) ? ` · #${app.id}` : "");
+    const everyone = shownRecipients(board, app);
+    const last = (recipient ? [recipient] : everyone).some(r => !r.dormant && clockOf(app, r)?.remaining === 1);
+    const identity = { applicationId: app.id, revision: app.revision };
+    const part = panel?.app === app.id ? panel.part : undefined;
+    const toggle = (next: "targets" | "more") => part === next ? shut("panel") : open({ kind: "panel", app: app.id, part: next });
+    const edit = (r?: EffectRecipient) => setLayers([...layers.filter(({ kind }) => kind === "confirm"), { kind: "form", app: app.id, recipient: r?.id }]);
+    const stopped = cause?.stopped && shown?.condition;
+    const restored = stopped && { ...effect, suppress: effect.suppress.filter(condition => condition !== stopped) };
+    const immune = restored && recipient ? warnings([member], [...activeConditions(restored)].filter(c => !activeConditions(effect).has(c)), viewer.isGm) : [];
+    const saves = savesText(board, app, recipient, effect);
+    const asking = confirm && "app" in confirm && confirm.app === app.id ? confirm : undefined;
+    const editing = form?.app === app.id ? form : undefined;
+    // Only one draft can be open. It is finished or left before another begins.
+    const editButton = (r: EffectRecipient | undefined, label: string) =>
+      <button type="button" className={styles.secondary} disabled={!!form} onClick={() => edit(r)}>{label}</button>;
+    return <section key={app.id} className={styles.entry} data-app={app.id} aria-label={`${name} from ${sourceName(board, app)}`}>
+      <div className={styles.what}>
+        <div className={styles.title}>
+          <span className={styles.glyph}>{shown?.condition && cause ? <GroupIcon group={shown} size={18} /> : <EffectIcon glyph={effect.glyph} tint={effect.tint} />}</span>
+          <b>{name}</b><small>from {sourceName(board, app)}</small>
+        </div>
+        <div className={styles.info}>{stopped ? `No longer gives ${stopped} here` : clockText(board, app, recipient, effect)}
+          {last && <span className={styles.dot} role="img" aria-label="Last round" title="Last round" />}
+          {(recipient ? linked(app, recipient) : app.recipients.some(r => linked(app, r))) && " · Concentration"}</div>
+        {saves.length > 0 && <div className={styles.info}>{saves.join(" · ")}</div>}
+      </div>
+      <div className={styles.buttons}>
+        <button type="button" className={styles.secondary} aria-expanded={part === "targets"} onClick={() => toggle("targets")}>
+          {everyone.length} {everyone.length === 1 ? "target" : "targets"} ⌄</button>
+        {stopped && recipient && editable(recipient) && <Act className={styles.link} onClick={() => send({ ...identity, type: "recipient", recipientId: recipient.id,
+          overrides: { suppress: restored!.suppress } }, { text: `${name} gives ${stopped} to ${who} again.` })}>Restore</Act>}
+        {recipient ? !stopped && removable(recipient) && <Act data-end className={styles.red} onClick={() => end(app, recipient, conditionsOf(app))}>End here</Act>
+          : whole && <Act className={styles.red} onClick={() => end(app, undefined)}>End effect</Act>}
+        <button type="button" className={styles.more} aria-label={`More for ${name}`} aria-expanded={part === "more"} onClick={() => toggle("more")}><FiMoreHorizontal aria-hidden="true" /></button>
+      </div>
+      {immune.length > 0 && <p className={styles.warning}>Possible immunity · {immune.join(", ")}</p>}
+      {part === "targets" && <div className={styles.details}>
+        <b>{name} · {sourceName(board, app)}</b>
+        {recipient ? <p>{everyone.map(r => describe(board, r.instanceId)).join(" · ")}</p> : everyone.map(r => <div key={r.id} className={styles.line}>
+          <span className={styles.who}>{describe(board, r.instanceId)}</span>
+          {editable(r) && editButton(r, `Edit for ${describe(board, r.instanceId)}`)}
+          {removable(r) && <Act className={styles.red} onClick={() => end(app, r)}>End for {describe(board, r.instanceId)}</Act>}
+        </div>)}
+        {recipient && <div className={styles.line}>
+          {editable(recipient) && editButton(recipient, `Edit for ${who}`)}
+          {whole && app.recipients.length > 1 && <Act className={`${styles.red} ${styles.right}`} onClick={() => end(app, undefined, conditionsOf(app))}>End for everyone…</Act>}
+        </div>}
+      </div>}
+      {part === "more" && <div className={styles.details}>
+        <Rules board={board} app={app} recipient={recipient} effect={effect} />
+        <div className={styles.line}>
+          {/* Restart stays where it is, so the second half of a double-click would send it again. */}
+          {whole && editButton(undefined, "Edit tracking")}
+          {recipient && !recipient.dormant && clockOf(app, recipient) && editable(recipient) && <Act className={styles.secondary} onClick={event => event.detail < 2 && send({ ...identity, type: "recipient", recipientId: recipient.id, overrides: {}, refresh: true },
+            { text: `${name} starts over for ${who}.` })}>Restart for {who}</Act>}
+          {whole && app.snapshot.duration.kind !== "manual" && <Act className={styles.secondary} onClick={event => event.detail < 2 && send({ ...identity, type: "edit", refresh: true },
+            { text: `${name} starts over for everyone.` })}>Restart for everyone</Act>}
+          {recipient && !recipient.dormant && editable(recipient) && effect.conditions.filter(c => !effect.suppress.includes(c.name)).map(c =>
+            <Act key={c.name} className={styles.secondary} onClick={() => send({ ...identity, type: "suppress", recipientId: recipient.id, condition: c.name as StandardCondition },
+              { text: `${name} no longer gives ${c.name} to ${who}.`, ended: [c.name] })}>Stop {c.name}</Act>)}
+        </div>
+      </div>}
+      {editing && <div className={`${styles.details} ${forms.panel}`}>
+        <TrackingForm board={board} app={app} recipient={app.recipients.find(({ id }) => id === editing.recipient)} cancel={() => shut("form")}
+          send={command => send(command, { text: `Updated ${name} for ${editing.recipient === undefined ? "everyone" : describe(board, app.recipients.find(({ id }) => id === editing.recipient)!.instanceId)}.`, form: true })} />
+      </div>}
+      {asking && confirming(asking, app)}
+    </section>;
+  };
+
+  const checks = controlsEntity(viewer, member) ? effects?.pending.filter(p => p.instanceId === instanceId) : [];
+  const checkTexts = effects && checks?.length ? saveTexts(checks, { effects, members, viewer, turnOwner: board.turnOwner }) : undefined;
+  const onOthers = effects?.applications.filter(app => !app.recipients.some(r => r.instanceId === instanceId) && (
+    viewer.isGm ? references(app, instanceId) : app.source === instanceId && shownRecipients(board, app).length > 0)) ?? [];
+  const linksHere = viewer.isGm && member.inGrave && effects?.applications.some(app => references(app, instanceId));
+  useLayoutEffect(() => {
+    if (start) start.current = root.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? root.current;
+  }, [start]);
+  // The first place a slot without causes of its own leads to.
+  useEffect(() => {
+    if (first && !groups.some(({ key }) => key === first)) root.current?.querySelector(`[data-section="${CSS.escape(first)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    // Only where it was opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const undo = done?.command && board.undoOf(done.command);
+  const still = done?.ended?.flatMap(condition => {
+    const left = remainingCauses(board, instanceId, condition);
+    return left.length ? [`Still ${condition} from ${left.join(" and ")}.`] : [`${who} is no longer ${condition}.`];
+  });
+  const hint = active > 1 && shown?.condition ? `Ending one cause leaves ${who} ${shown.condition} until the ${active === 2 ? "other ends" : "others end"}.`
+    : own.some(cause => isActive(cause) && rights(board, cause.app, may(cause.app)).removable(cause.recipient)) ? `“End here” affects ${who} only.` : "";
+
+  return <div ref={root} tabIndex={-1} className={styles.root} aria-busy={status === "sending" || undefined}
+    onKeyDown={event => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }}>
     {stale && <BoardChanged {...changedEffects(board, instanceId, reviewed.effects)} proceed={() => {
+      // Continue removes itself and the form is disabled until then, so focus moves to this stable container first.
       root.current?.focus();
-      setReviewed({ play: targets?.seen.play, effects });
+      setReviewed({ play, effects });
       setStatus("ready");
     }} />}
-    {(status === "failed" || status === "unconfirmed") && <p role="alert">{status === "failed"
-      ? "Change refused. Review your draft before retrying." : NO_ANSWER_NOTICE}
-      {!stale && <Button size="sm" onClick={() => setStatus("ready")}>Review draft</Button>}</p>}
-    <fieldset className={styles.panel} disabled={stale || status !== "ready" || targets?.draft?.pending}>
+    {(status === "failed" || status === "unconfirmed") && <p role="alert" className={styles.refused}>{status === "unconfirmed" ? NO_ANSWER_NOTICE
+      : form ? "Change refused. Review your draft before retrying." : "Change refused. Nothing was changed."}{" "}
+      {status === "unconfirmed" ? board.reads.failed && <Button size="sm" onClick={board.reads.again}>Check again</Button>
+        : !stale && <Button size="sm" onClick={event => {
+          pressed.current = event.currentTarget;
+          setStatus("ready");
+        }}>{form ? "Review draft" : "OK"}</Button>}</p>}
+    <fieldset className={styles.panel} disabled={away || stale || status !== "ready" || targets?.draft?.pending}>
+      <div className={styles.whoNow}>
+        <CreatureMark iconKey={viewer.isGm ? member.iconKey : playerIconKey(member)} affiliation={viewer.isGm ? member.affiliation : undefined} />
+        <div><b>{who}</b>{viewer.isGm && <small>{member.inGrave ? "In the Grave" : `Initiative ${member.initiative}`}{member.affiliation && ` · ${titleCase(member.affiliation)}`}</small>}</div>
+        {groups.length > 0 && <div className={styles.seg} role="group" aria-label="Conditions and effects">
+          {groups.map(option => {
+            const count = option.causes.filter(isActive).length;
+            return <button key={option.key} type="button" aria-pressed={option === shown} onClick={() => {
+              setPicked(option.key);
+              setDone(undefined);
+              shut("panel");
+            }}><GroupIcon group={option} size={16} />{option.name}{count > 1 ? ` ×${count}` : count ? "" : option.causes.some(c => c.kind === "effect" && c.stopped) ? " · stopped" : " · waiting"}</button>;
+          })}
+        </div>}
+      </div>
+      {shown && <>
+        <div className={styles.heading}><h3>{shown.name}</h3><span>{active} active {active === 1 ? "cause" : "causes"}</span></div>
+        {shown.condition && <p className={styles.reminder}>{CONDITION_REMINDERS[shown.condition]}</p>}
+        <div className={styles.rows}>{shown.causes.map(cause => {
+          if (cause.kind === "effect") return row(cause.app, own.map(({ app }) => app), cause);
+          if (cause.kind === "fall") return <section key="fall" className={styles.entry} aria-label="Fell prone">
+            <div className={styles.what}><div className={styles.title}><b>Fell prone</b></div><div className={styles.info}>Until they stand up</div></div>
+            {targetable && <div className={styles.buttons}><Act className={styles.secondary} disabled={member.conditions?.some(c => c.name.toLowerCase() === "unconscious")}
+              onClick={() => send({ type: "stand", instanceId }, { text: `${who} stood up.`, ended: ["prone"] })}>Stand up after falling</Act></div>}
+          </section>;
+          if (cause.kind === "sheet") return <section key="sheet" className={styles.entry} aria-label={`${cause.name} without a source`}>
+            <div className={styles.what}><div className={styles.title}><b>{cause.name}</b></div><div className={styles.info}>No source on record</div></div>
+          </section>;
+          const { id, condition, clock } = cause.fact;
+          return <section key={`legacy-${id}`} className={styles.entry} aria-label={`${condition.name} without a source`}>
+            <div className={styles.what}><div className={styles.title}><b>{condition.name}</b></div><div className={styles.info}>{condition.carry ? "Lasting sheet condition" : clock
+              ? `Legacy · ${clock.remaining} remaining · ${clock.boundary} of turn` : condition.duration === null ? "Legacy · manual" : "Legacy · unknown timing"}</div></div>
+            {targetable && !condition.carry && <div className={styles.buttons}><Act className={styles.red}
+              onClick={() => send({ type: "removeLegacy", id }, { text: `${condition.name} removed from ${who}.`, ended: [condition.name.toLowerCase()] })}>Remove legacy condition</Act></div>}
+          </section>;
+        })}</div>
+      </>}
+      <div className={styles.note} data-updated={!!done || undefined}>
+        <span role="status">{undo?.undone ? "Undone. The previous state is back." : done ? [done.text, ...still ?? []].join(" ") : hint}</span>
+        {undo?.run && <Act className={styles.link} onClick={undo.run}>Undo</Act>}
+      </div>
+      {linksHere && <p className={styles.warning}>Before removing this combatant, reassign the source or turn, switch to manual tracking or end the effect.</p>}
+      {(manual || mayEnd || onOthers.length > 0) && <section className={styles.side} data-section="effect:Concentrating|Concentrating">
+        <div className={styles.heading}><h3>{onOthers.length ? `From or timed by ${who}` : "Concentration"}</h3>
+          {targetable && mayEnd && <Act className={`${styles.red} ${styles.right}`} onClick={() => open({ kind: "confirm", concentration: true })}>
+            {manual ? "End manual concentration" : "End concentration"}</Act>}</div>
+        {manual && <p>Manual concentration · no linked effect</p>}
+        {confirm && "concentration" in confirm && confirming(confirm)}
+        {onOthers.map(app => row(app, onOthers))}
+      </section>}
+      {!!checks?.length && <div className={styles.side} data-section="effect:Pending save|Pending save"><div className={styles.heading}><h3>Pending save</h3></div></div>}
       {checks?.map(p => <Check key={p.id + "/" + p.revision} prompt={p}
-        application={effects?.applications.find(app => app.id === p.applicationId)} send={send} board={board} />)}
-      {manual && <p>Manual concentration · no linked effect</p>}
-      {send && mayEnd && <SendButton size="sm" onClick={() => send({ type: "endConcentration", instanceId })}>
-        {manual ? "End manual concentration" : "End concentration and linked effects"}</SendButton>}
-      {effects?.legacy.filter(f => f.instanceId === instanceId).map(({ id, condition, clock }) => <section key={id}>
-        {condition.name} · {condition.carry ? "Lasting sheet condition" : clock
-          ? `Legacy · ${clock.remaining} remaining · ${clock.boundary} of turn` : condition.duration === null
-            ? "Legacy · manual" : "Legacy · unknown timing"}
-        {send && !condition.carry && <SendButton size="sm" onClick={() => send({ type: "removeLegacy", id })}>Remove legacy condition</SendButton>}
-      </section>)}
-      {send && effects?.fallenProne.includes(instanceId) && <SendButton size="sm"
-        disabled={member.conditions?.some(c => c.name.toLowerCase() === "unconscious")}
-        onClick={() => send({ type: "stand", instanceId })}>Stand up after falling</SendButton>}
-      {effects?.applications.map(app => <Application key={app.id} board={board} app={app} instanceId={instanceId}
-        send={grave && references(app, instanceId) ? submit : send} />)}
-      {viewer.isGm && send && <Exhaustion key={member.exhaustion ?? 0} instanceId={instanceId} current={member.exhaustion ?? 0} send={send} />}
+        text={checkTexts!.get(p.id)!} send={targetable ? send : undefined} />)}
+      {viewer.isGm && targetable && <Exhaustion key={member.exhaustion ?? 0} name={who} instanceId={instanceId} current={member.exhaustion ?? 0} send={send} />}
       {targetable && !targets.draft && <Button size="sm" onClick={() => { close(); board.open(instanceId); }}>
         Add another source or effect</Button>}
     </fieldset>
+  </div>;
+}
+
+/** What an effect does here, beside the line in its row. */
+function Rules({ board, app, recipient, effect }: { board: Board; app: EffectApplication; recipient?: EffectRecipient; effect: EffectSnapshot }) {
+  const { variant, conditions, implications, saves, reminders, reference } = effect;
+  const implied = recipient ? recipientEffect(app, recipient).implications : implications;
+  return <>
+    {variant && <p>{variant.name}</p>}
+    {conditions.filter(c => c.dependsOn).map(c => <p key={c.name}>{titleCase(c.name)} depends on {c.dependsOn}</p>)}
+    {implied.map(({ parent, child }) => <p key={parent + child}>{titleCase(parent)} implies {child}</p>)}
+    {saves.map((save, index) => <p key={index}>{savesText(board, app, recipient, { ...effect, saves: [save] })[0]} · success {
+      save.onSuccess === "endRecipient" ? "ends it for the target" : save.onSuccess === "endApplication" ? "ends it for everyone" : "is settled by hand"} · failure {
+      save.onFailure === "continue" ? "continues it" : "is settled by hand"}</p>)}
+    {reminders?.map((r, i) => <p key={i}>{r.text}</p>)}
+    {reference && <p>{reference}</p>}
+  </>;
+}
+
+/** The question before an end that reaches others. It reads the board shown, so it always names what would end now. */
+function Confirm({ title, label, disabled, cancel, confirm, children }: {
+  title: string; label: string; disabled: boolean; cancel: () => void; confirm: () => void; children: ReactNode;
+}) {
+  const keep = useRef<HTMLButtonElement>(null);
+  const from = useRef(typeof document === "undefined" ? null : document.activeElement);
+  useEffect(() => {
+    const opener = from.current;
+    keep.current?.focus();
+    keep.current?.scrollIntoView?.({ block: "nearest" });
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) setTimeout(() => {
+        if (document.activeElement === document.body) opener.focus({ preventScroll: true });
+      }, 0);
+    };
+  }, []);
+  return <div className={styles.details} role="group" aria-label={title}>
+    <b className={styles.amber}>{title}</b>
+    {children}
+    <div className={styles.line}>
+      <Act className={`${styles.secondary} ${styles.red}`} disabled={disabled} onClick={event => { if (event.detail < 2) confirm(); }}>{label}</Act>
+      <button type="button" ref={keep} onClick={cancel}>Cancel</button>
+    </div>
   </div>;
 }

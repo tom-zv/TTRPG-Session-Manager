@@ -60,10 +60,10 @@ describe("natural attacks", () => {
     expect(lines(scores, [holds("unarmed=horns6"), { ...holds("unarmed=horns6"), id: "lineage" as PcFeature["id"] }])).toHaveLength(1);
   });
 
-  test("a Monk's Dexterity counts for claws, which make unarmed strikes, and not for the bite that is a weapon", () => {
+  test("a Monk's Dexterity counts for claws, which make unarmed strikes, and for the VRGR bite, a simple melee weapon", () => {
     const monk = holds(MONK_2014, CLASS);
     expect(lines(scores, [monk, holds("unarmed=claws6 unarmed=vampiricBite")])).toEqual([
-      "Unarmed Strike +6 1d4+4 bludgeoning", "Claws +6 1d6+4 slashing", "Vampiric Bite +4 1d4+2 piercing",
+      "Unarmed Strike +6 1d4+4 bludgeoning", "Claws +6 1d6+4 slashing", "Vampiric Bite +6 1d4+4 piercing",
     ]);
     expect(lines(scores, [monk, holds("unarmed=claws6")], { rows: [shield] })[1]).toBe("Claws +5 1d6+3 slashing");
   });

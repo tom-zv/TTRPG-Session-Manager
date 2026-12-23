@@ -25,6 +25,11 @@ export type PcScoreDecrease = Map<PcAbility, number>;
 
 /** Lowers one ability by the points released, less what the save's decrease already took (consumed here). */
 function releasePoints(scores: Record<PcAbility, number>, build: PcBuild, ability: PcAbility, amount: number, decrease?: PcScoreDecrease) {
+  // A penalty comes back in full: the request's decrease never stands for it.
+  if (amount < 0) {
+    scores[ability] = clampScore(scores[ability] - amount);
+    return;
+  }
   const taken = Math.min(amount, decrease?.get(ability) ?? 0);
   if (taken > 0) decrease!.set(ability, decrease!.get(ability)! - taken);
   const score = scores[ability];

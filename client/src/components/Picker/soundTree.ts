@@ -191,7 +191,7 @@ function hasWordBoundaryMatch(text: string, term: string): boolean {
 }
 
 /** 0 is an exact name; higher is weaker; null is no match. Only sounds have a folder path to match. */
-function matchScore(target: PickerTarget, term: string, tokens: string[]): number | null {
+export function matchScore(target: PickerTarget, term: string, tokens: string[]): number | null {
   const name = target.name.toLowerCase();
   const path = (target.folderPath ?? "").toLowerCase();
   if (name === term) return 0;

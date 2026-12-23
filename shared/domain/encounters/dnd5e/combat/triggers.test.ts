@@ -97,3 +97,25 @@ test("expiry at a wrapped start removes missed checks while a dormant recipient 
   expect(projectEffects(expired, 0).effects).toEqual([]);
   expect(expired.applications[0].recipients).toMatchObject([{ instanceId: 1, dormant: true }]);
 });
+
+test("two equal rules ask twice and say which is which, by the rules the recipient really follows", () => {
+  const con: EffectSave = { ...save, ability: "con" };
+  const effects = changeEffects(empty, board, { type: "apply", source: 2, preset: { name: "Venom", saves: [save, save] },
+    targets: [{ instanceId: 0 }, { instanceId: 1, overrides: { saves: [con, save] } }] })!;
+  const turn = (currentTurn: number) => pendingForTurn({ ...board, currentTurn, effects }).map(p => [p.instanceId, p.save.ability, p.saveIndex]);
+  expect(turn(0)).toEqual([[0, "wis", 0], [0, "wis", 1]]);
+  // Its own list replaces the effect's, and the place counts in that list.
+  expect(turn(1)).toEqual([[1, "con", 0], [1, "wis", 1]]);
+});
+
+test("checks recorded before their rule was named resolve and pass a turn as they did", () => {
+  const [end] = scheduledBoundaries(board, { type: "advance" });
+  const triggered = triggerBoundary(held, end, board);
+  const old = { ...triggered, pending: triggered.pending.map(({ saveIndex: _, ...prompt }) => prompt) };
+  expect(old.pending).toHaveLength(1);
+  const results = (effects: typeof held) => resolveSaves(effects, [choice(effects.pending[0])])!.state;
+  expect(results(old)).toEqual(results(triggered));
+  const ids = (effects: typeof held) => pendingForTurn({ ...board, effects }).map(p => String(p.id));
+  const after = finishBoundary(old, end, ids(old), [], true)!.state;
+  expect(after.pending.map(p => [p.status, p.saveIndex])).toEqual([["deferred", undefined], ["deferred", 0]]);
+});

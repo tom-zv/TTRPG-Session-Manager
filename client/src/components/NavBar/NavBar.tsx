@@ -1,8 +1,9 @@
 import { Link, NavLink } from 'react-router-dom';
 import { GiDiceTwentyFacesTwenty } from 'react-icons/gi';
-import { FiExternalLink } from 'react-icons/fi';
+import { FiExternalLink, FiSearch } from 'react-icons/fi';
 import { useSelectedCampaign } from 'src/app/contexts/CampaignSelectionContext.js';
 import { useKeyboardShortcutsContext } from 'src/app/contexts/KeyboardShortcutsContext.js';
+import { formatBindingTokens } from 'src/services/keyboard/shortcuts.js';
 import styles from './NavBar.module.css';
 import UserMenu from './UserMenu.js';
 import CampaignSwitcher from './CampaignSwitcher.js';
@@ -29,7 +30,7 @@ const DriveLink = () => {
   );
 };
 
-const NavBar = ({ isGm }: { isGm: boolean }) => {
+const NavBar = ({ isGm, onQuickOpen }: { isGm: boolean; onQuickOpen?: () => void }) => {
   const shortcuts = useKeyboardShortcutsContext();
   // The Encounter tab opens the selected campaign; the section resolves that campaign itself.
   // Campaigns have no tab: a GM reaches them through the campaign switcher or Home.
@@ -86,6 +87,19 @@ const NavBar = ({ isGm }: { isGm: boolean }) => {
         <div className={styles.actions}>
           <CampaignSwitcher isGm={isGm} />
           <DriveLink />
+          {onQuickOpen && (
+            <button
+              type="button"
+              className={styles.quickOpenButton}
+              onClick={onQuickOpen}
+              aria-label="Quick open"
+              aria-keyshortcuts="Control+K Meta+K"
+              title={`Quick open (${formatBindingTokens({ key: 'k', ctrlOrMeta: true }).parts.join('+')})`}
+            >
+              <FiSearch aria-hidden="true" />
+              <span className={styles.quickOpenText}>Quick open</span>
+            </button>
+          )}
           {shortcuts && (
             <button
               type="button"

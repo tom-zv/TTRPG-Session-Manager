@@ -159,7 +159,8 @@ const capacityRule = (extra: Record<string, Check> = {}, table: Record<string, C
     unlimitedFrom: optional(integer(1, PC_LIMITS.level)), ...extra, ...table }),
   formula: object({
     kind: choices("formula"), by: choices("classLevel", "characterLevel", "proficiency"), factor,
-    plus: optional(combatBonus), ability: optional(ability), minimum: optional(combatTotal), ...extra,
+    plus: optional(combatBonus), ability: optional(ability), abilityTimes: optional(integer(2, 5)),
+    minimum: optional(combatTotal), ...extra,
   }),
 });
 const pcClass = object<PcClass>({
@@ -302,7 +303,7 @@ const build = object<PcBuild>({
     id: manualPoolId, label, capacity: amount, scaling: optional(capacityRule({ classId: optional(id) }, { sharers: optional(list(object({ classId: id, table: progressionTable }), PC_LIMITS.level)) })),
     source: origin, resourceKey: optional(id), recovery: list(recovery), pinned: optional(flag),
   })),
-  attacks: list(attack), pactWeaponId: optional(id), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
+  attacks: list(attack), pactWeaponId: optional(id), dedicatedWeaponId: optional(id), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
   jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
   initiative: optional(modifier),
   passivePerceptionOverride: optional(derivedOr(combatTotal)),
@@ -390,9 +391,10 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
   const invalid = fields(value, "", {
     expectedRevision: integer(0, PC_LIMITS.revision), build, entity: () => undefined, acquire: optional(acquire), unprepared: optional(list(featureId)),
     confirmedMaximum: optional(confirmedMaximum), typedMaximum: optional(confirmed),
+    originTexts: optional(confirmed),
   });
   if (invalid) return { ok: false, issues: [invalid] };
-  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, confirmedMaximum: confirmedHp, typedMaximum } = value as PcBuildSave;
+  const { expectedRevision, build: decodedBuild, entity, acquire: requests, unprepared, confirmedMaximum: confirmedHp, typedMaximum, originTexts } = value as PcBuildSave;
   // A typed total is a statement about the maximum sent with it, never inferred from a note.
   if (typedMaximum && (!isPlainObject(entity) || entity.hp === undefined)) {
     return { ok: false, issues: [issue("typedMaximum", "A typed maximum needs entity.hp.")] };
@@ -401,6 +403,7 @@ export function validatePcBuildSave(value: unknown): WriteValidation<PcBuildSave
     expectedRevision, build: decodedBuild, ...(requests ? { acquire: requests } : {}), ...(unprepared ? { unprepared } : {}),
     ...(confirmedHp ? { confirmedMaximum: { maximum: confirmedHp.maximum, credit: confirmedHp.credit } } : {}),
     ...(typedMaximum ? { typedMaximum } : {}),
+    ...(originTexts ? { originTexts } : {}),
   };
   if (entity === undefined) return { ok: true, value: decoded };
   const parsed = validateEntityPatch(entity);

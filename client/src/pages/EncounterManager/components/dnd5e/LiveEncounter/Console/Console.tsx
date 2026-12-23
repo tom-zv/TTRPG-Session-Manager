@@ -7,6 +7,7 @@ import { ReversalPanel } from "./ReversalPanel.js";
 import { FiActivity, FiBell, FiUserPlus } from "react-icons/fi";
 import { EffectsIcon, GraveIcon, NotesIcon, ScheduleIcon } from "../../Shared/toolIcons.js";
 import { ToolClose } from "../../Shared/toolClose.js";
+import { EffectsLinkContext, type EffectsPlace } from "./effectsLink.js";
 import { ReserveLinkContext } from "./reserveLink.js";
 import styles from "./Console.module.css";
 
@@ -64,9 +65,15 @@ type ConsoleProps = HistoryScope & {
   show?: { tab: Tab; count: number };
   /** An action to bring up in Activity, by its version, once per count. The way back leads to the Grave. */
   find?: { version: number; count: number };
+  /** An action to review for Undo from where it was made, by its version, once per count. */
+  undoing?: { version: number; count: number };
+  /** Opens the turn review, for a save that only the end of this turn asks for. */
+  reviewTurn?: () => void;
 };
 
-export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, reveal = 0, show, find, review: turnReview, cue, pendingSeen, marks, ...scope }: ConsoleProps) {
+const EFFECTS_START: EffectsPlace = { by: "target", scroll: 0 };
+
+export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, reveal = 0, show, find, undoing, reviewTurn, review: turnReview, cue, pendingSeen, marks, ...scope }: ConsoleProps) {
   const key = `ttrpg.console.${scope.userId}`;
   const [prefs, setPrefs] = useState(() => isGm ? { expanded: false, height: 200, tab: tabs[0] } : preferences(key));
   const { expanded, height, tab } = prefs;
@@ -102,12 +109,17 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
 
   // Reserves opened from a reminder, and where that reminder was read.
   const [linked, setLinked] = useState<{ memberIds: number[]; from: string; tab?: Tab }>();
+  // Where the GM reads the effects, and the link that led from there to a save.
+  const [effectsPlace, setEffectsPlace] = useState(EFFECTS_START);
+  const [fromEffects, setFromEffects] = useState<string>();
   const [reviewShown, setReviewShown] = useState(!!turnReview);
   if (reviewShown !== !!turnReview) {
     setReviewShown(!!turnReview);
     setLinked(undefined);
     if (turnReview) setPrefs({ ...prefs, expanded: false });
+    else setFromEffects(undefined);
   }
+  const saveGoal = useRef<string>(undefined);
   const reviewing = !!turnReview && !expanded;
   const popup = expanded || reviewing;
   const pendingOpen = expanded && active === "Pending";
@@ -115,6 +127,9 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   const openTool = (name: Tab) => {
     setLinked(undefined);
     setFinding(undefined);
+    setFromEffects(undefined);
+    setEffectsPlace(EFFECTS_START);
+    saveGoal.current = undefined;
     setPrefs({ ...prefs, expanded: true, tab: name });
   };
 
@@ -132,6 +147,12 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   const openReview = (choice: Review) => {
     if (writable && !busy) setReview({ ...choice, version });
   };
+  const [asked, setAsked] = useState(undoing?.count);
+  if (undoing && asked !== undoing.count) {
+    setAsked(undoing.count);
+    const entry = entries?.find(row => row.version === undoing.version);
+    if (entry?.isEffective && entry.correction?.ok) openReview({ entry, rewind: false });
+  }
   const eligible = writable ? entries?.filter(row => row.correction?.ok) : undefined;
   // Recovery of a turn (including a compound reversal) belongs only in Activity.
   const actions = new Set(entries?.filter(entry => !entry.summary.split(", ").includes("Turn advanced"))
@@ -149,8 +170,15 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   const bar = useRef<HTMLDivElement>(null);
   const focusLink = useRef<string>(undefined);
   const backButton = useRef<HTMLButtonElement>(null);
+  const leadsBack = fromEffects !== undefined && !!slots.Effects && (reviewing || pendingOpen);
   function dismiss() {
-    if (reviewing) return turnReview.close();
+    if (reviewing) turnReview.close();
+    if (leadsBack) {
+      focusLink.current = fromEffects;
+      setFromEffects(undefined);
+      return setPrefs({ ...prefs, expanded: true, tab: "Effects" });
+    }
+    if (reviewing) return;
     // The Grave puts the keyboard back on the link that led here.
     if (finding !== undefined && slots.Grave) return openTool("Grave");
     bar.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
@@ -182,8 +210,18 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
     const from = focusLink.current;
     if (from !== undefined && !linked) {
       focusLink.current = undefined;
-      const buttons = [...root.current?.querySelectorAll<HTMLElement>("[data-reserve-link]") ?? []];
-      buttons.find(button => button.dataset.reserveLink === from)?.focus({ preventScroll: true });
+      const buttons = [...root.current?.querySelectorAll<HTMLElement>("[data-reserve-link], [data-return]") ?? []];
+      // The save it led to may be settled by now, and the link gone with it.
+      (buttons.find(button => (button.dataset.reserveLink ?? button.dataset.return) === from)
+        ?? root.current?.querySelector<HTMLElement>("[data-tab]"))?.focus({ preventScroll: true });
+    }
+    const save = saveGoal.current;
+    if (save !== undefined && (reviewing || pendingOpen)) {
+      saveGoal.current = undefined;
+      const line = [...root.current?.querySelectorAll<HTMLElement>("[data-save]") ?? []].find(({ dataset }) => dataset.save === save)
+        ?? root.current?.querySelector<HTMLElement>("[data-tab]");
+      line?.focus({ preventScroll: true });
+      line?.scrollIntoView?.({ block: "nearest" });
     }
     // Leaving the review, or the advance it sent, gives focus back to the turn bar.
     const left = hadReview.current && !turnReview;
@@ -199,6 +237,16 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
     },
     opened: linked && { memberIds: linked.memberIds, back: linked.tab ? `Back to ${linked.tab}` : "Back to review" },
   };
+  const effectsLink = {
+    place: effectsPlace, move: setEffectsPlace, leadsBack,
+    openSave: ({ key: save, projected }: { key: string; projected: boolean }, from: string) => {
+      setFromEffects(from);
+      saveGoal.current = save;
+      if (!projected) setPrefs({ ...prefs, expanded: true, tab: "Pending" });
+      else if (turnReview) setPrefs({ ...prefs, expanded: false });
+      else reviewTurn?.();
+    },
+  };
   useEffect(() => {
     if (!isGm || !popup) return;
     function escape(event: KeyboardEvent) {
@@ -213,7 +261,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   });
 
   return (
-    <section ref={root} aria-label="Encounter console" className={styles.console} data-tools={isGm || undefined}
+    <section ref={root} aria-label="Encounter console" className={styles.console} data-tools={isGm || undefined} data-draft={!!drafts?.[0] || undefined}
       onKeyDown={event => {
         if (isGm && popup && event.key !== "Escape" && event.currentTarget.contains(event.target as Node)) event.stopPropagation();
       }}
@@ -271,17 +319,18 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
         </div>
       )}
       {reviewing && <div key="review" className={styles.body} role="region" aria-label="Before advancing" data-tab="Review">
-        <ReserveLinkContext value={link}>{turnReview.node}</ReserveLinkContext>
+        <ToolClose value={dismiss}><ReserveLinkContext value={link}>{turnReview.node}</ReserveLinkContext></ToolClose>
       </div>}
       {expanded && <div key={active} className={styles.body} role="region" aria-label={active} data-tab={active} tabIndex={0}>
         {/* These bring their own header. */}
-        {isGm && !["Reserves", "Schedule", "Pending", "Grave"].includes(active) && <h2>{active}</h2>}
+        {isGm && !["Reserves", "Schedule", "Pending", "Effects", "Grave"].includes(active) && <h2>{active}</h2>}
         {finding !== undefined && active === "Activity" && <p className={styles.finding}>
           <button type="button" className="btn btn-sm btn-secondary" ref={backButton} onClick={dismiss}>Back to Grave</button>
           <span role="status">{target ? "" : failed ? "The original action could not be looked up." : searching ? "Looking for the original action…"
             : "The original action is no longer in Activity."}</span>
         </p>}
-        {active !== "Activity" ? <ToolClose value={dismiss}><ReserveLinkContext value={isGm ? link : undefined}>{slots[active]}</ReserveLinkContext></ToolClose> : failed ? (
+        {active !== "Activity" ? <ToolClose value={dismiss}><ReserveLinkContext value={isGm ? link : undefined}>
+          <EffectsLinkContext value={isGm ? effectsLink : undefined}>{slots[active]}</EffectsLinkContext></ReserveLinkContext></ToolClose> : failed ? (
           <p>Activity unavailable. <button type="button" onClick={retry}>Retry</button></p>
         ) : !entries ? <p>Loading activity…</p> : (
           <>
