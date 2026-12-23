@@ -6,7 +6,7 @@ import { pcAcquireChoices, pcOpenSubstitutes, pcSubstitutesForReview } from "sha
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcHoldsTraining, pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PcSheetAdapterContext } from "../adapter.js";
-import { choiceEligibility, takenVariants } from "../build/choiceDecisions.js";
+import { choiceEligibility, nodeClassId, takenAnswers } from "../build/choiceDecisions.js";
 import type { AcquireNode } from "./acquireDraft.js";
 import { eligibilityDraft, usePcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -225,8 +225,9 @@ export function ChoiceFields({ node, proposed, definitions: listed, value, onCha
               error={error}
               scores={scores}
               owner={owner}
+              classId={context && node && nodeClassId(context, node)}
               eligibility={context && (node ? choiceEligibility(context, node, definition) : eligibilityDraft(context))}
-              taken={context && node && takenVariants(context, node, definition)}
+              taken={context && node && takenAnswers(context, node, definition)}
               // A kept pick whose trigger is gone is left as it is until the trigger returns (policy 1): no replacement.
               disabled={asked.review.includes(definition.key)}
               // The chooser leaves the choice's own picks out of what reads as held, so a saved pick being changed stays pickable

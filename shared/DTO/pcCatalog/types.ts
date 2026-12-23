@@ -112,6 +112,8 @@ export interface PcCatalogSpellGrant {
   /** Gate on the enclosing suggestion or choice's level. A resource cost without a level still says here that it follows a class. */
   levelBasis?: "characterLevel" | "classLevel" | "slotLevel";
   withSlot?: boolean;
+  /** The record writes the spell in the owning class's spellbook: preparable, outside the class's own additions. */
+  book?: true;
   /** The level the grant's own cast is made at, where the record prints one above the spell's. A slot casts at its own level. */
   castLevel?: number;
   /** "group" shares uses within one daily list (group ID, mode, level basis and unlock level). "spell" gives each spell its own uses. */
@@ -165,7 +167,8 @@ export type PcCatalogChoice =
       substituteFor?: string;
       /** A finite weapon-kind answer that grants no proficiency. */
       mastery?: true;
-      context?: "starting" | "multiclass" | "spellcasting";
+      /** `lineage`: every lineage of the species settles it, so it is asked only once the pick leaves it open. */
+      context?: "starting" | "multiclass" | "spellcasting" | "lineage";
     })
   | (PcCatalogChoiceBase & {
       kind: "weightedAbility";
@@ -290,6 +293,8 @@ export interface PcCatalogResource {
   /** Stable within the option. */
   key: string;
   label: string;
+  /** Only this alternative of a group gives it. */
+  branch?: PcCatalogBranch;
   capacity:
     | { kind: "fixed"; amount: number }
     | {
@@ -318,6 +323,16 @@ export interface PcCatalogDice {
   faces: 4 | 6 | 8 | 10 | 12 | 20;
 }
 
+/** Turns a spell slot into as many points as its level, and points into a slot. The feature's text says when. */
+export interface PcCatalogSlotConversion {
+  /** The points, a resource of the class the feature follows. */
+  resourceKey: string;
+  /** `create`: an extra slot until the next Long Rest. `recover`: one expended slot comes back. */
+  slot: "create" | "recover";
+  /** The price of one slot, from slot level one. `level`: the lowest class level that may pay it. */
+  costs: Array<{ points: number; level?: number }>;
+}
+
 /** Scores that are all needed together. */
 export type PcAbilityMinimums = Partial<Record<PcAbility, number>>;
 
@@ -325,12 +340,22 @@ export interface PcCatalogMetadata {
   hitDie?: PcCatalogDice;
   /** Full dice at each class level, starting with level one. */
   featureDice?: PcCatalogDice[];
+  /** Attacks per Attack action at each class level, starting with level one. The highest of a character's features counts. */
+  attacksByLevel?: number[];
+  /** Attacks per Attack action with the character's pact weapon only. */
+  pactWeaponAttacks?: number;
   savingThrows?: string[];
   startingProficiencies?: PcCatalogProficiency[];
   multiclassProficiencies?: PcCatalogProficiency[];
   proficiencies?: PcCatalogProficiency[];
   abilityIncreases?: Array<{ ability: string; amount: number; ceiling?: number; grantId?: string; branch?: PcCatalogBranch }>;
-  groups?: Array<{ id: string; label: string; alternatives: Array<{ id: string; label: string }> }>;
+  /**
+   * `distinct`: another option can ask for the same thing under the same group ID, and an alternative one of them holds is
+   * marked as taken, never refused. `textOnly`: the alternative gives nothing the sheet calculates. It is offered and saved anyway.
+   * `level`: asked from this class level of a class's option, else this character level. `except`: another group of the option
+   * with alternatives of the same IDs. Neither question offers the one the other holds.
+   */
+  groups?: Array<{ id: string; label: string; distinct?: true; level?: number; except?: string; alternatives: Array<{ id: string; label: string; textOnly?: true }> }>;
   /** Lineage overrides name specific parent grant IDs or choice keys. */
   replacesParentGrants?: string[];
   subclassEntryLevel?: number;
@@ -338,18 +363,20 @@ export interface PcCatalogMetadata {
   sizeByLevel?: { level: number; size: PcSize }[];
   hitPointBonus?: { by: "level" | "class" | "flat"; amount: number };
   armorFormulas?: PcArmorFormula[];
-  armorBonus?: { when: "always" | "body" | "heavy"; amount: number };
+  armorBonus?: { when: "always" | "body" | "heavy" | "notHeavy"; amount: number; branch?: PcCatalogBranch };
   /** The most Dexterity medium armor adds. */
   mediumArmorDexterity?: number;
   speeds?: Record<string, number>;
+  /** The `speeds` that only one alternative of a group gives, by mode. Never the walking speed. */
+  speedBranches?: Partial<Record<"climb" | "swim" | "fly" | "burrow", PcCatalogBranch>>;
   senses?: Record<string, number>;
   defenses?: Array<{ category: PcCatalogDefense; value: string; grantId?: string; branch?: PcCatalogBranch; conditionNote?: string }>;
   /** Unconditional absolute ranges remain in senses. A condition is descriptive only. */
   senseEffects?: Array<{
     sense: "darkvision" | "blindsight" | "tremorsense" | "truesight";
-    mode: "absolute" | "add"; distance: number; conditionNote?: string; grantId?: string;
+    mode: "absolute" | "add"; distance: number; conditionNote?: string; grantId?: string; branch?: PcCatalogBranch;
   }>;
-  walkingSpeeds?: Array<{ mode: "climb" | "swim" | "fly" | "burrow"; restriction?: "noHeavyArmor" | "noMediumOrHeavyArmor" }>;
+  walkingSpeeds?: Array<{ mode: "climb" | "swim" | "fly" | "burrow"; restriction?: "noHeavyArmor" | "noMediumOrHeavyArmor"; branch?: PcCatalogBranch }>;
   /** Worn armor that takes one of `speeds` away. */
   speedRestrictions?: Array<{ mode: "climb" | "swim" | "fly" | "burrow"; restriction: "noHeavyArmor" | "noMediumOrHeavyArmor" }>;
   /** A bonus to speeds the character already has. */
@@ -358,6 +385,8 @@ export interface PcCatalogMetadata {
   weaponRules?: PcWeaponRule[];
   /** Unarmed strikes and natural attacks, by ID. */
   unarmedRules?: PcUnarmedRule[];
+  /** The `unarmedRules` that only one alternative of a group gives, by ID. */
+  unarmedBranches?: Partial<Record<PcUnarmedRule, PcCatalogBranch>>;
   /** Bonus by owning class level, only without armor or shield. */
   unarmoredMovementByLevel?: PcProgressionTable;
   initiative?: "proficiency" | "plusFive";
@@ -366,6 +395,7 @@ export interface PcCatalogMetadata {
   arcaneRecovery?: boolean;
   /** Link only to an existing resource in this owner. No automatic spending. */
   consumes?: Array<{ resourceKey: string; amount: number }>;
+  slotConversion?: PcCatalogSlotConversion;
   spellGroups?: PcCatalogSpellGroup[];
   spellLists?: PcCatalogSpellList[];
   spellSuggestions?: PcCatalogSuggestion[];
@@ -373,6 +403,8 @@ export interface PcCatalogMetadata {
   /** Older stored rows only. New rows write `spellcasting.ability`. */
   spellcastingAbility?: string;
   spellcasting?: PcCatalogSpellcastingRules;
+  /** A caster's reviewed note of what may be replaced and when (C9-1). A line with a level waits for that class level. */
+  spellChanges?: { text: string; level?: number }[];
   resources?: PcCatalogResource[];
   primaryAbilities?: PcAbility[];
   /**
@@ -406,6 +438,8 @@ export interface PcCatalogOptionDetail extends PcCatalogOptionSummary {
    * guard, prerequisite branch, link and choice target. Player responses never include it.
    */
   authoring?: PcCatalogOptionAuthoring;
+  /** A background that prints a feat players of the campaign cannot take: not imported, or hidden from them. Says no more about it. */
+  unavailableFeat?: true;
   /** Rises whenever the option's rules, text or links change. */
   revision?: number;
   /** GM only: the option this one was duplicated from. */

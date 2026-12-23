@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
-import type { PcArmorId, PcBuild, PcClass, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcArmorId, PcBuild, PcFeatureId, PcSpellSourceId, PcClass, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { initialPcBuild, initialPcPlayState, calculatePcSheet } from "./pcSheet.js";
 
@@ -189,6 +189,23 @@ describe("spells", () => {
       spells: [{ name: "Fireball", spellId: 12, level: 5, cost: { kind: "charges", amount: 3 } }],
     }]);
     expect(pools.some(pool => pool.kind === "item")).toBe(false);
+  });
+
+  test("the ability of a species' save DC alone is no spellcasting ability for an item", () => {
+    const source = { id: "own" as PcSpellSourceId, origin: { name: "Kender", catalogId: 9 }, ability: "dex" as const, spells: [] };
+    const species = (key: string, catalogId?: number) => ({ name: "Kender", ...(catalogId ? { catalogId } : {}), choices: [{ key, selections: [{ key: "dex", label: "Dexterity" }] }] });
+    const unlinked = { ...source, origin: { name: "Kender" } };
+    const cast = (build: PcBuild) => calculate([worn("Wand", [fireball({ kind: "charges", amount: 3 })])], build).itemSpells[0].attack;
+    const plain = { ...derived, classes: [], spellSources: [] };
+    const dc = species("save-dc-ability", 9);
+    expect(cast({ ...plain, species: dc, spellSources: [source] })).toBe(cast(plain));
+    // As a viewer the species is hidden from reads it.
+    expect(cast({ ...plain, species: species("save-dc-ability"), spellSources: [unlinked] })).toBe(cast(plain));
+    // A Duergar's spellcasting ability counts from level 1, before its first spell at 3; so does a source of anything else.
+    expect(cast({ ...plain, species: species("spellcasting-ability", 9), spellSources: [source] })).toBeGreaterThan(cast(plain));
+    for (const other of [{ ...source, origin: { name: "Own" } }, { ...source, featureId: "feat" as PcFeatureId }]) {
+      expect(cast({ ...plain, species: dc, spellSources: [other] })).toBeGreaterThan(cast(plain));
+    }
   });
 
   test("a spell with the item's own save DC or attack bonus carries it, beside spells that use the character's", () => {

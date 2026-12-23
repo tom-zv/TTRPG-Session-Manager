@@ -5,7 +5,7 @@ import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/roster
 import { expect, test, vi } from "vitest";
 import type { RowDataPacket } from "mysql2";
 import type { Socket } from "socket.io-client";
-import type { PcClassId, PcCondition, PcManualPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcCondition, PcFeatureId, PcManualPoolId, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEncounterEvent, OpeningHpChoice } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -21,6 +21,7 @@ import encounterService from "src/api/encounters/encounterService.js";
 import { setPcAuthorityReader } from "src/api/pcSheets/pcSheetAccess.js";
 import { setPcSheetListeners, type PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import { additionReceipt } from "../../../../client/src/pages/EncounterManager/components/dnd5e/Shared/Prep/partyAdditions.js";
+import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { projectPcAuthority } from "src/services/encounters/dnd5e/pcEncounterAuthority.js";
 import { readPcCurrentHp, readPcSheetRow, storePcBuild } from "src/api/pcSheets/pcSheetModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -1483,4 +1484,39 @@ test("an ended Reset cannot silently use a newer sheet seed without a board edit
   expect(await board.stored()).toEqual(before);
   await board.apply(await reviewed(board.id, "resetEncounter"));
   expect((await board.stored()).entityStates.map(e => e.currentHp)).toEqual([10, 10]);
+});
+
+test("points become a slot in an encounter for the player and the GM, and the slot outlasts the board", async () => {
+  const f = await fixture();
+  const initial = await f.read();
+  const classId = "font" as PcClassId;
+  const poolId = "sorcery" as PcManualPoolId;
+  const source = { name: "Font of Magic" };
+  // Seed the acquired build directly. Marks and resource keys belong to the server.
+  await withTransaction(dnd5ePool, db => storePcBuild(db, f.entityId, {
+    ...initial.build, startingClassId: classId,
+    levels: Array.from({ length: 5 }, (_, i) => ({ level: i + 1, classId, spells: [] })),
+    classes: [{ id: classId, origin: { name: "Sorcerer" }, level: 5, hitDie: 6, spellcasting: "full" }],
+    features: [{ id: "feature" as PcFeatureId, name: source.name, source: { ...source, applied: ["effect.slotConversion=sorcery-points:create:2@2,3@3,5@5"] }, classId, category: "class", choices: [], paragraphs: [] }],
+    pools: [{ id: poolId, label: "Sorcery Points", source, capacity: 0, resourceKey: "sorcery-points",
+      scaling: { kind: "formula", by: "classLevel", factor: 1, classId }, recovery: [{ on: "long", kind: "all" }] }],
+  }, 1));
+  const board = await f.board("Crossing");
+  await board.apply(addEntity(f.entityId), start);
+  const convert = async (token: string) => {
+    const before = await f.read(f.home.id, token);
+    const request: PcSheetCommand = { kind: "convertSlot", poolId, slotPoolId: "slot:1", gain: "slot", expected: { build: before.revisions.build, play: before.revisions.play } };
+    const predicted = previewPcSheetCommand(before, request);
+    await asToken(f.http.post(f.path(f.home.id, "/commands")), token).send(request).expect(200);
+    await asToken(f.http.post(f.path(f.home.id, "/commands")), token).send(request).expect(409);
+    const after = await f.read(f.home.id, token);
+    expect(predicted).toMatchObject({ ok: true, change: { play: { spent: after.play.spent, createdSlots: after.play.createdSlots } } });
+    return after.calculated.pools.filter(pool => pool.id === poolId || pool.id === "slot:1").map(pool => [pool.id, pool.current, pool.capacity]);
+  };
+  expect((await f.read()).context.authority.kind).toBe("live");
+  expect(await convert(f.owner.token)).toEqual(expect.arrayContaining([[poolId, 3, 5], ["slot:1", 5, 5]]));
+  expect(await convert(f.gm.token)).toEqual(expect.arrayContaining([[poolId, 1, 5], ["slot:1", 6, 6]]));
+  await board.apply(await reviewed(board.id, "resetEncounter"));
+  await board.apply(start, removeEntity(0));
+  expect((await f.read()).play.createdSlots).toEqual({ "slot:1": 2 });
 });

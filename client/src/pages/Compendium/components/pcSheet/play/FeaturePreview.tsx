@@ -128,7 +128,7 @@ export function FeaturePreview({ feature, onOpenInFeatures }: FeaturePreviewProp
   const close = useCloseSheetPreview();
   const source = previewSource(feature);
   return (
-    <article className={`${styles.featurePreview} ${styles.featurePreviewCard}`}>
+    <article className={`${styles.featurePreview} ${styles.featurePreviewCard}`} data-feature-preview>
       <header className={styles.featurePreviewHeader}>
         <strong className={styles.featurePreviewName}>{feature.name}</strong>
         <span className={styles.featurePreviewMeta}>

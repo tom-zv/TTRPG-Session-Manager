@@ -158,9 +158,10 @@ const CampaignPrep: React.FC<{
   if (session.token !== sessionToken) setSession({ token: sessionToken, revision: session.revision + 1 });
   const isGm = Boolean(currentUser?.isGm);
   const { pending, remember } = usePendingCreation(currentUser?.id ?? 0, campaign.id);
-  // Only the direct transition from this submission carries permission to add PCs.
+  // Only the direct transition from this submission carries permission for its next step: the party of an
+  // ordinary encounter, or the setup of one from the library.
   // History, reload and explicit receipt recovery open the saved ID without replaying it.
-  const [arrival, setArrival] = useState<{ opened: boolean; id: number; session: number }>();
+  const [arrival, setArrival] = useState<{ opened: boolean; id: number; session: number; step: "party" | "library" }>();
   if (arrival && (!isShown || arrival.session !== session.revision ||
     (arrival.opened && encounterId !== arrival.id))) setArrival(undefined);
   else if (arrival && !arrival.opened && encounterId === arrival.id) setArrival({ ...arrival, opened: true });
@@ -178,11 +179,13 @@ const CampaignPrep: React.FC<{
   useCurrentEncounterWatch(isGm ? campaign.id : null);
 
   if (encounterId !== null) {
+    const step = isShown && arrival?.id === encounterId && arrival.session === session.revision ? arrival.step : undefined;
     return (
       <OpenEncounter
         key={`${currentUser?.id}/${session.revision}/${encounterId}`}
         campaign={campaign}
-        includeParty={isShown && arrival?.id === encounterId && arrival.session === session.revision}
+        includeParty={step === "party"}
+        onLibraryArrival={step === "library" ? () => setArrival(undefined) : undefined}
         onJoined={pending?.encounterId === encounterId ? () => {
           setArrival(undefined);
           remember(null);
@@ -205,7 +208,11 @@ const CampaignPrep: React.FC<{
       campaign={campaign}
       setSystem={setSystem}
       onCreated={(id, includeParty) => {
-        if (includeParty) setArrival({ opened: false, id, session: session.revision });
+        if (includeParty) setArrival({ opened: false, id, session: session.revision, step: "party" });
+        navigate(encounterPaths.encounter(campaign.id, id));
+      }}
+      onLibraryCreated={(id) => {
+        setArrival({ opened: false, id, session: session.revision, step: "library" });
         navigate(encounterPaths.encounter(campaign.id, id));
       }}
       onOpen={(id) => navigate(encounterPaths.encounter(campaign.id, id))}
@@ -223,6 +230,7 @@ const CampaignPrep: React.FC<{
 const OpenEncounter: React.FC<{
   campaign: CampaignDTO;
   includeParty: boolean;
+  onLibraryArrival?: () => void;
   onJoined?: () => void;
   selection: PlayerSelectionState;
   summary?: AnySystemEncounterSummary;
@@ -230,7 +238,7 @@ const OpenEncounter: React.FC<{
   system: SystemType;
   isGm: boolean;
   onExit: () => void;
-}> = ({ campaign, selection, summary, encounterId, system, isGm, onExit, onJoined, includeParty }) => {
+}> = ({ campaign, selection, summary, encounterId, system, isGm, onExit, onJoined, includeParty, onLibraryArrival }) => {
   const details = useDnD5eEncounterDetails(campaign.id, encounterId);
   // The list can predate the direct read. Follow later metadata edits, keeping the last name
   // when deletion removes the row. This state lasts only for the validated visit.
@@ -274,6 +282,7 @@ const OpenEncounter: React.FC<{
         encounterId={encounterId}
         isGm={isGm}
         includeParty={includeParty}
+        onLibraryArrival={onLibraryArrival}
         onJoined={onJoined}
         onExit={onExit}
       />

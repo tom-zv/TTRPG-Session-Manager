@@ -2,6 +2,7 @@ import type { PcEligibilityClass, PcEligibilityPage, PcEligibilityPick, PcEligib
 import type { PcCatalogChoice, PcCatalogEdition, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { isPcOriginKind, parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import {
   decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, repeatsPcFreePick,
@@ -53,7 +54,7 @@ async function linkedClasses(executor: SqlExecutor, { campaignId, classes }: PcE
     return {
       id, level, identity: identity(parent, "class"),
       subclass: subclassId === undefined ? undefined
-        : child && parent && child.parent_id === parent.id ? identity(child, "subclass") : null,
+        : child && parent && child.parent_id !== null && pcTakesSubclass(parent.id, parent.lender_ids ?? [], child.parent_id) ? identity(child, "subclass") : null,
     };
   });
 }
@@ -66,13 +67,16 @@ function fits(choice: PcCatalogChoice, row: PcCatalogOptionIdentity) {
     && (!sources?.length || sources.includes(row.source));
 }
 
-function classOwner(classes: PcEligibilityClass[], owner: string) {
+async function classOwner(executor: SqlExecutor, campaignId: number, classes: PcEligibilityClass[], owner: string) {
   const { kind, id } = parsePcOriginRef(owner);
   const entry = classes.find(entry => entry.id === id);
   const optionId = kind === "class" ? entry?.catalogId : kind === "subclass" ? entry?.subclassId : undefined;
   if (!entry || !optionId) throw unavailable();
+  const { catalogId } = entry;
+  const lenders = kind === "subclass" && catalogId !== undefined
+    ? (await readEligibilityLinks(executor, campaignId, [catalogId])).get(catalogId)?.lender_ids ?? [] : [];
   const matches = (option: PcCatalogOptionDetail) => option.id === optionId && option.kind === kind
-    && (kind !== "subclass" || !option.parent || entry.catalogId === undefined || option.parent.id === entry.catalogId);
+    && (kind !== "subclass" || !option.parent || catalogId === undefined || pcTakesSubclass(catalogId, lenders, option.parent.id));
   return { classId: entry.id, optionId, matches };
 }
 
@@ -97,12 +101,12 @@ async function resolveChoice(executor: SqlExecutor, { campaignId, classes, choic
   const grants = pcProgressionGrantIds(option, definition);
   const bound = { owner, option, definition, grants };
   if (option.kind === "class" || option.kind === "subclass") {
-    const link = classOwner(classes, owner);
+    const link = await classOwner(executor, campaignId, classes, owner);
     if (from || !link.matches(option)) throw unavailable();
     return { ...bound, award: definition.level ? { classId: link.classId, level: definition.level } : undefined };
   }
   if (from) {
-    const link = classOwner(classes, from.owner);
+    const link = await classOwner(executor, campaignId, classes, from.owner);
     const parent = await findAssignablePcOption({ campaignId, optionId: link.optionId }, executor);
     if (!parent || !link.matches(parent)) throw unavailable();
     const level = nestedLevel(parent, option, from.key);

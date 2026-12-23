@@ -23,7 +23,7 @@ const idOf = ({ key }: PcCatalogChoiceInput) => `choices[${key}]`;
 
 const CONTEXTS = [
   { value: "", label: "always" }, { value: "starting", label: "only as a first class" }, { value: "multiclass", label: "only when multiclassing" },
-  { value: "spellcasting", label: "sets the spellcasting ability" },
+  { value: "spellcasting", label: "sets the spellcasting ability" }, { value: "lineage", label: "only when the lineage leaves it open" },
 ];
 
 function AbilityValues({ choice }: { choice: FiniteChoice | WeightedChoice }) {

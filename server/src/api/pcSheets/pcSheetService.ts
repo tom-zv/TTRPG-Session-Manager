@@ -19,7 +19,7 @@ import { pcAcquireEntity as acquireEntity, pcReconcileTraits } from "shared/doma
 import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease, pcTypedScores } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcReleaseAbilityAnswers, type PcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
-import { answersThroughLevel, pcConstitutionHitPoints, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { answersThroughLevel, pcConstitutionHitPoints, pcSpeciesThroughLevel, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { applyPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -42,6 +42,7 @@ import {
   type LockedSheet, type PcSheetViewer, type SheetUser,
 } from "./pcSheetAccess.js";
 import { conflict, project, rejected } from "./pcSheetView.js";
+import { pcLineageLosses } from "./pcLineageLosses.js";
 import { BuildResolver } from "./pcBuildResolver.js";
 import { FreePickTracker } from "./pcBuildEligibility.js";
 
@@ -132,7 +133,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     }
     const sent = acquireEntity({ ...currentDomain, ...patch });
     const lowered = owedLowered(sent, owed, previous?.originScores?.base);
-    const resolved = detachRemovedClasses(stored, await resolver.build(requested, previous, sent), currentDomain);
+    let resolved = detachRemovedClasses(stored, await resolver.build(requested, previous, sent), currentDomain);
     // Held answers are server-owned. A lower class must not regain its old higher-level picks. A class the campaign hides
     // now still loses the mastery picks of its lost levels, by its held detail (06-R5).
     for (const entry of resolved.classes) {
@@ -148,6 +149,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const total = pcTotalLevel(resolved);
     const before = previous;
     if (before && total < pcTotalLevel(before)) {
+      const speciesId = resolved.species?.catalogId;
+      if (speciesId !== undefined) resolved = pcSpeciesThroughLevel(resolved, await resolver.ownedDetail(speciesId) ?? undefined, total);
       resolved.features = await Promise.all(resolved.features.map(async feature => {
         const held = before.features.find(candidate => candidate.id === feature.id && candidate.source.catalogId === feature.source.catalogId);
         return held?.source.catalogId === undefined ? feature
@@ -188,6 +191,9 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     // An owner linked, levelled or answered without an acquisition records what it does not own (02-R1, R6).
     state = await resolver.settleOwners(state);
     state = { ...state, build: await resolver.levelSpells(state.build, state.entity) };
+    // A species or background linked here shows its printed text; a lineage taken or gone moves which copy that is.
+    // Compared with the stored build: a background taken anew keeps the entry it has.
+    state = { ...state, build: await resolver.originTexts(state.build, stored) };
     // A baseline rank stays with a claimant of its value until the last release (15-R9).
     state = { ...state, build: await resolver.carriedRanks(stored, state.build) };
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
@@ -496,21 +502,24 @@ async function refreshOrigin(
     // Refreshing the species or a lineage reconciles what the lineage replaces with the catalog as it is now; another
     // refresh only when it changed the chain, as a dropped nested pick does (14b-R9). Its released training goes.
     const lineageRefresh = kind === "species" || (kind === "feature" && option?.kind === "lineage");
+    const unreplaced = state;
     const replaced = await resolver.lineageReplacement(state, lineageRefresh ? undefined : build);
     if (replaced !== state) state = { ...replaced, build: build ? await resolver.released(build, replaced.build) : replaced.build };
+    state = { ...state, build: await resolver.originTexts(state.build, build, kind === "species" || kind === "background" ? kind : undefined) };
     // A refresh that took a grant hands its baseline rank to a surviving claimant, or drops it with the value (15-R9).
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
     await new FreePickTracker(build).refuse(resolver, state.build);
+    const taken = replaced !== unreplaced ? pcLineageLosses(unreplaced, state) : undefined;
     const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {},
       { constitution: original.abilityScores.con });
-    const issues = [...fitted?.issues ?? [], ...granted];
+    const issues = [...fitted?.issues ?? [], ...granted, ...taken?.issues ?? []];
     // A withdrawn suggestion or a raised gate can remove a spell without dropping a
     // choice. Report the held copy once, alongside the answers already reported above.
     const kept = new Set(saved.sheet.build.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
     const previous = new Map(build?.spellSources.flatMap(source => source.spells.map(spell => [spell.id, spell] as const)));
     for (const mark of pcSpellMarks(held)) {
       const spell = previous.get(mark.id);
-      if (!spell || kept.has(mark.id)) continue;
+      if (!spell || kept.has(mark.id) || taken?.spellIds.has(mark.id)) continue;
       if (mark.choice && dropped.some(answer => pcSpellKey(answer.key) === mark.choice
         && answer.selections.some(pick => pick.spellId === spell.spellId))) continue;
       issues.push({ field: "spellSources.spells", message: spell.name });

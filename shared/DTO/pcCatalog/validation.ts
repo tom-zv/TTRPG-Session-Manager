@@ -1,4 +1,6 @@
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { PC_ATTACKS_MAX } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
 import { PC_ARMOR_FORMULAS, pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -98,6 +100,7 @@ const spellMode = oneOf("innate", "known", "prepared", "expanded");
 const spellGrant = object<PcCatalogSpellGrant>({
   terms: optional(checkPcSpellTerms),
   groupId: ruleId, levelBasis: optional(oneOf("classLevel", "characterLevel", "slotLevel")), withSlot: optional(flag),
+  book: optional(oneOf(true)),
   castLevel: optional(integer(1, 9)),
   daily: optional(object({ uses: count, per: oneOf("group", "spell"), recovery: oneOf("short", "long") })),
 });
@@ -132,18 +135,25 @@ const dice = object({ count: integer(1, PC_CATALOG_LIMITS.diceCount), faces: one
 const metadata = object<PcCatalogMetadata>({
   hitDie: optional(dice),
   featureDice: optional(byLevel(dice)),
+  attacksByLevel: optional(byLevel(integer(1, PC_ATTACKS_MAX))),
+  pactWeaponAttacks: optional(integer(1, PC_ATTACKS_MAX)),
+  slotConversion: optional(object({
+    resourceKey: ruleId, slot: oneOf("create", "recover"), costs: list(object({ points: integer(1, 99), level: optional(level) }), 1, 9),
+  })),
   savingThrows: optional(list(ability)),
   startingProficiencies: optional(list(proficiency)),
   multiclassProficiencies: optional(list(proficiency)),
   proficiencies: optional(list(proficiency)),
   abilityIncreases: optional(list(object({ ability, amount: integer(-30, 30), ceiling: optional(ceiling), ...fixedGrant }))),
-  groups: optional(list(object({ ...namedRule, alternatives: list(object(namedRule), 2) }), 1)),
+  groups: optional(list(object({
+    ...namedRule, distinct: optional(oneOf(true)), level: optional(level), except: optional(ruleId), alternatives: list(object({ ...namedRule, textOnly: optional(oneOf(true)) }), 2),
+  }), 1)),
   replacesParentGrants: optional(list(ruleId, 1)),
   subclassEntryLevel: optional(level),
   sizes: optional(list(label)),
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
   hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
-  armorBonus: optional(object({ when: oneOf("always", "body", "heavy"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
+  armorBonus: optional(object({ when: oneOf("always", "body", "heavy", "notHeavy"), amount: integer(1, PC_VITAL_BONUS_MAX), branch: optional(branch) })),
   mediumArmorDexterity: optional(integer(3, 10)),
   armorFormulas: optional(list(object({
     id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),
@@ -152,15 +162,16 @@ const metadata = object<PcCatalogMetadata>({
   }), 1)),
   speeds: optional(object({ walk: optional(distance), climb: optional(distance), swim: optional(distance),
     fly: optional(distance), burrow: optional(distance) })),
+  speedBranches: optional(object({ climb: optional(branch), swim: optional(branch), fly: optional(branch), burrow: optional(branch) })),
   senses: optional(object({ darkvision: optional(distance), blindsight: optional(distance),
     tremorsense: optional(distance), truesight: optional(distance) })),
   defenses: optional(list(object({ category: oneOf(...defenseKinds), value: label, conditionNote: optional(label), ...fixedGrant }))),
   senseEffects: optional(list(object({
     sense: oneOf("darkvision", "blindsight", "tremorsense", "truesight"), mode: oneOf("absolute", "add"),
-    distance: integer(1, 999), conditionNote: optional(label), grantId: optional(ruleId),
+    distance: integer(1, 999), conditionNote: optional(label), ...fixedGrant,
   }))),
   walkingSpeeds: optional(list(object({
-    mode: oneOf("climb", "swim", "fly", "burrow"), restriction: optional(oneOf("noHeavyArmor", "noMediumOrHeavyArmor")),
+    mode: oneOf("climb", "swim", "fly", "burrow"), restriction: optional(oneOf("noHeavyArmor", "noMediumOrHeavyArmor")), branch: optional(branch),
   }), 1, 4)),
   speedRestrictions: optional(list(object({
     mode: oneOf("climb", "swim", "fly", "burrow"), restriction: oneOf("noHeavyArmor", "noMediumOrHeavyArmor"),
@@ -170,6 +181,7 @@ const metadata = object<PcCatalogMetadata>({
   })),
   weaponRules: optional(list(oneOf(...PC_WEAPON_RULES), 1)),
   unarmedRules: optional(list(oneOf(...PC_UNARMED_RULES), 1)),
+  unarmedBranches: optional(object(Object.fromEntries(PC_UNARMED_RULES.map(rule => [rule, optional(branch)])))),
   unarmoredMovementByLevel: optional(byLevel(distance)),
   initiative: optional(oneOf("proficiency", "plusFive")),
   jackOfAllTrades: optional(oneOf("skills", "skillsAndInitiative")),
@@ -187,6 +199,7 @@ const metadata = object<PcCatalogMetadata>({
   equipmentSuggestions: optional(list(equipmentSuggestion)),
   spellcastingAbility: optional(ability),
   spellcasting: optional(catalogSpellcasting),
+  spellChanges: optional(list(object({ text: paragraph, level: optional(integer(1, 20)) }), 1, PC_CATALOG_LIMITS.entries)),
   resources: optional(list(checkPcCatalogResource)),
   primaryAbilities: optional(list(ability)),
   multiclassRequirements: optional(list(abilityMinimums, 1)),
@@ -203,7 +216,7 @@ const offer = object<PcCatalogValue>({
 });
 const finite = {
   ...choiceBase, count, values: list(offer, 1),
-  amount: optional(integer(1, 30)), context: optional(oneOf("starting", "multiclass", "spellcasting")),
+  amount: optional(integer(1, 30)), context: optional(oneOf("starting", "multiclass", "spellcasting", "lineage")),
 };
 const linked = (kind: "lineage" | "variant" | "catalog") =>
   object({ ...choiceBase, kind: oneOf(kind), count, optionIds: list(optionId), pendingKeys: optional(list(pendingKey, 1)) });
@@ -321,12 +334,16 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     if (ids.size !== group.alternatives.length) return issue(`metadata.groups.${index}.alternatives`, "Repeated alternative ID.");
     branches.set(group.id, ids);
   }
+  for (const [index, { id, except }] of groups.entries()) {
+    if (except !== undefined && (except === id || !branches.has(except))) return issue(`metadata.groups.${index}.except`, "Choose another group.");
+  }
   const grantIds = new Set(choices.map(choice => choice.key));
   const fixed = new Map<string, PcCatalogProficiency>();
   const lists = {
     choices, spellGroups: spells, startingProficiencies: metadata.startingProficiencies,
     multiclassProficiencies: metadata.multiclassProficiencies, proficiencies: metadata.proficiencies,
     abilityIncreases: metadata.abilityIncreases, defenses: metadata.defenses, senseEffects: metadata.senseEffects,
+    walkingSpeeds: metadata.walkingSpeeds, resources: metadata.resources,
   };
   for (const [key, entries] of Object.entries(lists)) {
     for (const [index, entry] of (entries ?? []).entries()) {
@@ -348,6 +365,14 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
         if (error) return error;
       }
     }
+  }
+  const single = {
+    armorBonus: metadata.armorBonus?.branch,
+    ...Object.fromEntries(Object.entries(metadata.speedBranches ?? {}).map(([mode, entry]) => [`speedBranches.${mode}`, entry])),
+    ...Object.fromEntries(Object.entries(metadata.unarmedBranches ?? {}).map(([rule, entry]) => [`unarmedBranches.${rule}`, entry])),
+  };
+  for (const [path, entry] of Object.entries(single)) {
+    if (entry && !branches.get(entry.groupId)?.has(entry.alternativeId)) return issue(`metadata.${path}`, "Choose a declared alternative.");
   }
   const replaced = new Set<string>();
   for (const [index, choice] of choices.entries()) {
@@ -374,7 +399,8 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
       const pick = choices.find(choice => choice.key === group.abilityChoiceKey);
       const casts = pick?.kind === "ability" && pick.count === 1
         && (pick.context === "spellcasting" ? sameBranch(group.branch, pick.branch) : !pick.branch);
-      if (group.ability || !casts) {
+      // An invocation's own ability is what it casts with for its class, and elsewhere until its question is answered.
+      if ((group.ability && group.abilityChoiceKey !== PC_INVOCATION_ABILITY) || !casts) {
         return issue(`metadata.spellGroups.${index}.abilityChoiceKey`, "Use one casting ability choice from this branch, the option's own ability increase or a fixed ability.");
       }
     }
@@ -459,8 +485,17 @@ function checkRules({ kind, metadata = {}, choices = [] }: PcCatalogOptionInput)
   if (!unique(metadata.speedBonus?.modes ?? [])) return issue("metadata.speedBonus.modes", "Name each speed once.");
   if (!unique(metadata.weaponRules ?? [])) return issue("metadata.weaponRules", "Name each weapon rule once.");
   if (!unique(metadata.unarmedRules ?? [])) return issue("metadata.unarmedRules", "Name each unarmed rule once.");
-  const modes = metadata.walkingSpeeds?.map(entry => entry.mode) ?? [];
-  if (!unique(modes) || modes.some(mode => metadata.speeds?.[mode] !== undefined)) {
+  if (Object.keys(metadata.unarmedBranches ?? {}).some(rule => !metadata.unarmedRules?.some(given => given === rule))) {
+    return issue("metadata.unarmedBranches", "Name an unarmed rule the option gives.");
+  }
+  if (Object.keys(metadata.speedBranches ?? {}).some(mode => metadata.speeds?.[mode] === undefined)) {
+    return issue("metadata.speedBranches", "Name a speed the option gives.");
+  }
+  // Two alternatives can each give the same speed. Everything else gives it once.
+  const relations = metadata.walkingSpeeds ?? [];
+  const always = new Set(relations.filter(entry => !entry.branch).map(entry => entry.mode));
+  if (!unique(relations.map(({ mode, branch }) => JSON.stringify([mode, branch?.groupId, branch?.alternativeId])))
+    || relations.some(({ mode, branch }) => (branch && always.has(mode)) || metadata.speeds?.[mode] !== undefined)) {
     return issue("metadata.walkingSpeeds", "Give a speed one fixed or walking-relative value.");
   }
   if (metadata.replacesParentGrants && (kind !== "lineage" || !unique(metadata.replacesParentGrants))) {

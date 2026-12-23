@@ -1,6 +1,7 @@
 import type { PrepPick } from "../domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { EncounterPrepTemplate } from "./encounterPrep.js";
 import type { EffectOverrides } from "./effects/types.js";
+import type { ReminderPlan } from "../domain/encounters/dnd5e/combat/encounterSchedule.js";
 
 /** One keyed entry per copy, in prep order. Group initiative belongs to the group. */
 export interface CompositionMember extends Omit<PrepPick, "quantity" | "group"> {
@@ -27,6 +28,11 @@ export type StartingEffect = (
   overrides?: EffectOverrides;
 };
 
+/** A private reminder as the GM wrote it. The link lists the members of its reserve entry by local key. */
+export interface CompositionReminder extends Omit<ReminderPlan, "link"> {
+  link?: string[];
+}
+
 export interface CompositionDefinition {
   kind: "squad" | "template";
   name: string;
@@ -34,6 +40,8 @@ export interface CompositionDefinition {
   members: CompositionMember[];
   groups?: CompositionGroup[];
   effects?: StartingEffect[];
+  /** Only in a template. */
+  reminders?: CompositionReminder[];
 }
 
 export interface EncounterComposition extends CompositionDefinition {

@@ -6,10 +6,10 @@ import {
   backgroundCustomOf, CLASS_KINDS, isPcBuildOriginRef, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner, pcBuildOrigins,
   pcOriginAt, selectionsOf,
 } from "./origins.js";
-import { autoPicked, inSelected, isPcBranchChoice, pcBranchChoices, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
-import { speciesReplaced } from "./lineage.js";
+import { autoPicked, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcBranchChoices, pcHeldElsewhere, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
+import { PC_SPECIES_SPELLS, speciesLineage, speciesReplaced } from "./lineage.js";
 import { pcIgnoredIncreases } from "./originPackage.js";
-import { dragonmarkAbility, PC_INITIATE_ABILITY, pcDefaultPackage, pcFollowedAbilities, pcGivenCopy, pcInitiatePackages, spellOffered } from "./casting.js";
+import { dragonmarkAbility, PC_INITIATE_ABILITY, PC_INVOCATION_ABILITY, pcDefaultPackage, pcFollowedAbilities, pcGivenCopy, pcInitiatePackages, spellOffered } from "./casting.js";
 import { pcFollowedPicks } from "./follows.js";
 import { hasGrantMark, PC_AWARD_MARK } from "./marks.js";
 
@@ -93,6 +93,17 @@ export function pcInitiateAbilities(option: PcCatalogOptionDetail, context: PcAc
 }
 
 /**
+ * Whether the lineage pick must come before a species' choice every lineage of it settles (`context: "lineage"`, the
+ * Dragonborn's resistance by its color): none is picked, one still asks for its own, or it cannot be read. With every
+ * lineage hidden there is nothing to pick, so the choice is asked.
+ */
+function awaitsLineage(species: PcCatalogOptionDetail, context: PcAcquireContext): boolean {
+  const asks = (option: PcCatalogOptionDetail) => option.choices.some(choice => choice.kind === "lineage" && choice.options.some(target => !target.hidden));
+  const { details, known } = speciesLineage(species, context);
+  return !known || asks(details.at(-1) ?? species);
+}
+
+/**
  * The choices that can be answered at the context's level. A class asks either its starting or its
  * multiclass questions.
  */
@@ -105,7 +116,8 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   // A group's question comes first; then only the selected alternative's choices, less the picks it makes itself (14b).
   const selected = selectedBranches(option, context);
   const replaced = option.kind === "species" ? speciesReplaced(option, context) : undefined;
-  const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !replaced?.has(choice.key));
+  const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !replaced?.has(choice.key) && !(entry && choice.key === PC_INVOCATION_ABILITY)
+    && !(replaced?.has(PC_SPECIES_SPELLS) && (choice.kind === "spell" || isCastingAbilityChoice(choice))));
   // A character granted the named spell before the grant had packages, and holding it from nothing else, was granted
   // rightly: the question stays closed.
   const holder = pcAcquireOwner(option, context);
@@ -123,7 +135,12 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const ignored = pcIgnoredIncreases(option, context.build, context.options, marks);
   const packages = pcGrantedPackages(option, context);
   const followed = pcFollowedPicks(option, context.build, ownerFeature(context.build, owner)?.classId ?? context.classId);
-  return reached.filter(choice => !ignored?.choice(choice)).map(choice => {
+  const settling = option.kind === "species" && awaitsLineage(option, context);
+  return reached.filter(choice => !ignored?.choice(choice) && !(settling && "context" in choice && choice.context === "lineage")).map(choice => {
+    if (choice.kind === "proficiency" && isPcBranchChoice(choice.key)) {
+      const elsewhere = pcHeldElsewhere(option, choice.key.slice(PC_BRANCH_CHOICE.length), selected);
+      if (elsewhere.size > 0) choice = { ...choice, values: choice.values.filter(({ value }) => !elsewhere.has(value)) };
+    }
     if (packages && choice.kind === "proficiency" && isPcBranchChoice(choice.key)) {
       const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.key;
       return { ...choice, values: choice.values.filter(({ value }) => packages.includes(value) || value === held) };

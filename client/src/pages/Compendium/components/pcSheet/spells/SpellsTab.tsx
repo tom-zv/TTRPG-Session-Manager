@@ -2,15 +2,17 @@ import { FiSearch } from "react-icons/fi";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdChevronRight, MdExpandMore } from "react-icons/md";
 import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { pcIsSaveDcSource } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { SpellCard } from "../../spells/SpellCard.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
+import { useSpellChanges } from "../build/classSpells.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
-import { GmSlotBand, recoveryLabel } from "../play/PlayTab.js";
+import { GmSlotBand, poolRecoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
 import { SheetSpellText, SpellActionName, useCatalogCastingTime } from "../play/SpellActionPreview.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
@@ -325,11 +327,11 @@ function splitGroupsMonotonic<T extends { entries: readonly unknown[] }>(groups:
 }
 
 /** A source's casting numbers as the GM reader writes them: "INT · DC 15 · +7 to hit". */
-function castingSummary(source: PcSpellSource, sample: PcSpellView | undefined) {
+function castingSummary(source: PcSpellSource, sample: PcSpellView | undefined, dc = sample?.dc) {
   const ability = sample?.ability ?? source.ability;
   return [
     ability?.toUpperCase(),
-    sample?.dc !== undefined ? `DC ${sample.dc}` : undefined,
+    dc !== undefined ? `DC ${dc}` : undefined,
     sample?.attack !== undefined ? `${formatModifier(sample.attack)} to hit` : undefined,
   ].filter(Boolean).join(" · ");
 }
@@ -354,8 +356,12 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
   const all = sheet.calculated.spells.filter(spell => spell.sourceId === source.id);
   const sample = all[0];
   const ability = sample?.ability ?? source.ability;
+  // A species' save DC with no spell beside it: nothing but the ability and the proficiency bonus.
+  const dc = sample?.dc ?? (ability && pcIsSaveDcSource(sheet.build, source)
+    ? source.dcOverride ?? 8 + sheet.calculated.proficiency + sheet.calculated.abilities[ability].modifier : undefined);
   const preparation = sheet.calculated.spellPreparation.find(entry => entry.sourceId === source.id);
   const preparable = all.some(spell => spell.canPrepare);
+  const changes = useSpellChanges(source.classId && !source.featureId ? sheet.build.classes.find(entry => entry.id === source.classId) : undefined);
   const limitText = preparation
     ? `${preparation.count}${preparation.limit !== undefined ? ` / ${preparation.limit}` : ""} ${preparation.known ? "known" : "prepared"}` : "";
   const full = preparation?.limit !== undefined && preparation.count >= preparation.limit;
@@ -392,9 +398,9 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
         </div>
         {!gm && !player ? <dl className={styles.casting}>
           {ability && <div><dt>Ability</dt><dd>{ability.toUpperCase()}</dd></div>}
-          {sample?.dc !== undefined && <div><dt>Save DC</dt><dd>{sample.dc}</dd></div>}
+          {dc !== undefined && <div><dt>Save DC</dt><dd>{dc}</dd></div>}
           {sample?.attack !== undefined && <div><dt>Spell attack</dt><dd>{formatModifier(sample.attack)}</dd></div>}
-        </dl> : !headed && <p className={styles.castingLine}>{castingSummary(source, sample)}</p>}
+        </dl> : !headed && <p className={styles.castingLine}>{castingSummary(source, sample, dc)}</p>}
         {preparable && preparation && (
           <p className={styles.prepSummary} data-full={full || undefined}>
             <span>{limitText}</span>
@@ -402,7 +408,8 @@ function SourceBlock({ source, spells, layout, view, sort, collapsedLevels, onTo
           </p>
         )}
       </header>
-      {spells.length === 0 ? <p className={styles.muted}>No spells in this view.</p> : view === "level" ? (
+      {changes && <p className={styles.changes}>{changes}</p>}
+      {spells.length === 0 ? <p className={styles.muted}>{all.length === 0 && pcIsSaveDcSource(sheet.build, source) ? "No spells." : "No spells in this view."}</p> : view === "level" ? (
         <div className={styles.sourceBody} data-split={splitLevels || undefined}>
           <div className={styles.sourceColumn}>
             {leftLevels.map(group => (
@@ -498,7 +505,8 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
   const slots = sheet.calculated.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact");
   const gm = useContext(GmReaderContext);
   const player = useContext(PlayerReaderContext);
-  const sole = (gm || player) && slots.length > 0 && sheet.build.spellSources.length === 1 ? sheet.build.spellSources[0] : undefined;
+  const casting = sheet.build.spellSources.filter(source => !pcIsSaveDcSource(sheet.build, source));
+  const sole = (gm || player) && slots.length > 0 && casting.length === 1 ? casting[0] : undefined;
   const soleSample = sole && sheet.calculated.spells.find(spell => spell.sourceId === sole.id);
   const needle = q.trim().toLowerCase();
   // On the player's sheet the slot heading opens search and sort, so the first spells show without scrolling.
@@ -581,7 +589,7 @@ export function SpellsTab({ layout, focus }: SpellsTabProps) {
           <ul className={styles.slotList}>
             {slots.map(pool => (
               <li key={pool.id} className={styles.slotCard}>
-                <PipCounter inline label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
+                <PipCounter inline label={pool.label} detail={poolRecoveryLabel(pool)} {...poolCounter(pool.id)} />
               </li>
             ))}
           </ul>

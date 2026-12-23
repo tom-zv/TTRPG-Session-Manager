@@ -178,6 +178,9 @@ describe("catalog effect limits and packages", () => {
     expect(valid({ amount: 1, branch }, { branch })).toBe(false);
     expect(valid({ amount: 1, count: 2 })).toBe(false);
     expect(valid({ amount: 1 }, { ability: "cha" })).toBe(false);
+    expect(valid({ context: "spellcasting" }, { ability: "cha" })).toBe(false);
+    // An invocation keeps its class's ability beside the question it asks outside the class.
+    expect(valid({ context: "spellcasting", key: "invocation-ability" }, { ability: "cha", abilityChoiceKey: "invocation-ability" })).toBe(true);
   });
 
   test("fixed spells and picks sharing a bucket agree on capacity and recovery", () => {
@@ -222,6 +225,21 @@ describe("catalog effect limits and packages", () => {
     expect(validate({ ...pick, level: undefined, spellGrant: { groupId: group.id, daily: pick.spellGrant.daily } }).ok).toBe(true);
   });
 
+  const forms = { id: "form", label: "Form", alternatives: [{ id: "a", label: "A" }, { id: "b", label: "B" }] };
+  const of = (alternativeId: string) => ({ groupId: "form", alternativeId });
+
+  const uses = { key: "spit", label: "Spit", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] } as const;
+  test("an alternative can give a speed, a sense, an armor bonus, an unarmed rule or nothing on the sheet", () => {
+    expect(validatePcCatalogOption(option({
+      groups: [{ ...forms, distinct: true, alternatives: [...forms.alternatives, { id: "c", label: "C", textOnly: true }] }],
+      speeds: { fly: 30 }, speedBranches: { fly: of("a") }, walkingSpeeds: [{ mode: "climb", branch: of("a") }, { mode: "climb", branch: of("b") }],
+      senseEffects: [{ sense: "darkvision", mode: "add", distance: 60, branch: of("b") }],
+      armorBonus: { when: "always", amount: 1, branch: of("a") }, unarmedRules: ["bite6"], unarmedBranches: { bite6: of("b") },
+      resources: [{ ...uses, branch: of("b") }],
+    }))).toMatchObject({ ok: true });
+    expect(validatePcCatalogOption(option({ groups: [forms, { ...forms, id: "later", level: 5, except: forms.id }] }))).toMatchObject({ ok: true });
+  });
+
   test.each([
     ["repeated group", { spellGroups: [group, group] }],
     ["repeated alternative", { groups: [{ id: "path", label: "Path", alternatives: [alternative, alternative] }] }],
@@ -237,6 +255,17 @@ describe("catalog effect limits and packages", () => {
     ["a negative book count", { spellcasting: { ...spellcasting, bookByLevel: [6, -1] } }],
     ["a missing book table", { spellcasting: { ...spellcasting, allowLowerBookLevels: true } }],
     ["a fixed and relative speed together", { speeds: { fly: 30 }, walkingSpeeds: [{ mode: "fly" }] }],
+    ["a branched speed the option does not give", { groups: [forms], speedBranches: { fly: of("a") } }],
+    ["a branched walking speed", { groups: [forms], speeds: { walk: 30 }, speedBranches: { walk: of("a") } }],
+    ["a speed of an alternative nobody declares", { groups: [forms], speeds: { fly: 30 }, speedBranches: { fly: of("c") } }],
+    ["a relative speed of an alternative nobody declares", { groups: [forms], walkingSpeeds: [{ mode: "climb", branch: of("c") }] }],
+    ["a sense of an alternative nobody declares", { groups: [forms], senseEffects: [{ sense: "darkvision", mode: "add", distance: 60, branch: of("c") }] }],
+    ["an armor bonus of an alternative nobody declares", { groups: [forms], armorBonus: { when: "always", amount: 1, branch: of("c") } }],
+    ["uses of an alternative nobody declares", { groups: [forms], resources: [{ ...uses, branch: of("c") }] }],
+    ["a group sharing the list of one nobody declares", { groups: [{ ...forms, except: "earlier" }] }],
+    ["a group sharing its own list", { groups: [{ ...forms, except: forms.id }] }],
+    ["a branched unarmed rule it does not give", { groups: [forms], unarmedBranches: { bite6: of("a") } }],
+    ["one relative speed from an alternative and always", { groups: [forms], walkingSpeeds: [{ mode: "climb" }, { mode: "climb", branch: of("a") }] }],
     ["an armor rule on a speed it does not give", { speeds: { walk: 30 }, speedRestrictions: [{ mode: "fly", restriction: "noHeavyArmor" }] }],
     ["a bonus naming one speed twice", { speedBonus: { amount: 10, modes: ["walk", "walk"] } }],
     ["a weapon rule nobody knows", { weaponRules: ["parry"] }],
@@ -266,6 +295,22 @@ describe("catalog feature dice and awards", () => {
       [{ ...die, faces: 7 }], ...[0, 1.5, 21].map(count => [{ ...die, count }])]) {
       expect(valid(scale)).toBe(false);
     }
+  });
+
+  test("attacks per action are bounded counts, one per class level", () => {
+    const valid = (metadata: object) => validatePcCatalogOption({ ...option(metadata), kind: "classFeature" }).ok;
+    expect([valid({ attacksByLevel: [1, 1, 1, 1, 2] }), valid({ pactWeaponAttacks: 3 })]).toEqual([true, true]);
+    for (const attacksByLevel of [[], [0], [11], [1.5], ["2"], Array(21).fill(2)]) expect(valid({ attacksByLevel })).toBe(false);
+    for (const pactWeaponAttacks of [0, 11, "2", [2]]) expect(valid({ pactWeaponAttacks })).toBe(false);
+  });
+
+  test("a slot conversion is one resource with one to nine bounded prices", () => {
+    const rule = { resourceKey: "sorcery-points", slot: "create", costs: [{ points: 2, level: 2 }, { points: 3 }] };
+    const valid = (change: object) => validatePcCatalogOption({ ...option({ slotConversion: { ...rule, ...change } }), kind: "classFeature" }).ok;
+    expect(valid({})).toBe(true);
+    expect(valid({ slot: "recover" })).toBe(true);
+    for (const change of [{ slot: "make" }, { resourceKey: "" }, { costs: [] }, { costs: Array(10).fill({ points: 2 }) }, { costs: [{ points: 0 }] },
+      { costs: [{ points: 100 }] }, { costs: [{ points: 2, level: 21 }] }, { costs: [{ level: 2 }] }, { extra: 1 }]) expect(valid(change)).toBe(false);
   });
 
   test("only classes, subclasses and feats offer distinct weapon kinds without training", () => {

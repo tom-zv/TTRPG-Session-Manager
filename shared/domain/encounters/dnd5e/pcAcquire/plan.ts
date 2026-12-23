@@ -15,12 +15,12 @@ import {
 import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
 import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered } from "./casting.js";
-import { pcDefenseValue, pcTraitLabel, readTrait, sameTrait, titleCase, type Trait } from "./traits.js";
+import { branchOfSpeed, pcDefenseValue, pcTraitLabel, readTrait, sameTrait, titleCase, type Trait } from "./traits.js";
 import {
   autoPicked, type Branched, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcChoiceDefinition, pcReplacedByCustom,
   selectedBranches, visibleTargets,
 } from "./branches.js";
-import { pcParentGrants, speciesReplaced } from "./lineage.js";
+import { PC_SPECIES_SPELLS, pcParentGrants, pcResourceGrant, speciesReplaced } from "./lineage.js";
 import { pcIgnoredIncreases } from "./originPackage.js";
 import { pcAbilityAward } from "./scores.js";
 import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
@@ -233,6 +233,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   const applied = (owner && pcOriginAt(build, owner)?.applied) ?? [];
   for (const [mode, distance] of Object.entries(metadata.speeds ?? {})) {
+    if (branchOfSpeed(option, mode)) continue;
     // A species or lineage sets the walking speed once and marks it (`speed.walk.<distance>`), so a raised
     // or typed speed is not lowered on later opens while a Compendium speed change offers the new value once.
     const exact = mode === "walk" && (option.kind === "species" || option.kind === "lineage");
@@ -244,20 +245,25 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     });
   }
   // A speed equal to the walking speed is a relation the sheet derives while the line's mark is held (08).
-  for (const relation of metadata.walkingSpeeds ?? []) {
+  for (const relation of kept(metadata.walkingSpeeds)) {
     const barred = relation.restriction === "noHeavyArmor" ? "heavy armor" : relation.restriction ? "medium or heavy armor" : undefined;
     add("speed", `${relation.mode}.walking`, `${titleCase(relation.mode)} speed equal to walking speed${barred ? ` (not in ${barred})` : ""}`, {
-      apply: { kind: "speed", mode: relation.mode, relativeTo: "walk", ...(relation.restriction ? { restriction: relation.restriction } : {}) },
+      apply: { kind: "speed", mode: relation.mode, relativeTo: "walk", ...(relation.restriction ? { restriction: relation.restriction } : {}), ...(relation.branch ? { branch: relation.branch } : {}) },
       present: applied.includes(pcWalkingMark(relation)),
     });
   }
   const traits = applied.flatMap(readTrait);
   const addTrait = (apply: Trait, detail: string, level?: number) => {
-    if (apply.grantId && replaced.has(apply.grantId)) return;
+    if (apply.kind !== "speed" && apply.grantId && replaced.has(apply.grantId)) return;
     add(apply.kind, detail, pcTraitLabel(apply), { apply, present: traits.some(entry => sameTrait(entry, apply)), level });
   };
+  for (const [mode, distance] of Object.entries(metadata.speeds ?? {})) {
+    const branch = branchOfSpeed(option, mode);
+    if (branch && inSelected(selected)({ branch })) addTrait({ kind: "speed", mode, distance, branch }, mode);
+  }
   for (const [sense, distance] of Object.entries(metadata.senses ?? {})) addTrait({ kind: "sense", sense, distance }, `${sense}.${distance}`);
   for (const [index, effect] of (metadata.senseEffects ?? []).entries()) {
+    if (!inSelected(selected)(effect)) continue;
     const grantId = effect.grantId ?? `${effect.sense}-${effect.mode}-${index + 1}`;
     addTrait({ kind: "sense", ...effect, grantId }, `${grantId}.${effect.distance}`);
   }
@@ -300,7 +306,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const repeats = new Map<string, Set<string>>();
   const suggestions = (metadata.spellSuggestions ?? []).flatMap(suggestion => {
     const { name, source, group, spellGrant, mode, level } = suggestion;
-    if (mode === "expanded") return [];
+    if (mode === "expanded" || replaced.has(PC_SPECIES_SPELLS)) return [];
     let detail = [group, name, source].filter(Boolean).join("|").toLowerCase();
     if (spellGrant) {
       detail = "grant." + pcSpellKey(spellGrant.groupId, name.toLowerCase(), source.toLowerCase());
@@ -317,7 +323,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const castingChoice = withClass ? undefined : choices.find(isCastingAbilityChoice);
   const grantsCasting = withClass ? metadata.spellcasting !== undefined
     : suggestions.length > 0 || spellChoices.length > 0 || castingChoice !== undefined
-      || (metadata.spellcasting !== undefined && !CLASS_KINDS.includes(option.kind));
+      || (metadata.spellcasting !== undefined && !CLASS_KINDS.includes(option.kind) && !replaced.has(PC_SPECIES_SPELLS));
   if (grantsCasting) {
     add("spellSource", withClass ? "class" : "own", `${option.name} spells`, {
       apply: { kind: "spellSource" }, present: sources.some(source => !withClass || source.classId !== undefined),
@@ -338,9 +344,10 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       : marks.some(mark => mark.line === line && sources.some(source => source.spells.some(entry => entry.id === mark.id)))
       // A school's named cantrip held from before its packages has another line: it is this one.
       || (grant.branch !== undefined && pcSubstitutePackages(option)?.named === grant.branch.alternativeId && pcGivenCopy(option, build, owner).length > 0)
-      || (!offer.spellGrant && sources.some(source => source.spells.some(known =>
-        spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
-          : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source)))));
+      // A spellbook takes a spell only "if it is not there already" (PHB pp. 118-119).
+      || ((!offer.spellGrant || offer.spellGrant.book) && sources.some(source => source.spells.some(known =>
+        (!offer.spellGrant || known.inSpellbook === true) && (spell.spellId !== undefined && known.spellId !== undefined ? known.spellId === spell.spellId
+          : same(known.name, spell.name) && (!spell.source || !known.source || same(known.source, spell.source))))));
     // A line's level places it on a Level stop: a slot grant's is a spell rank, so its line carries none.
     const at = offer.spellGrant?.levelBasis === "slotLevel" ? undefined : offer.level;
     add("spell", detail, spell.name, { apply: { kind: "spell", spell: grant }, unticked, level: at, present });
@@ -545,6 +552,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   }
 
   for (const resource of metadata.resources ?? []) {
+    if (replaced.has(pcResourceGrant(resource.key)) || !inSelected(selected)(resource)) continue;
     const { capacity } = resource;
     const byClass = "by" in capacity && capacity.by === "classLevel";
     // A table resource that starts at a later level joins the plan then.

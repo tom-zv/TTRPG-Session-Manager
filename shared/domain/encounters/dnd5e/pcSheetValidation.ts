@@ -92,6 +92,7 @@ const poolId = matches(value => {
   if (generated) return localId(generated[1]);
   return isPcManualPoolId(value);
 }, "Expected a manual or generated pool ID.");
+const slotPoolId = matches(value => typeof value === "string" && localId(value) && /^(?:slot:[1-9]|pact:.+)$/.test(value), "Expected a spell slot pool ID.");
 const manualPoolId = matches(value => localId(value) && isPcManualPoolId(value), "Expected an unreserved manual pool ID.");
 const featureId = matches(value => localId(value) && isPcStructuredId(value), "Expected an unreserved feature ID.");
 const rowId = matches(value => typeof value === "string" && value.length <= PC_LIMITS.rowId
@@ -244,7 +245,9 @@ const recovery = taggedVariant<PcRecoveryRule["kind"]>("kind", {
   manual: object({ kind: choices("manual"), on: choices("dawn", "manual"), description: optional(longText), fromLevel }),
 });
 /** One limited-use resource of a catalog option. */
-export const checkPcCatalogResource = object<PcCatalogResource>({ key: id, label, capacity: capacityRule(), recovery: list(recovery) });
+export const checkPcCatalogResource = object<PcCatalogResource>({
+  key: id, label, capacity: capacityRule(), recovery: list(recovery), branch: optional(object({ groupId: id, alternativeId: id })),
+});
 const attackRoll = taggedVariant<PcAttack["roll"]["kind"]>("kind", {
   attack: object({ kind: choices("attack"), ability, proficient: flag, adjustment: optional(combatBonus), override: optional(combatBonus) }),
   save: object({ kind: choices("save"), ability, adjustment: optional(combatBonus), override: optional(combatTotal) }),
@@ -298,7 +301,7 @@ const build = object<PcBuild>({
     id: manualPoolId, label, capacity: amount, scaling: optional(capacityRule({ classId: optional(id) }, { sharers: optional(list(object({ classId: id, table: progressionTable }), PC_LIMITS.level)) })),
     source: origin, resourceKey: optional(id), recovery: list(recovery), pinned: optional(flag),
   })),
-  attacks: list(attack), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
+  attacks: list(attack), pactWeaponId: optional(id), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),
   jackOfAllTrades: optional(flag), proficiencyOverride: optional(integer(0, PC_LIMITS.proficiency)),
   initiative: optional(modifier),
   passivePerceptionOverride: optional(derivedOr(combatTotal)),
@@ -451,6 +454,7 @@ const commandFields = {
   setExhaustion: { level: integer(0, PC_LIMITS.exhaustion) }, setInspiration: { inspired: flag }, setXp: { xp: amount }, grantLevel: { level: integer(0, PC_LIMITS.level) },
   setPrepared: { ...spellIds, prepared: flag }, cast: { ...spellIds, payment }, rest: { rest },
   answerRecovery: { allowanceId: manualPoolId, accept: flag },
+  convertSlot: { poolId: manualPoolId, slotPoolId, gain: choices("points", "slot") },
   spendPool: { poolId, amount: positive }, restorePool: { poolId, amount: positive }, correctPool: { poolId, amount },
   addCoin: { coin, amount: positive }, spendCoin: { coin, amount: positive },
   consumeItem: { rowId, amount: positive },

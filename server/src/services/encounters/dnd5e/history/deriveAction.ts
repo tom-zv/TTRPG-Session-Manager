@@ -467,6 +467,9 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       write.add(command.type === "done" ? `reminderDone:${command.dueId}` : `reminder:${command.id}`);
       break;
     }
+    case "remindersPlanned":
+      event.values.plans.forEach((_plan, index) => write.add(`reminder:${scheduleOf(state).nextId + index}`));
+      break;
     case "remindersDue":
       // Neither the reminder nor a later Done: the turn can be taken back past an edit or an answer.
       for (const { id } of event.values.due) write.add(`reminderDue:${id}`);

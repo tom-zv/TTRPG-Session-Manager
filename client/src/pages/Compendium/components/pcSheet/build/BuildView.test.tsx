@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcInventoryRow, PcSheet, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
@@ -1219,6 +1219,69 @@ describe("07: independent feat picks are judged on the pending build", () => {
     await user.click(await stop.findByRole("button", { name: "Class talent" }));
     await user.click(stop.getByRole("button", { name: "Reset to standard" }));
     expect(stop.queryByText(/Prerequisite not met/)).not.toBeInTheDocument();
+  });
+});
+
+describe("changing a held species' own answers", () => {
+  const FROST: PcCatalogOptionDetail = {
+    id: 820, kind: "species", name: "Seasonfolk", source: "IRONVALE", origin: "homebrew", edition: "2014", references: [], sections: [],
+    metadata: { groups: [
+      { id: "season", label: "Season", alternatives: [{ id: "winter", label: "Winter", textOnly: true }, { id: "summer", label: "Summer" }] },
+      { id: "season-5", label: "Second season", level: 5, except: "season", alternatives: [{ id: "winter", label: "Winter", textOnly: true }, { id: "summer", label: "Summer", textOnly: true }] },
+    ] },
+    choices: [
+      { key: "trance", kind: "proficiency", label: "Trance", count: 2, values: ["Lute", "Drum", "Horn"].map(label => ({ value: `tool:${label.toLowerCase()}`, label, category: "tool", eligibility: "untrained" })) },
+      { key: "warmth", kind: "skill", label: "Warmth", count: 1, values: [{ value: "arcana", label: "Arcana" }], branch: { groupId: "season", alternativeId: "summer" } },
+      { key: "dc", kind: "ability", label: "Save DC", count: 1, values: [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }], context: "spellcasting" },
+    ],
+  };
+  const picked = (key: string, ...values: [string, string][]) => ({ key, selections: values.map(([value, label]) => ({ key: value, label })) });
+  const held = () => {
+    const base = own(runeguardTamsin);
+    return reprojectSheet(base, { build: {
+      ...base.build, training: { ...base.build.training, tools: ["Lute", "Drum"] },
+      spellSources: [{ id: "source-dc" as PcSpellSourceId, origin: pcCatalogOrigin(FROST), ability: "wis", spells: [] }],
+      species: { ...pcCatalogOrigin(FROST), applied: ["claim.tool:lute", "claim.tool:drum"],
+        choices: [picked("branch.season", ["winter", "Winter"]), picked("trance", ["tool:lute", "Lute"], ["tool:drum", "Drum"]), picked("dc", ["wis", "Wisdom"])] },
+    } });
+  };
+  const open = async (user: User) => {
+    const rendered = renderBuild({ sheet: held() }, [...runeguardCatalog(), FROST]);
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await user.click(screen.getByRole("button", { name: "Origin" }));
+    return { ...rendered, stop: within(await screen.findByRole("form", { name: "Origin" })) };
+  };
+
+  test("each reads done and opens on what is saved; the once-chosen ability stays, and a later level's question is not asked", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = await open(user);
+    expect(await stop.findByRole("button", { name: /Season/ })).toHaveAccessibleDescription(/Done Winter/);
+    expect(stop.queryByRole("button", { name: /Second season/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: /Save DC/ }));
+    expect(stop.queryByRole("button", { name: /^Intelligence/ })).toBeNull();
+    await user.click(stop.getByRole("button", { name: /Trance/ }));
+    expect(stop.getByRole("button", { name: /^Lute/ })).toHaveAttribute("aria-pressed", "true");
+    // Horn for Drum: the kept Lute is held by this same answer, and no reason to refuse it.
+    await user.click(stop.getByRole("button", { name: /^Drum/ }));
+    // Let go, it can be taken again.
+    expect(stop.getByRole("button", { name: /^Drum/ })).toBeEnabled();
+    await user.click(stop.getByRole("button", { name: /^Horn/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toMatchObject([{ optionId: FROST.id, selections: [picked("trance", ["tool:lute", "Lute"], ["tool:horn", "Horn"])] }]);
+    expect(recorder.saves[0].acquire?.[0].selections).toHaveLength(1);
+  });
+
+  test("another season asks its own question in turn, and both are sent", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder } = await open(user);
+    await user.click(await stop.findByRole("button", { name: /Season/ }));
+    await user.click(stop.getByRole("button", { name: /^Summer/ }));
+    await user.click(await stop.findByRole("button", { name: /Warmth/ }));
+    await user.click(stop.getByRole("button", { name: /^Arcana/ }));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire?.[0].selections).toEqual([picked("branch.season", ["summer", "Summer"]), picked("warmth", ["arcana", "Arcana"])]);
   });
 });
 

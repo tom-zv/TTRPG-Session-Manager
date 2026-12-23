@@ -4,6 +4,7 @@ import type { CompositionDefinition, CompositionDuplicate, CompositionEdit, Enco
 import type { SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import { inCampaign, readFailure, requestJson } from "src/api/request.js";
+import { useCreationReceipt, type CreationReceipt } from "./query/creationReceipt.js";
 import { LIBRARY_KEYS } from "./query/libraryKeys.js";
 
 const base = "/api/dnd5e/encounters/library";
@@ -17,7 +18,7 @@ export function useLibrary(userId: number, campaignId: number | null) {
   });
 }
 
-type Write = { campaignId: number | null } & (
+export type LibraryWrite = { campaignId: number | null } & (
   | { action: "create"; input: SaveRosterSelection | CompositionDefinition }
   | { action: "edit"; id: number; input: CompositionEdit }
   | { action: "duplicate"; id: number; input: CompositionDuplicate }
@@ -26,20 +27,24 @@ type Write = { campaignId: number | null } & (
 
 const beginWrite = overlappingWrites();
 
+/** The server answered and wrote nothing. Any other failure leaves open whether it did. */
+export class LibraryRefusal extends Error {}
+
 export function useLibraryWrite() {
   const client = useQueryClient();
   return useMutation({
     onMutate: command => command.action === "create" ? undefined : beginWrite(client, command.id),
-    mutationFn: (command: Write) => {
+    mutationFn: (command: LibraryWrite) => {
       const { campaignId, action, input } = command;
       const path = action === "create" ? base : base + "/" + command.id + (action === "duplicate" ? "/duplicate" : "");
       const method = action === "delete" ? "DELETE" : action === "edit" ? "PUT" : "POST";
-      return requestJson<EncounterComposition | undefined>(inCampaign(path, campaignId), "Could not save composition.",
+      return requestJson<EncounterComposition | undefined>(inCampaign(path, campaignId), "Could not save the library entry.",
         { method, body: JSON.stringify(input) }, async (response, fallback) => {
           const { message, body } = await readFailure(response, fallback);
           const revision = typeof body.revision === "number" ? " Current revision " + body.revision + "." : "";
-          return new Error(response.status === 409 ? "Conflict. " + message + revision + " Your draft is still here."
-            : response.status === 404 ? "Composition or reference unavailable in this scope." : message);
+          const Failure = response.status < 500 ? LibraryRefusal : Error;
+          return new Failure(response.status === 409 ? "Conflict. " + message + revision + " Your draft is still here."
+            : response.status === 404 ? "Library entry or reference unavailable in this scope." : message);
         });
     },
     onSettled: (_data, _error, _command, pending) => {
@@ -49,40 +54,15 @@ export function useLibraryWrite() {
   });
 }
 
-// Keep only the reviewed identities across navigation. A lost POST response has no
-// encounter ID. In that case the GM must choose from the refreshed campaign list.
-export type PendingComposition = Pick<EncounterComposition, "id" | "revision"> & { encounterId?: number; creating?: boolean };
-
-function readPending(key: string): PendingComposition | null {
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    if (value && typeof value === "object" && "id" in value && "revision" in value &&
-      Number.isSafeInteger(value.id) && Number.isSafeInteger(value.revision) &&
-      (!("encounterId" in value) || Number.isSafeInteger(value.encounterId))) return value as PendingComposition;
-  } catch { /* Session storage can be disabled. */ }
-  return null;
+/** A creation from a library entry. It keeps only the reviewed identity, so the board receives what the GM saw.
+ * Receipts from before `name` still open. */
+export interface PendingComposition extends Pick<EncounterComposition, "id" | "revision">, CreationReceipt {
+  name?: string;
 }
 
 export function usePendingComposition(userId: number, campaignId: number) {
-  const client = useQueryClient();
-  const queryKey = LIBRARY_KEYS.pending(userId, campaignId);
-  const key = queryKey.join(".");
-  const { data } = useQuery({
-    queryKey, queryFn: skipToken, initialData: () => readPending(key), gcTime: Infinity,
-  });
-  // Each transition owns the exact cached object, even across remounts. Choosing
-  // an ID or starting over retires callbacks for earlier uses of the same revision.
-  function remember(next: PendingComposition | null, expected = data) {
-    if (client.getQueryData(queryKey) !== expected) return false;
-    client.setQueryData(queryKey, next);
-    try {
-      // After a page reload there is no longer a POST to wait for.
-      if (next) sessionStorage.setItem(key, JSON.stringify({ id: next.id, revision: next.revision, encounterId: next.encounterId }));
-      else sessionStorage.removeItem(key);
-    } catch { /* The query cache still covers this visit. */ }
-    return true;
-  }
-  return { pending: data, remember };
+  return useCreationReceipt<PendingComposition>(LIBRARY_KEYS.pending(userId, campaignId),
+    value => "id" in value && "revision" in value && Number.isSafeInteger(value.id) && Number.isSafeInteger(value.revision));
 }
 
 const beginNotesWrite = overlappingWrites();

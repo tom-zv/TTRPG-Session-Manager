@@ -10,7 +10,7 @@ import type { EffectAccess } from "./effectService.js";
 const LOCAL_SOURCE = /^local:(spell|item|option|entity):([1-9]\d*)$/;
 
 const canReadSource: NonNullable<EffectAccess["canReadSource"]> = async (db, viewer, source, binding) => {
-  // A player can open their personal library without selecting a campaign, but
+  // A player can open their own homebrew without selecting a campaign, but
   // no Compendium read is authorized until they select one.
   const { campaignId, isGm } = viewer;
   if (campaignId === null && !isGm) return false;

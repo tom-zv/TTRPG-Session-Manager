@@ -5,10 +5,10 @@ import type {
 /** Every metadata field the editor knows. They sit beside the option's own fields in the draft. */
 const METADATA_KEYS = [
   "hitDie", "savingThrows", "startingProficiencies", "multiclassProficiencies", "proficiencies", "abilityIncreases",
-  "subclassEntryLevel", "sizes", "speeds", "senses", "spellSuggestions", "spellLists", "equipmentSuggestions", "spellcastingAbility",
-  "spellcasting", "resources", "primaryAbilities", "groups", "replacesParentGrants", "defenses", "senseEffects",
-  "walkingSpeeds", "speedRestrictions", "speedBonus", "weaponRules", "unarmedRules", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "attunementLimit", "arcaneRecovery",
-  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "mediumArmorDexterity", "sizeByLevel", "featureDice", "owes", "grantedPackages",
+  "subclassEntryLevel", "sizes", "speeds", "speedBranches", "senses", "spellSuggestions", "spellLists", "equipmentSuggestions", "spellcastingAbility",
+  "spellcasting", "spellChanges", "resources", "primaryAbilities", "groups", "replacesParentGrants", "defenses", "senseEffects",
+  "walkingSpeeds", "speedRestrictions", "speedBonus", "weaponRules", "unarmedRules", "unarmedBranches", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "attunementLimit", "arcaneRecovery",
+  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "mediumArmorDexterity", "sizeByLevel", "featureDice", "attacksByLevel", "pactWeaponAttacks", "slotConversion", "owes", "grantedPackages",
   "multiclassRequirements", "requiredSpecies",
 ] as const satisfies readonly (keyof PcCatalogMetadata)[];
 // Fails to compile when the contract gains a metadata field this editor does not carry.
@@ -76,9 +76,10 @@ export const isFilledRow = (row: PcCatalogSectionInput | PcCatalogEquipmentSugge
 
 const filled = <Row extends PcCatalogSectionInput | PcCatalogEquipmentSuggestion>(rows: Row[]): Row[] => rows.filter(isFilledRow);
 
-/** The write body. Blank rows and absent fields stay out of it, and so does the armor rule of a speed that was cleared. */
+/** The write body. Blank rows and absent fields stay out of it, and so do the armor rule and the alternative of a speed that was cleared. */
 export function draftToInput({ extraMetadata, ...draft }: OptionDraft): PcCatalogOptionInput {
-  const { sections, prerequisites, spellSuggestions, equipmentSuggestions, speeds, speedRestrictions } = draft;
+  const { sections, prerequisites, spellSuggestions, equipmentSuggestions, speeds, speedRestrictions, speedBranches } = draft;
+  const branched = Object.entries(speedBranches ?? {}).filter(([mode]) => speeds?.[mode] !== undefined);
   const restricted = speedRestrictions?.filter(({ mode }) => speeds?.[mode] !== undefined);
   const fields = {
     ...draft,
@@ -87,6 +88,7 @@ export function draftToInput({ extraMetadata, ...draft }: OptionDraft): PcCatalo
     spellSuggestions: spellSuggestions && filled(spellSuggestions),
     equipmentSuggestions: equipmentSuggestions && filled(equipmentSuggestions),
     speedRestrictions: restricted?.length ? restricted : undefined,
+    speedBranches: branched.length ? Object.fromEntries(branched) : undefined,
   };
   const metadata: Record<string, unknown> = { ...extraMetadata };
   const input: Record<string, unknown> = {};

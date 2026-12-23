@@ -7,25 +7,27 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcFitsFamily, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
   pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, type PcAcquireContext, type PcTrainingOwner,
-  pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers,
+  pcLinksOwnOrigin, pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, isPcOwnershipMark, pcClaimedTraining, pcPriorTraining, pcTrainingMark,
   pcGrantMarks, pcUnownedLines, pcLineMark, pcWithOwnershipMarks, pcWithReleasedLines, PC_ASIDE_MARK, pcAsideMark,
   pcAsideOf, pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithCarriedRanks,
   PC_OWN_MARK, pcLineOwnership, pcWithOwnMarks,
-  pcWithoutOwnerMarks, PC_RANK_MARK,
+  pcWithoutOwnerMarks, PC_RANK_MARK, fixedLineKey,
 } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { pcSettledOriginTexts, pcWithoutLostOriginTexts, type PcTextOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import {
-  pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcReplacedByCustom, pcSelectedBranches,
+  pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcHeldElsewhere, pcReplacedByCustom, pcSelectedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
-import { pcLineageChain, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
+import { PC_SPECIES_SPELLS, pcLineageChain, pcParentGrants, pcResourceGrant, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
   pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
 } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
@@ -387,7 +389,7 @@ export class BuildResolver {
    * its removal gives back its points even when the campaign hides it now (14b-R12). Read only to reconcile an owner the
    * character holds, never to assign it, and never sent to the viewer.
    */
-  private ownedDetail(optionId: number): Promise<PcCatalogOptionDetail | null> {
+  ownedDetail(optionId: number): Promise<PcCatalogOptionDetail | null> {
     let found = this.owned.get(optionId);
     if (!found) {
       found = readPcCatalogOption({ campaignId: this.viewer.campaignId, optionId, includeHidden: true }, this.connection);
@@ -461,6 +463,11 @@ export class BuildResolver {
     const detail = await this.option(optionId);
     if (!detail || (kinds && !kinds.includes(detail.kind))) throw buildIssue(path, "The option is not available.");
     return detail;
+  }
+
+  /** The classes whose subclasses the class also offers. */
+  private async lenders(classOptionId: number): Promise<number[]> {
+    return pcSubclassLenders((await this.ownedDetail(classOptionId))?.references);
   }
 
   /** Whether this viewer's sheet leaves out a held link to the option. */
@@ -788,7 +795,7 @@ export class BuildResolver {
           }
           if (isPcBookChoice(definition)) {
             const list = entry?.origin.catalogId;
-            if (!entry || !list || entry.subclass?.catalogId !== owner.id || owner.parent?.id !== list
+            if (!entry || !list || entry.subclass?.catalogId !== owner.id || !owner.parent || !pcTakesSubclass(list, await this.lenders(list), owner.parent.id)
               || !pcBookRankFits(entry, definition, found.spell.level)
               || !(await fetchListOptionIds(this.connection, { isGm: false, campaignId: this.viewer.campaignId }, { spellId: found.spell.id })).includes(list)) {
               throw issue(`selections.${s}.spellId`, "The spell is not available for this class award.");
@@ -895,8 +902,9 @@ export class BuildResolver {
       : {
         ...withoutSourceText(feature),
         name: detail.name,
-        // A direct Compendium add can have no acquire request of its own.
-        source: pcWithFeatureMarks(detail.kind === "lineage" ? withEqualWalkMark(originOf(detail), detail, entity) : originOf(detail), detail),
+        // A direct Compendium add can have no acquire request of its own. The build's own species or background keeps its
+        // effects itself, so an entry with its text takes none.
+        source: pcLinksOwnOrigin(build, detail.id) ? originOf(detail) : pcWithFeatureMarks(detail.kind === "lineage" ? withEqualWalkMark(originOf(detail), detail, entity) : originOf(detail), detail),
         paragraphs: sectionParagraphs(detail),
         choices: resolved,
       };
@@ -1281,6 +1289,16 @@ export class BuildResolver {
         const at = request.selections.findIndex(answer => answer.key === selections![stray].key);
         throw issue(`selections.${at}.key`, "Choose this option's package first.");
       }
+      // A question asked at a later level is not answered yet, and two questions with one list never take the same answer.
+      const total = Math.max(1, build.classes.reduce((sum, candidate) => sum + candidate.level, 0));
+      for (const [at, answer] of selections.entries()) {
+        const group = option.metadata.groups?.find(candidate => answer.key === `branch.${candidate.id}`);
+        const picked = answer.selections[0]?.key;
+        if (!group || picked === undefined || stored.some(old => old.key === answer.key && old.selections[0]?.key === picked)) continue;
+        const reached = CLASS_OPTION_KINDS.includes(option.kind) ? request.classLevel ?? entry?.level ?? total : total;
+        if (group.level !== undefined && group.level > reached) throw issue(`selections.${at}.key`, `The character answers this at level ${group.level}.`);
+        if (pcHeldElsewhere(option, group.id, selected).has(picked)) throw issue(`selections.${at}.selections.0.key`, "Another choice of this option already has this answer.");
+      }
       // Two requests of one save may not select different alternatives of a group (14b-R4); the same one again is fine.
       for (const [groupId, alternativeId] of selected) {
         const answered = selections.some(answer => answer.key === `branch.${groupId}`);
@@ -1423,8 +1441,10 @@ export class BuildResolver {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
       if (feature?.classId && classId && feature.classId !== classId) throw issue("classId", "Choose the feature's owning class.");
       const caster = build.classes.find(candidate => candidate.id === (feature?.classId ?? classId));
+      const casterId = caster?.origin.catalogId;
+      const lenders = option.kind === "subclass" && casterId !== undefined ? await this.lenders(casterId) : [];
       if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
-        && option.parent.id !== caster.origin.catalogId && option.parent.id !== caster.subclass?.catalogId) {
+        && !(casterId !== undefined && pcTakesSubclass(casterId, lenders, option.parent.id)) && option.parent.id !== caster.subclass?.catalogId) {
         throw issue("classId", "This spell grant belongs to another class.");
       }
     }
@@ -1681,13 +1701,15 @@ export class BuildResolver {
    */
   async released(stored: PcBuild | null, build: PcBuild): Promise<PcBuild> {
     if (!stored) return build;
-    // Only an owner the save dropped, relinked, answered differently or lowered releases anything: a manual edit that
+    // Only an owner the save dropped, relinked, answered differently, lowered or replaced a grant of releases anything: a manual edit that
     // changes what a held owner's plan offers (its substitute's trigger) takes nothing else away.
     const now = pcTrainingOwners(build);
+    const replaced = (owner: PcTrainingOwner) => (owner.origin.applied ?? []).flatMap(mark => replacedMark(mark)?.id ?? []).sort();
     const changed = (owner: PcTrainingOwner) => {
       const next = now.find(candidate => candidate.ref === owner.ref);
       const level = (b: PcBuild) => owner.classId === undefined ? undefined : b.classes.find(entry => entry.id === owner.classId)?.level;
-      return !next || next.origin.catalogId !== owner.origin.catalogId || !samePcJson(next.selections, owner.selections) || level(build) !== level(stored);
+      return !next || next.origin.catalogId !== owner.origin.catalogId || !samePcJson(next.selections, owner.selections) || level(build) !== level(stored)
+        || !samePcJson(replaced(next), replaced(owner));
     };
     if (!pcTrainingOwners(stored).some(changed)) return build;
     const [was, claims] = [await this.claimsOf(stored, changed), await this.claimsOf(build)];
@@ -1874,7 +1896,47 @@ export class BuildResolver {
       if (lineage) options.set(id, lineage);
     }
     const chain = pcLineageChain(species, ids, options);
-    return chain.known ? pcWithLineageReplacement(state, species, chain.details) : state;
+    if (!chain.known) return state;
+    return pcWithLineageReplacement(await this.withReturnedPackages(state, species, chain.details), species, chain.details);
+  }
+
+  /**
+   * The build with one copy of its species' and background's printed text (`pcSettledOriginTexts`), as the players of the
+   * campaign read it. Which lineage is held is judged with every target, hidden ones included: none is offered or named.
+   */
+  async originTexts(build: PcBuild, stored: PcBuild | null, updated?: PcTextOrigin): Promise<PcBuild> {
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const origin of [build.species, build.background]) {
+      const held = origin?.catalogId === undefined ? null : await this.ownedDetail(origin.catalogId);
+      if (held) options.set(held.id, { ...held, sections: (await this.option(held.id))?.sections ?? [] });
+    }
+    return pcSettledOriginTexts(stored, build, options, { newId: () => `feature-${randomUUID()}` as PcFeature["id"], updated });
+  }
+
+  /**
+   * `state` with the species' spells, counters and fixed training its marks say were replaced and its `lineages` no longer replace, given
+   * back as an acquisition of the species adds them. The save that took the lineage off cannot name them itself when the
+   * lineage is hidden from the player.
+   */
+  private async withReturnedPackages(
+    state: { build: PcBuild; entity: PcAcquireEntity }, species: PcCatalogOptionDetail, lineages: readonly PcCatalogOptionDetail[],
+  ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const now = new Set(lineages.flatMap(lineage => lineage.metadata.replacesParentGrants ?? []));
+    const back = new Set((state.build.species?.applied ?? []).flatMap(mark => replacedMark(mark)?.id ?? []).filter(id => !now.has(id)));
+    const { lines } = resolveAcquirePlan(species, {
+      build: state.build, entity: state.entity, characterLevel: Math.max(1, pcTotalLevel(state.build)),
+      selections: state.build.species?.choices ?? [], options: new Map(lineages.map(lineage => [lineage.id, lineage])),
+    });
+    const training = new Set(pcParentGrants(species).proficiencies.filter(({ id }) => back.has(id)).map(({ entry }) => fixedLineKey(species, entry)));
+    const keys: string[] = [];
+    for (const { key, kind, apply, alreadyPresent } of lines) {
+      if (!apply || alreadyPresent) continue;
+      // A spell the campaign hides or no longer has stays out: it must not refuse the save.
+      const returns = training.has(key) || (apply.kind === "pool" ? back.has(pcResourceGrant(apply.resource.key))
+        : back.has(PC_SPECIES_SPELLS) && (kind === "spellSource" || (apply.kind === "spell" && await this.grantSpell(species, apply.spell) !== null)));
+      if (returns) keys.push(key);
+    }
+    return keys.length > 0 ? this.acquire(state, { optionId: species.id, keys }, "build.species") : state;
   }
 
   /** The answers the stored character holds for this option at this owner: none outside a build save or for a new owner. */
@@ -1961,6 +2023,8 @@ export class BuildResolver {
       pools,
     };
     if (stored) {
+      // First, so the text of an origin that went is never read as an owner of what that origin gave.
+      resolved = pcWithoutLostOriginTexts(stored, resolved);
       // Restore the player's unchanged links first. Before stripping a lost choice link or
       // detaching a removed class, settle only actual awards the player could not resolve.
       const hidden = new Set(stored.features.filter(({ id, source, from }) => source.catalogId !== undefined

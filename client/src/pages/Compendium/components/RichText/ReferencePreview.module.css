@@ -81,3 +81,16 @@
 .pinned header {
   padding-right: 1.5rem;
 }
+
+@media (pointer: coarse) {
+  .closeButton {
+    top: -0.7rem;
+    right: -0.8rem;
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .pinned header {
+    padding-right: 2.25rem;
+  }
+}

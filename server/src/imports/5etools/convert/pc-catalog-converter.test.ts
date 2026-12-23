@@ -2705,7 +2705,7 @@ describe("keyed feature benefits (15)", () => {
 
   test("15-R4: every fixed training grant of the keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
     const records = Object.entries(FEATURE_BENEFITS);
-    expect(records).toHaveLength(212);
+    expect(records).toHaveLength(275);
     const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
     expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
     // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
@@ -3704,6 +3704,8 @@ describe("catalog vitals by reviewed identity (catalog-vitals 02, design §7)", 
       "feat:defense|xphb": bonus("body", 1),
       "optionalFeature:defense|phb": bonus("body", 1),
       "subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge": bonus("heavy", 1),
+      // GGR p20, Carapace: one answer of the level 5 question.
+      "species:simic hybrid|ggr": { armorBonus: { when: "notHeavy", amount: 1, branch: { groupId: "enhancement-5", alternativeId: "carapace" } } },
       "species:verdan|ai": { sizeByLevel: [{ level: 1, size: "small" }, { level: 5, size: "medium" }] },
     });
     rows.forEach(({ key, kind, name, content: { metadata, choices } }) =>
@@ -4320,7 +4322,8 @@ describe("features learned together and Custom Lineage's single feat", () => {
     test(`${name} (${uid}) retains every ability in order without a reminder`, () => {
       const { row, warnings } = convert(example);
       expect(warnings).toEqual([]);
-      expect(row.content.choices).toEqual([]);
+      // Genie's Vessel asks what the object is; an answer not on its table is typed.
+      expect(row.content.choices.filter(choice => !choice.branch)).toEqual([]);
       expect(row.references.filter(ref => ref.relation === "feature").map(ref => ref.target.key))
         .toEqual(children.map(child => "subclassFeature:" + [child, uid, row.source].join("|").toLowerCase()));
     });
@@ -4365,20 +4368,16 @@ describe("features learned together and Custom Lineage's single feat", () => {
     expect(unsupported.filter(issue => issue.message.includes("unsupported feat")).map(issue => issue.label)).toEqual(["species:human|phb"]);
   });
 
-  test("partial, divergent or unrelated versions do not take grants from their parent", () => {
-    for (const race of [
-      { ...custom, _versions: [dark] },
-      { ...custom, _versions: [dark, { name: skill.name, source: skill.source }] },
-      { ...custom, _versions: [{ ...dark, name: "Another version" }, skill] },
-      { ...custom, _versions: [dark, { ...skill, skillProficiencies: [{ any: 2 }] }] },
-      { ...custom, skillProficiencies: [{ any: 2 }] },
-      { ...custom, darkvision: 90 },
-      { ...custom, source: "PHB" },
-    ]) {
-      const { rows } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [race] } }, all);
+  test("the parent keeps a trait that no version clears", () => {
+    for (const [versions, senses, asked] of [
+      [[dark, { ...skill, darkvision: 90 }], { darkvision: 60 }, false],
+      [[skill, { ...dark, skillProficiencies: [{ any: 2 }] }], undefined, true],
+      [[{ name: dark.name, source: "TCE" }, { name: skill.name, source: "TCE" }], { darkvision: 60 }, true],
+    ] as const) {
+      const { rows } = buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), races: { race: [{ ...custom, _versions: versions }] } }, all);
       const parent = byName(rows, "Custom Lineage");
-      expect(parent.content.metadata.senses).toEqual({ darkvision: race.darkvision });
-      expect(parent.content.choices.find(choice => choice.key === "skill-1")).toMatchObject({ count: race.skillProficiencies[0].any });
+      expect(parent.content.metadata.senses).toEqual(senses);
+      expect(parent.content.choices.some(choice => choice.key === "skill-1")).toBe(asked);
     }
   });
 

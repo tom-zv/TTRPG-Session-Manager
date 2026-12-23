@@ -4,8 +4,9 @@ import type {
   PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  isPcOriginKind, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickAncestors, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
+  isPcOriginKind, isPcOriginText, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickAncestors, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
 } from "./pcAcquire/origins.js";
+import { pcOwnOriginText } from "./pcAcquire/originText.js";
 import {
   PC_AWARD_MARK, isPcPriorMarkOf, pcPickedSpeedMark, pcClaimedTraining, pcLineOwnership, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
 } from "./pcAcquire/marks.js";
@@ -14,10 +15,10 @@ import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
 import { pcAnsweredIncreases } from "./pcAcquire/scores.js";
 import { pcSupersededIncreases } from "./pcAcquire/savedIncreases.js";
 import {
-  pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, sensePattern,
+  branchOfSpeed, pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, sensePattern,
 } from "./pcAcquire/traits.js";
 import { resolveAcquirePlan } from "./pcAcquire/plan.js";
-import { PC_BRANCH_CHOICE } from "./pcAcquire/branches.js";
+import { PC_BRANCH_CHOICE, pcBranchChoices, pcDisplacedPools, pcSelectedBranches } from "./pcAcquire/branches.js";
 import { detachRemovedClasses, withoutFeature } from "./pcAcquire/refresh.js";
 import { pcOtherGrants, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
@@ -25,6 +26,7 @@ import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
+import { pcPlainMark } from "./pcBranchMarks.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
 
@@ -179,7 +181,10 @@ export function resolveChangePlan(
       }
       draft.build = next;
       if (old && change.kind === "background") dropBackgroundCustom(draft, old);
-      if (old) dropOrigin(draft, old, change.kind);
+      if (old) {
+        if (!draft.retakenBackground) dropOriginText(draft, old);
+        dropOrigin(draft, old, change.kind);
+      }
       break;
     }
     case "removeLevels": {
@@ -205,6 +210,11 @@ export function resolveChangePlan(
       // A feat that stays loses only the mastery picks of its awards above the new character level (06-R6).
       draft.build = { ...draft.build, features: draft.build.features.map(feature => feature.source.catalogId === undefined ? feature
         : pcFeatureMasteryThroughLevel(feature, draft.options.get(feature.source.catalogId), total)) };
+      const species = pcSpeciesThroughLevel(build, draft.options.get(build.species?.catalogId ?? -1), total);
+      if (species !== build) {
+        draft.build = { ...draft.build, species: species.species };
+        build.pools.filter(pool => !species.pools.includes(pool)).forEach(pool => draft.gonePools.add(pool.id));
+      }
       for (const pool of build.pools) {
         const { scaling } = pool;
         if (pool.resourceKey !== undefined && scaling?.kind === "table" && scaling.by === "characterLevel"
@@ -301,9 +311,10 @@ export function answersThroughLevel(origin: PcBuildOrigin, option: PcCatalogOpti
   if (origin.catalogId === undefined) return origin;
   // A hidden or reimported subclass can lack its old question. Its accepted book marks still know the award level.
   const books = pcSpellMarks(origin).filter(mark => mark.line === "book");
+  const groups = new Map(option?.metadata.groups?.map(group => [group.id, group.level]));
   const above = [
     ...origin.choices.filter(answer => books.some(mark => mark.choice === pcSpellKey(answer.key) && mark.level > level)),
-    ...(option?.choices ?? []).filter(choice => choice.level !== undefined && choice.level > level
+    ...[...option?.choices ?? [], ...option ? pcBranchChoices(option) : []].filter(choice => (choice.level ?? groups.get(choice.branch?.groupId ?? "") ?? 0) > level
       && !books.some(mark => mark.choice === pcSpellKey(choice.key))),
   ];
   if (!above.length) return origin;
@@ -313,6 +324,19 @@ export function answersThroughLevel(origin: PcBuildOrigin, option: PcCatalogOpti
   const applied = origin.applied?.filter(mark => !above.some(choice => mark.startsWith(`choice.${choice.key}.`) || mark === pcMasteryMark(choice.key))
     && !isPcPriorMarkOf(mark, keys));
   return withApplied({ ...origin, choices }, applied ?? []);
+}
+
+/**
+ * A species at a lowered character level, never below 1, as it is held without a class too: without the answers asked above it and the uses those gave. The effects they
+ * marked go when the traits are settled (`pcReconcileTraits`).
+ */
+export function pcSpeciesThroughLevel(build: PcBuild, option: PcCatalogOptionDetail | undefined, total: number): PcBuild {
+  const { species } = build;
+  if (!species || !option || species.catalogId !== option.id) return build;
+  const kept = answersThroughLevel(species, option, Math.max(1, total));
+  if (kept === species) return build;
+  const gone = new Set<string>(pcDisplacedPools(build, "species", option, pcSelectedBranches(option, kept.choices ?? [])).map(pool => pool.id));
+  return withoutPoolLinks({ ...build, species: kept, pools: build.pools.filter(pool => !gone.has(pool.id)) }, gone);
 }
 
 /** A class loses its top `count` levels: what arrived at them goes, and its subclass when it arrived above them. */
@@ -780,6 +804,18 @@ export function pcWithMovedOutsidePicks(stored: PcBuild, next: PcBuild): PcBuild
   return moveOutsidePicks(stored, moves) ?? stored;
 }
 
+/** The entry that shows a species' or background's text goes with it. One the player changed stays, as text of their own. */
+function dropOriginText(draft: Draft, origin: PcOrigin) {
+  const { build } = draft.input;
+  for (const feature of build.features) {
+    if (feature.source.catalogId !== origin.catalogId || !isPcOriginText(build, feature)) continue;
+    if (feature.sourceParagraphs) {
+      hold(draft, feature, "customText");
+      draft.build = { ...draft.build, features: draft.build.features.map(entry => entry === feature ? pcOwnOriginText(feature) : entry) };
+    } else draft.goneFeatures.add(feature.id);
+  }
+}
+
 /**
  * An answer's own things go: its ability increases, the features its option granted (the player's own
  * text and features stay), the spells it added to its class's list, and its uses and spell lists.
@@ -1035,7 +1071,7 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     if (origin && draft.goneOrigins.has(origin) === removed) read(origin);
   }
   for (const feature of build.features) {
-    if (draft.goneFeatures.has(feature.id) === removed) read(feature.source, feature.classId, feature);
+    if (draft.goneFeatures.has(feature.id) === removed && !isPcOriginText(build, feature)) read(feature.source, feature.classId, feature);
   }
   return { skills, expertise, saves, toolExpertise, lists, incomplete, origins };
 }
@@ -1467,7 +1503,7 @@ function remainingSpeeds(draft: Draft, build: PcBuild): Set<string> | undefined 
     if (catalogId === undefined) continue;
     const option = draft.options.get(catalogId);
     if (!option) return undefined;
-    Object.keys(option.metadata.speeds ?? {}).forEach(mode => named.add(mode.toLowerCase()));
+    Object.keys(option.metadata.speeds ?? {}).filter(mode => !branchOfSpeed(option, mode)).forEach(mode => named.add(mode.toLowerCase()));
   }
   return named;
 }
@@ -1478,12 +1514,13 @@ function remainingSpeeds(draft: Draft, build: PcBuild): Set<string> | undefined 
  */
 function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity, unknown: boolean): { speeds: PcChangeEntity["speeds"]; removes: PcChangeRemoval[] } {
   const { entity } = draft.input;
-  const speeds = { ...entity.speeds };
+  const speeds = { ...(unknown ? entity : settled).speeds };
   const removes: PcChangeRemoval[] = [];
   const remaining = draft.goneDetails.some(option => option.metadata.speeds) ? remainingSpeeds(draft, build) : undefined;
   const seen = new Set<string>();
   for (const option of draft.goneDetails) {
     for (const [mode, distance] of Object.entries(option.metadata.speeds ?? {})) {
+      if (branchOfSpeed(option, mode)) continue;
       const current = speeds[mode];
       const given = draft.gonePicks.get(option);
       if (given && !given.includes(pcPickedSpeedMark(mode, distance))) continue;
@@ -1506,6 +1543,14 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
   const lost = pcAcceptedTraits(draft.input.build, build);
   const stillGranted = pcAcceptedTraits(build);
   for (const grant of lost) {
+    if (grant.kind === "speed") {
+      const { mode } = grant;
+      if (seen.has(`speed:${mode}`) || entity.speeds[mode] === undefined) continue;
+      seen.add(`speed:${mode}`);
+      const rows = unknown ? draft.pending : speeds[mode] === entity.speeds[mode] ? draft.keeps : removes;
+      rows.push({ what: "speed", id: mode, label: `${titleCase(mode)} speed ${entity.speeds[mode]} ft.` });
+      continue;
+    }
     if (grant.kind === "defense") {
       const id = `${grant.category}:${grant.value}`;
       const label = pcTraitLabel(grant);
@@ -1539,7 +1584,7 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
 function walkingOwners(build: PcBuild, mode: string): number {
   const mark = pcEffectMark("walking", mode);
   return [...build.classes.flatMap(entry => [entry.origin, entry.subclass]), build.species, build.background, ...build.features.map(feature => feature.source)]
-    .filter(origin => origin?.applied?.some(held => held === mark || held.startsWith(`${mark}/`))).length;
+    .filter(origin => origin?.applied?.map(pcPlainMark).some(held => held === mark || held.startsWith(`${mark}/`))).length;
 }
 
 /** The player's attacks stay. One drawn with a removed feature loses the link; one rolled with a removed spell keeps its name as text. */

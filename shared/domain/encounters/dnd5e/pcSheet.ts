@@ -1,3 +1,4 @@
+import { pcBranchedMark, pcPlainMark } from "./pcBranchMarks.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
@@ -7,6 +8,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights } from "./pcSpellGrants.js";
+import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
@@ -14,6 +16,7 @@ import {
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
+import { pcCreatedSlots, withoutLostCreatedSlots } from "./pcSlotConversion.js";
 import {
   pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
@@ -141,6 +144,7 @@ export function pcActiveRecovery(pool: PcPoolDefinition, classes: PcBuild["class
 
 function buildPools(
   build: PcBuild, manualCapacity: (pool: PcPoolDefinition) => number = pool => pool.capacity,
+  createdSlots: ReadonlyMap<number, number> = new Map(),
 ): { pools: Omit<PcPoolView, "spent" | "current">[]; effectiveCasterLevel: number } {
   const pools: Omit<PcPoolView, "spent" | "current">[] = build.pools
     .map(pool => ({ ...pool, recovery: pcActiveRecovery(pool, build.classes), capacity: manualCapacity(pool), kind: "manual" }));
@@ -160,13 +164,16 @@ function buildPools(
   }
 
   const { slots, only, effectiveCasterLevel } = spellcastingSlots(build.classes);
-  slots.forEach((capacity, index) => {
+  // A created slot can be of a level the class table does not reach yet.
+  for (let level = 1; level <= Math.max(slots.length, ...createdSlots.keys()); level++) {
+    const created = createdSlots.get(level) ?? 0;
+    const capacity = (slots[level - 1] ?? 0) + created;
     // A custom table can skip spell levels.
     if (capacity > 0) pools.push({
-      id: `slot:${index + 1}`, label: `Level ${index + 1} spell slots`, kind: "slot",
-      slotLevel: index + 1, capacity, source: only?.origin ?? { name: "Spellcasting" }, recovery: [...long],
+      id: `slot:${level}`, label: `Level ${level} spell slots`, kind: "slot", slotLevel: level, capacity,
+      ...(created ? { created } : {}), source: only?.origin ?? { name: "Spellcasting" }, recovery: [...long],
     });
-  });
+  }
 
   // Acquired features remain displayable even when rules also supply a built-in tracker.
   for (const entry of build.classes) {
@@ -183,6 +190,17 @@ function buildPools(
 function sourceSpellLevel(entry: PcClass | undefined): number {
   return entry ? classCasting(entry).maxSpellLevel : 9;
 }
+
+/** The question a species asks for the ability of a save DC alone (Kender's Taunt). */
+export const PC_SAVE_DC_ABILITY = "save-dc-ability";
+
+/**
+ * Whether the source holds that ability, which is no spellcasting ability. Told by the species' answer, which a viewer the species
+ * is hidden from still reads: both links are gone for them, so the name matches instead.
+ */
+export const pcIsSaveDcSource = ({ species }: Pick<PcBuild, "species">, { classId, featureId, origin }: PcSpellSource): boolean =>
+  classId === undefined && featureId === undefined && species !== undefined && !!species.choices?.some(answer => answer.key === PC_SAVE_DC_ABILITY)
+  && origin.catalogId === species.catalogId && (origin.catalogId !== undefined || origin.name === species.name);
 
 function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: { attack: number; dc: number }): PcSpellView[] {
   let grantRights: ReturnType<typeof pcSpellRights> | undefined;
@@ -334,7 +352,7 @@ export function calculatePcSheet(
     attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
   };
   const spells = spellViews(build, play, modifiers, proficiency, itemCasting);
-  const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.map(source => source.ability)]
+  const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
     .flatMap(ability => ability === undefined ? [] : [modifiers[ability]]);
   const itemCast = proficiency + (castingAbilities.length > 0 ? Math.max(...castingAbilities) : 0);
   const spellPreparation = build.spellSources.map(source => {
@@ -350,7 +368,7 @@ export function calculatePcSheet(
       ...(casting?.knowsSpells ? { known: true as const } : {}),
     };
   });
-  const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, context));
+  const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, context), pcCreatedSlots(build, play));
   const poolViews = [...pools, ...itemSpellPools(itemSpells)].map(pool => {
     if (poolUnlimited(pool, context)) return { ...pool, spent: 0, current: pool.capacity, unlimited: true as const };
     const spent = pcPoolUsed(play.spent, pool);
@@ -371,6 +389,7 @@ export function calculatePcSheet(
     attacks: deriveAttacks([...build.attacks, ...unarmedAttacks], modifiers, proficiency, spells, cantripMultiplier),
     suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules), modifiers, proficiency, spells, cantripMultiplier)
       .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
+    ...pcAttacksPerAction(build, items),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, items, itemModifiers, ownShield > 0),
@@ -396,10 +415,12 @@ export function calculatePcSheet(
  * a rule for the attacks of equipped weapons is `effect.weapon=<id>` (`PC_WEAPON_RULES`), once however many owners hold it;
  * an unarmed strike or natural attack is `effect.unarmed=<id>` (`PC_UNARMED_RULES`), whose die can follow the owner's class level. A speed of
  * a fixed distance is on the stat block, and `effect.fixedSpeed=fly:50/noMediumOrHeavyArmor` says which armor bars it. HP and speed bonuses stack across distinct catalog identities.
+ * An effect one alternative of a group gives names it at the end (`pcBranchMarks.ts`).
  */
 export { PC_EFFECT_MARK };
 export const pcEffectMark = (effect: "initiative" | "jack" | "walking" | "hp" | "armor" | "armorBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "weapon" | "unarmed", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
-export const pcWalkingMark = ({ mode, restriction }: PcWalkingSpeed): string => pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode);
+export const pcWalkingMark = ({ mode, restriction, branch }: PcWalkingSpeed): string =>
+  pcBranchedMark(pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode), branch);
 export const pcSpeedBonusMark = ({ amount, modes, when }: PcSpeedBonus): string =>
   pcEffectMark("speedBonus", `${amount}:${modes.join("+")}${when ? `/${when}` : ""}`);
 
@@ -439,13 +460,20 @@ function speedBonus(value: string): PcSpeedBonus | undefined {
   return match ? { amount: Number(match[1]), modes: match[2].split("+") as PcSpeedBonus["modes"], ...(match[3] ? { when: "noHeavyArmor" } : {}) } : undefined;
 }
 
+/** The fixed speeds the build's owners give, by their marks. */
+export const pcFixedSpeedMarks = (build: PcBuild): PcFixedSpeed[] =>
+  pcEffectOwners(build).flatMap(({ origin }) => origin.applied ?? []).flatMap(mark => {
+    const prefix = pcEffectMark("fixedSpeed", "");
+    return mark.startsWith(prefix) ? fixedSpeed(mark.slice(prefix.length)) ?? [] : [];
+  });
+
 /** The effects the build's remaining owners hold. A mark the sheet does not know counts for nothing. */
 export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
   const owners = pcEffectOwners(build);
   const effects: PcGrantedEffects = { initiative: new Set(), jack: new Set(), walking: [], ...pcVitalEffects(build, owners) };
   const walking = new Map<string, PcWalkingSpeed>();
   const sped = new Set<ReturnType<typeof pcEffectIdentity>>();
-  for (const { origin, classId, mark } of owners.flatMap(({ origin, classId }) => (origin.applied ?? []).map(mark => ({ origin, classId, mark })))) {
+  for (const { origin, classId, mark } of owners.flatMap(({ origin, classId }) => (origin.applied ?? []).map(mark => ({ origin, classId, mark: pcPlainMark(mark) })))) {
     if (!mark.startsWith(PC_EFFECT_MARK)) continue;
     const [effect, value = ""] = mark.slice(PC_EFFECT_MARK.length).split("=", 2);
     if (effect === "initiative" && (value === "proficiency" || value === "plusFive")) effects.initiative.add(value);
@@ -748,15 +776,32 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
   return issues;
 }
 
-/** Retain spent counts for reusable IDs. A retired catalog spell allowance goes with its last grant. */
-export function reconcilePcPlayState(build: PcBuild, play: PcPlayState): PcPlayState {
+/**
+ * On a species, the counter a replaced grant left (`resting.<grantId>=<poolId>`, ids as in `replaced.`): its spent uses stay
+ * in play under that ID until a long rest, so the grant comes back with the uses it had (D4).
+ */
+export const PC_RESTING_MARK = "resting.";
+export const pcRestingMark = (grantId: string, poolId: PcPoolId): string => `${PC_RESTING_MARK}${grantId}=${poolId}`;
+
+/** The counters a build's species left with a replaced grant. */
+export const pcRestingPools = (build: Pick<PcBuild, "species"> | null): { mark: string; grantId: string; poolId: PcPoolId }[] =>
+  (build?.species?.applied ?? []).flatMap(mark => {
+    const at = mark.indexOf("=");
+    return mark.startsWith(PC_RESTING_MARK) && at > 0
+      ? [{ mark, grantId: mark.slice(PC_RESTING_MARK.length, at), poolId: mark.slice(at + 1) as PcPoolId }] : [];
+  });
+
+/** Retain spent counts for reusable IDs. A retired catalog spell allowance goes with its last grant, unless a lineage only set it aside. */
+export function reconcilePcPlayState(build: PcBuild, stored: PcPlayState): PcPlayState {
+  const play = withoutLostCreatedSlots(build, stored);
   const validPrepared = new Set(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);
     return source.spells.filter(spell => spell.availability === "preparable" && spell.level > 0 && spell.level <= maxLevel).map(spell => spell.id);
   }));
   const preparedSpellIds = play.preparedSpellIds.filter(id => validPrepared.has(id));
-  const retired = (Object.keys(play.spent) as PcPoolId[]).filter(id => id.startsWith(PC_SPELL_POOL) && !build.pools.some(pool => pool.id === id));
+  const resting = new Set(pcRestingPools(build).map(entry => entry.poolId));
+  const retired = (Object.keys(play.spent) as PcPoolId[]).filter(id => id.startsWith(PC_SPELL_POOL) && !resting.has(id) && !build.pools.some(pool => pool.id === id));
   const offers = retainedOffers(build, play).map(entry => entry.offer);
   const offersChanged = play.offers !== undefined && offers.length !== play.offers?.length;
   if (!retired.length && preparedSpellIds.length === play.preparedSpellIds.length && !offersChanged) return play;

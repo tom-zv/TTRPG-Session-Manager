@@ -44,6 +44,7 @@ function synthetic(): Files {
     "backgrounds.json": { background: [] },
     "feats.json": { feat: [{ name: "Test Feat", source: "XPHB", category: "O", entries: ["You gain a thing."] }] },
     "optionalfeatures.json": { optionalfeature: [] },
+    "psionics.json": { psionic: [] },
   }));
 }
 

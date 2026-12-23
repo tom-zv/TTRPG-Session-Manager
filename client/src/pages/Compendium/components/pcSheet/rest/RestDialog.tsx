@@ -72,7 +72,9 @@ function previewRest(sheet: PcSheet, rest: PcRest): Preview {
   if (play.exhaustion !== sheet.play.exhaustion) changes.push({ label: "Exhaustion", before: sheet.play.exhaustion, after: play.exhaustion });
   for (const pool of sheet.calculated.pools) {
     const next = after.pools.find(entry => entry.id === pool.id);
-    if (next && next.current !== pool.current) changes.push({ label: pool.label, before: pool.current, after: next.current, of: pool.capacity });
+    if (next && next.current !== pool.current) changes.push({ label: pool.label, before: pool.current, after: next.current, of: next.capacity });
+    // Created slots end with the rest, and take their level's counter with them where the class has none.
+    if (pool.created && !next?.created) changes.push({ label: "Created slots end", ends: `${pool.label} (${pool.created})` });
   }
   for (const condition of result.rest?.expires ?? []) changes.push({ label: "Condition ends", ends: condition.name });
   return { ok: true, changes, healed: result.rest?.healed ?? 0, hpAfter };

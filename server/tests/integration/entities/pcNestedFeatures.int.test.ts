@@ -8,7 +8,9 @@ import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/pla
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { dnd5ePool } from 'src/db.js';
-import { catalogIds, ID, setup } from '../../support/pcAcquireSetup.js';
+import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
+import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
+import { catalogIds, gainedFeatures, ID, setup } from '../../support/pcAcquireSetup.js';
 import { picks, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 // A class feature picked inside another class feature (Divine Order's Protector) is a feature of its own: saved once with
@@ -425,20 +427,22 @@ const pinned = {
 
 /**
  * Saves what the client's own preview sends for these items, each option answered as given: the preview is read again
- * after each answer, as a pick brings the option it names.
+ * after each answer, as a pick brings the option it names. `increases`: the player ticks the ability increases too.
  */
-const previewTaker = ({ read, save }: Awaited<ReturnType<typeof setup>>, options: ReadonlyMap<number, PcCatalogOptionDetail>) =>
+const previewTaker = ({ read, save }: Awaited<ReturnType<typeof setup>>, options: ReadonlyMap<number, PcCatalogOptionDetail>, increases = false) =>
   async (change: (build: PcBuild) => PcBuild, items: object[], given: Map<PcCatalogOptionDetail, PcFeatureChoice[]>) => {
     const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewNodes };
     const sheet = await read();
     const base = { build: change(sheet.build), entity: sheet.entity, previous: sheet.build };
     const choices: Record<string, object> = {};
-    const preview = () => previewAcquire(base, items, { ticks: {}, choices }, { options, failed: new Set() });
+    const ticks: Record<string, boolean> = {};
+    const preview = () => previewAcquire(base, items, { ticks, choices }, { options, failed: new Set() });
     for (let step = 0; step < 6; step += 1) {
       for (const node of preview().nodes) {
         choices[node.id] = Object.fromEntries((given.get(node.option) ?? []).map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
       }
     }
+    if (increases) preview().nodes.flatMap(node => node.lines).filter(({ line }) => line.kind === 'abilityIncrease').forEach(({ id }) => { ticks[id] = true; });
     const final = preview();
     expect([final.loading, final.invalid]).toEqual([false, false]);
     const response = await save({ expectedRevision: sheet.revisions.build, build: base.build, acquire: final.requests });
@@ -503,9 +507,9 @@ async function initiates() {
     [{ optionId: warlock.id, classId: ID }], new Map([[warlock, [target('invocations', lessons)]], [lessons, [target(nestedKey(lessons), feat)]], ...answers]));
   return { ...made, options, initiate, tough, lessons, lists, warlock, listAnswers, target, nestedKey, source, free, cast, rest, take, origin, lessonsWith };
 }
-type PreviewNodes = (...args: Parameters<PreviewAcquire>) => ReturnType<PreviewAcquire> & { invalid: boolean; build: PcBuild; nodes: { id: string; option: PcCatalogOptionDetail }[] };
+type PreviewNodes = (...args: Parameters<PreviewAcquire>) => ReturnType<PreviewAcquire> & { invalid: boolean; build: PcBuild; nodes: { id: string; option: PcCatalogOptionDetail; lines: { id: string; line: { kind: string } }[] }[] };
 /** Each feature with the name of the one it was picked in. */
-const tree = ({ build }: PcSheet) => build.features.map(({ name, from }) => [name, build.features.find(entry => `feature:${entry.id}` === from?.ref)?.name ?? from?.ref]);
+const tree = ({ build }: PcSheet) => gainedFeatures(build).map(({ name, from }) => [name, build.features.find(entry => `feature:${entry.id}` === from?.ref)?.name ?? from?.ref]);
 
 describe('Magic Initiate taken twice', () => {
   test('two lists are two features with their own spells, ability and free use, and removing one leaves the other\'s spent use', async () => {
@@ -833,10 +837,10 @@ describe('a Dragonborn\'s color', () => {
     expect(named(second.build, blue.name)).toEqual([]);
     const parent = second.build.features.find(feature => feature.source.catalogId === middle.id)!.id;
     const third = await saveWith(build => withAnswer(build, parent, []));
-    // Without a color the species' own pick of one resistance is open again (C13).
-    expect([resisted(third), named(third.build, red.name), await asked(dragonborn)]).toEqual([kept, [], ['lineage', 'resist-1']]);
+    // Without a color the species asks for the color alone: the element is the color's.
+    expect([resisted(third), named(third.build, red.name), await asked(dragonborn)]).toEqual([kept, [], ['lineage']]);
     const last = await saveWith(build => withoutFeature(build, parent));
-    expect([resisted(last), last.build.features.map(feature => feature.name)]).toEqual([kept, when === 'never' ? [] : ['Storm Ward']]);
+    expect([resisted(last), gainedFeatures(last.build).map(feature => feature.name)]).toEqual([kept, when === 'never' ? [] : ['Storm Ward']]);
   });
 
   test('is drafted with its species in one save, and the species does not ask its own resistance beside it', async () => {
@@ -849,9 +853,320 @@ describe('a Dragonborn\'s color', () => {
     const nodes = (choices: object) => previewAcquire(base, [{ optionId: dragonborn.id }], { ticks: {}, choices }, { options, failed: new Set() }).nodes;
     const top = { [`${dragonborn.id}`]: draft(middle) };
     const [species, below] = nodes(top);
-    expect(species.choices.map(choice => choice.key).sort()).toEqual(['lineage', 'resist-1']);
+    expect(species.choices.map(choice => choice.key)).toEqual(['lineage']);
     expect(nodes({ ...top, [below.id]: draft(blue) })[0].choices.map(choice => choice.key)).toEqual(['lineage']);
     const taken = await origin(dragonborn, middle, blue);
     expect([resisted(taken), taken.build.species?.applied?.filter(mark => mark.startsWith('replaced.'))]).toEqual([['lightning'], ['replaced.resist-1']]);
   });
+});
+
+// ─── What a lineage takes from its species ────────────────────────────────────
+
+const clearing = (name: string, fields: object) => ({ name, source: 'MPMM', ...fields, _mod: { entries: { mode: 'replaceArr', replace: 'Kobold Legacy',
+  items: { name: `Kobold Legacy (${name})`, type: 'entries', entries: ['One legacy.'] } } } });
+const drowTrait = (name: string, fields: object) => ({ name: `Variant; Drow Descent; ${name}`, source: 'SCAG', ...fields, _mod: { entries: { mode: 'replaceArr', replace: 'Variant Feature (Choose 1)',
+  items: { name: `Variant Feature; ${name}`, type: 'entries', entries: [`${name}.`] } } } });
+const devilish = (name: string, fields: object) => ({ name: `Variant; ${name}`, source: 'SCAG', raceName: 'Tiefling', raceSource: 'PHB', page: 118, entries: [{ type: 'entries', name, entries: ['Its own.'] }], ...fields });
+const legacy = (rebuke: string) => [{ innate: { 3: { daily: { 1: [rebuke] } }, 5: { daily: { 1: ['darkness'] } } }, ability: 'cha', known: { 1: ['thaumaturgy#c'] } }];
+const taking = {
+  races: [
+    { name: 'Tiefling', source: 'PHB', page: 42, size: ['M'], speed: 30, resist: ['fire'], additionalSpells: legacy('hellish rebuke#2'), entries: [{ type: 'entries', name: 'Infernal Legacy', entries: ['You know a cantrip.'] }] },
+    { name: 'Kobold', source: 'MPMM', page: 25, size: ['S'], speed: 30, skillProficiencies: [{ choose: { from: ['arcana', 'investigation', 'medicine', 'sleight of hand', 'survival'] } }],
+      additionalSpells: [{ ability: { choose: ['int', 'wis', 'cha'] }, known: { _: [{ choose: 'level=0|class=Sorcerer', count: 1 }] } }], entries: [{ type: 'entries', name: 'Kobold Legacy', entries: ['Choose one.'] }],
+      _versions: [clearing('Kobold; Craftiness', { additionalSpells: null }), clearing('Kobold; Draconic Sorcery', { skillProficiencies: null })] },
+    { name: 'Half-Elf', source: 'PHB', page: 38, size: ['M'], speed: 30, skillProficiencies: [{ any: 2 }], entries: [{ type: 'entries', name: 'Skill Versatility', entries: ['Two skills.'] }] },
+    { name: 'Merfolk', source: 'PSZ', page: 13, size: ['M'], speed: 30, ability: [{ cha: 1 }], entries: [{ type: 'entries', name: 'Amphibious', entries: ['You can breathe air and water.'] }] },
+    { name: 'Half-Orc', source: 'PHB', page: 40, size: ['M'], speed: 30, skillProficiencies: [{ intimidation: true }], entries: [
+      { type: 'entries', name: 'Menacing', entries: ['You gain proficiency in the Intimidation skill.'] },
+      { type: 'entries', name: 'Relentless Endurance', entries: ['When you are reduced to 0 hit points but not killed outright, you can drop to 1 hit point instead. You can\'t use this feature again until you finish a long rest.'] }] },
+  ],
+  subraces: [
+    ...['Tiefling', 'Half-Elf', 'Half-Orc'].map(raceName => ({ source: 'PHB', raceName, raceSource: 'PHB' })),
+    devilish('Infernal Legacy', { additionalSpells: legacy('hellish rebuke') }), devilish('Winged', { speed: { walk: 30, fly: 30 }, additionalSpells: null }), devilish('Hellfire', { additionalSpells: legacy('burning hands#2') }),
+    { name: 'Variant; Drow Descent', source: 'SCAG', raceName: 'Half-Elf', raceSource: 'PHB', page: 116, skillProficiencies: [{ any: 2 }], overwrite: { skillProficiencies: true },
+      additionalSpells: [{ innate: { 3: { daily: { 1: ['faerie fire'] } } }, ability: 'cha', known: { 1: ['dancing lights#c'] } }], entries: [{ type: 'inset', name: 'Variant Feature (Choose 1)', entries: ['Skills or magic.'] }],
+      _versions: [drowTrait('Drow Magic', { skillProficiencies: null }), drowTrait('Skill Versatility', { additionalSpells: null })] },
+    { name: 'Variant; Mark of Detection', source: 'ERLW', raceName: 'Half-Elf', raceSource: 'PHB', page: 40, skillProficiencies: null, entries: [
+      { type: 'entries', name: 'Deductive Intuition', entries: ['Roll a d4.'], data: { overwrite: 'Skill Versatility' } }] },
+    ...[['Cosi', { int: 1, cha: 2 }], ['Emeria', { wis: 2 }]].map(([creed, ability]) => ({ name: `Zendikar; ${String(creed)} Creed`, source: 'PSZ', raceName: 'Merfolk', raceSource: 'PSZ', page: 13,
+      ability: [ability], entries: [{ type: 'entries', name: 'Creed', entries: ['One creed.'] }] })),
+    { name: 'Variant; Mark of Finding', source: 'ERLW', raceName: 'Half-Orc', raceSource: 'PHB', page: 41, skillProficiencies: null, entries: [
+      { type: 'entries', name: 'Hunter\'s Intuition', entries: ['Roll a d4.'], data: { overwrite: 'Menacing' } }, { type: 'entries', name: 'Finder\'s Magic', entries: ['Cast.'], data: { overwrite: 'Relentless Endurance' } }] },
+  ],
+};
+type Content = { choices: { key: string }[]; metadata: { replacesParentGrants?: string[] } & Record<string, unknown> };
+
+/** A level 5 character in a world of these records. `older`: what an import before this rule gave, by record. */
+async function lineages(older?: (contents: ReadonlyMap<string, Content>) => Record<string, object>, records: typeof descended | typeof taking = taking) {
+  const plan = buildPcCatalogImportPlan({ classFiles: [], races: { race: records.races, subrace: records.subraces }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } },
+    createSourceFilter({ exclude: [], includeReprinted: true }));
+  const made = await pinnedWorld(records, older?.(new Map(plan.rows.map(row => [row.key, row.content as unknown as Content]))));
+  const { read, save, detail, levelTo, runeguard, command, createSpell, load } = made;
+  const spells: Record<string, number> = {};
+  for (const [name, level, list] of [['Thaumaturgy', 0, 'Cleric'], ['Hellish Rebuke', 1, 'Warlock'], ['Darkness', 2, 'Warlock'], ['Burning Hands', 1, 'Wizard'], ['Dancing Lights', 0, 'Bard'], ['Faerie Fire', 1, 'Bard'], ['Fire Bolt', 0, 'Sorcerer']] as const) {
+    spells[name] = await createSpell(name, false, level, false, 'PHB', [list]);
+  }
+  const { option: guard } = await runeguard();
+  await save(levelTo(await read(), guard, 5)).expect(200);
+  const options = new Map<number, PcCatalogOptionDetail>();
+  const renew = async () => {
+    const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.pc_catalog_options WHERE kind IN ('species', 'lineage')");
+    for (const entry of await Promise.all([guard.id, ...rows.map(row => row.id as number)].map(id => detail(id)))) options.set(entry.id, entry);
+  };
+  await renew();
+  const find = (kind: string, end: string) => [...options.values()].find(entry => entry.kind === kind && entry.name.endsWith(end))!;
+  const take = previewTaker(made, options, true);
+  const answer = (entry: PcCatalogOptionDetail) => picks('lineage', [`new-${entry.id}`, entry.name, { catalogId: entry.id }]);
+  /** The species (taken now, or held) with this chain of lineages, each option answered as given. */
+  const become = async (species: string, chain: string[], given: [string, PcFeatureChoice[]][] = []) => {
+    const [folk, ...links] = [find('species', species), ...chain.map(name => find('lineage', name))];
+    const own = (entry: PcCatalogOptionDetail) => given.find(([name]) => entry.name.endsWith(name))?.[1] ?? [];
+    const held = (await read()).build.species?.catalogId === folk.id;
+    return take(build => held ? build : { ...build, species: pcBuildOrigin(folk) }, [{ optionId: folk.id, ...(held ? { editing: true } : {}) }],
+      new Map([folk, ...links].map((entry, at) => [entry, [...(links[at] ? [answer(links[at])] : []), ...own(entry)]])));
+  };
+  /** Other answers on a lineage already held, as Features edits it. */
+  const edit = async (name: string, answers: PcFeatureChoice[]) => {
+    const target = find('lineage', name);
+    const featureId = (await read()).build.features.find(feature => feature.source.catalogId === target.id)!.id;
+    return take(build => withAnswer(build, featureId, answers), [{ optionId: target.id, featureId, editing: true }], new Map([[target, answers]]));
+  };
+  const update = async (ref: string) => {
+    const { body } = await command({ kind: 'refreshOrigin', originRef: ref, expected: { build: (await read()).revisions.build } }).expect(200);
+    return { issues: ((body as { refreshIssues?: { message: string }[] }).refreshIssues ?? []).map(issue => issue.message), sheet: await read() };
+  };
+  /** Update on the notice of the lineage, the only one shown when the species' own record is the same. */
+  const updateLineage = async (name: string) => update(`feature:${(await read()).build.features.find(feature => feature.source.catalogId === find('lineage', name).id)!.id}`);
+  /** The import of today over the older records. */
+  const reimport = async () => {
+    await load(records);
+    await renew();
+  };
+  const asked = async (name: string) => pcAcquireChoices(find('species', name), { build: (await read()).build, characterLevel: 5, options }).map(choice => choice.key).sort();
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+  const castDarkness = async () => {
+    const sheet = await read();
+    const from = sheet.build.spellSources.find(entry => entry.spells.some(spell => spell.name === 'Darkness'))!;
+    const row = from.spells.find(spell => spell.name === 'Darkness')!;
+    await command({ kind: 'cast', spellId: row.id, sourceId: from.id, expected: expected(sheet), payment: { kind: 'freeUse', poolId: row.freeUsePoolId } }).expect(200);
+    return read();
+  };
+  const rest = async () => command({ kind: 'rest', expected: expected(await read()), rest: { kind: 'long', completed: true } }).expect(200);
+  return { ...made, spells, guard, options, find, answer, become, editLineage: edit, update, updateLineage, reimport, asked, castDarkness, rest };
+}
+const spellNames = (sheet: PcSheet) => sheet.build.spellSources.flatMap(source => source.spells.map(spell => spell.name)).sort();
+/** What is left of each free cast. */
+const casts = (sheet: PcSheet) => {
+  const free = sheet.build.spellSources.flatMap(source => source.spells).filter(spell => spell.freeUsePoolId);
+  // Every counter of a free cast belongs to a spell the sheet still has.
+  expect(sheet.calculated.pools.filter(pool => pool.id.startsWith('spell-use-')).map(pool => pool.id).sort()).toEqual([...new Set(free.map(spell => spell.freeUsePoolId))].sort());
+  return Object.fromEntries(free.map(spell => [spell.name, sheet.calculated.pools.find(pool => pool.id === spell.freeUsePoolId)?.current]));
+};
+const proficient = (sheet: PcSheet) => Object.entries(sheet.build.skills).filter(([, skill]) => skill?.rank === 'proficient').map(([key]) => key).sort();
+const LEGACY = ['Darkness', 'Hellish Rebuke', 'Thaumaturgy'];
+/** The content without what these lineages take from the species. */
+const untaking = (contents: ReadonlyMap<string, Content>, name: string) => Object.fromEntries([...contents].filter(([key]) => key.includes(name)).map(([key, { metadata }]) => {
+  const rest = { ...metadata };
+  delete rest.replacesParentGrants;
+  return [key, { metadata: rest }];
+}));
+
+describe('a tiefling whose lineage has no Infernal Legacy', () => {
+  test('loses its spells with their free casts, keeps the cantrip the player added, and gets them back with the use it spent', async () => {
+    const { become, castDarkness, rest, read, save, unchanged, spells } = await lineages();
+    const first = await become('Tiefling', ['Infernal Legacy']);
+    expect([spellNames(first), casts(first)]).toEqual([LEGACY, { Darkness: 1, 'Hellish Rebuke': 1 }]);
+    const spent = await castDarkness();
+    const mine = { id: 'spell-mine', name: 'Thaumaturgy', level: 0, spellId: spells.Thaumaturgy, availability: 'learned' };
+    await save({ expectedRevision: spent.revisions.build, build: { ...spent.build,
+      spellSources: spent.build.spellSources.map(entry => entry.spells.some(spell => spell.name === 'Darkness') ? { ...entry, spells: [...entry.spells, mine] } : entry) } }).expect(200);
+    expect(casts(await read())).toEqual({ Darkness: 0, 'Hellish Rebuke': 1 });
+
+    const winged = await become('Tiefling', ['Winged']);
+    expect([spellNames(winged), casts(winged), winged.build.spellSources.flatMap(entry => entry.spells.map(spell => spell.id))]).toEqual([['Thaumaturgy'], {}, ['spell-mine']]);
+    const { before, after } = await unchanged();
+    expect([after.build, after.play]).toEqual([before.build, before.play]);
+
+    const back = await become('Tiefling', ['Infernal Legacy']);
+    expect([spellNames(back), casts(back)]).toEqual([[...LEGACY, 'Thaumaturgy'], { Darkness: 0, 'Hellish Rebuke': 1 }]);
+    expect(back.build.species?.applied?.filter(mark => /^(replaced|resting)/.test(mark))).toEqual([]);
+
+    // A long rest between the two gives the use back.
+    await become('Tiefling', ['Winged']);
+    await rest();
+    expect(casts(await become('Tiefling', ['Infernal Legacy']))).toEqual({ Darkness: 1, 'Hellish Rebuke': 1 });
+  });
+
+  test('has the spells of its own lineage once, and those of the species again when a save only takes the lineage off', async () => {
+    const { become, castDarkness, read, save, hide, find, owner } = await lineages();
+    const hellfire = await become('Tiefling', ['Hellfire']);
+    expect([spellNames(hellfire), casts(hellfire)]).toEqual([['Burning Hands', 'Darkness', 'Thaumaturgy'], { 'Burning Hands': 1, Darkness: 1 }]);
+    await castDarkness();
+    // The player cannot see the lineage they give up: the server gives the species' spells back without naming it.
+    await hide(find('lineage', 'Hellfire').id);
+    const seen = await read(owner.token);
+    await save({ expectedRevision: seen.revisions.build, build: { ...withoutFeature(seen.build, seen.build.features.find(feature => feature.from?.ref === 'species')!.id), species: { ...seen.build.species!, choices: [] } } }, owner.token).expect(200);
+    const plain = await read(owner.token);
+    expect([spellNames(plain), casts(plain)]).toEqual([LEGACY, { Darkness: 1, 'Hellish Rebuke': 1 }]);
+    expect(JSON.stringify(plain)).not.toContain('Hellfire');
+  });
+
+  test.each(['species', 'lineage'])('held from an earlier import, it keeps every spell through saves and the import, and gives them up on an update of the %s, which names them', async from => {
+    const { become, castDarkness, unchanged, reimport, update, updateLineage, read } = await lineages(contents => untaking(contents, 'winged'));
+    await become('Tiefling', ['Winged']);
+    const spent = await castDarkness();
+    expect(spellNames(spent)).toEqual(LEGACY);
+    await reimport();
+    const { after } = await unchanged();
+    expect([after.build, after.play, after.entity]).toEqual([spent.build, spent.play, spent.entity]);
+    const { sheet, issues } = from === 'species' ? await update('species') : await updateLineage('Winged');
+    expect([spellNames(sheet), casts(sheet), issues.sort()]).toEqual([[], {}, LEGACY]);
+    expect(casts(await become('Tiefling', ['Infernal Legacy']))).toEqual({ Darkness: 0, 'Hellish Rebuke': 1 });
+    expect((await read()).build.features.map(feature => feature.name)).toEqual(expect.arrayContaining([expect.stringContaining('Infernal Legacy')]));
+  });
+});
+
+describe('a kobold\'s legacy', () => {
+  const sorcery = (spells: Record<string, number>): PcFeatureChoice[] => [picks('spellcasting-ability', ['cha', 'Charisma']), picks('spells-1-known-_-1', ['new-0', 'Fire Bolt', { spellId: spells['Fire Bolt'] }])];
+
+  test('is one trait: the skill goes when the cantrip is chosen instead', async () => {
+    const { become, asked, unchanged, spells } = await lineages();
+    const crafty = await become('Kobold', ['Craftiness'], [['Craftiness', [picks('skill-1', ['arcana', 'Arcana'])]]]);
+    expect([proficient(crafty), spellNames(crafty), await asked('Kobold')]).toEqual([['arcana'], [], ['lineage']]);
+    const draconic = await become('Kobold', ['Draconic Sorcery'], [['Draconic Sorcery', sorcery(spells)]]);
+    expect([proficient(draconic), spellNames(draconic)]).toEqual([[], ['Fire Bolt']]);
+    const { before, after } = await unchanged();
+    expect(after.build).toEqual(before.build);
+  });
+
+  test('saved with both answers on the species, it keeps both until an update, which reports them', async () => {
+    const { become, editLineage, unchanged, reimport, update, spells } = await lineages(contents => {
+      const [kobold, crafty, draconic] = ['species:kobold|mpmm', 'lineage:kobold; craftiness|kobold|mpmm|mpmm', 'lineage:kobold; draconic sorcery|kobold|mpmm|mpmm'].map(key => contents.get(key)!);
+      const { spellGroups, ...rest } = draconic.metadata;
+      return { 'species:kobold|mpmm': { choices: [...kobold.choices, ...crafty.choices, ...draconic.choices], metadata: { ...kobold.metadata, spellGroups } },
+        'lineage:kobold; craftiness|kobold|mpmm|mpmm': { choices: [] }, 'lineage:kobold; draconic sorcery|kobold|mpmm|mpmm': { choices: [], metadata: rest } };
+    });
+    const both = await become('Kobold', ['Craftiness'], [['Kobold', [picks('skill-1', ['arcana', 'Arcana']), ...sorcery(spells)]]]);
+    expect([proficient(both), spellNames(both)]).toEqual([['arcana'], ['Fire Bolt']]);
+    await reimport();
+    const { after } = await unchanged();
+    expect([after.build, after.entity]).toEqual([both.build, both.entity]);
+    const { sheet, issues } = await update('species');
+    expect([proficient(sheet), spellNames(sheet), issues.length]).toEqual([[], [], 3]);
+    const again = await editLineage('Craftiness', [picks('skill-1', ['arcana', 'Arcana'])]);
+    expect([proficient(again), spellNames(again)]).toEqual([['arcana'], []]);
+  });
+});
+
+describe('a half-elf whose lineage takes Skill Versatility', () => {
+  const two = [picks('skill-1', ['arcana', 'Arcana'], ['stealth', 'Stealth'])];
+
+  test('Drow Magic gives its spells for the two skills, through a reload and the undo of a level', async () => {
+    const { become, editLineage, answer, find, unchanged, undo, options, asked } = await lineages();
+    const skilled = await become('Half-Elf', ['Drow Descent', 'Drow Descent – Skill Versatility'], [['Half-Elf', two]]);
+    expect([proficient(skilled), spellNames(skilled)]).toEqual([['arcana', 'stealth'], []]);
+    const magic = await editLineage('Drow Descent', [answer(find('lineage', 'Drow Magic'))]);
+    expect([proficient(magic), spellNames(magic), await asked('Half-Elf')]).toEqual([[], ['Dancing Lights', 'Faerie Fire'], ['lineage']]);
+    const { before, after } = await unchanged();
+    expect(after.build).toEqual(before.build);
+    const undone = await undo(3, [...options.values()]);
+    expect([undone.build.classes[0].level, proficient(undone), spellNames(undone)]).toEqual([2, [], ['Dancing Lights']]);
+  });
+
+  test('a Drow descent saved with the spells beside Skill Versatility keeps both through the import, and an update of the descent takes the spells', async () => {
+    const [descent, magic] = ['lineage:variant; drow descent|half-elf|phb|scag', 'lineage:variant; drow descent; drow magic|half-elf|phb|scag'];
+    const { become, unchanged, reimport, update } = await lineages(contents => {
+      const { spellGroups, spellSuggestions, ...rest } = contents.get(magic)!.metadata;
+      return { [descent]: { metadata: { ...contents.get(descent)!.metadata, spellGroups, spellSuggestions } }, [magic]: { metadata: rest } };
+    });
+    const both = await become('Half-Elf', ['Drow Descent', 'Drow Descent – Skill Versatility'], [['Half-Elf', two]]);
+    expect([proficient(both), spellNames(both)]).toEqual([['arcana', 'stealth'], ['Dancing Lights', 'Faerie Fire']]);
+    await reimport();
+    const { after } = await unchanged();
+    expect([after.build, after.play]).toEqual([both.build, both.play]);
+    const { sheet } = await update(`feature:${both.build.features.find(feature => feature.from?.ref === 'species')!.id}`);
+    expect([proficient(sheet), spellNames(sheet), sheet.build.features.length]).toEqual([['arcana', 'stealth'], [], both.build.features.length]);
+  });
+
+  test.each(['species', 'lineage'])('a Mark of Detection saved with two skills keeps them through saves and the import; an update of the %s takes and names them, not one the player set', async from => {
+    const { become, unchanged, reimport, update, updateLineage, read, save } = await lineages(contents => untaking(contents, 'mark of detection'));
+    await become('Half-Elf', ['Mark of Detection'], [['Half-Elf', two]]);
+    const sheet = await read();
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, skills: { ...sheet.build.skills, history: { rank: 'proficient' } } } }).expect(200);
+    const held = await read();
+    await reimport();
+    const { after } = await unchanged();
+    expect([after.build, proficient(after)]).toEqual([held.build, ['arcana', 'history', 'stealth']]);
+    const { sheet: updated, issues } = from === 'species' ? await update('species') : await updateLineage('Mark of Detection');
+    expect([proficient(updated), issues.sort()]).toEqual([['history'], ['Arcana proficiency', 'Stealth proficiency']]);
+    // A second update has nothing left to take.
+    expect((await updateLineage('Mark of Detection')).issues).toEqual([]);
+  });
+});
+
+test('a half-orc\'s Mark of Finding takes Relentless Endurance and Intimidation; both come back without it, the use still spent', async () => {
+  const { become, command, read, save, unchanged } = await lineages();
+  const relentless = (sheet: PcSheet) => sheet.calculated.pools.filter(pool => pool.label === 'Relentless Endurance').map(pool => pool.current);
+  const orc = await become('Half-Orc', []);
+  expect([relentless(orc), proficient(orc)]).toEqual([[1], ['intimidation']]);
+  const { id } = orc.calculated.pools.find(pool => pool.label === 'Relentless Endurance')!;
+  await command({ kind: 'spendPool', poolId: id, amount: 1, expected: { build: orc.revisions.build, play: orc.revisions.play } }).expect(200);
+  const marked = await become('Half-Orc', ['Mark of Finding']);
+  expect([relentless(marked), proficient(marked)]).toEqual([[], []]);
+  await unchanged();
+  const seen = await read();
+  await save({ expectedRevision: seen.revisions.build, build: { ...withoutFeature(seen.build, seen.build.features.find(feature => feature.from?.ref === 'species')!.id), species: { ...seen.build.species!, choices: [] } } }).expect(200);
+  const plain = await read();
+  expect([relentless(plain), proficient(plain)]).toEqual([[0], ['intimidation']]);
+});
+
+test.each([['takes and names both', false, ['Intimidation proficiency', 'Relentless Endurance']], ['leaves the skill the player had before', true, ['Relentless Endurance']]])(
+  'a Mark of Finding saved with Relentless Endurance and Intimidation keeps them until an update of the lineage, which %s', async (_what, own, named) => {
+  const { become, reimport, unchanged, updateLineage, read, save } = await lineages(contents => untaking(contents, 'mark of finding'));
+  const first = await read();
+  if (own) await save({ expectedRevision: first.revisions.build, build: { ...first.build, skills: { ...first.build.skills, intimidation: { rank: 'proficient' } } } }).expect(200);
+  const held = await become('Half-Orc', ['Mark of Finding']);
+  expect([held.calculated.pools.map(pool => pool.label), proficient(held)]).toEqual([expect.arrayContaining(['Relentless Endurance']), ['intimidation']]);
+  await reimport();
+  expect((await unchanged()).after.build).toEqual(held.build);
+  const { sheet, issues } = await updateLineage('Mark of Finding');
+  expect([sheet.calculated.pools.map(pool => pool.label), proficient(sheet), issues.sort()])
+    .toEqual([expect.not.arrayContaining(['Relentless Endurance']), own ? ['intimidation'] : [], named]);
+});
+
+test.each(['species', 'lineage'])('a Cosi Creed merfolk has Charisma +2, not +3; one saved with +3 keeps it until an update of the %s, which names the point, and another creed gives the species\' +1 back', async from => {
+  const cha = ({ entity: { abilityScores } }: PcSheet) => abilityScores.cha;
+  const { read, become, reimport, unchanged, update, updateLineage } = await lineages(contents => untaking(contents, 'cosi creed'));
+  const base = cha(await read());
+  expect(cha(await become('Merfolk', ['Cosi Creed'])) - base).toBe(3);
+  await reimport();
+  expect(cha((await unchanged()).after) - base).toBe(3);
+  const { sheet, issues } = from === 'species' ? await update('species') : await updateLineage('Cosi Creed');
+  expect([cha(sheet) - base, issues]).toEqual([2, ['Charisma −1']]);
+  const emeria = await become('Merfolk', ['Emeria Creed']);
+  expect(cha(emeria) - base).toBe(1);
+  expect(cha(await become('Merfolk', ['Cosi Creed'])) - base).toBe(2);
+});
+
+test('a Dragonborn saved with a resistance and no color keeps it through the import and an update, until a color gives its own', async () => {
+  const species = 'species:dragonborn|phb';
+  const { find, become, editLineage, answer, reimport, unchanged, update, asked, read } = await lineages(contents => ({ [species]: {
+    choices: contents.get(species)!.choices.map(choice => Object.fromEntries(Object.entries(choice).filter(([field]) => field !== 'context'))) } }), descended);
+  await become('Dragonborn', ['Dragonborn'], [['Dragonborn', [picks('resist-1', ['resistances:acid', 'Acid'])]]]);
+  expect(resisted(await read())).toEqual(['acid']);
+  await reimport();
+  const { before, after } = await unchanged();
+  expect([after.build, after.entity]).toEqual([before.build, before.entity]);
+  expect([resisted((await update('species')).sheet), await asked('Dragonborn')]).toEqual([['acid'], ['lineage']]);
+  expect(resisted(await editLineage('Dragonborn', [answer(find('lineage', 'Blue)'))]))).toEqual(['lightning']);
+});
+
+test('a Dragonborn saved with a resistance beside its color gives it up on an update of the lineage, which names it', async () => {
+  const { become, reimport, updateLineage } = await lineages(contents => ({ ...untaking(contents, 'dragonborn'), 'species:dragonborn|phb': {
+    choices: contents.get('species:dragonborn|phb')!.choices.map(choice => Object.fromEntries(Object.entries(choice).filter(([field]) => field !== 'context'))) } }), descended);
+  const held = await become('Dragonborn', ['Dragonborn', 'Blue)'], [['Dragonborn', [picks('resist-1', ['resistances:acid', 'Acid'])]]]);
+  expect(resisted(held).sort()).toEqual(['acid', 'lightning']);
+  await reimport();
+  const { sheet, issues } = await updateLineage('Blue)');
+  expect([resisted(sheet), issues]).toEqual([['lightning'], ['Acid resistance']]);
 });

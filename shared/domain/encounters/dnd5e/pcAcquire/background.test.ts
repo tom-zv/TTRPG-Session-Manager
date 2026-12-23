@@ -136,6 +136,15 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(reset.build.training.tools).toEqual(["Thieves' Tools"]);
   });
 
+  test("a skill an edit added to the background since it was taken stays when custom skills replace the standard ones", () => {
+    const edited = { ...option(43, "background", "Scout", { metadata: { proficiencies: [{ kind: "skill", value: "stealth", label: "Stealth" }, { kind: "skill", value: "perception", label: "Perception" }] } }), revision: 2 };
+    // Perception was typed before the edit: only Stealth is marked as the background's.
+    const stored: PcBuild = { ...withClass(), background: { name: "Scout", catalogId: 43, catalogRevision: 1, choices: [], applied: ["own.skill:stealth"] },
+      skills: { stealth: { rank: "proficient" }, perception: { rank: "proficient" } } };
+    const { build } = applyPcBackgroundCustom(stored, { ...stored, background: { ...stored.background!, custom: { skills: ["athletics", "history"] } } }, entity, edited);
+    expect([build.skills.stealth?.rank, build.skills.perception?.rank]).toEqual(["none", "proficient"]);
+  });
+
   test("p4e-R4: a later save of the same custom parts does not bring back a skill or tool the player took away", () => {
     const stored: PcBuild = { ...held({ custom: { skills: ["stealth", "athletics"], tools: ["Thieves' Tools"] } }), skills: { athletics: { rank: "proficient" } } };
     const { build } = applyPcBackgroundCustom(stored, stored, entity, sage);

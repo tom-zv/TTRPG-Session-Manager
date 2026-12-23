@@ -25,6 +25,8 @@ type Editions<T> = Record<PcCatalogEdition, T>;
 type ToolPoolKey = "anyMusicalInstrument" | "anyArtisansTool" | "anyGamingSet";
 /** What an `any…` tool key picks from, per edition of the option that has it; `kit` only feeds tool `any`. */
 export type ToolPools = Record<ToolPoolKey | "kit", Editions<PcCatalogValue[]>>;
+/** Those tools, and the weapons of the Player's Handbook of each edition. */
+export type ChoicePools = ToolPools & { weapon: Editions<PcCatalogValue[]> };
 
 const TOOL_TYPES = new Map<string, keyof ToolPools>([
   ["INS", "anyMusicalInstrument"], ["AT", "anyArtisansTool"], ["GS", "anyGamingSet"], ["T", "kit"],
@@ -42,9 +44,9 @@ const RARE_LANGUAGES: Editions<string[]> = {
 const nameKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 /** Reference-only PHB names can fill a 2014 proficiency list, never an inventory link. */
-export function toolPools(itemFiles: unknown[], filter: SourceFilter): ToolPools {
+export function toolPools(itemFiles: unknown[], filter: SourceFilter): ChoicePools {
   const empty = (): Editions<PcCatalogValue[]> => ({ "2024": [], "2014": [] });
-  const pools: ToolPools = { anyMusicalInstrument: empty(), anyArtisansTool: empty(), anyGamingSet: empty(), kit: empty() };
+  const pools: ChoicePools = { anyMusicalInstrument: empty(), anyArtisansTool: empty(), anyGamingSet: empty(), kit: empty(), weapon: empty() };
   for (const file of itemFiles) {
     if (!isRecord(file)) continue;
     for (const item of [...asArray(file.baseitem), ...asArray(file.item)]) {
@@ -55,6 +57,14 @@ export function toolPools(itemFiles: unknown[], filter: SourceFilter): ToolPools
       if (!name || !source || (rarity && rarity !== "none")) continue;
       // Upstream's unsuffixed tool types are classic. Modern tools use e.g. INS|XPHB.
       const [type, printing] = (text(item.type) ?? "").split("|");
+      const book = source.toUpperCase();
+      // The weapons table alone: a staff that is a spellcasting focus also has a weapon's numbers upstream.
+      if (text(item.weaponCategory) && (type === "M" || type === "R") && (book === "PHB" || book === "XPHB")) {
+        pools.weapon[book === "PHB" ? "2014" : "2024"].push({
+          category: "weapon", value: `weapon:${nameKey(name)}`, label: name, ...(filter.reject({ ...item, source }) ? {} : { item: { name, source } }),
+        });
+        continue;
+      }
       const edition = printing === "XPHB" ? "2024" : printing === undefined ? "2014" : undefined;
       const key = TOOL_TYPES.get(type);
       if (!edition || !key) continue;
@@ -73,12 +83,13 @@ export function toolPools(itemFiles: unknown[], filter: SourceFilter): ToolPools
   return pools;
 }
 
-export function poolFor(kind: string, value: string, { row, pools }: { row: { edition?: PcCatalogEdition }; pools: ToolPools }): PcCatalogValue[] | undefined {
+export function poolFor(kind: string, value: string, { row, pools: { weapon, ...pools } }: { row: { edition?: PcCatalogEdition }; pools: ChoicePools }): PcCatalogValue[] | undefined {
   const edition = row.edition ?? "2024";
   if (kind === "tool") {
     if (value === "any") return uniqueBy(Object.values(pools).flatMap(pool => pool[edition]), item => item.value);
     return isToolPoolKey(value) ? pools[value][edition] : undefined;
   }
+  if (kind === "weapon") return value === "any" ? weapon[edition] : undefined;
   if (kind !== "language") return undefined;
   const names = value === "anyStandard" ? STANDARD_LANGUAGES[edition]
     : value === "any" ? [...STANDARD_LANGUAGES[edition], ...RARE_LANGUAGES[edition]]

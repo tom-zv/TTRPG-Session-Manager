@@ -278,6 +278,11 @@ const rules = new Map<string, SpellPaymentRule[]>([
     { ...ritual, level: "3", spells: ["beast sense|xphb", "speak with animals|xphb"] },
     { ...ritual, level: "10", spells: ["commune with nature|xphb"] },
   ]],
+  // PHB p. 50, on either Barbarian. It names no casting ability (design D7).
+  ...["phb", "xphb"].map((source): [string, SpellPaymentRule[]] => [`subclass:totem warrior|barbarian|${source}|phb`, [
+    { ...ritual, level: "3", spells: ["beast sense", "speak with animals"] },
+    { ...ritual, level: "10", spells: ["commune with nature"] },
+  ]]),
   ["subclass:banneret|fighter|xphb|frhof", [{ ...ritual, level: "3", ability: "cha", spells: ["comprehend languages|xphb"] }]],
   ["feat:strixhaven mascot|scc", [{ ...ritual, level: "_", spells: ["find familiar"] }]],
   ["optionalFeature:pact of the chain|xphb", [{
@@ -293,6 +298,8 @@ export interface PrintedSpell {
   withSlot?: boolean;
   /** The casting ability of a record whose class casts no spells. */
   ability?: "wis";
+  /** Written in the class's spellbook instead of granted. */
+  book?: true;
 }
 
 export interface SpellAddition extends PrintedSpell {
@@ -368,7 +375,17 @@ const printedSpells = new Map<string, PrintedSpell[]>([
   }]],
   // RHW p. 17: a cantrip the Bard knows.
   ["subclassFeature:channeler|bard|xphb|spirits|rhw|3|rhw", [{ spell: "guidance|xphb", level: 3 }]],
+  // PHB pp. 118-119: added to the spellbook. The Shapechanger also casts it on itself once without a slot.
+  ["subclassFeature:undead thralls|wizard|phb|necromancy|phb|6|phb", [{ spell: "animate dead", level: 6, book: true }]],
+  ["subclassFeature:shapechanger|wizard|phb|transmutation|phb|10|phb", [
+    { spell: "polymorph", level: 10, book: true }, { spell: "polymorph", level: 10, terms: once, withSlot: false },
+  ]],
 ]);
+
+/** Spells upstream lists as known where the record only writes them in the spellbook (AU p. 17). */
+const BOOK_SPELLS = new Map([["subclass:necromancer|wizard|xphb|au", ["find familiar|xphb"]]]);
+
+export const writesInBook = (key: string, spell: string): boolean => BOOK_SPELLS.get(key)?.includes(spell) === true;
 
 export function ownPrintedSpells(key: string): PrintedSpell[] {
   return printedSpells.get(key) ?? [];

@@ -1,6 +1,7 @@
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { isPcOriginKind, pcAcquireOwner } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcBranchChoice, PC_BRANCH_CHOICE } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { PC_AWARD_MARK } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { eligibilityDraft } from "../catalogAdapter.js";
 import type { PcAbility, PcBuild, PcOriginRef } from "shared/DTO/pcSheets/types.js";
@@ -27,6 +28,8 @@ type ChoiceDecisionsOptions = {
   anyAbility?: (choice: PcCatalogChoice, node: AcquireNode) => boolean;
   /** Spells the character holds, by ID, not offered again. */
   heldSpells?: readonly number[];
+  /** The saved picks of a held option's answered choice: they stay offered while the answer changes. */
+  saved?: (choice: PcCatalogChoice, node: AcquireNode) => readonly Pick[] | undefined;
   disabled?: boolean;
 };
 
@@ -177,13 +180,25 @@ function nodeOwner(build: PcBuild, node: AcquireNode) {
   return { root, classId, owner: pcAcquireOwner(node.option, { build, classId, featureId: feature?.id ?? node.ownerId }) };
 }
 
+/** The class a node's option is taken for. */
+export const nodeClassId = (build: PcBuild, node: AcquireNode) => nodeOwner(build, node).classId;
+
 /**
- * The variants of a held feature's choice that the character has from elsewhere: a second Magic Initiate's Cleric. They are
- * marked and can still be taken (D2).
+ * What a feature's choice offers and the character has from elsewhere: a second Magic Initiate's Cleric (a variant, by ID),
+ * a damage type of another Elemental Adept (an answer of a `distinct` group, by key). They are marked and can still be taken (D2).
  */
-export function takenVariants(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice): ReadonlySet<number> | undefined {
-  if (choice.kind !== "variant" || isPcOriginKind(node.option.kind)) return undefined;
+export function takenAnswers(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice): ReadonlySet<number | string> | undefined {
+  if (isPcOriginKind(node.option.kind)) return undefined;
   const { owner } = nodeOwner(build, node);
+  if (isPcBranchChoice(choice.key)) {
+    const groupId = choice.key.slice(PC_BRANCH_CHOICE.length);
+    if (!node.option.metadata.groups?.some(group => group.id === groupId && group.distinct)) return undefined;
+    // An answer completed by a question of its own (two humanoid races) says nothing alone: it is not the same one.
+    const completed = new Set(node.option.choices.flatMap(({ branch }) => branch?.groupId === groupId ? [branch.alternativeId] : []));
+    return new Set(build.features.flatMap(feature => `feature:${feature.id}` === owner ? [] : feature.choices)
+      .flatMap(answer => answer.key === choice.key ? answer.selections.map(pick => pick.key) : []).filter(key => !completed.has(key)));
+  }
+  if (choice.kind !== "variant") return undefined;
   return new Set(build.features.flatMap(({ from, source }) => source.catalogId === undefined || (from?.ref === owner && from?.choice === choice.key) ? [] : [source.catalogId]));
 }
 
@@ -210,7 +225,7 @@ export function choiceEligibility(build: PcBuild, node: AcquireNode, choice: PcC
  * chosen, and its panel holds that choice's chooser and nothing else. What the stop adds as a whole
  * is the summary's, not the panel's.
  */
-export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, _node, earlier) => !earlier, scores, anyAbility, heldSpells, disabled }: ChoiceDecisionsOptions): StopDecision[] {
+export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, _node, earlier) => !earlier, scores, anyAbility, heldSpells, saved, disabled }: ChoiceDecisionsOptions): StopDecision[] {
   const rows = preview.nodes.flatMap(node => {
     const draw = (choices: PcCatalogChoice[], earlier: boolean) => choices.filter(choice => keep(choice, node, earlier)).map((choice): StopDecision => {
       const draft = node.drafts[choice.key];
@@ -220,7 +235,8 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
       // the pick stays, so ticking the proficiency again restores it (P5-U2).
       const error = node.errors[choice.key];
       const label = choiceRowLabel(choice, node.option.name);
-      const has = heldByBuild(preview.build, draft?.picks ?? []);
+      const own = saved?.(choice, node) ?? [];
+      const has = heldByBuild(preview.build, [...draft?.picks ?? [], ...own]);
       // A substitute whose trigger is gone keeps its pick (policy 1) but asks to be looked at: no silent swap, no silent "done".
       const review = node.review.includes(choice.key) && answer.text !== "Not chosen";
       return {
@@ -243,10 +259,12 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             held={has.held}
             build={preview.build}
             eligibility={eligibility}
-            taken={takenVariants(preview.build, node, choice)}
+            taken={takenAnswers(preview.build, node, choice)}
+            saved={own}
             // The kept pick waits for its trigger (policy 1): no replacement while it is gone.
             disabled={disabled || node.review.includes(choice.key)}
             owner={node.option}
+            classId={nodeClassId(preview.build, node)}
           />
         ),
       };

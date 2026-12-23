@@ -139,7 +139,7 @@ function validReminderAnswers(value: unknown) {
     rosterId(item.reminderId) && rosterId(item.round) && rosterId(item.revision));
 }
 
-function validReminderPlan(value: unknown) {
+export function isReminderPlan(value: unknown) {
   if (!record(value)) return false;
   const { text, round, repeat, count, side, link } = value;
   return Object.keys(value).length === (link === undefined ? 5 : 6) &&
@@ -154,8 +154,8 @@ function validSchedule(command: Record<string, unknown>) {
   const { type, id: reminder, revision, plan, dueId } = command;
   const fields = Object.keys(command).length;
   switch (type) {
-    case "create": return fields === 3 && rosterId(reminder) && validReminderPlan(plan);
-    case "edit": return fields === 4 && rosterId(reminder) && rosterId(revision) && validReminderPlan(plan);
+    case "create": return fields === 3 && rosterId(reminder) && isReminderPlan(plan);
+    case "edit": return fields === 4 && rosterId(reminder) && rosterId(revision) && isReminderPlan(plan);
     case "stop": return fields === 3 && rosterId(reminder) && rosterId(revision);
     case "done": return fields === 2 && typeof dueId === "string" && DUE_ID.test(dueId);
     default: return false;

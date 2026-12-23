@@ -2,15 +2,16 @@ import { createContext, useContext, useId, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import { pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
-import type { PcAbility, PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { isPcBookChoice, pcBookRankFits, type PcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { isPcTrainingCategory, pcHoldsExpertise, pcHoldsTraining, pcTypedTraining } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { RichText } from "../../../RichText/RichText.js";
 import { AbilityChooser } from "./AbilityChooser.js";
 import { ChipChooser, skillAbility, type Chip } from "./ChipChooser.js";
 import { proficiencyKindOf, valueLabel } from "./valueLabels.js";
-import { eligibilityDraft, usePcCatalogAdapter, type PcEligibilityDraft } from "../../catalogAdapter.js";
+import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { OptionChooser } from "./OptionChooser.js";
 import { SpellChooser } from "./SpellChooser.js";
 import { spellFitsFilter } from "./fits.js";
@@ -27,6 +28,7 @@ export const StopSpellPicksContext = createContext<StopSpellPicks>({ ordinary: [
 const HELD_WORDS = "Already proficient";
 const EXPERT_WORDS = "Already expert";
 const TAKEN_WORDS = "Already taken";
+const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
 export type ChoiceChooserProps = {
   definition: PcCatalogChoice;
@@ -51,8 +53,8 @@ export type ChoiceChooserProps = {
    */
   build?: PcBuild;
   eligibility?: PcEligibilityDraft;
-  /** Variants the character has from another choice, by ID: marked, and still selectable (D2). */
-  taken?: ReadonlySet<number>;
+  /** Variants (by ID) and answers (by key) the character has from another choice: marked, and still selectable (D2). */
+  taken?: ReadonlySet<number | string>;
   /** The picks this choice already has saved: the build holding them is this answer, so they stay pickable after being cleared. */
   saved?: readonly Pick[];
   disabled?: boolean;
@@ -65,6 +67,8 @@ export type ChoiceChooserProps = {
     /** A school's book picks (design §6) read the list of the class the subclass belongs to, and its rank at the award. */
     id?: number; parent?: PcCatalogOptionDetail["parent"];
   };
+  /** The class this choice is made for, where two classes can hold the same subclass. */
+  classId?: PcClassId;
 };
 
 /**
@@ -72,15 +76,14 @@ export type ChoiceChooserProps = {
  * for the WoW copy), ranks up to the class's at the award, and never a spell the class's book holds but this award's own
  * picks, saved or drafted. The book in `build` is the stop's preview, so the stop's other free picks are in it already.
  */
-function bookOffer(definition: PcBookChoice, build: PcBuild | undefined, owner: ChoiceChooserProps["owner"], own: readonly Pick[]) {
-  const entry = build?.classes.find(candidate => owner?.id !== undefined && candidate.subclass?.catalogId === owner.id
-    && candidate.origin.catalogId !== undefined && candidate.origin.catalogId === owner.parent?.id);
-  if (!entry || !build) return undefined;
+function bookOffer(definition: PcBookChoice, build: PcBuild | undefined, entry: PcClass | undefined, lenders: readonly number[], owner: ChoiceChooserProps["owner"], own: readonly Pick[]) {
+  const classId = entry?.origin.catalogId;
+  if (!entry || !build || classId === undefined || !owner?.parent || !pcTakesSubclass(classId, lenders, owner.parent.id)) return undefined;
   const mine = new Set(own.flatMap(pick => pick.spellId ?? []));
   // The class's book as the server finds it (09-R2): its linked source, else a legacy one matched by origin. A feature's source is its own.
   const book = pcClassSpellSources(build, entry)
     .flatMap(source => source.spells.flatMap(spell => spell.spellId === undefined || mine.has(spell.spellId) ? [] : [spell.spellId]));
-  return { listOptionId: entry.origin.catalogId!, levels: (definition.filter.levels ?? []).filter(rank => pcBookRankFits(entry, definition, rank)), book };
+  return { listOptionId: classId, levels: (definition.filter.levels ?? []).filter(rank => pcBookRankFits(entry, definition, rank)), book };
 }
 
 /** Whether a value that must be untrained (`eligibility`) is held already: its destination's own check, by key or by name. */
@@ -124,10 +127,16 @@ function OnLists({ lists, levels, found = new Set(), children }: {
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, eligibility, taken, saved, disabled, owner }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, eligibility, taken, saved, disabled, owner, classId }: ChoiceChooserProps) {
   const textId = useId();
   const catalog = usePcCatalogAdapter();
   const stopPicks = useContext(StopSpellPicksContext);
+  // A school's book picks read the class holding the subclass, which may have it from a class that lends it.
+  const holder = isPcBookChoice(definition) ? build?.classes.find(entry => owner?.id !== undefined && entry.subclass?.catalogId === owner.id
+    && (classId === undefined || entry.id === classId)) : undefined;
+  const holderId = holder?.origin.catalogId;
+  const holderClass = (catalog?.useDetails ?? noDetails)(holderId === undefined ? [] : [holderId]).options.get(holderId ?? -1);
+  const lenders = pcSubclassLenders(holderClass?.references);
   // A pick by hand is the player's answer, no longer the preview's default.
   const setPicks = (picks: Pick[]) => {
     onChange({ ...draft, fallback: false, picks, dirty: true });
@@ -161,7 +170,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         const trained = !raises && has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase()));
         return {
           pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
-          hint: skills ? skillAbility(value.value, value.label) : undefined,
+          hint: skills ? skillAbility(value.value, value.label) : taken?.has(value.value) ? TAKEN_WORDS : undefined,
           item: value.item,
           ...(expert ? { held: EXPERT_WORDS } : trained || holdsUntrained(build, value, own) ? { held: HELD_WORDS } : {}),
         };
@@ -189,7 +198,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
     case "spell": {
       const named = owner?.metadata && owner.choices ? pcSiblingNamedSpells({ metadata: owner.metadata, choices: owner.choices }, definition) : new Set<string>();
       if (isPcBookChoice(definition)) {
-        const offer = bookOffer(definition, build, owner, [...draft.picks, ...saved ?? []]);
+        const offer = bookOffer(definition, build, holder, lenders, owner, [...draft.picks, ...saved ?? []]);
         body = !offer || offer.levels.length === 0 ? <p className={styles.muted}>{offer ? "No spell rank of this award is reached yet." : "Choose the class's school first."}</p> : (
           <SpellChooser
             label={definition.label}

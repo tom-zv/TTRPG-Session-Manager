@@ -17,6 +17,9 @@ function steps(...from: Array<[level: number, value: number]>): number[] {
   return Array.from({ length: last }, (_, index) => from.reduce((value, [level, next]) => level <= index + 1 ? next : value, 0));
 }
 
+/** Points for one slot of level 1, 2, …, each with the lowest class level that may pay it. */
+const slotCosts = (...costs: Array<[points: number, level?: number]>) => costs.map(([points, level]) => ({ points, ...(level ? { level } : {}) }));
+
 const shortOrLong: PcCatalogResource["recovery"] = [{ on: "short", kind: "all" }, { on: "long", kind: "all" }];
 
 interface ClassRecovery {
@@ -348,6 +351,17 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       break;
     case "classFeature:sorcerous restoration|sorcerer|xphb|5|xphb":
       metadata.resources = [counter("sorcerous-restoration", "Sorcerous Restoration", once)];
+      break;
+    // Font of Magic, XPHB p. 140, prints a lowest Sorcerer level per slot level. PHB p. 99, Flexible Casting, prints none.
+    case "classFeature:font of magic|sorcerer|xphb|2|xphb":
+      metadata.slotConversion = { resourceKey: "sorcery-points", slot: "create", costs: slotCosts([2, 2], [3, 3], [5, 5], [6, 7], [7, 9]) };
+      break;
+    case "classFeature:flexible casting|sorcerer|phb|2|phb":
+      metadata.slotConversion = { resourceKey: "sorcery-points", slot: "create", costs: slotCosts([2], [3], [5], [6], [7]) };
+      break;
+    // AU p. 12: Focus brings back an expended slot, never an extra one. When it may stays in the text.
+    case "subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au":
+      metadata.slotConversion = { resourceKey: "focus-points", slot: "recover", costs: slotCosts([2, 6], [3, 7], [5, 13], [6, 19]) };
       break;
     case "classFeature:uncanny metabolism|monk|xphb|2|xphb":
       metadata.resources = [counter("uncanny-metabolism", "Uncanny Metabolism", once)];

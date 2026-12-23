@@ -181,11 +181,9 @@ test("a lost creation response offers refreshed IDs even for identically named e
   const view = () => <List list={listed([])} onOpen={onOpen} userId={91} />;
   const { rerender } = renderWithProviders(view(), { user: testUser({ id: 91 }) });
   await user.click(screen.getByRole("button", { name: "Encounter library" }));
-  await user.click(await screen.findByRole("button", { name: "Create encounter" }));
-  const create = await screen.findByRole("button", { name: "Create and review setup" });
-  await waitFor(() => expect(create).toBeEnabled());
-  const field = screen.getByRole("textbox", { name: "Encounter name" });
-  await user.clear(field);
+  const create = await screen.findByRole("button", { name: "Create & prepare" });
+  const field = screen.getByRole("textbox", { name: /^New encounter name/ });
+  await user.click(field);
   await user.paste("  ");
   expect(create).toBeDisabled();
   await user.paste("x".repeat(129));
@@ -232,8 +230,8 @@ test.each(["completed", "replaced", "applying"])("a late response cannot change 
   );
   async function start() {
     await user.click(await button("Encounter library"));
-    await user.click(await button("Create encounter"));
-    const create = await button("Create and review setup");
+    const create = await button("Create & prepare");
+    await user.type(screen.getByRole("textbox", { name: /^New encounter name/ }), "Ford");
     await waitFor(() => expect(create).toBeEnabled());
     await user.click(create);
   }
@@ -252,7 +250,7 @@ test.each(["completed", "replaced", "applying"])("a late response cannot change 
     }
     await waitFor(() => expect(onOpen.mock.calls).toEqual([[301]]));
     rerender(board);
-    await user.click(await button("Apply to empty encounter"));
+    await user.click(await button("Add the setup"));
     expect(applyComposition).toHaveBeenCalledWith(0, { id: 42, revision: 3 });
     if (outcome === "applying") {
       rerender(<></>);
@@ -274,7 +272,7 @@ test.each(["completed", "replaced", "applying"])("a late response cannot change 
     });
     rerender(<></>);
     rerender(list);
-    expect(JSON.parse(stored() ?? "null")).toEqual(completed ? null : { id: 42, revision: 3, encounterId: 302 });
+    expect(JSON.parse(stored() ?? "null")).toEqual(completed ? null : { id: 42, revision: 3, name: "Ford", encounterId: 302 });
     if (!completed) await user.click(await button("Resume creation"));
     expect(await button(completed ? "Encounter library" : "Rejoin encounter #302")).toBeEnabled();
     expect(onOpen.mock.calls).toEqual(navigation);
@@ -453,4 +451,64 @@ test.each(["select", "retry"])("lost ordinary reply requires fresh rows before %
   }
   await waitFor(() => expect(onOpen.mock.calls).toEqual(choice === "select" ? [[302]] : [[303, false]]));
   expect(posts).toHaveLength(choice === "select" ? 1 : 2);
+});
+
+test("a creation with no answer moves focus to the notice, where Refresh keeps it", async () => {
+  const user = userEvent.setup();
+  let reads = 0;
+  const reread = Promise.withResolvers<void>();
+  server.use(
+    http.get("/api/campaigns/11/party", () => json({ party: [] })),
+    http.post("/api/dnd5e/encounters", () => HttpResponse.error()),
+    http.get("/api/dnd5e/encounters/summaries", async () => {
+      if (++reads > 1) await reread.promise;
+      return json({ encounters: [ambush] });
+    }),
+  );
+  renderWithProviders(<List list={listed([])} userId={91} />, { user: testUser({ id: 91 }) });
+  await user.click(screen.getByRole("button", { name: "New Encounter" }));
+  await user.type(await screen.findByLabelText("Encounter name"), "Ford{Enter}");
+
+  expect(await screen.findByRole("alert")).toHaveFocus();
+  const refresh = screen.getByRole("button", { name: "Refresh list" });
+  await screen.findByRole("button", { name: /Open #301/ });
+  await user.click(refresh);
+  expect(refresh).toHaveFocus();
+  reread.resolve();
+});
+
+test("a party retry keeps focus while it reads and hands it to the party choice", async () => {
+  const user = userEvent.setup();
+  let reads = 0;
+  const second = Promise.withResolvers<void>();
+  server.use(http.get("/api/campaigns/11/party", async () => {
+    if (++reads === 1) return HttpResponse.json({ message: "Down" }, { status: 500 });
+    await second.promise;
+    return json({ party: [{ templateId: 1, name: "Seren" }] });
+  }));
+  renderWithProviders(<List list={listed([])} userId={91} />, { user: testUser({ id: 91 }) });
+  await user.click(screen.getByRole("button", { name: "New Encounter" }));
+  const retry = await screen.findByRole("button", { name: "Retry party lookup" });
+  await user.click(retry);
+
+  await waitFor(() => expect(reads).toBe(2));
+  expect(retry).toHaveFocus();
+  second.resolve();
+  await waitFor(() => expect(screen.getByRole("checkbox")).toHaveFocus());
+});
+
+test("leaving a saved encounter and starting another begins with an empty name", async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get("/api/campaigns/11/party", () => json({ party: [] })),
+    http.post("/api/dnd5e/encounters", () => json({ insertId: 303 })),
+  );
+  renderWithProviders(<List list={listed([])} userId={91} />, { user: testUser({ id: 91 }) });
+  await user.click(screen.getByRole("button", { name: "New Encounter" }));
+  await user.type(await screen.findByLabelText("Encounter name"), "Ford{Enter}");
+  await user.click(await screen.findByRole("button", { name: "Leave saved and start another" }));
+
+  const name = screen.getByLabelText("Encounter name");
+  expect(name).toHaveValue("");
+  expect(name).toHaveFocus();
 });

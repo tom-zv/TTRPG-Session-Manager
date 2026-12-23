@@ -15,6 +15,7 @@ import { dnd5ePool } from 'src/db.js';
 import { masteryAwards, masteryKinds } from 'src/imports/5etools/convert/catalogAwards.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
+import { gainedFeatures } from '../../support/pcAcquireSetup.js';
 import { setup, packages, XPHB_DEFAULT, EVERY_SOURCE, ok, feats, refresh, tools } from '../../support/pcStoredAnswersSetup.js';
 
 describe('Other proficiencies follow the house the save selects (14b-R5, fix round 2)', () => {
@@ -383,11 +384,11 @@ describe('a reset restores exactly the package pick Another feat set aside (17-R
     const taken = await takeCustom(world, await world.detailOf(grant.id), []);
     expect(feats(taken)).toEqual([['Alert', undefined]]);
     const saved = ok(await reset(world, taken));
-    expect(saved.build.features).toEqual([]);
+    expect(gainedFeatures(saved.build)).toEqual([]);
     expect(JSON.stringify(saved)).not.toContain('Hidden Boon');
     expect(JSON.stringify(saved)).not.toContain('Secret rules');
     expect(saved).toEqual(await world.read());
-    expect((await world.gmRead()).build.features).toEqual([]);
+    expect(gainedFeatures((await world.gmRead()).build)).toEqual([]);
   });
 
   test('R1, forged: a package never held under Another feat restores nothing, even with a sent aside mark', async () => {

@@ -3,7 +3,7 @@ import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { removeMember } from "src/api/campaigns/campaignModel.js";
 import {
-  changeEffect, createPersonalEffect, getEffect, getEffectChoice, listEffects, setEffectChoice,
+  changeEffect, createHomebrewEffect, getEffect, getEffectChoice, listEffects, setEffectChoice,
   setEffectCampaigns, upsertCatalogEffect, type EffectAccess,
 } from "src/api/compendium/effects/effectService.js";
 import { createCompendium } from "../../support/compendium.js";
@@ -25,7 +25,7 @@ function install(preset: EffectPreset, importRevision = "v1") {
   }));
 }
 
-test("same-name private presets are independent, and sharing requires current membership on both sides", async () => {
+test("a player reads their own homebrew and what a GM shares with the campaign, while a GM reads all of it", async () => {
   const [{ user: gm }, { user: a }, { user: b }, { user: c }] =
     await Promise.all([createGm(), createPlayer(), createPlayer(), createPlayer()]);
   const table = await createCampaign(gm, { members: [a, b, c] });
@@ -33,17 +33,22 @@ test("same-name private presets are independent, and sharing requires current me
   const alice = viewer(a, table.id);
   const bob = viewer(b, table.id);
   const stranger = viewer(c, table.id);
-  const mine = await createPersonalEffect(viewer(a, null), { name: "Ward" });
-  const theirs = await createPersonalEffect(bob, { name: "Ward" });
+  const mine = await createHomebrewEffect(viewer(a, null), { name: "Ward" });
+  const theirs = await createHomebrewEffect(bob, { name: "Ward" });
   expect(await listEffects(alice)).toEqual([mine]);
   expect(await listEffects(bob)).toEqual([theirs]);
   expect(await listEffects(stranger)).toEqual([]);
-  await expect(getEffect(viewer(gm, table.id), mine.id)).rejects.toMatchObject(missing);
+  const admin = viewer(gm, table.id);
+  const share = { kind: "share" as const, campaign: true, characterIds: [] };
+  expect(await getEffect(admin, mine.id)).toEqual({
+    ...mine, maker: { id: a.id, name: a.username }, sharing: { campaign: false, characterIds: [] },
+  });
 
-  const shared = await changeEffect(alice, mine.id, mine.revision, { kind: "share", shared: true });
-  expect(shared.sharedHere).toBe(true);
+  await expect(changeEffect(alice, mine.id, mine.revision, share)).rejects.toMatchObject(missing);
+  const shared = await changeEffect(admin, mine.id, mine.revision, share);
+  expect(shared.sharing).toEqual({ campaign: true, characterIds: [] });
   expect(await listEffects(bob)).toEqual([
-    { id: mine.id, revision: shared.revision, preset: mine.preset, origin: "shared" }, theirs,
+    { id: mine.id, revision: shared.revision, preset: mine.preset, origin: "homebrew", maker: { id: a.id, name: a.username } }, theirs,
   ]);
   expect(await listEffects(viewer(b, other.id))).toEqual([theirs]);
   await expect(getEffect(viewer(c, other.id), mine.id)).rejects.toMatchObject(missing);
@@ -51,8 +56,9 @@ test("same-name private presets are independent, and sharing requires current me
     .rejects.toMatchObject(missing);
   await removeMember(table.id, b.id);
   await expect(getEffect(bob, mine.id)).rejects.toMatchObject(missing);
+  // The GM shares it, so it stays when its maker leaves.
   await removeMember(table.id, a.id);
-  expect(await listEffects(stranger)).toEqual([]);
+  expect((await listEffects(stranger)).map(effect => effect.id)).toEqual([mine.id]);
   expect((await getEffect(viewer(a, null), mine.id)).preset).toEqual(mine.preset);
 });
 
@@ -61,8 +67,11 @@ test("redacted shared links and references survive an unrelated edit and a stale
   const table = await createCampaign(gm, { members: [a, b] });
   const owner = { ...viewer(a, table.id), canReadSource: async () => true };
   const limited: EffectAccess = { ...viewer(b, table.id), canReadSource: async (_db, _viewer, source) => source.candidateId !== gaze };
-  const created = await createPersonalEffect(owner, linked);
-  const shared = await changeEffect(owner, created.id, created.revision, { kind: "share", shared: true });
+  const created = await createHomebrewEffect(owner, linked);
+  const admin = { ...viewer(gm, table.id), canReadSource: async () => true };
+  const share = (revision: number, campaign: boolean) =>
+    changeEffect(admin, created.id, revision, { kind: "share", campaign, characterIds: [] });
+  const shared = await share(created.revision, true);
   const visible = await getEffect(limited, created.id);
   expect(visible.preset).toEqual({
     name: "Ward", concentration: true, sources: [linked.sources![1]],
@@ -77,9 +86,9 @@ test("redacted shared links and references survive an unrelated edit and a stale
   await expect(changeEffect(restricted, created.id, saved.revision, { kind: "edit", patch: { sources: [] } }))
     .rejects.toMatchObject({ statusCode: 400 });
   expect(await getEffect(owner, created.id)).toEqual({
-    ...shared, revision: saved.revision, preset: { ...linked, name: "New", saves: [] },
+    ...created, revision: saved.revision, preset: { ...linked, name: "New", saves: [] },
   });
-  await changeEffect(owner, created.id, saved.revision, { kind: "share", shared: false });
+  await share(saved.revision, false);
   await expect(getEffect(limited, created.id)).rejects.toMatchObject(missing);
 });
 
@@ -149,7 +158,7 @@ test("listing a catalog preset limits GM and player reads and keeps campaign fla
 
 test("two simultaneous edits from one revision keep exactly one complete winner", async () => {
   const owner = viewer((await createPlayer()).user, null);
-  const initial = await createPersonalEffect(owner, { name: "Ward", category: "defense" });
+  const initial = await createHomebrewEffect(owner, { name: "Ward", category: "defense" });
   const outcomes = await Promise.allSettled(["First", "Second"].map(name =>
     changeEffect(owner, initial.id, initial.revision, { kind: "edit", patch: { name } })));
   const fresh = await getEffect(owner, initial.id);

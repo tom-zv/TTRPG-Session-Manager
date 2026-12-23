@@ -5,6 +5,7 @@ import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcOffSchoolExcess, pcSchoolRule } from "shared/domain/encounters/dnd5e/pcSchoolRules.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcCastingOptionId } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import styles from "../spells/SpellsTab.module.css";
 import { PickList } from "../features/choosers/PickList.js";
 import type { PcSheetAdapter } from "../adapter.js";
@@ -97,6 +98,19 @@ export function SchoolMark({ id, build, source, className }: { id: string; build
   const entry = build.classes.find(candidate => classSpellSources(build, candidate)[0]?.id === source.id);
   const mark = useSchoolMark(build, entry);
   return entry?.subclass ? <p id={id} className={className} role="status">{mark}</p> : null;
+}
+
+/**
+ * What the class may replace and when, from its catalog record as the viewer reads it (C9-1): the lines its level has
+ * reached. Nothing is counted or refused.
+ */
+export function useSpellChanges(entry: PcClass | undefined): string | undefined {
+  const catalog = usePcCatalogAdapter();
+  // A class saved without rules reads its own record.
+  const id = entry && (entry.rules ? pcCastingOptionId(entry) : entry.origin.catalogId);
+  const detail = catalog?.useDetail(id ?? null);
+  if (!entry || !detail?.data || detail.data.id !== id) return undefined;
+  return detail.data.metadata.spellChanges?.filter(line => (line.level ?? 1) <= entry.level).map(line => line.text).join(" ") || undefined;
 }
 
 /**
@@ -301,13 +315,15 @@ export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSp
   return { picks: { cantrips: resolve(list, picks.cantrips.slice(0, ask.cantrips), [0], ask.held), spells, fixed, prepare }, reading, missing };
 }
 
-export function ClassSpellsPanel({ ask, picks, onPicks, disabled, mark }: {
+export function ClassSpellsPanel({ ask, picks, onPicks, disabled, mark, changes }: {
   ask: ClassSpellAsk;
   picks: ClassSpellPicks;
   onPicks: (picks: ClassSpellPicks) => void;
   disabled?: boolean;
   /** A rule the spells do not meet (the school limit). */
   mark?: string;
+  /** What may be replaced now, as the class's catalog record says it. */
+  changes?: string;
 }) {
   const { listOptionId, listOwners, book } = ask;
   const available = [...(book?.available ?? []), ...picks.spells];
@@ -317,6 +333,7 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled, mark }: {
   return (
     <>
       <p className={styles.schoolMark} role="status">{mark}</p>
+      {changes && <p className={styles.changes}>{changes}</p>}
       {ask.cantrips > 0 && (
         <SpellChooser label="Cantrips" named count={ask.cantrips} query={{ listOptionId, listOwners, levels: [0] }}
           picks={picks.cantrips} onChange={cantrips => onPicks({ ...picks, cantrips })} exclude={ask.held} disabled={disabled} />

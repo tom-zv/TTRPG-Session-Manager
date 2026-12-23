@@ -146,6 +146,42 @@ describe("PC catalog import CLI", () => {
     expect(await runCli(["--sources", "XPHB"], inputs, lookups)).toContain("Inserted: 0; updated: 0;");
   }, 60_000);
 
+  test("a folder without psionics.json imports the Mystic without its picks; with it, a missing vocabulary term is named and the options still arrive", async () => {
+    const source = "UATheMysticClass";
+    const inputs = {
+      classFiles: [{ file: "mystic.json", data: { class: [{ name: "Mystic", source, hd: { number: 1, faces: 8 }, classTableGroups: [{
+        colLabels: ["{@filter Talents Known|psionics|type=T}", "{@filter Disciplines Known|psionics|type=D}"], rows: Array.from({ length: 20 }, () => [1, 1]),
+      }] }] } }],
+      races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    };
+    const file = { "psionics.json": { psionic: [
+      { name: "Blade Meld", source, type: "T", entries: ["Meld."] }, { name: "Celerity", source, type: "D", order: "Immortal", entries: ["Run."] },
+    ] } };
+    const imported = async () => (await options()).map(row => row.import_key);
+    const asks = async () => (await readPcCatalogOption({ optionId: (await option("class:mystic|uathemysticclass")).id, campaignId: null, includeHidden: true }))?.choices.map(choice => choice.key);
+
+    const without = await runCli(["--verbose"], inputs);
+    expect(without).toContain("class:mystic|uathemysticclass: The input has no psionics.json");
+    expect(without).not.toContain("vocabulary term");
+    expect(await imported()).toEqual(["class:mystic|uathemysticclass"]);
+    expect(await asks()).toEqual([]);
+
+    // A database from before the two families had terms.
+    await dnd5ePool.execute("DELETE FROM dnd5e.vocabulary_terms WHERE kind = 'featureFamily' AND code IN ('PSI:T', 'PSI:D')");
+    const untermed = await runCli([], inputs, file);
+    expect(untermed).toContain("Option families without a vocabulary term: PSI:D, PSI:T.");
+    expect(untermed).toContain("server/db/dnd5e/10_vocabulary.sql");
+    expect(untermed).toContain("failed: 0.");
+    expect(await imported()).toEqual(["class:mystic|uathemysticclass", "optionalFeature:blade meld|uathemysticclass", "optionalFeature:celerity|uathemysticclass"]);
+    expect(await asks()).toEqual(["optionalfeatureProgression-1-1", "optionalfeatureProgression-2-1"]);
+
+    await dnd5ePool.execute(`INSERT IGNORE INTO dnd5e.vocabulary_terms (kind, code, label, built_in, position) VALUES
+      ('featureFamily', 'PSI:T', 'Psionic Talent', 1, 20), ('featureFamily', 'PSI:D', 'Psionic Discipline', 1, 21)`);
+    const again = await runCli([], inputs, file);
+    expect(again).not.toContain("vocabulary term");
+    expect(again).toContain("Inserted: 0; updated: 0; unchanged: 3;");
+  });
+
   test("default player searches show only modern core options and exclude the Swords bard's PHB styles until included", async () => {
     const books = ["PHB", "XPHB"];
     const styles = ["Dueling", "Two-Weapon Fighting"];

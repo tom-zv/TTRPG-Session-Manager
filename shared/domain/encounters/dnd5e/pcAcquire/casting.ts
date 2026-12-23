@@ -1,7 +1,7 @@
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcClass, PcFeature, PcFeatureChoice, PcOriginRef, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, type PcGrantSpell, pcSlotRank, pcSpellKey, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
-import { classCasting } from "../pcClassRules.js";
+import { classCasting, hasArcaneRecovery } from "../pcClassRules.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { pcTypedAnswer } from "../pcTraining.js";
@@ -54,15 +54,17 @@ export function spellLine(key: string, { spellGrant, branch }: PcGrantSpell) {
   return spellGrant ? pcSpellKey(key, spellGrant.groupId, branch?.groupId, branch?.alternativeId) : pcSpellKey(key);
 }
 
+/** The catalog option a class casts by: its own, or its subclass's where only that one casts. */
+export function pcCastingOptionId({ rules, origin, subclass }: PcClass): number | undefined {
+  const { spellcasting, subclassSpellcasting } = rules ?? {};
+  if (!spellcasting && !subclassSpellcasting) return undefined;
+  const own = spellcasting !== undefined && spellcasting.progression !== "none";
+  return own || !subclassSpellcasting ? origin.catalogId : subclass?.catalogId;
+}
+
 /** The lists the character's classes cast from, as a Level stop picks them (`classSpellAsk`): what `ownList` reads. */
 export function pcCastingListIds({ classes }: Pick<PcBuild, "classes">): number[] {
-  return classes.flatMap(({ rules, origin, subclass }) => {
-    const { spellcasting, subclassSpellcasting } = rules ?? {};
-    if (!spellcasting && !subclassSpellcasting) return [];
-    const own = spellcasting !== undefined && spellcasting.progression !== "none";
-    const id = own || !subclassSpellcasting ? origin.catalogId : subclass?.catalogId;
-    return id === undefined ? [] : [id];
-  });
+  return classes.flatMap(entry => pcCastingOptionId(entry) ?? []);
 }
 
 /** A spell pick may inherit its branch without repeating it on the choice itself. */
@@ -82,8 +84,9 @@ export function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, s
 
 export function groupAbility(option: PcCatalogOptionDetail, answers: PcFeatureChoice[], group: NonNullable<PcCatalogMetadata["spellGroups"]>[number]) {
   // A casting ability question, or the feat's own increase: an increase kept or worth no point still names its ability.
+  // A group with both casts with its fixed ability until the question is answered.
   const choice = option.choices.find(entry => entry.key === group.abilityChoiceKey && entry.kind === "ability" && entry.count === 1);
-  return group.ability ?? (choice && abilityOf(selectionsOf(choice, answers)[0]?.key));
+  return (choice && abilityOf(selectionsOf(choice, answers)[0]?.key)) ?? group.ability;
 }
 
 /** The ability of a spell source that follows no class. */
@@ -245,6 +248,9 @@ export function pcClassSpellSources(build: PcBuild, entry: PcClass): PcSpellSour
  * Connoisseur), or the one feat its text names (the Robes, Outlands Envoy, Warlike Familiar). Stored answers use the key.
  */
 export const PC_INITIATE_ABILITY = "initiate-ability";
+
+/** The converter reserves this choice for an invocation taken outside a class (Eldritch Adept, TCE p79). One a class gives never asks it. */
+export const PC_INVOCATION_ABILITY = "invocation-ability";
 const followsInitiate = (option: PcCatalogOptionDetail) => option.kind === "feat" && option.choices.some(choice => choice.key === PC_INITIATE_ABILITY);
 
 /**
@@ -305,7 +311,20 @@ export function dragonmarkAbility({ build, options }: PcAcquireContext): PcAbili
   return abilities.size === 1 ? [...abilities][0] : undefined;
 }
 
+/**
+ * Whether the class writes in a spellbook. An older sheet may not say so by its table: its source is marked or holds a
+ * book spell, or the class is the Wizard. Only the Wizard and the Warcraft Mage have Arcane Recovery; the name covers rules saved before it.
+ */
+function keepsSpellbook(entry: PcClass, source: PcSpellSource): boolean {
+  return classCasting(entry).book !== undefined || source.ritualFromSpellbook === true || source.spells.some(spell => spell.inSpellbook)
+    || hasArcaneRecovery(entry) || same(entry.origin.name, "wizard");
+}
+
 export function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGrantSpell, source: PcSpellSource, entry?: PcClass): PcSpell {
+  // Only a class that keeps a spellbook writes in it: any other is granted the spell as usual.
+  if (offer.spellGrant?.book && source.classId && entry && keepsSpellbook(entry, source)) {
+    return { ...spell, availability: "preparable", inSpellbook: true };
+  }
   const learned = spell.level === 0 || (offer.mode === "known" && source.classId !== undefined && entry && classCasting(entry).knowsSpells);
   const withSlot = offer.spellGrant?.withSlot ?? (offer.spellGrant?.daily || offer.mode === "innate" ? false : undefined);
   return {

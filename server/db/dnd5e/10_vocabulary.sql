@@ -116,4 +116,6 @@ INSERT IGNORE INTO dnd5e.vocabulary_terms (kind, code, label, built_in, position
     ('featureFamily', 'EB', 'Epic Boon', 1, 16),
     ('featureFamily', 'D', 'Dragonmark Feat', 1, 17),
     ('featureFamily', 'DG', 'Dragonmark General Feat', 1, 18),
-    ('featureFamily', 'FS:DH', 'Fighting Style, Demon Hunter', 1, 19);
+    ('featureFamily', 'FS:DH', 'Fighting Style, Demon Hunter', 1, 19),
+    ('featureFamily', 'PSI:T', 'Psionic Talent', 1, 20),
+    ('featureFamily', 'PSI:D', 'Psionic Discipline', 1, 21);

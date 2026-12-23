@@ -39,7 +39,7 @@ const array = (value: unknown): unknown[] => value === undefined || value === nu
 const category = (reason: string) => reason.startsWith("excluded source") ? "book" : reason.startsWith("reprinted as ") ? "reprinted" : "other";
 
 const ITEM_KINDS: Record<string, string> = { item: "named", baseitem: "base", magicvariant: "family", itemGroup: "group" };
-const OPTION_KINDS: Record<string, string> = { race: "species", subrace: "lineage", optionalfeature: "optionalFeature" };
+const OPTION_KINDS: Record<string, string> = { race: "species", subrace: "lineage", optionalfeature: "optionalFeature", psionic: "optionalFeature" };
 
 /** Whether a base item meets one of a generic variant's rules. */
 function meets(base: Json, test: unknown, every: boolean): boolean {

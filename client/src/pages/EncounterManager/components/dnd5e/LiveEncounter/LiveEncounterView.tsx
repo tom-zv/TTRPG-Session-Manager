@@ -66,7 +66,7 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
   if (controller.isPlayerBoard && typeof window.matchMedia === "function") {
     return <PlayerBoard controller={controller} />;
   }
-  return <DesktopEncounter controller={controller} visitName={props.gmDetails?.name} />;
+  return <DesktopEncounter controller={controller} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
 };
 
 function PlayerBoard({ controller }: { controller: LiveEncounterController }) {
@@ -103,10 +103,11 @@ function useBoardFocus(
   }, [shown, deleted, shell, heading]);
 }
 
-const DesktopEncounter = ({ controller, visitName }: {
+const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
   controller: LiveEncounterController;
   /** The name the GM's visit was validated with. A deletion can come before there is a board to name. */
   visitName?: string;
+  onLibraryArrival?: () => void;
 }) => {
   const {
     system, campaignId, encounterId, isGm, onExit, currentUser,
@@ -172,6 +173,7 @@ const DesktopEncounter = ({ controller, visitName }: {
 
   const shellRef = useRef<HTMLDivElement>(null);
   const { found, locate } = useLocate(encounter, shellRef, handleSelectEntity);
+  const libraryLink = { unconfirmed: lastSendUnconfirmed, reread: controller.refreshBoard, readFailed: controller.readFailed, syncs: controller.syncs, problem: commandError };
 
   const statsButton = canViewStats && (
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
@@ -365,7 +367,10 @@ const DesktopEncounter = ({ controller, visitName }: {
               <SetupLibrary key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
                 campaignId={campaignId} userId={currentUser.id} encounter={encounter}
                 slot={prepShown ? librarySlot : undefined}
-                prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping} />
+                prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping}
+                locate={locate} link={libraryLink} arrive={onLibraryArrival}
+                party={{ names: missingPartyMembers.map(member => member.name), adding: addingParty, failed: partyFailed,
+                  add: () => void handleAddParty(), retry: retryPartySync ?? retryPartyLookup }} />
             )}
             {gmBoard && actions && encounter && (canReset || (currentUser && !encounterEnded && phase !== "ended")) && (
               <EncounterLifecycle key={`${controller.boardScope}/${phase}`} controller={controller} name={name ?? encounter.name}
@@ -663,7 +668,7 @@ const DesktopEncounter = ({ controller, visitName }: {
         )}
         {phase !== "ended" && !encounterEnded && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
           <Builder key={pickerId} prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
-            parked={pickerParked} close={closePicker} park={parkPicker} locate={locate}
+            library={libraryLink} parked={pickerParked} close={closePicker} park={parkPicker} locate={locate}
             settlingParty={addingParty || !!retryPartySync} disabled={!canMutate || isBootstrapping || !encounter}
             add={(version, picks) => actions.prep.add(version, picks)} />
         )}

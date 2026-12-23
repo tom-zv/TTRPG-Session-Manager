@@ -1,12 +1,16 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
-import { inSelected, isLinkedChoice } from "./branches.js";
-import { pcChoiceBranch } from "./casting.js";
+import { inSelected, isCastingAbilityChoice, isLinkedChoice, pcDisplacedPools } from "./branches.js";
+import { ownSource, pcChoiceBranch } from "./casting.js";
 import { isPcBuildOriginRef, markOf, ownerFeature, pcKeepsOwnText, pcOriginAt, pcPickAncestors, pcPickedFrom, pcTrainingOwnerIds, pcTrainingOwners, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
 import { clampScore, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease } from "./scores.js";
 import { withoutFeature } from "./refresh.js";
 import { pcReconcileTraits } from "./traits.js";
-import { pcParentGrants, replacedMark } from "./lineage.js";
+import { PC_SPECIES_SPELLS, pcParentGrants, pcResourceGrant, replacedMark } from "./lineage.js";
+import { pcReconcileSpellGrants } from "./grants.js";
+import { withoutPoolLinks } from "./pools.js";
+import { PC_SPELL_POOL, pcSpellMarks } from "../pcSpellGrants.js";
+import { pcRestingMark, pcRestingPools } from "../pcSheet.js";
 import { isPcPriorMarkOf, PC_REPLACED_MARK, pcPickedSpeedMark } from "./marks.js";
 
 // ─── Replacements ─────────────────────────────────────────────────────────────
@@ -85,13 +89,22 @@ export function pcWithoutDisplacedBranches(
   const features = pcDisplacedFeatures(state.build, owner, option, selected, answers, full, accepted);
   const answered = isPcBuildOriginRef(owner)
     && ((origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys)));
-  if (!answered && features.length === 0) return state;
+  const pools = pcDisplacedPools(state.build, owner, option, selected);
+  if (!answered && features.length === 0 && pools.length === 0) return state;
   let build = !answered ? state.build : updateOwnerOrigin(state.build, owner, held => {
     const kept: typeof held = { ...held, applied: (held.applied ?? []).filter(mark => !markOf(mark, keys)) };
     if (held.choices) kept.choices = held.choices.filter(answer => !keys.has(answer.key));
     if (kept.applied?.length === 0) delete kept.applied;
     return kept;
   });
+  if (pools.length > 0) {
+    const gone = new Set<string>(pools.map(pool => pool.id));
+    build = withoutPoolLinks({ ...build, pools: build.pools.filter(pool => !gone.has(pool.id)) }, gone);
+    // Only a species keeps the uses it set aside: answered back before a long rest, they return as spent as they were.
+    const resting = owner === "species" ? pools.filter(pool => pool.recovery.length > 0 && pool.recovery.every(rule => rule.on === "long")) : [];
+    if (resting.length > 0) build = updateOwnerOrigin(build, owner, held => ({ ...held, applied: [...new Set([...held.applied ?? [],
+      ...resting.map(pool => pcRestingMark(pcResourceGrant(pool.resourceKey!), pool.id))])] }));
+  }
   const { entity } = state;
   return pcReconcileTraits(state.build, pcWithoutPickedFeatures({ build, entity }, features, options, decrease));
 }
@@ -167,14 +180,42 @@ function pcReleasePickedWalk(before: PcBuild, { build, entity }: { build: PcBuil
 }
 
 /**
+ * `build` without the spells its species gave (`PC_SPECIES_SPELLS`) or the counters of the replaced `resource-<key>` grants:
+ * the copies the species' marks name, their answers, free casts and links. A spell or counter the player added, or
+ * another owner gave, stays. A counter with a long rest leaves a `resting.` mark, so its spent uses wait for the grant.
+ */
+function withoutReplacedPackages(build: PcBuild, species: PcCatalogOptionDetail, ids: ReadonlySet<string>): PcBuild {
+  const before = build;
+  const own = ownSource(species, "species");
+  if (ids.has(PC_SPECIES_SPELLS)) {
+    const given = new Set(pcSpellMarks(build.species).map(entry => entry.mark));
+    const asked = new Set(species.choices.filter(choice => choice.kind === "spell" || isCastingAbilityChoice(choice)).map(choice => choice.key));
+    const released = updateOwnerOrigin(build, "species", held => ({
+      ...held, applied: held.applied?.filter(mark => !given.has(mark)), ...(held.choices ? { choices: held.choices.filter(answer => !asked.has(answer.key)) } : {}),
+    }));
+    build = pcReconcileSpellGrants(build, released);
+    build = { ...build, spellSources: build.spellSources.filter(source => !own(source) || source.spells.length > 0) };
+  }
+  const counters = new Map((species.metadata.resources ?? []).map(resource => [resource.key, pcResourceGrant(resource.key)]));
+  const replaced = new Set(build.pools.filter(pool => pool.scaling && pool.source.catalogId === species.id
+    && pool.resourceKey !== undefined && ids.has(counters.get(pool.resourceKey) ?? "")).map(pool => pool.id as string));
+  if (replaced.size > 0) build = withoutPoolLinks({ ...build, pools: build.pools.filter(pool => !replaced.has(pool.id)) }, replaced);
+  const resting = before.pools.filter(pool => !build.pools.some(entry => entry.id === pool.id) && pool.recovery.length > 0 && pool.recovery.every(rule => rule.on === "long"))
+    .map(pool => pcRestingMark(pool.id.startsWith(PC_SPELL_POOL) ? PC_SPECIES_SPELLS : counters.get(pool.resourceKey ?? "") ?? "", pool.id));
+  return resting.length === 0 ? build
+    : updateOwnerOrigin(build, "species", held => ({ ...held, applied: [...new Set([...held.applied ?? [], ...resting])] }));
+}
+
+/**
  * The build with its species' replaced marks matching its `lineages` (the chain it holds; none: no lineage). A grant
  * newly replaced gives back the points its increase applied (never below the base score, or the score when already
  * lower) and records them, zero included (`replaced.<id>=<points>`), and a replaced answer gives up its picks; a grant
  * no longer replaced takes back only the points it recorded (14b-R7). `offered`: the species' increases were decided in
  * this same acquisition, with the replaced ones never offered (a species taken with its lineage): those record no
- * points and come back with the species' other increases. Training a replaced grant or answer gave is released by the
- * caller's claims. The server calls this when the lineage chain changes and on an explicit refresh; the plan does on
- * taking a lineage.
+ * points and come back with the species' other increases. A replaced spell package or counter
+ * goes with its marks (`withoutReplacedPackages`); the caller gives a returning one back. Training a replaced grant or
+ * answer gave is released by the caller's claims. The server calls this when the lineage chain changes and on an explicit
+ * refresh; the plan does on taking a lineage.
  */
 export function pcWithLineageReplacement(
   state: { build: PcBuild; entity: PcAcquireEntity }, species: PcCatalogOptionDetail, lineages: readonly PcCatalogOptionDetail[], offered = false,
@@ -197,12 +238,15 @@ export function pcWithLineageReplacement(
   // The increases left after this change name the `fixed.<ability>` marks that stay.
   for (const [id, { mark, points }] of marks) {
     if (now.has(id)) continue;
-    applied = applied.filter(entry => entry !== mark);
+    const rested = new Set(pcRestingPools(state.build).filter(entry => entry.grantId === id).map(entry => entry.mark));
+    applied = applied.filter(entry => entry !== mark && !rested.has(entry));
     // Points given back come back, none when it gave none back; a grant replaced before it was offered comes with the
     // species' other increases.
     const increase = increases.find(entry => entry.id === id);
     const restored = points ?? (increase && (origin.applied ?? []).some(entry => entry.startsWith("fixed.")) ? increase.amount : 0);
     if (!increase || !restored) continue;
+    // The player took it as a line of this same acquisition: its mark is there with no other increase to explain it.
+    if (origin.applied?.includes(`fixed.${increase.ability}`) && !stillGiven(increase.ability, new Set(marks.keys()))) continue;
     abilityScores[increase.ability] = clampScore(abilityScores[increase.ability] + restored);
     if (!applied.includes(`fixed.${increase.ability}`)) applied.push(`fixed.${increase.ability}`);
   }
@@ -230,6 +274,8 @@ export function pcWithLineageReplacement(
   let next: { build: PcBuild; entity: PcAcquireEntity } = { build: { ...state.build, species: held }, entity: { ...state.entity, abilityScores } };
   // A replaced ability answer gives its points back as a removed answer does; its marks go with it.
   if (dropped.length) next = pcReleaseAbilityAnswers(next, "species", origin, species, dropped, undefined, true);
+  const packages = new Set([...now].filter(id => !marks.has(id)));
+  next = { ...next, build: withoutReplacedPackages(next.build, species, packages) };
   const keys = new Set(dropped.map(answer => answer.key));
   return pcReconcileTraits(state.build, keys.size === 0 ? next : {
     ...next, build: updateOwnerOrigin(next.build, "species", held => {

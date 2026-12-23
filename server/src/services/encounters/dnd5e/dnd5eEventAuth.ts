@@ -186,6 +186,7 @@ const DND5E_EVENT_AUTH_RULES = {
   resetEncounter: gmOnly,
   updateEncounterSettings: gmOnly,
   schedule: gmOnly,
+  remindersPlanned: () => false,
   remindersDue: () => false,
   moveToGrave: gmOnly,
   restoreFromGrave: gmOnly,

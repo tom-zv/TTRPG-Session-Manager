@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { PcCatalogKind, PcCatalogOptionSummary, PcCatalogQuery } from "shared/DTO/pcCatalog/types.js";
 import { CATALOG_IDS, catalogOptions } from "../testSupport/catalogFixtures.js";
+import { familyName } from "./familyNames.js";
 import { formatOptionMeta, sanitizeQueryForKind, visibleFiltersForKind } from "./optionKindConfig.js";
 
 const filterState = {
@@ -50,7 +51,11 @@ test("a fixed-kind subtitle only shows metadata relevant to that kind", () => {
 
   expect(formatOptionMeta(fighter, "class")).toBe("XPHB · 2024");
   expect(formatOptionMeta({ ...fighter, metadata: { hitDie: { count: 1, faces: 10 } } }, "class")).toBe("d10 Hit Die · XPHB · 2024");
-  expect(formatOptionMeta(champion, "subclass")).toBe("XPHB · 2024");
+  expect(formatOptionMeta(champion, "subclass")).toBe("Fighter · XPHB · 2024");
   expect(formatOptionMeta(feature, "classFeature")).toBe("Fighter · Level 3 · XPHB · 2024");
   expect(formatOptionMeta(initiate, "feat")).toBe("Origin feat · XPHB · 2024");
+});
+
+test("the psionic families and Renown Perks are named in words", () => {
+  expect(["PSI:T", "PSI:D", "RP", "FS:B"].map(familyName)).toEqual(["Psionic talent", "Psionic discipline", "Renown perk", "Fighting style"]);
 });

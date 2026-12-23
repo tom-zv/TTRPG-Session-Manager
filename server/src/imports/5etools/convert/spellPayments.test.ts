@@ -195,6 +195,55 @@ const AT_WILL: Record<string, string> = {
   "subclassFeature:thousand forms|druid|phb|moon|phb|14|phb": "alter self@14",
 };
 
+/**
+ * What each caster's own spellcasting text lets it change, and when (C9-1). Read from the printed text of each
+ * edition. `@5`: the sentence a later feature of the class adds (Memorize Spell, XPHB p. 167).
+ */
+const LONG = "After a Long Rest, change any prepared spells.";
+const LONG_ONE = "After a Long Rest, replace one prepared spell.";
+const both = (name: string) => `When you gain ${name} level, you can replace one cantrip and one prepared spell.`;
+const known = (name: string, spell: string) => `When you gain ${name} level, you can replace one ${spell} you know.`;
+const limited = (name: string) => `When you gain ${name} level, you can replace one Wizard spell you know, keeping its school limit.`;
+const cantripToo = (name: string) => `${LONG} When you gain ${name} level, you can replace one cantrip.`;
+const WIZARD = ["After a Long Rest, change any prepared spells and one cantrip.", "@5 After a Short Rest, change one prepared spell."];
+const CHANGES: Record<string, string[]> = {
+  "class:artificer|tce": [cantripToo("an Artificer")],
+  "class:artificer|efa": ["After a Long Rest, change any prepared spells and one cantrip."],
+  "class:bard|phb": [known("a Bard", "Bard spell")],
+  "class:bard|xphb": [both("a Bard")],
+  "class:cleric|phb": [LONG],
+  "class:cleric|xphb": [cantripToo("a Cleric")],
+  "class:death knight|wow": [LONG_ONE],
+  "class:demon hunter|wow": [LONG_ONE],
+  "class:druid|phb": [LONG],
+  "class:druid|xphb": [cantripToo("a Druid")],
+  "class:druid|wow": [cantripToo("a Druid")],
+  "class:evoker|wow": [both("an Evoker")],
+  "subclass:eldritch knight|fighter|phb|phb": [limited("a Fighter")],
+  "subclass:eldritch knight|fighter|xphb|phb": [limited("a Fighter")],
+  "subclass:eldritch knight|fighter|xphb|xphb": [both("a Fighter")],
+  "class:hunter|wow": [LONG_ONE],
+  "class:mage|wow": WIZARD,
+  "subclass:mystic arts|monk|xphb|au": [both("a Monk")],
+  "class:paladin|phb": [LONG],
+  "class:paladin|xphb": [LONG_ONE],
+  "class:paladin|wow": [LONG_ONE],
+  "class:priest|wow": [cantripToo("a Priest")],
+  "class:ranger|phb": [known("a Ranger", "Ranger spell")],
+  "class:ranger|xphb": [LONG_ONE],
+  "subclass:arcane trickster|rogue|phb|phb": [limited("a Rogue")],
+  "subclass:arcane trickster|rogue|xphb|phb": [limited("a Rogue")],
+  "subclass:arcane trickster|rogue|xphb|xphb": ["When you gain a Rogue level, you can replace one cantrip other than Mage Hand and one prepared spell."],
+  "class:spellcaster sidekick|tce": [known("a Spellcaster", "spell")],
+  "class:sorcerer|phb": [known("a Sorcerer", "Sorcerer spell")],
+  "class:sorcerer|xphb": [both("a Sorcerer")],
+  "class:warlock|phb": [known("a Warlock", "Warlock spell")],
+  "class:warlock|xphb": [both("a Warlock")],
+  "class:warlock|wow": [both("a Warlock")],
+  "class:wizard|phb": [LONG],
+  "class:wizard|xphb": WIZARD,
+};
+
 describe.skipIf(!existsSync(data))("spell payments of the pinned records", () => {
   const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
   const paid = (key: string) => payments(rows.get(key)!);
@@ -249,6 +298,38 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     const cast = "You can cast {@spell Mage Armor|XPHB} on yourself without expending a spell slot.";
     expect(castsAtWill([cast], "mage armor|xphb")).toBe(true);
     expect(castsAtWill([cast, "Once you do, you can't again until you finish a {@variantrule Long Rest|XPHB}."], "mage armor|xphb")).toBe(false);
+  });
+
+  // PHB p. 50: the two rituals at 3 and Commune with Nature at 10. The book names no casting ability (design D7).
+  test.each(["phb", "xphb"])("lists the %s Totem Warrior's spells as rituals only", classSource => {
+    const key = `subclass:totem warrior|barbarian|${classSource}|phb`;
+    expect(paid(key)).toEqual(["beast sense@3: ritual, no slot", "speak with animals@3: ritual, no slot", "commune with nature@10: ritual, no slot"]);
+    expect(rows.get(key)!.content.metadata.spellGroups).toEqual([{ id: "spells-1", label: "Spell package 1" }]);
+  });
+
+  // PHB pp. 118-119 and AU p. 17 write the spell in the spellbook. None of the three says it is always prepared.
+  test.each([
+    ["subclass:necromancer|wizard|xphb|au", "find familiar", "xphb", 3],
+    ["subclassFeature:undead thralls|wizard|phb|necromancy|phb|6|phb", "animate dead", "PHB", 6],
+    ["subclassFeature:shapechanger|wizard|phb|transmutation|phb|10|phb", "polymorph", "PHB", 10],
+  ])("writes the spell of %s in the spellbook", (key, name, source, level) => {
+    const written = rows.get(key)!.content.metadata.spellSuggestions!.filter(grant => grant.spellGrant?.book);
+    expect(written).toEqual([expect.objectContaining({
+      name, source, level, mode: "known", spellGrant: { groupId: "spells-1", levelBasis: "classLevel", book: true },
+    })]);
+  });
+
+  // PHB p. 119: once without a slot, on itself only, back on a Short or Long Rest.
+  test("gives the Shapechanger its free Polymorph", () => {
+    expect(paid("subclassFeature:shapechanger|wizard|phb|transmutation|phb|10|phb")).toEqual(["polymorph@10: 1 short each, no slot"]);
+  });
+
+  test("says what every caster may change and when, and nothing on any other record", () => {
+    const found = [...rows].flatMap(([key, { content: { metadata } }]) => metadata.spellChanges
+      ? [[key, metadata.spellChanges.map(({ text, level }) => level ? `@${level} ${text}` : text)]] : []);
+    expect(Object.fromEntries(found)).toEqual(CHANGES);
+    // An owner without a line shows nothing: a new caster in the pinned data needs its text read.
+    expect([...rows].filter(([, row]) => row.content.metadata.spellcasting).map(([key]) => key).sort()).toEqual(Object.keys(CHANGES).sort());
   });
 
   test("keeps the level a record casts a spell at", () => {

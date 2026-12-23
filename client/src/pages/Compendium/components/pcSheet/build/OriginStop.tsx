@@ -6,7 +6,7 @@ import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcBuildOrigin, PcBuildSave, PcFeature, PcFeatureChoice, PcFeatureId, PcCustomNote, PcOrigin, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PC_KIND_CATEGORY, pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import {
-  isPcBranchChoice, pcBackgroundGrantCounts, pcChoiceReplacedByCustom,
+  isPcBranchChoice, PC_BRANCH_CHOICE, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcUnavailableFeat,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { applyPcBackgroundCustom } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
@@ -242,13 +242,21 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // choices as rows, and each line it gives outright but the build lacks as a row with a tick (08-R2).
   type HeldOpen = { kind: "background" | "species" | "feature"; origin: PcOrigin; optionId: number; item: AcquireItem; id: string; lines: Extract<OpenDecision, { kind: "line" | "manual" }>[] };
   const openLines = open.filter((decision): decision is Extract<OpenDecision, { kind: "line" | "manual" }> => decision.kind === "line" || decision.kind === "manual");
+  // A held species' own training and package answers are changed here, in the chooser that asked them: a season or a trance's
+  // training is chosen again after a rest (D4). Seeded with the saved picks, so only a changed one is sent.
+  const rechosen = answered.filter(({ optionId, featureId, choice }) => !newSpecies && featureId === undefined && optionId !== undefined
+    && optionId === previous.species?.catalogId && (choice?.kind === "skill" || (choice?.kind === "proficiency" && !choice.substituteFor)) && !(choice.context === "lineage"));
   const heldOrigins = (["background", "species"] as const).flatMap((kind): (HeldOpen & { kind: typeof kind })[] => {
     const origin = previous[kind];
     if (origin?.catalogId === undefined) return [];
     const optionId = origin.catalogId;
     const lines = openLines.filter(decision => decision.item.featureId === undefined && decision.item.optionId === optionId);
     // The decisions' item carries the picks a half-answered choice holds (F2-R1).
-    return lines.length > 0 ? [{ kind, origin, optionId, item: lines[0].item, id: String(optionId), lines }] : [];
+    const seeds = kind === "species" ? rechosen.flatMap(({ choice }) => previous.species?.choices?.filter(entry => entry.key === choice?.key) ?? []) : [];
+    if (lines.length === 0 && seeds.length === 0) return [];
+    const item: AcquireItem = lines[0]?.item ?? { optionId };
+    const partial = { ...item.partial, ...Object.fromEntries(seeds.map(({ key, selections }) => [key, selections])) };
+    return [{ kind, origin, optionId, item: seeds.length > 0 ? { ...item, partial } : item, id: String(optionId), lines }];
   });
   // A feature taken with the origin (Magic Initiate from a background, a species' feat) keeps its open choices
   // here, where they were first asked (p4-U3). One this save gives up (a package feat Another feat replaces) asks nothing (13-F002).
@@ -315,7 +323,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     answer !== undefined && (answer.picks.length > 0 || answer.distribution !== undefined || Boolean(answer.text?.trim()));
 
   // A held origin's choices that are open (or reopened from a mark) are asked; a new one's are all asked.
-  const asks = (node: AcquireNode, key: string) => heldOpen.some(entry => entry.id === node.id && entry.lines.some(line => line.choice?.key === key));
+  // So are a held species' answered ones that can change, and what a package answered here asks in turn.
+  const asks = (node: AcquireNode, choice: PcCatalogChoice) => heldOpen.some(entry => entry.id === node.id && entry.lines.some(line => line.choice?.key === choice.key))
+    || (node.option.kind === "species" && node.depth === 0 && rechosen.some(entry => entry.choice?.key === choice.key))
+    || (choice.branch !== undefined && node.drafts[`${PC_BRANCH_CHOICE}${choice.branch.groupId}`]?.dirty === true);
   // A held origin's choice is a row only when the build status asks it; its answered ones are not asked again.
   const isHeld = (node: AcquireNode) => node.depth === 0 && heldOpen.some(entry => entry.id === node.id);
   const choiceOf = new Map<string, { node: AcquireNode; choice: PcCatalogChoice }>(
@@ -412,9 +423,10 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     const part: AcquirePreview = { ...shown, nodes: nodesOf(shown, id) };
     return choiceDecisions({
       preview: part, answers: state.answers, onAnswers: answers => update({ answers, outside: stillOutside(answers) }), scores: released.scores, disabled: command.locked,
+      saved: (choice, node) => node.depth === 0 && node.option.kind === "species" ? previous.species?.choices?.find(entry => entry.key === choice.key)?.selections : undefined,
       // A background's choice its switched-on part stands in for is not asked, even before that part is complete.
       keep: (choice, node, earlier) => !(standsIn(node) && pcChoiceReplacedByCustom(node.option, choice, drafted))
-        && (isHeld(node) ? asks(node, choice.key) : !earlier),
+        && (isHeld(node) ? asks(node, choice) : !earlier),
     }).map(row => {
       const found = choiceOf.get(row.key);
       if (!found) return row;
@@ -496,6 +508,8 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     if (!owner || (kind === "background" && entry.choice && backgroundOption && pcChoiceReplacedByCustom(backgroundOption, entry.choice, drafted))) return [];
     // As with open rows, keep answers only for features that survive the preview's custom parts.
     if (kind === "feature" && !prepared.build.features.some(feature => feature.id === entry.featureId)) return [];
+    // Drawn above with its chooser.
+    if (rechosen.includes(entry) && choiceOf.has(`${entry.optionId}:${entry.choice?.key}`)) return [];
     const target = kind === "species" && entry.optionId !== undefined && changes
       ? lineageTarget(previous, details.options.get(entry.optionId), entry) : undefined;
     const shown = entry.values.join(", ") || "Answered";
@@ -651,6 +665,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     label: "Background",
     state: stateOf(background !== undefined),
     answer: background ? `${background.name}${typedBackground ? " (typed)" : ""}` : "Not chosen",
+    unmet: pcUnavailableFeat(backgroundOption, {
+      custom: drafted, held: previous.background && background?.catalogId !== undefined && sheet.featureCatalog?.[background.catalogId]?.grantedFeatsHeld,
+    }),
     // Its panel's heading would only say "Background" again beside the row (P6-N4).
     panelHeading: false,
     actions: previous.background ? change("background") : newBackground ? (

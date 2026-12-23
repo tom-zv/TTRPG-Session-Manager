@@ -1,8 +1,11 @@
-import { createContext, useContext, useId, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useId, useRef, useState } from "react";
 import type { PcAttack, PcFeature, PcFeatureId, PcPoolId, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView, PcTiming } from "shared/DTO/pcSheets/types.js";
+import { canBePactWeapon, isPcAttackAtHand } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { AttackForm } from "../features/AttackForm.js";
+import { useBuildSave } from "../features/buildChanges.js";
+import { CommandNote } from "../CommandNote.js";
 import { PipCounter } from "../ui/PipCounter.js";
 import { GmReaderContext, PlayerReaderContext } from "../ui/gmReader.js";
 import { SheetPreview, useCloseSheetPreview } from "./SheetPreview.js";
@@ -13,6 +16,7 @@ import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { withModuleChoices, type ActionEntry, type Attack } from "./playEntries.js";
 import { counterText, UNLIMITED_USES } from "./counterText.js";
+import { ConvertSlots } from "./ConvertSlots.js";
 import { poolCounter } from "./ResourceCounter.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
@@ -102,11 +106,45 @@ type AttackParts = {
   onOpenInFeatures?: (id: PcFeatureId) => void;
 };
 
+const attacksText = (attacks: number) => `${attacks} ${attacks === 1 ? "attack" : "attacks"}`;
+
+/**
+ * Marks this attack as the pact weapon's, one at a time. Marking another moves the mark.
+ */
+function PactWeaponToggle({ attack }: { attack: Attack }) {
+  const { sheet } = usePcSheetAdapter();
+  const { save, command, localIssues } = useBuildSave();
+  return (
+    <>
+      <label className={styles.chooseOption}>
+        <input
+          type="checkbox"
+          checked={sheet.build.pactWeaponId === attack.id}
+          disabled={command.locked}
+          onChange={event => {
+            const pactWeaponId = event.target.checked ? attack.id : undefined;
+            void save(build => {
+              const next = { ...build, pactWeaponId };
+              if (!pactWeaponId) delete next.pactWeaponId;
+              return next;
+            }, { describe: () => pactWeaponId ? `${attack.name} is your pact weapon.` : `${attack.name} is no longer your pact weapon.` });
+          }}
+        />
+        <span>Pact weapon</span>
+      </label>
+      {localIssues.map((entry, index) => <p key={index} role="alert">{entry.message}</p>)}
+      <CommandNote command={command} />
+    </>
+  );
+}
+
 /** What a weapon or other attack rolls, then its feature's text, with its editor one press away. */
 function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackParts) {
-  const { context } = usePcSheetAdapter();
+  const { sheet, context } = usePcSheetAdapter();
   const close = useCloseSheetPreview();
   const edit = context.capabilities.editBuild ? onEdit : undefined;
+  // A weapon put away shows no number, so it can lose the mark but not take it.
+  const markable = canBePactWeapon(attack) && (sheet.build.pactWeaponId === attack.id || isPcAttackAtHand(attack.id, sheet.inventory.items));
   const facts = [
     ["Roll", rollText(attack)],
     ["Damage", damageText(attack)],
@@ -122,6 +160,7 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
         {facts.map(([label, value]) => <div key={label} className={styles.breakdownRow}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
       {attack.notes && <p>{attack.notes}</p>}
+      {edit && sheet.calculated.pactWeapon && markable && <PactWeaponToggle attack={attack} />}
       {feature && <FeatureDetail feature={feature} />}
       {(edit || (feature && onOpenInFeatures)) && (
         <footer className={styles.featurePreviewFooter}>
@@ -149,7 +188,9 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
   const player = useContext(PlayerReaderContext);
   const spent = (gm || player) && !!castable && !spell.binding && !inGrave && pcCastChoices(sheet, spell.sourceId, spell.id).length === 0;
   const spentId = useId();
+  const { pactWeapon } = sheet.calculated;
   const meta = [
+    pactWeapon?.attackId === attack.id ? attacksText(pactWeapon.attacks) : undefined,
     written,
     attack.range,
     spell && spell.level > 0 ? `Level ${spell.level} spell` : undefined,
@@ -276,7 +317,7 @@ function FeaturePools({ feature, rowKey }: { feature: PcFeature; rowKey: string 
   return (feature.poolIds ?? [])
     .filter(id => !owners || owners.get(id) === rowKey)
     .flatMap(id => sheet.calculated.pools.filter(pool => pool.id === id))
-    .map(pool => <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />);
+    .map(pool => <Fragment key={pool.id}><PipCounter label={pool.label} hideLabel {...poolCounter(pool.id)} /><ConvertSlots pool={pool} /></Fragment>);
 }
 
 function FeatureActionRow({ feature, rowKey, onOpenInFeatures }: { feature: PcFeature; rowKey: string; onOpenInFeatures?: (id: PcFeatureId) => void }) {
@@ -367,9 +408,10 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners }: ActionList
       {TIMINGS.map(({ timing, label }) => {
         const group = entries.filter(entry => entry.timing === timing);
         if (group.length === 0) return null;
+        const attacks = timing === "action" && sheet.calculated.attacksPerAction > 1 ? attacksText(sheet.calculated.attacksPerAction) : undefined;
         return (
-          <div key={timing} className={styles.actionGroup} data-timing={timing}>
-            <h4 className={styles.timingHeading}>{label}</h4>
+          <div key={timing} className={styles.actionGroup} data-timing={timing} data-attacks={attacks && ""}>
+            <h4 className={styles.timingHeading}>{label}{attacks && <> <span className={styles.attackCount}>{attacks}</span></>}</h4>
             <ul className={styles.actionList}>{group.map(row)}</ul>
           </div>
         );

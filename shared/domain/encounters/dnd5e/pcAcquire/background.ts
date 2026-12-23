@@ -1,11 +1,11 @@
 import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClassId, PcOrigin, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireEntity, PcAcquireLine, PcBuild, PcBuildOrigin, PcClassId, PcOrigin, PcOriginCustom, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SKILL_ABILITIES } from "../pcSheet.js";
-import { isStartingClass, markOf, replaceWhere, same } from "./origins.js";
+import { isPcOriginText, isStartingClass, markOf, replaceWhere, same } from "./origins.js";
 import { pcAcquireChoices, skillOf } from "./choices.js";
 import { inSelected, isPcToolChoice, pcReplacedByCustom, pcSelectedBranches, valueCategory } from "./branches.js";
 import { clampScore, pcAppliedIncreases } from "./scores.js";
-import { fixedLineKey, isPcCappedMarkOf, pcLineMark, pcPriorTraining } from "./marks.js";
+import { fixedLineKey, isPcCappedMarkOf, pcLineOwnership } from "./marks.js";
 import { withoutFeature } from "./refresh.js";
 
 // ─── A background's custom parts ──────────────────────────────────────────────
@@ -41,7 +41,7 @@ export const NO_OTHER_GRANTS: PcOtherGrants = { skills: new Set(), tools: [], ch
 export function pcOtherGrantIds(build: PcBuild): number[] {
   const ids = [
     ...build.classes.flatMap(entry => [entry.origin.catalogId, entry.subclass?.catalogId]), build.species?.catalogId,
-    ...build.features.map(feature => feature.source.catalogId),
+    ...build.features.flatMap(feature => isPcOriginText(build, feature) ? [] : [feature.source.catalogId]),
   ];
   return [...new Set(ids.filter((id): id is number => id !== undefined && id !== build.background?.catalogId))];
 }
@@ -91,6 +91,7 @@ export function pcOtherGrants(build: PcBuild, options: ReadonlyMap<number, PcCat
     asked(species);
   }
   for (const feature of build.features) {
+    if (isPcOriginText(build, feature)) continue;
     const option = feature.source.catalogId === undefined || feature.source.catalogId === build.background?.catalogId ? undefined : options.get(feature.source.catalogId);
     if (!option) continue;
     fixed(option.metadata.proficiencies);
@@ -177,29 +178,29 @@ export function applyPcBackgroundCustom(
   // A skill or tool another held source still gives stays (`others`). A part saved again adds only what it did not
   // have before, so a skill or tool the player took away in Details stays away (p4e-R4).
   // Only the selected alternative of a group gave anything (14b-R5), and only what the background owns: a fixed grant or
-  // pick it found held or declined (`prior.`) stays the character's own.
+  // pick it found held or declined (`prior.`), or one an edit added since, stays the character's own.
   const held = standard && now ? inSelected(pcSelectedBranches(standard, [], now.choices ?? [])) : () => true;
-  const prior = pcPriorTraining(now);
-  const owned = (entry: PcCatalogProficiency) => standard !== undefined && !prior.has(pcLineMark(fixedLineKey(standard, entry)));
-  const ownedPick = (key: string, pick: string) => ![...prior].some(mark => mark.endsWith(`:choice.${key}.${pick}`));
+  const ownedLine = (key: string, kind: PcAcquireLine["kind"], apply: PcAcquireLine["apply"]) =>
+    standard !== undefined && now !== undefined && pcLineOwnership(now, standard, { key, kind, label: "", apply }) === "owned";
+  const ownedTool = (key: string, value: string) => ownedLine(key, "training", { kind: "training", list: "tools", value });
   if (standard && next.skills && !was.skills) {
     for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) {
       const skill = skillOf(entry.value);
-      if (entry.kind === "skill" && skill && owned(entry)) result = withSkill(result, skill, false, others);
+      if (entry.kind === "skill" && skill && ownedLine(fixedLineKey(standard, entry), "skill", { kind: "skill", skill })) result = withSkill(result, skill, false, others);
     }
   }
   for (const skill of was.skills ?? []) if (!next.skills?.includes(skill)) result = withSkill(result, skill, false, others);
   for (const skill of next.skills ?? []) if (!was.skills?.includes(skill)) result = withSkill(result, skill, true);
 
   if (standard && next.tools && !was.tools) {
-    for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) if (entry.kind === "tool" && owned(entry)) result = withoutTool(result, entry.label, others);
+    for (const entry of (standard.metadata.proficiencies ?? []).filter(held)) if (entry.kind === "tool" && ownedTool(fixedLineKey(standard, entry), entry.label)) result = withoutTool(result, entry.label, others);
     const choices = standard.choices.filter(choice => isPcToolChoice(choice) && held(choice));
     for (const choice of choices) {
       if (choice.kind !== "proficiency") continue;
       // Only the picks its stored answer names go, none another source needs; an unanswered choice gave nothing (14b-R5).
       for (const pick of now?.choices?.find(entry => entry.key === choice.key)?.selections ?? []) {
         const value = choice.values.find(entry => entry.value === pick.key);
-        if (value && ownedPick(choice.key, pick.key)) result = withoutTool(result, value.label, others);
+        if (value && ownedTool(`${standard.id}:training:choice.${choice.key}.${pick.key}`, value.label)) result = withoutTool(result, value.label, others);
       }
     }
     const keys = new Set(choices.map(choice => choice.key));

@@ -224,6 +224,13 @@ export function changeSchedule(state: DnD5eEncounterState, command: ScheduleComm
   return { ...schedule, edits, reminders: reminders.map(reminder => reminder === current ? next : reminder) };
 }
 
+/** The reminders an encounter template brings into preparation, after those already there. They arrive with its
+ * combatants, so this is no private edit and `edits` does not count it. */
+export function planReminders(schedule: EncounterSchedule, plans: readonly ReminderPlan[]): EncounterSchedule {
+  return { ...schedule, nextId: schedule.nextId + plans.length,
+    reminders: [...schedule.reminders, ...plans.map((plan, index) => ({ ...plan, id: schedule.nextId + index, revision: 1 }))] };
+}
+
 const byPlay = (a: DueReminder, b: DueReminder) => a.round - b.round || playOrder(a, b) || a.reminderId - b.reminderId ||
   (a.id < b.id ? -1 : 1);
 

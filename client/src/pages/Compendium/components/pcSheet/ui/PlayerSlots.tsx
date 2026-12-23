@@ -1,5 +1,5 @@
 import type { PcPoolView } from "shared/DTO/pcSheets/types.js";
-import { recoveryLabel } from "../play/PlayTab.js";
+import { createdLabel, recoveryLabel } from "../play/PlayTab.js";
 import { poolCounter, ResourceCounter } from "../play/ResourceCounter.js";
 import rows from "./playerRows.module.css";
 
@@ -31,9 +31,11 @@ export function PlayerSlots({ pools }: { pools: PcPoolView[] }) {
 /** When the slots come back, said once where it is out of the way. */
 export function PlayerSlotRecovery({ pools }: { pools: PcPoolView[] }) {
   const recoveries = [...new Set(pools.map(pool => recoveryLabel(pool.recovery)))];
+  const created = pools.flatMap(pool => createdLabel(pool) ? [`${shortLabel(pool)}: ${createdLabel(pool)}`] : []);
   return (
     <p className={rows.recovery}>
       Spell slots: {recoveries.length === 1 ? recoveries[0] : pools.map(pool => `${shortLabel(pool)} ${recoveryLabel(pool.recovery)}`).join(" · ")}
+      {created.length > 0 && ` · ${created.join(" · ")}`}
     </p>
   );
 }

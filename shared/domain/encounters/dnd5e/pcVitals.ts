@@ -1,3 +1,4 @@
+import { pcPlainMark } from "./pcBranchMarks.js";
 import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
@@ -79,7 +80,7 @@ function hitPointBonus(value: string): HitPointBonus | undefined {
 }
 
 function armorBonus(value: string): ArmorBonus | undefined {
-  const match = /^(always|body|heavy):([1-9]\d*)$/.exec(value);
+  const match = /^(always|body|heavy|notHeavy):([1-9]\d*)$/.exec(value);
   if (!match || Number(match[2]) > PC_VITAL_BONUS_MAX) return undefined;
   return { when: match[1] as ArmorBonus["when"], amount: Number(match[2]) };
 }
@@ -130,7 +131,7 @@ export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): 
   for (const owner of owners) {
     const { origin, classId, classGranted } = owner;
     const identity = pcEffectIdentity(origin);
-    for (const mark of origin.applied ?? []) {
+    for (const mark of (origin.applied ?? []).map(pcPlainMark)) {
       if (mark.startsWith("effect.hp=")) {
         const bonus = hitPointBonus(mark.slice("effect.hp=".length));
         if (!bonus || creditedHp.has(identity) || (bonus.by === "class" && !classId)) continue;
@@ -194,7 +195,7 @@ export function pcArmorBonus(build: PcBuild, worn: readonly PcInventoryRow[], ef
   const { armor } = pcWornArmor(worn);
   let total = 0;
   for (const { when, amount } of effects.armorBonus ?? []) {
-    if (when === "always" || (when === "body" ? armor.size > 0 : armor.has("heavy"))) total += amount;
+    if (when === "always" || (when === "body" ? armor.size > 0 : armor.has("heavy") === (when === "heavy"))) total += amount;
   }
   return total;
 }

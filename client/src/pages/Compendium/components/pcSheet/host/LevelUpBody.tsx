@@ -36,7 +36,7 @@ import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import {
   ClassSpellsAskedContext, ClassSpellsPanel, classSpellAsk, classSpellAdditions, classSpellsAnswer, NO_CLASS_SPELLS, prepareClassSpells, setUnprepared, spellsToPrepare,
-  useClassSpellData, useSchoolMark, withClassSpells, type ClassSpellPicks,
+  useClassSpellData, useSchoolMark, useSpellChanges, withClassSpells, type ClassSpellPicks,
 } from "../build/classSpells.js";
 import {
   packageSpellsTaken, RefusedLines, summaryGist, tickRow, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
@@ -279,6 +279,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;
   const schoolMark = useSchoolMark(preview.build, spellEntry, spellsTaken.spells);
+  const spellChanges = useSpellChanges(spellEntry);
   // The class spells this stop adds: its other choices take them as held (a `known` target may be one of them).
   const addedSpellIds = spellAsk ? classSpellAdditions(spellsTaken).flatMap(pick => pick.spellId !== undefined && pick.spell ? [pick.spellId] : []) : [];
   // A typed class without a chosen die has none: no number is shown until it is chosen (X22).
@@ -774,6 +775,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       workspace: (
         <ClassSpellsPanel
           mark={schoolMark}
+          changes={spellChanges}
           ask={spellAsk}
           picks={spellsTaken}
           onPicks={picks => set({ spells: { ...state.spells, [spellAsk.classId]: picks } })}

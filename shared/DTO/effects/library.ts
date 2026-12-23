@@ -1,15 +1,30 @@
 import type { CompendiumCampaignsInput, CompendiumGmState, CompendiumVisibilityInput } from "../../domain/compendiumScope.js";
 import type { EffectOverrides, EffectPreset, EffectRules, EffectSnapshot, EffectSource } from "./types.js";
 
+/** `imported`: as installed. `edited`: installed, then changed by a GM. `homebrew`: made in the app. */
+export type EffectOrigin = "imported" | "edited" | "homebrew";
+
+/** Who made a homebrew effect. */
+export interface EffectMaker {
+  id: number;
+  name: string;
+  isGm?: true;
+}
+
 export interface LibraryEffect {
   id: number;
   revision: number;
   preset: EffectPreset;
   /** Read-only destinations in projected sources order. Never part of a preset write. */
   sourceLinks?: readonly ({ kind: EffectSourceKind; id: number } | null)[];
-  origin: "personal" | "shared" | "catalog" | "builtIn";
-  /** Only the owner sees whether they share it in the current campaign. */
-  sharedHere?: boolean;
+  origin: EffectOrigin;
+  /** Homebrew only. */
+  maker?: EffectMaker;
+  /** The effect this one was copied from, while the viewer can read that one too. */
+  basedOn?: { id: number; name: string };
+  /** For a GM in a campaign. `campaign` is absent on an official effect, whose visibility is in `gm`. */
+  sharing?: { campaign?: boolean; characterIds: number[] };
+  /** A GM's view of an official effect. */
   gm?: CompendiumGmState & { locallyEdited: boolean };
 }
 
@@ -25,7 +40,8 @@ export interface EffectTracking {
 /** One line of the Compendium's effect list. The rules, sources and permissions come with the detail read. */
 export interface EffectRow extends EffectTracking, Pick<EffectPreset, "name" | "category" | "glyph" | "tint"> {
   id: number;
-  origin: LibraryEffect["origin"];
+  origin: EffectOrigin;
+  maker?: EffectMaker;
   /** Each variant's tracking with the base rules it keeps. */
   variants?: (EffectTracking & { name: string })[];
 }
@@ -38,10 +54,10 @@ const trackingOf = ({ concentration, saves, duration, conditions }: EffectRules)
 });
 
 /** Reads nothing that depends on which of the effect's sources the viewer may see. */
-export function toEffectRow({ id, origin, preset }: Pick<LibraryEffect, "id" | "origin" | "preset">): EffectRow {
+export function toEffectRow({ id, origin, maker, preset }: Pick<LibraryEffect, "id" | "origin" | "maker" | "preset">): EffectRow {
   const { name, category, glyph, tint, variants } = preset;
   return {
-    id, origin, name, category, glyph, tint, ...trackingOf(preset),
+    id, origin, ...(maker && { maker }), name, category, glyph, tint, ...trackingOf(preset),
     ...(variants?.length && {
       variants: variants.map(variant => ({ name: variant.name, ...trackingOf({ ...preset, ...variant.rules }) })),
     }),
@@ -65,6 +81,8 @@ export interface EffectChoice {
 export interface EffectSuggestion {
   effect: LibraryEffect;
   matchedSources: EffectSource[];
+  /** A GM gave it to this character. */
+  given?: true;
   choice?: EffectChoice;
   /** Null if stored defaults no longer fit the current preset. */
   snapshot: EffectSnapshot | null;
@@ -90,7 +108,12 @@ export const sourceProjection = (preset: EffectPreset) =>
   JSON.stringify((preset.sources ?? []).map(source => [source.candidateId, source.disambiguator]));
 
 export interface EffectDuplicateInput extends EffectRevision { name?: string }
-export interface EffectShareInput extends EffectRevision { shared: boolean }
+/** Replaces who a GM shares the effect with in one campaign: its players, or characters of its party. */
+export interface EffectShareInput extends EffectRevision {
+  /** Homebrew only. An official effect is shown or hidden through its visibility. */
+  campaign?: boolean;
+  characterIds: number[];
+}
 export type EffectVisibilityInput = EffectRevision & CompendiumVisibilityInput;
 export type EffectCampaignsInput = EffectRevision & CompendiumCampaignsInput;
 export interface EffectChoiceInput { choice: EffectChoice | null }

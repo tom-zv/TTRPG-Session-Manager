@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -17,11 +17,11 @@ afterEach(() => {
   scrolled.length = 0;
 });
 
-function List({ items = records, first = null }: { items?: readonly Record[]; first?: number | null }) {
+function List({ items = records, first = null, sectionOf }: { items?: readonly Record[]; first?: number | null; sectionOf?: (record: Record) => string }) {
   const [selectedId, setSelectedId] = useState(first);
   return (
     <KeyboardShortcutsProvider>
-      <BrowserList items={items} getId={getId} renderRow={renderRow} label="Records" idPrefix="record"
+      <BrowserList items={items} getId={getId} renderRow={renderRow} sectionOf={sectionOf} label="Records" idPrefix="record"
         selectedId={selectedId} onSelect={setSelectedId} onActivate={vi.fn()} />
     </KeyboardShortcutsProvider>
   );
@@ -49,4 +49,15 @@ test("a record opened from a link far down the list is scrolled to once, and a f
   rerender(<List first={450} />);
   expect(screen.getAllByRole("option")).toHaveLength(500);
   expect(scrolled).toEqual(["Record 450"]);
+});
+
+test("sections head their rows once however long they are, and the arrow keys cross them", async () => {
+  const sectionOf = ({ id }: Record) => id <= 100 ? "First" : "Second";
+  renderList({ sectionOf, first: 100 });
+  expect(screen.getAllByRole("option")).toHaveLength(500);
+  expect(screen.getAllByText("First")).toHaveLength(1);
+  expect(screen.getAllByText("Second")).toHaveLength(1);
+  screen.getByRole("listbox").focus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(within(screen.getAllByRole("group", { name: "Second" })[0]).getByRole("option", { name: "Record 101" })).toHaveAttribute("aria-selected", "true");
 });

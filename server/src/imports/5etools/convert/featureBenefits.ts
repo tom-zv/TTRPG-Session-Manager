@@ -16,7 +16,7 @@ export type FixedTraining = Pick<PcCatalogProficiency, "kind" | "value" | "label
 
 /** Where a pick takes its values: a list of the option's edition, any skill, or a printed list. */
 export type PickPool =
-  | "anyArtisansTool" | "anyGamingSet" | "anyTool" | "anyLanguage" | "anySkill"
+  | "anyArtisansTool" | "anyGamingSet" | "anyTool" | "anyWeapon" | "anyLanguage" | "anySkill"
   | { skills: readonly string[] } | { saves: readonly PcAbility[] } | { languages: readonly string[] } | { resistances: readonly string[] };
 
 export interface FeaturePick {
@@ -29,6 +29,39 @@ export interface FeaturePick {
   edition?: PcCatalogEdition;
   /** Offer only what the character does not hold yet. */
   untrained?: true;
+  /** The skill's Expertise, for a skill the character is proficient in. */
+  expertise?: true;
+}
+
+/** One answer of a saved question, with what the sheet gives for it. None of these: the rules text alone uses the answer. */
+export interface SavedAlternative {
+  /** The label's key, unless the label is a sentence. */
+  id?: string;
+  label: string;
+  /** One damage type, with a note when it holds only in part. */
+  resistance?: string;
+  conditionNote?: string;
+  sense?: Omit<NonNullable<PcCatalogMetadata["senseEffects"]>[number], "grantId" | "branch">;
+  walking?: "climb" | "swim";
+  /** What the player types to complete the answer. */
+  typed?: string;
+  /** Picks asked with this answer alone. */
+  picks?: readonly FeaturePick[];
+  /** The benefit gives this answer something the record holds beside its questions (`armorBonus`, `uses`, `unarmedBranches`). */
+  effect?: true;
+}
+
+export interface SavedQuestion {
+  id: string;
+  /** Says when the answer may change, where the book lets it. */
+  label: string;
+  /** Another option asks for the same thing with this ID: an answer given there is marked here. */
+  distinct?: true;
+  /** The character level that asks it. */
+  level?: number;
+  /** The other question whose answer this one leaves out. */
+  except?: string;
+  alternatives: ReadonlyArray<string | SavedAlternative>;
 }
 
 export interface FeatureBenefit {
@@ -44,10 +77,10 @@ export interface FeatureBenefit {
   /** A permanent sense: a range of its own, or one added to what the character has. */
   senses?: ReadonlyArray<Omit<NonNullable<PcCatalogMetadata["senseEffects"]>[number], "grantId">>;
   /**
-   * An answer other rules text refers to, which gives nothing of its own (a dragon type). An alternative has to hold
-   * something to be offered, so each repeats the record's fixed training, which the record gives whatever the answer.
+   * Questions the book asks in its text, one answer each. An answer that gives nothing says so (`textOnly`), except on a
+   * record with fixed training: there it repeats that training, which the record gives whatever the answer.
    */
-  saved?: { id: string; label: string; alternatives: readonly string[] };
+  saved?: readonly SavedQuestion[];
   /** A permanent speed of its own, in feet. */
   speeds?: Readonly<Record<string, number>>;
   /** A permanent speed equal to the walking speed. */
@@ -58,6 +91,16 @@ export interface FeatureBenefit {
   weaponRules?: NonNullable<PcCatalogMetadata["weaponRules"]>;
   /** Unarmed strikes and natural attacks. */
   unarmedRules?: NonNullable<PcCatalogMetadata["unarmedRules"]>;
+  unarmedBranches?: NonNullable<PcCatalogMetadata["unarmedBranches"]>;
+  /** The ability the player sets for the save DC of a trait that casts nothing. The sheet shows the DC with the record's own spells. */
+  saveAbility?: { label: string; from: readonly PcAbility[] };
+  armorBonus?: NonNullable<PcCatalogMetadata["armorBonus"]>;
+  /** Limited uses the text gives with one answer. */
+  uses?: ReadonlyArray<NonNullable<PcCatalogMetadata["resources"]>[number]>;
+  /** Attacks per Attack action from each of these class levels on, a total and never an addition. */
+  attacks?: ReadonlyArray<readonly [level: number, attacks: number]>;
+  /** The same for the pact weapon only. */
+  pactWeaponAttacks?: number;
   /** "One extra cantrip" from this class's spell list, on top of what the class table gives. */
   extraCantrip?: "Cleric" | "Druid";
   /** The number of items the character can attune to: a limit, never an addition. */
@@ -142,7 +185,65 @@ const sense = (name: Sense["sense"], distance: number, mode: Sense["mode"] = "ab
 const senses = (...entries: Sense[]): FeatureBenefit => ({ senses: entries });
 const faster = (amount: number, when?: "noHeavyArmor"): FeatureBenefit => ({ speedBonus: { amount, modes: ["walk"], ...(when ? { when } : {}) } });
 const unarmed = (...unarmedRules: NonNullable<FeatureBenefit["unarmedRules"]>): FeatureBenefit => ({ unarmedRules });
+const attacks = (...from: NonNullable<FeatureBenefit["attacks"]>): FeatureBenefit => ({ attacks: from });
+/** The steps as a class-level table from level one, 1 before the first. */
+export const attacksByLevel = (from: NonNullable<FeatureBenefit["attacks"]>): number[] =>
+  Array.from({ length: from[from.length - 1][0] }, (_, index) => from.reduce((count, [level, next]) => level <= index + 1 ? next : count, 1));
 const asWalking = (...walking: ("climb" | "swim")[]): FeatureBenefit => ({ walking });
+const ask = (id: string, label: string, alternatives: SavedQuestion["alternatives"]): FeatureBenefit => ({ saved: [{ id, label, alternatives }] });
+const resisting = (types: readonly string[], conditionNote: string): SavedAlternative[] =>
+  types.map(type => ({ label: type.charAt(0).toUpperCase() + type.slice(1), resistance: type, conditionNote }));
+const ELEMENTS = ["acid", "cold", "fire", "lightning", "thunder"];
+/** Both printings of the feat, taken once per damage type. */
+const ELEMENTAL_ADEPT: FeatureBenefit = { saved: [{ id: "elemental-adept", label: "Choose a damage type", distinct: true,
+  alternatives: ["Acid", "Cold", "Fire", "Lightning", "Thunder"] }] };
+const COMPANION = ask("primal-companion", "Choose the beast's form (can change after a Long Rest)", ["Beast of the Land", "Beast of the Sea", "Beast of the Sky"]);
+/** PHB p91: one more of each at later levels, by a feature of its own. */
+const FAVORED_ENEMY: SavedQuestion = { id: "favored-enemy", label: "Choose a favored enemy", distinct: true, alternatives: [
+  "Aberrations", "Beasts", "Celestials", "Constructs", "Dragons", "Elementals", "Fey", "Fiends", "Giants", "Monstrosities", "Oozes", "Plants", "Undead",
+  { label: "Two humanoid races", typed: "Name two races of humanoid, such as gnolls and orcs." },
+] };
+const FAVORED_TERRAIN: SavedQuestion = { id: "favored-terrain", label: "Choose a favored terrain", distinct: true,
+  alternatives: ["Arctic", "Coast", "Desert", "Forest", "Grassland", "Mountain", "Swamp", "Underdark"] };
+const ENEMY_LANGUAGE = pick("language-1", "Choose a language your favored enemy speaks, if it speaks one", ["anyLanguage"]);
+/** One proficiency the character lacks, replaced by the next pick. */
+const WHISPERS: FeatureBenefit = { picks: [{
+  ...pick("whispers-1", "Choose a skill or tool you lack (can change after a Short or Long Rest)", ["anySkill", "anyTool"]), untrained: true,
+}] };
+/** Trance of the later books (AAG, MPMM): training from the Player's Handbook lists of 2014 that lasts until the next long rest. */
+const LONG_REST = "can change after a Long Rest";
+const PHB_WEAPON_OR_TOOL = { from: ["anyWeapon", "anyTool"], edition: "2014" } as const;
+const trance = (count?: number): FeaturePick => ({
+  ...PHB_WEAPON_OR_TOOL, key: "trance-1", ...(count ? { count, untrained: true } : {}),
+  label: count ? `Trance: choose ${count} weapons or tools you lack (${LONG_REST})` : `Trance: choose a weapon or tool (${LONG_REST})`,
+});
+const saveAbility = (feature: string, ...from: PcAbility[]) => ({ label: `Ability for the save DC of ${feature}`, from });
+/** The season decides what Fey Step does from level 3, which stays text. */
+const SEASON: SavedQuestion = { id: "season", label: `Choose your season (${LONG_REST})`, alternatives: ["Autumn", "Winter", "Spring", "Summer"] };
+const MENTAL: PcAbility[] = ["int", "wis", "cha"];
+/** VRGR p16, p20. The earlier race is not on the sheet any more, so what it gave stays the player's to keep. */
+const ANCESTRAL_LEGACY: SavedQuestion = { id: "ancestral-legacy", label: "Ancestral Legacy", alternatives: [
+  { label: "Two skills", picks: [pick("ancestral-legacy-skills", "Ancestral Legacy: choose 2 skills", ["anySkill"], 2)] },
+  { id: "keep-earlier", label: "Keep your earlier race's skills and climb, fly and swim speeds (keep or add them by hand)" },
+] };
+/** GGR p20. The enhancements of level 1 are offered again at 5, less the one taken. */
+const ENHANCEMENTS: (string | SavedAlternative)[] = ["Manta Glide", { label: "Nimble Climber", walking: "climb" }, { label: "Underwater Adaptation", walking: "swim" }];
+const later = (alternativeId: string) => ({ groupId: "enhancement-5", alternativeId });
+const SIMIC: FeatureBenefit = {
+  saved: [
+    { id: "enhancement-1", label: "Choose an animal enhancement", alternatives: ENHANCEMENTS },
+    { id: "enhancement-5", label: "Choose a second animal enhancement", level: 5, except: "enhancement-1", alternatives: [
+      ...ENHANCEMENTS, { label: "Grappling Appendage", effect: true }, { label: "Carapace", effect: true }, { label: "Acid Spit", effect: true },
+    ] },
+  ],
+  unarmedRules: ["grapplingAppendage6", "acidSpit"],
+  unarmedBranches: { grapplingAppendage6: later("grappling-appendage"), acidSpit: later("acid-spit") },
+  armorBonus: { when: "notHeavy", amount: 1, branch: later("carapace") },
+  uses: [{
+    key: "acid-spit", label: "Acid Spit", branch: later("acid-spit"),
+    capacity: { kind: "formula", by: "characterLevel", factor: 0, ability: "con", minimum: 1 }, recovery: [{ on: "long", kind: "all" }],
+  }],
+};
 const PHYSICAL = ["bludgeoning", "piercing", "slashing"];
 const NONMAGICAL = "From nonmagical attacks";
 const CONSCIOUS = "While conscious";
@@ -301,8 +402,8 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:dragon ancestor|sorcerer|phb|draconic|phb|1|phb": {
     ...grant(language("Draconic")),
     // PHB p102, the Draconic Ancestry table. Elemental Affinity at 6 uses the damage type of this answer.
-    saved: { id: "dragon-ancestor", label: "Choose a dragon type", alternatives: ["Black (acid)", "Blue (lightning)", "Brass (fire)", "Bronze (lightning)", "Copper (acid)",
-      "Gold (fire)", "Green (poison)", "Red (fire)", "Silver (cold)", "White (cold)"] },
+    saved: [{ id: "dragon-ancestor", label: "Choose a dragon type", alternatives: ["Black (acid)", "Blue (lightning)", "Brass (fire)", "Bronze (lightning)", "Copper (acid)",
+      "Gold (fire)", "Green (poison)", "Red (fire)", "Silver (cold)", "White (cold)"] }],
   },
   // XPHB p148.
   "subclassFeature:elemental affinity|sorcerer|xphb|draconic|xphb|6|xphb": {
@@ -314,6 +415,55 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:training in war and song|wizard|xphb|bladesinger|frhof|3|frhof": { fixed: BLADESINGER_WEAPONS },
   // TCE's one-handed melee weapon of choice stays text: no list holds it.
   "subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce": grant(LIGHT, skill("Performance")),
+
+  // ─── Choices the book states only in its text (a branch answer, a pick or a saved name) ─────
+  "subclassFeature:divine fury|barbarian|phb|zealot|xge|3|xge": ask("divine-fury", "Choose the damage type of your divine fury", ["Necrotic", "Radiant"]),
+  "subclassFeature:bestial soul|barbarian|phb|beast|tce|6|tce": ask("bestial-soul", "Choose a benefit (can change after a Short or Long Rest)", [
+    { label: "Swimming speed", walking: "swim" }, { label: "Climbing speed", walking: "climb" }, "Extended jump",
+  ]),
+  "subclassFeature:aspect of the wilds|barbarian|xphb|wild heart|xphb|6|xphb": ask("aspect-of-the-wilds", "Choose an aspect (can change after a Long Rest)", [
+    // Added to a Darkvision held, and its own 60 feet without one.
+    { label: "Owl", sense: sense("darkvision", 60, "add") }, { label: "Panther", walking: "climb" }, { label: "Salmon", walking: "swim" },
+  ]),
+  "subclassFeature:aura of elemental shielding|paladin|xphb|noble genies|frhof|7|frhof":
+    ask("elemental-shielding", "Choose a damage type (can change at the start of each of your turns)", resisting(ELEMENTS, AURA)),
+  "optionalFeature:resistant armor|tce": ask("resistant-armor", "Choose a damage type when you infuse the armor", resisting(
+    ["acid", "cold", "fire", "force", "lightning", "necrotic", "poison", "psychic", "radiant", "thunder"], "While wearing the infused armor and attuned to it")),
+  "feat:planar wanderer|sato": {
+    picks: [pick("resistance-1", "Choose a damage type to resist (can change after a Long Rest)", [{ resistances: ["acid", "cold", "fire"] }])],
+  },
+  "feat:zhentarim tactics|frhof": {
+    picks: [{ ...pick("expertise-1", "Choose a skill for Expertise (can change after a Long Rest)", ["anySkill"]), expertise: true }],
+  },
+  "subclassFeature:whispers of the dead|rogue|phb|phantom|tce|3|tce": WHISPERS,
+  "subclassFeature:whispers of the dead|rogue|xphb|phantom|rhw|3|rhw": WHISPERS,
+  // The subclass itself asks for the cantrip (its fields), so each god names the one it comes with.
+  "subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof": ask("dread-allegiance", "Choose one of the Dead Three (can change after a Long Rest)", [
+    { label: "Bane (Minor Illusion)", resistance: "psychic" },
+    { label: "Bhaal (Blade Ward)", resistance: "poison" },
+    { label: "Myrkul (Chill Touch)", resistance: "necrotic" },
+  ]),
+  // The WoW Hunter's subclasses refer to these XPHB records.
+  "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb":
+    ask("hunters-prey", "Choose an option (can change after a Short or Long Rest)", ["Colossus Slayer", "Horde Breaker"]),
+  "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb":
+    ask("defensive-tactics", "Choose an option (can change after a Short or Long Rest)", ["Escape the Horde", "Multiattack Defense"]),
+  "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
+  "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
+  // Each benefit holds only near the beast, so it stays text.
+  "classFeature:pet specialization|ranger|xphb|6|wow": ask("pet-specialization", "Choose your beast's specialization (changes with the beast)", ["Cunning", "Ferocity", "Tenacity"]),
+  "feat:elemental adept|xphb": ELEMENTAL_ADEPT,
+  "feat:elemental adept|phb": ELEMENTAL_ADEPT,
+  "classFeature:favored enemy|ranger|phb|1|phb": { saved: [FAVORED_ENEMY], picks: [ENEMY_LANGUAGE] },
+  "classFeature:natural explorer|ranger|phb|1|phb": { saved: [FAVORED_TERRAIN] },
+  "classFeature:favored enemy and natural explorer improvements|ranger|phb|6|phb": { saved: [FAVORED_TERRAIN, FAVORED_ENEMY], picks: [ENEMY_LANGUAGE] },
+  "classFeature:natural explorer improvement|ranger|phb|10|phb": { saved: [FAVORED_TERRAIN] },
+  "classFeature:favored enemy improvement|ranger|phb|14|phb": { saved: [FAVORED_ENEMY], picks: [ENEMY_LANGUAGE] },
+  "subclassFeature:genie's vessel|warlock|phb|genie|tce|1|tce": ask("genies-vessel", "Choose your vessel's form", [
+    "Oil lamp", "Urn", "Ring with a compartment", "Stoppered bottle", "Hollow statuette", "Ornate lantern", { label: "Another object", typed: "Name the Tiny object." },
+  ]),
+  "subclassFeature:vestige companion|warlock|xphb|vestige|au|3|au":
+    ask("vestige-companion", "Choose the vestige's form (can change after a Long Rest)", ["Celestial", "Fiend", "Undead"]),
 
   "species:dwarf (kaladesh)|psk": { expertisePicks: ["tool-1-anyArtisansTool"] },
   "lineage:keldon|human|phb|psd": grant(save("str", "Strength")),
@@ -437,7 +587,7 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "species:centaur|ggr": unarmed("hooves4"),
   "species:centaur|mot": unarmed("hooves4"),
   "species:dhampir|rhw": unarmed("vampiricBiteDamage"),
-  "species:dhampir|vrgr": unarmed("vampiricBite"),
+  "species:dhampir|vrgr": { ...unarmed("vampiricBite"), saved: [ANCESTRAL_LEGACY] },
   "species:gnoll|dmg": unarmed("bite4"),
   "species:leonin|mot": unarmed("claws4"),
   "species:lizardfolk|mpmm": unarmed("bite6Slashing"),
@@ -453,10 +603,62 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "species:tabaxi|mpmm": unarmed("claws6"),
   "species:tabaxi|vgm": unarmed("claws4"),
   // The Tauren and each of its lineages print the same horns.
-  "species:tauren|wow": unarmed("horns6"),
+  // Its three lineages take the question from it.
+  "species:tauren|wow": { ...unarmed("horns6"), saveAbility: saveAbility("your lineage's trait", "str", "con", "wis") },
   "lineage:tauren; highmountain lineage|tauren|wow|wow": unarmed("horns6"),
   "lineage:tauren; mulgore lineage|tauren|wow|wow": unarmed("horns6"),
   "lineage:tauren; taunka lineage|tauren|wow|wow": unarmed("horns6"),
   "species:tortle|mpmm": unarmed("claws6"),
   "species:tortle|ttp": unarmed("claws4"),
+
+  // Species choices printed only in the text.
+  "species:reborn|vrgr": { saved: [ANCESTRAL_LEGACY] },
+  "species:simic hybrid|ggr": SIMIC,
+  "species:kender|dsotdq": { saveAbility: saveAbility("Taunt", ...MENTAL) },
+  "species:eladrin|mpmm": { saved: [SEASON], picks: [trance(2)], saveAbility: saveAbility("Fey Step", ...MENTAL) },
+  "lineage:eladrin|elf|phb|mtf": { saved: [SEASON] },
+  "species:sea elf|mpmm": { picks: [trance(2)] },
+  "species:shadar-kai|mpmm": { picks: [trance(2)] },
+  "species:astral elf|aag": { picks: [pick("trance-skill-1", `Trance: choose a skill (${LONG_REST})`, ["anySkill"]), trance()] },
+  // Its fields ask the two picks under these keys, the second as a tool alone.
+  "species:githyanki|mpmm": { picks: [
+    pick("skill-1", `Astral Knowledge: choose a skill (${LONG_REST})`, ["anySkill"]),
+    { ...PHB_WEAPON_OR_TOOL, key: "tool-1-any", label: `Astral Knowledge: choose a weapon or tool (${LONG_REST})` },
+  ] },
+  "species:kalashtar|efa": { picks: [pick("skill-1", `Choose a skill (${LONG_REST})`, ["anySkill"])] },
+  "species:khoravar|efa": { picks: [pick("skill-1", `Choose a skill or tool (${LONG_REST})`, ["anySkill", "anyTool"])] },
+
+  // ─── Attacks per Attack action (C10c) ────────────────────────────────────────────────────
+  // Only "you can attack twice when you take the Attack action", with any weapon. What depends on one weapon, form, target
+  // or turn stays text. The WoW classes refer to the XPHB records of the class they copy.
+  "classFeature:extra attack|barbarian|phb|5|phb": attacks([5, 2]),
+  "classFeature:extra attack|barbarian|xphb|5|xphb": attacks([5, 2]),
+  "classFeature:extra attack|monk|phb|5|phb": attacks([5, 2]),
+  "classFeature:extra attack|monk|xphb|5|xphb": attacks([5, 2]),
+  "classFeature:extra attack|paladin|phb|5|phb": attacks([5, 2]),
+  "classFeature:extra attack|paladin|xphb|5|xphb": attacks([5, 2]),
+  "classFeature:extra attack|ranger|phb|5|phb": attacks([5, 2]),
+  "classFeature:extra attack|ranger|xphb|5|xphb": attacks([5, 2]),
+  // The 2014 record prints the later steps itself, and has a record for each of them too.
+  "classFeature:extra attack|fighter|phb|5|phb": attacks([5, 2], [11, 3], [20, 4]),
+  "classFeature:extra attack (2)|fighter|phb|11|phb": attacks([11, 3]),
+  "classFeature:extra attack (3)|fighter|phb|20|phb": attacks([20, 4]),
+  "classFeature:extra attack|fighter|xphb|5|xphb": attacks([5, 2]),
+  "classFeature:two extra attacks|fighter|xphb|11|xphb": attacks([11, 3]),
+  "classFeature:three extra attacks|fighter|xphb|20|xphb": attacks([20, 4]),
+  // TCE p146: both records print the same text.
+  "classFeature:extra attack|warrior sidekick|tce|6|tce": attacks([6, 2], [15, 3]),
+  "classFeature:extra attack improvement|warrior sidekick|tce|15|tce": attacks([15, 3]),
+  "subclassFeature:extra attack|artificer|efa|armorer|efa|5|efa": attacks([5, 2]),
+  "subclassFeature:extra attack|artificer|efa|battle smith|efa|5|efa": attacks([5, 2]),
+  "subclassFeature:extra attack|artificer|tce|armorer|tce|5|tce": attacks([5, 2]),
+  "subclassFeature:extra attack|artificer|tce|battle smith|tce|5|tce": attacks([5, 2]),
+  "subclassFeature:extra attack|bard|phb|valor|phb|6|phb": attacks([6, 2]),
+  "subclassFeature:extra attack|bard|phb|swords|xge|6|xge": attacks([6, 2]),
+  "subclassFeature:extra attack|bard|xphb|valor|xphb|6|xphb": attacks([6, 2]),
+  "subclassFeature:extra attack|wizard|phb|bladesinging|tce|6|tce": attacks([6, 2]),
+  "subclassFeature:extra attack|wizard|xphb|bladesinger|frhof|6|frhof": attacks([6, 2]),
+  "optionalFeature:thirsting blade|phb": { pactWeaponAttacks: 2 },
+  "optionalFeature:thirsting blade|xphb": { pactWeaponAttacks: 2 },
+  "optionalFeature:devouring blade|xphb": { pactWeaponAttacks: 3 },
 };

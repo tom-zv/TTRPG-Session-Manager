@@ -82,6 +82,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.convert {
+  display: flex;
+  margin-inline-start: auto;
+  font-size: var(--fs-xs);
+}
+
 .empty {
   margin: 0;
   padding: 0 var(--spacing-xs);
@@ -90,6 +96,7 @@
 
 @media (pointer: coarse) {
   .choice,
+  .convert,
   .title button {
     min-height: var(--control-h-lg);
   }

@@ -38,6 +38,9 @@ export interface EffectRow extends RowDataPacket {
   id: number;
   revision: number;
   owner_id: number | null;
+  owner_name: string | null;
+  owner_is_gm: number | null;
+  derived_from_id: number | null;
   preset: EffectPreset;
   official: EffectPreset | null;
   import_revision: string | null;
@@ -47,7 +50,12 @@ export interface EffectRow extends RowDataPacket {
   is_hidden: number;
   campaign_hidden: number | null;
   campaign_ids: number[] | null;
+  /** Characters of the campaign's party that a GM gave the effect. */
+  character_ids: number[] | null;
 }
+
+/** Homebrew a GM shared with the campaign it was read for. */
+export const isShared = (row: EffectRow) => row.owner_id !== null && row.campaign_hidden === 0;
 
 export async function hasCampaignAccess(db: PoolConnection, viewer: EffectViewer, lock: boolean) {
   const [rows] = await db.execute<RowDataPacket[]>(
@@ -60,11 +68,18 @@ export async function hasCampaignAccess(db: PoolConnection, viewer: EffectViewer
   return rows.length > 0;
 }
 
-/** The personal library works without campaign context. Sharing requires both
- * parties to still have access. Even a GM cannot browse unshared personal rows. */
-export async function fetchEffects(db: PoolConnection, viewer: EffectViewer, id?: number) {
+/**
+ * What the viewer may read. A GM reads all homebrew. A player reads their own, also without a campaign,
+ * what a GM shared with the campaign, and what a GM gave a character they run in its party.
+ */
+export async function fetchEffects(db: PoolConnection, viewer: EffectViewer, ids?: number | readonly number[]) {
+  const only = ids === undefined ? undefined : typeof ids === "number" ? [ids] : ids;
+  if (only?.length === 0) return [];
   const [rows] = await db.execute<EffectRow[]>(
-    `SELECT e.*, ec.is_hidden AS campaign_hidden,
+    `SELECT e.*, u.username AS owner_name, u.is_gm AS owner_is_gm, ec.is_hidden AS campaign_hidden,
+       (SELECT JSON_ARRAYAGG(g.entity_id) FROM dnd5e.effect_characters g
+         JOIN core.campaign_party cp ON cp.entity_id = g.entity_id AND cp.campaign_id = ?
+         WHERE g.effect_id = e.id) AS character_ids,
        IF(e.availability = 'listed' AND e.owner_id IS NULL,
          (SELECT JSON_ARRAYAGG(c.campaign_id) FROM dnd5e.effect_campaigns c WHERE c.effect_id = e.id),
          NULL) AS campaign_ids
@@ -73,14 +88,16 @@ export async function fetchEffects(db: PoolConnection, viewer: EffectViewer, id?
      LEFT JOIN core.users u ON u.id = e.owner_id
      WHERE e.deleted_at IS NULL AND (
        e.owner_id = ?
-       OR (e.owner_id IS NOT NULL AND ec.is_hidden = 0 AND
-         (u.is_gm OR EXISTS (SELECT 1 FROM core.campaign_members m
-           WHERE m.user_id = e.owner_id AND m.campaign_id = ec.campaign_id)))
+       OR (e.owner_id IS NOT NULL AND (? OR ec.is_hidden = 0))
        OR (e.owner_id IS NULL AND ? AND (e.availability = 'all' OR ec.effect_id IS NOT NULL)
          AND (? OR COALESCE(ec.is_hidden, e.is_hidden) = 0))
-     ) ${id === undefined ? "" : "AND e.id = ?"} ORDER BY e.id`,
-    [viewer.campaignId, viewer.userId, viewer.isGm || viewer.campaignId !== null, viewer.isGm,
-      ...(id === undefined ? [] : [id])],
+       OR EXISTS (SELECT 1 FROM dnd5e.effect_characters g
+         JOIN core.campaign_party cp ON cp.entity_id = g.entity_id AND cp.campaign_id = ?
+         JOIN core.user_entities ue ON ue.entity_id = g.entity_id AND ue.user_id = ?
+         WHERE g.effect_id = e.id)
+     ) ${only ? `AND e.id IN (${only.map(() => "?").join(", ")})` : ""} ORDER BY e.id`,
+    [viewer.campaignId, viewer.campaignId, viewer.userId, viewer.isGm, viewer.isGm || viewer.campaignId !== null, viewer.isGm,
+      viewer.campaignId, viewer.userId, ...only ?? []],
   );
   return rows;
 }
@@ -89,7 +106,38 @@ export async function lockEffect(db: PoolConnection, id: number) {
   await db.execute("SELECT id FROM dnd5e.effects WHERE id = ? FOR UPDATE", [id]);
 }
 
-export async function insertPersonal(
+/** The accounts that run a character. */
+export async function readControllers(db: PoolConnection, entityId: number) {
+  const [rows] = await db.execute<(RowDataPacket & { user_id: number })[]>(
+    "SELECT user_id FROM core.user_entities WHERE entity_id = ?", [entityId]);
+  return new Set(rows.map(row => row.user_id));
+}
+
+/** The player characters in a campaign's party. */
+export async function readPartyCharacters(db: PoolConnection, campaignId: number) {
+  const [rows] = await db.execute<(RowDataPacket & { entity_id: number })[]>(
+    `SELECT cp.entity_id FROM core.campaign_party cp
+     JOIN dnd5e.entities e ON e.id = cp.entity_id AND e.role = 'pc'
+     WHERE cp.campaign_id = ?`, [campaignId]);
+  return rows.map(row => row.entity_id);
+}
+
+/** Give the effect to `chosen` of these characters and take it from the rest. Others keep it. The caller moves the revision. */
+export async function replaceCharacters(db: PoolConnection, id: number, among: number[], chosen: number[]) {
+  const list = (ids: number[]) => ids.map(() => "?").join(", ");
+  const dropped = among.filter(entityId => !chosen.includes(entityId));
+  if (dropped.length) {
+    await db.execute(`DELETE FROM dnd5e.effect_characters WHERE effect_id = ? AND entity_id IN (${list(dropped)})`, [id, ...dropped]);
+  }
+  if (chosen.length) {
+    await db.execute(
+      `INSERT INTO dnd5e.effect_characters (effect_id, entity_id) VALUES ${chosen.map(() => "(?, ?)").join(", ")}
+       ON DUPLICATE KEY UPDATE entity_id = entity_id`,
+      chosen.flatMap(entityId => [id, entityId]));
+  }
+}
+
+export async function insertHomebrew(
   db: PoolConnection, ownerId: number, preset: EffectPreset,
   fork?: { id: number; sourceBindings: SourceBinding[] },
 ) {
@@ -144,6 +192,7 @@ export async function refreshCatalogEffect(db: PoolConnection, id: number, entry
   );
 }
 
+/** The caller moves the revision. */
 export async function setCampaignFlag(db: PoolConnection, id: number, campaignId: number, hidden: boolean | null) {
   if (hidden === null) {
     await db.execute("DELETE FROM dnd5e.effect_campaigns WHERE effect_id = ? AND campaign_id = ?", [id, campaignId]);
@@ -154,6 +203,9 @@ export async function setCampaignFlag(db: PoolConnection, id: number, campaignId
       [id, campaignId, hidden, hidden],
     );
   }
+}
+
+export async function advanceRevision(db: PoolConnection, id: number) {
   await db.execute("UPDATE dnd5e.effects SET revision = revision + 1 WHERE id = ?", [id]);
 }
 

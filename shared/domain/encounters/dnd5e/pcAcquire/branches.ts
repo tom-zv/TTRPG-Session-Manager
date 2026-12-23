@@ -1,5 +1,5 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcFeatureChoice, PcOriginCustom } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeatureChoice, PcOriginCustom, PcOriginRef, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { pcLegacyChoiceCategory, type PcTrainingCategory, pcTypedTraining } from "../pcTraining.js";
 import { type PcAcquireContext, storedAnswers } from "./origins.js";
 
@@ -90,20 +90,38 @@ export const visibleTargets = (choice: LinkedChoice) => choice.options.filter(ta
 function branchMembers(option: PcCatalogOptionDetail, groupId: string, alternativeId: string): { choices: PcCatalogChoice[]; fixed: number } {
   const of = (entry: Branched) => entry.branch?.groupId === groupId && entry.branch.alternativeId === alternativeId;
   const { metadata } = option;
-  const fixed = [...metadata.proficiencies ?? [], ...metadata.abilityIncreases ?? [], ...metadata.defenses ?? [], ...metadata.spellGroups ?? []]
-    .filter(of).length;
+  const fixed = [
+    ...metadata.proficiencies ?? [], ...metadata.abilityIncreases ?? [], ...metadata.defenses ?? [], ...metadata.spellGroups ?? [],
+    ...metadata.walkingSpeeds ?? [], ...metadata.senseEffects ?? [], ...metadata.armorBonus ? [metadata.armorBonus] : [], ...metadata.resources ?? [],
+    ...[...Object.values(metadata.speedBranches ?? {}), ...Object.values(metadata.unarmedBranches ?? {})].map(branch => ({ branch })),
+  ].filter(of).length;
   return { choices: option.choices.filter(of), fixed };
 }
 
-/** An alternative can be taken when it holds something and each of its linked picks has enough visible targets. */
+/**
+ * An alternative can be taken when it holds something, or says it holds nothing the sheet calculates (`textOnly`), and
+ * each of its linked picks has enough visible targets.
+ */
 function branchAvailable(option: PcCatalogOptionDetail, groupId: string, alternativeId: string): boolean {
   const { choices, fixed } = branchMembers(option, groupId, alternativeId);
-  return (choices.length > 0 || fixed > 0) && choices.every(choice => !isLinkedChoice(choice) || visibleTargets(choice).length >= choice.count);
+  const textOnly = option.metadata.groups?.find(group => group.id === groupId)?.alternatives.find(entry => entry.id === alternativeId)?.textOnly;
+  return (choices.length > 0 || fixed > 0 || textOnly === true) && choices.every(choice => !isLinkedChoice(choice) || visibleTargets(choice).length >= choice.count);
 }
 
 /** The linked picks the alternative makes by itself: exactly as many visible targets as it asks. */
 export const autoPicked = (choice: PcCatalogChoice): choice is LinkedChoice =>
   choice.branch !== undefined && isLinkedChoice(choice) && visibleTargets(choice).length === choice.count;
+
+const noneAvailable = (label: string) => `${label}: none of its options is available here`;
+
+/**
+ * What a background says of a feat it prints and players cannot take here (`unavailableFeat`), or undefined. It asks
+ * nothing: the feat is a grant, with no answer to store. Gone once the character links the feat (`held`), and while
+ * Another feat stands in for it.
+ */
+export function pcUnavailableFeat(option: PcCatalogOptionDetail | undefined, { custom, held }: { custom?: PcOriginCustom; held?: boolean } = {}): string | undefined {
+  return option?.unavailableFeat && !held && custom?.feat === undefined ? noneAvailable("Choose a feat") : undefined;
+}
 
 /** The questions an option's groups ask, one per group, offering the alternatives that can be taken. */
 export function pcBranchChoices(option: PcCatalogOptionDetail): PcCatalogChoice[] {
@@ -116,8 +134,8 @@ export function pcBranchChoices(option: PcCatalogOptionDetail): PcCatalogChoice[
       return { value: alternative.id, label: named || alternative.label };
     });
     return {
-      kind: "proficiency" as const, key: `${PC_BRANCH_CHOICE}${group.id}`, count: 1, values,
-      label: values.length > 0 ? group.label : `${group.label}: none of its options is available here`,
+      kind: "proficiency" as const, key: `${PC_BRANCH_CHOICE}${group.id}`, count: 1, values, ...(group.level !== undefined ? { level: group.level } : {}),
+      label: values.length > 0 ? group.label : noneAvailable(group.label),
     };
   });
 }
@@ -168,6 +186,23 @@ export function pcSelectedBranches(option: PcCatalogOptionDetail, selections: re
     if (picked !== undefined && group.alternatives.some(alternative => alternative.id === picked)) selected.set(group.id, picked);
   }
   return selected;
+}
+
+/** The alternatives a group's question leaves out: those the groups it shares its list with (`except`) hold. */
+export function pcHeldElsewhere(option: PcCatalogOptionDetail, groupId: string, selected: ReadonlyMap<string, string>): Set<string> {
+  const groups = option.metadata.groups ?? [];
+  const except = groups.find(group => group.id === groupId)?.except;
+  return new Set(groups.filter(group => group.id !== groupId && (group.id === except || group.except === groupId))
+    .flatMap(group => selected.get(group.id) ?? []));
+}
+
+/** The uses the option's owner holds from an alternative its answers do not select. One the player made manual is their own. */
+export function pcDisplacedPools(build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>): PcPoolDefinition[] {
+  const keys = new Set((option.metadata.resources ?? []).filter(resource => !inSelected(selected)(resource)).map(({ key }) => key));
+  if (keys.size === 0) return [];
+  const linked = owner.startsWith("feature:") ? new Set(build.features.find(({ id }) => `feature:${id}` === owner)?.poolIds) : undefined;
+  return build.pools.filter(pool => pool.scaling && pool.source.catalogId === option.id && pool.resourceKey !== undefined && keys.has(pool.resourceKey)
+    && (!linked || linked.has(pool.id)));
 }
 
 /** Whether a grant or choice is in the plan: unbranched, or in its group's selected alternative. */

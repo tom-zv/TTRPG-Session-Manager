@@ -369,7 +369,8 @@ export interface PcStory {
 
 /** Uses of one spell of a carried item: `item:<row>:<spell name>`. */
 export type PcItemPoolId = `item:${PcInventoryRowId}:${string}`;
-export type PcPoolId = PcManualPoolId | PcItemPoolId | `hd:${PcClassId}` | `slot:${number}` | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
+export type PcSlotPoolId = `slot:${number}`;
+export type PcPoolId = PcManualPoolId | PcItemPoolId | `hd:${PcClassId}` | PcSlotPoolId | `pact:${PcClassId}` | `arcane-recovery:${PcClassId}`;
 export type PcRestKind = "short" | "long";
 /** A level gate reads the pool's owning class. Without that link a gated rule is inactive. */
 export type PcRecoveryRule = { fromLevel?: number } & (
@@ -465,6 +466,11 @@ export interface PcBuild {
   spellSources: PcSpellSource[];
   pools: PcPoolDefinition[];
   attacks: PcAttack[];
+  /**
+   * The attack the player marked as the pact weapon's (`item:<row>` included). Kept as it is while that attack, its item or
+   * the invocation is gone, so it can name none of the build's attacks.
+   */
+  pactWeaponId?: PcAttackId;
   skills: Partial<Record<PcSkill, PcModifierInput>>;
   saves: Partial<Record<PcAbility, PcModifierInput>>;
   /**
@@ -537,6 +543,11 @@ export interface PcPlayState {
   preparedSpellIds: PcSpellId[];
   /** Expended counts by stable ID, including counts above a reduced capacity. */
   spent: Partial<Record<PcPoolId, number>>;
+  /**
+   * Spell slots made from points this day, on top of the normal ones, by slot pool. Their spent uses count in `spent` with
+   * the others of the level. A Long Rest removes the key. Read through `pcCreatedSlots`.
+   */
+  createdSlots?: Partial<Record<PcSlotPoolId, number>>;
   /** Only combat start creates offers. */
   offers?: PcRecoveryOffer[];
   coins: PcPurse;
@@ -566,6 +577,8 @@ export interface PcPoolView {
   classId?: PcClassId;
   die?: PcClass["hitDie"];
   slotLevel?: number;
+  /** Slots of `capacity` made from points, which end on a Long Rest. */
+  created?: number;
 }
 
 export interface PcSpellView extends PcSpell {
@@ -605,6 +618,10 @@ export interface PcCalculatedSheet {
   attacks: PcCalculatedAttack[];
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
   suggestedAttacks: (PcCalculatedAttack & { rowId: PcInventoryRowId })[];
+  /** Attacks one Attack action gives with any weapon, 1 without a feature that says more. */
+  attacksPerAction: number;
+  /** Only with a feature that gives the pact weapon its own number. `attackId`: the marked attack, while it can be made. */
+  pactWeapon?: { attacks: number; attackId?: PcAttackId };
   itemModifiers: PcItemModifier[];
   itemSpells: PcItemSpellSource[];
   /** The stat block's speeds and defenses with those of items. The stat block itself never holds item effects on them. */
@@ -696,6 +713,8 @@ export interface PcFeatureCatalogEntry {
   progression?: { key: string; level: number }[];
   /** Visible fixed feat awards that already have a link in this build. */
   grantedFeatIds?: PcCatalogOptionId[];
+  /** A background: the build links every feat it grants outright, one the viewer cannot see included. */
+  grantedFeatsHeld?: true;
 }
 
 export interface PcSheet {
@@ -715,7 +734,7 @@ export interface PcSheet {
    * is hidden or outside the campaign reads as `current` where the viewer cannot see it.
    */
   catalogStates?: Partial<Record<PcOriginRef, PcCatalogState>>;
-  /** Only in the answer to `refreshOrigin`: the choices that no longer fit and were dropped. */
+  /** Only in the answer to `refreshOrigin`: the choices that no longer fit and were dropped, and what a lineage took from its species. */
   refreshIssues?: PcFieldIssue[];
 }
 
@@ -734,10 +753,10 @@ export type PcBuildPatch =
   | { kind: "skill"; skill: PcSkill; rank?: "expertise" }
   /** `rank`: Expertise in a tool the character holds (`toolExpertise`), else proficiency. */
   | { kind: "training"; list: keyof PcBuild["training"]; value: string; rank?: "expertise" }
-  | { kind: "speed"; mode: string; distance: number }
+  | { kind: "speed"; mode: string; distance: number; branch?: PcCatalogBranch }
   /** A speed equal to the current walking speed, unusable under its restriction (08). */
-  | { kind: "speed"; mode: PcWalkingSpeed["mode"]; relativeTo: "walk"; restriction?: PcWalkingSpeed["restriction"] }
-  | { kind: "sense"; sense: string; distance: number; mode?: "absolute" | "add"; grantId?: string; conditionNote?: string }
+  | { kind: "speed"; mode: PcWalkingSpeed["mode"]; relativeTo: "walk"; restriction?: PcWalkingSpeed["restriction"]; branch?: PcCatalogBranch }
+  | { kind: "sense"; sense: string; distance: number; mode?: "absolute" | "add"; grantId?: string; conditionNote?: string; branch?: PcCatalogBranch }
   | { kind: "defense"; category: PcCatalogDefense; value: string; conditionNote?: string; grantId?: string; choice?: string; branch?: PcCatalogBranch }
   /** `capped`: a fixed increase whose maximum leaves only `amount` of its printed points. */
   | { kind: "abilityIncrease"; ability: PcAbility; amount: number; mark: string; capped?: boolean }
@@ -852,6 +871,8 @@ export type PcSheetCommand =
     | { kind: "damage"; amount: number }
     | { kind: "setPrepared"; sourceId: PcSpellSourceId; spellId: PcSpellId; prepared: boolean }
     | { kind: "spendPool" | "restorePool" | "correctPool"; poolId: PcPoolId; amount: number }
+    /** One spell slot into points of `poolId`, or points into one slot, as the held feature's `slotConversion` allows. */
+    | { kind: "convertSlot"; poolId: PcPoolId; slotPoolId: PcPoolId; gain: "points" | "slot" }
     | { kind: "cast"; sourceId: PcSpellSourceId; spellId: PcSpellId; payment: PcCastingPayment }
     | { kind: "rest"; rest: PcRest }
     | { kind: "answerRecovery"; allowanceId: PcPoolId; accept: boolean }

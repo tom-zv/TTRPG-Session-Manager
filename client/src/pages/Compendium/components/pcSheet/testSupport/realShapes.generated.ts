@@ -1416,6 +1416,11 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "dex",
     "cha"
    ],
+   "spellChanges": [
+    {
+     "text": "When you gain a Bard level, you can replace one cantrip and one prepared spell."
+    }
+   ],
    "spellcasting": {
     "ability": "cha",
     "preparation": "prepared",
@@ -3567,7 +3572,8 @@ export const REAL_OPTIONS: PcRealOption[] = [
       "value": "resistances:cold",
       "category": "resistances"
      }
-    ]
+    ],
+    "context": "lineage"
    }
   ],
   "references": [
@@ -5129,6 +5135,44 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     },
     {
      "id": "feature-4",
+     "name": "Human",
+     "source": {
+      "book": "XPHB",
+      "name": "Human",
+      "page": 194,
+      "catalogId": 9041,
+      "catalogRevision": 1
+     },
+     "choices": [],
+     "category": "species",
+     "paragraphs": [
+      "Resourceful. You gain Heroic Inspiration whenever you finish a Long Rest.",
+      "Skillful. You gain proficiency in one skill of your choice.",
+      "Versatile. You gain an Origin feat of your choice (see chapter 5). Skilled is recommended."
+     ]
+    },
+    {
+     "id": "feature-5",
+     "name": "Entertainer",
+     "source": {
+      "book": "XPHB",
+      "name": "Entertainer",
+      "page": 180,
+      "catalogId": 9001,
+      "catalogRevision": 1
+     },
+     "choices": [],
+     "category": "background",
+     "paragraphs": [
+      "Ability Scores. Strength, Dexterity, Charisma",
+      "Feat. Musician",
+      "Skill Proficiencies. Acrobatics, Performance",
+      "Tool Proficiency. Choose one kind of {@item Musical Instrument|XPHB}",
+      "Equipment. Choose A or B: (A) {@item Musical Instrument|XPHB} (same as above), {@item Costume|XPHB|2 Costumes}, {@item Mirror|XPHB}, {@item Perfume|XPHB}, {@item Traveler's Clothes|XPHB}, 11 GP; or (B) 50 GP"
+     ]
+    },
+    {
+     "id": "feature-6",
      "name": "Bardic Inspiration",
      "level": 1,
      "source": {
@@ -5151,7 +5195,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
      "acquiredAtLevel": 1
     },
     {
-     "id": "feature-5",
+     "id": "feature-7",
      "name": "Spellcasting",
      "level": 1,
      "source": {
@@ -5296,7 +5340,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "origin": "imported",
     "grantedFeatIds": [
      43
-    ]
+    ],
+    "grantedFeatsHeld": true
    },
    "9004": {
     "kind": "classFeature",
@@ -5339,6 +5384,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "feature:feature-3": "current",
    "feature:feature-4": "current",
    "feature:feature-5": "current",
+   "feature:feature-6": "current",
+   "feature:feature-7": "current",
    "spellSource:source-2": "current"
   }
  },
@@ -5501,7 +5548,27 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "version": 1,
    "features": [
     {
-     "id": "feature-6",
+     "id": "feature-8",
+     "name": "Urban Bounty Hunter",
+     "source": {
+      "book": "SCAG",
+      "name": "Urban Bounty Hunter",
+      "page": 153,
+      "catalogId": 9002,
+      "catalogRevision": 1
+     },
+     "choices": [],
+     "category": "background",
+     "paragraphs": [
+      "Skill Proficiencies. Choose two from among Deception, Insight, Persuasion, and Stealth",
+      "Tool Proficiencies. Choose two from among one type of gaming set, one musical instrument, and {@item thieves' tools|phb}",
+      "Equipment. A set of clothes appropriate to your duties and a {@item pouch|phb} containing 20 gp",
+      "Feature: Ear to the Ground. You are in frequent contact with people in the segment of society that your chosen quarries move through. These people might be associated with the criminal underworld, the rough-and-tumble folk of the streets, or members of high society. This connection comes in the form of a contact in any city you visit, a person who provides information about the people and places of the local area.",
+      "Suggested Characteristics. Use the tables for the criminal background in the Player's Handbook as the basis for your bounty hunter's traits and motivations, modifying the entries when appropriate to suit your identity as a bounty hunter.\n\nFor instance, your bond might involve other bounty hunters or the organizations or individuals that employ you. Your ideal could be associated with your determination always to catch your quarry or your desire to maintain your reputation for being dependable."
+     ]
+    },
+    {
+     "id": "feature-9",
      "name": "Martial Arts",
      "level": 1,
      "source": {
@@ -5527,7 +5594,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
      "acquiredAtLevel": 1
     },
     {
-     "id": "feature-7",
+     "id": "feature-10",
      "name": "Unarmored Defense",
      "level": 1,
      "source": {
@@ -5681,8 +5748,9 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
   "catalogStates": {
    "class:class-1": "current",
    "background": "current",
-   "feature:feature-6": "current",
-   "feature:feature-7": "current"
+   "feature:feature-8": "current",
+   "feature:feature-9": "current",
+   "feature:feature-10": "current"
   }
  },
  "dragonbornRed": {
@@ -5830,7 +5898,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
    "version": 1,
    "features": [
     {
-     "id": "feature-8",
+     "id": "feature-11",
      "from": {
       "ref": "species",
       "choice": "lineage"
@@ -5943,7 +6011,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
   },
   "catalogStates": {
    "species": "current",
-   "feature:feature-8": "current",
+   "feature:feature-11": "current",
    "pool:pool-1": "current"
   }
  }

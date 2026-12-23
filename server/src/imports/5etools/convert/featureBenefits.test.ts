@@ -18,14 +18,14 @@ import { createSourceFilter } from "./source-filter.js";
 const data = join(process.env.CATALOG_CACHE || fileURLToPath(new URL("../../../../.cache/5etools", import.meta.url)),
   "01b77a4f43acd1de2822250d1046f1a4d83334ec", "data");
 
-function pinnedRows(): PcCatalogImportRow[] {
+function pinnedRows(filter = createSourceFilter({ exclude: [], includeReprinted: true })): PcCatalogImportRow[] {
   const read = (file: string): unknown => JSON.parse(readFileSync(join(data, file), "utf8"));
   const index = read("class/index.json") as Record<string, string>;
   return buildPcCatalogImportPlan({
     classFiles: [...new Set(Object.values(index))].sort().map(file => ({ file: `class/${file}`, data: read(`class/${file}`) })),
     races: read("races.json"), backgrounds: read("backgrounds.json"), feats: read("feats.json"),
     optionalFeatures: read("optionalfeatures.json"), itemsBase: read("items-base.json"), items: read("items.json"),
-  } as Parameters<typeof buildPcCatalogImportPlan>[0], createSourceFilter({ exclude: [], includeReprinted: true })).rows;
+  } as Parameters<typeof buildPcCatalogImportPlan>[0], filter).rows;
 }
 
 /** A converted row's training, picks, defenses and senses in one line each, long pools as `*`. */
@@ -216,6 +216,105 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "feat:transmuted anatomy|au": ["+5 ft. walk"],
 };
 
+/** Everything one answer of a record's group gives, one line each. */
+function answerGives({ content: { metadata, choices } }: PcCatalogImportRow, groupId: string, alternativeId: string): string[] {
+  const of = ({ branch }: { branch?: { groupId: string; alternativeId: string } }) => branch?.groupId === groupId && branch.alternativeId === alternativeId;
+  return [
+    ...(metadata.defenses ?? []).filter(of).map(entry => `${entry.category}:${entry.value}${entry.conditionNote ? ` (${entry.conditionNote})` : ""}`),
+    ...(metadata.senseEffects ?? []).filter(of).map(entry => `${entry.sense} ${entry.mode === "add" ? "+" : ""}${entry.distance}`),
+    ...(metadata.walkingSpeeds ?? []).filter(of).map(({ mode }) => `${mode} as walking`),
+    ...(metadata.armorBonus && of(metadata.armorBonus) ? [`+${metadata.armorBonus.amount} AC ${metadata.armorBonus.when}`] : []),
+    ...Object.entries(metadata.unarmedBranches ?? {}).flatMap(([rule, branch]) => of({ branch }) ? [`attack ${rule}`] : []),
+    ...(metadata.resources ?? []).filter(of).map(({ key, capacity, recovery }) =>
+      `uses of ${key}: ${capacity.kind === "formula" ? `${capacity.ability} modifier, at least ${capacity.minimum}` : capacity.kind}, ${recovery.map(({ on, kind }) => `${kind} on ${on}`).join()}`),
+    ...choices.filter(of).map(choice => `${choice.kind}: ${choice.kind === "manual" ? choice.text : choice.label}`),
+  ];
+}
+
+const nothing = (...names: string[]) => Object.fromEntries(names.map(name => [name, []]));
+const noted = (types: string[], note: string) => Object.fromEntries(types.map(type => [type, [`resistances:${type.toLowerCase()} (${note})`]]));
+const ELEMENTS = ["Acid", "Cold", "Fire", "Lightning", "Thunder"];
+const REST = "(can change after a Short or Long Rest)";
+const LONG_REST = "(can change after a Long Rest)";
+const TERRAINS = nothing("Arctic", "Coast", "Desert", "Forest", "Grassland", "Mountain", "Swamp", "Underdark");
+const ENEMIES = {
+  ...nothing("Aberrations", "Beasts", "Celestials", "Constructs", "Dragons", "Elementals", "Fey", "Fiends", "Giants", "Monstrosities", "Oozes", "Plants", "Undead"),
+  "Two humanoid races": ["manual: Name two races of humanoid, such as gnolls and orcs."],
+};
+const SEASONS = { [`Choose your season ${LONG_REST}`]: nothing("Autumn", "Winter", "Spring", "Summer") };
+const LEGACY = { "Ancestral Legacy": {
+  "Two skills": ["skill: Ancestral Legacy: choose 2 skills"], "Keep your earlier race's skills and climb, fly and swim speeds (keep or add them by hand)": [],
+} };
+const EARLY_ENHANCEMENTS = { "Manta Glide": [], "Nimble Climber": ["climb as walking"], "Underwater Adaptation": ["swim as walking"] };
+const COMPANION = { [`Choose the beast's form ${LONG_REST}`]: nothing("Beast of the Land", "Beast of the Sea", "Beast of the Sky") };
+
+/** Record → each question its text asks → each answer → what the answer gives. */
+const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> = {
+  "subclassFeature:aspect of the wilds|barbarian|xphb|wild heart|xphb|6|xphb": { [`Choose an aspect ${LONG_REST}`]: {
+    Owl: ["darkvision +60"], Panther: ["climb as walking"], Salmon: ["swim as walking"],
+  } },
+  "subclassFeature:bestial soul|barbarian|phb|beast|tce|6|tce": { [`Choose a benefit ${REST}`]: {
+    "Swimming speed": ["swim as walking"], "Climbing speed": ["climb as walking"], "Extended jump": [],
+  } },
+  "subclassFeature:divine fury|barbarian|phb|zealot|xge|3|xge": { "Choose the damage type of your divine fury": nothing("Necrotic", "Radiant") },
+  "subclassFeature:aura of elemental shielding|paladin|xphb|noble genies|frhof|7|frhof":
+    { "Choose a damage type (can change at the start of each of your turns)": noted(ELEMENTS, AURA) },
+  "optionalFeature:resistant armor|tce": { "Choose a damage type when you infuse the armor": noted(
+    ["Acid", "Cold", "Fire", "Force", "Lightning", "Necrotic", "Poison", "Psychic", "Radiant", "Thunder"], "While wearing the infused armor and attuned to it") },
+  "subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof": { [`Choose one of the Dead Three ${LONG_REST}`]: {
+    "Bane (Minor Illusion)": ["resistances:psychic"], "Bhaal (Blade Ward)": ["resistances:poison"], "Myrkul (Chill Touch)": ["resistances:necrotic"],
+  } },
+  "subclassFeature:hunter's prey|ranger|xphb|hunter|xphb|3|xphb": { [`Choose an option ${REST}`]: nothing("Colossus Slayer", "Horde Breaker") },
+  "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb": { [`Choose an option ${REST}`]: nothing("Escape the Horde", "Multiattack Defense") },
+  "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
+  "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
+  "classFeature:pet specialization|ranger|xphb|6|wow": { "Choose your beast's specialization (changes with the beast)": nothing("Cunning", "Ferocity", "Tenacity") },
+  "feat:elemental adept|xphb": { "Choose a damage type": nothing(...ELEMENTS) },
+  "feat:elemental adept|phb": { "Choose a damage type": nothing(...ELEMENTS) },
+  "classFeature:favored enemy|ranger|phb|1|phb": { "Choose a favored enemy": ENEMIES },
+  "classFeature:natural explorer|ranger|phb|1|phb": { "Choose a favored terrain": TERRAINS },
+  "classFeature:favored enemy and natural explorer improvements|ranger|phb|6|phb": { "Choose a favored terrain": TERRAINS, "Choose a favored enemy": ENEMIES },
+  "classFeature:natural explorer improvement|ranger|phb|10|phb": { "Choose a favored terrain": TERRAINS },
+  "classFeature:favored enemy improvement|ranger|phb|14|phb": { "Choose a favored enemy": ENEMIES },
+  "subclassFeature:genie's vessel|warlock|phb|genie|tce|1|tce": { "Choose your vessel's form": {
+    ...nothing("Oil lamp", "Urn", "Ring with a compartment", "Stoppered bottle", "Hollow statuette", "Ornate lantern"), "Another object": ["manual: Name the Tiny object."],
+  } },
+  "subclassFeature:vestige companion|warlock|xphb|vestige|au|3|au": { [`Choose the vestige's form ${LONG_REST}`]: nothing("Celestial", "Fiend", "Undead") },
+  // MPMM p13, MTF p61: what each season adds to Fey Step is text.
+  "species:eladrin|mpmm": SEASONS,
+  "lineage:eladrin|elf|phb|mtf": SEASONS,
+  // VRGR p16 and p20.
+  "species:dhampir|vrgr": LEGACY,
+  "species:reborn|vrgr": LEGACY,
+  // GGR p20: the first of the three at level 1; at 5 another of them or one of the three below.
+  "species:simic hybrid|ggr": { "Choose an animal enhancement": EARLY_ENHANCEMENTS, "Choose a second animal enhancement": {
+    ...EARLY_ENHANCEMENTS, "Grappling Appendage": ["attack grapplingAppendage6"], Carapace: ["+1 AC notHeavy"],
+    "Acid Spit": ["attack acidSpit", "uses of acid-spit: con modifier, at least 1, all on long"],
+  } },
+};
+/** Record → its question that is an ordinary pick → what it offers. */
+const PICKED: Readonly<Record<string, string[]>> = {
+  "feat:planar wanderer|sato": [`Choose a damage type to resist ${LONG_REST}`, "1 proficiency resistances:acid,resistances:cold,resistances:fire"],
+  "feat:zhentarim tactics|frhof": [`Choose a skill for Expertise ${LONG_REST}`, "1 expertise of 18 skills"],
+  "subclassFeature:whispers of the dead|rogue|phb|phantom|tce|3|tce": [`Choose a skill or tool you lack ${REST}`, "1 of 18 skills and every tool, each untrained"],
+  "subclassFeature:whispers of the dead|rogue|xphb|phantom|rhw|3|rhw": [`Choose a skill or tool you lack ${REST}`, "1 of 18 skills and every tool, each untrained"],
+};
+const CASTING = { "Spellcasting ability": "1 of int,wis,cha" };
+/** Species record → every question it asks as an ordinary pick → how many of what, and whether each must be lacked. */
+const SPECIES_PICKED: Readonly<Record<string, Record<string, string>>> = {
+  // The save DC's ability: chosen once with the species.
+  "species:kender|dsotdq": { "Ability for the save DC of Taunt": "1 of int,wis,cha", "Choose skill proficiencies": "1 of skill" },
+  "species:tauren|wow": { "Ability for the save DC of your lineage's trait": "1 of str,con,wis" },
+  "species:eladrin|mpmm": { "Ability for the save DC of Fey Step": "1 of int,wis,cha", [`Trance: choose 2 weapons or tools you lack ${LONG_REST}`]: "2 of weapon,tool, untrained" },
+  "species:sea elf|mpmm": { [`Trance: choose 2 weapons or tools you lack ${LONG_REST}`]: "2 of weapon,tool, untrained" },
+  "species:shadar-kai|mpmm": { [`Trance: choose 2 weapons or tools you lack ${LONG_REST}`]: "2 of weapon,tool, untrained" },
+  "species:astral elf|aag": { ...CASTING, [`Trance: choose a skill ${LONG_REST}`]: "1 of skill", [`Trance: choose a weapon or tool ${LONG_REST}`]: "1 of weapon,tool" },
+  "species:githyanki|mpmm": { ...CASTING, [`Astral Knowledge: choose a skill ${LONG_REST}`]: "1 of skill", [`Astral Knowledge: choose a weapon or tool ${LONG_REST}`]: "1 of weapon,tool" },
+  "species:kalashtar|efa": { [`Choose a skill ${LONG_REST}`]: "1 of skill" },
+  "species:khoravar|efa": { ...CASTING, [`Choose a skill or tool ${LONG_REST}`]: "1 of skill,tool" },
+};
+const LANGUAGE_ASKED = [1, 6, 14].map(level => Object.keys(ASKED).find(key => key.startsWith("classFeature:favored enemy") && key.endsWith(`|${level}|phb`))!);
+
 /** Each pick as `key: values`. */
 const picksOf = (row: PcCatalogImportRow) => Object.fromEntries(row.content.choices.flatMap(choice =>
   choice.kind === "proficiency" ? [[choice.key, `${choice.count} of ${choice.values.map(value => value.value).join(",")}`]] : []));
@@ -236,6 +335,92 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(validatePcCatalogOption({
       kind: row.kind, name: row.name, description: "Rules.", level: row.level, metadata: row.content.metadata, choices: row.content.choices,
     } as never)).toMatchObject({ ok: true });
+  });
+
+  // TCE p79, Eldritch Adept: "Your spellcasting ability for the invocation is Intelligence, Wisdom, or Charisma".
+  test("an invocation that casts or has a save DC asks its ability outside a class, and no other one does", () => {
+    const asks = (name: string) => rows.get(`optionalFeature:${name}`)!.content.choices.flatMap(choice =>
+      choice.key === "invocation-ability" && choice.kind === "ability" ? choice.values.map(value => value.value) : []);
+    for (const name of ["armor of shadows|xphb", "beast speech|phb", "thief of five fates|phb", "pact of the tome|xphb", "investment of the chain master|tce"]) {
+      expect([name, asks(name)]).toEqual([name, ["int", "wis", "cha"]]);
+    }
+    for (const name of ["eldritch mind|xphb", "agonizing blast|phb", "devil's sight|xphb", "pact of the blade|xphb", "resistant armor|tce"]) expect([name, asks(name)]).toEqual([name, []]);
+    // The class's own ability stays beside the question: a Warlock's Pact of the Chain is not asked and casts with it.
+    const { kind, name, content: { metadata, choices } } = rows.get("optionalFeature:pact of the chain|xphb")!;
+    expect(metadata.spellGroups).toMatchObject([{ ability: "cha", abilityChoiceKey: "invocation-ability" }]);
+    expect(validatePcCatalogOption({ kind, name, description: "Rules.", metadata, choices } as never)).toMatchObject({ ok: true });
+  });
+
+  describe.each([["every printing", true, 25, 4, 9], ["the default selection", false, 15, 3, 9]] as const)("choices found only in the text, %s", (_name, reprinted, asked, picked, species) => {
+    const selected = existsSync(data) ? new Map((reprinted ? pinnedRows() : pinnedRows(createSourceFilter())).map(row => [row.key, row])) : new Map<string, PcCatalogImportRow>();
+
+    test("each asks its question, and each answer gives its own benefit alone", () => {
+      const read = Object.keys(ASKED).filter(key => selected.has(key)).map(key => {
+        const row = selected.get(key)!;
+        return [key, Object.fromEntries((row.content.metadata.groups ?? []).map(group =>
+          [group.label, Object.fromEntries(group.alternatives.map(({ id, label }) => [label, answerGives(row, group.id, id)]))]))] as const;
+      });
+      expect(read).toHaveLength(asked);
+      expect(Object.fromEntries(read)).toEqual(Object.fromEntries(Object.entries(ASKED).filter(([key]) => selected.has(key))));
+      // An answer says it gives nothing exactly when it does.
+      for (const [key] of read) for (const group of selected.get(key)!.content.metadata.groups!) for (const { id, textOnly } of group.alternatives) {
+        expect([key, id, textOnly ?? false]).toEqual([key, id, answerGives(selected.get(key)!, group.id, id).length === 0]);
+      }
+    });
+
+    test("the ones that are a pick offer what the book lets the player take", () => {
+      const read = Object.keys(PICKED).filter(key => selected.has(key)).map(key => {
+        const choice = selected.get(key)!.content.choices.find(({ label }) => label === PICKED[key][0]);
+        if (!choice || (choice.kind !== "proficiency" && choice.kind !== "expertise")) return [key, []];
+        const { kind, count, label, values } = choice;
+        const lacking = values.every(value => value.eligibility === "untrained") && values.filter(value => value.category === "skill").length === 18
+          && values.filter(value => value.category === "tool").length > 30;
+        return [key, [label, lacking ? `${count} of 18 skills and every tool, each untrained` : kind === "expertise" ? `${count} expertise of ${values.length} skills`
+          : `${count} ${kind} ${values.map(({ value }) => value).join()}`]];
+      });
+      expect(read).toHaveLength(picked);
+      expect(Object.fromEntries(read)).toEqual(Object.fromEntries(Object.entries(PICKED).filter(([key]) => selected.has(key))));
+    });
+
+    test("a species' save DC ability and until-next-rest training are ordinary picks", () => {
+      const read = Object.keys(SPECIES_PICKED).filter(key => selected.has(key)).map(key => [key, Object.fromEntries(selected.get(key)!.content.choices.flatMap(choice => {
+        if (choice.kind !== "ability" && choice.kind !== "skill" && choice.kind !== "proficiency") return [];
+        if (choice.kind === "proficiency" && choice.values.every(({ value }) => value.startsWith("language:"))) return [];
+        const of = choice.kind === "ability" ? choice.values.map(({ value }) => value) : choice.kind === "skill" ? ["skill"] : [...new Set(choice.values.map(({ category }) => category))];
+        const lacking = choice.kind === "proficiency" && choice.values.every(({ eligibility }) => eligibility === "untrained");
+        return [[choice.label, `${choice.count} of ${of.join()}${lacking ? ", untrained" : ""}`]];
+      }))]);
+      expect(read).toHaveLength(species);
+      expect(Object.fromEntries(read)).toEqual(SPECIES_PICKED);
+      // Whole lists: every skill, and the weapons and tools of the book's edition.
+      const values = (key: string, choice: string) => selected.get(key)!.content.choices.flatMap(entry => entry.key === choice && (entry.kind === "skill" || entry.kind === "proficiency") ? entry.values.map(({ value }) => value) : []);
+      expect(values("species:kalashtar|efa", "skill-1")).toHaveLength(18);
+      const trance = values("species:astral elf|aag", "trance-1");
+      expect([trance.filter(value => value.startsWith("weapon:")).length, trance.includes("weapon:longsword"), trance.includes("weapon:musket"), trance.includes("tool:thieves-tools")]).toEqual([37, true, false, true]);
+    });
+
+    test("Simic Hybrid's second enhancement opens at level 5 without the first one", () => {
+      const groups = selected.get("species:simic hybrid|ggr")!.content.metadata.groups!;
+      expect(groups.map(({ id, level, except }) => [id, level, except])).toEqual([["enhancement-1", undefined, undefined], ["enhancement-5", 5, "enhancement-1"]]);
+    });
+
+    test("no option is invalid, and a repeated type, enemy or terrain is one shared question", () => {
+      for (const key of [...Object.keys(ASKED), ...Object.keys(PICKED), ...Object.keys(SPECIES_PICKED)].filter(key => selected.has(key))) {
+        const { kind, name, level, content: { metadata, choices } } = selected.get(key)!;
+        expect([key, validatePcCatalogOption({ kind, name, description: "Rules.", level, metadata, choices: choices.filter(choice => choice.kind !== "lineage") } as never)]).toMatchObject([key, { ok: true }]);
+      }
+      const shared = Object.keys(ASKED).filter(key => selected.has(key)).flatMap(key => (selected.get(key)!.content.metadata.groups ?? []).filter(group => group.distinct).map(group => group.id));
+      expect([...new Set(shared)].sort()).toEqual(reprinted ? ["elemental-adept", "favored-enemy", "favored-terrain"] : ["elemental-adept"]);
+      // The Scion's cantrip stays the subclass's own pick, cast with Intelligence: Dread Allegiance gives none beside it.
+      expect(selected.get("subclass:scion of the three|rogue|xphb|frhof")!.content).toMatchObject({
+        metadata: { spellGroups: [{ ability: "int" }] }, choices: [{ kind: "spell", key: "spells-1-innate-3-1", filter: { names: ["minor illusion", "blade ward", "chill touch"] } }] });
+      const { spellGroups, spellSuggestions } = selected.get("subclassFeature:dread allegiance|rogue|xphb|scion of the three|frhof|3|frhof")!.content.metadata;
+      expect([spellGroups, spellSuggestions]).toEqual([undefined, undefined]);
+    });
+  });
+
+  test("a favored enemy comes with one language, asked at 1, 6 and 14", () => {
+    for (const key of LANGUAGE_ASKED) expect(picksOf(rows.get(key)!)["language-1"]).toMatch(/^1 of language:/);
   });
 
   test("the Armor Class rules of features, feats and the Taunka", () => {
@@ -289,23 +474,56 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
       "species:dhampir|rhw": "vampiricBiteDamage", "species:dhampir|vrgr": "vampiricBite", "species:gnoll|dmg": "bite4", "species:leonin|mot": "claws4",
       "species:lizardfolk|mpmm": "bite6Slashing", "species:lizardfolk|vgm": "bite6", "species:lupin|rhw": "slashing",
       "species:minotaur|mpmm": "horns6", "species:minotaur|ggr": "horns6", "species:minotaur|mot": "horns6", "species:minotaur (amonkhet)|psa": "horns6Bludgeoning",
-      "species:naga|psa": "bite4,constrict6", "species:satyr|mpmm": "ram6", "species:satyr|mot": "ram4",
+      "species:naga|psa": "bite4,constrict6", "species:simic hybrid|ggr": "grapplingAppendage6,acidSpit", "species:satyr|mpmm": "ram6", "species:satyr|mot": "ram4",
       "species:tabaxi|mpmm": "claws6", "species:tabaxi|vgm": "claws4", "species:tortle|mpmm": "claws6", "species:tortle|ttp": "claws4",
       "species:tauren|wow": "horns6", "lineage:tauren; highmountain lineage|tauren|wow|wow": "horns6",
       "lineage:tauren; mulgore lineage|tauren|wow|wow": "horns6", "lineage:tauren; taunka lineage|tauren|wow|wow": "horns6",
     });
   });
 
+  // Every record whose text gives more attacks to the Attack action with any weapon, or with the pact weapon. The levels
+  // are where the number changes. "One additional attack" for a turn, a form or a target stays text.
+  test("the attacks per Attack action, and no other record", () => {
+    const attacksOf = (from: Map<string, PcCatalogImportRow>) => [...from].flatMap(([key, { content: { metadata: { attacksByLevel: table, pactWeaponAttacks: pact } } }]) => [
+      ...table ? [[key, table.flatMap((attacks, index) => attacks === (table[index - 1] ?? 1) ? [] : [`${attacks}@${index + 1}`]).join()]] : [],
+      ...pact ? [[key, `pact ${pact}`]] : [],
+    ]);
+    const counted = attacksOf(rows);
+    expect(Object.fromEntries(counted)).toEqual({
+      ...Object.fromEntries(["barbarian", "monk", "paladin", "ranger"].flatMap(name => ["phb", "xphb"].map(book => [`classFeature:extra attack|${name}|${book}|5|${book}`, "2@5"]))),
+      "classFeature:extra attack|fighter|phb|5|phb": "2@5,3@11,4@20", "classFeature:extra attack (2)|fighter|phb|11|phb": "3@11", "classFeature:extra attack (3)|fighter|phb|20|phb": "4@20",
+      "classFeature:extra attack|fighter|xphb|5|xphb": "2@5", "classFeature:two extra attacks|fighter|xphb|11|xphb": "3@11", "classFeature:three extra attacks|fighter|xphb|20|xphb": "4@20",
+      "classFeature:extra attack|warrior sidekick|tce|6|tce": "2@6,3@15", "classFeature:extra attack improvement|warrior sidekick|tce|15|tce": "3@15",
+      "subclassFeature:extra attack|artificer|efa|armorer|efa|5|efa": "2@5", "subclassFeature:extra attack|artificer|efa|battle smith|efa|5|efa": "2@5",
+      "subclassFeature:extra attack|artificer|tce|armorer|tce|5|tce": "2@5", "subclassFeature:extra attack|artificer|tce|battle smith|tce|5|tce": "2@5",
+      "subclassFeature:extra attack|bard|phb|valor|phb|6|phb": "2@6", "subclassFeature:extra attack|bard|phb|swords|xge|6|xge": "2@6", "subclassFeature:extra attack|bard|xphb|valor|xphb|6|xphb": "2@6",
+      "subclassFeature:extra attack|wizard|phb|bladesinging|tce|6|tce": "2@6", "subclassFeature:extra attack|wizard|xphb|bladesinger|frhof|6|frhof": "2@6",
+      "optionalFeature:thirsting blade|phb": "pact 2", "optionalFeature:thirsting blade|xphb": "pact 2", "optionalFeature:devouring blade|xphb": "pact 3",
+    });
+    // The default selection leaves out the ten that a later book reprints, and gives the others the same numbers.
+    const reprinted = /\|phb\|(?:5|11|20)\|phb$|valor\|phb|bladesinging\|tce|thirsting blade\|phb$/;
+    expect(attacksOf(new Map(pinnedRows(createSourceFilter()).map(row => [row.key, row])))).toEqual(counted.filter(([key]) => !reprinted.test(key)));
+    expect(counted.filter(([key]) => reprinted.test(key))).toHaveLength(10);
+    // A new printing of the rule must be reviewed too.
+    const printed = [...rows].filter(([, { content }]) => /attack (?:twice|three times|four times),? (?:instead of|rather than) once|attack (?:three|four) times whenever/i.test(JSON.stringify(content.sections))).map(([key]) => key);
+    expect(printed.filter(key => !counted.some(([name]) => name === key))).toEqual([]);
+    expect(printed.length).toBeGreaterThan(20);
+    // The World of Warcraft classes give the 2024 records.
+    const given = (key: string) => rows.get(key)!.references.flatMap(({ relation, target }) => relation === "progression" && target.key.includes("extra attack") ? [target.key.split("|")[1]] : []);
+    expect(["death knight", "demon hunter", "hunter", "shaman", "warrior"].map(name => given(`class:${name}|wow`))).toEqual([["paladin"], ["ranger"], ["ranger"], ["barbarian"], ["fighter", "fighter", "fighter"]]);
+  });
+
   test("each natural attack's die and damage type are the ones its record prints", () => {
     const lineOf = (rule: PcUnarmedRule) => pcUnarmedAttacks(new Map([[rule, 0]]), {
       rows: [], weaponRules: new Set(), abilities: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 }, armor: false, shield: false })[0];
     const natural = [...rows].filter(([key, row]) => /^(?:species|lineage):|dragon hide|soul knife/.test(key) && row.content.metadata.unarmedRules);
-    expect(natural).toHaveLength(30);
+    expect(natural).toHaveLength(31);
     for (const [key, { content }] of natural) {
       const text = JSON.stringify(content).toLowerCase();
       for (const rule of content.metadata.unarmedRules!) {
+        // Acid Spit's dice are counted by level: the record prints 2d10, the die here is one of them.
         const { dice, type } = lineOf(rule).damage[0];
-        expect([key, text.includes(type), !dice || text.includes(`1d${dice.sides}`)]).toEqual([key, true, true]);
+        expect([key, text.includes(type), !dice || text.includes(`${rule === "acidSpit" ? 2 : 1}d${dice.sides}`)]).toEqual([key, true, true]);
       }
     }
   });
@@ -319,6 +537,29 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     }
     expect(rows.get("class:shaman|wow")!.references.some(({ target }) => target.key === "classFeature:rage|barbarian|xphb|1|xphb")).toBe(true);
     expect([...rows.values()].filter(row => row.content.sections.some(section => section.title === "Rage Damage by level"))).toHaveLength(2);
+  });
+
+  // PHB p99 and XPHB p140, Creating Spell Slots; AU p12, Mystic Focus. The table is read from the record, not repeated here.
+  test("spell slots convert to and from points at the printed prices, for these three features alone", () => {
+    const converting = [...rows.values()].filter(row => row.content.metadata.slotConversion);
+    expect(converting.map(row => [row.key, row.content.metadata.slotConversion!.resourceKey, row.content.metadata.slotConversion!.slot]).sort()).toEqual([
+      ["classFeature:flexible casting|sorcerer|phb|2|phb", "sorcery-points", "create"],
+      ["classFeature:font of magic|sorcerer|xphb|2|xphb", "sorcery-points", "create"],
+      ["subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au", "focus-points", "recover"],
+    ]);
+    const costs = (key: string) => rows.get(key)!.content.metadata.slotConversion!.costs.map((cost, index) => [index + 1, cost.points, ...(cost.level ? [cost.level] : [])]);
+    const file = JSON.parse(readFileSync(join(data, "class/class-sorcerer.json"), "utf8")) as { classFeature: { name: string; source: string }[] };
+    const table = (name: string, source: string) => {
+      const found: number[][] = [];
+      JSON.stringify(file.classFeature.find(entry => entry.name === name && entry.source === source), (_, value: unknown) => {
+        if (value && typeof value === "object" && "type" in value && value.type === "table" && "rows" in value) found.push(...(value.rows as unknown[][]).map(row => row.map(cell => parseInt(String(cell), 10))));
+        return value;
+      });
+      return found;
+    };
+    expect(costs("classFeature:flexible casting|sorcerer|phb|2|phb")).toEqual(table("Flexible Casting", "PHB"));
+    expect(costs("classFeature:font of magic|sorcerer|xphb|2|xphb")).toEqual(table("Font of Magic", "XPHB"));
+    expect(costs("subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au")).toEqual([[1, 2, 6], [2, 3, 7], [3, 5, 13], [4, 6, 19]]);
   });
 
   test("a base weapon is a firearm for the sheet exactly where its record says so", () => {
@@ -386,9 +627,9 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(metadata("lineage:ixalan|goblin|psz|psx").replacesParentGrants).toBeUndefined();
     expect(picks("lineage:vahadar|elf (kaladesh)|psk|psk")["language-1-anyStandard"]).toMatch(/^1 of language:/);
     expect(Object.values(picks("lineage:githyanki|gith|mtf|mtf"))).toEqual(expect.arrayContaining([expect.stringMatching(/^1 of skill:.*tool:/), expect.stringMatching(/^1 of language:/)]));
-    // Common and Goblin: the half-orc's Orc goes.
+    // Common and Goblin: the half-orc's Orc goes, with Menacing's skill and the Relentless Endurance the mark writes over.
     expect(metadata("lineage:variant; mark of finding|half-orc|phb|erlw")).toMatchObject({
-      proficiencies: [{ value: "goblin" }], replacesParentGrants: ["language-orc"],
+      proficiencies: [{ value: "goblin" }], replacesParentGrants: ["skill-intimidation", "language-orc", "resource-relentless-endurance"],
     });
     expect(metadata("lineage:variant; mark of detection|half-elf|phb|erlw").spellGroups).toMatchObject([{ ability: "wis" }]);
     expect(metadata("lineage:ixalan; blue|merfolk|psz|psx").spellGroups).toMatchObject([{ ability: "int" }]);

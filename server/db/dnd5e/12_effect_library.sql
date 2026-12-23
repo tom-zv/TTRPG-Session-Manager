@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS dnd5e.effects (
 );
 
 -- Catalog: listed campaigns or overrides to the library default.
--- Personal: explicit shares only. An empty list is private.
+-- Homebrew: the campaigns a GM shared it with. An empty list leaves it to its maker and the GMs.
 CREATE TABLE IF NOT EXISTS dnd5e.effect_campaigns (
     effect_id INT NOT NULL,
     campaign_id INT NOT NULL,
@@ -30,6 +30,16 @@ CREATE TABLE IF NOT EXISTS dnd5e.effect_campaigns (
     PRIMARY KEY (effect_id, campaign_id),
     FOREIGN KEY (effect_id) REFERENCES dnd5e.effects (id) ON DELETE CASCADE,
     FOREIGN KEY (campaign_id) REFERENCES core.campaigns (id) ON DELETE CASCADE
+);
+
+-- Effects a GM gave a player character. Whoever runs the character reads the effect, also a hidden one,
+-- and it is listed for the character with or without a matching source.
+CREATE TABLE IF NOT EXISTS dnd5e.effect_characters (
+    effect_id INT NOT NULL,
+    entity_id INT NOT NULL,
+    PRIMARY KEY (effect_id, entity_id),
+    FOREIGN KEY (effect_id) REFERENCES dnd5e.effects (id) ON DELETE CASCADE,
+    FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS dnd5e.effect_choices (

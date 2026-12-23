@@ -4,12 +4,13 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  isPcBuildOriginRef, isPcOriginKind, parsePcOriginRef, pcAcquireOwner, pcFamilyPickIds, pcOriginAt, pcOwningClassId, pcWithOriginAnswers, pcPickedFrom,
+  isPcBuildOriginRef, isPcOriginKind, isPcOriginText, parsePcOriginRef, pcAcquireOwner, pcFamilyPickIds, pcOriginAt, pcOwningClassId, pcWithOriginAnswers, pcPickedFrom,
   pcTrainingOwnerIds, pcTrainingOwners,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcPriorRanks, pcTrainingMark, pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { PC_BRANCH_CHOICE, pcBranchChoices, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { PC_LINEAGE_DEPTH, pcSelectedLineages, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
+import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcDefaultPackage, pcHeldFeatSources, pcSameListPicks, pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import {
@@ -186,7 +187,7 @@ function previewLinks(build: PcBuild, stored: PcBuild, catalog: AcquireCatalog):
     }),
     features: build.features.map(feature => {
       const option = fresh(feature.source, stored.features.find(row => row.id === feature.id)?.source);
-      if (!option) return feature;
+      if (!option || isPcOriginText(build, feature)) return feature;
       const classId = feature.classId ?? pcOwningClassId(option, build);
       return { ...feature, source: pcWithOptionMarks(feature.source, option), ...(classId && { classId }) };
     }),
@@ -601,6 +602,8 @@ function planAcquire(
   }
   // As the save does: a selected formula whose last owner a displaced pick took goes, unless a new pick grants it (02-R2).
   build = pcWithoutLostArmorFormula(stored ?? base.build, build);
+  // And the printed text of a species or background linked here, one copy with its lineage's.
+  build = pcSettledOriginTexts(stored ?? base.build, build, catalog.options, { newId: () => `preview-feature-${++ids}` as PcFeatureId });
   return { drafted: drafts, preview: {
     nodes, requests, requestNodes, build, entity, needed: [...needed], loading, unavailable,
     invalid: nodes.some(node => Object.keys(node.errors).length > 0),
@@ -673,7 +676,7 @@ export function changedAcquisitions(previous: PcBuild, next: PcBuild): AcquireIt
   if (levelledUp) {
     for (const feature of next.features) {
       const optionId = feature.source.catalogId;
-      if (optionId !== undefined && previous.features.some(entry => entry.id === feature.id)) items.push({ optionId, featureId: feature.id });
+      if (optionId !== undefined && !isPcOriginText(next, feature) && previous.features.some(entry => entry.id === feature.id)) items.push({ optionId, featureId: feature.id });
     }
   }
   return items;

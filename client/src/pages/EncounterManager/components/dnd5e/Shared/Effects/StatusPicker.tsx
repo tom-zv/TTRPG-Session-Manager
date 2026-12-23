@@ -11,7 +11,7 @@ import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.js";
-import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
+import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";

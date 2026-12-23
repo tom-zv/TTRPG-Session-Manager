@@ -417,6 +417,10 @@ export async function readPcCatalogOption(
   });
   const parent = rows.find(entry => entry.relation === "parent");
   const { sections, prerequisites, metadata, choices } = row.content;
+  // By the players' rule for the GM too: a feat not imported, hidden or out of the campaign. One a choice offers is asked there.
+  const chosen = new Set(choices.flatMap(choice => "positions" in choice ? choice.positions : []));
+  const unavailableFeat = row.kind === "background" && rows.some(entry => entry.relation === "grant" && entry.target_kind === "feat"
+    && !chosen.has(entry.position!) && (entry.target_id === null ? entry.target_key !== null : Boolean(entry.target_unavailable || entry.target_hidden)));
   return {
     ...projectPcCatalogIdentity(row),
     // The option's own parent, without the players' mark: a hidden parent hides this option from them too.
@@ -433,6 +437,7 @@ export async function readPcCatalogOption(
       return options.length >= definition.count ? [{ ...definition, options }] : [];
     }),
     references,
+    unavailableFeat: unavailableFeat || undefined,
     authoring: query.includeHidden ? pcCatalogAuthoring(storedOption(rows)) : undefined,
     revision: row.revision,
     derivedFromId: query.includeHidden ? row.derived_from_id ?? undefined : undefined,

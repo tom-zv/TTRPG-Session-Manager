@@ -5,6 +5,7 @@ import type { EncounterComposition } from "shared/DTO/encounterLibrary.js";
 import { Button } from "src/components/Button/Button.js";
 import { CompositionLibrary } from "../dnd5e/Shared/Prep/CompositionLibrary.js";
 import { usePendingCreation } from "../../api/dnd5e/encounters/query/usePendingCreation.js";
+import { EncounterApiError } from "../../api/encounterApi.js";
 import { usePendingComposition } from "../../api/dnd5e/encounters/libraryApi.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { useDnD5eEncounterSummaries } from "../../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
@@ -19,23 +20,18 @@ import { type EncounterPhase, isEncounterPhase, isSupportedSystem, supportedSyst
 import Dialog from 'src/components/Dialog/Dialog.js';
 import { ConfirmDialog } from 'src/components/ConfirmDialog/ConfirmDialog.js';
 import { GiCrossedSwords } from 'react-icons/gi';
-import { MdVisibility } from 'react-icons/md';
+import { MdArrowForward, MdBarChart, MdFormatListBulleted, MdLibraryBooks, MdSearch, MdVisibility } from 'react-icons/md';
 import { CreateButton } from 'src/components/CreateButton/CreateButton.js';
-import { Badge, type BadgeTone } from 'src/components/Badge/Badge.js';
 import { EmptyState } from 'src/components/EmptyState/EmptyState.js';
-import { PageHeader } from 'src/components/PageHeader/PageHeader.js';
-import CreateEncounterForm from '../dnd5e/EncounterEditor/CreateEncounter/CreateEncounterForm.js';
+import { HeaderArt } from '../dnd5e/LiveEncounter/HeaderArt.js';
+import CreateEncounterForm, { CREATION_DIALOG_CLASS } from '../dnd5e/EncounterEditor/CreateEncounter/CreateEncounterForm.js';
 import type { CampaignDTO } from 'shared/DTO/campaigns/types.js';
 import { encounterPaths } from 'src/app/campaignSelection.js';
 import { hasOpenModalDialog } from 'src/services/keyboard/shortcuts.js';
 import { CampaignStatsView } from '../Stats/CampaignStatsView.js';
 import { EncounterGroups, EncounterMenu, openFocus, type EncounterGroup } from './EncounterGroups.js';
 
-const PHASES: Record<EncounterPhase, { label: string; tone: BadgeTone }> = {
-  setup: { label: 'In prep', tone: 'neutral' },
-  running: { label: 'Running', tone: 'success' },
-  ended: { label: 'Ended', tone: 'accent' },
-};
+const PHASES: Record<EncounterPhase, string> = { setup: 'In prep', running: 'Running', ended: 'Ended' };
 
 type ListFilters = {
   query: string;
@@ -66,6 +62,8 @@ interface EncounterListViewProps {
   /** Open an encounter. What can be done there follows its phase and the user's role. */
   onOpen: (encounterId: number) => void;
   onCreated?: (id: number, includeParty: boolean) => void;
+  /** Opens an encounter just created from the library, which receives its setup there. */
+  onLibraryCreated?: (id: number) => void;
   list: ReturnType<typeof useEncounterListState>;
   place: ReturnType<typeof useEncounterListPlace>;
   isGm: boolean;
@@ -156,7 +154,7 @@ function useListFocus(place: EncounterListViewProps['place'], isShown: boolean, 
   };
 }
 
-export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, onCreated, list, place, isGm, showStats, isShown = true, isRefreshing = false, userId }) => {
+export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, campaign, setSystem, onOpen, onCreated, onLibraryCreated, list, place, isGm, showStats, isShown = true, isRefreshing = false, userId }) => {
   const navigate = useNavigate();
   const { summaries, selection, retry } = list;
   const { filters, setFilters } = place;
@@ -311,27 +309,52 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
   });
 
   const header = (
-    <>
-      <PageHeader
-        eyebrow={showStats ? "Campaign statistics" : "Encounters"}
-        title={campaign.name}
-        actions={isGm && !showStats && (
-          <>
-          {system === "dnd5e" && userId && <ListLibrary key={userId + "/" + campaign.id}
-            userId={userId} campaignId={campaign.id} onOpen={onOpen} />}
-          <CreateButton onClick={openCreation} title="New Encounter (n)" aria-keyshortcuts="n">
-            {creation.pending ? "Review new encounter" : "New Encounter"}
-          </CreateButton>
-          </>
+    <header className={styles.heading}>
+      <div className={styles.headingTitle}>
+        <h1>{showStats ? "Statistics" : "Encounters"}</h1>
+        {showStats ? null : (
+          <select
+            className={styles.system}
+            aria-label="Game system"
+            value={system}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (isSupportedSystem(next)) {
+                setSystem(next);
+              } else {
+                console.warn(`Unsupported system selected: ${next}`);
+              }
+            }}
+          >
+            {supportedSystems.map((s) => (
+              <option key={s} value={s}>{s === 'dnd5e' ? 'D&D 5e' : s}</option>
+            ))}
+          </select>
         )}
-      />
+      </div>
       {isGm && (
-        <nav className={styles.modeSwitch} aria-label="Campaign encounter views">
-          <Link to={encounterPaths.campaign(campaign.id)} aria-current={!showStats ? "page" : undefined} title="Encounters (1)" aria-keyshortcuts="1">Encounters</Link>
-          <Link to={encounterPaths.campaignStats(campaign.id)} aria-current={showStats ? "page" : undefined} title="Statistics (2)" aria-keyshortcuts="2">Statistics</Link>
-        </nav>
+        <div className={styles.tools}>
+          <nav aria-label="Campaign encounter views">
+            {showStats
+              ? <Link className={styles.quiet} to={encounterPaths.campaign(campaign.id)} title="Encounters (1)" aria-keyshortcuts="1">
+                  <MdFormatListBulleted aria-hidden="true" />Encounters
+                </Link>
+              : <Link className={styles.quiet} to={encounterPaths.campaignStats(campaign.id)} title="Statistics (2)" aria-keyshortcuts="2">
+                  <MdBarChart aria-hidden="true" />Statistics
+                </Link>}
+          </nav>
+          {!showStats && (
+            <>
+              {system === "dnd5e" && userId && <ListLibrary key={userId + "/" + campaign.id}
+                userId={userId} campaignId={campaign.id} onOpen={onOpen} onCreated={onLibraryCreated} />}
+              <CreateButton className={styles.create} onClick={openCreation} title="New Encounter (n)" aria-keyshortcuts="n">
+                {creation.pending ? "Review new encounter" : "New Encounter"}
+              </CreateButton>
+            </>
+          )}
+        </div>
       )}
-    </>
+    </header>
   );
 
   if (showStats) {
@@ -361,6 +384,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
 
           <div className={styles.encounterToolbar} role="search" aria-label="Filter encounters">
             <div className={styles.searchWrap}>
+              <MdSearch className={styles.searchIcon} aria-hidden="true" />
               <input
                 ref={searchInputRef}
                 type="search"
@@ -380,26 +404,10 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
               />
               {!query && <KeyHint keys={['/']} variant="inline" className={styles.searchHint} />}
             </div>
-            <select
-              aria-label="Game system"
-              value={system}
-              onChange={(e) => {
-                const next = e.target.value;
-                if (isSupportedSystem(next)) {
-                  setSystem(next);
-                } else {
-                  console.warn(`Unsupported system selected: ${next}`);
-                }
-              }}
-            >
-              {supportedSystems.map((s) => (
-                <option key={s} value={s}>{s === 'dnd5e' ? 'D&D 5e' : s}</option>
-              ))}
-            </select>
-            <select aria-label="Phase" data-list-focus="phase" value={phase}
+            <select className={styles.phaseFilter} aria-label="Phase" data-list-focus="phase" value={phase}
               onChange={(e) => setFilter({ phase: isEncounterPhase(e.target.value) ? e.target.value : '' })}>
               <option value="">All phases</option>
-              {Object.entries(PHASES).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
+              {Object.entries(PHASES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
 
@@ -456,6 +464,8 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
         initialFocusRef={createNameRef}
         onClose={() => { if (!creation.isSubmitting()) setIsCreateEncounterDialogOpen(false); }}
         title={`New encounter in ${campaign.name}`}
+        hideHeader
+        className={CREATION_DIALOG_CLASS}
       >
         <CreateEncounterForm
           creation={creation}
@@ -464,6 +474,7 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
           nameRef={createNameRef}
           system={system}
           campaignId={campaign.id}
+          campaignName={campaign.name}
           onCancel={() => setIsCreateEncounterDialogOpen(false)}
         />
       </Dialog>
@@ -491,14 +502,15 @@ function PlayersSee({ selection, onOpen, onRetry, onDelete, deletePending }: Pla
   const selected = selection.status === 'selected' ? selection : null;
   return (
     <section ref={ref} className={styles.playersSee} data-list-item data-status={selection.status} aria-label="Players see" tabIndex={-1}>
+      {(selected || selection.status === 'waiting') && <HeaderArt className={styles.art} />}
       <div className={styles.playersSeeText}>
         <p className={styles.eyebrow}><MdVisibility aria-hidden="true" /> {selected ? 'Players see' : 'Player board'}</p>
         {selected ? (
           <div className={styles.playersSeeName}>
             <h2>{selected.encounter.name}</h2>
-            {selected.phase
-              ? <Badge tone={PHASES[selected.phase].tone}>{PHASES[selected.phase].label}</Badge>
-              : <Badge tone="neutral" appearance="outline">Phase unknown</Badge>}
+            <span className={styles.phase} data-phase={selected.phase ?? 'unknown'}>
+              {selected.phase ? PHASES[selected.phase] : 'Phase unknown'}
+            </span>
           </div>
         ) : selection.status === 'error'
           ? <p role="alert">Could not check which encounter players see.</p>
@@ -508,9 +520,9 @@ function PlayersSee({ selection, onOpen, onRetry, onDelete, deletePending }: Pla
       {/* Keyed: focus or an open menu on one encounter must never carry over to its replacement. */}
       {selected && (
         <React.Fragment key={selected.encounter.id}>
-          <button type="button" className="btn btn-secondary" data-list-open data-list-focus={openFocus(selected.encounter.id)}
+          <button type="button" className={styles.openGm} data-list-open data-list-focus={openFocus(selected.encounter.id)}
             aria-label={`Open ${selected.encounter.name} as GM`} onClick={() => onOpen(selected.encounter.id)}>
-            Open as GM
+            Open as GM <MdArrowForward aria-hidden="true" />
           </button>
           {selected.summary && <EncounterMenu encounter={selected.summary} onDelete={onDelete} deletePending={deletePending} />}
         </React.Fragment>
@@ -525,21 +537,26 @@ interface ListLibraryProps {
   userId: number;
   campaignId: number;
   onOpen: (id: number) => void;
+  /** Opens an encounter this press created, whose setup may now be sent once. */
+  onCreated?: (id: number) => void;
 }
 
-function ListLibrary({ userId, campaignId, onOpen }: ListLibraryProps) {
+function ListLibrary({ userId, campaignId, onOpen, onCreated = onOpen }: ListLibraryProps) {
   const client = useQueryClient();
   const { pending, remember } = usePendingComposition(userId, campaignId);
   const create = useCreateDnD5eEncounter();
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
+  // The library stays open behind its own creation, so a refusal finds the entry and the name still there.
+  const [creating, setCreating] = useState(false);
   const autoOpen = useRef(false);
   React.useLayoutEffect(() => () => { autoOpen.current = false; }, []);
 
-  async function start({ id, revision }: EncounterComposition, name: string) {
-    const attempt = { id, revision, creating: true };
-    if (pending || !remember(attempt)) return;
+  async function start({ id, revision }: EncounterComposition, name: string): Promise<string | undefined> {
+    const attempt = { id, revision, name, creating: true };
+    if (pending || !remember(attempt)) return "Another creation is waiting. Close the library and review it first.";
     autoOpen.current = true;
+    setCreating(true);
     setChecking(false);
     try {
       const encounterId = await create.mutateAsync({ campaignId, encounter: {
@@ -547,24 +564,39 @@ function ListLibrary({ userId, campaignId, onOpen }: ListLibraryProps) {
         gmNotes: { text: "", timestamp: new Date().toISOString() },
       } });
       if (!Number.isSafeInteger(encounterId) || encounterId < 1) throw new Error("Missing encounter ID");
-      if (remember({ id, revision, encounterId }, attempt) && autoOpen.current) onOpen(encounterId);
-    } catch {
+      if (remember({ id, revision, name, encounterId }, attempt) && autoOpen.current) onCreated(encounterId);
+    } catch (reason) {
+      if (reason instanceof EncounterApiError && (reason.status === 400 || reason.status === 404)) {
+        remember(null, attempt);
+        return "No encounter was created. " + reason.message;
+      }
       // Even a failed response can represent a committed create. Never repeat it here.
-      remember({ id, revision }, attempt);
-      await client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.campaignSummaries(userId, campaignId) });
+      // A read started before the request cannot establish whether it committed.
+      const queryKey = ENCOUNTER_KEYS.campaignSummaries(userId, campaignId);
+      await client.cancelQueries({ queryKey });
+      remember({ id, revision, name }, attempt);
+      void client.invalidateQueries({ queryKey });
+    } finally {
+      setCreating(false);
     }
+  }
+  function close() {
+    autoOpen.current = false;
+    setCreating(false);
+    setOpen(false);
   }
 
   return <>
-    <Button onClick={() => setOpen(true)}>{pending ? "Resume creation" : "Encounter library"}</Button>
-    {open && (pending
-      ? <Dialog isOpen title="Resume creation" onClose={() => { autoOpen.current = false; setOpen(false); }}>
+    <Button className={styles.library} icon={<MdLibraryBooks />} onClick={() => setOpen(true)}
+      aria-label={pending ? undefined : "Encounter library"}>{pending ? "Resume creation" : "Library"}</Button>
+    {open && (pending && !creating
+      ? <Dialog isOpen title="Resume creation" onClose={close}>
         {pending.creating && <p role="status">Creating encounter…</p>}
         {pending.creating && !checking
           ? <Button onClick={() => { autoOpen.current = false; setChecking(true); }}>Check campaign list</Button>
           : <Recovery campaignId={campaignId} userId={userId} onOpen={onOpen} />}
       </Dialog>
-      : <CompositionLibrary userId={userId} campaignId={campaignId} create={start} close={() => setOpen(false)} />)}
+      : <CompositionLibrary userId={userId} campaignId={campaignId} create={start} close={close} />)}
   </>;
 }
 
@@ -575,16 +607,17 @@ function Recovery({ campaignId, userId, onOpen }: ListLibraryProps) {
   if (!pending) return null;
   const { encounterId } = pending;
   return <>
-    <p>Composition #{pending.id} · revision {pending.revision}</p>
+    <p>{pending.name ? `${pending.name} · library entry` : "Library entry"} #{pending.id} · revision {pending.revision}</p>
     {encounterId !== undefined
-      ? <Button onClick={() => onOpen(encounterId)}>Rejoin encounter #{encounterId}</Button>
+      ? <><p>The encounter is saved. Open it to add the setup.</p><Button onClick={() => onOpen(encounterId)}>Rejoin encounter #{encounterId}</Button></>
       : <>
-        <p role="alert">No creation receipt. Check the refreshed campaign list before creating again.
+        <p role="alert">No answer came for this creation. Check the refreshed campaign list before creating again.
           Choose the encounter you created. Only an untouched board can receive this setup.</p>
         {list.isFetching ? <p>Refreshing encounters…</p> : list.isError ? <p role="alert">{list.error.message}</p>
-          : list.data?.map(row => <p key={row.id}>
+          : !list.data?.length ? <p>No encounters found.</p>
+          : list.data.map(row => <p key={row.id}>
             <Button onClick={() => {
-              if (remember({ id: pending.id, revision: pending.revision, encounterId: row.id })) onOpen(row.id);
+              if (remember({ id: pending.id, revision: pending.revision, name: pending.name, encounterId: row.id })) onOpen(row.id);
             }}>Check #{row.id} · {row.name} · {new Date(row.createdAt).toLocaleString()} · {row.entityCount} members</Button>
           </p>)}
         <Button disabled={list.isFetching} onClick={() => void list.refetch()}>Refresh list</Button>

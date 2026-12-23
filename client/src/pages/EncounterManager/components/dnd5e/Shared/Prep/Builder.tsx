@@ -13,7 +13,7 @@ import { labelIn } from "../../LiveEncounter/Console/placement.js";
 import { readBoard } from "../Menus/sharedTurns.js";
 import { countOf } from "../turnText.js";
 import { useBoardDraft } from "../useBoardDraft.js";
-import { BoardLibrary } from "./CompositionLibrary.js";
+import { BoardLibrary, type BoardLink } from "./CompositionLibrary.js";
 import { browse, FRESH_SEARCH, sourceText } from "./Picker/browse.js";
 import { COPY_LIMIT, EMPTY_DRAFT, entriesOf, methodOf, pick, setCount, total, turnsText, type Draft } from "./Picker/draft.js";
 import type { Tool } from "./Picker/PickEntry.js";
@@ -38,6 +38,8 @@ interface Props {
   park: () => void;
   /** Shows a combatant where it already is. */
   locate: (instanceId: number) => void;
+  /** How the library learns what became of its request. */
+  library?: BoardLink;
   /** The party is being added. The GM searches and picks meanwhile. */
   settlingParty?: boolean;
   disabled: boolean;
@@ -48,7 +50,7 @@ const NONE: Templates = new Map();
  * One picker for preparation and a running fight. Searching, previewing and choosing change nothing on the
  * board. Add sends every pick at once, against the version whose outcome the GM has seen.
  */
-export function Builder({ prep, campaignId, userId, encounter, parked = false, add, close, park, locate, disabled, settlingParty = false }: Props) {
+export function Builder({ prep, campaignId, userId, encounter, parked = false, add, close, park, locate, library, disabled, settlingParty = false }: Props) {
   const { data, error, refetch, isFetching } = usePrepTemplates(campaignId, userId);
   const templates = useMemo(() => data ? new Map(data.map(template => [template.templateId, template])) : NONE, [data]);
   const live = encounter.phase === "running";
@@ -290,7 +292,7 @@ export function Builder({ prep, campaignId, userId, encounter, parked = false, a
         <header className={styles.head}>
           <h1>Add combatants</h1><span title={encounter.name}>{encounter.name}</span>
           {live && prep && <span><BoardLibrary campaignId={campaignId} userId={userId} encounter={encounter} prep={prep}
-            disabled={locked || settlingParty} afterApply={() => { if (!picked) close(); }} /></span>}
+            disabled={locked || settlingParty} link={library} locate={find} afterApply={() => { if (!picked) close(); }} /></span>}
         </header>
         <PickerSearch search={search} options={options} open={filtersOpen} setOpen={setFiltersOpen} field={field}
           setSearch={next => {

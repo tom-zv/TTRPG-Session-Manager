@@ -203,6 +203,17 @@ export function pcPickAncestors(build: Pick<PcBuild, "features">, feature: PcFea
 /** A feature the player wrote, or whose text they changed: it outlives the pick it was held for. */
 export const pcKeepsOwnText = (feature: PcFeature) => feature.source.catalogId === undefined || feature.sourceParagraphs !== undefined;
 
+/** Whether an option is the species or background the build holds: a feature that links it shows that origin's text. */
+export const pcLinksOwnOrigin = (build: Pick<PcBuild, "species" | "background">, catalogId: number | undefined): boolean =>
+  catalogId !== undefined && (build.species?.catalogId === catalogId || build.background?.catalogId === catalogId);
+
+/**
+ * Whether a feature is only the printed text of the build's species or background (`pcSettledOriginTexts`). The origin
+ * itself owns everything it gives, so this entry is no owner. An older feature that keeps answers or marks of its own is one.
+ */
+export const isPcOriginText = (build: Pick<PcBuild, "species" | "background">, { source, choices }: Pick<PcFeature, "source" | "choices">): boolean =>
+  pcLinksOwnOrigin(build, source.catalogId) && choices.length === 0 && !source.applied?.length;
+
 /**
  * What the features held for this one's picks (`from`) do when it goes: `gone` with it, and theirs in turn, or `kept` as the
  * player's own (`pcKeepsOwnText`), with whatever is held for that one.
@@ -250,14 +261,18 @@ export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
 /**
- * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04, and an unarmed strike's) count only
- * toward one class, so they need an unambiguous owner.
+ * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04, and an unarmed strike's) and attacks
+ * per action by class level count only toward one class, so they need an unambiguous owner.
  */
 export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
-  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length
+  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
   || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false);
+
+/** A class option that grants or asks for spells: what it grants waits on the level of the class that owns it. */
+export const pcHoldsClassSpells = ({ kind, metadata, choices }: PcCatalogOptionDetail) =>
+  CLASS_KINDS.includes(kind) && Boolean(metadata.spellSuggestions?.length || choices.some(choice => choice.kind === "spell"));
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
 export function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {
@@ -321,7 +336,7 @@ export function pcTrainingOwners(build: PcBuild): PcTrainingOwner[] {
     ]),
     ...(build.species ? [{ ref: "species" as const, origin: build.species, selections: build.species.choices ?? [] }] : []),
     ...(build.background ? [{ ref: "background" as const, origin: build.background, selections: build.background.choices ?? [] }] : []),
-    ...build.features.map(feature => ({
+    ...build.features.filter(feature => !isPcOriginText(build, feature)).map(feature => ({
       ref: `feature:${feature.id}` as const, origin: feature.source, featureId: feature.id, selections: feature.choices,
       ...(feature.classId !== undefined ? { classId: feature.classId } : {}),
     })),

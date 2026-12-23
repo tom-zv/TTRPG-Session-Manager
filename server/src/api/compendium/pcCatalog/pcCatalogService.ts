@@ -187,8 +187,10 @@ async function buildOption(
     if (relation === "feature" && !["classFeature", "subclassFeature", "optionalFeature"].includes(target.kind)) {
       throw new ValidationError("A feature link requires a feature option.");
     }
-    if (grantsSubclass !== undefined && (relation !== "progression" || input.kind !== "class")) {
-      throw new ValidationError("grantsSubclass only applies to class progression.");
+    // A class lends its subclasses through a mention of it without a level; the other use marks a progression row.
+    const lends = relation === "mention" && target.kind === "class" && grantsSubclass === true && level === undefined;
+    if (grantsSubclass !== undefined && !lends && relation !== "progression" || grantsSubclass !== undefined && input.kind !== "class") {
+      throw new ValidationError("grantsSubclass only applies to class progression or a class that lends its subclasses.");
     }
     if (relation === "variant" && (id === undefined || !(await model.lockParents(connection, optionId)).includes(id))) {
       throw new ValidationError("A variant must name this option as its parent.");

@@ -171,7 +171,7 @@ export type RosterChange =
   /** `extra` edits the score of the second turn. */
   | { type: "initiative"; instanceId: number; initiative: number | null; extra?: true } & TiePlace
   /** A second turn each round, for this encounter only. */
-  | { type: "addTurn"; instanceId: number; initiative: number | null } & TiePlace
+  | { type: "addTurn"; instanceId: number; initiative: number | null } & TiePlace & BatchPlace
   | { type: "removeTurn"; instanceId: number }
   | { type: "group"; memberIds: number[]; name: string; rollerId: number } & RegroupPlace & InsertPlace
   | { type: "join"; memberIds: number[]; groupId: number } & RegroupPlace

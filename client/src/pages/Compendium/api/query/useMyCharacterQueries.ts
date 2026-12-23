@@ -5,14 +5,15 @@ import { MyCharacterApi } from "../myCharacterApi.js";
 import { MY_CHARACTER_KEYS } from "./myCharacterKeys.js";
 import { invalidatePcSheetsForEntity } from "./usePcSheet.js";
 
-// Refreshed on demand (when the player reopens Entities), like the rest of the app's queries.
+// Refreshed on demand (when the player reopens Entities or Effects), like the rest of the app's queries.
 
-export function useMyCharacterSummaries(userId: number, campaignId: number, options: { enabled?: boolean } = {}) {
+export function useMyCharacterSummaries(userId: number, campaignId: number, options: { enabled?: boolean; refetchOnMount?: boolean } = {}) {
   return useQuery({
     queryKey: MY_CHARACTER_KEYS.list(userId, campaignId),
     queryFn: ({ signal }) => MyCharacterApi.getSummaries(campaignId, signal),
     staleTime: Infinity,
     enabled: options.enabled ?? true,
+    refetchOnMount: options.refetchOnMount ? "always" : true,
   });
 }
 

@@ -441,3 +441,19 @@
 .campaignsDialog p {
   margin: 0;
 }
+
+/* The party's characters in a share dialog. */
+.shareCharacters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.shareCharacters legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
+  font-weight: var(--fw-medium);
+}

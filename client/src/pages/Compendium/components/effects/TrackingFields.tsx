@@ -4,9 +4,8 @@ import type {
 import { STANDARD_CONDITIONS } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { Button } from "src/components/Button/Button.js";
 import { replaceAt } from "./effectDraft.js";
-import styles from "./EffectEditor.module.css";
-
-const timing: EffectTiming = { anchor: "target", boundary: "end" };
+import { changeDuration, NEW_SAVE } from "./trackingRules.js";
+import styles from "./TrackingFields.module.css";
 
 function Timing({ value, change }: { value: EffectTiming; change: (next: EffectTiming) => void }) {
   const { anchor, boundary } = value;
@@ -65,16 +64,11 @@ function SaveFields({ save, change }: { save: EffectSave; change: (save: EffectS
 
 type Props = { rules: EffectRules; change: (patch: EffectRules) => void; base?: EffectRules };
 
+/** The tracking form of the encounter screens. The Compendium edits an effect's own rules in RuleFields. */
 export function TrackingFields({ rules, change, base }: Props) {
   const { duration, conditions = [], saves = [], reminders = [] } = rules;
-  const chooseDuration = (kind: EffectDuration["kind"] | "") => {
-    const clock = duration && duration.kind !== "manual"
-      ? { anchor: duration.anchor, boundary: duration.boundary } : timing;
-    change({ duration: !kind ? undefined : kind === "manual" ? { kind }
-      : kind === "nextTurn" ? { kind, ...clock } : { kind, ...clock, count: 1 } });
-  };
   const listMode = (key: "conditions" | "saves" | "reminders") => base && (
-    <label className={styles.inline}>
+    <label>
       <input type="checkbox" checked={rules[key] !== undefined}
         onChange={e => change({ [key]: e.target.checked ? base[key] ?? [] : undefined })} />
       Override {key} ({base[key]?.length ?? 0} in base)
@@ -82,7 +76,7 @@ export function TrackingFields({ rules, change, base }: Props) {
   );
   return <>
     <div className={styles.grid}>
-      <label>Duration<select value={duration?.kind ?? ""} onChange={e => chooseDuration(e.target.value as EffectDuration["kind"] | "")}>
+      <label>Duration<select value={duration?.kind ?? ""} onChange={e => change({ duration: changeDuration(duration, e.target.value as EffectDuration["kind"] | "") })}>
         <option value="">{base ? "Use base duration" : "Default (manual)"}</option>
         <option value="manual">Manual</option><option value="nextTurn">Next turn</option>
         <option value="rounds">Rounds</option><option value="minutes">Minutes</option>
@@ -127,9 +121,7 @@ export function TrackingFields({ rules, change, base }: Props) {
         <SaveFields save={save} change={next => change({ saves: replaceAt(saves, i, next) })} />
         <Button onClick={() => change({ saves: saves.filter((_, index) => index !== i) })}>Remove save</Button>
       </div>)}
-      {(!base || rules.saves) && <Button onClick={() => change({ saves: [...saves, {
-        ...timing, ability: "wis", dc: { kind: "manual" }, onSuccess: "endRecipient", onFailure: "continue",
-      }] })}>Add save</Button>}
+      {(!base || rules.saves) && <Button onClick={() => change({ saves: [...saves, NEW_SAVE] })}>Add save</Button>}
     </fieldset>
     <fieldset>
       <legend>Reminders</legend>

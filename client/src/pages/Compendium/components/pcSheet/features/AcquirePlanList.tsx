@@ -1,4 +1,5 @@
 import type { PcAcquireLine, PcBuild } from "shared/DTO/pcSheets/types.js";
+import { pcUnavailableFeat } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { PendingOptionTag } from "./choosers/OptionChooser.js";
 import { choiceEligibility } from "../build/choiceDecisions.js";
@@ -63,11 +64,15 @@ function viewOf(node: AcquireNode): NodeView {
   };
 }
 
+/** Says that a feat a background just taken prints is not here; one held from before says so on Origin. */
+const missing = (node: AcquireNode) => node.fresh ? pcUnavailableFeat(node.option) : undefined;
+
 /**
  * A node with nothing to draw: a held option with nothing new to add or answer, such as most features on a level-up, or a granted
  * option with nothing of its own: its parent already lists it as a feature line.
  */
 function isQuiet({ node, earlierChoices }: NodeView): boolean {
+  if (missing(node)) return false;
   if (node.choices.length > 0 || earlierChoices.length > 0) return false;
   return node.depth > 0 && node.lines.length === 0 || !node.fresh && node.lines.every(line => line.state === "held" || line.state === "fixed");
 }
@@ -153,6 +158,7 @@ function PlanNode({ build, view, answers, onAnswers, onChoices, refused, disable
           <ChoiceFields node={node} proposed={build} definitions={earlierChoices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
         </details>
       )}
+      {missing(node) && <p className={styles.muted}>{missing(node)}</p>}
       <div className={styles.groups}>
         <PlanLines lines={lines} ticking={ticking} {...lineProps} />
       </div>
@@ -168,7 +174,7 @@ function PlanNode({ build, view, answers, onAnswers, onChoices, refused, disable
           <PlanLines lines={earlierLines} ticking {...lineProps} />
         </details>
       )}
-      {node.lines.length === 0 && node.choices.length === 0 && <p className={styles.muted}>Nothing new.</p>}
+      {node.lines.length === 0 && node.choices.length === 0 && !missing(node) && <p className={styles.muted}>Nothing new.</p>}
     </section>
   );
 }

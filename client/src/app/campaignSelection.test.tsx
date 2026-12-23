@@ -128,7 +128,6 @@ describe("campaign selection", () => {
 
     expect(await (await encounterPage()).findByText("Wreck of the Gull")).toBeInTheDocument();
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
-    expect((await encounterPage()).getByRole("heading", { name: "Brine" })).toBeInTheDocument();
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
     expect(switcher()).toHaveAccessibleName("Campaign Brine");
     expect(summaryRequests).toEqual([brine.id]);
@@ -312,7 +311,7 @@ describe("campaign-scoped prep", () => {
     expect(summaryRequests).toEqual([ashes.id, brine.id]);
     await waitFor(() => expect(queryClient.getQueryState(ENCOUNTER_KEYS.campaignSummaries(gm.id, ashes.id))?.fetchStatus).toBe("idle"));
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
-    expect((await encounterPage()).getByRole("heading", { name: "Brine" })).toBeInTheDocument();
+    expect(switcher()).toHaveAccessibleName("Campaign Brine");
   });
 
   test("while the next campaign's list loads, the previous campaign's list is not shown for it", async () => {
@@ -329,7 +328,7 @@ describe("campaign-scoped prep", () => {
 
     await go(`/encounter-manager/${brine.id}`);
     const page = await encounterPage();
-    expect(await page.findByRole("heading", { name: "Brine" })).toBeInTheDocument();
+    await waitFor(() => expect(switcher()).toHaveAccessibleName("Campaign Brine"));
     await waitFor(() => expect(summaryRequests).toEqual([ashes.id, brine.id]));
     expect(page.queryByText("Ambush at the ford")).not.toBeInTheDocument();
 

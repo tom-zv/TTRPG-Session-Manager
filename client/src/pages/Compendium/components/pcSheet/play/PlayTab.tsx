@@ -22,6 +22,7 @@ import { RecoveryOffers } from "./RecoveryOffers.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { actionEntries, limitedEntries, poolsInActions, withModuleChoices, type LimitedEntry } from "./playEntries.js";
 import { ChooseFeatures, PlayFeatureChips, usePlayFeatures } from "./PlayFeatures.js";
+import { ConvertSlots } from "./ConvertSlots.js";
 import { chargeCounter, poolCounter } from "./ResourceCounter.js";
 import { useCatalogCastingTime } from "./SpellActionPreview.js";
 import { PlayVitals } from "./VitalsStrip.js";
@@ -57,6 +58,12 @@ export function recoveryLabel(rules: PcRecoveryRule[]): string {
   return parts.join(" · ");
 }
 
+/** "1 created, ends on a long rest": the slots of a level that were made from points. */
+export const createdLabel = ({ created }: PcPoolView): string | undefined => created ? `${created} created, ${created === 1 ? "ends" : "end"} on a long rest` : undefined;
+
+/** A pool's recovery line, with its created slots. */
+export const poolRecoveryLabel = (pool: PcPoolView): string => [recoveryLabel(pool.recovery), createdLabel(pool)].filter(Boolean).join(" · ");
+
 function Disclosure({ title, count, open, onToggle, children }: {
   title: string; count: number; open: boolean; onToggle: () => void; children: ReactNode;
 }) {
@@ -89,7 +96,7 @@ export function GmSlotBand({ pools, as: Band = "div" }: { pools: PcPoolView[]; a
   return (
     <Band className={styles.slotBand} role={Band === "div" ? "group" : undefined} aria-label="Spell slots">
       {pools.map(pool => (
-        <div key={pool.id} className={styles.slotRow} title={`${pool.label} · ${recoveryLabel(pool.recovery)}`}>
+        <div key={pool.id} className={styles.slotRow} title={`${pool.label} · ${poolRecoveryLabel(pool)}`}>
           <b aria-hidden="true">{slotSummary(pool)}</b>
           <PipCounter compact hideLabel label={pool.label} {...poolCounter(pool.id)} />
         </div>
@@ -102,7 +109,7 @@ function SlotChip({ pool }: { pool: PcPoolView }) {
   const label = slotSummary(pool);
   const showDots = pool.capacity > 0 && pool.capacity <= 8;
   return (
-    <span className={styles.slotChip} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} remaining`}>
+    <span className={styles.slotChip} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} remaining`} title={createdLabel(pool)}>
       <span className={styles.slotChipLabel}>{label}</span>
       {showDots ? (
         <span className={styles.slotDots} aria-hidden="true">
@@ -153,7 +160,8 @@ function LimitedUses({ entries, variant, onTabChange }: {
           {gm && slots.length > 0 && <GmSlotBand as="li" pools={slots} />}
           {pools.map(pool => (
             <li key={pool.id} className={styles.counterItem}>
-              <PipCounter inline label={pool.label} detail={recoveryLabel(pool.recovery)} {...poolCounter(pool.id)} />
+              <PipCounter inline label={pool.label} detail={poolRecoveryLabel(pool)} {...poolCounter(pool.id)} />
+              <ConvertSlots pool={pool} />
             </li>
           ))}
           {charged.map(item => (

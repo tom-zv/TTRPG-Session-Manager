@@ -6,7 +6,7 @@ import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.
 import { usePcSheetAdapter } from "../adapter.js";
 import { PcCatalogAdapterContext, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { RUNE_IDS, runeguardCatalog } from "../testSupport/acquireFixtures.js";
-import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { catalogOption, createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { changedAcquisitions, NO_ANSWERS } from "./acquireDraft.js";
@@ -82,4 +82,18 @@ test("what a level adds reads as a plain list: nothing offers to leave a line ou
   expect(plan.queryByRole("button", { name: /Leave something out|Done/ })).not.toBeInTheDocument();
   expect(plan.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(requests()[0].keys).toContain(key("pool", "rune-charges"));
+});
+
+test("a background taken whose printed feat is not available says so in place of 'Nothing new'", async () => {
+  const spacer = catalogOption({ id: 94, kind: "background", name: "Wildspacer", source: "AAG", origin: "imported", unavailableFeat: true });
+  const taken: PcBuild = { ...before, background: { name: spacer.name, catalogId: spacer.id, choices: [] } };
+  function Taken() {
+    const { sheet } = usePcSheetAdapter();
+    const { preview } = useAcquirePreview(usePcCatalogAdapter(), { build: taken, entity: sheet.entity, previous: before }, [{ optionId: spacer.id }], NO_ANSWERS);
+    return <AcquirePlanList preview={preview} answers={NO_ANSWERS} onAnswers={() => {}} />;
+  }
+  renderSheet(<PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [spacer] }).adapter}><Taken /></PcCatalogAdapterContext.Provider>, { sheet: emptyCaster });
+  const plan = within(await screen.findByRole("region", { name: "What Wildspacer adds" }));
+  expect(plan.getByText("Choose a feat: none of its options is available here")).toBeVisible();
+  expect(plan.queryByText("Nothing new.")).not.toBeInTheDocument();
 });

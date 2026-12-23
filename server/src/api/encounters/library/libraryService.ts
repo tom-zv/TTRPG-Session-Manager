@@ -1,11 +1,13 @@
 import type { PoolConnection } from "mysql2/promise";
 import type {
-  CompositionDefinition, CompositionDuplicate, CompositionGroup, CompositionMember, EncounterComposition, EncounterNotes, StartingEffect,
+  CompositionDefinition, CompositionDuplicate, EncounterComposition, EncounterNotes, StartingEffect,
 } from "shared/DTO/encounterLibrary.js";
 import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { isCompendiumId } from "shared/domain/compendiumScope.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { leaveOut, rosterParts } from "shared/domain/encounters/dnd5e/combat/composition.js";
+import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -16,6 +18,7 @@ import { matches } from "src/api/compendium/effects/effectSuggestions.js";
 import type { UserDB } from "src/api/users/types.js";
 import { dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
+import { isReminderPlan } from "src/services/encounters/dnd5e/dnd5eEventValidator.js";
 import { isPrepCommand } from "src/services/encounters/dnd5e/prepExpansion.js";
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
 import { getEncounterDetailsById } from "../encounterModel.js";
@@ -50,9 +53,16 @@ function validEffect(value: unknown, members: Set<string>): value is StartingEff
   });
 }
 
+function validReminder(value: unknown, members: Set<string>) {
+  if (!fields(value, "text", "round", "repeat", "count", "side", "link")) return false;
+  const { link, ...plan } = value;
+  return isReminderPlan(plan) && (link === undefined || (Array.isArray(link) && link.length > 0 &&
+    link.every(key => label(key) && members.has(key)) && new Set(link).size === link.length));
+}
+
 function definition(input: unknown): CompositionDefinition {
-  if (!fields(input, "kind", "name", "tags", "members", "groups", "effects")) throw invalid();
-  const { kind, name, tags, members, groups = [], effects = [] } = input;
+  if (!fields(input, "kind", "name", "tags", "members", "groups", "effects", "reminders")) throw invalid();
+  const { kind, name, tags, members, groups = [], effects = [], reminders } = input;
   if ((kind !== "squad" && kind !== "template") || !label(name) ||
     (tags !== undefined && !(Array.isArray(tags) && tags.every(label))) ||
     !Array.isArray(members) || !members.length || members.length > 100 || !Array.isArray(groups) || groups.length > members.length ||
@@ -69,18 +79,21 @@ function definition(input: unknown): CompositionDefinition {
   }
   for (const member of members) {
     if (!fields(member, "key", "templateName", "role", "groupKey", "templateId", "hidden", "inReserve",
-      "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative")) throw invalid();
+      "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative", "extraTurn")) throw invalid();
     const { key, templateName, role, groupKey, ...pick } = member;
     if (!label(key) || keys.has(key) || !label(templateName) || !isCompendiumId(pick.templateId) ||
       (role !== "pc" && role !== "npc" && role !== "creature") || !isPrepCommand({ type: "add", ...pick }) ||
-      (groupKey !== undefined && (!label(groupKey) || !groupKeys.has(groupKey) || pick.initiative !== undefined))) throw invalid();
+      (groupKey !== undefined && (!label(groupKey) || !groupKeys.has(groupKey) || pick.initiative !== undefined || pick.extraTurn !== undefined))) throw invalid();
     if (role === "pc") {
-      if (pcs.has(pick.templateId) || (pick.hp !== undefined && pick.hp !== "average") || pick.initiative === "roll") throw invalid();
+      if (pcs.has(pick.templateId) || (pick.hp !== undefined && pick.hp !== "average") || pick.initiative === "roll" ||
+        (fields(pick.extraTurn, "initiative") && pick.extraTurn.initiative !== undefined)) throw invalid();
       pcs.add(pick.templateId);
     }
     keys.add(key);
   }
   if (!effects.every(effect => validEffect(effect, keys))) throw invalid();
+  if (reminders !== undefined && !(kind === "template" && Array.isArray(reminders) && reminders.length <= SCHEDULE_LIMITS.reminders &&
+    reminders.every(reminder => validReminder(reminder, keys)))) throw invalid();
   // Rule overrides are checked against the authorized preset before persistence.
   const data = input as unknown as CompositionDefinition;
   for (const group of data.groups ?? []) {
@@ -222,10 +235,13 @@ async function insert(db: PoolConnection, user: User, campaignId: number | null,
 }
 
 function validSelection(input: unknown): input is SaveRosterSelection["selection"] {
-  if (!fields(input, "encounterId", "expectedVersion", "members", "includeInitiative")) return false;
-  const { encounterId, expectedVersion, members, includeInitiative } = input;
+  if (!fields(input, "encounterId", "expectedVersion", "members", "includeInitiative", "includeReminders", "answers")) return false;
+  const { encounterId, expectedVersion, members, includeInitiative, includeReminders, answers } = input;
   return isCompendiumId(encounterId) && Number.isSafeInteger(expectedVersion) && Number(expectedVersion) >= 0 &&
     (includeInitiative === undefined || typeof includeInitiative === "boolean") &&
+    (includeReminders === undefined || typeof includeReminders === "boolean") &&
+    (answers === undefined || (!!answers && typeof answers === "object" && Object.values(answers).every(answer =>
+      typeof answer === "string" || (fields(answer, "rollerKey") && label(answer.rollerKey))))) &&
     Array.isArray(members) && members.length > 0 && members.length <= 100 &&
     members.every(member => fields(member, "instanceId", "key") && label(member.key) &&
       Number.isSafeInteger(member.instanceId) && Number(member.instanceId) >= 0) &&
@@ -234,7 +250,7 @@ function validSelection(input: unknown): input is SaveRosterSelection["selection
 
 async function saveSelection(db: PoolConnection, user: User, campaignId: number | null,
   selection: SaveRosterSelection["selection"], options: Record<string, unknown>) {
-  const { encounterId, expectedVersion, includeInitiative } = selection;
+  const { encounterId, expectedVersion, includeInitiative, includeReminders, answers = {} } = selection;
   const encounter = await getEncounterDetailsById(encounterId, db);
   if (encounter?.system !== "dnd5e" || (campaignId !== null && campaignId !== encounter.campaign_id)) throw missing();
   await checkScope(db, user, encounter.campaign_id, true);
@@ -245,39 +261,14 @@ async function saveSelection(db: PoolConnection, user: User, campaignId: number 
   const keys = new Map(selection.members.map(({ instanceId, key }) => [instanceId, key]));
   const selected = board.entityStates.filter(member => keys.has(member.instanceId) && !member.inGrave);
   if (selected.length !== keys.size) throw invalid();
-  const templates = await model.memberTemplates(db, encounter.campaign_id, selected.map(member => member.templateId), true);
-  const groups: CompositionGroup[] = [];
-  const members: CompositionMember[] = [];
-  const seen = new Set<number>();
-  // Preserve the group's order and roller, even for a selection made in reverse.
-  // A partial group without its roller becomes independent picks.
-  for (const { instanceId } of selection.members) {
-    if (seen.has(instanceId)) continue;
-    const group = board.roster.groups.find(g => g.memberIds.includes(instanceId) && keys.has(g.rollerId));
-    const groupKey = group && `g${groups.length + 1}`;
-    if (group && groupKey) groups.push({ key: groupKey, name: group.name, rollerKey: keys.get(group.rollerId)!,
-      initiative: includeInitiative && group.initiativeEntered ? group.initiative : undefined });
-    for (const id of group?.memberIds.filter(id => keys.has(id)) ?? [instanceId]) {
-      seen.add(id);
-      const member = selected.find(entry => entry.instanceId === id)!;
-      const template = templates.get(member.templateId);
-      if (!template) throw missing();
-      const { templateId, templateName, role } = template;
-      const { displayName, displayNameSource, publicIdentity, hidden, inReserve, affiliation, privateLabel } = member;
-      // A number without provenance may be the GM's or the app's. It is never saved, as it would tell of hidden
-      // siblings: the copy stays disguised and is numbered again on its next roster.
-      const legacyNumber = displayNameSource === undefined && displayName === `${templateName} ${member.copyNumber}`;
-      const publicName = legacyNumber || displayNameSource === "automatic" ? undefined : displayName;
-      const disguised = role !== "pc" && !publicName && (legacyNumber || !!publicIdentity?.disguised);
-      members.push({ key: keys.get(id)!, templateId, templateName, role, groupKey, hidden, inReserve, affiliation,
-        privateLabel, displayName: publicName,
-        // A copy starts disguised in its next fight, so a reveal in this one stays behind.
-        icon: role !== "pc" && (publicName || disguised) ? publicIdentity?.icon : undefined,
-        disguised: disguised || undefined,
-        initiative: !group && includeInitiative && member.initiativeEntered ? member.initiative : undefined });
-    }
-  }
-  return insert(db, user, campaignId, { ...options, members, groups });
+  const templates = await model.memberTemplates(db, encounter.campaign_id, [...new Set(board.entityStates.map(member => member.templateId))], true);
+  if (!selected.every(member => templates.has(member.templateId))) throw missing();
+  // Someone who stays behind may have lost their template since. They still hold their place in a shared turn.
+  const { parts, leftOut } = rosterParts(board, id => templates.get(id),
+    { keys, includeInitiative, includeReminders });
+  const saved = leaveOut(parts, leftOut, answers);
+  if (!saved) throw new ValidationError("Review what the members you left out belong to.");
+  return insert(db, user, campaignId, { ...options, ...saved });
 }
 
 function create(user: User, campaignId: number | null, input: unknown) {

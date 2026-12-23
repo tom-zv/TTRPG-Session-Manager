@@ -36,7 +36,7 @@ export function EncounterLifecycle({ controller, name, settings }: {
         ...(canReset && isRunning ? [{ label: "End combat…", icon: <FiCheck />, ruleBefore: Boolean(settings), onSelect: () => setAction("endCombat") }] : []),
         ...(canReset ? [{ label: "Reset to setup…", icon: <FiRotateCcw />, danger: true, ruleBefore: Boolean(settings) && !isRunning, onSelect: () => setAction("resetEncounter") }] : []),
       ]} />
-    {settings && <EncounterSettingsPanel {...settings}
+    {settings && <EncounterSettingsPanel {...settings} encounterName={name}
       menu={{ open: showSettings, close: () => setShowSettings(false), returnTo: trigger }} />}
     {action && <LifecycleDialog name={name} action={action} campaignId={campaignId} encounterId={encounterId}
       phase={phase} runId={isRunning ? run?.runId : undefined}

@@ -24,7 +24,7 @@ describe("option draft", () => {
 
   test("a title edit keeps feature dice, weapon mastery and school book awards in the validated body", () => {
     const inputs: PcCatalogOptionAuthoring[] = [
-      { ...runeWarden(), kind: "classFeature", metadata: { featureDice: [{ count: 1, faces: 6 }, { count: 2, faces: 6 }] }, choices: [] },
+      { ...runeWarden(), kind: "classFeature", metadata: { featureDice: [{ count: 1, faces: 6 }, { count: 2, faces: 6 }], slotConversion: { resourceKey: "rune-power", slot: "create", costs: [{ points: 2, level: 2 }, { points: 3 }] } }, choices: [] },
       { ...runeWarden(), kind: "subclass", metadata: {}, choices: [
         { kind: "proficiency", key: "mastery", label: "Mastery", mastery: true, level: 3, count: 1,
           values: [{ value: "weapon:hand-crossbow", label: "Hand Crossbow" }] },
@@ -47,6 +47,23 @@ describe("option draft", () => {
     expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: { ...input, name: "Renamed" } });
   });
 
+  test("a title edit keeps what each alternative of a group gives, and a cleared speed takes its alternative along", () => {
+    const of = (alternativeId: string) => ({ groupId: "form", alternativeId });
+    const input: PcCatalogOptionAuthoring = { ...runeWarden(), kind: "classFeature", choices: [], metadata: {
+      groups: [{ id: "form", label: "Form", distinct: true, alternatives: [{ id: "eagle", label: "Eagle" }, { id: "claw", label: "Claw" }, { id: "wits", label: "Wits", textOnly: true }] },
+        { id: "later", label: "Later form", level: 5, except: "form", alternatives: [{ id: "eagle", label: "Eagle" }, { id: "claw", label: "Claw" }] }],
+      resources: [{ key: "spit", label: "Spit", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }], branch: of("claw") }],
+      speeds: { fly: 40 }, speedBranches: { fly: of("eagle") }, walkingSpeeds: [{ mode: "climb", branch: of("claw") }],
+      senseEffects: [{ mode: "add", sense: "darkvision", distance: 60, branch: of("eagle") }],
+      armorBonus: { when: "notHeavy", amount: 1, branch: of("claw") }, unarmedRules: ["bite6"], unarmedBranches: { bite6: of("claw") },
+    } };
+    const state = reduce(createSheetDraftState(draftOf(input)), { type: "commit", patch: { name: "Renamed" } });
+    expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: { ...input, name: "Renamed" } });
+    const cleared = draftToInput({ ...inputToDraft(input), speeds: {} });
+    expect(cleared.metadata?.speedBranches).toBeUndefined();
+    expect(validatePcCatalogOption(cleared).ok).toBe(true);
+  });
+
   test("a prose edit keeps the same validated grants, package picks, guarded links and payment rules", () => {
     const original = runeWarden();
     const branch = { groupId: "rites", alternativeId: "book" };
@@ -64,7 +81,7 @@ describe("option draft", () => {
         initiative: "proficiency", jackOfAllTrades: "skills", attunementLimit: 4, arcaneRecovery: true,
         mediumArmorDexterity: 3, speeds: { swim: 30 }, speedRestrictions: [{ mode: "swim", restriction: "noHeavyArmor" }],
         speedBonus: { amount: 10, modes: ["walk", "climb"], when: "noHeavyArmor" }, weaponRules: ["monk2024"], unarmedRules: ["monk2024"],
-        unarmoredMovementByLevel: [0, 10], consumes: [{ resourceKey: "rune-power", amount: 2 }],
+        attacksByLevel: [1, 1, 1, 1, 2], pactWeaponAttacks: 2, unarmoredMovementByLevel: [0, 10], consumes: [{ resourceKey: "rune-power", amount: 2 }],
         spellcasting: { ...original.metadata.spellcasting!, bookByLevel: [6, 2], allowLowerBookLevels: true, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }] },
         equipmentSuggestions: [
           { name: "Book", source: "TST", displayName: "Book of Prayers", group: "A", pack: 0 },

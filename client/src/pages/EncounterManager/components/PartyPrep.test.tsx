@@ -1410,13 +1410,14 @@ test("a reviewed Library receipt keeps the opening board empty for its version-z
   }));
   const user = userEvent.setup();
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm });
-  const apply = await screen.findByRole("button", { name: "Apply to empty encounter" });
+  const apply = await screen.findByRole("button", { name: "Add the setup" });
   await waitFor(() => expect(apply).toBeEnabled());
   await user.click(apply);
   expect(requests()).toMatchObject([{ requestedEvents: [{ type: "roster", values: {
     expectedVersion: 0, command: { type: "applyComposition", id: 42, revision: 3 },
   } }] }]);
   await act(async () => socket.ack("encounter:request", { success: true }));
+  await user.click(await screen.findByRole("button", { name: "Continue in preparation" }));
   await waitFor(() => expect(addPartyButton()).toBeEnabled());
   expect(requests()).toHaveLength(1);
 });

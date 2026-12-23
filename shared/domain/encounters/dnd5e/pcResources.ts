@@ -10,7 +10,8 @@ import { PC_SPELL_POOL } from "./pcSpellGrants.js";
 import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
 import { restRecovery } from "./pcRecoveryOffers.js";
-import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { PC_CREATED_SLOT_LIMIT, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
+import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
@@ -18,7 +19,7 @@ type ExpectedDomains = readonly Domain[];
 const EXPECTED_DOMAINS: Readonly<Record<PcSheetCommandKind, ExpectedDomains>> = {
   setHp: ["build", "play"], damage: ["build", "play"], setPrepared: ["build", "play"], spendPool: ["build", "play"],
   restorePool: ["build", "play"], correctPool: ["build", "play"], cast: ["build", "play"], rest: ["build", "play"],
-  answerRecovery: ["build", "play"],
+  answerRecovery: ["build", "play"], convertSlot: ["build", "play"],
   setTempHp: ["play"], setConditions: ["play"], setExhaustion: ["play"], setInspiration: ["play"],
   setXp: ["play"], grantLevel: ["play"], addCoin: ["play"], spendCoin: ["play"],
   consumeItem: ["inventory"], spendCharge: ["inventory"], setCharges: ["inventory"], endAttunement: ["inventory"],
@@ -70,6 +71,12 @@ export interface PcCastOutcome {
   dc?: number;
 }
 
+/** What a conversion moved: the points gained or paid, and the slot's level. */
+export interface PcConversionOutcome {
+  points: number;
+  slotLevel: number;
+}
+
 export interface PcRestOutcome {
   completed: PcRestKind | null;
   healed: number;
@@ -84,6 +91,7 @@ export type PcCommandResult =
     revisions: PcRevisions;
     rest?: PcRestOutcome;
     cast?: PcCastOutcome;
+    conversion?: PcConversionOutcome;
   };
 
 type Success = Extract<PcCommandResult, { ok: true }>;
@@ -109,7 +117,7 @@ function spendPool(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "l
   if (pool.legacyId !== undefined) delete spent[pool.legacyId];
 }
 
-function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcPoolId }>): Plan {
+function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcPoolId; amount: number }>): Plan {
   const { poolId, amount, kind } = command;
   if (!isPcInteger(amount, kind === "correctPool" ? 0 : 1)) return invalid("amount", "Expected a bounded whole number.");
   const pool = sheet.calculated.pools.find(entry => entry.id === poolId);
@@ -135,6 +143,48 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   const spent = { ...sheet.play.spent };
   spendPool(spent, pool, count);
   return { change: { play: { ...sheet.play, spent } } };
+}
+
+/** A spell slot into points, or points into a slot. A refusal of either part leaves both pools. */
+function planConversion(sheet: PcSheet, { poolId, slotPoolId, gain, expected }: Extract<PcSheetCommand, { kind: "convertSlot" }>): Plan {
+  const { pools } = sheet.calculated;
+  const conversion = pcSlotConversion(sheet.build, poolId);
+  const points = pools.find(entry => entry.id === poolId);
+  if (!conversion || !points) return conflict("eligibility", "No feature converts this counter to or from spell slots.", "build");
+  const slot = pools.find(entry => entry.id === slotPoolId && (entry.kind === "slot" || entry.kind === "pact"));
+  const move = (from: PcSheet, kind: "spendPool" | "restorePool", id: PcPoolId, amount: number) => planPool(from, { kind, poolId: id, amount, expected });
+
+  if (gain === "points") {
+    if (!slot?.slotLevel) return conflict("resource", "The spell slot is unavailable.", "play");
+    // The slot's level in points, never above the maximum. A slot is not spent for nothing.
+    const gained = Math.min(slot.slotLevel, points.spent);
+    if (gained < 1) return conflict("resource", `${points.label} is already full.`, "play");
+    const paid = move(sheet, "spendPool", slotPoolId, 1);
+    if ("ok" in paid) return paid;
+    const result = move({ ...sheet, play: paid.change.play ?? sheet.play }, "restorePool", poolId, gained);
+    return "ok" in result ? result : { ...result, conversion: { points: gained, slotLevel: slot.slotLevel } };
+  }
+
+  // A created slot can be the first of its level, so its pool need not exist. A Pact Magic slot can only be recovered.
+  const level = conversion.slot === "recover" ? slot?.slotLevel : [...conversion.costs.keys()].find(entry => pcSlotPoolId(entry) === slotPoolId);
+  const cost = level === undefined ? undefined : conversion.costs.get(level);
+  if (level === undefined || cost === undefined) return conflict("eligibility", "These points cannot give a slot of this level now.", "build");
+  const paid = move(sheet, "spendPool", poolId, cost);
+  if ("ok" in paid) return paid;
+  const play = paid.change.play ?? sheet.play;
+  const conversionOutcome = { points: cost, slotLevel: level };
+  // After a lost level more slots can be spent than the level has now. That excess must not use up the slot paid for.
+  const used = Math.min(pcPoolSpent(play.spent, slotPoolId), slot?.capacity ?? 0);
+  const spent = { ...play.spent };
+  if (conversion.slot === "recover") {
+    if (used < 1) return conflict("resource", "The pool has too few expended uses.", "play");
+    spend(spent, slotPoolId, used - 1);
+    return { change: { play: { ...play, spent } }, conversion: conversionOutcome };
+  }
+  spend(spent, slotPoolId, used);
+  const created = slot?.created ?? 0;
+  if (created >= PC_CREATED_SLOT_LIMIT) return conflict("resource", "No more slots of this level can be created before a Long Rest.", "play");
+  return { change: { play: { ...play, spent, createdSlots: { ...play.createdSlots, [pcSlotPoolId(level)]: created + 1 } } }, conversion: conversionOutcome };
 }
 
 type SpellCommand = Extract<PcSheetCommand, { kind: "cast" | "setPrepared" }>;
@@ -341,6 +391,8 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
     else if (regain > 0) spendPool(spent, pool, count - regain);
   }
   if (choices.size > 0) return conflict("resource", "A recovery refers to an unavailable pool.", "play");
+  // The uses of a counter the lineage set aside come back as they would on the sheet.
+  if (benefits.kind === "long") for (const { poolId } of pcRestingPools(build)) delete spent[poolId];
 
   if (benefits.kind === "short" && benefits.optional) {
     const selected = new Set(benefits.optional);
@@ -367,13 +419,16 @@ function planRest(sheet: PcSheet, rest: PcRest, options: PcCommandOptions): Plan
     return hasPcConditionExpired(condition, options.asOf);
   });
   const items = rechargeItems(sheet.inventory.items, { kind: benefits.kind, dawn }, options);
+  // Created slots end with a Long Rest, used or not.
+  const rested: PcPlayState = { ...play };
+  if (long) delete rested.createdSlots;
   const expiredIds = new Set(expires.map(condition => condition.id));
   return {
     change: {
       ...(hp !== vitals.currentHp ? { currentHp: hp } : {}),
       ...(items ? { items } : {}),
       play: {
-        ...play, spent,
+        ...rested, spent,
         tempHp: long && !build.rest?.keepTempHp ? 0 : play.tempHp,
         exhaustion: long && !build.rest?.keepExhaustion ? Math.max(0, play.exhaustion - 1) : play.exhaustion,
         conditions: play.conditions.filter(condition => !expiredIds.has(condition.id)),
@@ -562,6 +617,8 @@ function planCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommand
       spend(spent, allowanceId, 1);
       return { change: { play: { ...play, offers, spent } } };
     }
+    case "convertSlot":
+      return planConversion(sheet, command);
     case "setPrepared":
     case "cast":
       return planSpell(sheet, command);

@@ -8,6 +8,7 @@ import { commitParse } from "../../sheetEditor/fieldSpec.js";
 import { LiveInput, LiveSpecField } from "../../sheetEditor/live/LiveField.js";
 import { LiveSourceText } from "../../sheetEditor/live/LiveSourceText.js";
 import { useActiveEdit, useLiveRegion } from "./EntityEditContext.js";
+import { ActionFactsNote } from "./editors/ActionFactsNote.js";
 import { EntryGrip, useEntryDrag, type EntryActions } from "./editors/EntryGrip.js";
 import { EntryNameEditor, LegendaryCountEditor } from "./editors/InlineEditors.js";
 import { entryFieldSpec, entryFields, LEGENDARY_COUNT_FIELD, type AddedEntry, type TextEntryRow } from "./model/fields.js";
@@ -464,6 +465,7 @@ const EntryRow: React.FC<EntryRowProps> = ({ rowKey, id, row, place, added, menu
           placeholder="Text. Type { to link a spell or item."
           inline
           className={cardStyles.entryText}
+          note={"actionType" in row ? text => <ActionFactsNote name={row.name} text={text} /> : undefined}
         />
       </div>
       {/* After the text, so Tab goes name, text, grip. An added entry cannot be dragged yet. */}

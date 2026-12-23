@@ -153,6 +153,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.changes {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
 .prepSummary[data-full="true"] {
   color: var(--text-primary);
   font-weight: var(--fw-semibold);

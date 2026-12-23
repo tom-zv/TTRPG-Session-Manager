@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcFeature, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
-import { pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginText, pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { isPcManualPoolId } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -224,7 +224,9 @@ export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): Fe
   const editable = context.capabilities.editBuild && sheet.build.features.some(entry => entry.id === feature.id);
   const option = catalog?.useDetail(editable ? feature.source.catalogId ?? null : null);
   if (!editable) return {};
-  const definitions = option?.status === "ready" ? eligibleChoices(option.data?.choices ?? [], sheet.build, feature) : [];
+  // The text of the species or background asks nothing: those choices are the origin's own, answered in Build.
+  const originText = isPcOriginText(sheet.build, feature);
+  const definitions = option?.status === "ready" && !originText ? eligibleChoices(option.data?.choices ?? [], sheet.build, feature) : [];
 
   const close = () => setEditing(null);
   const openSection = (section: NonNullable<Editing>, event: MouseEvent<HTMLButtonElement>) => {
@@ -243,7 +245,7 @@ export function useFeatureEditing(feature: PcFeature, onRemoved: () => void): Fe
       </Button>
     ),
     panel: editing === "details" ? (
-      <PcFeatureEditor feature={feature} definitions={definitions} owner={option?.status === "ready" ? option.data : undefined} onClose={close} returnFocusRef={triggerRef}
+      <PcFeatureEditor feature={feature} definitions={definitions} owner={option?.status === "ready" && !originText ? option.data : undefined} onClose={close} returnFocusRef={triggerRef}
         renderFeedback={save => <SaveFeedback save={save} />}
         removal={<RemoveSection feature={feature} onRemoved={onRemoved} />} />
     ) : editing && (

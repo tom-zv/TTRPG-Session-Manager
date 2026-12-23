@@ -28,7 +28,7 @@ const details = {
 const pc = { ...boundNeris.entity, name: "Seren", controllerUserIds: [2], controllerRevision: 3 };
 const archer = { ...pc, name: "Archer", templateId: 202, role: "creature", ac: 27,
   conditionImmunities: [{ conditionName: "Prone", conditionNote: "Secret protection" }] };
-const effect = { id: 42, origin: "catalog", revision: 1, preset: { name: "Breeze" } };
+const effect = { id: 42, origin: "imported", revision: 1, preset: { name: "Breeze" } };
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const select = (name: string) => screen.getByRole("checkbox", { name: "Select " + name });
 

@@ -8,7 +8,7 @@ import { dnd5ePool } from 'src/db.js';
 import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImportService.js';
 import { buildPcCatalogImportPlan, type PcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
-import { setup } from '../../support/pcAcquireSetup.js';
+import { gainedFeatures, setup } from '../../support/pcAcquireSetup.js';
 
 // The reviewed entries of the importer (fixed training, substitutes, mixed and save picks, defenses and senses) taken by
 // a character through the sheet routes, from records shaped like the pinned ones. A character who held a feature before
@@ -166,7 +166,7 @@ describe('reviewed importer entries on a character', () => {
     expect(training(await read())).toEqual(training(held));
 
     const warden = await option(WARDEN);
-    const [added] = held.build.features;
+    const [added] = gainedFeatures(held.build);
     const offered = resolveAcquirePlan(warden, { build: held.build, entity: held.entity, featureId: added.id, characterLevel: 1 }).lines
       .filter(line => line.apply && !line.alreadyPresent);
     expect(offered.map(line => line.label)).toEqual(['Martial']);

@@ -7,8 +7,9 @@ import type {
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginText, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcAsideOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
@@ -66,18 +67,23 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
   if (optionIds.length > 0) {
     const rows = await readPcCatalogLinks(connection, optionIds, viewer);
     const visibleIds = new Set(rows.map(row => row.id));
+    const heldIds = new Set(build.features.map(feature => feature.source.catalogId));
     for (const row of rows) {
       const family = row.kind === "optionalFeature" ? SPECIAL_FEATURE_FAMILIES.find(({ pattern }) =>
         row.families.some(label => pattern.test(label.trim())))?.family : undefined;
       const originFeat = row.kind === "feat" && row.families.some(label => /^(O|origin(?: feat)?)$/i.test(label.trim()));
       const progression = row.choices.flatMap(({ key, level }) => level === undefined ? [] : [{ key, level }]);
-      const grantedFeatIds = row.grantedFeatIds?.filter(id => visibleIds.has(id));
+      const grantedFeatIds = row.grantedFeats?.flatMap(({ id }) => id !== null && visibleIds.has(id) ? [id] : []);
+      // Without the feats a choice offers, as the detail read's `unavailableFeat`.
+      const fixed = row.grantedFeats?.filter(({ position }) => !row.choices.some(choice => choice.positions?.includes(position)));
+      const grantedFeatsHeld = row.kind === "background" && fixed?.every(({ id }) => id !== null && heldIds.has(id));
       options.set(row.id, {
         kind: row.kind, origin: row.imported ? "imported" : "homebrew",
         ...(family ? { family } : {}),
         ...(originFeat ? { originFeat: true } : {}),
         ...(progression.length ? { progression } : {}),
         ...(grantedFeatIds?.length ? { grantedFeatIds } : {}),
+        ...(grantedFeatsHeld ? { grantedFeatsHeld } : {}),
       });
     }
   }
@@ -94,7 +100,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
  * totals. Saved back unchanged, the stored origin is restored; a typed origin keeps no mark (`BuildResolver`).
  */
 function hiddenOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
-  const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK));
+  const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK)).map(pcPlainMark);
   const group = origin.catalogId !== undefined && scope.vitalGroups.get(origin.catalogId);
   if (group && kept.some(mark => ["effect.hp=", "effect.armorBonus=", "effect.speedBonus="].some(prefix => mark.startsWith(prefix)))) kept.push(group);
   return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
@@ -153,9 +159,12 @@ export function typedOrigin({ name, book, page, custom }: PcOrigin): PcOrigin & 
 async function catalogStates(connection: PoolConnection, build: PcBuild | null, scope: LinkScope): Promise<PcSheet["catalogStates"]> {
   const origins = build ? pcBuildOrigins(build).filter(({ origin }) => origin.catalogId !== undefined) : [];
   if (origins.length === 0) return undefined;
+  const texts = new Set<string>(build?.features.filter(feature => isPcOriginText(build, feature)).map(feature => `feature:${feature.id}`));
   const options = await readPcCatalogOptionStates([...new Set(origins.flatMap(({ origin }) => origin.catalogId ?? []))], connection);
   return Object.fromEntries(origins.map(({ ref, origin }): [string, PcCatalogState] => {
     const option = options.get(origin.catalogId!);
+    // The entry with the species' or background's own text follows that origin, which is the one to review.
+    if (texts.has(ref)) return [ref, "current"];
     if (!option || option.deleted) return [ref, "removed"];
     const changed = scope.options.has(origin.catalogId!) && origin.catalogRevision !== undefined && origin.catalogRevision !== option.revision;
     return [ref, changed ? "changed" : "current"];

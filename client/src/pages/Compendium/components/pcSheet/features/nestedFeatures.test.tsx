@@ -270,6 +270,30 @@ test("a list the character has already is marked and can still be taken", async 
   expect(recorder.saves).toEqual([]);
 });
 
+test("a damage type another Elemental Adept holds is marked and can still be taken, a completed answer is not marked", async () => {
+  const user = userEvent.setup();
+  const adept = (id: number, name: string): PcCatalogOptionDetail => option(id, name, { kind: "feat", level: undefined, metadata: { groups: [{ id: "element", label: "Choose a damage type", distinct: true,
+    alternatives: [{ id: "cold", label: "Cold", textOnly: true }, { id: "fire", label: "Fire", textOnly: true }, { id: "pair", label: "Two types" }] }] },
+    choices: [{ kind: "manual", key: "pair", label: "Two types", text: "Name both.", branch: { groupId: "element", alternativeId: "pair" } }] });
+  const [older, newer] = [adept(950, "Old Adept"), adept(951, "Elemental Adept")];
+  const element = (key: string): PcFeatureChoice[] => [{ key: "branch.element", selections: [{ key, label: key }] }];
+  renderSheet(
+    <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [older, newer] }).adapter}><FeaturesTab layout="wide" /></PcCatalogAdapterContext.Provider>,
+    { sheet: reprojectSheet(emptyCaster, { build: { ...base, features: [feat("one", older, { choices: element("fire") }), feat("two", older, { choices: element("pair") })] } }) },
+  );
+  await user.click(screen.getByRole("button", { name: "+ Add feature" }));
+  await user.click(screen.getByRole("menuitem", { name: "Browse catalog" }));
+  const picker = await screen.findByRole("dialog", { name: "Add a feature" });
+  await user.type(within(picker).getByRole("combobox", { name: "Search options" }), "elemental");
+  await user.click(await within(picker).findByRole("option", { name: /Elemental Adept/ }));
+  await user.click(await within(picker).findByRole("button", { name: "Choose Elemental Adept" }));
+  const form = within(await screen.findByRole("form", { name: "Add Elemental Adept" }));
+  expect(await form.findByRole("button", { name: /Fire.*Already taken/ })).toBeEnabled();
+  for (const name of [/Cold/, /Two types/]) expect(form.getByRole("button", { name })).not.toHaveAccessibleName(/Already taken/);
+  await user.click(form.getByRole("button", { name: /Fire/ }));
+  await waitFor(() => expect(form.getByRole("button", { name: /Fire/ })).toHaveAttribute("aria-pressed", "true"));
+});
+
 test("a family pick stored only as a label is read, and then offered as an open line", () => {
   const tough = option(921, "Tough", { kind: "feat", families: ["O"], level: undefined });
   const lessons = option(920, "Lessons", { kind: "optionalFeature", level: undefined, choices: [{ kind: "feat", key: "lesson", label: "Origin feat", count: 1, filter: { families: ["O"] } }] });

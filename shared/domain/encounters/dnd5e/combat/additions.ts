@@ -1,6 +1,6 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import { makeEntityStateful } from "../events/modules/global.js";
-import { openingPlacement, tiePlace } from "./openingOrder.js";
+import { openingPlacement, placeScore, tiePlace } from "./openingOrder.js";
 import { rollNpcInitiative, rollPrepHp } from "./prep.js";
 import { insertRefusal, insertTarget } from "./reserves.js";
 import { applyRosterChange } from "./roster.js";
@@ -64,10 +64,12 @@ export function resolveAdditions({ draft, opening, picks: additions, templates, 
   const copies: { pick: PrepPick; member: ReturnType<typeof makeEntityStateful>; entered: boolean }[] = [];
   const picks: { pick: PrepPick; members: typeof copies }[] = [];
   for (const pick of additions) {
-    const { templateId, group } = pick;
+    const { templateId, group, extraTurn } = pick;
     const template = templates.get(templateId);
     if (!template) throw new AdditionRefused("Unavailable roster template");
     if (template.role === "pc" && pick.hp !== undefined && pick.hp !== "average") throw new AdditionRefused("PCs use carried HP");
+    if (extraTurn && (group || pick.actNext !== undefined)) throw new AdditionRefused("A combatant with two turns takes both on its own");
+    if (extraTurn?.initiative !== undefined && template.role === "pc") throw new AdditionRefused("Enter a player character's initiative at the table");
     if (group && group.kind !== "new" && pick.initiative !== undefined) throw new AdditionRefused("Joining copies inherit initiative");
     if (group?.kind === "existing" && !draft.roster.groups.some(entry => entry.id === group.groupId)) {
       throw new AdditionRefused("Unavailable group");
@@ -135,8 +137,10 @@ export function resolveAdditions({ draft, opening, picks: additions, templates, 
   let more = !!last;
   for (const copy of copies) {
     const { pick, member, entered } = copy;
-    if (copy === last) more = false;
-    const { group, inReserve } = pick;
+    const { group, inReserve, extraTurn } = pick;
+    // The second turn of the last one can be the one that comes first.
+    const ends = copy === last;
+    if (ends && !extraTurn) more = false;
     const { name, partyMember } = templates.get(pick.templateId)!;
     // A new shared turn stands where its roller puts it, so all its members arrive there.
     const roller = groups.find(entry => entry.memberIds.includes(member.instanceId))?.rollerId;
@@ -145,6 +149,10 @@ export function resolveAdditions({ draft, opening, picks: additions, templates, 
     for (const change of additionChanges(draft, { type: "add", member, name, partyMember, inReserve, initiativeEntered: entered,
       ...(before !== undefined && { before }), ...(!group && member.instanceId === inserted && { insert: true as const }), ...(more && { more }),
       groupId: group?.kind === "existing" ? group.groupId : undefined }, facts)) apply(change);
+    if (ends) more = false;
+    if (extraTurn) {
+      apply({ ...placeScore(draft, { type: "addTurn", instanceId: member.instanceId, initiative: extraTurn.initiative ?? null }, facts), ...(more && { more }) });
+    }
   }
   for (const { pick: { affiliation, privateLabel }, member } of copies) {
     if (affiliation || privateLabel) apply({ type: "edit", instanceId: member.instanceId, affiliation, privateLabel });

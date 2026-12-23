@@ -51,6 +51,10 @@ export function formatOptionMeta(
     case "feat":
       if (families?.length) fields.push(families.map(familyName).join(", "));
       break;
+    // A class can offer another class's subclasses, so a subclass names its class too.
+    case "subclass":
+      if (parent) fields.push(parent.name);
+      break;
     case "classFeature":
     case "subclassFeature":
     case "optionalFeature":

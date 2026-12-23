@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { localEffectCandidate, type EffectChoice, type EffectSuggestion, type LibraryEffect } from "shared/DTO/effects/library.js";
+import { localEffectCandidate, sourceProjection, type EffectChoice, type EffectSuggestion, type LibraryEffect } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcSheet, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
@@ -11,7 +11,8 @@ import type { SourceBinding } from "src/api/compendium/effects/effectModel.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
 import { createCompendium } from "../../support/compendium.js";
-import { createCampaign } from "../../support/factories.js";
+import { createCampaign, createPlayer } from "../../support/factories.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
 
 const ward: EffectPreset = {
   name: "Ward", concentration: true, reference: "Inherited",
@@ -238,9 +239,9 @@ test("a spell an item knows only by name is suggested with the item's DC, and it
   ];
   expect(await suggest()).toMatchObject(expected);
   // A GM can read the hidden namesake, but the item casts the spell its owner sees.
-  await presetFor(hiddenGleam, gm.token);
-  const gmPreset = await presetFor(gleam, gm.token);
-  expect(await suggest(pc, gm.token)).toMatchObject([{ effect: gmPreset, snapshot: { saves: [{ dc: 12 }] } }]);
+  const hidden = await presetFor(hiddenGleam, gm.token);
+  await send("put", `/effects/${hidden.id}/share${scope}`, { revision: 1, campaign: true, characterIds: [] }).expect(200);
+  expect(await suggest(pc, gm.token)).toMatchObject(expected.map(({ effect, snapshot }) => ({ effect: { id: effect.id }, snapshot })));
   const after = (await read()).calculated;
   expect(after.itemSpells).toEqual(calculated.itemSpells);
   expect(after.pools.find(pool => pool.id === poolId)).toMatchObject({ spent: 1, current: 0 });
@@ -264,7 +265,7 @@ test("sharing a manual preset never shares defaults and losing control leaves on
   const choice: EffectChoice = { pinned: true, variantKey: "short", overrides: { concentration: false, saves: [], reference: null } };
   await send("put", pref(first.id), { choice: { added: true } }, player.token).expect(204);
   await put(choice).expect(204);
-  await send("put", path + "/share" + scope, { revision: 1, shared: true }, player.token).expect(200);
+  await send("put", path + "/share" + scope, { revision: 1, campaign: true, characterIds: [] }).expect(200);
   expect(await suggest(pc, gm.token)).toEqual([]);
   await put({ added: true }, gm.token).expect(204);
   await put({ variantKey: "missing" }).expect(400);
@@ -291,6 +292,56 @@ test("sharing a manual preset never shares defaults and losing control leaves on
   expect(await suggest()).toMatchObject([{ effect: first }]);
   expect(await suggest(pc, gm.token)).toMatchObject([{ effect: { id, preset: ward, revision: 2 },
     choice: { added: true }, snapshot: { saves: [{ dc: null }], reference: "Inherited" } }]);
+});
+
+async function prepared() {
+  const world = await setup();
+  const { send, scope, sheet, read, player, createSpell } = world;
+  const spell = await createSpell("Rune Ward");
+  const { build, revisions } = await read();
+  await send("put", sheet + "/build" + scope, { expectedRevision: revisions.build, build: { ...build, spellSources: [
+    { id: "book", origin: { name: "Book" }, ability: "int", dcOverride: 17, spells: [
+      { id: "copy", name: "Rune Ward", spellId: spell.id, level: 1, availability: "alwaysPrepared" }] },
+  ] } }, player.token).expect(200);
+  return { ...world, link: { candidateId: localEffectCandidate("spell", spell.id) } };
+}
+
+test("a character lists the homebrew of whoever runs it and what a GM shares, never another player's copy", async () => {
+  const { gm, campaign, send, scope, create, suggest, pc, link } = await prepared();
+  const friend = await createPlayer();
+  await asToken(createHttpAgent().put(`/api/campaigns/${campaign.id}/members/${friend.user.id}`), gm.token).expect(200);
+  const make = (name: string, token?: string) => create({ ...ward, name, sources: [link] }, token);
+  const mine = await make("Mine");
+  const theirs = await make("Theirs", friend.token);
+  const draft = await make("GM draft", gm.token);
+  const names = async (token?: string) => (await suggest(pc, token)).map(({ effect }) => effect.preset.name);
+  expect(await names()).toEqual(["Mine"]);
+  expect(await names(gm.token)).toEqual(["Mine"]);
+  for (const { id } of [theirs, draft]) {
+    await send("put", `/effects/${id}/share${scope}`, { revision: 1, campaign: true, characterIds: [] }).expect(200);
+  }
+  expect(await names()).toEqual(["Mine", "Theirs", "GM draft"]);
+  expect(await names(gm.token)).toEqual(["Mine", "Theirs", "GM draft"]);
+  expect((await suggest())[0].effect.id).toBe(mine.id);
+});
+
+test("a copy stands in for the effect it was made from until it no longer matches the character", async () => {
+  const { gm, send, scope, suggest, pc, player, link } = await prepared();
+  const id = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "ward", importRevision: "v1", preset: { ...ward, sources: [link] } }));
+  const shown = async (token?: string) => (await suggest(pc, token)).map(({ effect }) => effect.preset.name);
+  expect(await shown()).toEqual(["Ward"]);
+  const copy = (await send("post", `/effects/${id}/duplicate${scope}`, { revision: 1, name: "My ward" }, player.token).expect(201)).body as LibraryEffect;
+  expect(copy.basedOn).toEqual({ id, name: "Ward" });
+  expect(await shown()).toEqual(["My ward"]);
+  expect(await shown(gm.token)).toEqual(["My ward"]);
+  // Pinning is a choice of its own, so the original comes back beside the copy.
+  const pin = (choice: EffectChoice | null) => send("put", `/effects/${id}/preferences/${pc}${scope}`, { choice }, player.token).expect(204);
+  await pin({ pinned: true });
+  expect(await shown()).toEqual(["Ward", "My ward"]);
+  await pin(null);
+  await send("put", `/effects/${copy.id}${scope}`, { revision: 1, patch: { sources: null }, sourceProjection: sourceProjection(copy.preset) }, player.token).expect(200);
+  expect(await shown()).toEqual(["Ward"]);
 });
 
 test("a renamed monster retains distinct authored abilities, requiring an exact binding and a unique live ability", async () => {

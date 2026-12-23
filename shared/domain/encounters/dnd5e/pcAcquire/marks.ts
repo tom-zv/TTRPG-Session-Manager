@@ -1,9 +1,12 @@
 import type { PcCatalogOptionDetail, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcFeatureChoice, PcFeatureChoiceSelection, PcOrigin, PcOriginRef, PcRank, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { PC_SPELL_MARK } from "../pcSpellGrants.js";
+import { pcBranchedMark, pcMarkSelected } from "../pcBranchMarks.js";
+import { PC_ATTACK_COUNT_MARKS, pcAttacksMark, pcPactAttacksMark } from "../pcAttackCount.js";
+import { PC_SLOT_CONVERSION_MARK, pcSlotConversionMark } from "../pcSlotConversion.js";
 import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "../pcFeatureDice.js";
 import { PC_MASTERY_MARK } from "../pcMastery.js";
-import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_FIXED_SPEED_MODES, PC_LIMITS, pcEffectMark, pcFixedSpeedMark, pcSpeedBonusMark, pcWalkingMark } from "../pcSheet.js";
+import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_FIXED_SPEED_MODES, PC_LIMITS, PC_RESTING_MARK, pcEffectMark, pcFixedSpeedMark, pcSpeedBonusMark, pcWalkingMark } from "../pcSheet.js";
 import { pcFixedIdentity, pcHeldIdentity, pcTrainingKey, pcTypedFallback } from "../pcTraining.js";
 import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin } from "./origins.js";
 
@@ -88,7 +91,7 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(PC_OWN_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(PC_CAPPED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
-  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK);
+  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK) || mark.startsWith(PC_RESTING_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;
@@ -221,35 +224,61 @@ export function pcWithCarriedRanks(
  * `effect.mediumArmorDexterity=<n>`, a
  * species' `effect.size=<size>@<level>,…` a bonus to speed `effect.speedBonus=<n>:<modes>`, a weapon rule by ID `effect.weapon=<id>`,
  * an unarmed strike or natural attack by ID `effect.unarmed=<id>`
- * and each fixed speed but the walk `effect.fixedSpeed=<mode>:<n>`, with the armor that bars it. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`). A refresh that
- * drops one drops its mark.
+ * and each fixed speed but the walk `effect.fixedSpeed=<mode>:<n>`, with the armor that bars it. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`). Its attacks
+ * per action are `effect.attacks=` and `effect.pactAttacks=` (`pcAttackCount.ts`), points for spell slots `effect.slotConversion=` (`pcSlotConversion.ts`). A refresh that
+ * drops one drops its mark. What only one alternative of a group gives waits for its answer (`pcWithBranchEffects`).
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, speeds, speedRestrictions, speedBonus, weaponRules, unarmedRules, hitPointBonus, armorFormulas, armorBonus, mediumArmorDexterity, sizeByLevel, featureDice } = option.metadata;
+  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, speeds, speedBranches, speedRestrictions, speedBonus, weaponRules, unarmedRules, unarmedBranches, hitPointBonus, armorFormulas, armorBonus, mediumArmorDexterity, sizeByLevel, featureDice, attacksByLevel, pactWeaponAttacks, slotConversion } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
-  const automatic = [...(["initiative", "jack", "hp", "armor", "armorBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "weapon", "unarmed"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK];
+  const branched = new Set(branchMarks(option).map(entry => entry.mark));
+  const automatic = [...(["initiative", "jack", "hp", "armor", "armorBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "weapon", "unarmed"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK, ...PC_ATTACK_COUNT_MARKS, PC_SLOT_CONVERSION_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
-    && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)));
+    && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)))
+    .concat((origin.applied ?? []).filter(mark => branched.has(mark)));
   const applied = [
     ...kept, ...attunementLimit === undefined ? [] : [`${PC_ATTUNEMENT_MARK}${attunementLimit}`],
     ...initiative ? [pcEffectMark("initiative", initiative)] : [], ...jackOfAllTrades ? [pcEffectMark("jack", jackOfAllTrades)] : [],
     ...hitPointBonus ? [pcEffectMark("hp", `${hitPointBonus.by}:${hitPointBonus.amount}`)] : [],
     ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
-    ...armorBonus ? [pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`)] : [],
+    ...armorBonus && !armorBonus.branch ? [pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`)] : [],
     ...mediumArmorDexterity ? [pcEffectMark("mediumArmorDexterity", String(mediumArmorDexterity))] : [],
     ...sizeByLevel?.length ? [pcEffectMark("size", sizeByLevel.map(entry => `${entry.size}@${entry.level}`).join(","))] : [],
-    ...PC_FIXED_SPEED_MODES.flatMap(mode => speeds?.[mode] ? [pcFixedSpeedMark({
+    ...PC_FIXED_SPEED_MODES.flatMap(mode => speeds?.[mode] && !speedBranches?.[mode] ? [pcFixedSpeedMark({
       mode, distance: speeds[mode], restriction: speedRestrictions?.find(entry => entry.mode === mode)?.restriction,
     })] : []),
     ...speedBonus ? [pcSpeedBonusMark(speedBonus)] : [],
     ...(weaponRules ?? []).map(rule => pcEffectMark("weapon", rule)),
-    ...(unarmedRules ?? []).map(rule => pcEffectMark("unarmed", rule)),
+    ...(unarmedRules ?? []).filter(rule => !unarmedBranches?.[rule]).map(rule => pcEffectMark("unarmed", rule)),
     ...featureDice?.length ? [pcFeatureDiceMark(featureDice)] : [],
+    ...attacksByLevel?.length ? [pcAttacksMark(attacksByLevel)] : [], ...pactWeaponAttacks ? [pcPactAttacksMark(pactWeaponAttacks)] : [],
+    ...slotConversion ? [pcSlotConversionMark(slotConversion)] : [],
   ];
   if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
   const next: T = { ...origin, applied };
   if (applied.length === 0) delete next.applied;
   return next;
+}
+
+/** The automatic effects that only one alternative of a group gives, each with its mark. */
+const branchMarks = ({ metadata: { armorBonus, unarmedRules, unarmedBranches } }: PcCatalogOptionDetail) => [
+  ...armorBonus?.branch ? [{ mark: pcBranchedMark(pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`), armorBonus.branch), branch: armorBonus.branch }] : [],
+  ...(unarmedRules ?? []).flatMap(rule => {
+    const branch = unarmedBranches?.[rule];
+    return branch ? [{ mark: pcBranchedMark(pcEffectMark("unarmed", rule), branch), branch }] : [];
+  }),
+];
+
+/** Whether an answer of the option can give an effect that no plan line names, so the save needs its request. */
+export const pcHasBranchEffects = (option: PcCatalogOptionDetail): boolean => branchMarks(option).length > 0;
+
+/** An owner's origin with the automatic effects of the alternatives `answers` select, and no other alternative's. */
+export function pcWithBranchEffects<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]): T {
+  const marks = branchMarks(option).map(entry => entry.mark);
+  const held = origin.applied ?? [];
+  const given = marks.filter(mark => pcMarkSelected(mark, answers));
+  const applied = [...held.filter(mark => !marks.includes(mark) || given.includes(mark)), ...given.filter(mark => !held.includes(mark))];
+  return applied.length === held.length && applied.every((mark, index) => mark === held[index]) ? origin : { ...origin, applied };
 }
 
 /** The training an origin still claims apart from its answers (`claim.` marks), by `pcTrainingMark`. */

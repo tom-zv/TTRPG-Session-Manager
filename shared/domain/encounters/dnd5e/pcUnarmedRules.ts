@@ -31,6 +31,8 @@ const NATURAL_ATTACKS = {
   bite6: { name: "Bite", die: 6, type: "piercing" },
   /** MPMM p26. */
   bite6Slashing: { name: "Bite", die: 6, type: "slashing" },
+  /** GGR p20: the appendages' own unarmed strike. */
+  grapplingAppendage6: { name: "Grappling Appendage", die: 6, type: "bludgeoning", notes: "Can try to grapple as a bonus action after a hit" },
   constrict6: { name: "Constrict", die: 6, type: "bludgeoning" },
   /** RHW p28: an Unarmed Strike with Constitution for its damage alone. */
   vampiricBiteDamage: { name: "Vampiric Bite", die: 4, type: "piercing", damage: "con" },
@@ -41,6 +43,11 @@ const NATURAL_ATTACKS = {
     name: "Psychic Knives", die: 8, type: "psychic", attack: "finesse", damage: "finesse", properties: ["Finesse", "Light"], notes: "Needs empty hands",
   },
 } satisfies Record<string, NaturalAttack>;
+/** GGR p20: a Dexterity save against 8 + Constitution + proficiency, 2d10 acid at level 5, 3d10 at 11 and 4d10 at 17: as a cantrip of one die. */
+const ACID_SPIT = {
+  name: "Acid Spit", timing: "action", roll: { kind: "save", ability: "con" }, range: "30 ft.",
+  damage: [{ type: "acid", dice: { count: 1, sides: 10, cantripScaling: "dice" } }], notes: "Dexterity save, no damage on a success",
+} satisfies Omit<PcAttack, "id">;
 type NaturalRule = keyof typeof NATURAL_ATTACKS;
 const isNatural = (rule: PcUnarmedRule): rule is NaturalRule => Object.hasOwn(NATURAL_ATTACKS, rule);
 
@@ -60,8 +67,8 @@ const STRIKE_RULES = [
   "slashing",
 ] as const;
 
-export type PcUnarmedRule = typeof STRIKE_RULES[number] | NaturalRule;
-export const PC_UNARMED_RULES: readonly PcUnarmedRule[] = [...STRIKE_RULES, ...Object.keys(NATURAL_ATTACKS) as NaturalRule[]];
+export type PcUnarmedRule = typeof STRIKE_RULES[number] | NaturalRule | "acidSpit";
+export const PC_UNARMED_RULES: readonly PcUnarmedRule[] = [...STRIKE_RULES, ...Object.keys(NATURAL_ATTACKS) as NaturalRule[], "acidSpit"];
 export const isPcUnarmedRule = (id: string): id is PcUnarmedRule => PC_UNARMED_RULES.some(rule => rule === id);
 
 /** The held rules, each with the level of the class that gives it: 0 where no class does. */
@@ -137,5 +144,6 @@ export function pcUnarmedAttacks(rules: PcUnarmedRules, { rows, weaponRules, abi
       { type: natural.type, dice: { count: 1, sides: natural.die }, ability: abilityOf(natural.damage, toDamage) },
       { ...(natural.properties ? { properties: [...natural.properties] } : {}), ...(natural.notes ? { notes: natural.notes } : {}) }));
   }
+  if (rules.has("acidSpit")) attacks.push({ id: "unarmed:acidSpit" as PcAttackId, ...ACID_SPIT });
   return attacks;
 }

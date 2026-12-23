@@ -32,10 +32,30 @@
   outline-offset: 2px;
 }
 
+/* The dialog follows study 04. */
 .dialog {
-  width: 46rem;
+  width: 700px;
   align-self: center;
   margin-bottom: calc(min(10vh, 72px) - 16px);
+  border-color: #38495d;
+  border-radius: 12px;
+  background: #192431;
+  color: #edf4ff;
+}
+
+.dialog > :global(.dialog-header) {
+  padding: 17px 20px 11px;
+  border-bottom: 0;
+}
+
+.dialog > :global(.dialog-header) :global(.close-button) {
+  width: 38px;
+  height: 38px;
+}
+
+.dialog > :global(.dialog-header) h2 {
+  font: 600 var(--fs-xl)/1.42 var(--enc-serif);
+  letter-spacing: 0.1px;
 }
 
 .dialog > :global(.dialog-content) {
@@ -43,65 +63,284 @@
   flex-direction: column;
   overflow: hidden;
   padding: 0;
+  color: inherit;
 }
 
 .dialog small {
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  color: #adbed3;
+  font-size: var(--fs-note);
   line-height: 1.4;
 }
 
-.scope, .line, .footer, .preview {
+.tabs {
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.scope, .footer {
   flex: none;
+  gap: 23px;
+  padding: 0 20px;
+  border-bottom: 1px solid #374658;
 }
 
-.dialog nav, .footer {
-  padding: 0.75rem 1.25rem;
+.tabs button {
+  gap: 6px;
+  padding: 8px 1px 11px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: #adbed3;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  line-height: 1.42;
 }
 
-.scope [aria-pressed="true"] {
-  border-color: var(--encounter-selected);
-  color: var(--encounter-selected);
+.tabs button[aria-pressed="true"] {
+  border-bottom-color: #87b7ff;
+  color: #a6caff;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0ce8a;
 }
 
 .body {
-  display: grid;
-  gap: 1rem;
+  display: block;
   overflow-y: auto;
-  padding: 1rem 1.25rem;
-  border-block: 1px solid var(--border-color);
+  padding: 12px 20px 13px;
+  line-height: 1.42;
+  scrollbar-width: thin;
+}
+
+.line, .footer, .preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.line {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.line small {
+  display: block;
+}
+
+.line strong {
+  display: block;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.minor {
+  flex: none;
+  padding: 7px 11px;
+  border: 1px solid #445870;
+  border-radius: 6px;
+  color: #a6caff;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.minor:hover:not(:disabled) {
+  background: #91bbff1b;
+}
+
+.minor:disabled {
+  opacity: 0.5;
+}
+
+.sectionTitle {
+  margin: 10px 0 3px;
+  color: #acbfd6;
+  font-size: var(--fs-3xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 1.25px;
+  text-transform: uppercase;
 }
 
 .rules {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
+  column-gap: 18px;
 }
 
-.line {
-  justify-content: space-between;
+/* The study's row: title and help first, the switch at the far side, a rule under each. */
+.option {
+  gap: 9px;
+  padding: 7px 0;
+  border-bottom: 1px solid #374658;
 }
 
-.line button, .footer button {
+.option > input + span {
+  order: 1;
+  width: 32px;
+  height: 18px;
+  margin-top: 3px;
+  border-color: #66778b;
+  border-radius: 10px;
+  background: #344354;
+}
+
+.option > input + span > span {
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: #ccdaea;
+}
+
+.dialog .option > input:checked + span[aria-hidden] {
+  border-color: #76a6ed;
+  background: #467ccb;
+}
+
+.dialog .option > input:checked + span[aria-hidden] > span {
+  background: #fff;
+  transform: translate(14px, -50%);
+}
+
+.option > span:last-child {
+  flex: 1;
+  gap: 2px;
+}
+
+.option > span:last-child > small {
+  color: #adbed3;
+  font-size: var(--fs-note);
+  line-height: 1.4;
+}
+
+.changed > span:last-child > span,
+.changed > strong {
+  color: #f0ce8a;
+}
+
+.sight {
+  margin-top: 12px;
+}
+
+.choice {
+  display: flex;
   flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 7px;
+  background: #111b27;
+}
+
+.choice button {
+  min-height: 0;
+  padding: 5px 11px;
+  border: 1px solid #445870;
+  border-radius: 6px;
+  background: transparent;
+  color: #adbed3;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  line-height: 1.42;
+}
+
+.choice button:hover:not(:disabled) {
+  background: #91bbff1b;
+}
+
+.choice button[aria-pressed="true"] {
+  background: #304662;
+  color: #eff6ff;
 }
 
 .preview {
-  padding: 0.75rem;
-  border-radius: var(--radius-md);
-  background: var(--bg-tertiary);
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 9px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #223143;
+  color: #dbe8f8;
+  font-size: var(--fs-sm);
 }
 
-.preview span, .footer small {
-  margin-right: auto;
+.previewMark {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  color: #efae9c;
 }
 
 .preview strong {
+  font-weight: var(--fw-semibold);
+}
+
+.previewState {
   margin-left: auto;
+  color: #f0ce8a;
+  font-weight: var(--fw-semibold);
+}
+
+.preview + small {
+  display: block;
+  margin-top: 6px;
+}
+
+.dialog .preview + small.warn {
+  color: #f0ce8a;
+}
+
+.footer {
+  flex: none;
+  min-height: 62px;
+  padding: 12px 18px;
+  border-top: 1px solid #374658;
+  background: #151f2b;
+}
+
+.footer small {
+  flex: 1;
+}
+
+.dialog .footer small[data-tone="warn"] {
+  color: #f0ce8a;
+}
+
+.dialog .footer small[data-tone="ok"] {
+  color: #93d8c6;
+}
+
+.footer button {
+  flex: none;
+  min-height: 36px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+}
+
+/* An enabled Revert has to look unlike the disabled one. */
+.footer button:global(.btn-ghost):not(:disabled) {
+  color: #edf4ff;
+}
+
+.footer button:global(.btn-primary) {
+  border: 1px solid #5787d9;
+  background: #366ac1;
+  color: #fff;
+  font-weight: var(--fw-semibold);
+}
+
+.footer button:global(.btn-primary):hover:not(:disabled) {
+  background: #4179d6;
+}
+
+@media (pointer: coarse) {
+  .dialog > :global(.dialog-header) :global(.close-button) {
+    width: var(--control-h-lg);
+    height: var(--control-h-lg);
+  }
+
+  .footer button,
+  .minor,
+  .choice button {
+    min-height: var(--control-h-lg);
+  }
 }

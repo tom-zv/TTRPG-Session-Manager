@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { FiX } from "react-icons/fi";
 import { localEffectCandidate, type EffectSourceKind } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { Button } from "src/components/Button/Button.js";
@@ -11,6 +12,7 @@ import { SpellApi } from "../../api/spellApi.js";
 import { canReadItems, type ItemViewer } from "../../api/query/itemKeys.js";
 import { EFFECT_KEYS } from "../../api/query/useEffectQueries.js";
 import { replaceAt } from "./effectDraft.js";
+import { describeSource } from "./effectText.js";
 import styles from "./EffectEditor.module.css";
 
 const kinds = { spell: "Spell", item: "Item", option: "Character option", entity: "Entity" };
@@ -29,11 +31,15 @@ async function searchSources(kind: EffectSourceKind, q: string, campaignId: numb
   }
 }
 
+/** A weapon mastery links a couple of hundred items. */
+const FIRST_SOURCES = 6;
+
 type Props = { viewer: ItemViewer; preset: EffectPreset; change: (patch: Partial<EffectPreset>) => void };
 
 export function SourcePicker({ viewer, preset: { sources = [] }, change }: Props) {
   const [kind, setKind] = useState<EffectSourceKind>("spell");
   const [search, setSearch] = useState("");
+  const [all, setAll] = useState(false);
   const q = useDebouncedValue(search.trim(), 200);
   const results = useQuery({
     queryKey: [...EFFECT_KEYS.scope(viewer), "sources", kind, q],
@@ -42,25 +48,47 @@ export function SourcePicker({ viewer, preset: { sources = [] }, change }: Props
     refetchOnMount: "always", staleTime: 0, retry: false,
   });
 
-  return <fieldset>
-    <legend>Linked sources</legend>
-    {sources.map((link, i) => <div className={styles.group} key={i}>
-      <span>{link.candidateId} {link.disambiguator}</span>
-      <label>Source reference<input value={link.reference ?? ""} onChange={e => change({
-        sources: replaceAt(sources, i, { ...link, reference: e.target.value || undefined }),
-      })} /></label>
-      <Button onClick={() => change({ sources: sources.filter((_, index) => index !== i) })}>Unlink source</Button>
-    </div>)}
+  const shown = all ? sources : sources.slice(0, FIRST_SOURCES);
+
+  return <section className={styles.card}>
+    <header>
+      <h3>Linked sources</h3>
+      <p>Records that give this effect. It is suggested to whoever has one.</p>
+    </header>
+    {shown.length > 0 && <ul className={styles.entries}>
+      {shown.map((link, i) => {
+        const known = describeSource(link);
+        const [, type, id] = link.candidateId.split(":");
+        const local = link.candidateId.startsWith("local:") && Object.hasOwn(kinds, type)
+          ? `${kinds[type as EffectSourceKind]} #${id}` : undefined;
+        return <li key={i} className={styles.source}>
+          <span title={link.candidateId}>
+            {known?.name ?? local ?? link.candidateId}
+            <small>{[known?.detail, link.disambiguator].filter(Boolean).join(" · ")}</small>
+          </span>
+          <label><span className="visually-hidden">Source reference</span>
+            <input placeholder="Shown as (optional)" value={link.reference ?? ""} onChange={e => change({
+              sources: replaceAt(sources, i, { ...link, reference: e.target.value || undefined }),
+            })} /></label>
+          <Button iconOnly size="sm" variant="danger-ghost" aria-label="Unlink source" title="Unlink source" icon={<FiX aria-hidden="true" />}
+            onClick={() => change({ sources: sources.filter((_, index) => index !== i) })} />
+        </li>;
+      })}
+    </ul>}
+    {shown.length < sources.length && <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {sources.length}</Button>}
     {!canReadItems(viewer) ? <p>Select a campaign to link Compendium records.</p> : <>
-      <div className={styles.grid}>
-        <label>Source type<select value={kind} onChange={e => setKind(e.target.value as EffectSourceKind)}>
+      <div className={styles.finder}>
+        <label className={styles.field}>Source type<select value={kind} onChange={e => setKind(e.target.value as EffectSourceKind)}>
           {Object.entries(kinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select></label>
-        <label>Find source<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <label className={styles.field}>Find source<input type="search" placeholder="Search by name" value={search}
+          // Enter here looks for a source. It must not save the effect.
+          onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }}
+          onChange={e => setSearch(e.target.value)} /></label>
       </div>
       {search.trim() && (q !== search.trim() || results.isFetching ? <p role="status">Finding sources…</p>
-        : results.isError ? <p role="alert">{results.error.message}</p>
-        : !results.data?.length ? <p>No matching sources.</p> : results.data.map(entry => {
+        : results.isError ? <p role="alert" className={styles.error}>{results.error.message}</p>
+        : !results.data?.length ? <p>No matching sources.</p> : <ul className={styles.results}>{results.data.map(entry => {
           const candidateId = localEffectCandidate(kind, entry.id);
           if (sources.some(link => link.candidateId === candidateId)) return null;
           const reference = `${entry.name} (${entry.source})`;
@@ -69,16 +97,14 @@ export function SourcePicker({ viewer, preset: { sources = [] }, change }: Props
               ...(defaults && { concentration: entry.concentration }) });
             setSearch("");
           };
-          return <div key={candidateId} className={styles.group}>
-            <strong>{reference} · #{entry.id}</strong>
-            <div className={styles.actions}>
-              <Button onClick={() => link(false)}>Link source</Button>
-              {entry.concentration !== undefined && <Button onClick={() => link(true)}>
-                Link and set concentration {entry.concentration ? "on" : "off"}
-              </Button>}
-            </div>
-          </div>;
-        }))}
+          return <li key={candidateId}>
+            <strong>{reference}</strong>
+            <Button size="sm" onClick={() => link(false)}>Link source</Button>
+            {entry.concentration !== undefined && <Button size="sm" variant="ghost" onClick={() => link(true)}>
+              Link and set concentration {entry.concentration ? "on" : "off"}
+            </Button>}
+          </li>;
+        })}</ul>)}
     </>}
-  </fieldset>;
+  </section>;
 }

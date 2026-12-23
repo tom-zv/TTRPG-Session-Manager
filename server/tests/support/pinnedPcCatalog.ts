@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcFeature, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
@@ -16,8 +19,33 @@ export interface PinnedRecords {
   races?: object[];
   subraces?: object[];
   optionalFeatures?: object[];
+  /** Records of psionics.json. Absent: an input without the file. */
+  psionics?: object[];
   /** One class file: `class`, `classFeature`, `subclass`, `subclassFeature`. */
   classFile?: Record<string, object[]>;
+}
+
+/** The pinned 5etools files, from the importer's cache (CATALOG_CACHE, or server/.cache/5etools). Tests that read them skip without it. */
+export const pinnedData = join(process.env.CATALOG_CACHE || fileURLToPath(new URL('../../.cache/5etools', import.meta.url)),
+  '01b77a4f43acd1de2822250d1046f1a4d83334ec', 'data');
+
+type ClassEntry = { source: string; classSource: string; shortName: string; subclassShortName: string; subclassSource: string };
+
+/**
+ * Printings of classes, each with only the subclasses a case uses (`<short name>|<book>`). The importer writes every option in its
+ * own transaction, and a whole class file has about 170: over a second for each case, most of it for subclasses nobody takes.
+ */
+export function pinnedClasses(...taken: [file: string, book: string, ...subclasses: string[]][]): Record<string, object[]> {
+  const classFile: Record<string, object[]> = { class: [], classFeature: [], subclass: [], subclassFeature: [] };
+  for (const [name, book, ...subclasses] of taken) {
+    const file = JSON.parse(readFileSync(join(pinnedData, `class/class-${name}.json`), 'utf8')) as Record<string, ClassEntry[]>;
+    const add = (field: string, of: (entry: ClassEntry) => boolean) => classFile[field].push(...(file[field] ?? []).filter(of));
+    add('class', entry => entry.source === book);
+    add('classFeature', entry => entry.classSource === book);
+    add('subclass', entry => entry.classSource === book && subclasses.includes(`${entry.shortName}|${entry.source}`));
+    add('subclassFeature', entry => entry.classSource === book && subclasses.includes(`${entry.subclassShortName}|${entry.subclassSource}`));
+  }
+  return classFile;
 }
 
 type EarlierContent = Record<string, Partial<PcCatalogImportRow['content']>>;
@@ -33,6 +61,7 @@ export async function pinnedWorld(first: PinnedRecords, earlier?: EarlierContent
     const plan = buildPcCatalogImportPlan({
       classFiles: records.classFile ? [{ file: 'class/class-pinned.json', data: records.classFile }] : [], races: { race: records.races ?? [], subrace: records.subraces ?? [] },
       backgrounds: { background: records.backgrounds ?? [] }, feats: { feat: records.feats ?? [] }, optionalFeatures: { optionalfeature: records.optionalFeatures ?? [] },
+      ...(records.psionics ? { psionics: { psionic: records.psionics } } : {}),
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     plan.rows = plan.rows.map(row => ({ ...row, content: { ...row.content, ...before[row.key] } }));
     if (plan.invalid.length) throw new Error(JSON.stringify(plan.invalid));

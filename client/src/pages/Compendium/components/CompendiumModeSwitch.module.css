@@ -103,3 +103,22 @@
     transition: none;
   }
 }
+
+/* Five labels fit a narrow column only without their icons. */
+.modes {
+  container-type: inline-size;
+}
+
+@container (width < 35rem) {
+  .modes [role="tab"] {
+    padding-inline: 0;
+  }
+
+  .modes svg {
+    display: none;
+  }
+
+  .modes [role="tab"] span {
+    font-size: var(--fs-sm);
+  }
+}

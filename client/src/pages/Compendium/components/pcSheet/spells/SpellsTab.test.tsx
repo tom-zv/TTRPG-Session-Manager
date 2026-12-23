@@ -4,7 +4,7 @@ import { useState } from "react";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { predictSheet } from "../predictSheet.js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuild, PcAttackId, PcPoolId, PcSheet, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcAttackId, PcPoolId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -17,7 +17,7 @@ import { detailsFromCatalogSpell } from "./SpellListEditor.js";
 import { castUnavailable } from "../play/CastPopover.js";
 import { SpellsTab } from "./SpellsTab.js";
 import { PlayerReaderContext } from "../ui/gmReader.js";
-import { RUNE_IDS, runeguardTamsin } from "../testSupport/acquireFixtures.js";
+import { RUNE_IDS, runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -45,6 +45,32 @@ describe("Spellcasting sources", () => {
     renderSpells();
     expect(casting("Wizard")).toEqual(["INT", "15", "+7"]);
     expect(casting("Warlock")).toEqual(["CHA", "13", "+5"]);
+  });
+
+  const withSaveDc = (link: { catalogId?: number }, sources = nerisVoss.build.spellSources, key = "save-dc-ability") => reprojectSheet(nerisVoss, { build: {
+    ...nerisVoss.build, species: { name: "Kender", ...link, choices: [{ key, selections: [{ key: "cha", label: "Charisma" }] }] },
+    spellSources: [...sources, { id: "kender" as PcSpellSourceId, origin: { name: "Kender", ...link }, ability: "cha", spells: [] }],
+  } });
+  test.each([["linked", { catalogId: 9 }], ["hidden from the viewer", {}]])("a species' save DC without a spell shows its ability and DC, %s", (_, link) => {
+    const kender = withSaveDc(link, []);
+    const { proficiency, abilities } = kender.calculated;
+    renderSpells(kender);
+    expect(casting("Kender")).toEqual(["CHA", String(8 + proficiency + abilities.cha.modifier)]);
+    expect(within(block("Kender")).getByText("No spells.")).toBeInTheDocument();
+  });
+
+  test("a species' spellcasting ability before its first spell is no save DC", () => {
+    renderSpells(withSaveDc({ catalogId: 9 }, [], "spellcasting-ability"));
+    expect(casting("Kender")).toEqual(["CHA"]);
+  });
+
+  test("a sole caster's numbers stay with the slots beside a species' save DC", () => {
+    const [wizard] = nerisVoss.build.spellSources;
+    const catalog = createFakeCatalog();
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><PlayerReaderContext.Provider value><SpellsTab layout="wide" /></PlayerReaderContext.Provider></PcCatalogAdapterContext.Provider>,
+      { sheet: withSaveDc({ catalogId: 9 }, [wizard]) });
+    expect(screen.getByRole("region", { name: "Spell slots" })).toHaveTextContent("Save DC 15");
+    expect(block("Kender")).toHaveTextContent(/CHA · DC \d+/);
   });
 
   test("slots and the Pact pool are pip counters with their current values", async () => {
@@ -993,4 +1019,41 @@ test("the player's encounter sheet leads with flat slot balances and keeps a dis
   expect(within(slots).getAllByRole("status")[0]).toHaveTextContent(/^0 \/ \d+$/);
   expect(screen.getAllByText("No slots").length).toBeGreaterThan(0);
   expect(screen.getAllByRole("button", { name: /^Cast / }).some(button => (button as HTMLButtonElement).disabled)).toBe(true);
+});
+
+// C9-1: the class's catalog record says what may be replaced, and a line with a level waits for it (XPHB p. 167).
+describe("What may be replaced", () => {
+  const changes = [{ text: "After a Long Rest, change any prepared spells and one cantrip." }, { text: "After a Short Rest, change one prepared spell.", level: 5 }];
+  const [rest, shortRest] = changes.map(line => line.text);
+
+  function renderAt(level: number, spellChanges?: typeof changes, patch: Partial<PcClass> = {}) {
+    const catalog = createFakeCatalog({ options: runeguardCatalog().map(option => option.id === RUNE_IDS.runeguard
+      ? { ...option, metadata: { ...option.metadata, spellChanges } } : option) });
+    const { build } = runeguardTamsin;
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><SpellsTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: reprojectSheet(runeguardTamsin, { build: { ...build, classes: [{ ...build.classes[0], level, ...patch }] } }) });
+    return catalog;
+  }
+
+  test("shows the lines the class level has reached", async () => {
+    renderAt(5, changes);
+    expect(await within(block("Runeguard")).findByText(`${rest} ${shortRest}`)).toBeInTheDocument();
+  });
+
+  test("leaves out a later feature's line below its level", async () => {
+    renderAt(4, changes);
+    expect(await within(block("Runeguard")).findByText(rest)).toBeInTheDocument();
+    expect(screen.queryByText(shortRest, { exact: false })).not.toBeInTheDocument();
+  });
+
+  test("reads the class's record where the class is saved without rules", async () => {
+    renderAt(4, changes, { rules: undefined });
+    expect(await within(block("Runeguard")).findByText(rest)).toBeInTheDocument();
+  });
+
+  test("shows nothing for a record without a line", async () => {
+    const catalog = renderAt(5);
+    await waitFor(() => expect(catalog.calls.details).toContain(RUNE_IDS.runeguard));
+    expect(screen.queryByText(/Long Rest/)).not.toBeInTheDocument();
+  });
 });

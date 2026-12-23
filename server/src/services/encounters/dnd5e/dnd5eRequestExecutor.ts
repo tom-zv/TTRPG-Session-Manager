@@ -153,9 +153,10 @@ function isAddition(event: DnD5eEncounterEvent) {
     return event.type === "addEntity" || (event.type === "rosterChange" && event.values.type === "add");
 }
 
-/** An addition begins a turn only in a running fight where nobody was left to act. It is then a placement too. */
+/** An addition begins a turn only in a running fight where nobody was left to act. It is then a placement too.
+ * The last step of one can be a second turn. */
 export function opensTurn(event: DnD5eEncounterEvent, before: RosterState, after: RosterState) {
-    return isAddition(event) && before.phase === "running" && !currentSlot(before) && !!currentSlot(after);
+    return (isAddition(event) || (event.type === "rosterChange" && event.values.type === "addTurn")) && before.phase === "running" && !currentSlot(before) && !!currentSlot(after);
 }
 
 function checkRemoval(effects: EffectsState, id: number) {

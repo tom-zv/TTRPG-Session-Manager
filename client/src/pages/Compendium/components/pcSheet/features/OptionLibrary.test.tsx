@@ -12,7 +12,7 @@ import type { PcCommandOutcome } from "../adapter.js";
 import { PcCatalogAdapterContext, type PcCatalogAdapter, type PcCatalogLifecycle } from "../catalogAdapter.js";
 import { dropOptionSlot } from "../../options/editor/optionDraftStore.js";
 import { DependantsError } from "../../provenance/DeleteRecordDialog.js";
-import { CATALOG_IDS, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
+import { CATALOG_IDS, catalogOption, catalogOptions, createFakeCatalog, type FakeCatalogOptions } from "../testSupport/catalogFixtures.js";
 import { nerisVoss } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
 import { OptionLibrary, OptionPreview, type OptionLibraryProps } from "./OptionLibrary.js";
@@ -889,5 +889,12 @@ describe("exclusive packages in the option preview", () => {
     rerender(<OptionPreview detail={patron(["Iron Will", "Keen Eye"])} />);
     expect(choices()).toHaveTextContent(/Choose a feat.*none of its options is available/);
     expect(within(choices()).getAllByRole("listitem")[0]).not.toHaveTextContent(/Iron Will|Keen Eye|Choose 1/);
+  });
+
+  test("a background whose granted feat is not available lists the same sentence", () => {
+    const detail = catalogOption({ id: 94, kind: "background", name: "Wildspacer", source: "AAG", origin: "imported", unavailableFeat: true });
+    renderWithProviders(<OptionPreview detail={detail} />);
+    expect(within(screen.getByRole("region", { name: "Choices" })).getAllByRole("listitem").map(entry => entry.textContent))
+      .toEqual(["Choose a feat: none of its options is available here"]);
   });
 });

@@ -1,7 +1,7 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { isPcOriginKind, pcAcquireOwner, pcOriginAt, pcPickAncestors } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginKind, isPcOriginText, pcAcquireOwner, pcOriginAt, pcPickAncestors } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
@@ -183,7 +183,7 @@ export function heldItems(build: PcBuild): AcquireItem[] {
   }
   for (const feature of build.features) {
     const optionId = feature.source.catalogId;
-    if (optionId !== undefined) items.push({ optionId, featureId: feature.id, ...(feature.classId ? { classId: feature.classId } : {}) });
+    if (optionId !== undefined && !isPcOriginText(build, feature)) items.push({ optionId, featureId: feature.id, ...(feature.classId ? { classId: feature.classId } : {}) });
   }
   return items;
 }

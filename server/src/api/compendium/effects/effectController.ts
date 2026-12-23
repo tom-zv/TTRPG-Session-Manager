@@ -92,7 +92,7 @@ async function detail(req: Request, res: Response, next: NextFunction) {
 
 async function create(req: Request, res: Response, next: NextFunction) {
   try {
-    res.status(201).json(await service.createPersonalEffect(viewer(req), req.body));
+    res.status(201).json(await service.createHomebrewEffect(viewer(req), req.body));
   } catch (error) { next(error); }
 }
 
@@ -118,9 +118,11 @@ async function duplicate(req: Request, res: Response, next: NextFunction) {
 
 async function share(req: Request, res: Response, next: NextFunction) {
   try {
-    const { revision, input: { shared } } = command(req, "shared");
-    if (typeof shared !== "boolean") throw new ValidationError("Expected a sharing flag.");
-    res.json(await service.changeEffect(viewer(req), id(req.params.id), revision, { kind: "share", shared }));
+    const { revision, input: { campaign, characterIds } } = command(req, "campaign", "characterIds");
+    if (campaign !== undefined && typeof campaign !== "boolean") throw new ValidationError("Expected a sharing flag.");
+    if (!Array.isArray(characterIds) || !characterIds.every(isCompendiumId)) throw new ValidationError("Expected character IDs.");
+    res.json(await service.changeEffect(viewer(req), id(req.params.id), revision,
+      { kind: "share", campaign, characterIds: [...new Set(characterIds)] }));
   } catch (error) { next(error); }
 }
 

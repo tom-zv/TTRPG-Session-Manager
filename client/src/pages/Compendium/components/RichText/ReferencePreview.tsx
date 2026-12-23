@@ -43,6 +43,8 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
   const openTimer = useRef<number | undefined>(undefined);
   const closeTimer = useRef<number | undefined>(undefined);
   const focusOnPin = useRef(false);
+  // Set while a preview closed with Escape ignores hover; calling it lets hover open again.
+  const releaseDismissal = useRef<(() => void) | null>(null);
   const [mode, setMode] = useState<Mode>("closed");
   const [container, setContainer] = useState<HTMLElement>();
   const open = (next: "peek" | "pinned") => {
@@ -60,6 +62,21 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
     setMode("closed");
   }, []);
 
+  const releaseHover = useCallback(() => releaseDismissal.current?.(), []);
+  // Closing the popover can uncover the trigger under a resting pointer, which reads as a new hover.
+  const dismiss = () => {
+    close();
+    releaseHover();
+    const onMove = (event: PointerEvent) => {
+      if (!(event.target instanceof Node && triggerRef.current?.contains(event.target))) releaseHover();
+    };
+    document.addEventListener("pointermove", onMove, true);
+    releaseDismissal.current = () => {
+      document.removeEventListener("pointermove", onMove, true);
+      releaseDismissal.current = null;
+    };
+  };
+
   useEffect(() => {
     if (mode === "closed") {
       if (closeActivePreview === close) closeActivePreview = null;
@@ -71,8 +88,9 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
 
   useEffect(() => () => {
     clearTimers();
+    releaseHover();
     if (closeActivePreview === close) closeActivePreview = null;
-  }, [close]);
+  }, [close, releaseHover]);
 
   useEffect(() => {
     if (mode === "pinned" && focusOnPin.current) {
@@ -103,13 +121,15 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
         onPointerEnter={event => {
           if (event.pointerType !== "mouse") return;
           cancelClose();
-          if (mode === "closed") openTimer.current = window.setTimeout(() => {
+          if (mode === "closed" && !releaseDismissal.current) openTimer.current = window.setTimeout(() => {
             prefetch();
             open("peek");
           }, OPEN_DELAY);
         }}
         onPointerLeave={event => {
-          if (event.pointerType === "mouse") scheduleClose();
+          if (event.pointerType !== "mouse") return;
+          releaseHover();
+          scheduleClose();
         }}
         onFocus={event => {
           prefetch();
@@ -139,7 +159,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
           anchorRef={triggerRef}
           portalContainer={container}
           preferSide={preferSide}
-          onClose={close}
+          onClose={escaped => (escaped ? dismiss() : close())}
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}
         >

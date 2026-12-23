@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import styles from "./LiveEncounterView.module.css";
 
 /** A layer of the scene and its mirror image on both sides, so that no window is wider than the land. */
@@ -13,18 +13,20 @@ function Tile({ children }: { children: ReactNode }) {
 /** The header's static skyline. Decorative only: it carries no choice and no text.
  * The scene is far wider than any header, so its height alone sets the scale and the header only crops its sides.
  * The moon and castle sit in the middle, which is what a narrow gap shows; the far ridge dips so the moon stays whole. */
-export function HeaderArt() {
+export function HeaderArt({ className }: { className?: string }) {
+  // One per drawing: a hidden page can hold a second copy, and a paint server must be this one's own.
+  const sky = useId();
   return (
-    <span className={styles.headerArt} aria-hidden="true">
+    <span className={className ? `${styles.headerArt} ${className}` : styles.headerArt} aria-hidden="true">
       <span className={styles.headerScene}>
         <svg viewBox="0 0 4800 75" focusable="false">
           <defs>
-            <linearGradient id="encounter-header-sky" x2="0" y2="1">
+            <linearGradient id={sky} x2="0" y2="1">
               <stop stopColor="#1a2433" />
               <stop offset="1" stopColor="#465e83" />
             </linearGradient>
           </defs>
-          <Tile><path fill="url(#encounter-header-sky)" d="M0 0h4800v75H0z" /></Tile>
+          <Tile><path fill={`url(#${sky})`} d="M0 0h4800v75H0z" /></Tile>
           <circle cx="2355" cy="27" r="17" fill="#dfbf8b" />
           <Tile>
             <path fill="#405674" opacity=".85" d="M0 40 2 32 70 43 128 27 193 38 248 31 291 41 350 23 403 45 449 24 488 43 569 28 618 45 651 31 692 44 750 26 795 49 873 29 934 37 980 24 1026 48 1074 30 1122 45 1202 31 1264 41 1332 31 1390 48 1464 31 1520 40 1553 28 1622 45 1665 30 1730 40 1790 29 1861 45 1920 29 1962 46 2043 58 2121 42 2142 49 2192 28 2248 51 2282 30 2322 47 2355 50 2380 45 2399 27 2424 39 2468 12 2502 23 2519 18 2643 38 2705 45 2753 24 2827 37 2863 30 2897 44 2935 19 3020 47 3085 20 3140 41 3178 31 3257 37 3336 31 3408 46 3439 22 3473 50 3537 21 3608 43 3676 21 3755 47 3806 31 3843 43 3873 31 3938 37 3969 31 4009 36 4070 28 4115 47 4156 26 4189 39 4258 28 4315 50 4351 31 4388 40 4467 19 4546 38 4631 32 4703 44 4747 28 4800 44V75H0z" />

@@ -36,8 +36,9 @@ test("the effects linked to the spell are reviewed with their variants, and the 
   const dialog = within(await screen.findByRole("dialog"));
   expect(await dialog.findByRole("link", { name: "Ward" })).toHaveAttribute("href", "/compendium?effect=7");
   await user.click(dialog.getByText("Preview rules and variants"));
-  await user.selectOptions(dialog.getByLabelText("Variant"), "Strong");
-  expect(dialog.getByText(/Manual duration/)).toHaveTextContent("Concentration");
+  await user.click(dialog.getByRole("button", { name: "Strong" }));
+  expect(dialog.getByText("Until ended by hand")).toBeVisible();
+  expect(dialog.getByText("Concentration")).toBeVisible();
   await user.keyboard("{Escape}");
   expect(trigger).toHaveFocus();
 });
@@ -55,5 +56,5 @@ test("review before creation carries concentration but never infers affliction f
   await user.type(screen.getByLabelText("Name"), " ward");
   await user.click(screen.getByText("Save effect"));
   await screen.findByText("No linked effects.");
-  expect(writes).toEqual([{ name: "Remove Poison ward", concentration: true, sources: [{ candidateId: "local:spell:3" }] }]);
+  expect(writes).toEqual([{ name: "Remove Poison ward", concentration: true, sources: [{ candidateId: "local:spell:3", reference: "Remove Poison" }] }]);
 });

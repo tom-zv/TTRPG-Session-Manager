@@ -5,7 +5,7 @@ import { dnd5ePool, withTransaction } from "src/db.js";
 import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
 import { createCompendium } from "../../support/compendium.js";
 import { createCampaign, createPlayer } from "../../support/factories.js";
-import { createHttpAgent } from "../../support/http.js";
+import { asToken, createHttpAgent } from "../../support/http.js";
 
 const ward: EffectPreset = {
   name: "Ward", category: "Magic", glyph: "shield", tint: "blue", concentration: true,
@@ -20,41 +20,99 @@ const ward: EffectPreset = {
   ],
 };
 
-test("only the owner can edit, share or delete a personal preset and a reader can keep a private fork", async () => {
-  const { send, gm, campaign, player } = await createCompendium();
-  const other = await createCampaign(gm.user, { members: [player.user] });
+test("a GM reads, shares, edits and deletes a player's homebrew, and another player only copies what is shared", async () => {
+  const { send, gm, player } = await createCompendium();
+  const reader = await createPlayer();
+  const campaign = await createCampaign(gm.user, { members: [player.user, reader.user] });
+  const other = await createCampaign(gm.user, { members: [player.user, reader.user] });
   const scope = `?campaignId=${campaign.id}`;
+  const maker = { id: player.user.id, name: player.user.username };
   await createHttpAgent().get("/api/dnd5e/effects").expect(401);
   await send("get", "/effects?campaignId=0", undefined, player.token).expect(400);
   await send("post", "/effects", { ...ward, ownerId: gm.user.id }, player.token).expect(400);
   const mine = (await send("post", "/effects", { ...ward, name: " Ward " }, player.token).expect(201)).body as LibraryEffect;
   const path = `/effects/${mine.id}`;
   expect((await send("get", "/effects", undefined, player.token).expect(200)).body).toEqual([
-    { id: mine.id, revision: 1, origin: "personal", preset: ward, sharedHere: false },
+    { id: mine.id, revision: 1, origin: "homebrew", maker, preset: ward },
   ]);
-  await send("get", path + scope).expect(404);
-  await send("put", path + "/share" + scope, { revision: 1, shared: "false" }, player.token).expect(400);
-  await send("put", path + "/share" + scope, { revision: 1, shared: true }, player.token).expect(200);
-  expect((await send("get", "/effects" + scope).expect(200)).body).toEqual([
-    { id: mine.id, revision: 2, origin: "shared", preset: ward },
+  // The Compendium shows a GM every player's homebrew. The encounter library waits until it is shared.
+  const rows = async (path: string, token?: string) => ((await send("get", path + scope, undefined, token).expect(200)).body as LibraryEffect[]).map(row => row.id);
+  expect(await rows("/effects/rows")).toEqual([mine.id]);
+  expect(await rows("/effects")).toEqual([]);
+  await send("get", path + scope, undefined, reader.token).expect(404);
+
+  const share = { revision: 1, campaign: true, characterIds: [] };
+  await send("put", path + "/share" + scope, share, player.token).expect(403);
+  await send("put", path + "/share" + scope, { ...share, campaign: "false" }).expect(400);
+  await send("put", path + "/share" + scope, { ...share, characterIds: undefined }).expect(400);
+  await send("put", path + "/share", share).expect(400);
+  await send("put", path + "/share" + scope, share).expect(200);
+  expect(await rows("/effects")).toEqual([mine.id]);
+  expect((await send("get", "/effects" + scope, undefined, reader.token).expect(200)).body).toEqual([
+    { id: mine.id, revision: 2, origin: "homebrew", maker, preset: ward },
   ]);
-  const elsewhere = path + `?campaignId=${other.id}`;
-  await send("get", elsewhere).expect(404);
-  await send("post", path + `/duplicate?campaignId=${other.id}`, { revision: 2 }).expect(404);
-  await send("put", path + scope, { revision: 2, patch: { name: "Stolen" } }).expect(404);
-  await send("delete", path + scope, { revision: 2 }).expect(404);
-  const fork = (await send("post", path + "/duplicate" + scope, { revision: 2, name: " My ward " }).expect(201)).body as LibraryEffect;
-  await send("get", `/effects/${fork.id}${scope}`, undefined, player.token).expect(404);
-  await send("put", path + "/share" + scope, { revision: 2, shared: false }, player.token).expect(200);
-  await send("get", path + scope).expect(404);
-  const stale = await send("delete", path, { revision: 2 }, player.token).expect(409);
-  expect(stale.body).toMatchObject({ revision: 3 });
-  expect((await send("get", path, undefined, player.token).expect(200)).body).toEqual({ ...mine, revision: 3 });
-  await send("delete", path, { revision: 3 }, player.token).expect(204);
+  await send("get", path + `?campaignId=${other.id}`, undefined, reader.token).expect(404);
+  await send("post", path + `/duplicate?campaignId=${other.id}`, { revision: 2 }, reader.token).expect(404);
+  await send("put", path + scope, { revision: 2, patch: { name: "Stolen" } }, reader.token).expect(404);
+  await send("delete", path + scope, { revision: 2 }, reader.token).expect(404);
+  const copy = (await send("post", path + "/duplicate" + scope, { revision: 2, name: " My ward " }, reader.token).expect(201)).body as LibraryEffect;
+  expect(copy.basedOn).toEqual({ id: mine.id, name: "Ward" });
+  await send("get", `/effects/${copy.id}${scope}`, undefined, player.token).expect(404);
+  await send("put", path + "/share" + scope, { ...share, revision: 2, campaign: false }).expect(200);
+  await send("get", path + scope, undefined, reader.token).expect(404);
+
+  await send("put", path + scope, { revision: 3, patch: { name: "Ward II" } }).expect(200);
+  expect((await send("delete", path, { revision: 3 }, player.token).expect(409)).body).toMatchObject({ revision: 4 });
+  expect((await send("get", path, undefined, player.token).expect(200)).body)
+    .toEqual({ ...mine, revision: 4, preset: { ...ward, name: "Ward II" } });
+  await send("delete", path + scope, { revision: 4 }).expect(204);
   await send("get", path, undefined, player.token).expect(404);
-  expect((await send("get", `/effects/${fork.id}`).expect(200)).body).toEqual({
-    id: fork.id, revision: 1, origin: "personal", sharedHere: false, preset: { ...ward, name: "My ward" },
+  // The original is out of the reader's sight, so the copy no longer names it.
+  expect((await send("get", `/effects/${copy.id}`, undefined, reader.token).expect(200)).body).toEqual({
+    id: copy.id, revision: 1, origin: "homebrew", maker: { id: reader.user.id, name: reader.user.username }, preset: { ...ward, name: "My ward" },
   });
+});
+
+test("giving an effect to a character shows it to whoever runs that character, also when it is hidden", async () => {
+  const { send, gm, player, createEntity } = await createCompendium();
+  const friend = await createPlayer();
+  const campaign = await createCampaign(gm.user, { members: [player.user, friend.user] });
+  const other = await createCampaign(gm.user, { members: [player.user] });
+  const scope = `?campaignId=${campaign.id}`;
+  const [pc, outsider] = [(await createEntity("Bram", { role: "pc" })).templateId, (await createEntity("Seren", { role: "pc" })).templateId];
+  await asToken(createHttpAgent().put(`/api/campaigns/${campaign.id}/party/${pc}`), gm.token).expect(200);
+  await send("put", `/entities/${pc}/controllers`, { userIds: [player.user.id] }).expect(200);
+  const curse = (await send("post", "/effects" + scope, { name: "Whispering curse" }).expect(201)).body as LibraryEffect;
+  const official = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, {
+    importKey: "bane", importRevision: "v1", preset: { name: "Bane" } }));
+  await send("put", `/effects/${official}/visibility${scope}`, { revision: 1, scope: "campaign", hidden: true }).expect(200);
+  const give = (id: number, input: object) => send("put", `/effects/${id}/share${scope}`, input);
+
+  await give(curse.id, { revision: 1, campaign: false, characterIds: [outsider] }).expect(400);
+  await give(official, { revision: 2, campaign: true, characterIds: [pc] }).expect(400);
+  expect((await give(curse.id, { revision: 1, campaign: false, characterIds: [pc] }).expect(200)).body.sharing)
+    .toEqual({ campaign: false, characterIds: [pc] });
+  expect((await give(official, { revision: 2, characterIds: [pc] }).expect(200)).body).toMatchObject({
+    origin: "imported", gm: { hidden: true }, sharing: { characterIds: [pc] },
+  });
+
+  const names = async (path: string, token: string) =>
+    ((await send("get", path, undefined, token).expect(200)).body as { name: string }[]).map(row => row.name);
+  expect(await names("/effects/rows" + scope, player.token)).toEqual(["Whispering curse", "Bane"]);
+  expect(await names("/effects/rows" + scope, friend.token)).toEqual([]);
+  expect(await names(`/effects/rows?campaignId=${other.id}`, player.token)).toEqual(["Bane"]);
+  expect((await send("get", `/effects/suggestions/${pc}${scope}`, undefined, player.token).expect(200)).body)
+    .toMatchObject([{ effect: { id: curse.id, maker: { id: gm.user.id, name: gm.user.username, isGm: true } }, given: true, matchedSources: [] },
+      { effect: { id: official }, given: true }]);
+
+  // Another campaign's GM view names only its own party.
+  expect((await send("get", `/effects/${curse.id}?campaignId=${other.id}`).expect(200)).body.sharing)
+    .toEqual({ campaign: false, characterIds: [] });
+
+  await give(curse.id, { revision: 2, campaign: false, characterIds: [] }).expect(200);
+  await send("get", `/effects/${curse.id}${scope}`, undefined, player.token).expect(404);
+  await send("put", `/entities/${pc}/controllers`, { userIds: [] }).expect(200);
+  await send("get", `/effects/${official}${scope}`, undefined, player.token).expect(404);
 });
 
 test("a projected save after revocation preserves protected fields without leaking them to a reader or fork", async () => {
@@ -76,7 +134,7 @@ test("a projected save after revocation preserves protected fields without leaki
   const mine = (await send("post", "/effects" + scope, linked, player.token).expect(201)).body as LibraryEffect;
   expect(mine.preset).toEqual(linked);
   const path = `/effects/${mine.id}`;
-  await send("put", path + "/share" + scope, { revision: 1, shared: true }, player.token).expect(200);
+  await send("put", path + "/share" + scope, { revision: 1, campaign: true, characterIds: [] }).expect(200);
   const hide = (hidden: boolean) => send("put", `/items/${item.id}/visibility${scope}`, { scope: "campaign", hidden }).expect(200);
   await hide(true);
   await send("post", "/effects" + scope, linked, reader.token).expect(400);
@@ -92,7 +150,7 @@ test("a projected save after revocation preserves protected fields without leaki
   expect(saved.body.preset).toEqual({ ...projected, name: "Revised" });
   expect((await save({ name: "Stale" }).expect(409)).body).toMatchObject({ revision: 3 });
   expect((await send("get", "/effects" + scope, undefined, reader.token).expect(200)).body).toEqual([
-    { id: mine.id, revision: 3, origin: "shared", sourceLinks: [{ kind: "option", id: option.id }], preset: { ...projected, name: "Revised" } },
+    { id: mine.id, revision: 3, origin: "homebrew", maker: { id: player.user.id, name: player.user.username }, sourceLinks: [{ kind: "option", id: option.id }], preset: { ...projected, name: "Revised" } },
   ]);
   const fork = (await send("post", path + "/duplicate" + scope, { revision: 3 }, reader.token).expect(201)).body as LibraryEffect;
   await hide(false);
@@ -118,7 +176,7 @@ test("catalog writes require GM authority, respect availability and restore the 
   await send("post", "/effects" + scope, preset, player.token).expect(400);
   const read = () => send("get", path + scope, undefined, player.token);
   const sourceLinks = [{ kind: "entity", id: monster.templateId }];
-  expect((await read().expect(200)).body).toEqual({ id, revision: 1, origin: "builtIn", preset, sourceLinks });
+  expect((await read().expect(200)).body).toEqual({ id, revision: 1, origin: "imported", preset, sourceLinks });
   await send("put", path + scope, { revision: 1, patch: { name: "Player edit" } }, player.token).expect(404);
   await send("delete", path + scope, { revision: 1 }, player.token).expect(404);
   await send("post", path + "/reset" + scope, { revision: 1 }, player.token).expect(403);
@@ -141,12 +199,12 @@ test("catalog writes require GM authority, respect availability and restore the 
   await send("get", elsewhere).expect(404);
   await send("put", elsewhere, { revision: 6, patch: { name: "Other" } }).expect(404);
   await send("put", `/entities/${monster.templateId}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
-  expect((await read().expect(200)).body).toEqual({ id, revision: 6, origin: "builtIn", preset: { ...ward, sources: [] } });
+  expect((await read().expect(200)).body).toEqual({ id, revision: 6, origin: "imported", preset: { ...ward, sources: [] } });
   const list = async () => (await send("get", "/effects" + scope, undefined, player.token).expect(200)).body;
-  expect(await list()).toEqual([{ id, revision: 6, origin: "builtIn", preset: { ...ward, sources: [] } }]);
+  expect(await list()).toEqual([{ id, revision: 6, origin: "imported", preset: { ...ward, sources: [] } }]);
   expect((await send("get", path + scope).expect(200)).body.preset).toEqual(preset);
   await send("put", `/entities/${monster.templateId}/visibility${scope}`, { scope: "campaign", hidden: null }).expect(200);
-  const restored = { id, revision: 6, origin: "builtIn", preset, sourceLinks };
+  const restored = { id, revision: 6, origin: "imported", preset, sourceLinks };
   expect((await read().expect(200)).body).toEqual(restored);
   expect(await list()).toEqual([restored]);
 });
@@ -195,12 +253,12 @@ test("sharing the same GM preset in two campaigns never shares private spell acc
   const preset = { name: "Ward", description: "Rune details", sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] };
   const mine = (await send("post", "/effects" + scope, preset).expect(201)).body as LibraryEffect;
   const path = `/effects/${mine.id}`;
-  await send("put", path + "/share" + scope, { revision: 1, shared: true }).expect(200);
-  await send("put", path + "/share" + elsewhere, { revision: 2, shared: true }).expect(200);
+  await send("put", path + "/share" + scope, { revision: 1, campaign: true, characterIds: [] }).expect(200);
+  await send("put", path + "/share" + elsewhere, { revision: 2, campaign: true, characterIds: [] }).expect(200);
   expect((await send("get", path + scope, undefined, player.token).expect(200)).body.preset).toEqual(preset);
   expect((await send("get", path + elsewhere, undefined, player.token).expect(200)).body.preset).toEqual({ name: "Ward", sources: [] });
   await send("put", path + elsewhere, { revision: 3, patch: { sources: null } }).expect(400);
-  expect((await send("get", path + scope).expect(200)).body).toEqual({ ...mine, sharedHere: true, revision: 3 });
+  expect((await send("get", path + scope).expect(200)).body).toEqual({ ...mine, sharing: { campaign: true, characterIds: [] }, revision: 3 });
 });
 
 test("restoring a hidden source without changing the effect revision cannot erase links or variant references", async () => {
@@ -244,7 +302,7 @@ test("a list row carries the tracking of the base rules and of each variant, not
   const { send, player } = await createCompendium();
   const mine = (await send("post", "/effects", ward, player.token).expect(201)).body as LibraryEffect;
   expect((await send("get", "/effects/rows", undefined, player.token).expect(200)).body).toEqual([{
-    id: mine.id, origin: "personal", name: "Ward", category: "Magic", glyph: "shield", tint: "blue",
+    id: mine.id, origin: "homebrew", maker: { id: player.user.id, name: player.user.username }, name: "Ward", category: "Magic", glyph: "shield", tint: "blue",
     concentration: true, saves: true, timed: true, conditions: ["prone"],
     variants: [
       { name: "Brief", conditions: ["prone"] },

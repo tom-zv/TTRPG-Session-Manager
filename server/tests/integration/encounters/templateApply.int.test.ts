@@ -6,6 +6,9 @@ import { localEffectCandidate, type LibraryEffect } from "shared/DTO/effects/lib
 import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { RosterRequest, SaveRosterSelection } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import { leaveOut, type OmissionAnswer } from "shared/domain/encounters/dnd5e/combat/composition.js";
+import { linkedReserve, playVersion, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { currentSlot, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -399,4 +402,292 @@ test("Legacy definitions with invalid inherited rules cannot bypass the live gua
     expect(await host.prep.applyComposition(0, { id, revision: 1 })).toBe(false);
   }
   expect(await host.stored()).toEqual(before);
+});
+
+/** A captain with two turns, two hidden scouts who share one at 0, two hounds in reserve and a hero who rolls
+ * for one more scout. Two reminders read the same: one is linked to the hounds and one to the hero. */
+async function gatehouse() {
+  const base = await table();
+  const { scout, member, create, join, joinParty } = base;
+  const captain = await member("c", "Captain", "npc");
+  const hound = await member("h", "Hound");
+  const hero = await member("p", "Elara", "pc");
+  await joinParty(hero.templateId);
+  const host = await join(await create());
+  const at = (command: RosterRequest) => host.send(roster(host.state.version, command));
+  await host.prep.add(0, [
+    { templateId: captain.templateId, initiative: 22 },
+    { templateId: scout.templateId, quantity: 2, hidden: true, initiative: 0, group: { kind: "new", name: "Scouts" } },
+    { templateId: hound.templateId, quantity: 2, inReserve: true, group: { kind: "new", name: "Hounds" } },
+    { templateId: hero.templateId, inReserve: true, group: { kind: "new", name: "Escort" } },
+    { templateId: scout.templateId, inReserve: true, group: { kind: "same", pickIndex: 3 } },
+  ]);
+  await at({ type: "addTurn", instanceId: 0, initiative: 12 });
+  const remind = (memberIds: number[], entry: SlotId, round = 3) => host.send({ type: "schedule", values: { type: "create",
+    id: scheduleOf(host.state).nextId, plan: { text: "Bring them in?", round, repeat: false, count: null, side: "start",
+      link: { entry, name: "Patrol", memberIds } } } });
+  await remind([3, 4], "group:2");
+  await remind([5, 6], "group:3");
+  const selection = (ids: number[], more: Partial<SaveRosterSelection["selection"]> = {}): SaveRosterSelection["selection"] =>
+    ({ encounterId: host.id, expectedVersion: host.state.version, members: ids.map(instanceId => ({ instanceId, key: "m" + instanceId })), ...more });
+  return { ...base, captain, hound, hero, host, at, remind, selection };
+}
+
+test("Saving a template asks about everyone left out, then keeps both turns, a deliberate 0 and its planned reminders", async () => {
+  const { host, selection, send, save, scope } = await gatehouse();
+  const before = await host.stored();
+  const without = [0, 1, 2, 3, 4, 6];
+  const input: SaveRosterSelection = { kind: "template", name: "West Gate",
+    selection: selection(without, { includeInitiative: true, includeReminders: true }) };
+  const refused = async (more: Partial<SaveRosterSelection["selection"]>) =>
+    send("post", library + scope, { ...input, selection: { ...input.selection, ...more } }).expect(400);
+  await refused({});
+  await refused({ answers: { "turn:g3": "apart" } });
+  await refused({ answers: { "turn:g3": { rollerKey: "m5" }, "reminder:1": "keep" } });
+  expect((await send("get", library + scope).expect(200)).body).toEqual([]);
+  const saved = await save({ ...input, selection: { ...input.selection, answers: { "turn:g3": "apart", "reminder:1": "keep" } } });
+  expect(saved.members.map(({ key, groupKey, hidden, inReserve, initiative, extraTurn }) => [key, groupKey, hidden, inReserve, initiative, extraTurn])).toEqual([
+    ["m0", undefined, false, false, 22, { initiative: 12 }],
+    ["m1", "g1", true, false, undefined, undefined], ["m2", "g1", true, false, undefined, undefined],
+    ["m3", "g2", false, true, undefined, undefined], ["m4", "g2", false, true, undefined, undefined],
+    ["m6", undefined, false, true, undefined, undefined],
+  ]);
+  expect(saved.groups).toEqual([{ key: "g1", name: "Scouts", rollerKey: "m1", initiative: 0 }, { key: "g2", name: "Hounds", rollerKey: "m3" }]);
+  const plan = { text: "Bring them in?", round: 3, repeat: false, count: null, side: "start" };
+  expect(saved.reminders).toEqual([{ ...plan, link: ["m3", "m4"] }, { ...plan, link: ["m6"] }]);
+  expect((await send("get", library + scope).expect(200)).body).toEqual([saved]);
+  expect(await host.stored()).toEqual(before);
+  // Totals are blank unless chosen, and a squad takes no reminder.
+  const blank = await save({ kind: "squad", name: "West Gate", selection: selection([0, 1, 2]) });
+  expect(blank.members[0].extraTurn).toEqual({});
+  expect(blank.members[0].initiative).toBeUndefined();
+  expect(blank.groups![0].initiative).toBeUndefined();
+  expect(blank.reminders).toBeUndefined();
+  await send("post", library + scope, { kind: "squad", name: "No", selection: selection([3, 4], { includeReminders: true,
+    answers: { "reminder:1": "drop" } }) }).expect(400);
+});
+
+test("A total entered for a hero stays behind with them, also from the Grave, and a reminder keeps whoever of its entry stays", async () => {
+  const { member, scout, save, create, join } = await table();
+  const hero = await member("p", "Elara", "pc");
+  const host = await join(await create());
+  await host.prep.add(0, [
+    { templateId: hero.templateId, group: { kind: "new", name: "Escort" } }, { templateId: scout.templateId, quantity: 2, group: { kind: "same", pickIndex: 0 } },
+    { templateId: scout.templateId, quantity: 4, inReserve: true, group: { kind: "new", name: "Pack" } },
+  ]);
+  await host.send(roster(1, { type: "initiative", instanceId: 0, initiative: 18 }));
+  await host.send({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Now", round: 2, repeat: false, count: null, side: "start",
+    link: { entry: "group:2", name: "Pack", memberIds: [3, 4, 5, 6] } } } });
+  const saveWith = async (answer: OmissionAnswer) => save({ kind: "template", name: "Gate", selection: { encounterId: host.id, expectedVersion: host.state.version,
+    members: [1, 2, 3, 4, 6].map(instanceId => ({ instanceId, key: "m" + instanceId })), includeInitiative: true, includeReminders: true,
+    answers: { "turn:g1": answer, "turn:g2": { rollerKey: "m3" }, "reminder:0": "keep" } } });
+  const totals = ({ members, groups = [] }: EncounterComposition) => [...members, ...groups].flatMap(({ initiative }) => initiative ?? []);
+  const saved = await saveWith("apart");
+  expect(totals(saved)).toEqual([]);
+  expect(saved.reminders?.[0].link).toEqual(["m3", "m4", "m6"]);
+  await host.start();
+  await host.send({ type: "moveToGrave", values: { targetId: 0 } });
+  expect((await host.stored()).roster.groups[0]).toMatchObject({ memberIds: [0, 1, 2], initiative: 18, initiativeEntered: true });
+  expect(totals(await saveWith("apart"))).toEqual([]);
+  expect(totals(await saveWith({ rollerKey: "m1" }))).toEqual([]);
+
+  const there = await join(await create());
+  await there.prep.add(0, [{ templateId: scout.templateId, quantity: 3 }]);
+  expect(await there.prep.applyComposition(1, saved)).toBe(true);
+  const board = await there.stored();
+  expect(scheduleOf(board).reminders).toMatchObject([{ link: { name: "Pack", memberIds: [5, 6, 7] } }]);
+  expect(linkedReserve(board, scheduleOf(board).reminders[0].link!)).toMatchObject({ waiting: [5, 6, 7], total: 3 });
+});
+
+test("A stored second turn or reminder that no board could take is refused, and older entries stay as they are", async () => {
+  const { scout, member, squad, save, send, scope } = await table();
+  const hero = await member("p", "Elara", "pc");
+  const old = await save({ ...squad, members: [scout, { ...hero, initiative: 14 }] });
+  const url = `${library}/${old.id}${scope}`;
+  const plan = { text: "Now", round: 1, repeat: false, count: 20, side: "end" };
+  for (const patch of [
+    { reminders: [plan] },
+    { members: [{ ...scout, extraTurn: { initiative: "roll" } }] }, { members: [{ ...scout, extraTurn: { initiative: 3, spent: true } }] },
+    { members: [{ ...hero, extraTurn: { initiative: 3 } }] },
+    { members: [{ ...scout, groupKey: "g", extraTurn: {} }], groups: [{ key: "g", name: "Pair", rollerKey: "a" }] },
+  ]) await send("put", url, { revision: 1, patch }).expect(400);
+  for (const reminder of [{ ...plan, id: 1 }, { ...plan, link: ["gone"] }, { ...plan, link: [] }, { ...plan, round: 0 }, { ...plan, text: " " }]) {
+    await send("post", library + scope, { ...squad, kind: "template", reminders: [reminder] }).expect(400);
+  }
+  expect((await send("get", url).expect(200)).body).toEqual(old);
+  await send("put", url, { revision: 1, patch: { name: "Renamed" } }).expect(200);
+  expect((await send("get", url).expect(200)).body).toEqual({ ...old, name: "Renamed", revision: 2 });
+});
+
+test("Each use of a template is its own: fresh turns, entries and reminders, and one version that open work must notice", async () => {
+  const { host, selection, save, create, join } = await gatehouse();
+  const answers = { "turn:g3": "apart", "reminder:1": "keep" } as const;
+  const saved = await save({ kind: "template", name: "West Gate",
+    selection: selection([0, 1, 2, 3, 4, 6], { includeInitiative: true, includeReminders: true, answers }) });
+  const next = await join(await create());
+  expect(await next.prep.applyComposition(0, saved)).toBe(true);
+  // A private edit of the GM lowers nothing that the second use then counts.
+  await next.send({ type: "schedule", values: { type: "create", id: 3,
+    plan: { text: "Own", round: 1, repeat: false, count: null, side: "start" } } });
+  const once = await next.stored();
+  expect(await next.prep.applyComposition(2, saved)).toBe(true);
+  const board = await next.stored();
+  expect(board.version).toBe(3);
+  expect(playVersion(board) - playVersion(once)).toBe(1);
+  expect(board.roster.extraTurns).toMatchObject([0, 6].map(instanceId => ({ instanceId, initiative: 12, initiativeEntered: true })));
+  expect(board.roster.groups.map(({ id, memberIds, initiative, initiativeEntered }) => [id, memberIds, initiative, initiativeEntered])).toEqual([
+    [1, [1, 2], 0, true], [2, [3, 4], 0, false], [3, [7, 8], 0, true], [4, [9, 10], 0, false],
+  ]);
+  const { reminders, due, done, edits } = scheduleOf(board);
+  expect(reminders.map(({ id, revision, text, link }) => [id, revision, text, link])).toEqual([
+    [1, 1, "Bring them in?", { entry: "group:2", name: "Hounds", memberIds: [3, 4] }], [2, 1, "Bring them in?", { entry: "actor:5", name: "Scout 3", memberIds: [5] }],
+    [3, 1, "Own", undefined],
+    [4, 1, "Bring them in?", { entry: "group:4", name: "Hounds", memberIds: [9, 10] }], [5, 1, "Bring them in?", { entry: "actor:11", name: "Scout 6", memberIds: [11] }],
+  ]);
+  expect([due, done, edits]).toEqual([[], [], 1]);
+  expect(reminders.flatMap(({ link }) => link ? linkedReserve(board, link).status : [])).toEqual(Array(4).fill("waiting"));
+  // Changing the source later reaches neither copy.
+  await host.send({ type: "schedule", values: { type: "stop", id: 1, revision: 1 } });
+  expect(await next.stored()).toEqual(board);
+  // The run that players read about starts after them: no record of it holds a reminder.
+  await next.start();
+  const run = await next.journal();
+  expect(run).toHaveLength(1);
+  expect(run[0].appliedEvents.map(({ type }) => type)).not.toContain("remindersPlanned");
+  expect(JSON.stringify(run)).not.toContain("Bring them in");
+});
+
+test("A template that would overfill the schedule adds nothing at all", async () => {
+  const { squad, scout, save, create, join } = await table();
+  const plan = { text: "Now", round: 1, repeat: false, count: null, side: "start" } as const;
+  const saved = await save({ ...squad, members: [scout], kind: "template", reminders: Array.from({ length: 101 }, () => plan) });
+  const host = await join(await create());
+  expect(await host.prep.applyComposition(0, saved)).toBe(true);
+  const before = await host.stored();
+  expect(await host.prep.applyComposition(1, saved)).toBe(false);
+  expect(await host.stored()).toEqual(before);
+});
+
+test("In a running fight a template brings both turns and no reminder, and Undo and Redo around other work restore just that", async () => {
+  const { scout, member, squad, save, create, join } = await table();
+  const captain = await member("c", "Captain", "npc");
+  const wolf = await member("w", "Wolf");
+  const saved = await save({ ...squad, kind: "template", members: [{ ...captain, initiative: 5, extraTurn: { initiative: 25 } }, wolf],
+    reminders: [{ text: "ZZ-secret", round: 2, repeat: false, count: null, side: "start", link: ["w"] }] });
+  const host = await join(await create());
+  await host.prep.add(0, [{ templateId: scout.templateId, initiative: 10 }]);
+  await host.send({ type: "schedule", values: { type: "create", id: 1,
+    plan: { text: "Own", round: 4, repeat: false, count: null, side: "start" } } });
+  await host.start();
+  expect(await host.prep.applyComposition(3, saved)).toBe(true);
+  const added = await host.stored();
+  expect(added.roster.extraTurns).toMatchObject([{ instanceId: 1, initiative: 25, initiativeEntered: true }]);
+  expect(currentSlot(added)?.memberIds).toEqual([0]);
+  expect(scheduleOf(added).reminders.map(({ text }) => text)).toEqual(["Own"]);
+  await host.send(damage(0, 3));
+  await host.send({ type: "schedule", values: { type: "edit", id: 1, revision: 1,
+    plan: { text: "Own, later", round: 5, repeat: false, count: null, side: "start" } } });
+  await host.correct(4);
+  const undone = await host.stored();
+  expect(undone.entityStates.map(({ instanceId, currentHp }) => [instanceId, currentHp])).toEqual([[0, added.entityStates[0].currentHp - 3]]);
+  expect(undone.roster.extraTurns).toBeUndefined();
+  expect(scheduleOf(undone).reminders).toMatchObject([{ text: "Own, later" }]);
+  await host.send(damage(0, 1));
+  await host.correct(4);
+  const redone = await host.stored();
+  expect(redone.roster).toEqual(added.roster);
+  expect(redone.entityStates.slice(1)).toEqual(added.entityStates.slice(1));
+  expect(redone.entityStates[0].currentHp).toBe(added.entityStates[0].currentHp - 4);
+  expect(scheduleOf(redone).reminders).toMatchObject([{ text: "Own, later" }]);
+  // The template's own reminder is in no record of the run.
+  const run = await host.journal();
+  expect(run[1].appliedEvents.some(({ type }) => type === "remindersPlanned")).toBe(false);
+  expect(JSON.stringify(run)).not.toContain("ZZ-secret");
+});
+
+test("Added to an emptied fight, a combatant with two turns begins at its higher one, once", async () => {
+  const { scout, squad, member, create, join, save } = await table();
+  const captain = await member("c", "Captain", "npc");
+  const saved = await save({ ...squad, members: [scout, { ...captain, initiative: 5, extraTurn: { initiative: 25 } }] });
+  const host = await join(await create());
+  await host.prep.add(0, [{ templateId: scout.templateId, initiative: 30 }]);
+  await host.start();
+  await asOlderServer(() => host.send(roster(2, { type: "park", memberIds: [0] })));
+  const { turnGeneration, currentRound } = await host.stored();
+  expect(await host.prep.applyComposition(3, saved)).toBe(true);
+  const board = await host.stored();
+  expect(currentSlot(board)?.id).toBe("extra:2");
+  expect([board.turnGeneration, board.currentRound]).toEqual([turnGeneration + 1, currentRound]);
+  expect(board.roster.schedule.remaining).toEqual(["actor:2", "actor:1"]);
+  // The second turn opened it, so an Undo of what that start was read from waits for this addition.
+  const action = (await host.journal()).at(-1)!;
+  expect(action.appliedEvents.map(({ type, values }) => type === "rosterChange" && "type" in values && values.type)).toEqual(["add", "add", "addTurn"]);
+  expect(action.readKeys).toEqual(expect.arrayContaining(["settings:automation", "reaction:2", "linkEdit:timing:2:start"]));
+});
+
+test("A named player character already on the board stops the use, wherever they are, and leaving them out opens it again", async () => {
+  const { hero, scout, selection, save, send, create, join, scope } = await gatehouse();
+  const effects: StartingEffect[] = [{ type: "manual", name: "Bless", source: { key: "m5" }, targets: [{ key: "m0" }] }];
+  // The hero rolls for a shared turn, blesses the captain and is who a reminder is about.
+  const saved = await save({ kind: "template", name: "With Elara", effects,
+    selection: selection([0, 1, 2, 3, 4, 5, 6], { includeReminders: true }) });
+  expect(saved.groups?.[2]).toMatchObject({ rollerKey: "m5" });
+  const places: { add: { hidden?: boolean; inReserve?: boolean }; bury?: true }[] = [{ add: {} }, { add: { hidden: true } }, { add: { inReserve: true } }, { add: {}, bury: true }];
+  for (const { add, bury } of places) {
+    const there = await join(await create());
+    // Reviewed on the empty board, then the hero arrives.
+    await there.prep.add(0, [{ templateId: hero.templateId, ...add }, { templateId: scout.templateId }]);
+    expect(await there.prep.applyComposition(0, saved)).toBe(false);
+    if (bury) {
+      await there.start();
+      await there.send({ type: "moveToGrave", values: { targetId: 0 } });
+    }
+    const before = await there.stored();
+    expect(await there.prep.applyComposition(before.version, saved)).toBe(false);
+    expect(await there.stored()).toEqual(before);
+  }
+  const { members, groups, reminders } = saved;
+  const patch = leaveOut({ members, groups, reminders, effects }, new Set(["m5"]),
+    { "turn:g3": { rollerKey: "m6" }, "effect:0": "keep", "reminder:1": "drop" })!;
+  const edited = (await send("put", `${library}/${saved.id}${scope}`, { revision: 1, patch }).expect(200)).body as EncounterComposition;
+  const there = await join(await create());
+  await there.prep.add(0, [{ templateId: hero.templateId }]);
+  expect(await there.prep.applyComposition(1, edited)).toBe(true);
+  const board = await there.stored();
+  expect(board.roster.groups.at(-1)).toMatchObject({ name: "Escort", memberIds: [6], rollerId: 6 });
+  expect(board.effects!.applications).toMatchObject([{ source: "manual", recipients: [{ instanceId: 1 }] }]);
+  expect(scheduleOf(board).reminders).toMatchObject([{ link: { memberIds: [4, 5] } }]);
+});
+
+test("Twice saved, applied and revealed, an old automatic scout keeps its icon and starts disguised again", async () => {
+  const { scout: { templateId }, create, join, save } = await table();
+  const id = await create();
+  await snapshots.saveSnapshot(id, encounterState([
+    encounterEntity(0, { templateId, displayName: "Scout 1", hidden: true }),
+    encounterEntity(1, { templateId, displayName: "Scout 2", publicIdentity: { disguised: true, icon: "tent" } }),
+    encounterEntity(2, { templateId, displayName: "Scout 3", displayNameSource: "explicit" }),
+  ], { id, phase: "setup" }));
+  const profiles = new Map([[templateId, { name: "Scout", role: "creature" as const }]]);
+  let from = id, ids = [0, 1, 2];
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const { version } = (await snapshots.getSnapshot(from))!;
+    const saved = await save({ kind: "squad", name: "Scouts", selection: { encounterId: from, expectedVersion: version,
+      members: ids.map((instanceId, index) => ({ instanceId, key: "k" + index })) } });
+    expect(saved.members.map(({ displayName, icon, disguised }) => [displayName, icon, disguised]))
+      .toEqual([[undefined, undefined, true], [undefined, "tent", true], ["Scout 3", undefined, undefined]]);
+    const host = await join(await create());
+    expect(await host.prep.applyComposition(0, saved)).toBe(true);
+    const seen = () => [...publicIdentities(host.state.entityStates, profiles)].map(([, { name, disguised, art }]) => [name, disguised, art.kind]);
+    const reveal = (instanceId: number, edit: { disguised?: false; hidden?: boolean }) => host.send(edit.hidden === undefined
+      ? roster(host.state.version, { type: "identity", instanceId, disguised: false })
+      : { type: "setHidden", values: { targetId: instanceId, hidden: edit.hidden } });
+    expect(seen()).toEqual([["Scout", true, "icon"], ["Scout 3", true, "token"]]);
+    await reveal(1, { disguised: false });
+    expect(seen()[0]).toEqual(["Scout", false, "template"]);
+    // Numbers stay close together, and the typed "Scout 3" as typed.
+    await reveal(0, { hidden: false });
+    expect(seen()).toEqual([["Scout 1", true, "token"], ["Scout 2", false, "template"], ["Scout 3", true, "token"]]);
+    await reveal(0, { hidden: true });
+    from = host.id;
+  }
 });

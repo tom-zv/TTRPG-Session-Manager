@@ -81,7 +81,7 @@ test("copy uses all eight applied leaves while a live reveal stays staged until 
   expect(preview()).toHaveTextContent("HP 8/20");
   await user.click(button("Campaign defaults"));
   await screen.findByRole("button", { name: "Hidden" });
-  expect(preview().textContent).toBe("Player previewScout");
+  expect(preview().textContent).toBe("Player preview17Scout");
   await user.click(button("Copy from this encounter"));
   expect(button("Status")).toHaveAttribute("aria-pressed", "true");
   await user.click(button("Revert"));

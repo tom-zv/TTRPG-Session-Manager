@@ -5,7 +5,7 @@ import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
 import type { ArrivalPlace, DeparturePlace, TurnToken } from "../combat/rosterTypes.js";
-import type { ReminderAnswer, RemindersDue, ScheduleCommand } from "../combat/encounterSchedule.js";
+import type { ReminderAnswer, ReminderPlan, RemindersDue, ScheduleCommand } from "../combat/encounterSchedule.js";
 import type { DamageRequest } from "../combat/damageRequest.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
@@ -90,6 +90,8 @@ export type DnD5eEncounterEvent =
   | GlobalEventBase<'advanceTurn', TurnAdvance>
   /** The GM's private schedule. */
   | GlobalEventBase<'schedule', ScheduleCommand>
+  // Replay only. What an encounter template planned, in the operation that adds its combatants.
+  | GlobalEventBase<'remindersPlanned', { plans: ReminderPlan[] }>
   // Replay only. Follows the turn start that passed them, in the same operation.
   | GlobalEventBase<'remindersDue', RemindersDue>
   // Replay only, including operations recorded before turn guards.

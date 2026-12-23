@@ -6,6 +6,7 @@ import { outsideFeatureId, pcFeatureAwardLevel, pcWithMovedOutsidePicks, pcWitho
 import { initialPcPlayState } from "../pcSheet.js";
 import { classRecords } from "../testSupport.js";
 import { applyAcquireLines } from "./apply.js";
+import { pcAcquireChoices } from "./choices.js";
 import { classOf, entity, gains, ID, option, withClass } from "./fixtures.testSupport.js";
 import { pcIsChosenTrait } from "./originPackage.js";
 import { pcBuildOrigin } from "./origins.js";
@@ -298,6 +299,13 @@ describe("a family pick inside a feat or option", () => {
     expect(plan(lessons, answer, { ...tough, placement: { campaignId: 1, hidden: true } })).toEqual([]);
     expect(plan(lessons, answer, { ...tough, families: ["G"] })).toEqual([]);
     expect(plan(lessons, answer, { ...tough, kind: "optionalFeature" })).toEqual([]);
+  });
+
+  test("an invocation asks its casting ability outside a class, and not where the class gives it", () => {
+    const casting = { kind: "ability" as const, key: "invocation-ability", label: "Spellcasting ability", count: 1, context: "spellcasting" as const, values: [{ value: "int", label: "Intelligence" }] };
+    const shadows = option(63, "optionalFeature", "Armor of Shadows", { families: ["EI"], choices: [casting] });
+    const asked = (context: { classId?: PcClassId }) => pcAcquireChoices(shadows, { build: start(), characterLevel: 3, ...context }).map(choice => choice.key);
+    expect([asked({}), asked({ classId: ID })]).toEqual([["invocation-ability"], []]);
   });
 
   test("a class feature's pick of a feat stays its answer", () => {

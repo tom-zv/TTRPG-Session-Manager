@@ -55,6 +55,8 @@ import { useQuickSheetDock } from "./QuickSheet/useQuickSheetDock.js";
 export type LiveEncounterProps = {
   selection?: PlayerSelectionState;
   includeParty?: boolean;
+  /** The GM just created this encounter from the library. Calling it gives up the permission to send its setup. */
+  onLibraryArrival?: () => void;
   onJoined?: () => void;
   system: SystemType;
   /** The campaign the encounter was opened in; its details are read from that campaign. */

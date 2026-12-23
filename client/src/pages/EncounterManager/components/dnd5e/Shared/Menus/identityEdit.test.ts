@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { planIdentity } from "./identityEdit.js";
+import { planIdentity, previewIdentity, startingIcon } from "./identityEdit.js";
 
 const copy = (patch: Partial<DnD5eEntity> = {}): DnD5eEntity => ({
   ...entity({ instanceId: 3, copyNumber: 3, displayName: "Mimic 3", displayNameSource: "automatic" }),
@@ -62,4 +62,22 @@ test("a reused copy disguised under its automatic name can be revealed", () => {
   expect(planIdentity(reused, { name: "Mimic 3", keepName: true, disguised: false })).toMatchObject({
     edit: { disguised: false }, revealing: true,
   });
+});
+
+test("a first public name after a reveal starts with the plain token in the form too, and an icon picked for it is sent", () => {
+  const revealed = copy({ publicIdentity: { disguised: false, icon: "tent" } });
+  const basis = { entities: [revealed], lastCopyNumber: { [revealed.templateId]: 3 } };
+  const art = (icon?: string) => {
+    const { edit } = planIdentity(revealed, { name: "Crate", keepName: true, icon });
+    const shown = previewIdentity(basis, revealed, edit);
+    return shown?.visible && shown.identity.art;
+  };
+  expect(startingIcon(revealed)).toBeNull();
+  expect(art()).toEqual({ kind: "token" });
+  expect(planIdentity(revealed, { name: "Crate", keepName: true, icon: "tent" }).edit).toEqual({ name: "Crate", icon: "tent" });
+  expect(art("tent")).toEqual({ kind: "icon", icon: "tent" });
+  // One that is still disguised keeps its icon, so picking that one again changes nothing.
+  const disguised = copy({ publicIdentity: { disguised: true, icon: "tent" } });
+  expect(startingIcon(disguised)).toBe("tent");
+  expect(planIdentity(disguised, { name: "Crate", keepName: true, icon: "tent" }).edit).toEqual({ name: "Crate" });
 });

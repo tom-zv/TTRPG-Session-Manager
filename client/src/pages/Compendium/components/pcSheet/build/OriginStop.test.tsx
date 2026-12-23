@@ -350,6 +350,32 @@ test("a refused acquire line is marked, every other answer stays, and the next C
   expect(recorder.saves[1].build.originScores).toEqual({ method: "array", base: ARRAY_BASE });
 });
 
+test("a background whose printed feat is not available says so in its row, answered and asking nothing, until the feat is held", async () => {
+  const user = userEvent.setup();
+  const NOTICE = "Choose a feat: none of its options is available here";
+  const spacer: PcCatalogOptionDetail = {
+    id: 94, kind: "background", name: "Wildspacer", source: "AAG", origin: "imported", edition: "2014", sections: [{ text: "You know the void." }],
+    metadata: {}, choices: [], references: [], unavailableFeat: true,
+  };
+  const held = own(reprojectSheet(runeguardTamsin, {
+    build: { ...runeguardTamsin.build, background: { name: spacer.name, catalogId: spacer.id, choices: [] }, species: undefined },
+  }));
+  const shown = renderOrigin({ sheet: held }, undefined, [spacer]);
+  expect(row(shown.stop, "Background").getByText(NOTICE)).toBeVisible();
+  expect(shown.stop.getByRole("button", { name: "Background" })).toHaveAccessibleDescription(`Done Wildspacer ${NOTICE}`);
+  expect(shown.stop.getAllByText(NOTICE)).toHaveLength(1);
+  shown.unmount();
+
+  const linked = renderOrigin({ sheet: { ...held, featureCatalog: { [spacer.id]: { kind: "background", origin: "imported", grantedFeatsHeld: true } } } }, undefined, [spacer]);
+  expect(row(linked.stop, "Background").getByText("Wildspacer")).toBeVisible();
+  expect(linked.stop.queryByText(NOTICE)).not.toBeInTheDocument();
+  linked.unmount();
+
+  const { stop } = renderOrigin({}, undefined, [spacer]);
+  await choose(user, stop, "Background", "Wildspacer");
+  expect(row(stop, "Background").getByText(NOTICE)).toBeVisible();
+});
+
 test("a character's background and species are answered without a Change button; only an open decision has a chooser", async () => {
   const sheet = own(reprojectSheet(runeguardTamsin, {
     build: { ...runeguardTamsin.build, background: { name: "Acolyte", catalogId: CATALOG_IDS.acolyte, choices: [] }, species: undefined },

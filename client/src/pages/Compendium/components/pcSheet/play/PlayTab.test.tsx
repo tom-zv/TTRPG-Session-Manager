@@ -970,3 +970,134 @@ describe("Combat recovery", () => {
     expect(screen.queryByRole("region", { name: source.name })).not.toBeInTheDocument();
   });
 });
+
+describe("Attacks per action and the pact weapon", () => {
+  const marked = (id: string, name: string, mark: string): PcFeature =>
+    ({ id: id as PcFeatureId, name, category: "class", classId: nerisVoss.build.classes[0].id, source: { name, applied: [mark] }, choices: [], paragraphs: [] });
+  const extra = marked("extra-attack", "Extra Attack", "effect.attacks=2");
+  const thirsting = marked("thirsting-blade", "Thirsting Blade", "effect.pactAttacks=3");
+  const club = { ...nerisVoss.build.attacks.find(attack => attack.name === "Dagger")!, id: "attack-club" as PcAttackId, name: "Club" };
+  const holding = (...features: PcFeature[]) => reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, features: [...nerisVoss.build.features, ...features], attacks: [...nerisVoss.build.attacks, club] } });
+  const heading = () => within(region("Actions")).getByRole("heading", { name: /^Action\b/ });
+  const rowOf = (name: string) => within(region("Actions")).getByRole("button", { name }).closest("li")!;
+  const toggle = () => screen.queryByRole("checkbox", { name: "Pact weapon" });
+
+  test.each(["full", "quick"] as const)("the Action heading of the %s sheet says 2 attacks, and nothing at one", variant => {
+    const { unmount } = renderSheet(<PlayTab layout="compact" variant={variant} />, { sheet: holding(extra) });
+    expect(heading()).toHaveTextContent(/^Action 2 attacks$/);
+    unmount();
+    renderSheet(<PlayTab layout="compact" variant={variant} />, { sheet: holding() });
+    expect(heading()).toHaveTextContent(/^Action$/);
+  });
+
+  test("marking a weapon shows its own number, marking another moves it, and clearing the mark leaves no trace", async () => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet: holding(extra, thirsting) });
+    const press = async (name: string) => {
+      await user.click(within(region("Actions")).getByRole("button", { name }));
+      await user.click(toggle()!);
+      await user.keyboard("{Escape}");
+    };
+    await press("Dagger");
+    await waitFor(() => expect(rowOf("Dagger")).toHaveTextContent("3 attacks"));
+    expect(heading()).toHaveTextContent("2 attacks");
+    await press("Club");
+    await waitFor(() => expect(rowOf("Club")).toHaveTextContent("3 attacks"));
+    expect(rowOf("Dagger")).not.toHaveTextContent("3 attacks");
+    await press("Club");
+    await waitFor(() => expect(rowOf("Club")).not.toHaveTextContent("3 attacks"));
+    expect(recorder.saves.map(({ build }) => build.pactWeaponId)).toEqual(["attack-dagger", "attack-club", undefined]);
+    expect(recorder.saves[2].build).toEqual(holding(extra, thirsting).build);
+  });
+
+  test("the toggle needs the invocation, permission to edit the build and an attack that is no spell", async () => {
+    const user = userEvent.setup();
+    const open = async (sheet: PcSheet, name: string) => {
+      const { unmount } = renderSheet(<PlayTab layout="wide" />, { sheet });
+      await user.click(within(region("Actions")).getByRole("button", { name }));
+      const shown = toggle() !== null;
+      unmount();
+      return shown;
+    };
+    expect(await open(holding(extra, thirsting), "Dagger")).toBe(true);
+    expect(await open(holding(extra), "Dagger")).toBe(false);
+    expect(await open(holding(extra, thirsting), "Eldritch Blast")).toBe(false);
+    const sheet = holding(extra, thirsting);
+    expect(await open({ ...sheet, context: readOnlyContext() }, "Dagger")).toBe(false);
+  });
+
+  test.each([["put away, not marked", false, false, false], ["put away, marked", false, true, true], ["equipped", true, false, true]])(
+    "an item's attack, %s: whether the toggle is offered", async (_when, equipped, isMarked, offered) => {
+      const user = userEvent.setup();
+      const id = "item:row-club" as PcAttackId;
+      const { build } = holding(extra, thirsting);
+      const base = reprojectSheet(nerisVoss, { build: { ...build, attacks: [{ ...club, id }], ...(isMarked ? { pactWeaponId: id } : {}) } });
+      renderSheet(<PlayTab layout="wide" />, { sheet: { ...base, inventory: { ...base.inventory, items: [{ rowId: "row-club", name: "Club", quantity: 1, equipped }] } } });
+      await user.click(within(region("Actions")).getByRole("button", { name: "Club" }));
+      expect(toggle() !== null).toBe(offered);
+    });
+});
+
+describe("Converting spell slots and points", () => {
+  const poolId = "sorcery" as PcManualPoolId;
+  const classId = NERIS_IDS.wizard;
+  const source = { name: "Font of Magic", applied: ["effect.slotConversion=sorcery-points:create:2,3@4,5@5"] };
+  // Four levels of the class, level 1 slots 3 of 4 and level 2 slots 1 of 3 left, and 1 of 4 points spent.
+  const sheet = reprojectSheet(nerisVoss, {
+    build: { ...nerisVoss.build,
+      features: [...nerisVoss.build.features, { id: "font" as PcFeatureId, name: source.name, source, classId, category: "class", choices: [], paragraphs: [] }],
+      pools: [...nerisVoss.build.pools, { id: poolId, source, label: "Sorcery Points", capacity: 4, resourceKey: "sorcery-points",
+        scaling: { kind: "fixed", amount: 4, classId }, recovery: [{ on: "long", kind: "all" }] }] },
+    play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [poolId]: 1 } },
+  });
+  const trigger = () => screen.getByRole("button", { name: "Convert Sorcery Points and spell slots" });
+  const popup = () => screen.getByRole("dialog", { name: "Convert Sorcery Points" });
+
+  test.each(["full", "quick"] as const)("the %s sheet offers what each conversion gives and costs, and sends one command", async variant => {
+    const user = userEvent.setup();
+    const { recorder } = renderSheet(<PlayTab layout="compact" variant={variant} />, { sheet });
+    await user.click(trigger());
+    const points = within(popup()).getByRole("group", { name: "Spell slot to points" });
+    const slots = within(popup()).getByRole("group", { name: "Points to spell slot" });
+    // One point is missing, so every slot gives one, and a level 1 slot gives it without waste.
+    expect(within(points).getAllByRole("button").map(button => button.textContent)).toEqual([
+      expect.stringMatching(/^Pact Magic slot, .*\+1 point$/), expect.stringMatching(/^Level 1 slot, .*\+1 point$/), expect.stringMatching(/^Level 2 slot, .*\+1 point \(maximum\)$/),
+    ]);
+    expect(within(slots).getAllByRole("button").map(button => button.textContent)).toEqual(["Extra level 1 slot −2 points", "Extra level 2 slot −3 points"]);
+    expect(popup()).toHaveTextContent("An extra slot ends on a Long Rest.");
+    await user.click(within(slots).getByRole("button", { name: /Extra level 1 slot/ }));
+    expect(recorder.runs).toEqual([{ kind: "convertSlot", poolId, slotPoolId: "slot:1", gain: "slot", expected: { build: 3, play: 12 } }]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger()).toHaveFocus();
+    // Too few points are left for another slot; 3 are missing now.
+    await user.click(trigger());
+    expect(within(popup()).queryByRole("group", { name: "Points to spell slot" })).not.toBeInTheDocument();
+    expect(within(popup()).getByRole("button", { name: /Level 2 slot/ })).toHaveTextContent("+2 points");
+  });
+
+  test("full points say why no slot is offered for them", async () => {
+    const user = userEvent.setup();
+    renderSheet(<PlayTab layout="wide" />, { sheet: reprojectSheet(sheet, { play: { ...sheet.play, spent: { ...sheet.play.spent, [poolId]: 0 } } }) });
+    await user.click(trigger());
+    expect(popup()).toHaveTextContent("Already full, so a slot would give no points.");
+    expect(within(popup()).queryByRole("group", { name: "Spell slot to points" })).not.toBeInTheDocument();
+  });
+
+  test("a refused conversion stays open and says the current counts", async () => {
+    const user = userEvent.setup();
+    const elsewhere = reprojectSheet(sheet, { play: { ...sheet.play, spent: { ...sheet.play.spent, [poolId]: 4 } }, revisions: { ...sheet.revisions, play: 13 } });
+    renderSheet(<PlayTab layout="wide" />, { sheet, run: () => ({ kind: "conflict", sheet: elsewhere, reason: "The character has changed." }) });
+    await user.click(trigger());
+    await user.click(within(popup()).getByRole("button", { name: /Extra level 1 slot/ }));
+    expect(await within(popup()).findByText(/changed elsewhere/i)).toHaveTextContent(/Sorcery Points/);
+  });
+
+  test.each<[string, PcSheet]>([
+    ["the feature", reprojectSheet(sheet, { build: { ...sheet.build, features: nerisVoss.build.features } })],
+    ["the right to spend", reprojectSheet(sheet, { context: readOnlyContext() })],
+  ])("without %s there is no such button", (_, without) => {
+    renderSheet(<PlayTab layout="wide" />, { sheet: without });
+    expect(screen.getAllByText("Sorcery Points").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /Convert/ })).not.toBeInTheDocument();
+  });
+});

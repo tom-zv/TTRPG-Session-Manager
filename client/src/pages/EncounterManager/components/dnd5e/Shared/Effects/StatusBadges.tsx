@@ -7,7 +7,7 @@ import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { EffectIcon } from "src/pages/Compendium/components/effects/EffectEditor.js";
+import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
 import { describe, references, StatusDetails } from "./StatusDetails.js";
 import details from "./StatusDetails.module.css";
 import { memberLabel, shownEffectName, EffectBoard, type useEffectPicker } from "./useEffectPicker.js";

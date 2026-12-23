@@ -1,40 +1,77 @@
 import { createPortal } from "react-dom";
-import { FiBook } from "react-icons/fi";
-import { encounterNameError } from "src/pages/EncounterManager/encounterName.js";
-import { useLayoutEffect, useRef, useState } from "react";
+import { FiBook, FiBookOpen, FiChevronRight, FiUsers } from "react-icons/fi";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { CompositionDefinition, CompositionMember, EncounterComposition, StartingEffect } from "shared/DTO/encounterLibrary.js";
-import type { LibraryEffect } from "shared/DTO/effects/library.js";
-import type { EffectOverrides, EffectRules } from "shared/DTO/effects/types.js";
+import type { CompositionDefinition, EncounterComposition } from "shared/DTO/encounterLibrary.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
-import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
-import { rollNpcInitiative, rollPrepHp } from "shared/domain/encounters/dnd5e/combat/prep.js";
-import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
+import { additionArrived } from "shared/domain/encounters/dnd5e/combat/composition.js";
+import { playVersion, SCHEDULE_LIMITS, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { Button } from "src/components/Button/Button.js";
 import { readAgain } from "src/api/query/useCampaignQueries.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
-import { useEffects } from "src/pages/Compendium/api/query/useEffectQueries.js";
-import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
-import { useLibrary, useLibraryWrite, usePendingComposition } from "src/pages/EncounterManager/api/dnd5e/encounters/libraryApi.js";
+import { useStableCallback } from "src/hooks/useStableCallback.js";
+import { LibraryRefusal, useLibrary, useLibraryWrite, usePendingComposition, type LibraryWrite } from "src/pages/EncounterManager/api/dnd5e/encounters/libraryApi.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
+import { encounterNameError } from "src/pages/EncounterManager/encounterName.js";
 import type { PrepActions } from "src/pages/EncounterManager/services/dnd5e/Actions/PrepActions.js";
+import { sameJson } from "src/pages/Compendium/components/pcSheet/features/buildChanges.js";
+import { useEntryCheck } from "./CompositionLibraryCheck.js";
+import { EntryEditor } from "./CompositionLibraryEditor.js";
+import { boardParts, counted, countEntry, countText, EntryPreview, rosterSentence } from "./CompositionLibraryEntry.js";
+import { SavePane } from "./CompositionLibrarySave.js";
 import styles from "./CompositionLibrary.module.css";
 
 interface Scope {
   campaignId: number;
   userId: number;
 }
+/** How a host tells what became of a request. */
+export interface BoardLink {
+  /** The last request got no answer, so it may have been applied. */
+  unconfirmed: () => boolean;
+  /** Reads the board again. */
+  reread: () => Promise<void> | undefined;
+  readFailed: boolean;
+  /** Grows with every state read from the server. */
+  syncs: number;
+  /** Why the server refused. */
+  problem?: string | null;
+}
 interface Board extends Scope {
   encounter: DnD5eEncounter;
   prep: Pick<PrepActions, "applyComposition">;
   disabled: boolean;
   afterApply?: () => void;
+  /** Takes the GM to a combatant that is already here. */
+  locate?: (instanceId: number) => void;
+  link?: BoardLink;
+}
+/** The campaign party beside this board, offered only after a library entry made the encounter. */
+export interface MissingParty {
+  names: string[];
+  adding: boolean;
+  failed: boolean;
+  add: () => void;
+  /** The party or the board has to be read before anyone can be added. */
+  retry?: () => void;
+}
+interface Arrival {
+  /** The GM comes straight from creating this encounter. The setup is sent once, and this gives up that permission. */
+  arrive?: () => void;
+  party?: MissingParty;
+}
+
+/** Moves focus on to the next step, unless the GM has it on something else in the dialog. */
+function focusNext(button: HTMLElement | null | undefined) {
+  const dialog = button?.closest("[role=dialog]");
+  const active = document.activeElement;
+  if (dialog && (active === dialog || !dialog.contains(active) || active?.matches(".close-button"))) button?.focus();
 }
 
 // The header stays mounted for one GM and board while a join or template read completes.
-export function SetupLibrary({ encounter, ...props }: Omit<Board, "encounter"> & {
+export function SetupLibrary({ encounter, ...props }: Omit<Board, "encounter"> & Arrival & {
   encounter: DnD5eEncounter | null;
   /** Where the button goes when the host places it elsewhere; null while that place is not ready. */
   slot?: HTMLElement | null;
@@ -45,65 +82,196 @@ export function SetupLibrary({ encounter, ...props }: Omit<Board, "encounter"> &
   return board && <BoardLibrary {...props} encounter={board} disabled={props.disabled || !encounter} />;
 }
 
-export function BoardLibrary(props: Board & { slot?: HTMLElement | null }) {
+/** One press does one thing: a held Enter, or the second half of a double click, never presses what took its place. */
+const once = {
+  onKeyDownCapture: (event: React.KeyboardEvent) => {
+    if (event.key === "Enter" && event.repeat) event.preventDefault();
+  },
+  onClickCapture: (event: SyntheticEvent<HTMLElement, MouseEvent>) => {
+    if (event.nativeEvent.detail < 2 || !(event.target as Element).closest("button")) return;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+};
+
+export function BoardLibrary({ arrive, party, ...props }: Board & Arrival & { slot?: HTMLElement | null }) {
   const { pending, remember } = usePendingComposition(props.userId, props.campaignId);
   const resume = !props.afterApply && pending?.encounterId === props.encounter.id ? pending : null;
   const [open, setOpen] = useState(!!resume);
-  const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const client = useQueryClient();
-  const untouched = props.encounter.version === 0 && !props.encounter.entities.length;
-
-  async function apply() {
-    if (!resume || busy || failed || props.disabled || !untouched) return;
-    setBusy(true);
-    try {
-      if (await props.prep.applyComposition(0, { id: resume.id, revision: resume.revision })) {
-        if (remember(null)) setOpen(false);
-        void readAgain(client, { queryKey: ENCOUNTER_KEYS.campaignSummaries(props.userId, props.campaignId) });
-      } else setFailed(true);
-    } catch { setFailed(true); }
-    finally { setBusy(false); }
-  }
+  const [finished, setFinished] = useState(false);
 
   // In the roster strip the study calls it Library, and on an empty board Open library.
   const place = props.slot?.dataset.slot;
-  const button = <Button disabled={props.disabled} onClick={() => setOpen(true)}
+  const trigger = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const closed = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (!closed) return;
+    // A dialog that opened with the page has nothing to give focus back to.
+    const timer = window.setTimeout(() => { if (document.activeElement === document.body) trigger.current?.focus(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  const button = <Button ref={trigger} disabled={props.disabled} onClick={() => setOpen(true)}
     aria-label={place === "strip" && !resume ? "Encounter library" : undefined}>
     {resume ? "Resume creation" : place ? <><FiBook aria-hidden="true" /> {place === "strip" ? "Library" : "Open library"}</> : "Encounter library"}
   </Button>;
 
+  function close() {
+    setOpen(false);
+    setFinished(false);
+  }
   // Only the button moves: the open dialog and its review stay here.
   return <>
     {props.slot === undefined ? button : props.slot && createPortal(button, props.slot)}
-    {open && (resume
-      ? <Dialog isOpen title="Finish encounter setup" onClose={() => !busy && setOpen(false)}>
-        <p>{props.encounter.name} · encounter #{props.encounter.id} · version {props.encounter.version}</p>
-        <p>Reviewed composition #{resume.id} · revision {resume.revision}</p>
-        {!untouched ? <p role="status">This board has changed. Check the roster. Nothing will be applied again.</p>
-          : failed ? <p role="alert">Application unconfirmed. Exit and rejoin this encounter before retrying. If the composition changed, keep this board and review the latest entry in the library.</p>
-          : <Button variant="primary" disabled={props.disabled} loading={busy} onClick={() => void apply()}>
-            Apply to empty encounter
-          </Button>}
-        <Button disabled={busy} onClick={() => { remember(null); setOpen(false); }}>Keep current board</Button>
-      </Dialog>
-      : <CompositionLibrary {...props} board={props} close={() => setOpen(false)} />)}
+    {open && (resume || finished
+      ? <FinishCreation {...props} {...{ arrive, party, resume, close }} finish={() => { if (remember(null)) setFinished(true); }} forget={() => remember(null)} />
+      : <CompositionLibrary {...props} board={props} close={close} />)}
   </>;
+}
+
+/** The steps after creation: the setup goes onto the empty board, then the GM may add the party. */
+function FinishCreation({ resume, arrive, party, close, finish, forget, ...board }: Board & Arrival & {
+  /** Null once the setup is on the board. */
+  resume: { id: number; revision: number } | null;
+  close: () => void;
+  finish: () => void;
+  forget: () => void;
+}) {
+  const { encounter, disabled, link } = board;
+  const [step, setStep] = useState<"ready" | "sending" | "reading" | "missing" | "refused">("ready");
+  const sending = useRef(false);
+  const client = useQueryClient();
+  const untouched = encounter.version === 0 && !encounter.entities.length;
+
+  async function apply() {
+    if (!resume || sending.current || disabled || !untouched) return;
+    sending.current = true;
+    setStep("sending");
+    try {
+      const applied = await board.prep.applyComposition(0, { id: resume.id, revision: resume.revision }).catch(() => false);
+      if (applied) {
+        // Another visit may have settled this receipt meanwhile.
+        setStep("ready");
+        finish();
+        void readAgain(client, { queryKey: ENCOUNTER_KEYS.campaignSummaries(board.userId, board.campaignId) });
+      } else if (link && !link.unconfirmed()) setStep("refused");
+      else await reread();
+    } finally { sending.current = false; }
+  }
+  async function reread() {
+    setStep("reading");
+    await link?.reread();
+    setStep("missing");
+  }
+  const arrived = useStableCallback(() => {
+    arrive?.();
+    void apply();
+  });
+  const due = !!arrive && !!resume && !disabled;
+  useEffect(() => { if (due) arrived(); }, [due, arrived]);
+
+  const busy = step === "sending" || step === "reading";
+  const actions = useRef<HTMLDivElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const added = !resume;
+  useEffect(() => {
+    if (!added && !busy) focusNext(next.current ?? actions.current?.querySelector("button"));
+  }, [added, busy, step]);
+
+  if (!resume) return <Dialog isOpen title="Encounter library" className={styles.dialog} onClose={close}>
+    <div {...once}><BoardResult {...board} party={party} lead="Created · " created>
+      <Button onClick={close}>Continue in preparation</Button>
+    </BoardResult></div>
+  </Dialog>;
+  return <Dialog isOpen title="Finish encounter setup" className={styles.dialog} initialFocusRef={next} onClose={() => !busy && close()}>
+    <div {...once} className={styles.result}>
+      <strong>{encounter.name} is created</strong>
+      <small>Encounter #{encounter.id} · library entry #{resume.id} · revision {resume.revision}</small>
+      <div role="status">{step === "sending" ? <p>Adding the setup…</p>
+        : step === "reading" ? <p>No answer came. Reading the board again…</p>
+        : !untouched && !encounter.entities.length ? <p>The board changed and is still empty. Add the entry from the library.</p>
+        : !untouched ? <p>This board now has {counted(encounter.entities.length, "combatant")}. Check the roster. Nothing will be applied again.</p>
+        : step === "missing" && link?.readFailed ? <p>The board could not be read again. <Button onClick={() => void reread()}>Read it again</Button></p>
+        : step === "missing" ? <p>No answer came, and the board is still empty. Add the setup when you are ready.</p>
+        : step === "refused" ? <p>Nothing was added. {link?.problem ?? "The entry or something it names has changed."}</p>
+        : <p>The board is empty. The setup is not on it yet.</p>}</div>
+      <div ref={actions} className={styles.action}>
+        <Button disabled={busy} onClick={() => { forget(); if (step !== "refused") close(); }}>{step === "refused" ? "Choose from the library" : "Keep current board"}</Button>
+        {untouched && !busy && <Button ref={step === "refused" ? undefined : next} variant="primary" disabled={disabled || (step === "missing" && link?.readFailed)} onClick={() => void apply()}>Add the setup</Button>}
+      </div>
+    </div>
+  </Dialog>;
+}
+
+/** What the board holds after an addition. */
+function BoardResult({ encounter, campaignId, userId, party, lead, created, children }: Board & {
+  party?: MissingParty; lead: string; created?: boolean; children: ReactNode;
+}) {
+  const { parts } = boardParts(encounter);
+  const { data: templates } = usePrepTemplates(campaignId, userId);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const outcome = useId();
+  const missing = party && !party.adding ? party.names.length : 0;
+  const actions = useRef<HTMLDivElement>(null);
+  // The pressed button is gone, also after the party came. After a creation the next step is a button.
+  useEffect(() => {
+    if (created) focusNext(actions.current?.querySelector(missing ? "button:last-child" : "button"));
+    else if (!heading.current?.closest("[role=dialog]")?.contains(document.activeElement)) heading.current?.focus();
+  }, [created, missing]);
+  return <article className={styles.article}>
+    <div className={styles.entryHead}>
+      <div className={styles.top}><span className={styles.eyebrow}>{encounter.phase === "setup" ? "In preparation" : "In combat"}</span>
+        <small>{counted(parts.members.length, "combatant")}</small></div>
+      <h3 ref={heading} tabIndex={-1} aria-describedby={outcome}>{encounter.name}</h3>
+    </div>
+    <EntryPreview parts={parts} templates={templates} effectName={() => ""} />
+    <div className={styles.foot}><div id={outcome} className={styles.result} role="status">
+      <strong className={styles.success}>{lead}{parts.members.length > 0 && countText(parts.members)}</strong>
+      <small>{party?.adding ? "Adding the party…" : missing ? `Missing party members · ${party!.names.join(", ")}. Add them now or later in prep.`
+        : encounter.phase === "setup" ? "The library entry and the players’ current board are unchanged." : "The library entry is unchanged."}</small>
+      {party?.failed && !party.adding && <p role="alert">The party addition failed or got no answer. The board was read again: only those still missing are listed.</p>}
+    </div>
+    <div ref={actions} className={styles.action}>
+      {children}
+      {party?.retry ? <Button onClick={party.retry}>Read the party again</Button>
+        : missing > 0 && <Button variant="primary" onClick={party!.add}>Add missing party ({missing})</Button>}
+    </div></div>
+  </article>;
 }
 
 interface Props extends Scope {
   close: () => void;
   board?: Board;
-  create?: (row: EncounterComposition, name: string) => Promise<void>;
+  /** Creates an encounter from this entry. Resolves to the reason when the server refused. */
+  create?: (row: EncounterComposition, name: string) => Promise<string | undefined>;
 }
 
-type Editor = { mode: "edit" | "duplicate" | "use"; row: EncounterComposition } | { mode: "save" };
+type View = "use" | "save" | "edit" | "duplicate" | "added";
+/** An addition that got no answer: who stood on the board when it was sent, and what had been read by then. */
+interface LostAdd { id: number; members: EncounterComposition["members"]; before: ReadonlySet<number>; since: number; settled?: true }
+/** A save that got no answer: the entries known before it tell whether it was written. */
+interface LostSave { name: string; kind: CompositionDefinition["kind"]; campaignId: number | null; before: ReadonlySet<number> }
 
 export function CompositionLibrary({ campaignId, userId, close, board, create }: Props) {
   const [scope, setScope] = useState<number | null>(campaignId);
-  const [editor, setEditor] = useState<Editor>();
+  const [view, setView] = useState<View>("use");
+  const [kind, setKind] = useState<CompositionDefinition["kind"]>(board ? "squad" : "template");
+  // The entry as the GM read it. A later revision has to be read before it is used.
+  const [chosen, setChosen] = useState<EncounterComposition>();
+  const [encounterName, setEncounterName] = useState("");
   const [deleting, setDeleting] = useState<EncounterComposition>();
   const [notice, setNotice] = useState("");
+  /** Why the last press used nothing. */
+  const [answer, setAnswer] = useState("");
+  // The host learns the reason just after the refusal, so it is read when shown.
+  const [refused, setRefused] = useState(false);
+  const [lost, setLost] = useState<LostSave>();
+  /** An edit that got no answer, as the entry would read once it was written. */
+  const [lostEdit, setLostEdit] = useState<EncounterComposition>();
+  const [lostAdd, setLostAdd] = useState<LostAdd>();
+  // A board that was read again without the addition is the one the next Add is for.
+  const [unchanged, setUnchanged] = useState(0);
   const [busy, setBusy] = useState(false);
   const list = useLibrary(userId, scope);
   const write = useLibraryWrite();
@@ -111,401 +279,344 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
   const locked = busy || write.isPending;
   // A join or board update can interrupt the library preflight before dispatch.
   const preflight = useRef(0);
-  useLayoutEffect(() => () => { preflight.current++; }, [board?.disabled, board?.encounter.version]);
-  function finish(message: string) {
-    setEditor(undefined);
+  const play = board && playVersion(board.encounter);
+  useLayoutEffect(() => () => { preflight.current++; }, [board?.disabled, play]);
+  const latest = useRef(board);
+  useLayoutEffect(() => { latest.current = board; });
+
+  const rows = list.data?.filter(row => row.kind === kind) ?? [];
+  if (!chosen && rows.length) setChosen(rows[0]);
+  const current = list.data?.find(row => row.id === chosen?.id);
+  const written = !!lostEdit && !!current && sameJson({ ...current, changed: false }, { ...lostEdit, changed: false });
+  const stale = !!chosen && !written && !list.isFetching && !list.error
+    && (!current || current.revision !== chosen.revision || (view !== "edit" && current.changed !== chosen.changed));
+  const held = locked || !!board?.disabled || list.isFetching || !!list.error;
+
+  function show(next: View, message = "") {
+    setView(next);
     setNotice(message);
+    setAnswer("");
+    setRefused(false);
+    setLost(undefined);
+    setLostEdit(undefined);
     write.reset();
   }
-  const selected = editor && "row" in editor ? editor.row : undefined;
-  const current = list.data?.find(row => row.id === selected?.id);
-  const stale = !!selected && (!current || current.revision !== selected.revision || (editor?.mode !== "edit" && current.changed !== selected.changed));
+  function choose(row: EncounterComposition | undefined) {
+    setChosen(row);
+    show("use");
+  }
 
-  async function apply(row: EncounterComposition, name: string, version?: number) {
+  const link = board?.link;
+  const boardRead = !!lostAdd && (!link || link.syncs > lostAdd.since);
+  const arrived = boardRead ? additionArrived(lostAdd.members, lostAdd.before, board!.encounter.entities) : undefined;
+  if (boardRead && !lostAdd.settled) {
+    setLostAdd({ ...lostAdd, settled: true });
+    if (arrived === false) setUnchanged(unchanged + 1);
+  }
+  function added() {
+    setLostAdd(undefined);
+    void readAgain(client, { queryKey: ENCOUNTER_KEYS.campaignSummaries(userId, campaignId) });
+    const afterApply = latest.current?.afterApply;
+    if (!afterApply) return setView("added");
+    close();
+    afterApply();
+  }
+  const foundAdded = useStableCallback(added);
+  const addNotice = useRef<HTMLDivElement>(null);
+  const settled = !!lostAdd && (!!lostAdd.settled || !!link?.readFailed);
+  useEffect(() => {
+    if (arrived && view === "use") foundAdded();
+    // The pressed button closed while the board was read.
+    else if (settled) addNotice.current?.focus();
+  }, [arrived, settled, view, foundAdded]);
+
+  const working = useRef(false);
+  async function use(row: EncounterComposition) {
+    if (working.current) return;
+    working.current = true;
     setBusy(true);
+    setNotice("");
+    setAnswer("");
+    setRefused(false);
+    setLostAdd(undefined);
     try {
       const opening = preflight.current;
       const refreshed = await list.refetch();
-      if (opening !== preflight.current) {
-        setNotice("Board interrupted. Review the current board before applying.");
-        return;
+      if (opening !== preflight.current) return setAnswer("Board interrupted. Review the current board before adding.");
+      if (refreshed.isError) return setAnswer("The library could not be read. Your choice is kept.");
+      if (!refreshed.data?.some(other => other.id === row.id && other.revision === row.revision && !other.changed)) {
+        return setAnswer("Unavailable or changed. Review the current entry before use.");
       }
-      if (refreshed.isError || !refreshed.data?.some(r => r.id === row.id && r.revision === row.revision && !r.changed)) {
-        setNotice("Unavailable or changed. Review the current library before use.");
-      } else if (create) await create(row, name);
-      else if (board && version !== undefined && await board.prep.applyComposition(version, { id: row.id, revision: row.revision })) {
-        void readAgain(client, { queryKey: ENCOUNTER_KEYS.campaignSummaries(userId, campaignId) });
-        close();
-        board.afterApply?.();
-      } else setNotice("Application unconfirmed. Check the roster and references before retrying.");
-    } catch { setNotice("Application interrupted. Check the board before retrying."); }
-    finally { setBusy(false); }
+      if (create) return setAnswer(await create(row, encounterName.trim()) ?? "");
+      const target = latest.current;
+      if (!target) return;
+      const { entities, version } = target.encounter;
+      const before = new Set(entities.map(({ instanceId }) => instanceId));
+      // The server takes the setup only at exactly this version of the board.
+      if (await target.prep.applyComposition(version, { id: row.id, revision: row.revision }).catch(() => false)) added();
+      else if (target.link && !target.link.unconfirmed()) {
+        setAnswer("Nothing was added. Review the entry and the board.");
+        setRefused(true);
+      } else {
+        setLostAdd({ id: row.id, members: row.members, before, since: latest.current?.link?.syncs ?? 0 });
+        await target.link?.reread();
+      }
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
   }
 
-  return <Dialog isOpen title="Encounter library" onClose={() => !locked && close()}>
-    <div className={styles.library}>
-      <div className={styles.row}>
-        {editor ? <Button disabled={locked} onClick={() => finish("")}>Back to library</Button> : <>
-          <label>Browse<select value={scope ?? ""} onChange={event => {
-            setScope(Number(event.target.value) || null);
-            finish("");
-          }}>
-            <option value={campaignId}>Campaign and global</option><option value="">Global only</option>
-          </select></label>
-          <Button disabled={list.isFetching} onClick={() => void list.refetch()}>Refresh</Button>
-          {board && <Button variant="primary" disabled={board.disabled} onClick={() => {
-            finish("");
-            setEditor({ mode: "save" });
-          }}>Save from roster</Button>}
-        </>}
-      </div>
-      {board?.disabled && <p role="status">Waiting for the board. Your draft is still here.</p>}
+  async function save(command: LibraryWrite) {
+    const before = new Set(list.data?.map(row => row.id));
+    setLost(undefined);
+    setLostEdit(undefined);
+    try {
+      const saved = await write.mutateAsync(command);
+      if (!saved) return;
+      setScope(saved.campaignId ?? scope);
+      setKind(saved.kind);
+      setChosen(saved);
+      show("use", `Saved ${saved.name} · revision ${saved.revision}`);
+    } catch (error) {
+      if (!(error instanceof LibraryRefusal) && (command.action === "create" || command.action === "duplicate")) {
+        write.reset();
+        setLost({ before, name: command.action === "create" ? command.input.name : command.input.name ?? "",
+          kind: command.action === "create" ? command.input.kind : chosen!.kind,
+          campaignId: command.action === "create" ? command.campaignId : command.input.destinationCampaignId });
+      }
+      if (!(error instanceof LibraryRefusal) && command.action === "edit" && chosen) {
+        setLostEdit({ ...chosen, ...command.input.patch, revision: chosen.revision + 1 });
+      }
+      throw error;
+    }
+  }
+  const found = lost && list.data?.find(row => !lost.before.has(row.id) && row.name === lost.name && row.kind === lost.kind && row.campaignId === lost.campaignId);
+  const kept = written ? current : found;
+  const outcome = kept ? <p role="alert"><strong className={styles.success}>It was saved after all.</strong>{" "}
+    <Button onClick={() => { setKind(kept.kind); setChosen(kept); show("use"); }}>Show the saved entry</Button></p>
+    : lost && <p role="alert">{list.isFetching ? "No answer came. Reading the library again…"
+    : list.error ? "No answer came, and the library could not be read. Retry before saving again."
+      : "No answer came, and the library has no new entry. Your draft is still here to save again."}</p>;
+
+  const newcomers = lostAdd && board ? board.encounter.entities.filter(({ instanceId }) => !lostAdd.before.has(instanceId)).length : 0;
+  // Until the board is read again it holds back every entry, so it says why on each of them.
+  const addOutcome = lostAdd && board && (!boardRead || lostAdd.id === chosen?.id) && <div ref={addNotice} role="alert" tabIndex={-1}>
+    {!boardRead ? link?.readFailed ? <>No answer came, and the board could not be read again. <Button onClick={() => void link.reread()}>Read it again</Button></>
+      : "No answer came. Reading the board again…"
+      : arrived === false ? `No answer came. The board was read again and nothing was added. It has ${rosterSentence(boardParts(board.encounter).parts.members, board.encounter.phase === "setup")}.`
+        : <>No answer came, and the app cannot tell whether this entry arrived. {counted(newcomers, "combatant")} {newcomers === 1 ? "is" : "are"} new since then.
+          {" "}{board.encounter.name} now has {rosterSentence(boardParts(board.encounter).parts.members, board.encounter.phase === "setup")}. <Button onClick={close}>Look at the board</Button></>}
+  </div>;
+
+  // What stopped the last press or holds the next one. It stands with the button wherever a long roster can scroll.
+  const said = <>
+    {board?.disabled && <p role="status">Waiting for the board. Your draft is still here.</p>}
+    {answer && <p role="alert">{answer}{refused && board?.link?.problem && ` ${board.link.problem}`}</p>}
+    {view === "use" && addOutcome}
+    {write.error && !written && <p role="alert">{write.error.message}</p>}
+    {list.error && <p role="alert">{list.error.message} <Button onClick={() => void list.refetch()}>Retry</Button></p>}
+    {stale && view !== "save" && view !== "added" && <p role="alert">{current
+      ? `This entry changed. Current revision ${current.revision}. ${view === "use" ? "" : "Review it before continuing."} `
+      : "This entry is no longer available. "}
+      {view === "use" && <Button onClick={() => choose(current ?? rows[0])}>{current ? "Review the current entry" : "Choose another entry"}</Button>}</p>}
+  </>;
+
+  // The entry list takes focus once it is read, from whatever the dialog gave it to on opening.
+  const listRead = !!list.data;
+  const entered = useRef(false);
+  useEffect(() => {
+    if (entered.current || !listRead) return;
+    // After the dialog's own opening focus, which is queued first.
+    const frame = window.requestAnimationFrame(() => {
+      entered.current = true;
+      const dialog = root.current?.closest("[role=dialog]");
+      const active = document.activeElement;
+      if (active !== dialog && dialog?.contains(active) && !active?.matches("select, .close-button")) return;
+      // With no entries, the kind switch above the empty list.
+      const list = root.current;
+      (list?.querySelector<HTMLElement>("[data-pane-focus]") ?? list?.querySelector<HTMLElement>("[aria-pressed=true]"))?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [listRead, chosen]);
+
+  // What the open Edit, Duplicate or Save view holds that nothing has saved.
+  const unsaved = useRef(false);
+  const [asking, setAsking] = useState(false);
+  function leave() {
+    if (locked && !create) return;
+    if (unsaved.current && !written && !found) setAsking(true);
+    else close();
+  }
+
+  // The control that had focus can leave with its pane.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // What the last step said stands at the top.
+    const scroller = root.current?.parentElement;
+    if (scroller) scroller.scrollTop = 0;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    root.current?.querySelector<HTMLElement>("[data-pane-focus]")?.focus({ preventScroll: true });
+  }, [view]);
+
+  // A creation that is out can be left: its receipt stays with the list.
+  return <Dialog isOpen title="Encounter library" className={styles.dialog} onClose={leave}>
+    <div ref={root} className={styles.library} {...once}>
+      {view !== "use" && view !== "added" && <div className={styles.row}><Button data-pane-focus disabled={locked} onClick={() => show("use")}>Back to library</Button></div>}
       {notice && <p role="status">{notice}</p>}
-      {write.error && <p role="alert">{write.error.message}</p>}
-      {list.error && <p role="alert">{list.error.message} <Button onClick={() => void list.refetch()}>Retry</Button></p>}
-      {editor ? <>
-        {stale && !list.isFetching && <p role="alert">{current
-          ? "This entry changed. Current revision " + current.revision + ". Review it before continuing."
-          : "This entry is no longer available."}</p>}
-        <EditorForm {...{ campaignId, userId, editor, board, apply }} disabled={locked || !!board?.disabled || list.isFetching || !!list.error || (stale && (!current || editor.mode !== "edit"))}
-          fork={stale && !!current && editor.mode === "edit"}
-          save={async command => {
-            const saved = await write.mutateAsync(command);
-            if (saved) {
-              setScope(saved.campaignId ?? scope);
-              finish("Saved " + saved.name + " · revision " + saved.revision);
-            }
-          }} />
-      </> : list.isFetching ? <p role="status">Loading library…</p> : !list.error && <>
-        {!list.data?.length && <p>No saved compositions. Open a board and save a squad or full encounter from its roster.</p>}
-        {list.data?.map(row => <article key={row.id} className={styles.card}>
-          <strong>{row.name}</strong>
-          <span>{row.kind === "template" ? "Full encounter" : "Squad"} · {row.campaignId === null ? "Global" : "Campaign"}
-            {" · "}revision {row.revision} · {row.members.length} members · {row.effects?.length ?? 0} effects</span>
-          {!!row.tags?.length && <small>{row.tags.join(" · ")}</small>}
-          {row.changed && <p>References changed. Review and save before use.</p>}
-          <div className={styles.row}>
-            {(["use", "edit", "duplicate"] as const).map(mode => <Button key={mode}
-              disabled={locked || (mode !== "edit" && row.changed)}
-              onClick={() => { finish(""); setEditor({ mode, row }); }}>
-              {mode === "use" ? board ? "Add to board" : "Create encounter" : mode === "duplicate" ? "Duplicate"
-                : row.changed ? "Review references" : "Edit"}
-            </Button>)}
-            <Button variant="danger-ghost" disabled={locked || board?.disabled} onClick={() => setDeleting(row)}>Delete</Button>
-          </div>
-        </article>)}
-      </>}
-      {deleting && !board?.disabled && <ConfirmDialog isOpen title="Delete composition?" message={deleting.name} danger confirmLabel="Delete"
+      {!(view === "save" || (view === "use" && chosen)) && said}
+      {view === "save" && board ? <SavePane {...{ campaignId, userId, save, unsaved }} outcome={<>{said}{outcome}</>} encounter={board.encounter} disabled={held || !!found} />
+        : view === "added" && board ? <BoardResult {...board} lead="Added · the board now has ">
+          <Button onClick={() => show("use")}>Back to library</Button>
+        </BoardResult>
+        : (view === "edit" || view === "duplicate") && chosen ? <>
+          <EntryEditor key={view + chosen.id} mode={view} row={chosen} {...{ campaignId, userId, save, unsaved }}
+            disabled={held || !!kept || (stale && (!current || view !== "edit"))} fork={stale && !!current && view === "edit"} />
+          {outcome}
+        </>
+        : <div className={styles.panes}>
+          <aside className={styles.aside}>
+            <h3><FiBook aria-hidden="true" /> Library</h3>
+            <p className={styles.line}>{board ? `Adding to ${board.encounter.name}` : "Creating a new encounter"}</p>
+            <div className={styles.seg} role="group" aria-label="Library entry type">
+              {(["squad", "template"] as const).map(option => <button key={option} type="button" aria-pressed={kind === option} disabled={locked}
+                onClick={() => { if (option !== kind) { setKind(option); choose(undefined); } }}>{option === "squad" ? "Squads" : "Templates"}</button>)}
+            </div>
+            <div className={styles.entries} aria-busy={list.isFetching}>
+              {list.isPending && <p role="status">Loading library…</p>}
+              {list.data && !rows.length && <p className={styles.line}>{kind === "squad" ? "No saved squads." : "No saved templates."} Open a board and save its roster here.</p>}
+              {rows.map(row => <button key={row.id} type="button" className={styles.item} aria-pressed={row.id === chosen?.id} disabled={locked}
+                data-pane-focus={row.id === chosen?.id || undefined} onClick={() => choose(row)}>
+                {row.kind === "squad" ? <FiUsers aria-hidden="true" /> : <FiBookOpen aria-hidden="true" />}
+                <span><strong>{row.name}</strong><small>{countText(row.members)}{row.campaignId === null && " · Global"}
+                  {rows.some(other => other !== row && other.name === row.name) && ` · #${row.id}`}{row.changed && " · References changed"}</small></span>
+                <FiChevronRight aria-hidden="true" />
+              </button>)}
+            </div>
+            <label className={styles.field}>Browse<select value={scope ?? ""} disabled={locked} onChange={event => {
+                setScope(Number(event.target.value) || null);
+                choose(undefined);
+              }}>
+                <option value={campaignId}>Campaign and global</option><option value="">Global only</option>
+              </select></label>
+            <div className={styles.action}>
+              {board && <Button disabled={board.disabled || locked} onClick={() => {
+                // A lost answer is looked up in this list, so it has to hold where the entry goes.
+                setScope(campaignId);
+                show("save");
+              }}>Save from roster</Button>}
+              <Button variant="ghost" size="sm" disabled={locked || list.isFetching} onClick={() => void list.refetch()}>Refresh</Button>
+            </div>
+          </aside>
+          {chosen && <UsePane key={`${chosen.id}/${chosen.revision}/${unchanged}`} row={chosen} {...{ board, campaignId, userId, encounterName, setEncounterName }}
+            said={said} creating={!!create && busy} disabled={held || stale || (!!lostAdd && !boardRead)} use={() => void use(chosen)} close={close}
+            tools={<>
+              <Button size="sm" variant={chosen.changed ? "primary" : "ghost"} disabled={locked} onClick={() => show("edit")}>{chosen.changed ? "Review references" : "Edit"}</Button>
+              <Button size="sm" variant="ghost" disabled={locked || chosen.changed} onClick={() => {
+                setScope(campaignId);
+                show("duplicate");
+              }}>Duplicate</Button>
+              <Button size="sm" variant="danger-ghost" disabled={locked || board?.disabled} onClick={() => setDeleting(chosen)}>Delete</Button>
+            </>} />}
+        </div>}
+      <ConfirmDialog isOpen={asking} title="Discard unsaved changes?" danger message="Your changes to this library entry will be lost."
+        confirmLabel="Discard changes" cancelLabel="Keep editing" onCancel={() => setAsking(false)} onConfirm={close} />
+      {deleting && !board?.disabled && <ConfirmDialog isOpen title="Delete library entry?" message={deleting.name} danger confirmLabel="Delete"
         onCancel={() => setDeleting(undefined)} onConfirm={() => {
           setDeleting(undefined);
           write.mutate({ action: "delete", campaignId: deleting.campaignId, id: deleting.id,
-            input: { revision: deleting.revision } }, { onSuccess: () => finish("Composition deleted.") });
+            input: { revision: deleting.revision } }, { onSuccess: () => {
+            setChosen(undefined);
+            show("use", `Deleted ${deleting.name}.`);
+          } });
         }} />}
     </div>
   </Dialog>;
 }
 
-type Member = { key: string; label: string };
-interface EditorProps extends Scope {
-  fork: boolean;
-  editor: Editor;
+/** One entry before it is used, with everything that has to be clear before the GM writes. */
+function UsePane({ row, board, campaignId, userId, encounterName, setEncounterName, said, creating, disabled, use, close, tools }: Scope & {
+  row: EncounterComposition;
   board?: Board;
+  encounterName: string;
+  setEncounterName: (name: string) => void;
+  said: ReactNode;
+  creating: boolean;
   disabled: boolean;
-  apply: (row: EncounterComposition, name: string, version?: number) => Promise<void>;
-  save: (command: Parameters<ReturnType<typeof useLibraryWrite>["mutate"]>[0]) => Promise<void>;
-}
-
-function EditorForm({ fork, campaignId, userId, editor, board, disabled, save, apply }: EditorProps) {
-  const { mode } = editor;
-  const row = "row" in editor ? editor.row : undefined;
-  const [name, setName] = useState((row?.name ?? board?.encounter.name ?? "") + (mode === "duplicate" ? " copy" : ""));
-  const [kind, setKind] = useState<CompositionDefinition["kind"]>("template");
-  const [destination, setDestination] = useState(row ? row.campaignId : campaignId);
-  const [version, setVersion] = useState(board?.encounter.version);
-  const [selected, setSelected] = useState<number[]>([]);
-  const [initiative, setInitiative] = useState(false);
-  const [members, setMembers] = useState(row?.members ?? []);
-  const [groups, setGroups] = useState(row?.groups ?? []);
-  const [effects, setEffects] = useState(row?.effects ?? []);
-  const [error, setError] = useState("");
-  const prep = usePrepTemplates(campaignId, userId);
-  const presets = useEffects({ campaignId: destination, userId, isGm: true });
-  const roster = board?.encounter.entities.filter(m => !m.inGrave) ?? [];
-  const selection = roster.map((m, i) => ({
-    instanceId: m.instanceId, key: "m" + m.instanceId, label: (i + 1) + " · " + (m.privateLabel || m.displayName || m.name),
-  }));
-  const chosen = selection.filter(m => kind === "template" || selected.includes(m.instanceId));
-  const options = row ? members.map((m, i) => ({ key: m.key, label: (i + 1) + " · " + (m.privateLabel || m.displayName || m.templateName) })) : chosen;
-  const stale = (mode === "save" || mode === "use") && version !== board?.encounter.version;
-  // The preset list only checks references to presets. A composition without any never waits on it.
-  const usesPresets = effects.some(e => e.type === "preset");
-  const loading = prep.isFetching || (usesPresets && presets.isFetching);
-  const readonly = mode === "duplicate" || mode === "use";
-  const choices = members.map(m => {
-    const current = prep.data?.find(t => t.templateId === m.templateId);
-    const group = groups.find(g => g.key === m.groupKey);
-    const canRollHp = current && rollPrepHp(current, () => 1) !== null;
-    const canRollTurn = rollNpcInitiative(current, () => 1) !== null;
-    const turn = group?.rollerKey === m.key ? group.initiative : m.initiative;
-    const issue = m.hp === "roll" && !canRollHp ? "Unsupported formula. Edit this entry and choose average or fixed HP."
-      : turn === "roll" && !canRollTurn ? "Initiative roll unavailable. Edit this entry and choose fixed or unset."
-      : undefined;
-    return { current, group, canRollHp, canRollTurn, issue };
-  });
-  const invalidPolicy = choices.some(choice => choice.issue);
-  const drift = choices.some(({ current }, i) => !current || current.name !== members[i].templateName || current.role !== members[i].role)
-    || effects.some(e => e.type === "preset" && !presets.data?.some(p => p.id === e.presetId && p.revision === e.revision));
-
-  const creating = mode === "use" && !board;
-  const nameError = creating ? encounterNameError(name) : "";
-
-  async function submit() {
-    setError("");
-    if (nameError || disabled || stale || loading || drift || invalidPolicy) return;
-    if (!options.length || options.length > 100) return setError("Choose between 1 and 100 members.");
-    const issue = validateEffects(effects, options, presets.data ?? []);
-    if (issue) return setError(issue);
-    try {
-      if (mode === "use" && row) await apply(row, name.trim(), version);
-      if (mode === "duplicate" && row) await save({ action: "duplicate", campaignId: row.campaignId, id: row.id,
-        input: { revision: row.revision, name: name.trim(), destinationCampaignId: destination } });
-      if (mode === "save" && board && version !== undefined) await save({ action: "create", campaignId: destination,
-        input: { name: name.trim(), kind, effects, selection: {
-          encounterId: board.encounter.id, expectedVersion: version, includeInitiative: initiative,
-          members: chosen.map(({ key, instanceId }) => ({ key, instanceId })),
-        } } });
-      if (mode === "edit" && row) {
-        if (fork) {
-          await save({ action: "create", campaignId: row.campaignId,
-            input: { kind: row.kind, name: name.trim(), tags: row.tags, members, groups, effects } });
-          return;
-        }
-        const patch: Partial<CompositionDefinition> = {};
-        if (name.trim() !== row.name) patch.name = name.trim();
-        if (members !== row.members) patch.members = members;
-        if (groups !== row.groups && (row.groups || groups.length)) patch.groups = groups;
-        if (effects !== row.effects && (row.effects || effects.length)) patch.effects = effects;
-        if (!Object.keys(patch).length) return setError("No changes to save.");
-        await save({ action: "edit", campaignId: row.campaignId, id: row.id, input: { revision: row.revision, patch } });
-      }
-    } catch {
-      // A source may have changed while this draft was open.
-      void prep.refetch();
-      void presets.refetch();
-    }
-  }
-  return <form onSubmit={event => { event.preventDefault(); void submit(); }}>
-    <fieldset className={styles.stack} disabled={disabled || board?.disabled}>
-      <div className={styles.row}>
-        {mode === "use" && board ? <strong>{name}</strong> : <label>{mode === "use" ? "Encounter name" : "Composition name"}
-          <input required maxLength={creating ? undefined : 128} value={name} onChange={e => setName(e.target.value)} /></label>}
-        {creating && <small>Players see this name when you press Start.</small>}
-        {nameError && <p role="alert">{nameError}</p>}
-        {mode === "save" && <label>Save as<select value={kind} onChange={e => setKind(e.target.value === "template" ? "template" : "squad")}>
-          <option value="template">Full encounter</option><option value="squad">Squad</option>
-        </select></label>}
-        {(mode === "save" || mode === "duplicate") && <label>Destination<select value={destination ?? ""}
-          onChange={e => setDestination(Number(e.target.value) || null)}>
-          <option value={campaignId}>This campaign</option><option value="">Global</option>
-        </select></label>}
-        {row && <small>#{row.id} · revision {row.revision}</small>}
-      </div>
-      {mode === "save" && <>
-        <p>Save placement, groups and labels. Include entered initiative if needed. Live effects and damage stay behind.</p>
-        {!selection.length && <p>Add members before saving a composition.</p>}
-        {selection.map(({ instanceId, label }, i) => <label key={instanceId}>
-          <input type="checkbox" disabled={kind === "template"} checked={kind === "template" || selected.includes(instanceId)}
-            onChange={e => setSelected(e.target.checked ? [...selected, instanceId] : selected.filter(id => id !== instanceId))} />
-          {label} · {roster[i].inReserve ? "Reserve" : "Active"} {roster[i].hidden && "· Hidden"}
-        </label>)}
-        <label><input type="checkbox" checked={initiative} onChange={e => setInitiative(e.target.checked)} /> Include entered initiative</label>
-      </>}
-      {loading && <p>Checking references…</p>}
-      {(prep.error || (usesPresets && presets.error)) && <p role="alert">Could not check references.
-        <Button onClick={() => { void prep.refetch(); if (usesPresets) void presets.refetch(); }}>Retry</Button></p>}
-      {members.map((m, i) => {
-        const { current, group, canRollHp, canRollTurn, issue } = choices[i];
-        const change = (patch: Partial<CompositionMember>) => setMembers(members.map(item => item === m ? { ...item, ...patch } : item));
-        return <div key={m.key} className={styles.card}>
-          <strong>{i + 1} · {m.templateName} ({m.role}) {group && "· " + group.name + (group.rollerKey === m.key ? " · roller" : "")}</strong>
-          {!loading && (!current ? <p role="alert">Template unavailable.</p>
-            : (current.role !== m.role || current.name !== m.templateName) && <p>Now {current.name} ({current.role}){" "}
-              {!readonly && <Button onClick={() => change({ templateName: current.name, role: current.role, hp: current.role === "pc" ? undefined : m.hp })}>Accept current template</Button>}
-            </p>)}
-          {!loading && issue && <p role="alert">{issue}</p>}
-          {readonly ? <span>{m.displayName || "Automatic name"} {m.privateLabel} · {m.affiliation ?? "enemy"}
-            {" · "}{m.inReserve ? "Reserve" : "Active"}{m.hidden && " · Hidden"} · HP {m.role === "pc" ? "carry" : m.hp ?? "average"}
-            {" · Initiative "}{group?.initiative ?? m.initiative ?? "unset"}</span>
-            : <>
-              <div className={styles.row}>
-                <label>Public name<input placeholder="Automatic" value={m.displayName ?? ""} onChange={e => change({ displayName: e.target.value || undefined })} /></label>
-                <label>Private label<input value={m.privateLabel ?? ""} onChange={e => change({ privateLabel: e.target.value || undefined })} /></label>
-                <label><input type="checkbox" checked={!!m.hidden} onChange={e => change({ hidden: e.target.checked })} /> Hidden</label>
-                <label><input type="checkbox" checked={!!m.inReserve} onChange={e => setMembers(members.map(item =>
-                  item === m || (group && item.groupKey === group.key) ? { ...item, inReserve: e.target.checked } : item))} />
-                  {group ? "Reserve group" : "Reserve"}</label>
-              </div>
-              <div className={styles.row}>
-                {m.role !== "pc" && <Policy rollable={!!canRollHp} label="HP" value={m.hp} change={hp => change({ hp })} />}
-                {group ? group.rollerKey === m.key && <Policy rollable={canRollTurn} label="Group initiative" value={group.initiative}
-                  change={value => setGroups(groups.map(g => g === group ? { ...g, initiative: value } : g))} />
-                  : <Policy rollable={canRollTurn} label="Initiative" value={m.initiative} change={value => change({ initiative: value })} />}
-              </div>
-            </>}
-        </div>;
-      })}
-      <strong>Starting effects</strong>
-      {effects.map((effect, i) => <EffectEditor key={i} effect={effect} members={options} presets={presets.data ?? []}
-        readonly={readonly} change={next => setEffects(effects.map(item => item === effect ? next : item))}
-        remove={() => setEffects(effects.filter(item => item !== effect))} />)}
-      {!readonly && <Button onClick={() => setEffects([...effects, { type: "manual", name: "", source: "manual", targets: [] }])}>
-        Add starting effect
-      </Button>}
-      {stale && <Button onClick={() => setVersion(board?.encounter.version)}>Board changed · review current version</Button>}
-      {drift && !loading && <p role="alert">Review changed references before continuing.</p>}
-      {error && <p role="alert">{error}</p>}
-      <Button variant="primary" type="submit" disabled={!!nameError || !name.trim() || stale || drift || invalidPolicy || loading || !!prep.error || (usesPresets && !!presets.error)}>
-        {mode === "use" ? board ? "Apply composition" : "Create and review setup"
-          : mode === "duplicate" ? "Save duplicate" : fork ? "Save draft as a new copy" : "Save composition"}
-      </Button>
-    </fieldset>
-  </form>;
-}
-
-function Policy({ label, value, change, rollable }: {
-  rollable: boolean;
-  label: string; value: CompositionMember["hp"]; change: (value: CompositionMember["initiative"]) => void;
+  use: () => void;
+  close: () => void;
+  tools: ReactNode;
 }) {
-  const hp = label === "HP";
-  return <>
-    <label>{label}<select value={typeof value === "number" ? "fixed" : value === "roll" ? "roll" : ""}
-      onChange={e => change(e.target.value === "fixed" ? hp ? 1 : 0 : e.target.value === "roll" ? "roll" : undefined)}>
-      <option value="">{hp ? "Average" : "Unset"}</option><option value="roll" disabled={!rollable}>Roll</option><option value="fixed">Fixed</option>
-    </select></label>
-    {typeof value === "number" && <label>Fixed {label}<input type="number" required min={hp ? 1 : undefined}
-      value={value} onChange={e => change(Number(e.target.value))} /></label>}
-  </>;
-}
+  const encounter = board?.encounter;
+  const check = useEntryCheck({ campaignId, userId, destination: row.campaignId, members: row.members, groups: row.groups ?? [], effects: row.effects ?? [] });
+  const play = encounter && playVersion(encounter);
+  const [reviewed, setReviewed] = useState(play);
+  const stale = reviewed !== play;
+  const commit = useRef<HTMLButtonElement>(null);
+  // The pressed button is gone, so focus goes on to the one it made ready.
+  const accepted = useRef(false);
+  useEffect(() => {
+    if (accepted.current) commit.current?.focus();
+    accepted.current = false;
+  }, [reviewed]);
+  const { opening, reserve } = countEntry(row.members);
+  const total = row.members.length;
+  const reminders = row.reminders?.length ?? 0;
+  const setup = encounter?.phase === "setup";
+  const present = encounter ? row.members.flatMap(member => {
+    const here = member.role === "pc" ? encounter.entities.find(entity => entity.templateId === member.templateId) : undefined;
+    return here ? [{ key: member.key, name: here.privateLabel || here.displayName || here.name, instanceId: here.instanceId,
+      where: here.inGrave ? "in the Grave" : `${here.hidden ? "hidden, " : ""}${here.inReserve ? "in Reserves" : setup ? "in the opening roster" : "in the turn order"}` }] : [];
+  }) : [];
+  const overfull = !!encounter && setup && reminders > 0 && scheduleOf(encounter).reminders.length + reminders > SCHEDULE_LIMITS.reminders;
+  const nameError = encounter ? "" : encounterNameError(encounterName);
+  const blocked = disabled || stale || row.changed || !check.ready || present.length > 0 || overfull || !!nameError;
+  const here = encounter?.entities.filter(entity => !entity.inGrave) ?? [];
+  const waiting = here.filter(entity => entity.inReserve).length;
+  const change = [opening.members && `${setup ? "Opening roster" : "Active roster"} ${here.length - waiting} → ${here.length - waiting + opening.members}`,
+    reserve.members && `Reserves ${waiting} → ${waiting + reserve.members}`].filter(Boolean).join(" · ");
 
-function validateEffects(effects: StartingEffect[], members: Member[], presets: LibraryEffect[]) {
-  const concentrating = new Set<string>();
-  for (const effect of effects) {
-    const source = typeof effect.source === "object" ? effect.source.key : undefined;
-    if (source && !members.some(m => m.key === source)) return "Select an included member as the source.";
-    if (!effect.targets.length || effect.targets.some(t => !members.some(m => m.key === t.key))) {
-      return "Select included members for every effect target.";
-    }
-    const preset = effect.type === "manual" ? { name: effect.name } : presets.find(p => p.id === effect.presetId)?.preset;
-    const variantKey = effect.type === "preset" ? effect.variantKey : undefined;
-    let linked = false;
-    // The shared clock exists even when every target replaces its duration.
-    for (const target of [undefined, ...effect.targets]) {
-      const overrides = { ...effect.overrides, ...target?.overrides };
-      const result = resolveEffectSnapshot(preset, { variantKey, overrides });
-      if (!result.ok) return result.issues[0].message;
-      const { duration, conditions, saves, concentration } = result.value;
-      if (effectAnchors(result.value).length) return "Choose only source or target turns.";
-      if (conditions.some(c => c.name === "exhaustion")) return "Track exhaustion separately.";
-      if (effect.type === "manual" && overrides.saves?.some(s => s.dc.kind !== "manual" && s.dc.kind !== "fixed")) {
-        return "Use manual or fixed DCs for manual effects.";
-      }
-      if (!source && duration.kind !== "manual" && duration.anchor === "source") return "Choose a member for the source clock.";
-      if (!target) continue;
-      if (!source && (concentration || saves.some(s => s.anchor === "source"))) return "Choose a member for concentration or source saves.";
-      linked ||= concentration;
-    }
-    if (source && linked) {
-      if (concentrating.has(source)) return "A member can concentrate on only one starting effect.";
-      concentrating.add(source);
-    }
-  }
-}
-
-function EffectEditor({ effect, members, presets, readonly, change, remove }: {
-  effect: StartingEffect; members: Member[]; presets: LibraryEffect[]; readonly: boolean;
-  change: (next: StartingEffect) => void; remove: () => void;
-}) {
-  const preset = effect.type === "preset" ? presets.find(p => p.id === effect.presetId) : undefined;
-  const variant = effect.type === "preset" ? preset?.preset.variants?.find(v => v.key === effect.variantKey) : undefined;
-  const base = { ...preset?.preset, ...variant?.rules };
-  const { source, targets, overrides } = effect;
-  const memberName = (key: string) => members.find(m => m.key === key)?.label ?? "Excluded member";
-  const title = effect.type === "manual" ? effect.name : preset?.preset.name ?? "Unavailable preset";
-  if (readonly) return <div className={styles.card}>
-    <strong>{title} {variant?.name}</strong>
-    <span>{typeof source === "object" ? memberName(source.key) : source} → {targets.map(t => memberName(t.key)).join(", ")}</span>
-  </div>;
-  return <fieldset className={styles.card}>
-    <legend>{title || "New effect"}</legend>
-    <div className={styles.row}>
-      <label>Effect preset<select value={effect.type === "preset" ? effect.presetId : ""} onChange={e => {
-        const row = presets.find(p => p.id === Number(e.target.value));
-        change(row ? { type: "preset", presetId: row.id, revision: row.revision, source, targets, overrides }
-          : { type: "manual", name: "", source, targets, overrides });
-      }}>
-        <option value="">Manual</option>
-        {presets.map(p => <option key={p.id} value={p.id}>{p.preset.name} · #{p.id}</option>)}
-      </select></label>
-      {effect.type === "manual" ? <label>Effect name<input required maxLength={128} value={effect.name}
-        onChange={e => change({ ...effect, name: e.target.value })} /></label> : <>
-        {preset && effect.revision !== preset.revision && <Button onClick={() => change({ ...effect, revision: preset.revision })}>
-          Accept revision {preset.revision} (was {effect.revision})
-        </Button>}
-        <label>Variant<select value={effect.variantKey ?? ""} onChange={e => change({ ...effect, variantKey: e.target.value || undefined })}>
-          <option value="">Default</option>
-          {effect.variantKey && !variant && <option disabled value={effect.variantKey}>Unavailable</option>}
-          {preset?.preset.variants?.map(v => <option key={v.key} value={v.key}>{v.name}</option>)}
-        </select></label>
-      </>}
-      <label>Effect source<select value={typeof source === "object" ? "member:" + source.key : source} onChange={e => {
-        const value = e.target.value;
-        change({ ...effect, source: value === "manual" || value === "environment" ? value : { key: value.slice(7) } });
-      }}>
-        <option value="manual">Manual</option><option value="environment">Environment</option>
-        {typeof source === "object" && !members.some(m => m.key === source.key) &&
-          <option disabled value={"member:" + source.key}>Excluded member</option>}
-        {members.map(m => <option key={m.key} value={"member:" + m.key}>{m.label}</option>)}
-      </select></label>
+  return <form className={styles.use} onSubmit={event => {
+    event.preventDefault();
+    if (!blocked) use();
+  }}><article className={styles.article}>
+    <div className={styles.entryHead}>
+      <div className={styles.top}><span className={styles.eyebrow}>{row.kind === "template" ? "Encounter template" : "Squad"}</span><small>{counted(total, "combatant")}</small></div>
+      <h3>{row.name}</h3>
+      {!!row.tags?.length && <small>{row.tags.join(" · ")}</small>}
     </div>
-    <details><summary>Shared tracking</summary>
-      <Rules base={base} overrides={overrides} change={next => change({ ...effect, overrides: next })} />
-    </details>
-    <strong>Targets</strong>
-    {members.map(member => {
-      const target = targets.find(t => t.key === member.key);
-      return <div key={member.key}>
-        <label><input type="checkbox" checked={!!target} onChange={() => change({ ...effect, targets: target
-          ? targets.filter(t => t !== target) : [...targets, { key: member.key }] })} />{member.label}</label>
-        {target && <details><summary>Tracking for {member.label}</summary>
-          <Rules base={{ ...base, ...overrides }} overrides={target.overrides} change={next =>
-            change({ ...effect, targets: targets.map(t => t === target ? { ...t, overrides: next } : t) })} />
-        </details>}
-      </div>;
-    })}
-    {targets.some(t => !members.some(m => m.key === t.key)) && <Button onClick={() =>
-      change({ ...effect, targets: targets.filter(t => members.some(m => m.key === t.key)) })}>Remove excluded targets</Button>}
-    <Button variant="danger-ghost" onClick={remove}>Remove effect</Button>
-  </fieldset>;
-}
-
-function Rules({ base, overrides = {}, change }: {
-  base: EffectOverrides; overrides?: EffectOverrides; change: (next: EffectOverrides) => void;
-}) {
-  const suppressed = overrides.suppress ?? base.suppress ?? [];
-  function update(delta: EffectRules) {
-    const next = { ...overrides, ...delta };
-    if ("conditions" in delta && suppressed.length) {
-      const kept = suppressed.filter(name => (delta.conditions ?? base.conditions)?.some(c => c.name === name));
-      if (kept.length !== suppressed.length) next.suppress = kept;
-    }
-    // Returning to base removes the override before shared and target rules merge.
-    change(Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
-  }
-  return <>
-    <TrackingFields base={{ ...base, reference: base.reference ?? undefined }}
-      rules={{ ...overrides, reference: overrides.reference ?? undefined }} change={update} />
-    {suppressed.length > 0 && <Button onClick={() => change({ ...overrides, suppress: [] })}>
-      Clear condition suppression ({suppressed.join(", ")})
-    </Button>}
-  </>;
+    <EntryPreview parts={row} templates={check.templates} effectName={check.effectName} />
+    <div className={styles.foot}><div className={styles.result}>
+      {said}
+      {!encounter && <label className={styles.field}>New encounter name
+        <input autoComplete="off" placeholder="Name for the players" aria-describedby="library-shared-name" value={encounterName} readOnly={creating}
+          onChange={event => setEncounterName(event.target.value)} />
+        <small id="library-shared-name">Players see this name when combat starts.</small></label>}
+      {!!encounterName && nameError && <p role="alert">{nameError}</p>}
+      {check.loading && <p>Checking references…</p>}
+      {check.failed && <p role="alert">Could not check references. <Button onClick={check.retry}>Retry</Button></p>}
+      {row.changed || check.drift ? <p className={styles.warn}>References changed. Review and save the entry before use.</p>
+        : check.issues.map(issue => <p key={issue} role="alert">{issue}</p>)}
+      {encounter && (present.length ? <div role="alert">
+        <strong className={styles.warn}>Already in {encounter.name} · {present.map(({ name }) => name).join(", ")}</strong>
+        {present.map(({ key, name, where, instanceId }) => <p key={key} className={styles.present}><span>{name} is {where}.</span>
+          {board.locate && <Button size="sm" disabled={creating} aria-label={`Find ${name}`} onClick={() => {
+            close();
+            board.locate!(instanceId);
+          }}>Find</Button>}</p>)}
+        <small>Nothing is added. Remove {present.length === 1 ? "this PC" : "these PCs"} from the board, or edit the entry to leave them out.</small>
+      </div> : <div><strong>Add to {encounter.name}</strong><small>{change}. Existing combatants stay in place.</small></div>)}
+      {encounter && !setup && reminders > 0 && <p className={styles.warn}>This fight is running, so the {counted(reminders, "planned reminder")} of this template {reminders === 1 ? "stays" : "stay"} out.</p>}
+      {overfull && <p role="alert">This encounter holds up to {SCHEDULE_LIMITS.reminders} reminders. Stop some first, or save the template without them.</p>}
+      {creating && <p role="status">Creating encounter…</p>}
+    </div>
+    <div className={styles.action}>
+      {tools}
+      {stale && <Button onClick={() => {
+        accepted.current = true;
+        setReviewed(play);
+      }}>Board changed · review current version</Button>}
+      <Button ref={commit} variant="primary" type="submit" disabled={blocked}>{encounter ? `Add ${counted(total, "combatant")}` : "Create & prepare"}</Button>
+    </div></div>
+  </article></form>;
 }

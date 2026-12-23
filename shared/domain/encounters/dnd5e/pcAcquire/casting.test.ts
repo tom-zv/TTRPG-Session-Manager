@@ -1,13 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcSpellKey, pcSpellMark } from "../pcSpellGrants.js";
 import { castingAbility, PC_INITIATE_ABILITY, pcDefaultPackage, pcSiblingNamedSpells, pcGivenCopy } from "./casting.js";
 import { pcAcquireChoices } from "./choices.js";
 import { pcReconcileSpellGrants } from "./grants.js";
-import { classOf, entity, ID, option, withClass } from "./fixtures.testSupport.js";
+import { acquire, classOf, entity, ID, option, withClass } from "./fixtures.testSupport.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { refreshPcOrigin } from "./refresh.js";
+import { refreshPcOrigin, withoutFeature } from "./refresh.js";
 import { pcWithoutDisplacedBranches } from "./replacements.js";
 
 describe("pcSiblingNamedSpells: a package's \"a different spell\" pick (Q72)", () => {
@@ -186,5 +186,95 @@ describe("the ability a feat's spells use (C5-2)", () => {
     expect(offered([held(initiate, [chosen("casting", "wis")]), held(other, [])])).toEqual(["wis"]);
     // Nothing to follow yet: every ability stays open.
     expect(offered([held(initiate, []), held(other, [])])).toEqual(["int", "wis", "cha"]);
+  });
+});
+
+// PHB pp. 118-119: the record writes its spell in the spellbook, "if it is not there already".
+describe("a spell a record writes in the spellbook (C9-1)", () => {
+  const thralls = option(710, "subclassFeature", "Undead Thralls", {
+    metadata: {
+      spellGroups: [{ id: "spells-1", label: "Spell package 1" }],
+      spellSuggestions: [{ name: "animate dead", source: "PHB", level: 6, mode: "known", spellGrant: { groupId: "spells-1", levelBasis: "classLevel", book: true } }],
+    },
+  });
+  const casting = { ability: "int" as const, progression: "full" as const, preparation: "prepared" as const };
+  const caster = (rules: PcClass["rules"], spells: PcSpell[] = [], source: Partial<PcSpellSource> = {}): PcBuild => withClass(classOf({ level: 6, rules }),
+    { spellSources: [{ id: "class" as PcSpellSourceId, classId: ID, origin: { name: "Runeguard" }, spells, ...source }] });
+  const wizard = (spells: PcSpell[] = []) => caster({ spellcasting: { ...casting, bookByLevel: [6, 2, 2, 2, 2, 2] } }, spells);
+  const typed = (patch: Partial<PcSpell>): PcSpell => ({ id: "typed" as PcSpellId, name: "Animate Dead", level: 3, availability: "preparable", ...patch });
+  const context = { classId: ID, entity };
+  const held = (build: PcBuild) => build.spellSources.flatMap(source => source.spells);
+
+  test("goes in the class's book unprepared, and Update keeps it there", () => {
+    const { build: next } = acquire(thralls, wizard(), context);
+    expect(held(next)).toMatchObject([{ name: "animate dead", availability: "preparable", inSpellbook: true }]);
+    expect(next.spellSources[0].ritualFromSpellbook).toBe(true);
+    const owner = `feature:${next.features[0].id}` as const;
+    expect(held(refreshPcOrigin(next, owner, thralls)!)).toMatchObject([{ availability: "preparable", inSpellbook: true }]);
+    // Taken again, it is already there.
+    expect(held(acquire(thralls, next, context).build)).toHaveLength(1);
+  });
+
+  test("adds no second copy of the player's own book entry, and leaves it as typed", () => {
+    const own = typed({ inSpellbook: true });
+    expect(held(acquire(thralls, wizard([own]), context).build)).toEqual([own]);
+  });
+
+  test("still writes it when the character has the spell outside the book", () => {
+    const { build: next } = acquire(thralls, wizard([typed({ availability: "alwaysPrepared" })]), context);
+    expect(held(next).filter(spell => spell.inSpellbook)).toHaveLength(1);
+  });
+
+  // PHB p. 118: only a class that keeps a spellbook writes in one. A GM may add the feature to any class.
+  test.each(["Cleric", "Sorcerer", "Druid"])("is granted as any other spell to a %s, which keeps no book", name => {
+    const { build: next } = acquire(thralls, named(name, caster({ spellcasting: casting })), context);
+    expect(held(next)).toMatchObject([{ name: "animate dead", availability: "alwaysPrepared" }]);
+    expect(held(next)[0]).not.toHaveProperty("inSpellbook");
+    expect(next.spellSources[0]).not.toHaveProperty("ritualFromSpellbook");
+  });
+
+  const named = (name: string, build: PcBuild): PcBuild => ({ ...build, classes: [{ ...build.classes[0], origin: { name } }] });
+  const shield = typed({ id: "shield" as PcSpellId, name: "Shield", level: 1, inSpellbook: true });
+
+  // A Wizard saved before the book table: its source need not be marked.
+  test.each<[string, PcClass["rules"], PcSpell[]]>([
+    ["no rules and an empty source", undefined, []],
+    ["no rules and a book spell", undefined, [shield]],
+    ["rules without the table and an empty source", { spellcasting: casting }, []],
+    ["rules without the table and a book spell", { spellcasting: casting }, [shield]],
+  ])("goes in the book of an older Wizard with %s", (_, rules, spells) => {
+    const { build: next } = acquire(thralls, named("Wizard", caster(rules, spells)), context);
+    expect(held(next).find(spell => spell.name === "animate dead")).toMatchObject({ availability: "preparable", inSpellbook: true });
+    expect(next.spellSources[0].ritualFromSpellbook).toBe(true);
+  });
+
+  test.each([["a source marked as a book", { ritualFromSpellbook: true }, []], ["a source holding a book spell", {}, [shield]]])(
+    "goes in the book of another class with %s", (_, source, spells: PcSpell[]) => {
+      const { build: next } = acquire(thralls, caster({ spellcasting: casting }, spells, source), context);
+      expect(held(next).find(spell => spell.name === "animate dead")).toMatchObject({ inSpellbook: true });
+    });
+
+  // The feature as the library's "Its own class" stores it, then given its spell by Update.
+  const school = { name: "Necromancy", catalogId: 700, choices: [] };
+  const parented = { ...thralls, parent: option(700, "subclass", "Necromancy") };
+  const holding = (build: PcBuild): PcBuild => ({
+    ...build, classes: build.classes.map(entry => ({ ...entry, subclass: school })),
+    features: [{ id: "thralls" as PcFeatureId, name: thralls.name, source: { name: thralls.name, catalogId: thralls.id }, category: "class", choices: [], paragraphs: [] }],
+  });
+  const added = (before: PcBuild) => pcReconcileSpellGrants(before, acquire(parented, before, { entity, featureId: "thralls" as PcFeatureId }).build,
+    { ref: `feature:${"thralls" as PcFeatureId}`, option: parented });
+
+  test("links a held feature without a class to the one that holds its parent, so its spell stays until the feature goes", () => {
+    const saved = added(holding(wizard()));
+    expect(saved.features[0].classId).toBe(ID);
+    expect(held(saved)).toMatchObject([{ name: "animate dead", inSpellbook: true }]);
+    expect(held(pcReconcileSpellGrants(saved, saved))).toHaveLength(1);
+    expect(held(pcReconcileSpellGrants(saved, withoutFeature(saved, "thralls" as PcFeatureId)))).toEqual([]);
+  });
+
+  test("leaves it unlinked where two classes hold the parent", () => {
+    const two = wizard();
+    const saved = added(holding({ ...two, classes: [...two.classes, { ...two.classes[0], id: "second" as PcClassId }] }));
+    expect(saved.features[0]).not.toHaveProperty("classId");
   });
 });

@@ -1,15 +1,20 @@
 import type { CompositionDefinition } from "shared/DTO/encounterLibrary.js";
+import type { OmissionAnswers } from "./composition.js";
 import type { PublicIdentityEdit } from "../publicIdentity.js";
 import type { Affiliation, ArrivalPlace, DeparturePlace, InsertPlace, RegroupPlace, RosterChange, SlotId, TiePlace } from "./rosterTypes.js";
 
 /** POST to the GM library. Only authored starting effects use these local keys.
  * The server reads labels, placement and groups from the indicated board version. */
-export interface SaveRosterSelection extends Omit<CompositionDefinition, "members" | "groups"> {
+export interface SaveRosterSelection extends Omit<CompositionDefinition, "members" | "groups" | "reminders"> {
   selection: {
     encounterId: number;
     expectedVersion: number;
     members: { instanceId: number; key: string }[];
     includeInitiative?: boolean;
+    /** Everything the GM planned on that board. Only a template takes it. */
+    includeReminders?: boolean;
+    /** What becomes of each shared turn and reminder that names someone left out. */
+    answers?: OmissionAnswers;
   };
 }
 
@@ -29,6 +34,8 @@ export interface PrepPick {
   affiliation?: Affiliation;
   hp?: "average" | "roll" | number;
   initiative?: "roll" | number;
+  /** A second turn each round, blank without a total. */
+  extraTurn?: { initiative?: number };
   group?:
     | { kind: "new"; name: string; rollerIndex?: number }
     | { kind: "same"; pickIndex: number }

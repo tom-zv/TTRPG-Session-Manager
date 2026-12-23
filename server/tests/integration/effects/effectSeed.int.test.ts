@@ -26,7 +26,7 @@ test("a second install keeps the ID and revision, then a hidden local edit reset
   const read = () => send("get", path + scope, undefined, player.token);
   const preset = pack.effects[0].preset;
   expect((await send("get", "/effects" + scope, undefined, player.token).expect(200)).body)
-    .toEqual([{ id, revision: 1, origin: "builtIn", preset, sourceLinks: [{ kind: "entity", id: owner.entityId }] }]);
+    .toEqual([{ id, revision: 1, origin: "imported", preset, sourceLinks: [{ kind: "entity", id: owner.entityId }] }]);
 
   await send("put", path + scope, { revision: 1, patch: { name: "Local" } }).expect(200);
   await send("put", path + "/visibility" + scope, { revision: 2, scope: "campaign", hidden: true }).expect(200);

@@ -10,28 +10,31 @@ import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { pcSharedDailyListKey } from "shared/DTO/pcCatalog/spellGrants.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import type { PcPrerequisiteBranch, PcPrerequisiteClause } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
-import { PC_COIN_VALUES } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_COIN_VALUES, PC_SAVE_DC_ABILITY } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { PC_INITIATE_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { PC_INITIATE_ABILITY, PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { PC_SPECIES_SPELLS, pcResourceGrant } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
 import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
 import { consolidateOptionalProgressions, progressionSteps, requiredByLevel, type OptionList } from "./optionalProgression.js";
-import { editionOf as poolEditionOf, poolFor as pooledValues, toolPools, type ToolPools } from "./pcChoicePools.js";
+import { editionOf as poolEditionOf, poolFor as pooledValues, toolPools, type ChoicePools } from "./pcChoicePools.js";
 import { createSourceFilter, type SourceFilter } from "./source-filter.js";
 import { embeddedStatblocks, type EmbeddedStatblock } from "./embeddedStatblocks.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntry, renderEntryBlocks, type RenderOptions } from "./text-renderer.js";
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
-import { FEATURE_BENEFITS, type FeaturePick, type PickPool } from "./featureBenefits.js";
+import { attacksByLevel, FEATURE_BENEFITS, type FeaturePick, type FixedTraining, type PickPool, type SavedQuestion } from "./featureBenefits.js";
 import {
   applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, reviewedCost, vitalGrants, withPrintedClassPool,
 } from "./resourceGrants.js";
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
 import { printedUses } from "./printedUses.js";
 import { rageDamageEntries } from "./rageDamage.js";
-import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, spellSlots } from "./spellPayments.js";
+import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, spellSlots, writesInBook } from "./spellPayments.js";
+import { bonusDisciplines, PSIONIC_FAMILIES, psionicOption, psionicProgressions } from "./psionics.js";
+import { SPELL_CHANGES } from "./spellChanges.js";
 import { invocationCondition, reviewedSpellFilter, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
@@ -41,6 +44,8 @@ export interface PcCatalogInputs {
   backgrounds: unknown;
   feats: unknown;
   optionalFeatures: unknown;
+  /** psionics.json: the Mystic's talents and disciplines. Without it the Mystic keeps its text and asks for none. */
+  psionics?: unknown;
   /** items-base.json: the instruments and artisan's tools an `any…` tool key picks from. */
   itemsBase?: unknown;
   /** items.json: the gaming sets and kits (Thieves' Tools, Herbalism Kit, …), which upstream keeps out of items-base.json. */
@@ -120,6 +125,8 @@ interface InputRow {
   /** A merged shared class feature: the classes of all its printings. */
   owners?: Identity[];
   base?: InputRow;
+  /** A record of psionics.json, which is converted as an optional feature. */
+  psionic?: true;
   normalized: UpstreamRecord;
 }
 
@@ -292,6 +299,11 @@ function readRows(inputs: PcCatalogInputs, plan: PcCatalogImportPlan): InputRow[
   read(inputs.backgrounds, "backgrounds.json", [["background", "background"]], "background");
   read(inputs.feats, "feats.json", [["feat", "feat"]], "feat");
   read(inputs.optionalFeatures, "optionalfeatures.json", [["optionalFeature", "optionalfeature"]], "optionalfeature");
+  if (inputs.psionics !== undefined) {
+    const start = rows.length;
+    read(inputs.psionics, "psionics.json", [["optionalFeature", "psionic"]], "psionic");
+    for (const row of rows.slice(start)) row.psionic = true;
+  }
   return rows;
 }
 
@@ -442,7 +454,7 @@ function expandVersions(row: InputRow, plan: PcCatalogImportPlan, filter: Source
 
 /** The item lists finite training values come from, read once per import. */
 interface TrainingPools {
-  tools: ToolPools;
+  tools: ChoicePools;
   weapons: WeaponPools;
   statblock: EmbeddedStatblock;
 }
@@ -451,7 +463,7 @@ type FeatureList = OptionList & { grantsAll: boolean };
 
 type NormalizeContext = {
   row: PcCatalogImportRow;
-  pools: ToolPools;
+  pools: ChoicePools;
   weapons: WeaponPools;
   statblock: EmbeddedStatblock;
   /** The edition whose tool, language and weapon lists the option's choices use (pcChoicePools.editionOf). */
@@ -1057,7 +1069,7 @@ const CURATED_TRAINING: Readonly<Record<string, (context: NormalizeContext) => v
 const picksSkills = (key: string): boolean => [...FEATURE_BENEFITS[key]?.picks ?? [], ...FEATURE_BENEFITS[key]?.instead ?? []]
   .some(({ from }) => from.some(pool => pool === "anySkill" || (typeof pool === "object" && "skills" in pool)));
 
-const TOOL_POOLS = { anyArtisansTool: "artisan's tools", anyGamingSet: "gaming sets", anyTool: "tools" } as const;
+const TOOL_POOLS = { anyArtisansTool: "artisan's tools", anyGamingSet: "gaming sets", anyTool: "tools", anyWeapon: "weapons" } as const;
 
 /** The typed values of one reviewed pool, in the option's edition. A list the edition lacks is reported. */
 function pickValues(pool: PickPool, context: NormalizeContext): PcCatalogValue[] {
@@ -1069,7 +1081,7 @@ function pickValues(pool: PickPool, context: NormalizeContext): PcCatalogValue[]
       : pool.saves.map(ability => ({ category: "save", value: `save:${ability}`, label: ABILITY_NAMES[ability] }));
   }
   const values = pool === "anyLanguage" ? poolFor("language", "any", context)
-    : poolFor("tool", pool === "anyTool" ? "any" : pool, context);
+    : pool === "anyWeapon" ? poolFor("weapon", "any", context) : poolFor("tool", pool === "anyTool" ? "any" : pool, context);
   if (!values?.length) context.unsupported(`No ${pool === "anyLanguage" ? "languages" : TOOL_POOLS[pool]} to choose from in this edition.`);
   return values ?? [];
 }
@@ -1081,12 +1093,13 @@ const typedIdentity = (value: PcCatalogValue): string => {
 
 /** One reviewed pick. A pick of skills alone stays a skill choice; any other is typed, each value with its destination. */
 function reviewedPick(
-  { key, label, count = 1, from, edition, untrained }: FeaturePick, own: ReadonlySet<string>, context: NormalizeContext,
+  { key, label, count = 1, from, edition, untrained, expertise }: FeaturePick, own: ReadonlySet<string>, context: NormalizeContext,
 ): PcCatalogImportRow["content"]["choices"][number] | undefined {
   const [only] = from;
   if (from.length === 1 && typeof only === "object" && "skills" in only) {
     return { kind: "skill", key, label, count, values: valuesOf([...only.skills]) };
   }
+  if (expertise) return { kind: "expertise", key, label, count, values: valuesOf(skills) };
   if (from.length === 1 && only === "anySkill") return { kind: "skill", key, label, count, values: valuesOf(skills) };
   const scoped = edition ? { ...context, poolEdition: edition } : context;
   const values = uniqueBy(from.flatMap(pool => pickValues(pool, scoped)), value => value.value)
@@ -1114,17 +1127,22 @@ function featureBenefits(context: NormalizeContext): void {
       .map(value => ({ ...value, eligibility: "untrained" as const }));
     if (values.length) choices.push({ kind: "proficiency", key, label, count: 1, substituteFor: grantId, values });
   }
-  if (benefit.saved) {
-    const { id: groupId, label, alternatives } = benefit.saved;
-    const listed = alternatives.map(name => ({ id: pcTrainingKey(name), label: name }));
-    (metadata.groups ??= []).push({ id: groupId, label, alternatives: listed });
-    metadata.proficiencies = [...metadata.proficiencies ?? [], ...listed.flatMap(({ id }) =>
-      (benefit.fixed ?? []).map(({ kind, value, label: name }) => ({ kind, value, label: name, branch: { groupId, alternativeId: id } })))];
-  }
+  for (const question of benefit.saved ?? []) savedQuestion(question, benefit.fixed ?? [], context);
   for (const pick of benefit.picks ?? []) {
     const choice = reviewedPick(pick, own, context);
-    if (choice) choices.push(choice);
+    if (!choice) continue;
+    // A reviewed pick of a key the record's fields ask is that question as the text words it, so its saved answers stay.
+    const at = choices.findIndex(entry => entry.key === choice.key);
+    if (at >= 0) choices[at] = choice;
+    else choices.push(choice);
   }
+  if (benefit.saveAbility) {
+    const { label, from } = benefit.saveAbility;
+    choices.push({ kind: "ability", key: PC_SAVE_DC_ABILITY, label, count: 1, values: valuesOf([...from], ABILITY_NAMES), context: "spellcasting" });
+  }
+  if (benefit.uses) (metadata.resources ??= []).push(...benefit.uses.map(entry => ({ ...entry })));
+  if (benefit.armorBonus) metadata.armorBonus = { ...benefit.armorBonus };
+  if (benefit.unarmedBranches) metadata.unarmedBranches = { ...benefit.unarmedBranches };
   for (const key of benefit.expertisePicks ?? []) {
     const choice = choices.find(entry => entry.key === key);
     if (choice?.kind === "proficiency") choice.values = choice.values.map(value => ({ ...value, rank: "expertise" }));
@@ -1145,12 +1163,36 @@ function featureBenefits(context: NormalizeContext): void {
   if (benefit.speedBonus) metadata.speedBonus = { ...benefit.speedBonus, modes: [...benefit.speedBonus.modes] };
   if (benefit.weaponRules) metadata.weaponRules = [...benefit.weaponRules];
   if (benefit.unarmedRules) metadata.unarmedRules = [...benefit.unarmedRules];
+  if (benefit.attacks) metadata.attacksByLevel = attacksByLevel(benefit.attacks);
+  if (benefit.pactWeaponAttacks) metadata.pactWeaponAttacks = benefit.pactWeaponAttacks;
   if (benefit.extraCantrip) {
     metadata.spellGroups = [{ id: "extra-cantrip", label: "Extra cantrip" }];
     choices.push({ kind: "spell", key: "extra-cantrip", label: `Choose an extra ${benefit.extraCantrip} cantrip`, count: 1,
       filter: { levels: [0], classes: [benefit.extraCantrip] }, mode: "known", spellGrant: { groupId: "extra-cantrip" } });
   }
   if (benefit.attunementLimit !== undefined) metadata.attunementLimit = benefit.attunementLimit;
+}
+
+/** A question the text asks, as a group whose answer gives what the sheet can calculate (`SavedQuestion`). */
+function savedQuestion({ id: groupId, label, distinct, level, except, alternatives }: SavedQuestion, fixed: readonly FixedTraining[], context: NormalizeContext): void {
+  const { metadata, choices } = context.row.content;
+  const listed = alternatives.map(entry => typeof entry === "string" ? { label: entry } : entry)
+    .map(entry => ({ ...entry, id: entry.id ?? pcTrainingKey(entry.label) }));
+  (metadata.groups ??= []).push({ id: groupId, label, ...(distinct ? { distinct } : {}), ...(level ? { level } : {}), ...(except ? { except } : {}), alternatives: listed.map(({ id, label: name, conditionNote: _note, ...gives }) => ({
+    id, label: name, ...(fixed.length || Object.keys(gives).length ? {} : { textOnly: true as const }),
+  })) });
+  for (const { id, label: name, resistance, conditionNote, sense, walking, typed, picks } of listed) {
+    const branch = { groupId, alternativeId: id };
+    for (const { kind, value, label: training } of fixed) (metadata.proficiencies ??= []).push({ kind, value, label: training, branch });
+    if (resistance) (metadata.defenses ??= []).push({ category: "resistances", value: resistance, branch, ...(conditionNote ? { conditionNote } : {}) });
+    if (sense) (metadata.senseEffects ??= []).push({ ...sense, grantId: `${sense.sense}-${sense.mode}`, branch });
+    if (walking) (metadata.walkingSpeeds ??= []).push({ mode: walking, branch });
+    for (const pick of picks ?? []) {
+      const choice = reviewedPick(pick, new Set(), context);
+      if (choice) choices.push({ ...choice, branch });
+    }
+    if (typed) choices.push({ kind: "manual", key: `${groupId}-${branch.alternativeId}`, label: name, text: typed, branch });
+  }
 }
 
 const COMMON: PcCatalogProficiency = { kind: "language", value: "common", label: "Common" };
@@ -1431,12 +1473,22 @@ const FOLLOWED_ANSWERS: ReadonlyArray<{ answer: string; followers: readonly stri
   followers: ["Storm Soul|Barbarian|PHB|Storm Herald|XGE|6|XGE", "Raging Storm|Barbarian|PHB|Storm Herald|XGE|14|XGE"],
 }];
 
+/** TCE p79: "Your spellcasting ability for the invocation is Intelligence, Wisdom, or Charisma". One the class gives never asks. */
+const INVOCATION_ABILITY = {
+  kind: "ability", key: PC_INVOCATION_ABILITY, label: "Spellcasting ability", count: 1, values: valuesOf(["int", "wis", "cha"], ABILITY_NAMES), context: "spellcasting",
+} satisfies PcCatalogStoredChoice;
+/** The invocations that cast nothing but force a save against the character's spell save DC. */
+const INVOCATIONS_WITH_DC = new Set(["optionalFeature:investment of the chain master|tce", "optionalFeature:investment of the chain master|xphb"]);
+
 function spellPackages(raw: UpstreamRecord, groups: UpstreamRecord[], { row, unsupported }: NormalizeContext): PcCatalogSpellGroup[] {
   const { metadata, choices } = row.content;
   const followed = FOLLOWED_CASTING[row.key];
   const increased = INCREASED_ABILITY.test(JSON.stringify(raw.entries ?? []));
   // Scion already pairs each cantrip with its resistance under one Planar Infusion answer.
   const planar = metadata.spellGroups;
+  // An invocation a feat gives outside the class casts with the ability the player names (Eldritch Adept), and
+  // until then with the one its record names.
+  const invocation = row.kind === "optionalFeature" && row.families.includes("EI");
   const ids = new Set<string>();
   const packages = groups.map((group, index): PcCatalogSpellGroup => {
     const name = text(group.name);
@@ -1447,6 +1499,7 @@ function spellPackages(raw: UpstreamRecord, groups: UpstreamRecord[], { row, uns
     const branch = groups.length > 1 ? { groupId: "spell-package", alternativeId: id } : undefined;
     const entry: PcCatalogSpellGroup = planar?.[index] ?? { id, label, ...(branch ? { branch } : {}) };
     const ability = abilityCode(group.ability);
+    if (invocation) entry.abilityChoiceKey = PC_INVOCATION_ABILITY;
     if (followed) entry.abilityChoiceKey = PC_INITIATE_ABILITY;
     else if (increased) return entry; // `linkIncreasedAbility` names it once the increase is read.
     else if (ability) {
@@ -1472,6 +1525,7 @@ function spellPackages(raw: UpstreamRecord, groups: UpstreamRecord[], { row, uns
     (metadata.groups ??= []).push({ id: "spell-package", label: "Spell package", alternatives });
   }
   metadata.spellGroups = packages;
+  if (invocation) choices.push({ ...INVOCATION_ABILITY });
   return packages;
 }
 
@@ -1493,6 +1547,7 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   const listed = records(raw.additionalSpells);
   const own = listed.length ? [] : ownPrintedSpells(row.key);
   const groups: UpstreamRecord[] = own.length ? [{ ability: own[0].ability }] : listed;
+  if (INVOCATIONS_WITH_DC.has(row.key)) row.content.choices.push({ ...INVOCATION_ABILITY });
   if (!groups.length) return;
   const packages = spellPackages(raw, groups, context);
   const suggestions: PcCatalogSuggestion[] = [];
@@ -1550,6 +1605,7 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
             spellGrant.withSlot = slots.daily;
           }
           if (typeof value === "string") {
+            if (mode === "known" && writesInBook(row.key, value)) spellGrant.book = true;
             const spell = suggestion(value, "PHB");
             if (spell) suggestions.push({ ...spell, group: groupName, level, mode: benefit?.prepared ? "prepared" : cast,
               spellGrant: mode === "expanded" ? spellGrant : { ...spellGrant, ...printedCastLevel(value) } });
@@ -1586,9 +1642,11 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
         }
       }
     }
-    for (const { spell, level, terms, withSlot } of [...reviewedAdditions(row.key, group), ...own]) {
+    for (const { spell, level, terms, withSlot, book } of [...reviewedAdditions(row.key, group), ...own]) {
       const added = suggestion(spell, "PHB");
-      const spellGrant: PcCatalogSpellGrant = { groupId, ...(terms ? { terms, withSlot } : {}), ...(level ? { levelBasis: basis } : {}) };
+      const spellGrant: PcCatalogSpellGrant = {
+        groupId, ...(terms ? { terms, withSlot } : {}), ...(level ? { levelBasis: basis } : {}), ...(book ? { book } : {}),
+      };
       if (added) suggestions.push({ ...added, group: groupName, level, mode: terms ? "innate" : "known", spellGrant });
     }
   });
@@ -1709,20 +1767,15 @@ function singleAnyGrant(value: unknown): boolean {
     && Object.keys(value[0]).length === 1 && value[0].any === 1;
 }
 
-// TCE lists both alternatives on the species. Each version explicitly clears the other one.
-// Omit them from the parent only after expansion so inheritance stripping keeps each child's grant.
-function hasCustomLineageTraits(input: InputRow, variants: InputRow[]): boolean {
-  const raw = input.normalized;
-  if (input.identity.key !== CUSTOM_LINEAGE || raw.darkvision !== 60 || !singleAnyGrant(raw.skillProficiencies)
-    || !singleAnyGrant(raw.feats) || !Array.isArray(raw._versions) || raw._versions.length !== 2 || variants.length !== 2) return false;
-  return variants.every(({ base, identity, raw: { version }, normalized }) => {
-    if (base !== input || !isRecord(version) || version.source !== "TCE" || !singleAnyGrant(normalized.feats)) return false;
-    if (identity.key === CUSTOM_DARKVISION) {
-      return version.skillProficiencies === null && normalized.skillProficiencies == null && normalized.darkvision === 60;
-    }
-    return identity.key === CUSTOM_SKILL && version.darkvision === null && normalized.darkvision == null
-      && singleAnyGrant(normalized.skillProficiencies);
-  });
+/**
+ * The fields a species or lineage holds for its versions to choose from: at least one version clears each (`null`). MPMM's
+ * Kobold has the skill of Craftiness and the cantrip of Draconic Sorcery, SCAG's Drow Descent the skills and the spells,
+ * TCE's Custom Lineage the skill and the darkvision. Each version keeps its own, so the record itself gives none of them.
+ */
+function offeredFields({ identity, normalized }: InputRow, variants: readonly InputRow[]): Set<string> {
+  if (identity.kind !== "species" && identity.kind !== "lineage") return new Set();
+  const versions = variants.filter(({ base }) => base?.identity.key === identity.key);
+  return new Set(Object.keys(normalized).filter(field => normalized[field] != null && versions.some(version => version.normalized[field] == null)));
 }
 
 // WoW p. 18 offers both Ranger's alternative and Void Warrior. Upstream labels
@@ -1813,6 +1866,37 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?
       }
     }
   });
+}
+
+const NO_PSIONICS = "The input has no psionics.json: its talents and disciplines stay text.";
+
+/**
+ * A class's psionic columns become progressions, which `normalizeGroups` then reads. An order's Bonus Disciplines
+ * become a pick from that order's own list. It stands on the order, like every other pick that becomes a held feature.
+ */
+function psionicPicks(raw: UpstreamRecord, context: NormalizeContext, index: ReadonlyMap<string, InputRow>): void {
+  const { row } = context;
+  if (row.kind === "class") {
+    const groups = psionicProgressions(raw);
+    if (!groups.length) return;
+    if ([...index.values()].some(({ psionic }) => psionic)) raw.optionalfeatureProgression = [...asArray(raw.optionalfeatureProgression), ...groups];
+    else context.unsupported(NO_PSIONICS);
+  } else if (row.kind === "subclass") {
+    for (const { identity, parent, normalized } of index.values()) {
+      if (identity.kind !== "subclassFeature" || parent?.key !== row.key) continue;
+      const bonus = bonusDisciplines(normalized.entries);
+      if (!bonus) continue;
+      const positions = [...index.values()].flatMap(option => {
+        if (!option.psionic || !strings(option.normalized.featureType).includes(PSIONIC_FAMILIES.D) || option.normalized.order !== bonus.order) return [];
+        return context.reference("mention", "optionalFeature", `${option.identity.name}|${option.identity.source}`) ?? [];
+      });
+      if (positions.length && bonus.count) {
+        row.content.choices.push({
+          kind: "catalog", key: "bonus-disciplines", label: identity.name, level: identity.level, count: bonus.count, positions,
+        });
+      } else context.unsupported(positions.length ? "Unsupported count of bonus disciplines." : NO_PSIONICS);
+    }
+  }
 }
 
 /** Feat family codes in words, for an alternative that picks from one (no hidden target text). */
@@ -2415,7 +2499,8 @@ function normalizeRow(
   const { identity } = input;
   const school = awards.schools.get(identity.key);
   // Ordinary processing reads the spells the school award leaves, on a copy: the index keeps every record unchanged.
-  const raw = school ? { ...input.normalized, additionalSpells: school.additionalSpells } : input.normalized;
+  const raw: UpstreamRecord = { ...input.normalized, ...(school ? { additionalSpells: school.additionalSpells } : {}) };
+  for (const field of offeredFields(input, variants)) delete raw[field];
   const prerequisiteLevels = records(raw.prerequisite).map(branch => prerequisiteLevel(branch.level));
   const row: PcCatalogImportRow = {
     key: identity.key, kind: identity.kind, name: displayName(identity.name), source: identity.source,
@@ -2472,6 +2557,7 @@ function normalizeRow(
       context.reference("progression", progressionKind, uid, { progression: true, grantsSubclass: isRecord(entry) && entry.gainSubclassFeature === true });
     }
   }
+  if (row.kind === "class") for (const uid of asArray(raw.includeSubclassesFrom)) context.reference("mention", "class", uid, { grantsSubclass: true });
   const variantPositions: number[] = [];
   for (const variant of variants) {
     variantPositions.push(row.references.length);
@@ -2504,6 +2590,8 @@ function normalizeRow(
   const savingThrows = strings(raw.proficiency).filter(ability => Object.hasOwn(ABILITY_NAMES, ability));
   if (savingThrows.length) metadata.savingThrows = savingThrows;
   const spellcasting = normalizeClassSpellcasting(raw, context);
+  const spellChanges = spellcasting && SPELL_CHANGES.get(row.key);
+  if (spellChanges) metadata.spellChanges = spellChanges;
   if (spellcasting) metadata.spellcasting = spellcasting;
   else {
     const spellcastingAbility = abilityCode(raw.spellcastingAbility);
@@ -2535,8 +2623,7 @@ function normalizeRow(
       metadata.subclassEntryLevel = row.level;
     }
   }
-  const grants = hasCustomLineageTraits(input, variants) ? { ...raw, darkvision: undefined, skillProficiencies: undefined } : raw;
-  const proficiencies = normalizeProficiencies(grants, context);
+  const proficiencies = normalizeProficiencies(raw, context);
   if (proficiencies.length) metadata.proficiencies = proficiencies;
   normalizeExpertise(raw, context);
   if (row.kind === "classFeature" || row.kind === "subclassFeature") featureSkillChoices(raw, context);
@@ -2555,13 +2642,14 @@ function normalizeRow(
   vitalGrants(row.key, metadata);
   const equipment = normalizeEquipment(raw);
   if (equipment.length) metadata.equipmentSuggestions = equipment;
-  normalizeMovement(grants, row);
+  normalizeMovement(raw, row);
   calculatedEffects(context, raw);
   abilityChoices(raw, context);
   linkIncreasedAbility(raw, context);
   const mastery = masteryAwards(row.key, raw, awards.masteryKinds, awards.meleeMasteryKinds);
   row.content.choices.push(...mastery.choices);
   if (mastery.diagnostic) context.unsupported(mastery.diagnostic);
+  psionicPicks(raw, context, index);
   normalizeGroups(raw, context, input.parent && index.get(input.parent.key));
   const entries = [
     ...asArray(raw.entries), ...rageDamageEntries(row.key, key => index.get(key)?.normalized, context.unsupported),
@@ -2605,11 +2693,17 @@ function normalizeRow(
   return row;
 }
 
+/** `ownSpells`: the lineages whose spells replace the species': each keeps a spell both have, as its own. */
 function stripLineageSpeciesGrants(
-  rows: PcCatalogImportRow[],
+  rows: PcCatalogImportRow[], ownSpells: ReadonlySet<string>,
   resolveAncestor?: (key: string) => PcCatalogImportRow | undefined,
 ) {
   const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  // The Duergar of a later book names the page of the same three tools in another printing.
+  const sameGrant = (a: unknown, b: unknown) => {
+    const [mine, theirs] = [a, b].map(entry => JSON.stringify(entry, (key, value: unknown) => key === "item" ? undefined : value));
+    return mine === theirs;
+  };
   const GRANT_RELATIONS = new Set<PcCatalogRelationKind>(["feature", "grant", "progression"]);
   type AncestorSnapshot = { metadata: PcCatalogMetadata; choices: PcCatalogStoredChoice[]; references: PcCatalogImportReference[] };
   const snapshot = new Map<string, AncestorSnapshot | undefined>(rows.map(row => [row.key, {
@@ -2654,6 +2748,8 @@ function stripLineageSpeciesGrants(
     const ancestors = ancestorsOf(row.key);
     if (ancestors.length === 0) continue;
 
+    const spellAncestors = ownSpells.has(row.key) ? [] : ancestors;
+
     const metadata: PcCatalogMetadata = { ...row.content.metadata };
     if (metadata.defenses) {
       const kept = subtractEqual(metadata.defenses, ancestors.flatMap(ancestor => ancestor.metadata.defenses ?? []));
@@ -2687,7 +2783,7 @@ function stripLineageSpeciesGrants(
       else delete metadata.senses;
     }
     if (metadata.proficiencies) {
-      const kept = metadata.proficiencies.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.proficiencies ?? []).some(other => sameJson(entry, other))));
+      const kept = metadata.proficiencies.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.proficiencies ?? []).some(other => sameGrant(entry, other))));
       if (kept.length > 0) metadata.proficiencies = kept;
       else delete metadata.proficiencies;
     }
@@ -2698,10 +2794,7 @@ function stripLineageSpeciesGrants(
       else delete metadata.abilityIncreases;
     }
     if (metadata.spellSuggestions) {
-      // SCAG's Infernal Legacy variant repeats the species' Hellish Rebuke without the level it is cast at.
-      const grant = (entry: PcCatalogSuggestion) => ({ ...entry, spellGrant: entry.spellGrant && { ...entry.spellGrant, castLevel: undefined } });
-      const kept = metadata.spellSuggestions.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.spellSuggestions ?? []).some(other =>
-        sameJson(entry, other) || (!entry.spellGrant?.castLevel && sameJson(grant(entry), grant(other))))));
+      const kept = metadata.spellSuggestions.filter(entry => !spellAncestors.some(ancestor => (ancestor.metadata.spellSuggestions ?? []).some(other => repeatsSpell(entry, other))));
       if (kept.length > 0) metadata.spellSuggestions = kept;
       else delete metadata.spellSuggestions;
     }
@@ -2729,13 +2822,14 @@ function stripLineageSpeciesGrants(
     // pick or suggestion still needs its local casting ability question.
     const inheritedChoice = (choice: PcCatalogStoredChoice) => {
       const shape = choiceShape(choice, oldRefs);
-      return ancestors.some(ancestor => ancestor.choices.some(other => sameJson(shape, choiceShape(other, ancestor.references))));
+      const from = choice.kind === "spell" || (choice.kind === "ability" && choice.context === "spellcasting") ? spellAncestors : ancestors;
+      return from.some(ancestor => ancestor.choices.some(other => sameGrant(shape, choiceShape(other, ancestor.references))));
     };
     if (metadata.spellGroups) {
       const kept = metadata.spellGroups.filter(group =>
         metadata.spellSuggestions?.some(spell => spell.spellGrant?.groupId === group.id)
         || row.content.choices.some(choice => choice.kind === "spell" && choice.spellGrant?.groupId === group.id && !inheritedChoice(choice))
-        || !ancestors.some(ancestor => ancestor.metadata.spellGroups?.some(other => sameJson(group, other))));
+        || !spellAncestors.some(ancestor => ancestor.metadata.spellGroups?.some(other => sameJson(group, other))));
       if (kept.length) metadata.spellGroups = kept;
       else delete metadata.spellGroups;
       if (metadata.groups) {
@@ -2783,23 +2877,36 @@ const OVERWRITTEN: ReadonlyArray<{ field: string; choice: RegExp; proficiency?: 
   { field: "languageProficiencies", choice: /^language-\d+(?:-|$)/, proficiency: "language" },
 ];
 
-/** A lineage's replacement of named parent grants: indices into the parent's lists and the parent's choice keys. */
+/** Whether a lineage's spell grant repeats one of its species'. SCAG's Infernal Legacy leaves out the level Hellish Rebuke is cast at. */
+function repeatsSpell(own: PcCatalogSuggestion, other: PcCatalogSuggestion): boolean {
+  const grant = (entry: PcCatalogSuggestion) => JSON.stringify({ ...entry, spellGrant: entry.spellGrant && { ...entry.spellGrant, castLevel: undefined } });
+  return JSON.stringify(own) === JSON.stringify(other) || (!own.spellGrant?.castLevel && grant(own) === grant(other));
+}
+
+/** A lineage's replacement of named species grants: indices into the species' lists, and IDs (choice keys and packages). */
 interface LineageReplacement {
   lineage: string;
-  parent: PcCatalogImportRow;
+  species: PcCatalogImportRow;
   increases: number[];
   proficiencies: number[];
-  choices: string[];
+  ids: string[];
 }
 
 /**
- * The parent grants a lineage's explicit `overwrite` replaces (14b): in each overwritten field, a parent increase,
- * proficiency or choice the lineage's own field does not repeat. Draconblood's INT +2 / CHA +1 replaces Dragonborn's
- * STR +2 and keeps CHA +1; Fleet of Foot's absent skills replace Skill Versatility. A field the lineage repeats in full
- * (High Elf's Common and Elvish beside its extra language) replaces nothing: that lineage stays additive.
+ * The species grants a lineage replaces (14b), read from its resolved record against the species':
+ * - A field it sets to `null` clears the species' grants of it (Mark of Detection's skills, Winged's spells).
+ * - An explicit `overwrite` replaces each increase, proficiency or choice its own field does not repeat. Draconblood's
+ *   INT +2 / CHA +1 replaces Dragonborn's STR +2 and keeps CHA +1. A field repeated in full (High Elf's Common and Elvish
+ *   beside its extra language) replaces nothing: that lineage stays additive.
+ * - Another number for an ability stands for the species' one (Cosi Creed's CHA +2, not +3), as the merged record reads.
+ * - Other spells stand for the species' spells as one package, unless they repeat every one of them.
+ * - Text that overwrites a trait by name replaces the counter of that name (Finder's Magic for Relentless Endurance).
+ * A lineage picked in another names only what that one does not already replace. What it holds for its versions to choose
+ * from (`offers`) replaces nothing yet: the version picked does.
  */
 function lineageReplacements(
-  rows: PcCatalogImportRow[], normalized: (key: string) => UpstreamRecord | undefined, resolveAncestor: (key: string) => PcCatalogImportRow | undefined,
+  rows: PcCatalogImportRow[], normalized: (key: string) => UpstreamRecord | undefined,
+  resolveAncestor: (key: string) => PcCatalogImportRow | undefined, offers: (key: string) => ReadonlySet<string>,
 ): LineageReplacement[] {
   const byKey = new Map(rows.map(row => [row.key, row]));
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -2811,61 +2918,90 @@ function lineageReplacements(
       return at >= 0 ? [] : [index];
     });
   };
-  const found: LineageReplacement[] = [];
-  for (const row of rows) {
-    if (row.kind !== "lineage") continue;
+  const parentOfRow = (row: PcCatalogImportRow) => {
+    const key = row.references.find(reference => reference.relation === "parent")?.target.key;
+    return key === undefined ? undefined : byKey.get(key) ?? resolveAncestor(key);
+  };
+  const replacementOf = (row: PcCatalogImportRow): LineageReplacement | undefined => {
+    const parent = parentOfRow(row);
+    if (!parent) return undefined;
+    const above = parent.kind === "lineage" ? replacementOf(parent) : undefined;
+    const species = parent.kind === "lineage" ? above?.species : parent;
+    if (!species) return undefined;
     const raw = normalized(row.key);
     const overwrite = isRecord(raw?.overwrite) ? raw.overwrite : {};
-    const parentKey = row.references.find(reference => reference.relation === "parent")?.target.key;
-    const parent = parentKey === undefined ? undefined : byKey.get(parentKey) ?? resolveAncestor(parentKey);
-    if (!parent) continue;
-    const replacement: LineageReplacement = { lineage: row.key, parent, increases: [], proficiencies: [], choices: [] };
+    const offered = offers(row.key);
+    const theirs = species.content;
+    const ours = row.content;
+    const replacement: LineageReplacement = { lineage: row.key, species, increases: [], proficiencies: [], ids: [] };
     // Compare resolved fields before stripping inheritance. A fixed element settles its parent's
     // alternative. Explicit null (Draconblood, Ravenite, Ixalan) removes the field altogether.
     for (const [field, category] of DEFENSE_FIELDS) {
       const cleared = raw?.[field] === null;
       if (cleared) {
-        for (const grant of parent.content.metadata.defenses ?? []) {
-          if (grant.category === category && grant.grantId) replacement.choices.push(grant.grantId);
+        for (const grant of theirs.metadata.defenses ?? []) {
+          if (grant.category === category && grant.grantId) replacement.ids.push(grant.grantId);
         }
       }
-      const fixed = row.content.metadata.defenses?.some(entry => entry.category === category);
-      for (const choice of parent.content.choices) {
-        if (choice.key.startsWith(`${field}-`) && (cleared || (fixed && !row.content.choices.some(entry => entry.key === choice.key)))) {
-          replacement.choices.push(choice.key);
+      const fixed = ours.metadata.defenses?.some(entry => entry.category === category);
+      for (const choice of theirs.choices) {
+        if (choice.key.startsWith(`${field}-`) && (cleared || (fixed && !ours.choices.some(entry => entry.key === choice.key)))) {
+          replacement.ids.push(choice.key);
         }
       }
     }
     for (const { field, choice, proficiency, increases } of OVERWRITTEN) {
-      if (!overwrite[field]) continue;
-      if (increases) replacement.increases.push(...unmatched(parent.content.metadata.abilityIncreases ?? [], row.content.metadata.abilityIncreases ?? []));
+      if (offered.has(field)) continue;
+      const replaces = !!overwrite[field] || raw?.[field] === null;
+      if (increases) {
+        const own = ours.metadata.abilityIncreases ?? [];
+        const printed = theirs.metadata.abilityIncreases ?? [];
+        replacement.increases.push(...unmatched(printed, own).filter(at => replaces || own.some(entry => entry.ability === printed[at].ability)));
+      }
+      if (!replaces) continue;
       if (proficiency) {
-        const parentList = parent.content.metadata.proficiencies ?? [];
-        const own = (row.content.metadata.proficiencies ?? []).filter(entry => entry.kind === proficiency);
+        const parentList = theirs.metadata.proficiencies ?? [];
+        const own = (ours.metadata.proficiencies ?? []).filter(entry => entry.kind === proficiency);
         const listed = parentList.flatMap((entry, index) => entry.kind === proficiency ? [index] : []);
         const gone = unmatched(listed.map(index => parentList[index]), own);
         replacement.proficiencies.push(...gone.map(at => listed[at]));
       }
-      const asked = parent.content.choices.filter(entry => choice.test(entry.key));
-      const kept = row.content.choices.filter(entry => choice.test(entry.key));
-      replacement.choices.push(...unmatched(asked, kept).map(at => asked[at].key));
+      const asked = theirs.choices.filter(entry => choice.test(entry.key));
+      const kept = ours.choices.filter(entry => choice.test(entry.key));
+      replacement.ids.push(...unmatched(asked, kept).map(at => asked[at].key));
     }
-    if (replacement.increases.length || replacement.proficiencies.length || replacement.choices.length) found.push(replacement);
-  }
-  return found;
+    const spells = theirs.metadata.spellSuggestions?.filter(spell => spell.mode !== "expanded") ?? [];
+    const spellChoices = theirs.choices.filter(entry => entry.kind === "spell");
+    if ((spells.length || spellChoices.length) && !offered.has("additionalSpells")
+      && !(spells.every(spell => ours.metadata.spellSuggestions?.some(own => repeatsSpell(own, spell)))
+        && spellChoices.every(entry => ours.choices.some(own => same(own, entry))))) replacement.ids.push(PC_SPECIES_SPELLS);
+    const overwritten = new Set(records(raw?.entries).flatMap(entry => isRecord(entry.data) ? text(entry.data.overwrite) ?? [] : []));
+    for (const resource of theirs.metadata.resources ?? []) {
+      if (overwritten.has(resource.label) && !ours.metadata.resources?.some(entry => entry.label === resource.label)) replacement.ids.push(pcResourceGrant(resource.key));
+    }
+    const fresh = <T>(own: readonly T[], inherited: readonly T[] = []) => [...new Set(own)].filter(entry => !inherited.includes(entry));
+    return {
+      ...replacement, increases: fresh(replacement.increases, above?.increases), proficiencies: fresh(replacement.proficiencies, above?.proficiencies),
+      ids: fresh(replacement.ids, above?.ids),
+    };
+  };
+  return rows.flatMap(row => {
+    const found = row.kind === "lineage" ? replacementOf(row) : undefined;
+    return found && (found.increases.length || found.proficiencies.length || found.ids.length) ? [found] : [];
+  });
 }
 
 /**
- * Names the replaced parent grants (`grantId`, stable from the grant itself) and lists them, with the replaced choices,
+ * Names the replaced species grants (`grantId`, stable from the grant itself) and lists them, with the replaced choices and packages,
  * in the lineage's `replacesParentGrants`. Runs after the lineages hold only their difference, which compares grants
  * without these IDs.
  */
 function applyLineageReplacements(rows: PcCatalogImportRow[], replacements: readonly LineageReplacement[]): void {
   const byKey = new Map(rows.map(row => [row.key, row]));
   const nth = <T>(list: readonly T[], index: number, sameAs: (entry: T) => boolean) => list.slice(0, index).filter(sameAs).length;
-  for (const { lineage, parent, increases, proficiencies, choices } of replacements) {
-    const metadata = parent.content.metadata;
-    const ids = [
+  for (const { lineage, species, increases, proficiencies, ids } of replacements) {
+    const { metadata } = species.content;
+    const named = [
       ...increases.map(index => {
         const entry = metadata.abilityIncreases![index];
         const repeat = nth(metadata.abilityIncreases!, index, other => other.ability === entry.ability);
@@ -2878,7 +3014,30 @@ function applyLineageReplacements(rows: PcCatalogImportRow[], replacements: read
       }),
     ];
     const row = byKey.get(lineage);
-    if (row) row.content.metadata.replacesParentGrants = [...new Set([...ids, ...choices])];
+    if (row) row.content.metadata.replacesParentGrants = [...new Set([...named, ...ids])];
+  }
+  markSettledChoices(rows);
+}
+
+/**
+ * Marks a species' choice of a defense that its lineages settle (`context: "lineage"`): a Dragonborn's color gives its
+ * resistance, so the element is not asked before the color. Every lineage must replace the choice, itself or by each version
+ * it offers, and one must give a defense instead: a trait lineages only take away (a half-elf's skills) stays the species' own.
+ */
+function markSettledChoices(rows: PcCatalogImportRow[]): void {
+  const children = new Map<string, PcCatalogImportRow[]>();
+  for (const row of rows) {
+    const parent = row.kind === "lineage" ? row.references.find(reference => reference.relation === "parent")?.target.key : undefined;
+    if (parent !== undefined) children.set(parent, [...children.get(parent) ?? [], row]);
+  }
+  const settles = (row: PcCatalogImportRow, key: string): boolean => row.content.metadata.replacesParentGrants?.includes(key)
+    || (children.get(row.key)?.every(version => settles(version, key)) ?? false);
+  const defends = (row: PcCatalogImportRow): boolean => !!row.content.metadata.defenses?.length || (children.get(row.key)?.some(defends) ?? false);
+  for (const species of rows) {
+    const lineages = species.kind === "species" ? children.get(species.key) : undefined;
+    if (!lineages?.some(defends)) continue;
+    species.content.choices = species.content.choices.map(choice => choice.kind === "proficiency" && choice.context === undefined
+      && DEFENSE_FIELDS.some(([field]) => choice.key.startsWith(`${field}-`)) && lineages.every(lineage => settles(lineage, choice.key)) ? { ...choice, context: "lineage" } : choice);
   }
 }
 
@@ -2888,6 +3047,7 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   const raw = readRows(inputs, plan);
   resolveRows(raw, filter, plan);
   const expanded = raw.flatMap(row => [row, ...expandVersions(row, plan, filter)]).map(input => {
+    if (input.psionic) return { ...input, normalized: psionicOption(input.normalized) };
     const correct = FIELD_CORRECTIONS[input.identity.key];
     return correct ? { ...input, normalized: correct(input.normalized) } : input;
   });
@@ -3011,8 +3171,13 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
     return scratch.invalid.some(issue => issue.label === parentKey) ? undefined : row;
   };
   // Read before the lineages are reduced to their difference: the lineage's whole field against its parent's.
-  const replacements = lineageReplacements(plan.rows, key => index.get(key)?.normalized, resolveAncestor);
-  stripLineageSpeciesGrants(plan.rows, resolveAncestor);
+  const offers = (key: string) => {
+    const input = index.get(key);
+    return input ? offeredFields(input, variants.get(key) ?? []) : new Set<string>();
+  };
+  const replacements = lineageReplacements(plan.rows, key => index.get(key)?.normalized, resolveAncestor, offers);
+  const ownSpells = new Set(replacements.filter(({ ids }) => ids.includes(PC_SPECIES_SPELLS)).map(({ lineage }) => lineage));
+  stripLineageSpeciesGrants(plan.rows, ownSpells, resolveAncestor);
   applyLineageReplacements(plan.rows, replacements);
 
   // Keep the fallback if a reviewed target failed validation or was filtered out.

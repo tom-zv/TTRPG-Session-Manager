@@ -46,6 +46,17 @@ describe("refreshing an origin", () => {
   });
 });
 
+test.each([["the one class that holds its parent", false], ["no class where two hold it", true], ["no class where none does", undefined]] as const)("Update links a feature that converts spell slots to %s", (_whose, second) => {
+  const font = option(61, "classFeature", "Font of Magic", { level: 2, parent: runeguard, metadata: { slotConversion: { resourceKey: "runes", slot: "create", costs: [{ points: 2 }] } } });
+  const origin = second === undefined ? { name: "Runeguard" } : { name: "Runeguard", catalogId: runeguard.id, choices: [] };
+  const held = classOf({ origin });
+  const classes = second ? [held, { ...held, id: "second" as PcClassId }] : [held];
+  const feature: PcFeature = { id: "font" as PcFeatureId, name: font.name, category: "class", source: pcCatalogOrigin(font), choices: [], paragraphs: [] };
+  const [updated] = refreshPcOrigin(withClass(held, { classes, features: [feature] }), `feature:${feature.id}`, font)!.features;
+  expect(updated.classId).toBe(second === false ? held.id : undefined);
+  expect(updated.source.applied).toEqual(["effect.slotConversion=runes:create:2"]);
+});
+
 test("removing a class removes its acquired uses, keeps the player's own at their last maximum, and leaves a valid build", () => {
   const { build: acquired } = acquire(runeguard, withClass(), { classId: ID });
   const own = { id: "own" as PcManualPoolId, label: "Own", capacity: 1, source: { name: "House rule" }, recovery: [],

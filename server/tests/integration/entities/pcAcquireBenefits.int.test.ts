@@ -10,7 +10,7 @@ import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js
 import { dnd5ePool } from 'src/db.js';
 import { readRowsWithRules } from 'src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js';
 import { asToken } from '../../support/http.js';
-import { ID, setup } from '../../support/pcAcquireSetup.js';
+import { gainedFeatures, ID, setup } from '../../support/pcAcquireSetup.js';
 import { pinnedWorld, type PinnedRecords } from '../../support/pinnedPcCatalog.js';
 
 describe('accepted defenses and senses (03)', () => {
@@ -35,15 +35,15 @@ describe('accepted defenses and senses (03)', () => {
     await save({ build, expectedRevision: 0, acquire: [take(night, build), take(gift, build)] }, owner.token).expect(200);
     await hide(gift.id);
     const before = await read();
-    expect(before.build.features[0].source).toEqual({ name: 'Gift', book: 'homebrew' });
+    expect(gainedFeatures(before.build)[0].source).toEqual({ name: 'Gift', book: 'homebrew' });
     expect(before.entity).toMatchObject({ senses: ['darkvision 60 ft.'], resistances: [{ damageType: 'fire' }] });
     const plan = resolveChangePlan(before, { kind: 'background', to: pcBuildOrigin(day) }, new Map([[night.id, night], [day.id, day]]));
     expect(plan.pending.map(row => row.label).sort()).toEqual(['Darkvision 60 ft.', 'Fire resistance', 'Gift']);
-    expect([...plan.keeps, ...plan.removes]).toEqual([]);
+    expect([plan.keeps, plan.removes.map(row => row.label)]).toEqual([[], ['Night watch']]);
     await save({ expectedRevision: before.revisions.build, build: plan.build, entity: plan.entity }, owner.token).expect(200);
     const after = await read();
     expect(after.build.background?.catalogId).toBe(day.id);
-    expect(after.build.features[0].source).toEqual(before.build.features[0].source);
+    expect(gainedFeatures(after.build)[0].source).toEqual(gainedFeatures(before.build)[0].source);
     expect(after.entity.senses ?? []).toEqual(overlap ? before.entity.senses : []);
     expect(after.entity.resistances ?? []).toEqual(overlap ? before.entity.resistances : []);
   });
@@ -138,7 +138,7 @@ describe('accepted defenses and senses (03)', () => {
     const replay = await read();
     expect(replay.entity.resistances).toEqual([{ damageType: 'fire', conditionNote: null }]);
     const current = await detail(legacy.id);
-    await command({ kind: 'refreshOrigin', originRef: `feature:${held.build.features[0].id}`, expected: { build: replay.revisions.build },
+    await command({ kind: 'refreshOrigin', originRef: `feature:${gainedFeatures(held.build)[0].id}`, expected: { build: replay.revisions.build },
       keys: take(current, replay.build).keys }).expect(200);
     const refreshed = await read();
     expect(refreshed.entity.resistances).toEqual([{ damageType: 'necrotic', conditionNote: null }]);
@@ -450,7 +450,7 @@ describe('keyed feature benefits (15)', () => {
     await save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }, owner.token).expect(200);
     const after = await read();
     expect(after.build.classes[0].level).toBe(9);
-    expect(after.build.features.map(row => row.id)).toEqual([
+    expect(gainedFeatures(after.build).map(row => row.id)).toEqual([
       ...(mode === 'edited text' ? [award.id] : []), ...(mode === 'independent copy' ? ['direct'] : []),
       'independent', ...(mode === 'extra copy' ? ['extra'] : []),
     ]);
@@ -1172,7 +1172,8 @@ describe('initiative and movement from accepted owners through the real save (08
     await made.hide(owlin.id);
 
     const player = await made.read();
-    expect(player.build.features[0].source).toEqual({ name: 'Alert', book: 'homebrew', applied: ['effect.initiative=proficiency'] });
+    const at = player.build.features.findIndex(feature => feature.name === 'Alert');
+    expect(player.build.features[at].source).toEqual({ name: 'Alert', book: 'homebrew', applied: ['effect.initiative=proficiency'] });
     expect(player.build.species).toMatchObject({ name: 'Owlin', applied: ['effect.walking=fly'] });
     expect(player.build.species).not.toHaveProperty('catalogId');
     expect([player.calculated.initiative.total, player.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
@@ -1182,14 +1183,14 @@ describe('initiative and movement from accepted owners through the real save (08
     const resent = (await made.save({ expectedRevision: player.revisions.build, build: player.build }, made.owner.token).expect(200)).body as PcSheet;
     expect([resent.calculated.initiative.total, resent.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
     const kept = await made.stored();
-    expect(kept?.build.features[0].source).toMatchObject({ catalogId: alert.id, applied: ['effect.initiative=proficiency'] });
+    expect(kept?.build.features[at].source).toMatchObject({ catalogId: alert.id, applied: ['effect.initiative=proficiency'] });
     expect(kept?.build.species).toMatchObject({ catalogId: owlin.id, applied: ['speed.walk.30', 'effect.walking=fly'] });
 
     const inspired = (await made.command({ kind: 'setInspiration', inspired: true, expected: { play: resent.revisions.play } }).expect(200)).body as PcSheet;
     expect([inspired.calculated.initiative.total, inspired.calculated.speeds]).toEqual([4, { walk: 30, fly: 30 }]);
 
     // A typed copy sent with the marks of a hidden owner grants nothing: only the restored stored owner holds them.
-    const forged = { ...resent.build, features: [{ ...resent.build.features[0], name: 'Alerted', source: { ...resent.build.features[0].source, name: 'Alerted' } }] };
+    const forged = { ...resent.build, features: [{ ...resent.build.features[at], name: 'Alerted', source: { ...resent.build.features[at].source, name: 'Alerted' } }] };
     const typed = (await made.save({ expectedRevision: resent.revisions.build, build: forged }, made.owner.token).expect(200)).body as PcSheet;
     expect([typed.build.features[0].source, typed.calculated.initiative.total]).toEqual([{ name: 'Alerted', book: 'homebrew' }, 2]);
     const removed = (await made.save({ expectedRevision: typed.revisions.build, build: { ...typed.build, features: [] } }, made.owner.token).expect(200)).body as PcSheet;

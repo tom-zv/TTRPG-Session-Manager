@@ -1,40 +1,264 @@
-.form, .form label {
-  display: grid;
-  gap: var(--spacing-sm);
+/* The dialog follows study 06: its own header over the night sky, one width, and a ruled action row. */
+.dialog:global(.dialog-container) {
+  width: 520px;
+  border-color: #34445a;
+  border-radius: 10px;
+  background: #161e29;
+  color: #eff5ff;
 }
 
-.form {
+.dialog :global(.dialog-content) {
+  padding: 0;
+  color: inherit;
+}
+
+.header {
+  position: relative;
+  isolation: isolate;
+  padding: 18px 22px 19px;
+  border-bottom: 1px solid #37465a;
+  background: #1d2b3c;
   overflow-wrap: anywhere;
 }
 
+.art {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: -1;
+  width: 52%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 56%);
+  mask-image: linear-gradient(90deg, transparent, #000 56%);
+}
+
+.kicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 84%;
+  margin: 0 0 8px;
+  color: #cddbec;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.kicker svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: #e1be80;
+}
+
+.separator {
+  color: #7f93ab;
+}
+
+.header h2 {
+  max-width: 84%;
+  margin: 0;
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- the study's 26px serif title */
+  font: 500 26px/1.22 var(--enc-serif);
+  text-shadow: 0 1px 4px #121b28;
+}
+
+.close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border-radius: 6px;
+  background: #142438cc;
+  color: #c4d8f1;
+  font-size: var(--fs-lg);
+}
+
+.close:hover {
+  background: #243a59;
+}
+
+.form {
+  padding: 21px 24px 18px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+/* The recovery views: a notice and what can be done about it. */
+div.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-sm);
+}
+
+/* A row names an encounter, which can be long. */
+div.form button {
+  height: auto;
+  min-width: 0;
+  padding-block: 6px;
+  white-space: normal;
+}
+
+.form > label:first-child {
+  display: grid;
+  gap: 7px;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.form input:not([type="checkbox"]) {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #475972;
+  border-radius: 6px;
+  background: #111a26;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-regular);
+  line-height: 1.4;
+}
+
+.form input::placeholder {
+  color: #95a7bf;
+}
+
 .form small {
-  color: var(--text-secondary);
+  color: #b2c1d4;
+}
+
+.form .note {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  margin-top: 9px;
+  font-size: var(--fs-sm);
+}
+
+.note svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
 }
 
 .form [role="alert"] {
   color: var(--danger-text);
 }
 
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-sm);
-  margin-top: var(--spacing-md);
-}
-
 .form .party {
-  grid-template-columns: auto 1fr;
-  align-items: start;
-  border: 1px solid var(--selected-border);
-  padding: var(--spacing-md);
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 19px;
+  padding: 12px;
+  border: 1px solid #43516a;
+  border-radius: 7px;
+  font-size: var(--fs-md);
   cursor: pointer;
 }
 
+/* The study's labels are 600; the names under it stay regular. */
+.form .party > span {
+  font-weight: var(--fw-semibold);
+}
+
 .party:has(:checked) {
-  background: var(--selected-bg);
+  background: #1f2d3f;
+}
+
+.party input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 1px 0;
+  accent-color: #588fff;
 }
 
 .party small {
   display: block;
-  margin-top: var(--spacing-xs);
+  font-weight: var(--fw-regular);
+  margin-top: 4px;
+  line-height: 1.45;
+}
+
+.form > button {
+  margin-top: var(--spacing-sm);
+}
+
+.form [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid #37465a;
+}
+
+.actions button {
+  gap: 7px;
+  min-height: 0;
+  padding: 7px 11px;
+  border-radius: 6px;
+  font-size: var(--fs-md);
+  line-height: 1.35;
+}
+
+/* Cancel reads as the study's live button; a disabled one stays dim. */
+.actions button:global(.btn-ghost):not(:disabled) {
+  color: #eff5ff;
+}
+
+.actions .submit {
+  border: 1px solid #5587dd;
+  background: #3269c8;
+  font-weight: var(--fw-semibold);
+}
+
+.actions .submit:hover:not(:disabled) {
+  background: #427ad9;
+}
+
+.submit kbd {
+  min-width: 18px;
+  border: 1px solid #adc8f578;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  line-height: 15px;
+}
+
+@media (max-width: 500px) {
+  .header,
+  .form {
+    padding: 15px;
+  }
+
+  .art {
+    opacity: 0.55;
+  }
+
+  .header h2,
+  .kicker {
+    max-width: calc(100% - 2.5rem);
+  }
+}
+
+@media (pointer: coarse) {
+  .close,
+  .actions button {
+    min-height: var(--control-h-lg);
+  }
+
+  .close {
+    width: var(--control-h-lg);
+    height: var(--control-h-lg);
+  }
 }

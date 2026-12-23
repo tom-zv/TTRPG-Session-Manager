@@ -5,7 +5,7 @@ import {
   type PcCatalogOptionSummary, type PcCatalogQuery, type PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcBranchChoices } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcBranchChoices, pcUnavailableFeat } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { useAsyncAction } from "../../provenance/useAsyncAction.js";
 import { Badge } from "src/components/Badge/Badge.js";
@@ -139,7 +139,7 @@ function keyFacts({ metadata }: PcCatalogOptionDetail): { label: string; value: 
   });
   if (increases.length > 0) facts.push({ label: "Ability increase", value: increases.join(", ") });
   if (metadata.sizes?.length) facts.push({ label: "Size", value: metadata.sizes.join(" or ") });
-  const speeds = Object.entries(metadata.speeds ?? {});
+  const speeds = Object.entries(metadata.speeds ?? {}).filter(([mode]) => !Object.hasOwn(metadata.speedBranches ?? {}, mode));
   if (speeds.length > 0) facts.push({ label: "Speed", value: speeds.map(([mode, feet]) => `${mode === "walk" ? "" : `${mode} `}${feet} ft.`).join(", ") });
   return facts;
 }
@@ -158,6 +158,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
   const facts = keyFacts(detail);
   const groups = pcBranchChoices(detail);
   const choices = detail.choices.filter(choice => !choice.branch);
+  const unavailableFeat = pcUnavailableFeat(detail);
   const references = [...detail.references].sort((a, b) => (a.level ?? 0) - (b.level ?? 0));
   return (
     <article className={`${styles.detail} ${previewStyles.preview}`} aria-labelledby={headingId}>
@@ -184,7 +185,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
         </div>
       )}
       <ProvenanceNote origin={detail.origin} source={detail.source} />
-      {(groups.length > 0 || choices.length > 0) && (
+      {(groups.length > 0 || choices.length > 0 || unavailableFeat) && (
         <section aria-label="Choices">
           <h5 className={styles.subheading}>Choices</h5>
           <ul className={styles.plainList}>
@@ -194,6 +195,7 @@ export function OptionPreview({ detail, fixedKind, onOpenReference }: {
                 {group.kind === "proficiency" && group.values.length > 0 && `: ${group.values.map(value => value.label).join(" or ")}`}
               </li>
             ))}
+            {unavailableFeat && <li><strong>{unavailableFeat}</strong></li>}
             {choices.map(choice => {
               if (detail.kind === "species" && choice.kind === "feat" && choice.key === "custom-lineage-feat"
                 && choice.count === 1 && !choice.filter.families.length && !choice.filter.sources?.length) {

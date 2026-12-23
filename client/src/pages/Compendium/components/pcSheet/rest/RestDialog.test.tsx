@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcFeatureId, PcManualPoolId, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcSheetFrame } from "../PcSheetFrame.js";
 import { NERIS_IDS, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
@@ -147,6 +147,22 @@ describe("Long rest", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Long rest" })).not.toBeInTheDocument());
     expect(recorder.runs).toEqual([{ kind: "rest", rest: { kind: "long", completed: true, dawn: true }, expected: { build: 3, play: 12 } }]);
   });
+});
+
+test("a long rest shows created slots ending and the level's normal count", async () => {
+  const user = userEvent.setup();
+  renderRest(reprojectSheet(nerisVoss, {
+    build: { ...nerisVoss.build, features: [...nerisVoss.build.features, { id: "font" as PcFeatureId, name: "Font of Magic", category: "class", choices: [], paragraphs: [],
+      classId: NERIS_IDS.wizard, source: { name: "Font of Magic", applied: ["effect.slotConversion=sorcery-points:create:2,3,5"] } }] },
+    play: { ...nerisVoss.play, createdSlots: { "slot:1": 2, "slot:3": 1 } },
+  }));
+  await user.click(screen.getByRole("button", { name: "Long rest" }));
+  const lines = changeLines(screen.getByRole("dialog", { name: "Long rest" }));
+  expect(lines).toContain("Level 1 spell slots 5 → 4 / 4");
+  expect(lines).toContain("Created slots end Level 1 spell slots (2)");
+  // The class has no level 3 slots, so nothing is left to count.
+  expect(lines).toContain("Created slots end Level 3 spell slots (1)");
+  expect(lines.filter(line => line.startsWith("Level 3"))).toEqual([]);
 });
 
 describe("Rest conflicts (06-R2)", () => {

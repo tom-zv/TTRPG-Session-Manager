@@ -159,6 +159,9 @@ describe("a Diviner's Savant picks (09)", () => {
   const evoker = base({ id: 973, kind: "subclass", name: "Evoker", source: "WoW", level: 3, parent: { id: mage.id, kind: "class", name: "Mage", source: "WoW", origin: "imported" },
     choices: [savant(3, 2, 3, "evocation")] });
   const MAGE_LIST = [906, 909, 914, 915];
+  // A Mage borrowing the Wizard's subclasses: the school reads the Mage's list.
+  const borrower: PcCatalogOptionDetail = { ...mage, id: 974, references: [{ relation: "mention", grantsSubclass: true,
+    option: { id: wizard.id, kind: "class", name: "Wizard", source: "XPHB", origin: "imported" } }] };
   const EVOCATIONS = [spellSummary(914, "Burning Hands", 1, ["Wizard"]), spellSummary(915, "Shatter", 2, ["Wizard"]), spellSummary(916, "Thunderwave", 1, ["Wizard"])];
 
   /** Jonas: Wizard `level` · Diviner, with Detect Magic and Magic Missile in the book and `answers` on the subclass. */
@@ -173,11 +176,23 @@ describe("a Diviner's Savant picks (09)", () => {
     return reprojectSheet(sheet, { build });
   }
   function renderJonas(sheet: PcSheet, options: Partial<RenderSheetOptions> = {}) {
-    const catalog = createFakeCatalog({ options: [wizard, diviner, mage, evoker], spells: [...SPELLS, ...EVOCATIONS],
-      spellLists: { [wizard.id]: [...LIST, 914, 916], [mage.id]: MAGE_LIST } });
+    const catalog = createFakeCatalog({ options: [wizard, diviner, mage, evoker, borrower], spells: [...SPELLS, ...EVOCATIONS],
+      spellLists: { [wizard.id]: [...LIST, 914, 916], [mage.id]: MAGE_LIST, [borrower.id]: [901, 903, 914] } });
     return { ...renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet, ...options }), catalog };
   }
   const offered = (panel: ReturnType<typeof within>) => panel.getAllByRole("checkbox").map((box: HTMLElement) => box.getAttribute("aria-label") ?? box.closest("label")?.textContent);
+
+  test("a school borrowed from the Wizard offers the borrowing class's own list", async () => {
+    const user = userEvent.setup();
+    renderJonas(jonas(3, [], [borrower, diviner]));
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await screen.findByRole("navigation", { name: "Build track" });
+    const stop = within(await finishedLevel(user, 3));
+    await user.click(stop.getByRole("button", { name: /Divination Savant/ }));
+    const panel = within(stop.getByRole("region", { name: /Divination Savant/ }));
+    await panel.findByRole("checkbox", { name: /Comprehend Languages/ });
+    expect(offered(panel)).toEqual(["Comprehend Languages"]);
+  });
 
   test("the finished Level 3 stop asks one grouped question of two: the Wizard list's divinations of rank 1–2 the book lacks", async () => {
     const user = userEvent.setup();

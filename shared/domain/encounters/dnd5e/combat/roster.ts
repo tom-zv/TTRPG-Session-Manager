@@ -287,6 +287,9 @@ function edit(state: RosterState, change: RosterEdit): boolean {
     case "edit":
       if (change.displayName?.trim() === "") return false;
       if (change.displayName !== undefined) {
+        // The same rule as `editPublicIdentity`: after a reveal, a first public name starts disguised with the plain token.
+        const unnamed = !member.displayName?.trim() || member.displayNameSource === "automatic";
+        if (unnamed && member.publicIdentity?.disguised === false) delete member.publicIdentity;
         member.displayName = change.displayName.trim();
         member.displayNameSource = "explicit";
       }

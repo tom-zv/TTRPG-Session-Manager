@@ -20,10 +20,10 @@ const member = (role: DnD5eEntity["role"]): DnD5eEntity => ({
   source: "homebrew", imported: false, locallyEdited: false,
 });
 
-function open(role: DnD5eEntity["role"]) {
+function open(role: DnD5eEntity["role"], saved?: DnD5eEntity["publicIdentity"]) {
   installLayoutApis();
   server.use(http.get("/api/users", () => json({ users: [] })));
-  const wolf = member(role);
+  const wolf = { ...member(role), publicIdentity: saved };
   const transmit = vi.fn(async () => {});
   const actions = DnD5eEncounterActions.create(new QueryClient(), 1, transmit);
   const anchor = document.createElement("div");
@@ -55,11 +55,16 @@ test("a PC cannot be disguised, but a nickname is still a public name", async ()
   expect(transmit).toHaveBeenCalledWith({ type: "roster", values: { expectedVersion: 4, command: { type: "identity", instanceId: 1, name: "Wolf 1!" } } });
 });
 
-test("a public name and the chosen disguise icon are saved together on just this copy", async () => {
-  const { user, transmit } = open("creature");
+test.each([
+  ["a copy that was never disguised", undefined],
+  ["a revealed copy that keeps this icon for the Library", { disguised: false, icon: "GiChest" }],
+])("a public name and the chosen disguise icon are saved together on just this copy: %s", async (_name, saved) => {
+  const { user, transmit } = open("creature", saved);
   await user.click(screen.getByRole("button", { name: "Edit combatant" }));
   await user.clear(screen.getByLabelText("Public name"));
   await user.type(screen.getByLabelText("Public name"), "Chest");
+  // Nothing shows as chosen that the save would not keep.
+  expect(screen.getByRole("button", { name: "Chest" })).toHaveAttribute("aria-pressed", "false");
   await user.click(screen.getByRole("button", { name: "Chest" }));
   expect(screen.getByRole("button", { name: "Chest", pressed: true })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Save" }));

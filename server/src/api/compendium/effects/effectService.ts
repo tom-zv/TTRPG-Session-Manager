@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
 import {
   isProtectedEffectField, localEffectCandidate, sourceProjection, toEffectRow,
-  type EffectChoice, type EffectEditInput, type EffectSourceKind, type EffectSuggestion,
+  type EffectChoice, type EffectEditInput, type EffectShareInput, type EffectSourceKind, type EffectSuggestion,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
@@ -15,7 +15,7 @@ import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
 import { checkCampaigns } from "../compendiumScope.js";
 import * as model from "./effectModel.js";
 import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
-import { effectOrigin, projectPreset, toLibraryEffect } from "./effectTransformer.js";
+import { effectProvenance, projectPreset, toLibraryEffect } from "./effectTransformer.js";
 
 /** Construct from the authenticated user. Unresolved sources stay private until
  * the caller supplies an access check against the current installation. */
@@ -63,7 +63,11 @@ async function visiblePreset(db: PoolConnection, viewer: EffectAccess, preset: E
 
 async function presentAll(db: PoolConnection, viewer: EffectAccess, rows: model.EffectRow[]) {
   const shown = await visiblePresets(db, viewer, rows.map(row => ({ preset: row.preset, bindings: row.metadata.sourceBindings })));
-  return rows.map((row, index) => toLibraryEffect(row, viewer, shown[index]));
+  // Named only to a viewer who can read the original: its name can tell what a renamed copy hides.
+  const originals = new Map((await model.fetchEffects(db, viewer, [...new Set(rows.flatMap(row => row.derived_from_id ?? []))]))
+    .map(row => [row.id, { id: row.id, name: row.preset.name }]));
+  return rows.map((row, index) => toLibraryEffect(row, viewer, shown[index],
+    row.derived_from_id === null ? undefined : originals.get(row.derived_from_id)));
 }
 
 async function present(db: PoolConnection, viewer: EffectAccess, row: model.EffectRow) {
@@ -76,20 +80,24 @@ async function requireEffect(db: PoolConnection, viewer: EffectAccess, id: numbe
   return row;
 }
 
+/** A player's homebrew that no GM shared: a GM can read it, but it is not offered beside the table's own effects. */
+const isPlayersOwn = (row: model.EffectRow) => row.owner_id !== null && !row.owner_is_gm && !model.isShared(row);
+
+/** The library the encounter screens offer. A GM finds the players' unshared homebrew in the Compendium. */
 export function listEffects(viewer: EffectAccess) {
   return withReadSnapshot(dnd5ePool, async db => {
     await checkAccess(db, viewer, false);
     const rows = await model.fetchEffects(db, viewer);
-    return presentAll(db, viewer, rows);
+    return presentAll(db, viewer, viewer.isGm ? rows.filter(row => !isPlayersOwn(row)) : rows);
   });
 }
 
-/** The same effects as listEffects. A row shows nothing of the sources, so their access is not looked up. */
+/** Everything the viewer may read. A row shows nothing of the sources, so their access is not looked up. */
 export function listEffectRows(viewer: EffectAccess) {
   return withReadSnapshot(dnd5ePool, async db => {
     await checkAccess(db, viewer, false);
     const rows = await model.fetchEffects(db, viewer);
-    return rows.map(row => toEffectRow({ id: row.id, origin: effectOrigin(row, viewer), preset: row.preset }));
+    return rows.map(row => toEffectRow({ id: row.id, ...effectProvenance(row), preset: row.preset }));
   });
 }
 
@@ -106,6 +114,13 @@ export function listLinkedEffects(viewer: EffectAccess, kind: EffectSourceKind, 
   });
 }
 
+/**
+ * The effects of one character or creature: those a record it holds is linked to, and those a GM gave it.
+ *
+ * Homebrew joins only where it belongs. Several makers can copy the same spell's effect, and a GM reads
+ * them all, so a character gets the copies of whoever runs it and the shared ones, and a creature gets
+ * the GMs' and the shared ones. A matching copy stands in for the effect it was made from.
+ */
 export function suggestEffects(viewer: EffectAccess, entityId: number) {
   return withReadSnapshot(dnd5ePool, async db => {
     const { campaignId, userId, isGm } = viewer;
@@ -114,31 +129,40 @@ export function suggestEffects(viewer: EffectAccess, entityId: number) {
     const actor = await readSuggestionActor(db, { campaignId, userId, isGm }, entityId);
     if (!actor) return [];
     const choices = actor.monster && !isGm ? undefined : await model.readActorChoices(db, { userId, campaignId, entityId });
-    const candidates: { row: model.EffectRow; choice: EffectChoice | undefined; manual: boolean }[] = [];
+    const controllers = actor.monster ? undefined : await model.readControllers(db, entityId);
+    const belongs = (row: model.EffectRow) => row.owner_id === null || model.isShared(row)
+      || (controllers ? controllers.has(row.owner_id) : !!row.owner_is_gm || row.owner_id === userId);
+    const candidates: { row: model.EffectRow; choice: EffectChoice | undefined; given: boolean; manual: boolean }[] = [];
     for (const row of await model.fetchEffects(db, viewer)) {
       const choice = choices?.get(row.id);
       if (choice?.hidden) continue;
-      const manual = !!(choice?.added || choice?.pinned);
+      const given = !!row.character_ids?.includes(entityId);
+      const manual = given || !!(choice?.added || choice?.pinned);
+      if (!manual && !belongs(row)) continue;
       const bindings = row.metadata.sourceBindings;
       // Avoid projecting thousands of unrelated presets. A possible link only
       // earns a scoped read. It cannot authorize a match or contribute a DC.
       if (!manual && !row.preset.sources?.some(source => actor.grants.has(source.candidateId))
         && !bindings?.some(binding => actor.grants.has(localEffectCandidate(binding.kind, binding.id)))) continue;
-      candidates.push({ row, choice, manual });
+      candidates.push({ row, choice, given, manual });
     }
     const effects = await presentAll(db, viewer, candidates.map(candidate => candidate.row));
     const suggestions: EffectSuggestion[] = [];
-    candidates.forEach(({ row, choice, manual }, index) => {
+    const replaced = new Set<number>();
+    const kept = new Set<number>();
+    candidates.forEach(({ row, choice, given, manual }, index) => {
       const effect = effects[index];
       const matched = matchSources(actor, effect.preset.sources, row.metadata.sourceBindings);
       if (!manual && !matched.length) return;
+      if (manual) kept.add(row.id);
+      if (matched.length && row.derived_from_id !== null) replaced.add(row.derived_from_id);
       const result = resolveEffectSnapshot(effect.preset, {
         variantKey: choice?.variantKey, overrides: choice?.overrides, context: effectContext(actor, matched),
       });
-      suggestions.push({ effect, matchedSources: matched.map(match => match.source), choice,
+      suggestions.push({ effect, matchedSources: matched.map(match => match.source), ...(given && { given }), choice,
         snapshot: result.ok ? result.value : null });
     });
-    return suggestions.sort((a, b) => Number(!!b.choice?.pinned) - Number(!!a.choice?.pinned));
+    return suggestions.filter(({ effect }) => !replaced.has(effect.id) || kept.has(effect.id)).sort((a, b) => Number(!!b.choice?.pinned) - Number(!!a.choice?.pinned));
   });
 }
 
@@ -160,19 +184,19 @@ async function checkSources(db: PoolConnection, viewer: EffectAccess, preset: Ef
   if (shown.sources?.length !== preset.sources?.length) throw new ValidationError("Unavailable effect source.");
 }
 
-export function createPersonalEffect(viewer: EffectAccess, input: unknown) {
+export function createHomebrewEffect(viewer: EffectAccess, input: unknown) {
   const preset = validated(input);
   return withTransaction(dnd5ePool, async db => {
     await checkAccess(db, viewer, true);
     await checkSources(db, viewer, preset);
-    const id = await model.insertPersonal(db, viewer.userId, preset);
+    const id = await model.insertHomebrew(db, viewer.userId, preset);
     return present(db, viewer, await requireEffect(db, viewer, id));
   });
 }
 
 type EffectChange =
   | ({ kind: "edit" } & Omit<EffectEditInput, "revision">)
-  | { kind: "share"; shared: boolean }
+  | { kind: "share" } & Omit<EffectShareInput, "revision">
   | { kind: "visibility"; change: CompendiumVisibilityInput }
   | { kind: "reset" };
 
@@ -210,7 +234,7 @@ function checkRevision(row: model.EffectRow, revision: number) {
 
 async function lockForEdit(db: PoolConnection, viewer: EffectAccess, id: number, revision: number) {
   const row = await lockVisible(db, viewer, id);
-  if (row.owner_id === null ? !viewer.isGm : row.owner_id !== viewer.userId) throw missing();
+  if (!viewer.isGm && row.owner_id !== viewer.userId) throw missing();
   checkRevision(row, revision);
   return row;
 }
@@ -219,12 +243,12 @@ export function duplicateEffect(viewer: EffectAccess, id: number, revision: numb
   return withTransaction(dnd5ePool, async db => {
     const row = await lockVisible(db, viewer, id);
     checkRevision(row, revision);
-    // A private fork gets only the viewer's projection, never the original's hidden links or baseline.
+    // A copy gets only the viewer's projection, never the original's hidden links or baseline.
     const shown = await visiblePreset(db, viewer, row.preset, row.metadata.sourceBindings);
     const preset = name === undefined ? shown : validated({ ...shown, name });
     const sourceBindings = (row.metadata.sourceBindings ?? []).filter(binding =>
       preset.sources?.some(source => matches(source, binding)));
-    const copy = await model.insertPersonal(db, viewer.userId, preset, { id, sourceBindings });
+    const copy = await model.insertHomebrew(db, viewer.userId, preset, { id, sourceBindings });
     return present(db, viewer, await requireEffect(db, viewer, copy));
   }, "READ COMMITTED");
 }
@@ -253,29 +277,40 @@ export function setEffectCampaigns(viewer: EffectAccess, id: number, revision: n
 export function changeEffect(viewer: EffectAccess, id: number, revision: number, change: EffectChange) {
   return withTransaction(dnd5ePool, async db => {
     const row = await lockForEdit(db, viewer, id, revision);
-    const personal = row.owner_id !== null;
+    const homebrew = row.owner_id !== null;
 
     switch (change.kind) {
       case "edit":
         await edit(db, viewer, row, change);
         break;
-      case "share":
-        if (!personal || viewer.campaignId === null) throw missing();
-        await model.setCampaignFlag(db, id, viewer.campaignId, change.shared ? false : null);
+      case "share": {
+        if (!viewer.isGm) throw missing();
+        if (viewer.campaignId === null) throw new ValidationError("Select a campaign.");
+        if (homebrew !== (change.campaign !== undefined)) throw new ValidationError("Only homebrew is shared with a campaign.");
+        const party = await model.readPartyCharacters(db, viewer.campaignId);
+        if (change.characterIds.some(entityId => !party.includes(entityId))) {
+          throw new ValidationError("Choose characters in this campaign's party.");
+        }
+        if (homebrew) await model.setCampaignFlag(db, id, viewer.campaignId, change.campaign ? false : null);
+        await model.replaceCharacters(db, id, party, change.characterIds);
+        await model.advanceRevision(db, id);
         break;
+      }
       case "visibility": {
-        if (personal) throw missing();
+        if (homebrew) throw missing();
         const { scope, hidden } = change.change;
         if (row.availability === "listed" && (scope === "library" || hidden === null)) {
           throw new ValidationError("Listed effects require campaign visibility.");
         }
         if (scope === "library") await model.setLibraryHidden(db, id, hidden);
-        else if (viewer.campaignId !== null) await model.setCampaignFlag(db, id, viewer.campaignId, hidden);
-        else throw new ValidationError("A campaign is required.");
+        else if (viewer.campaignId !== null) {
+          await model.setCampaignFlag(db, id, viewer.campaignId, hidden);
+          await model.advanceRevision(db, id);
+        } else throw new ValidationError("A campaign is required.");
         break;
       }
       case "reset":
-        if (personal || !row.official) throw missing();
+        if (homebrew || !row.official) throw missing();
         await model.savePreset(db, id, row.official, false);
         break;
     }

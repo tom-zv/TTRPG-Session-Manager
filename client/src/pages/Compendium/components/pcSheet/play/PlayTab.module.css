@@ -544,6 +544,14 @@
   text-transform: uppercase;
 }
 
+.attackCount {
+  margin-left: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 /* A thin rail against the rows only; the group title sits above it. */
 .actionList {
   padding-inline-start: 2px;
@@ -873,6 +881,23 @@
   flex-direction: column;
   gap: var(--spacing-sm);
   max-width: min(26rem, calc(100vw - 2rem));
+  overflow-wrap: anywhere;
+}
+
+/* The feature preview's own surface (study 05, `#pop`): only the popover or panel holding one, not
+   the attack and spell previews that share the card's layout. */
+[role="dialog"]:has(> * > [data-feature-preview]) {
+  --surface-popover: #263548;
+
+  border-color: #526984;
+  box-shadow: 0 8px 34px #030a16bd;
+  padding: 11px 13px;
+  color: #d8e3ef;
+}
+
+[role="dialog"][data-placement]:has(> * > [data-feature-preview]) {
+  width: min(302px, calc(100vw - 22px));
+  border-radius: 9px;
 }
 
 .featurePreview header {
@@ -952,6 +977,14 @@
   line-height: 1.5;
 }
 
+.featurePreviewCard[data-feature-preview] {
+  font-size: var(--fs-md);
+}
+
+.featurePreviewCard[data-feature-preview] .featureDetail :is(p, li, td, th):not(.muted) {
+  color: #d8e3ef;
+}
+
 .featurePreviewCard .featureDetail {
   gap: var(--spacing-xs);
 }
@@ -1005,6 +1038,12 @@
   padding: var(--spacing-xs) 1rem;
   border-top: 1px solid var(--border-subtle);
   background: var(--surface-popover);
+}
+
+[data-feature-preview] .featurePreviewFooter {
+  bottom: -11px;
+  margin: 0 -13px -11px;
+  padding-inline: 13px;
 }
 
 /* Choose features for Play */
@@ -1829,8 +1868,8 @@
   border-bottom: 1px solid #354355;
 }
 
-/* "Actions" already heads the first group. */
-:global([data-player-reader]) .compact .actionGroup[data-timing="action"]:first-child > .timingHeading {
+/* "Actions" already heads the first group, unless its title says how many attacks it gives. */
+:global([data-player-reader]) .compact .actionGroup[data-timing="action"]:first-child:not([data-attacks]) > .timingHeading {
   position: absolute;
   clip-path: inset(50%);
   width: 1px;

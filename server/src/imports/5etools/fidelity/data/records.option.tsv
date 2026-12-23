@@ -2380,6 +2380,58 @@ subclassFeature:hermit's study|mystic|uathemysticclass|wu jen|uathemysticclass|1
 subclassFeature:elemental attunement|mystic|uathemysticclass|wu jen|uathemysticclass|3|uathemysticclass	b2ea73
 subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass	c83bce
 subclassFeature:elemental mastery|mystic|uathemysticclass|wu jen|uathemysticclass|14|uathemysticclass	6c938b
+optionalFeature:adaptive body|uathemysticclass	ecf1bf
+optionalFeature:aura sight|uathemysticclass	9e013e
+optionalFeature:beacon|uathemysticclass	924106
+optionalFeature:bestial form|uathemysticclass	55aa1a
+optionalFeature:blade meld|uathemysticclass	29a3b7
+optionalFeature:blind spot|uathemysticclass	040fe7
+optionalFeature:brute force|uathemysticclass	5ede0c
+optionalFeature:celerity|uathemysticclass	7fb4e4
+optionalFeature:corrosive metabolism|uathemysticclass	37510f
+optionalFeature:crown of despair|uathemysticclass	df5813
+optionalFeature:crown of disgust|uathemysticclass	149507
+optionalFeature:crown of rage|uathemysticclass	19f999
+optionalFeature:delusion|uathemysticclass	b69903
+optionalFeature:diminution|uathemysticclass	a863ab
+optionalFeature:energy beam|uathemysticclass	f190fb
+optionalFeature:giant growth|uathemysticclass	314ffa
+optionalFeature:intellect fortress|uathemysticclass	81d532
+optionalFeature:iron durability|uathemysticclass	2f8341
+optionalFeature:light step|uathemysticclass	1a6d4d
+optionalFeature:mantle of awe|uathemysticclass	636207
+optionalFeature:mantle of command|uathemysticclass	d41067
+optionalFeature:mantle of courage|uathemysticclass	760aee
+optionalFeature:mantle of fear|uathemysticclass	cc7cf5
+optionalFeature:mantle of fury|uathemysticclass	ed6428
+optionalFeature:mantle of joy|uathemysticclass	439f33
+optionalFeature:mastery of air|uathemysticclass	668d28
+optionalFeature:mastery of fire|uathemysticclass	6a3083
+optionalFeature:mastery of force|uathemysticclass	b0f0ee
+optionalFeature:mastery of ice|uathemysticclass	0a51ee
+optionalFeature:mastery of light and darkness|uathemysticclass	5f7e07
+optionalFeature:mastery of water|uathemysticclass	812d07
+optionalFeature:mastery of weather|uathemysticclass	8420ec
+optionalFeature:mastery of wood and earth|uathemysticclass	08efb7
+optionalFeature:mind meld|uathemysticclass	037d20
+optionalFeature:mind slam|uathemysticclass	5c50ad
+optionalFeature:mind thrust|uathemysticclass	f19ee2
+optionalFeature:mystic charm|uathemysticclass	04fd05
+optionalFeature:mystic hand|uathemysticclass	297eb5
+optionalFeature:nomadic arrow|uathemysticclass	8114db
+optionalFeature:nomadic chameleon|uathemysticclass	02581f
+optionalFeature:nomadic mind|uathemysticclass	a3b7c1
+optionalFeature:nomadic step|uathemysticclass	8a00a4
+optionalFeature:precognition|uathemysticclass	a5299b
+optionalFeature:psionic restoration|uathemysticclass	49953e
+optionalFeature:psionic weapon|uathemysticclass	40ea0a
+optionalFeature:psychic assault|uathemysticclass	6cb829
+optionalFeature:psychic disruption|uathemysticclass	5f14a9
+optionalFeature:psychic hammer|uathemysticclass	ac91bc
+optionalFeature:psychic inquisition|uathemysticclass	0e3af7
+optionalFeature:psychic phantoms|uathemysticclass	418e53
+optionalFeature:telepathic contact|uathemysticclass	2f31b0
+optionalFeature:third eye|uathemysticclass	2243b0
 [RHW]
 subclass:reanimator|artificer|efa|rhw	c3d37e
 subclass:spirits|bard|xphb|rhw	8d907a

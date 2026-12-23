@@ -15,6 +15,8 @@ export interface PcEligibilityLinkRow extends RowDataPacket {
   import_key: string | null;
   official_name: string | null;
   parent_id: number | null;
+  /** The classes whose subclasses this class also offers. */
+  lender_ids: number[] | null;
   choices: PcCatalogContent["choices"];
 }
 

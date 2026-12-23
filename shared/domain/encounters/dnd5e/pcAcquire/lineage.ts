@@ -11,6 +11,14 @@ import { abilityOf, type PcAcquireContext } from "./origins.js";
 // applied, so its plan, its claims and a change plan read the same thing without the lineage's detail. When the lineage
 // goes, the marks go and the points come back; a replaced answer's picks were given up and its choice asks again.
 
+/** The spells a species gives, as one grant: a lineage with other spells, or none, replaces them all (SCAG's Winged). */
+export const PC_SPECIES_SPELLS = "species-spells";
+/** The grant ID of a species' counter. */
+export const pcResourceGrant = (key: string): string => `resource-${key}`;
+
+/** The `refreshIssues` field of a benefit the lineage took from the species: its message is the benefit's name. */
+export const PC_REPLACED_FIELD = "species.replaced";
+
 /** A replaced mark's grant ID and the points it gave back. */
 export function replacedMark(mark: string): { id: string; points?: number } | undefined {
   if (!mark.startsWith(PC_REPLACED_MARK)) return undefined;

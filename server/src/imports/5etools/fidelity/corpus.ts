@@ -23,9 +23,9 @@ export const nameOf = (record: Json): string => str(record.name) || str(record.a
 export const RECORD_KEYS: Record<Kind, readonly string[]> = {
   spell: ["spell"], creature: ["monster"],
   item: ["item", "itemGroup", "baseitem", "magicvariant", "itemProperty", "itemType", "itemTypeAdditionalEntries", "itemEntry", "itemMastery"],
-  option: ["class", "subclass", "classFeature", "subclassFeature", "race", "subrace", "background", "feat", "optionalfeature"],
+  option: ["class", "subclass", "classFeature", "subclassFeature", "race", "subrace", "background", "feat", "optionalfeature", "psionic"],
 };
-const OPTION_FILES = ["races.json", "backgrounds.json", "feats.json", "optionalfeatures.json", "items-base.json", "items.json"];
+const OPTION_FILES = ["races.json", "backgrounds.json", "feats.json", "optionalfeatures.json", "psionics.json", "items-base.json", "items.json"];
 const ITEM_FILES = ["items.json", "items-base.json", "magicvariants.json"];
 
 const indexed = (files: Files, dir: string): string[] => Object.values(asRecord(files.get(`${dir}/index.json`))).map(file => `${dir}/${String(file)}`);
@@ -130,7 +130,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
     const inputs = {
       classFiles: indexed(files, "class").map(name => ({ file: name, data: file(name) })),
       races: file("races.json"), backgrounds: file("backgrounds.json"), feats: file("feats.json"),
-      optionalFeatures: file("optionalfeatures.json"), itemsBase: file("items-base.json"), items: file("items.json"),
+      optionalFeatures: file("optionalfeatures.json"), psionics: file("psionics.json"), itemsBase: file("items-base.json"), items: file("items.json"),
     } as unknown as PcCatalogInputs;
     const plan = replaceOptionReferences(buildPcCatalogImportPlan(inputs, filter), replacementsOf());
     plan.excluded.forEach(entry => result.excluded.push({ id: entry.label, reason: entry.message }));

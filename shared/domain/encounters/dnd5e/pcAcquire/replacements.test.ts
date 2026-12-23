@@ -7,9 +7,9 @@ import { pcAcquireChoices } from "./choices.js";
 import { resolveAcquirePlan } from "./plan.js";
 import { pcWithLineageReplacement, pcWithoutDisplacedBranches } from "./replacements.js";
 import { applyAcquireLines } from "./apply.js";
-import { initialPcBuild, initialPcPlayState } from "../pcSheet.js";
+import { initialPcBuild, initialPcPlayState, reconcilePcPlayState } from "../pcSheet.js";
 import { resolveChangePlan } from "../pcChangePlan.js";
-import { entity, option, fresh } from "./fixtures.testSupport.js";
+import { acquire, entity, option, fresh } from "./fixtures.testSupport.js";
 
 describe("lineage replacement (14b)", () => {
   const lineageChoice = (targets: PcCatalogOptionDetail[]): PcCatalogChoice => ({ kind: "lineage", key: "lineage", label: "Lineage", count: 1,
@@ -156,5 +156,28 @@ describe("lineage replacement (14b)", () => {
     expect(taken.entity.abilityScores).toMatchObject({ str: 10, cha: 11 });
     expect(taken.build.species?.applied).toEqual(expect.arrayContaining(["fixed.cha", "replaced.ability-str"]));
     expect(taken.build.features.map(feature => feature.name)).toEqual(["Draconblood"]);
+  });
+
+  test("a replaced counter leaves with its links and comes back as the same one, its spent uses kept", () => {
+    const mark = option(271, "lineage", "Mark of Finding", { metadata: { replacesParentGrants: ["resource-relentless"] } });
+    const orc = option(270, "species", "Half-Orc", { choices: [lineageChoice([mark])], metadata: {
+      resources: [{ key: "relentless", label: "Relentless Endurance", capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }] }] } });
+    const taken = acquire(orc, species(orc));
+    const [pool] = taken.build.pools;
+    const linked = { ...taken.build, features: [{ id: "own" as PcFeatureId, name: "Second Wind", category: "species" as const, source: { name: "Own" }, choices: [], paragraphs: [], poolIds: [pool.id] }] };
+    const play = { ...initialPcPlayState(), spent: { [pool.id]: 1 } };
+
+    const without = pcWithLineageReplacement({ build: linked, entity }, orc, [mark]);
+    expect([without.build.pools, without.build.features[0].poolIds ?? []]).toEqual([[], []]);
+    expect(reconcilePcPlayState(without.build, play).spent).toEqual({ [pool.id]: 1 });
+    expect(fresh(orc, without.build, { lineages: [mark.id], options: new Map([[mark.id, mark]]) }).filter(line => line.kind === "pool")).toEqual([]);
+    const back = acquire(orc, without.build, { options: new Map(), lineages: [] });
+    expect(back.build.pools).toEqual([pool]);
+    expect(pcWithLineageReplacement(back, orc, []).build.species?.applied).toBeUndefined();
+
+    // One the player made their own is no longer the species'.
+    const manual = { ...pool };
+    delete manual.scaling;
+    expect(pcWithLineageReplacement({ build: { ...taken.build, pools: [{ ...manual, capacity: 2 }] }, entity }, orc, [mark]).build.pools).toHaveLength(1);
   });
 });

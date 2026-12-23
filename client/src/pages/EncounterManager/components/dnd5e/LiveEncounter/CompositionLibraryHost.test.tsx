@@ -62,13 +62,13 @@ test("the header retains squad targets through an uncached addition and requires
     http.post(api, async ({ request }) => { writes.push(await request.json()); return json(row); }),
   );
   await user.click(await button("Save from roster"));
-  await user.selectOptions(screen.getByLabelText("Save as"), "Squad");
+  await user.click(await button("Squad"));
   const dialog = within(screen.getByRole("dialog"));
   await user.click(dialog.getByLabelText(/Scout/));
   await user.click(await button("Add starting effect"));
   await user.type(dialog.getByLabelText("Effect name"), "Fog");
   await user.click(dialog.getAllByLabelText(/Scout/)[1]);
-  const save = await button("Save composition");
+  const save = await button("Save squad");
   await waitFor(() => expect(save).toBeEnabled());
   try {
     act(() => socket().serverEmit("encounter:operation", { encounterId: 12, operationId: "add", version: 4,
@@ -90,17 +90,17 @@ test("the header retains squad targets through an uncached addition and requires
 test("a losing edit survives a disconnect, pauses writes and clears when GM access ends", async () => {
   const { user, rerender } = await openLibrary();
   await user.click(await button("Edit"));
-  await user.type(screen.getByLabelText("Composition name"), " draft");
+  await user.type(screen.getByLabelText(/^Library name/), " draft");
   server.use(http.put(api + "/5", () => json({ message: "Changed", revision: 2 }, 409)),
     http.get(api, () => json([{ ...row, revision: 2 }])));
-  await user.click(await button("Save composition"));
+  await user.click(await button("Save library entry"));
   const fork = await button("Save draft as a new copy");
   act(() => socket().serverDisconnect());
   await waitFor(() => expect(fork).toBeDisabled());
-  expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
+  expect(screen.getByLabelText(/^Library name/)).toHaveValue("Patrol draft");
   act(() => socket().serverConnect());
   await waitFor(() => expect(fork).toBeEnabled());
-  expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
+  expect(screen.getByLabelText(/^Library name/)).toHaveValue("Patrol draft");
   rerender(view(false));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -118,10 +118,11 @@ test("one Settings entry follows confirmed settings through setup updates and co
     }));
   };
   await user.click(await button("Edit"));
-  await user.type(screen.getByLabelText("Composition name"), " draft");
+  await user.type(screen.getByLabelText(/^Library name/), " draft");
   confirmExpiry(4, false);
-  expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
+  expect(screen.getByLabelText(/^Library name/)).toHaveValue("Patrol draft");
   await user.keyboard("{Escape}");
+  await user.click(await button("Discard changes"));
   await openSettings(user);
   expect(expiry()).not.toBeChecked();
   confirmExpiry(5, true);

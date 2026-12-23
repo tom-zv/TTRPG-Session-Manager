@@ -2,7 +2,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
-import type { PcBuild, PcClass, PcClassId, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import { isPcOriginText } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { dnd5ePool } from 'src/db.js';
 import { createCampaign, createGm, createPlayer } from './factories.js';
@@ -87,3 +88,6 @@ export function catalogIds(value: unknown): unknown[] {
   if (value === null || typeof value !== 'object') return [];
   return Object.entries(value).flatMap(([key, entry]) => key === 'catalogId' ? [entry] : catalogIds(entry));
 }
+
+/** The build's features but the entries that only show its species' and background's text. */
+export const gainedFeatures = (build: PcBuild): PcFeature[] => build.features.filter(feature => !isPcOriginText(build, feature));

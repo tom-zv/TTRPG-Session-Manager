@@ -14,7 +14,7 @@ import { Compendium } from "../Compendium.js";
 
 const base = "/api/dnd5e/effects";
 const effect: LibraryEffect = {
-  id: 7, revision: 1, origin: "personal",
+  id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" },
   preset: {
     name: "Frost", concentration: true, reference: "Private source",
     variants: [{ key: "ice", name: "Ice", rules: { conditions: [{ name: "restrained" }], concentration: false } }],
@@ -24,6 +24,11 @@ const effect: LibraryEffect = {
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(390);
+  server.use(
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [] })),
+    http.get("/api/campaigns/:id/party", () => json({ party: [] })),
+  );
 });
 
 test("a player without a campaign finds a variant by condition and reads its overrides with the keyboard", async () => {
@@ -38,15 +43,15 @@ test("a player without a campaign finds a variant by condition and reads its ove
   await screen.findByRole("listbox");
   await user.type(screen.getByRole("searchbox"), "Restrained");
   await user.selectOptions(screen.getByLabelText("Tracking"), "Conditions");
-  await user.selectOptions(screen.getByLabelText("Origin"), "Shared");
-  expect(screen.getByText("No matching effects.")).toBeVisible();
-  await user.selectOptions(screen.getByLabelText("Origin"), "Personal");
+  await user.selectOptions(screen.getByLabelText("Origin"), "Official");
+  expect(screen.getByText("No effects match.")).toBeVisible();
+  await user.selectOptions(screen.getByLabelText("Origin"), "Homebrew");
   screen.getByRole("listbox").focus();
   await user.keyboard("{ArrowDown}{Enter}");
   const dialog = await screen.findByRole("dialog", { name: "Frost" });
-  await user.selectOptions(within(dialog).getByLabelText("Variant"), "Ice");
-  expect(within(dialog).getByText("restrained")).toBeVisible();
-  expect(within(dialog).queryByText(/Concentration/)).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Ice" }));
+  expect(within(dialog).getByText("Restrained")).toBeVisible();
+  expect(within(dialog).queryByText("Concentration")).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.getByRole("searchbox")).toHaveValue("Restrained");
 });
@@ -145,7 +150,7 @@ test("source writes remove and restore direct links on the same effect revision"
   expect(await link()).toHaveAttribute("href", "/compendium?entity=31&view=browse");
   visible = false;
   refreshUsage(queryClient);
-  await screen.findByText("Manual duration");
+  await screen.findByText("Until ended by hand");
   expect(screen.queryByRole("link", { name: "Open entity #31" })).toBeNull();
   visible = true;
   refreshUsage(queryClient);

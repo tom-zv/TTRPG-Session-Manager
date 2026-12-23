@@ -1,0 +1,272 @@
+/* An effect's page: what it is, how long it lasts, what it does, what ends it. */
+.reader {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-width: 56rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.reader p {
+  margin: 0;
+}
+
+.header {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.35rem 1rem;
+  align-items: start;
+}
+
+.titles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.name {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-2xl);
+  line-height: 1.2;
+}
+
+.owner {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+}
+
+.subtitle {
+  font-style: italic;
+}
+
+.headerAction {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* The actions sit in the corner beside the name, or on their own line under it when it is tight. */
+@container detail-pane (width >= 34rem) {
+  .header:has(.headerAction) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
+
+@container detail-pane (width < 34rem) {
+  .headerAction {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 800px) {
+  .headerAction {
+    grid-column: 1 / -1;
+  }
+}
+
+.origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--fs-sm);
+}
+
+.scope {
+  width: fit-content;
+  padding: 0.2rem 0.6rem;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+}
+
+.variants {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.variantsLabel {
+  margin-right: 0.35rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.75rem 1.5rem;
+  margin: 0;
+  padding: 0.85rem 0;
+  border-block: 1px solid var(--border-color);
+}
+
+.facts dt,
+.section h3,
+.variantsLabel {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.facts dd {
+  margin: 0.1rem 0 0;
+  color: var(--text-primary);
+}
+
+.clock {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+/* What the chosen variant changes from the base rules. */
+[data-changed] > dt,
+.section[data-changed] > h3 {
+  color: var(--accent-text);
+}
+
+[data-changed] > dt::after,
+.section[data-changed] > h3::after {
+  content: " · changed by this variant";
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.section h3 {
+  margin: 0;
+}
+
+.prose {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-primary);
+}
+
+.prose p {
+  color: inherit;
+}
+
+.when {
+  margin-right: 0.5rem;
+}
+
+.conditions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.condition {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 0.75rem;
+  align-items: start;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.condition strong {
+  display: block;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.while {
+  color: var(--accent-text);
+}
+
+.save {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.15rem 0.9rem;
+  align-items: center;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border-color-dark);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  font-size: var(--fs-sm);
+}
+
+.save strong {
+  display: block;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.saveMark {
+  display: grid;
+  place-items: center;
+  min-width: 3rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-tertiary));
+  color: var(--text-primary);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sources li {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  font-size: var(--fs-md);
+}
+
+.sources .sourceDetail {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+@media (pointer: coarse) {
+  .headerAction button {
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+  }
+
+  .variants button,
+  .sources a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-h-lg);
+  }
+}

@@ -5,7 +5,7 @@ import type { DnD5eEntityState } from "../../entity.js";
 import { openingSlots } from "../../initiative.js";
 import { replayRosterChange, rosterState } from "../../combat/rosterReplay.js";
 import { normalizeTurns, openTurns, replayTurn } from "../../combat/turnSlots.js";
-import { changeSchedule, recordDue, resetSchedule, scheduleOf } from "../../combat/encounterSchedule.js";
+import { changeSchedule, planReminders, recordDue, resetSchedule, scheduleOf } from "../../combat/encounterSchedule.js";
 import { mergeSettings } from "../../../settings.js";
 
 export const makeEntityStateful = (templateId: number, instanceId: number, hp: number, displayName?: string, hidden = false): DnD5eEntityState => ({
@@ -102,6 +102,10 @@ export const globalHandler = {
       const next = changeSchedule(state, event.values);
       if ("refusal" in next) throw new Error("The schedule changed. Refresh the encounter and try again.");
       state.schedule = next;
+    },
+
+    remindersPlanned(state, event) {
+      state.schedule = planReminders(scheduleOf(state), event.values.plans);
     },
 
     remindersDue(state, event) {

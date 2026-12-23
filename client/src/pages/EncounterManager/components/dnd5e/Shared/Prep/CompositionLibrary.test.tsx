@@ -51,17 +51,17 @@ test("a squad saves only selected IDs at the reviewed version, with optional ini
   const { rerender } = renderWithProviders(view(7));
   await user.click(await button("Encounter library"));
   await user.click(await button("Save from roster"));
-  await user.selectOptions(screen.getByLabelText("Save as"), "Squad");
+  await user.click(await button("Squad"));
   await user.selectOptions(screen.getByLabelText("Destination"), "Global");
   await user.click(screen.getByLabelText(/Guard/));
-  await user.click(screen.getByLabelText("Include entered initiative"));
+  await user.click(screen.getByLabelText("Keep NPC initiative totals"));
   await user.click(await button("Add starting effect"));
   await user.type(screen.getByLabelText("Effect name"), "Fog");
   await user.click(screen.getAllByLabelText(/Guard/)[1]);
   rerender(view(8));
-  expect(await button("Save composition")).toBeDisabled();
+  expect(await button("Save squad")).toBeDisabled();
   await user.click(await button(/review current version/));
-  await user.click(await button("Save composition"));
+  await user.click(await button("Save squad"));
   await screen.findByText(/Saved Patrol/);
   expect(posts).toEqual([["", { name: "Ford", kind: "squad",
     selection: { encounterId: 12, expectedVersion: 8, includeInitiative: true, members: [{ instanceId: 1, key: "m1" }] },
@@ -82,14 +82,16 @@ test("a renamed source requires review and a concurrent edit keeps the losing dr
       return json({ message: "Composition changed.", revision: 5 }, 409);
     }));
   renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
-  expect(await button("Create encounter")).toBeDisabled();
+  await user.click(await button("Squads"));
+  await user.type(screen.getByLabelText(/^New encounter name/), "Ford");
+  expect(await button("Create & prepare")).toBeDisabled();
   await user.click(await button("Review references"));
-  await user.type(screen.getByLabelText("Composition name"), " draft");
-  expect(await button("Save composition")).toBeDisabled();
+  await user.type(screen.getByLabelText(/^Library name/), " draft");
+  expect(await button("Save library entry")).toBeDisabled();
   await user.click(await button("Accept current template"));
-  await user.click(await button("Save composition"));
+  await user.click(await button("Save library entry"));
   expect(await screen.findByText(/Conflict.*revision 5/)).toBeInTheDocument();
-  expect(screen.getByLabelText("Composition name")).toHaveValue("Patrol draft");
+  expect(screen.getByLabelText(/^Library name/)).toHaveValue("Patrol draft");
   await user.click(await button("Save draft as a new copy"));
   await screen.findByText(/Saved Patrol draft/);
   expect(writes).toEqual([{ revision: 4, patch: { name: "Patrol draft", members: row.members } },
@@ -106,6 +108,7 @@ test("target overrides clear inherited suppression and concentration but cannot 
   server.use(http.get(api, () => json([{ ...row, effects: [effect] }])),
     http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
   renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  await user.click(await button("Squads"));
   await user.click(await button("Edit"));
   await user.click(screen.getByText(/Tracking for/));
   const target = within(screen.getByText(/Tracking for/).parentElement!);
@@ -113,12 +116,12 @@ test("target overrides clear inherited suppression and concentration but cannot 
   await user.selectOptions(target.getByLabelText("Concentration"), "Off");
   await user.click(target.getByLabelText(/Override conditions/));
   await user.click(target.getByRole("button", { name: "Remove blinded" }));
-  await user.click(await button("Save composition"));
+  await user.click(await button("Save library entry"));
   await screen.findByText(/source clock/);
   expect(writes).toEqual([]);
   await user.click(screen.getByText("Shared tracking"));
   await user.selectOptions(screen.getAllByLabelText("Duration")[0], "Manual");
-  await user.click(await button("Save composition"));
+  await user.click(await button("Save library entry"));
   await waitFor(() => expect(writes).toEqual([{ revision: 4, patch: { effects: [{
     ...effect, overrides: { ...effect.overrides, duration: { kind: "manual" } },
     targets: [{ key: "a", overrides: { duration: { kind: "manual" }, concentration: false, conditions: [], suppress: [] } }],
@@ -130,17 +133,16 @@ test("after an interrupted application a fresh join can retry only the reviewed 
   sessionStorage.setItem("pendingComposition.22.1", JSON.stringify({ id: 5, revision: 4, encounterId: 12 }));
   const view = (version: number) => <BoardLibrary {...props} encounter={{ ...board, version, entities: [] }} />;
   const first = renderWithProviders(view(0));
-  await user.click(await button("Apply to empty encounter"));
-  await screen.findByText(/rejoin this encounter/);
-  expect(screen.queryByRole("button", { name: "Apply to empty encounter" })).toBeNull();
+  await user.click(await button("Add the setup"));
+  await screen.findByText(/No answer came, and the board is still empty/);
   first.unmount();
   const second = renderWithProviders(view(0));
-  await user.click(await button("Apply to empty encounter"));
-  await screen.findByText(/rejoin this encounter/);
+  await user.click(await button("Add the setup"));
+  await screen.findByText(/No answer came, and the board is still empty/);
   second.unmount();
   renderWithProviders(view(1));
-  expect(await screen.findByText(/Nothing will be applied again/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Apply to empty encounter" })).toBeNull();
+  expect(await screen.findByText(/The board changed and is still empty/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add the setup" })).toBeNull();
   expect(props.prep.applyComposition.mock.calls).toEqual(Array(2).fill([0, expect.objectContaining({ id: 5, revision: 4 })]));
 });
 
@@ -151,19 +153,17 @@ test("an application checks the current scope and revision again, then sends jus
   renderWithProviders(<BoardLibrary {...props} encounter={board} />);
   await user.click(await button("Encounter library"));
   await user.selectOptions(screen.getByLabelText("Browse"), "Global only");
-  await screen.findByText(/No saved compositions/);
+  await screen.findByText(/No saved squads/);
   await user.selectOptions(screen.getByLabelText("Browse"), "Campaign and global");
-  await user.click(await button("Add to board"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add 1 combatant" })).toBeEnabled());
   current = { ...row, revision: 5 };
-  await user.click(await button("Apply composition"));
+  await user.click(await button("Add 1 combatant"));
   await screen.findByText(/Current revision 5/);
   expect(props.prep.applyComposition).not.toHaveBeenCalled();
-  await user.click(await button("Back to library"));
-  await user.click(await button("Add to board"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
-  await user.click(await button("Apply composition"));
-  await screen.findByText(/Application unconfirmed/);
+  await user.click(await button("Review the current entry"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add 1 combatant" })).toBeEnabled());
+  await user.click(await button("Add 1 combatant"));
+  await screen.findByText(/No answer came/);
   expect(props.prep.applyComposition.mock.calls).toEqual([[7, { id: 5, revision: 5 }]]);
 });
 
@@ -194,9 +194,8 @@ test.each(["resume", "add"])("Library %s replaces a first list read that still h
   try {
     if (mode === "add") {
       await user.click(await button("Encounter library"));
-      await user.click(await button("Add to board"));
-    }
-    const apply = await button(mode === "resume" ? "Apply to empty encounter" : "Apply composition");
+        }
+    const apply = await button(mode === "resume" ? "Add the setup" : "Add 1 combatant");
     await waitFor(() => expect(apply).toBeEnabled());
     await user.click(apply);
     await screen.findByText(`Copies: ${encounter.entities.length + 1}`);
@@ -208,16 +207,16 @@ test.each(["resume", "add"])("Library %s replaces a first list read that still h
 
 test("a saved HP roll whose formula is no longer supported needs a replacement before creation", async () => {
   const user = userEvent.setup();
-  const create = vi.fn(async () => {});
+  const create = vi.fn(async () => undefined);
   server.use(http.get(api, () => json([{ ...row, members: [{ ...row.members[0], hp: "roll" }] }])));
   renderWithProviders(<CompositionLibrary {...props} create={create} close={vi.fn()} />);
-  await user.click(await button("Create encounter"));
+  await user.click(await button("Squads"));
+  await user.type(screen.getByLabelText(/^New encounter name/), "Ford");
   await screen.findByText(/choose average or fixed HP/i);
-  expect(await button("Create and review setup")).toBeDisabled();
-  await user.click(await button("Back to library"));
+  expect(await button("Create & prepare")).toBeDisabled();
   await user.click(await button("Edit"));
   await user.selectOptions(screen.getByLabelText("HP"), "Fixed");
-  expect(await button("Save composition")).toBeEnabled();
+  expect(await button("Save library entry")).toBeEnabled();
   expect(create).not.toHaveBeenCalled();
 });
 
@@ -231,6 +230,7 @@ test("returning to base tracking inherits the shared clock, concentration and su
     http.get("/api/dnd5e/effects", () => json([{ id: 2, revision: 1, preset }])),
     http.put(api + "/5", async ({ request }) => { writes.push(await request.json()); return json(row); }));
   renderWithProviders(<CompositionLibrary {...props} close={vi.fn()} />);
+  await user.click(await button("Squads"));
   await user.click(await button("Edit"));
   await user.click(screen.getByText(/Tracking for/));
   const target = within(screen.getByText(/Tracking for/).parentElement!);
@@ -241,7 +241,7 @@ test("returning to base tracking inherits the shared clock, concentration and su
   await user.click(target.getByLabelText(/Override conditions/));
   await user.click(target.getByLabelText(/Override conditions/));
   expect(target.getByRole("button", { name: /Clear condition suppression.*blinded/ })).toBeVisible();
-  await user.click(await button("Save composition"));
+  await user.click(await button("Save library entry"));
   await screen.findByText(/Saved Patrol/);
   expect(writes).toEqual([{ revision: 4, patch: { effects: [effect] } }]);
 });
@@ -251,8 +251,7 @@ test("a composition without preset effects applies while the preset list is stil
   server.use(http.get("/api/dnd5e/effects", () => new Promise<Response>(() => undefined)));
   renderWithProviders(<BoardLibrary {...props} encounter={board} />);
   await user.click(await button("Encounter library"));
-  await user.click(await button("Add to board"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add 1 combatant" })).toBeEnabled());
   expect(screen.queryByText("Checking references…")).toBeNull();
 });
 
@@ -261,8 +260,29 @@ test("a failed preset list shows no reference error for a composition without pr
   server.use(http.get("/api/dnd5e/effects", () => new Response("{}", { status: 500 })));
   renderWithProviders(<BoardLibrary {...props} encounter={board} />);
   await user.click(await button("Encounter library"));
-  await user.click(await button("Add to board"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Apply composition" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add 1 combatant" })).toBeEnabled());
   expect(screen.queryByText(/Could not check references/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("the library opens on its entry, and Escape asks once before an unsaved draft is dropped", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<BoardLibrary {...props} encounter={board} />);
+  await user.click(await button("Encounter library"));
+  const entry = await button(/^Patrol/);
+  await waitFor(() => expect(entry).toHaveFocus());
+
+  await user.click(await button("Edit"));
+  await user.type(screen.getByLabelText(/^Library name/), " two");
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "Discard unsaved changes?" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText(/^Library name/)).toHaveValue("Patrol two");
+
+  // Put back as it was, there is nothing to ask about.
+  await user.clear(screen.getByLabelText(/^Library name/));
+  await user.type(screen.getByLabelText(/^Library name/), "Patrol");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });

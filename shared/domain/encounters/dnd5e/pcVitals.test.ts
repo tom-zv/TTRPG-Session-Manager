@@ -186,6 +186,12 @@ describe("Armor alternatives and bonuses", () => {
     expect(pcArmorBonus(bonuses, [armor("heavy")])).toBe(4);
     expect(formulas(bonuses, shield)[0].total).toBe(19);
   });
+
+  // GGR p20, Carapace.
+  test("a bonus without heavy armor counts bare, with a shield and in medium armor, never in heavy armor", () => {
+    const carapace = { ...base, features: [feature(5, "effect.armorBonus=notHeavy:1")] };
+    expect([[], [shield], [armor("light")], [armor("medium"), shield], [armor("heavy")]].map(rows => pcArmorBonus(carapace, rows))).toEqual([1, 1, 1, 1, 0]);
+  });
 });
 
 test("the sheet reads all four accepted effects alongside existing initiative grants", () => {

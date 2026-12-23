@@ -900,3 +900,105 @@ describe("spellcasting blocks and the legendary section in edit mode", () => {
     expect(puts).toHaveLength(0);
   });
 });
+
+describe("the recognised numbers of an action", () => {
+  const RUST_CLAW = "Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 8 (1d10 + 3) slashing damage.";
+  const shambler = template(31, "Shambler", {
+    traits: [{ name: "Rusting", description: RUST_CLAW, sortOrder: 0 }],
+    actions: [{ name: "Rust Claw", description: RUST_CLAW, actionType: "action", sortOrder: 0 }],
+  });
+  beforeEach(() => {
+    CATALOG.push(shambler);
+    return () => void CATALOG.pop();
+  });
+
+  const clawText = (sheet: ReturnType<typeof within>) => sheet.getByRole("textbox", { name: "Text of Rust Claw, Actions" });
+
+  test("follows each keystroke in the focused action, and changes nothing", async () => {
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    serveCatalog();
+    const sheet = await startEditing(user, shambler);
+    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+
+    act(() => clawText(sheet).focus());
+    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5 · Damage 1d10+3 slashing");
+    leaveEntries(sheet);
+    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+    expect(toolbar().getByText(/^Editing/)).not.toHaveTextContent("·");
+
+    // Before any blur: a changed die, then a condition that takes the damage but leaves the bonus.
+    await fill(user, clawText(sheet), RUST_CLAW.replace("1d10", "2d10"));
+    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5 · Damage 2d10+3 slashing");
+    await user.type(clawText(sheet), " If the target is prone, it takes an extra 3 (1d6) slashing damage.", { skipClick: true });
+    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5");
+    await fill(user, clawText(sheet), "It swipes.");
+    act(() => (clawText(sheet) as HTMLTextAreaElement).select());
+    await user.keyboard("It swipes.");
+    expect(clawText(sheet)).toHaveAccessibleDescription("No numbers recognised");
+
+    await user.keyboard("{Escape}");
+    expect(clawText(sheet)).toHaveValue(RUST_CLAW);
+    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +5 · Damage 1d10+3 slashing");
+  });
+
+  test("is offered for an added action, not for a trait", async () => {
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    serveCatalog();
+    const sheet = await startEditing(user, shambler);
+
+    act(() => sheet.getByRole("textbox", { name: "Text of Rusting, Traits" }).focus());
+    expect(sheet.getByRole("textbox", { name: "Text of Rusting, Traits" })).not.toHaveAccessibleDescription();
+
+    await user.click(sheet.getByRole("button", { name: "+ Add action" }));
+    await fill(user, sheet.getByRole("textbox", { name: "Name of new entry, Actions" }), "Spore Burst");
+    await fill(user, sheet.getByRole("textbox", { name: "Text of new entry, Actions" }), "Constitution Saving Throw: DC 13, each creature in a 15-foot Emanation originating from the shambler. Failure: 14 (4d6) Poison damage. Success: Half damage.");
+    expect(sheet.getByRole("textbox", { name: "Text of Spore Burst, Actions" }))
+      .toHaveAccessibleDescription("Recognised: Save DC 13 Con 4d6 poison, half on a success");
+  });
+
+  test("reads restored text that was never applied", async () => {
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    serveCatalog();
+    const sheet = await startEditing(user, shambler);
+    await fill(user, clawText(sheet), RUST_CLAW.replace("+5", "+7"));
+    pressRow("Mage");
+    await screen.findByRole("article", { name: "Mage" });
+    await user.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Resume" }));
+    const resumed = within(await screen.findByRole("article", { name: "Shambler" }));
+    act(() => clawText(resumed).focus());
+    expect(clawText(resumed)).toHaveAccessibleDescription("Recognised: Attack +7 · Damage 1d10+3 slashing");
+  });
+
+  test("reads the applied text on return, and gives way to the reference menu", async () => {
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    serveCatalog();
+    const sheet = await startEditing(user, shambler);
+    await fill(user, clawText(sheet), RUST_CLAW.replace("+5", "+7"));
+    act(() => clawText(sheet).blur());
+
+    act(() => clawText(sheet).focus());
+    expect(clawText(sheet)).toHaveAccessibleDescription("Recognised: Attack +7 · Damage 1d10+3 slashing");
+    await user.type(clawText(sheet), " {{", { skipClick: true });
+    expect(sheet.getByRole("listbox", { name: "References" })).toBeInTheDocument();
+    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+  });
+
+  test("gives way to the field's error", async () => {
+    installMatchMedia(1280);
+    const user = userEvent.setup();
+    serveCatalog();
+    const sheet = await startEditing(user, shambler);
+    // An unpaired surrogate is refused when the text is committed.
+    act(() => clawText(sheet).focus());
+    fireEvent.change(clawText(sheet), { target: { value: `${RUST_CLAW} \ud800` } });
+    act(() => clawText(sheet).blur());
+
+    act(() => clawText(sheet).focus());
+    expect(clawText(sheet)).toHaveAccessibleDescription("Text: Use valid Unicode text.");
+    expect(sheet.queryByText(/^Recognised/)).not.toBeInTheDocument();
+  });
+});

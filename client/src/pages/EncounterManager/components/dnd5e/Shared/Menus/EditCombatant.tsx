@@ -13,7 +13,7 @@ import { PartyMemberToggle } from "../DnD5eEntityRow/PartyMemberToggle.js";
 import { PcControllerSelect } from "../DnD5eEntityRow/PcControllerSelect.js";
 import type { RosterContext } from "../GroupRow.js";
 import { RowTrayItem, RowTrayRule } from "../RowTray/RowTray.js";
-import { hasPublicName, planIdentity, previewIdentity, startingName, type IdentityBasis } from "./identityEdit.js";
+import { hasPublicName, planIdentity, previewIdentity, startingIcon, startingName, type IdentityBasis } from "./identityEdit.js";
 import type { SharedTurnRequest } from "./sharedTurns.js";
 import { SendFailure, useRosterSend } from "./useRosterSend.js";
 import styles from "./Menus.module.css";
@@ -60,7 +60,7 @@ export function settleDraft(draft: EditDraft, entity: DnD5eEntity): EditDraft {
   const { showDisguise, after } = planIdentity(entity, { name, keepName: keepName ?? true });
   return {
     name, keepName,
-    icon: showDisguise && (draft.disguised ?? after) && draft.icon !== (entity.publicIdentity?.icon ?? null) ? draft.icon : undefined,
+    icon: showDisguise && (draft.disguised ?? after) && draft.icon !== startingIcon(entity) ? draft.icon : undefined,
     disguised: showDisguise && draft.disguised !== after ? draft.disguised : undefined,
     label: draft.label === (entity.privateLabel ?? "") ? undefined : draft.label,
     affiliation: draft.affiliation === (entity.affiliation ?? "enemy") ? undefined : draft.affiliation,
@@ -74,7 +74,7 @@ export function withoutReverted(draft: EditDraft, opened: DnD5eEntity): EditDraf
   return {
     ...draft,
     name,
-    icon: draft.icon === (opened.publicIdentity?.icon ?? null) ? undefined : draft.icon,
+    icon: draft.icon === startingIcon(opened) ? undefined : draft.icon,
     disguised: draft.disguised === after ? undefined : draft.disguised,
     label: draft.label?.trim() === (opened.privateLabel ?? "") ? undefined : draft.label,
     affiliation: draft.affiliation === (opened.affiliation ?? "enemy") ? undefined : draft.affiliation,
@@ -139,7 +139,7 @@ export function EditPage({ entity, roster, actions, openedVersion, done, back, o
       </label>}
       {plan.after && <div className={styles.field}>
         <b>Player icon</b>
-        <IconPicker compact value={draft.icon === undefined ? entity.publicIdentity?.icon : draft.icon ?? undefined}
+        <IconPicker compact value={(draft.icon === undefined ? startingIcon(entity) : draft.icon) ?? undefined}
           onChange={icon => setDraft({ icon })} />
       </div>}
       {plan.startsDisguised && <p className={styles.quiet} role="status">

@@ -41,11 +41,18 @@ describe("natural attacks", () => {
     ["horns6", "Horns +5 1d6+3 piercing"], ["horns6Bludgeoning", "Horns +5 1d6+3 bludgeoning"],
     ["bite4", "Bite +5 1d4+3 piercing"], ["bite6", "Bite +5 1d6+3 piercing"], ["bite6Slashing", "Bite +5 1d6+3 slashing"],
     ["constrict6", "Constrict +5 1d6+3 bludgeoning"],
+    ["grapplingAppendage6", "Grappling Appendage +5 1d6+3 bludgeoning; Can try to grapple as a bonus action after a hit"],
     // RHW: Constitution for the damage alone. VRGR: for both.
     ["vampiricBiteDamage", "Vampiric Bite +5 1d4+2 piercing"], ["vampiricBite", "Vampiric Bite +4 1d4+2 piercing"],
     ["psychicKnives", "Psychic Knives +6 1d8+4 psychic; Needs empty hands"],
   ])("%s", (rule, expected) => {
     expect(lines(scores, [holds(`unarmed=${rule}`)])).toEqual([expected]);
+  });
+
+  // GGR p20: DC 8 + Constitution + proficiency; 2d10, 3d10 from 11 and 4d10 from 17. The question opens at 5.
+  test.each([[5, 13, "2d10"], [10, 14, "2d10"], [11, 14, "3d10"], [16, 15, "3d10"], [17, 16, "4d10"]])("Acid Spit at level %i has save DC %i and deals %s", (level, dc, dice) => {
+    const [spit] = sheet(scores, [holds("unarmed=acidSpit")], { level }).attacks;
+    expect([spit.name, spit.rollValue, spit.damageValues.map(({ expression, type }) => `${expression} ${type}`)]).toEqual(["Acid Spit", dc, [`${dice} acid`]]);
   });
 
   test("a Naga has two lines; a Tauren and its lineage share one", () => {

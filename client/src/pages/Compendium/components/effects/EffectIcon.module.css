@@ -1,0 +1,36 @@
+.icon {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg-tertiary);
+  width: 1.5em;
+  height: 1.5em;
+  vertical-align: middle;
+}
+
+/* The Compendium's mark: a tile washed with the effect's own colour. */
+.emblem {
+  --emblem-color: var(--accent-text);
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border: 1px solid color-mix(in srgb, var(--emblem-color) 28%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--emblem-color) 10%, var(--bg-tertiary));
+  color: var(--emblem-color);
+  font-size: var(--fs-base);
+  line-height: 0;
+}
+
+.emblem svg {
+  display: block;
+}
+
+.large {
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-hero);
+}

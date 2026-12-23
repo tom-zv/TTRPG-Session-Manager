@@ -14,6 +14,7 @@ import {
   type SpellUsage, type SpellUsageScope, type SpellVisibilityInput,
 } from "shared/domain/dnd5e/spell.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
+import { pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { notifyRenameRepair, planSpellRename, prepareSpellRename, retryRename, StaleRename } from "src/api/compendium/references/renameReferences.js";
 import { spellInputToDb } from "./spellTransformer.js";
 import { checkCampaigns } from "../compendiumScope.js";
@@ -77,8 +78,12 @@ export async function expandedSpellIds(
     .map(option => [option.id, option]));
   const base = options.get(listOptionId);
   if (base?.kind !== "class" && base?.kind !== "subclass") return [];
-  const classId = base.kind === "class" ? base.id : base.parentId;
-  if (base.kind === "subclass" && classId && !owners.some(owner => owner.kind === "class" && owner.optionId === classId)) return [];
+  const takes = (classId: number, parentId: number | null) =>
+    parentId !== null && pcTakesSubclass(classId, options.get(classId)?.lenderIds ?? [], parentId);
+  // A subclass's class is the casting one that has it as its own or lent.
+  const classId = base.kind === "class" ? base.id
+    : owners.find(owner => owner.kind === "class" && takes(owner.optionId, base.parentId))?.optionId;
+  if (base.kind === "subclass" && base.parentId && classId === undefined) return [];
   const lineages = await visibleLineages(connection, viewer, owners, options);
   const lists: PcCatalogSpellList[] = [];
   const named: { ref: PcCatalogSuggestion; imported: boolean }[] = [];
@@ -87,7 +92,7 @@ export async function expandedSpellIds(
     if (!option || option.kind !== kind) continue;
     if (kind === "lineage" && !lineages.includes(optionId)) continue;
     if (kind === "class" && optionId !== classId) continue;
-    if (kind === "subclass" && (base.kind === "subclass" ? optionId !== base.id : option.parentId !== classId)) continue;
+    if (kind === "subclass" && (base.kind === "subclass" ? optionId !== base.id : !takes(base.id, option.parentId))) continue;
     const { spellGroups, spellLists, spellSuggestions } = option.metadata;
     const active = new Set(spellGroups?.filter(({ branch }) => !branch ||
       branches?.find(pick => pick.groupId === branch.groupId)?.alternativeId === branch.alternativeId).map(group => group.id));

@@ -117,6 +117,91 @@ describe('imported fixed PHB spell grants', () => {
     expect(left.build.training).toMatchObject({ armor: [], tools: prior });
   });
 
+  test('the Shapechanger writes Polymorph in the book with its free cast; reload, Update and Undo keep to it', async () => {
+    const { read, save, levelTo, command, detail } = await setup();
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-wizard.json', data: {
+        class: [{ name: 'Wizard', source: 'PHB', hd: { number: 1, faces: 6 }, casterProgression: 'full', spellcastingAbility: 'int',
+          preparedSpells: '<$level$> + <$int_mod$>', spellsKnownProgressionFixed: [6, 2, 2, 2, 2, 2, 2, 2, 2, 2] }],
+        subclass: [{ name: 'School of Transmutation', shortName: 'Transmutation', className: 'Wizard', classSource: 'PHB', source: 'PHB',
+          subclassFeatures: ['Shapechanger|Wizard||Transmutation||10'] }],
+        subclassFeature: [{ name: 'Shapechanger', className: 'Wizard', classSource: 'PHB', source: 'PHB', subclassShortName: 'Transmutation',
+          subclassSource: 'PHB', level: 10, entries: ['You add the {@spell polymorph} spell to your spellbook.'] }],
+      } }],
+      feats: { feat: [] }, itemsBase: { baseitem: [] }, backgrounds: { background: [] }, races: { race: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false });
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, kind FROM pc_catalog_options');
+    const [wizard, school, shapechanger] = await Promise.all(['class', 'subclass', 'subclassFeature']
+      .map(kind => detail(rows.find(row => row.kind === kind)!.id as number)));
+    // The import stores what the class may replace beside its casting rules, and the read serves it (C9-1).
+    expect(wizard.metadata.spellChanges).toEqual([{ text: 'After a Long Rest, change any prepared spells.' }]);
+    const polymorph = await printing('Polymorph', 4, 'PHB');
+    await save(levelTo(await read(), wizard, 10)).expect(200);
+    const ten = await read();
+    ten.build.classes[0].subclass = pcBuildOrigin(school);
+    await save({ build: ten.build, expectedRevision: ten.revisions.build, acquire: [take(shapechanger, ten.build, 10)] }).expect(200);
+    const held = await read();
+    const [source] = held.build.spellSources;
+    expect(source).toMatchObject({ classId: ID, ritualFromSpellbook: true });
+    expect(source.spells).toMatchObject([
+      { spellId: polymorph, availability: 'preparable', inSpellbook: true },
+      { spellId: polymorph, availability: 'alwaysPrepared', withSlot: false, binding: { kind: 'limited', recovery: 'short' } },
+    ]);
+    const owner = `feature:${held.build.features[0].id}`;
+    await command({ kind: 'refreshOrigin', originRef: owner, expected: { build: held.revisions.build } }).expect(200);
+    const refreshed = await read();
+    expect(refreshed.build.spellSources).toEqual(held.build.spellSources);
+    const undone = withoutFeature(refreshed.build, held.build.features[0].id);
+    await save({ build: undone, expectedRevision: refreshed.revisions.build }).expect(200);
+    expect((await read()).build.spellSources.flatMap(row => row.spells)).toEqual([]);
+  });
+
+  test('Update gives Animate Dead to an Undead Thralls stored without a class before the import, and it stays', async () => {
+    const { read, save, levelTo, command, detail } = await setup();
+    const plan = () => buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/class-wizard.json', data: {
+        class: [{ name: 'Wizard', source: 'PHB', hd: { number: 1, faces: 6 }, casterProgression: 'full', spellcastingAbility: 'int',
+          preparedSpells: '<$level$> + <$int_mod$>', spellsKnownProgressionFixed: [6, 2, 2, 2, 2, 2] }],
+        subclass: [{ name: 'School of Necromancy', shortName: 'Necromancy', className: 'Wizard', classSource: 'PHB', source: 'PHB',
+          subclassFeatures: ['Undead Thralls|Wizard||Necromancy||6'] }],
+        subclassFeature: [{ name: 'Undead Thralls', className: 'Wizard', classSource: 'PHB', source: 'PHB', subclassShortName: 'Necromancy',
+          subclassSource: 'PHB', level: 6, entries: ['You add the {@spell animate dead} spell to your spellbook.'] }],
+      } }],
+      feats: { feat: [] }, itemsBase: { baseitem: [] }, backgrounds: { background: [] }, races: { race: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const upsert = (imported: ReturnType<typeof plan>) => import5eToolsPcCatalog(imported, { revision: 'fixture', mode: 'upsert', continueOnError: false });
+    // The import of before: the same feature, without its spell.
+    const older = plan();
+    const { metadata } = older.rows.find(row => row.kind === 'subclassFeature')!.content;
+    delete metadata.spellSuggestions;
+    delete metadata.spellGroups;
+    await upsert(older);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, kind FROM pc_catalog_options');
+    const option = (kind: string) => detail(rows.find(row => row.kind === kind)!.id as number);
+    const [wizard, school, thralls] = await Promise.all(['class', 'subclass', 'subclassFeature'].map(option));
+    const animate = await printing('Animate Dead', 3, 'PHB');
+    await save(levelTo(await read(), wizard, 10)).expect(200);
+    const ten = await read();
+    ten.build.classes[0].subclass = pcBuildOrigin(school);
+    // As the library adds it with "Its own class": no class named.
+    const keys = resolveAcquirePlan(thralls, { build: ten.build, characterLevel: 10 }).lines.filter(line => line.apply).map(line => line.key);
+    await save({ build: ten.build, expectedRevision: ten.revisions.build, acquire: [{ optionId: thralls.id, keys }] }).expect(200);
+    const before = await read();
+    const [feature] = before.build.features;
+    expect(feature).not.toHaveProperty('classId');
+
+    await upsert(plan());
+    const now = await detail(thralls.id);
+    const offered = resolveAcquirePlan(now, { build: before.build, characterLevel: 10, featureId: feature.id }).lines
+      .filter(line => line.kind === 'spell' || line.kind === 'spellSource').filter(line => !line.alreadyPresent).map(line => line.key);
+    await command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, keys: offered, expected: { build: before.revisions.build } }).expect(200);
+    const updated = await read();
+    expect(updated.build.features).toMatchObject([{ id: feature.id, classId: ID }]);
+    expect(updated.build.spellSources).toMatchObject([{ classId: ID, ritualFromSpellbook: true,
+      spells: [{ spellId: animate, availability: 'preparable', inSpellbook: true }] }]);
+  });
+
   test('a fresh grant prefers PHB even when XPHB was imported first', async () => {
     const { save, read, gift, owner } = await catalog();
     await printing('Thunderwave');

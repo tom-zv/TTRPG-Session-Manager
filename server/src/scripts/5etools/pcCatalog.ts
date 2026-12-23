@@ -13,6 +13,8 @@ const OPTION_FILES = ["races.json", "backgrounds.json", "feats.json", "optionalf
 /** The items an `any…` tool key picks from: instruments and artisan's tools are in the first, gaming sets and kits in the second.
  * A local data directory may lack either; the keys that need a missing file then stay typed text. */
 const ITEM_FILES = ["items-base.json", "items.json"];
+/** The Mystic's talents and disciplines. A local data directory may lack the file; the Mystic then asks for none. */
+const PSIONICS_FILE = "psionics.json";
 /** With the item files, what an item reference in an option's text can name. */
 const VARIANT_FILE = "magicvariants.json";
 
@@ -39,16 +41,16 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
   const [races, backgrounds, feats, optionalFeatures, ...classes] = mirror.revision
     ? await mirror.readAll(files)
     : await Promise.all(files.map(readLocal));
-  const [itemsBase, items] = await Promise.all(ITEM_FILES.map(async file => mirror.revision
+  const [itemsBase, items, psionics] = await Promise.all([...ITEM_FILES, PSIONICS_FILE].map(async file => mirror.revision
     ? mirror.readJson(file)
     : readLocal(file).catch(absent)));
   const revision = mirror.revision ?? createHash("sha256").update(
-    [INDEX, ...files, ...ITEM_FILES.filter(file => hashes.has(file))].map(file => `${file}\0${hashes.get(file)}\n`).join(""),
+    [INDEX, ...files, ...[...ITEM_FILES, PSIONICS_FILE].filter(file => hashes.has(file))].map(file => `${file}\0${hashes.get(file)}\n`).join(""),
   ).digest("hex");
   console.log(`Source revision: ${mirror.revision ? "commit" : "input hash"} ${revision}`);
 
   const plan = replaceOptionReferences(buildPcCatalogImportPlan({
-    races, backgrounds, feats, optionalFeatures, itemsBase, items,
+    races, backgrounds, feats, optionalFeatures, psionics, itemsBase, items,
     classFiles: classFiles.map((file, index) => ({ file, data: classes[index] })),
   }, context.filter), await readReplacements(mirror, context.filter, itemsBase, items));
   printPlan(plan, options.verbose);
@@ -66,7 +68,21 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
   const result = await import5eToolsPcCatalog(plan, { ...options, revision });
   console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed.length}.`);
   printList(result.failed.map(({ key, message }) => `  ${key}: ${message}`), options.verbose, "write failures");
+  await noteMissingFamilies(plan);
   return !result.failed.length && !plan.invalid.length;
+}
+
+/**
+ * Says which imported option families the database's vocabulary has no term for, as after an update whose new terms
+ * were not added yet. The options are imported and their picks work; only the lists of families lack them.
+ */
+async function noteMissingFamilies(plan: PcCatalogImportPlan): Promise<void> {
+  const { vocabularyCodes } = await import("src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js");
+  const known = new Set((await vocabularyCodes()).featureFamily.map(code => code.toLowerCase()));
+  const missing = [...new Set(plan.rows.flatMap(row => row.families))].filter(family => !known.has(family.toLowerCase())).sort();
+  if (!missing.length) return;
+  console.log(`Option families without a vocabulary term: ${missing.join(", ")}. Their options were imported and can be chosen, `
+    + "but the Compendium's family filter and the option editor do not list these families until the terms are added (server/db/dnd5e/10_vocabulary.sql).");
 }
 
 /** A file a local data folder does not have reads as undefined. A mirror run never comes here. */

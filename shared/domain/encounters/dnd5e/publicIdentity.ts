@@ -52,6 +52,12 @@ function hasPublicName({ displayName, displayNameSource }: NamedMember) {
   return !!displayName?.trim() && displayNameSource !== "automatic";
 }
 
+/** The disguise a rename or a new choice starts from. What a reveal under the automatic name kept is for the Library
+ * alone: a first public name starts with the plain token. */
+export function disguiseToEdit(member: NamedMember) {
+  return member.publicIdentity?.disguised === false && !hasPublicName(member) ? undefined : member.publicIdentity;
+}
+
 function isDisguised(member: NamedMember, role: IdentityProfile["role"] | undefined) {
   if (role === undefined) return true;
   const choice = member.publicIdentity?.disguised;
@@ -186,12 +192,15 @@ export function editPublicIdentity(
   const staysDisguised = name === undefined && disguised !== false && isDisguised(member, profile.role);
   if (!hasPublicName(next) && !staysDisguised) {
     if (disguised || icon) return null;
-    // An old reveal must not apply to a later public name.
     delete next.publicIdentity;
+    // The GM only lifted the disguise. What it was stays for the Library, where a copy starts disguised again.
+    // Going back to the automatic name forgets it.
+    const kept = icon === null ? undefined : member.publicIdentity?.icon;
+    if (name === undefined && member.publicIdentity) next.publicIdentity = { disguised: false, ...(kept && { icon: kept }) };
     return next;
   }
   if (name === undefined && disguised === undefined && icon === undefined) return next;
-  const saved = member.publicIdentity;
+  const saved = disguiseToEdit(member);
   const nextIcon = icon === undefined ? saved?.icon : icon?.trim();
   next.publicIdentity = {
     disguised: disguised ?? saved?.disguised !== false,

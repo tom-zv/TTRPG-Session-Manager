@@ -1689,6 +1689,21 @@ describe("weapon mastery at its stops (09)", () => {
     expect(track().getByRole("button", { name: "Level 4" })).not.toHaveAccessibleDescription(/open/);
   });
 
+  // C9-1 (XPHB p. 90): one kind may be changed after a Long Rest. The finished level keeps the answer editable.
+  test("a complete award is changed later from its finished level", async () => {
+    const user = userEvent.setup();
+    const view = renderTrack(brakka(3), createFakeCatalog({ options }).adapter, options);
+    await openBuild(user);
+    const one = await openOn(user, "Level 1", "Finished Level 1");
+    await user.click(one.getByRole("button", { name: "Weapon Mastery" }));
+    const panel = within(one.getByRole("region", { name: "Weapon Mastery" }));
+    await user.click(panel.getByRole("button", { name: "Longsword" }));
+    await user.click(panel.getByRole("button", { name: "Longbow" }));
+    await user.click(one.getByRole("button", { name: "Save answers" }));
+    await waitFor(() => expect(view.stored.sheet).toBeDefined());
+    expect(view.stored.sheet!.build.classes[0].origin.choices?.[0].selections.map(pick => pick.label)).toEqual(["Javelin", "Greatsword", "Longbow"]);
+  });
+
   test("a partial award stays one open row with its pick after a reload, and is finished there", async () => {
     const user = userEvent.setup();
     const sheet = brakka(1);

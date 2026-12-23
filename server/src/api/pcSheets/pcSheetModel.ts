@@ -215,8 +215,9 @@ export interface CatalogLinkRow extends RowDataPacket {
   kind: PcCatalogKind;
   families: string[];
   imported: number;
-  choices: Array<Pick<PcCatalogChoice, "key" | "level">>;
-  grantedFeatIds: number[] | null;
+  choices: Array<Pick<PcCatalogChoice, "key" | "level"> & { positions?: number[] }>;
+  /** Every feat the option grants, by link position; a null ID for one that is not in the catalog. */
+  grantedFeats: Array<{ id: number | null; position: number }> | null;
 }
 
 /** The catalog options among `optionIds` in the viewer's campaign scope (players: shown; GMs: hidden ones too). */
@@ -224,8 +225,8 @@ export async function readPcCatalogLinks(connection: PoolConnection, optionIds: 
   const visible = pcCatalogOptionVisibility("o", { campaignId: viewer.campaignId, includeHidden: viewer.isGm });
   const [rows] = await connection.execute<CatalogLinkRow[]>(
     `SELECT o.id, o.kind, o.families, o.import_key IS NOT NULL AS imported, JSON_EXTRACT(o.content, '$.choices') AS choices,
-              (SELECT JSON_ARRAYAGG(r.target_id) FROM dnd5e.pc_catalog_relations r
-               WHERE r.option_id = o.id AND r.relation = 'grant' AND r.target_kind = 'feat' AND r.target_id IS NOT NULL) AS grantedFeatIds
+              (SELECT JSON_ARRAYAGG(JSON_OBJECT('id', r.target_id, 'position', r.position)) FROM dnd5e.pc_catalog_relations r
+               WHERE r.option_id = o.id AND r.relation = 'grant' AND r.target_kind = 'feat') AS grantedFeats
        FROM dnd5e.pc_catalog_options o
        WHERE o.id IN (${optionIds.map(() => "?").join(", ")}) AND ${visible.sql}`,
     [...optionIds, ...visible.params]

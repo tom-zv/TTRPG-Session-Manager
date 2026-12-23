@@ -20,6 +20,7 @@ import { dnd5ePool } from 'src/db.js';
 import { addEntity, encounterRequest } from '../../fixtures/encounters.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
+import { gainedFeatures } from '../../support/pcAcquireSetup.js';
 import { emitWithAck, startSocketServer, waitForEvent } from '../../support/socket.js';
 
 // Catalog-vitals step 04: the maximum HP ledger through real player saves (expectations H1–H14). Literal numbers come
@@ -886,7 +887,7 @@ describe('the server moves the maximum with every Constitution increase taken or
     const changed = await made.ok({ expectedRevision: taken.revisions.build, build: taken.build, acquire: answer(taken, taken.build, lucky),
       confirmedMaximum: { maximum: confirmed, credit: 0 } });
     expect(shown(changed)).toEqual([confirmed, con]);
-    expect(changed.build.features.map(feature => feature.name)).toEqual(['Lucky']);
+    expect(gainedFeatures(changed.build).map(feature => feature.name)).toEqual(['Lucky']);
     expect(shown(await made.read())).toEqual([confirmed, con]);
   });
 
@@ -1057,7 +1058,7 @@ describe('the server moves the maximum with every Constitution increase taken or
     expect(shown(saved)).toEqual(expected);
     const reloaded = await made.read();
     expect(shown(reloaded)).toEqual(expected);
-    expect(reloaded.build.features.map(feature => feature.name)).toEqual([standard.name]);
+    expect(gainedFeatures(reloaded.build).map(feature => feature.name)).toEqual([standard.name]);
     expect(reloaded.build.customNotes).toBeUndefined();
   });
 
@@ -1078,7 +1079,7 @@ describe('the server moves the maximum with every Constitution increase taken or
         acquire: [{ optionId: boon.id, featureId: outside, ...(selections && { selections }), keys: increaseKeys(boon, sheet, build, outside, selections) }] });
       expect(shown(taken)).toEqual([34, 16]);
       const reloaded = await made.read();
-      expect(reloaded.build.features.map(feature => [feature.name, feature.source.applied])).toEqual([[boon.name, [asks ? 'choice.ability.con' : 'fixed.con']]]);
+      expect(gainedFeatures(reloaded.build).map(feature => [feature.name, feature.source.applied])).toEqual([[boon.name, [asks ? 'choice.ability.con' : 'fixed.con']]]);
       expect(reloaded.build.species?.choices).toEqual([]);
       const unchanged = await made.ok({ expectedRevision: reloaded.revisions.build, build: reloaded.build });
       expect(unchanged.revisions.build).toBe(reloaded.revisions.build);

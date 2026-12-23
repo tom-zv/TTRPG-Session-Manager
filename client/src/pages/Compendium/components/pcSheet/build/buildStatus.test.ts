@@ -217,6 +217,12 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
     expect(total(confirmedElf())).toBe(4);
   });
 
+  test("the entry that shows the Elf's text asks none of the Elf's choices again", () => {
+    const text = { ...featHeld(elf, "feature-elf-text"), category: "species" as const };
+    expect(named(confirmedElf({ features: [text] }))).toEqual(named(confirmedElf()));
+    expect(total(confirmedElf({ features: [text] }))).toBe(4);
+  });
+
   test("each answer saved takes one off, and a half answer stays one", () => {
     // One standard language of two is half answered: Languages is still one open row.
     expect(named(confirmedElf({ training: { ...build.training, languages: ["Common", "Dwarvish"] } }))).toEqual(["languages", "scores", "line:lineage", "line:skill-1"]);
@@ -228,6 +234,15 @@ describe("every unfinished Origin row is counted once (D17, P5-U12)", () => {
     expect(named(confirmedElf(skill))).toEqual(["line:lineage"]);
     const lineage = { ...skill, species: elfAnswers({ skill: "Perception", lineage: { label: "High Elf", catalogId: HIGH_ELF } }), features: [asLineage(featHeld(highElf, "feature-high-elf"))] };
     expect(total(confirmedElf(lineage))).toBe(0);
+  });
+
+  test("a background whose printed feat is not available opens nothing: there is nothing to answer", () => {
+    const background = { name: "Wildspacer", catalogId: 903, choices: [] };
+    const [plain, missing] = [{}, { unavailableFeat: true as const }].map(patch => {
+      const spacer = originOption({ id: 903, kind: "background", name: "Wildspacer", ...patch });
+      return named(confirmedElf({ background }), catalogOf([runeguardWithChoices, runeSight, runeWard, runicSurge, elf, highElf, spacer]));
+    });
+    expect(missing).toEqual(plain);
   });
 
   test("what a background prints none of is open until answered, and an answer is not counted as custom", () => {
@@ -457,6 +472,36 @@ describe("a held Battle Master asks its maneuvers once (05)", () => {
     const three = battleMaster(3, listed, drilled);
     expect(three.features.filter(feature => feature.from?.choice === "optionalfeatureProgression-1-3").map(feature => feature.name)).toEqual(["Ambush", "Parry", "Rally"]);
     expect(openIn(three, listed, drilled)).toEqual([["level:3", "Drill"]]);
+  });
+});
+
+describe("a Mystic from before its talents and disciplines were imported", () => {
+  const MYSTIC = "mystic" as PcClassId;
+  const source = "UATheMysticClass";
+  const [beacon, celerity, crown, mantle] = ([["Beacon", "PSI:T"], ["Celerity", "PSI:D"], ["Crown of Rage", "PSI:D"], ["Mantle of Joy", "PSI:D"]] as const)
+    .map(([name, family], index) => originOption({ id: 790 + index, kind: "optionalFeature", name, source, families: [family] }));
+  const step = (key: string, label: string, family: string, level: number): PcCatalogChoice => ({ kind: "optionalFeature", key, label, count: 1, filter: { families: [family] }, level });
+  const mystic = originOption({ id: 795, kind: "class", name: "Mystic", source, metadata: { subclassEntryLevel: 1 }, choices: [
+    step("t-1", "Psionic talents", "PSI:T", 1), step("t-3", "Psionic talents", "PSI:T", 3), step("d-1", "Psionic disciplines", "PSI:D", 1), step("d-3", "Psionic disciplines", "PSI:D", 3), step("d-5", "Psionic disciplines", "PSI:D", 5),
+  ] });
+  const avatar = originOption({ id: 796, kind: "subclass", name: "Order of the Avatar", source, choices: [
+    { kind: "catalog", key: "bonus-disciplines", label: "Bonus Disciplines", count: 2, level: 1, options: [crown, mantle].map(({ id, kind, name, origin }) => ({ id, kind, name, source, origin })) },
+  ] });
+  const held: PcBuild = { ...build, startingClassId: MYSTIC, features: [], spellSources: [], pools: [],
+    classes: [{ id: MYSTIC, origin: pcBuildOrigin(mystic), subclass: pcBuildOrigin(avatar), level: 3, hitDie: 8 }],
+    levels: [1, 2, 3].map(level => ({ level, classId: MYSTIC, hp: { method: "average" as const, value: 5 }, spells: [] })) };
+  const openIn = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, catalogOf([mystic, avatar, beacon, celerity, crown, mantle]))
+    .decisions.map(decision => `${decision.stop} ${decision.label}`).sort();
+  const pick = (target: PcCatalogOptionDetail, ref: "class" | "subclass", choice: string) => ({ ...featHeld(target, `feature-${target.id}`), from: { ref: `${ref}:${MYSTIC}` as const, choice } });
+
+  test("every pick its level and order print is open on its stop, and none of a later level", () => {
+    expect(openIn(held)).toEqual(["level:1 Bonus Disciplines", "level:1 Psionic disciplines", "level:1 Psionic talents", "level:3 Psionic disciplines", "level:3 Psionic talents"]);
+  });
+
+  test("the class's own discipline takes no bonus place, and the order's two take none of the class's", () => {
+    expect(openIn({ ...held, features: [pick(celerity, "class", "d-1")] })).toContain("level:1 Bonus Disciplines");
+    const bonus = [pick(crown, "subclass", "bonus-disciplines"), pick(mantle, "subclass", "bonus-disciplines")];
+    expect(openIn({ ...held, features: bonus })).toEqual(["level:1 Psionic disciplines", "level:1 Psionic talents", "level:3 Psionic disciplines", "level:3 Psionic talents"]);
   });
 });
 

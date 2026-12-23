@@ -12,6 +12,8 @@ type BrowserListProps<Item> = {
   getId: (item: Item) => number;
   /** The row's visible content. Use the shared `rowName` / `rowMeta` classes for the usual two lines. */
   renderRow: (item: Item) => React.ReactNode;
+  /** Heads each run of rows with this text, for `items` already in section order. Keep it stable, like `renderRow`. */
+  sectionOf?: (item: Item) => string;
   /** The listbox's accessible name, e.g. "Spells". */
   label: string;
   /** Prefix for option element IDs; unique per browser on the page, e.g. "spell-option". */
@@ -27,8 +29,39 @@ const PAGE_STEP = 10;
 
 /** Rows per group. The browser skips groups out of view, and checks each one on every scroll frame. */
 const GROUP_SIZE = 40;
-/** Groups drawn at once: more than a tall screen shows. The others follow without holding it up. */
-const FIRST_GROUPS = 2;
+/** Rows drawn at once: more than a tall screen shows. The others follow without holding it up. */
+const FIRST_ROWS = 2 * GROUP_SIZE;
+
+type RowGroup<Item> = {
+  items: readonly Item[];
+  /** The rows' section, and whether this group is its first and shows the heading. */
+  section?: string;
+  heads?: boolean;
+};
+
+function groupRows<Item>(items: readonly Item[], sectionOf?: (item: Item) => string): RowGroup<Item>[] {
+  if (!sectionOf) {
+    return Array.from({ length: Math.ceil(items.length / GROUP_SIZE) }, (_, index) =>
+      ({ items: items.slice(index * GROUP_SIZE, (index + 1) * GROUP_SIZE) }));
+  }
+  const groups: RowGroup<Item>[] = [];
+  for (let start = 0; start < items.length;) {
+    const section = sectionOf(items[start]);
+    let end = start + 1;
+    while (end < items.length && end - start < GROUP_SIZE && sectionOf(items[end]) === section) end++;
+    groups.push({ items: items.slice(start, end), section, heads: groups.at(-1)?.section !== section });
+    start = end;
+  }
+  return groups;
+}
+
+/** How many groups it takes to draw the first rows. */
+function firstGroups(groups: readonly RowGroup<unknown>[]) {
+  let rows = 0;
+  let count = 0;
+  while (count < groups.length && rows < FIRST_ROWS) rows += groups[count++].items.length;
+  return count;
+}
 
 type BrowserRowProps<Item> = {
   item: Item;
@@ -58,14 +91,16 @@ const BrowserRowView = <Item,>({ item, id, optionId, selected, renderRow, onPick
 // memo() drops the type parameter; the cast puts it back.
 const BrowserRow = memo(BrowserRowView) as typeof BrowserRowView;
 
-type BrowserRowGroupProps<Item> = Pick<BrowserListProps<Item>, "items" | "getId" | "renderRow" | "idPrefix"> & {
+type BrowserRowGroupProps<Item> = RowGroup<Item> & Pick<BrowserListProps<Item>, "getId" | "renderRow" | "idPrefix"> & {
   /** null when the selected row is in another group. */
   selectedId: number | null;
   onPick: (id: number) => void;
 };
 
-const BrowserRowGroupView = <Item,>({ items, getId, renderRow, idPrefix, selectedId, onPick }: BrowserRowGroupProps<Item>) => (
-  <div role="presentation" className={styles.rowGroup} style={{ "--row-count": items.length } as React.CSSProperties}>
+const BrowserRowGroupView = <Item,>({ items, section, heads, getId, renderRow, idPrefix, selectedId, onPick }: BrowserRowGroupProps<Item>) => (
+  <div role={section ? "group" : "presentation"} aria-label={section} className={styles.rowGroup}
+    style={{ "--row-count": items.length } as React.CSSProperties}>
+    {heads && <div aria-hidden="true" className={styles.rowSection}>{section}</div>}
     {items.map(item => {
       const id = getId(item);
       return (
@@ -97,6 +132,7 @@ export const BrowserList = <Item,>({
   items,
   getId,
   renderRow,
+  sectionOf,
   label,
   idPrefix,
   selectedId,
@@ -179,28 +215,25 @@ export const BrowserList = <Item,>({
     listRef.current?.focus();
     onSelect(id, "pointer");
   });
-  const groups = useMemo(() => {
-    const slices: (readonly Item[])[] = [];
-    for (let start = 0; start < items.length; start += GROUP_SIZE) slices.push(items.slice(start, start + GROUP_SIZE));
-    return slices;
-  }, [items]);
-  const [filled, setFilled] = useState(FIRST_GROUPS);
-  const drawn = Math.min(groups.length, Math.max(filled, FIRST_GROUPS));
+  const groups = useMemo(() => groupRows(items, sectionOf), [items, sectionOf]);
+  const [filled, setFilled] = useState(0);
+  const drawn = Math.min(groups.length, Math.max(filled, firstGroups(groups)));
   useEffect(() => {
     startTransition(() => setFilled(groups.length));
   }, [groups.length]);
   const rows = useMemo(() => groups.slice(0, drawn).map((group, index) => (
     <BrowserRowGroup
       key={index}
-      items={group}
+      {...group}
       getId={getId}
       renderRow={renderRow}
       idPrefix={idPrefix}
-      selectedId={group.some(item => getId(item) === selectedId) ? selectedId : null}
+      selectedId={group.items.some(item => getId(item) === selectedId) ? selectedId : null}
       onPick={pick}
     />
   )), [groups, drawn, getId, renderRow, idPrefix, selectedId, pick]);
-  const waiting = Math.max(0, items.length - drawn * GROUP_SIZE);
+  const drawnRows = groups.slice(0, drawn).reduce((sum, group) => sum + group.items.length, 0);
+  const waiting = items.length - drawnRows;
 
   // Once per selection, when its row is drawn: a later filter change leaves the list where it is.
   const scrolledTo = useRef<string | null>(null);
@@ -213,7 +246,7 @@ export const BrowserList = <Item,>({
   }, [selectedOptionId, waiting]);
 
   const selectedIndex = items.findIndex(item => getId(item) === selectedId);
-  const selectedDrawn = selectedIndex >= 0 && selectedIndex < drawn * GROUP_SIZE;
+  const selectedDrawn = selectedIndex >= 0 && selectedIndex < drawnRows;
 
   return (
     <div

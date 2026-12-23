@@ -20,11 +20,11 @@ import { subscribePcSheetUpdates, type PcSheetRefreshReason } from "src/services
  * the board while it holds live authority (storage S4); preparation, gear and XP stay in the full sheet.
  */
 const QUICK_SHEET_COMMANDS: readonly PcSheetCommandKind[] = [
-  "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration", "answerRecovery",
+  "spendPool", "restorePool", "cast", "spendCharge", "setCharges", "setInspiration", "answerRecovery", "convertSlot",
 ];
 
 /** A character in the Grave reads its sheet and corrects resources, but spends and casts nothing. */
-const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["spendPool", "cast", "spendCharge", "answerRecovery"];
+const GRAVE_BLOCKED: readonly PcSheetCommandKind[] = ["spendPool", "cast", "spendCharge", "answerRecovery", "convertSlot"];
 
 type QuickSheetStatus = "loading" | "ready" | "unavailable" | "error";
 

@@ -1,8 +1,10 @@
-import type { PcCatalogDefense, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogDefense, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireEntity, PcAcquireLine, PcBuild, PcBuildPatch, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { PC_REPLACED_MARK, TRAIT_MARK } from "./marks.js";
 import { pcOriginAt, pcTrainingOwners, same, updateOwnerOrigin } from "./origins.js";
 import { PC_BRANCH_CHOICE } from "./branches.js";
+import { pcMarkSelected } from "../pcBranchMarks.js";
+import { pcFixedSpeedMarks } from "../pcSheet.js";
 
 // ─── Accepted defenses and senses ─────────────────────────────────────────────
 // Each source records the actual grant, not a lookup into today's catalog. The first manual
@@ -27,8 +29,14 @@ export function pcAcquireEntity({ abilityScores, speeds, senses, resistances, im
 }
 type Defense = Extract<PcBuildPatch, { kind: "defense" }>;
 type Sense = Extract<PcBuildPatch, { kind: "sense" }>;
-export type Trait = Defense | Sense;
-type AcceptedTrait = (Defense & { prior?: true }) | (Sense & { prior?: string });
+/** A fixed speed that only one alternative of a group gives. Every other speed is a plain line of the plan. */
+type BranchSpeed = { kind: "speed"; mode: string; distance: number; branch: PcCatalogBranch };
+export type Trait = Defense | Sense | BranchSpeed;
+type AcceptedTrait = (Defense & { prior?: true }) | (Sense & { prior?: string }) | (BranchSpeed & { prior?: number });
+
+/** The alternative that gives one of the option's fixed speeds, when only one does. */
+export const branchOfSpeed = ({ metadata }: PcCatalogOptionDetail, mode: string): PcCatalogBranch | undefined =>
+  Object.entries(metadata.speedBranches ?? {}).find(([name]) => name === mode)?.[1];
 
 const defenseLabels: Record<PcCatalogDefense, string> = {
   resistances: "resistance", immunities: "immunity", vulnerabilities: "vulnerability", conditionImmunities: "immunity",
@@ -40,10 +48,14 @@ export function pcDefenseValue(value: PcCatalogValue): value is PcCatalogValue &
 }
 
 export function pcTraitLabel(trait: Trait): string {
+  if (trait.kind === "speed") return `${titleCase(trait.mode)} speed ${trait.distance} ft.`;
   const label = trait.kind === "sense" ? `${titleCase(trait.sense)} ${trait.mode === "add" ? "+" : ""}${trait.distance} ft.`
     : `${titleCase(trait.value)} ${defenseLabels[trait.category]}`;
   return trait.conditionNote ? `${label} (${trait.conditionNote})` : label;
 }
+
+const isTrait = (patch: PcBuildPatch | undefined): patch is Trait =>
+  patch?.kind === "sense" || patch?.kind === "defense" || (patch?.kind === "speed" && !("relativeTo" in patch) && patch.branch !== undefined);
 
 /** Only the server writes these marks. The wire validator bounds each applied mark. */
 export function readTrait(mark: string): AcceptedTrait[] {
@@ -53,11 +65,15 @@ export function readTrait(mark: string): AcceptedTrait[] {
 }
 
 const sameDefense = (a: Defense, b: Defense) => a.category === b.category && same(a.value, b.value) && a.conditionNote === b.conditionNote;
+const sameBranch = (a: { branch?: PcCatalogBranch }, b: { branch?: PcCatalogBranch }) =>
+  a.branch?.groupId === b.branch?.groupId && a.branch?.alternativeId === b.branch?.alternativeId;
 export function sameTrait(a: Trait, b: Trait): boolean {
+  if (!sameBranch(a, b)) return false;
+  if (a.kind === "speed") return b.kind === "speed" && a.mode === b.mode && a.distance === b.distance;
+  if (b.kind === "speed") return false;
   if (a.grantId !== b.grantId) return false;
   if (a.kind === "sense") return b.kind === "sense" && a.sense === b.sense && a.distance === b.distance && a.mode === b.mode && a.conditionNote === b.conditionNote;
-  return b.kind === "defense" && sameDefense(a, b) && a.choice === b.choice
-    && a.branch?.groupId === b.branch?.groupId && a.branch?.alternativeId === b.branch?.alternativeId;
+  return b.kind === "defense" && sameDefense(a, b) && a.choice === b.choice;
 }
 
 export function pcHasDefense(entity: PcAcquireEntity, grant: Defense): boolean {
@@ -85,7 +101,7 @@ export function pcAcceptedTraits(build: PcBuild, exceptHeldBy?: PcBuild): Accept
     const other = exceptHeldBy && pcOriginAt(exceptHeldBy, ref);
     const retained = other?.catalogId === origin.catalogId ? other?.applied : undefined;
     return marks.filter(mark => !retained?.includes(mark)).flatMap(readTrait)
-      .filter(grant => !grant.grantId || !marks.includes(PC_REPLACED_MARK + grant.grantId));
+      .filter(grant => grant.kind === "speed" || !grant.grantId || !marks.includes(PC_REPLACED_MARK + grant.grantId));
   });
 }
 
@@ -93,10 +109,13 @@ const senseText = (entity: PcAcquireEntity, sense: string) => entity.senses?.fin
 
 export function recordTrait(build: PcBuild, ref: PcOriginRef, entity: PcAcquireEntity, grant: Trait): PcBuild {
   const others = pcAcceptedTraits(build);
-  let prior: true | string | undefined;
+  let prior: true | string | number | undefined;
   if (grant.kind === "defense") {
     const held = others.find(other => other.kind === "defense" && sameDefense(grant, other));
     prior = held ? held.prior : pcHasDefense(entity, grant) || undefined;
+  } else if (grant.kind === "speed") {
+    const held = others.find(other => other.kind === "speed" && other.mode === grant.mode);
+    prior = held ? held.prior : entity.speeds[grant.mode];
   } else if (!grant.conditionNote) {
     const held = others.find(other => other.kind === "sense" && !other.conditionNote && other.sense === grant.sense);
     prior = held ? held.prior : senseText(entity, grant.sense);
@@ -105,18 +124,17 @@ export function recordTrait(build: PcBuild, ref: PcOriginRef, entity: PcAcquireE
   return updateOwnerOrigin(build, ref, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], mark])] }));
 }
 
-/** An explicit refresh discards obsolete lines. Ordinary saves only release displaced answers. */
+/** An explicit refresh discards obsolete lines. Ordinary saves only release displaced answers, and the effects those gave. */
 function retainedTraits(build: PcBuild, refresh?: { ref: PcOriginRef; lines: PcAcquireLine[] }): PcBuild {
   for (const { ref, origin, selections } of pcTrainingOwners(build)) {
-    if (!origin.applied?.some(mark => mark.startsWith(TRAIT_MARK))) continue;
+    if (!origin.applied?.some(mark => mark.startsWith(TRAIT_MARK) || !pcMarkSelected(mark, selections))) continue;
     const picked = (key: string, value: string) => selections.some(answer => answer.key === key && answer.selections.some(pick => pick.key === value));
     const applied = origin.applied.filter(mark => {
       const [grant] = readTrait(mark);
-      if (!grant) return true;
-      if (refresh?.ref === ref && !refresh.lines.some(({ apply }) => (apply?.kind === "sense" || apply?.kind === "defense") && sameTrait(grant, apply))) return false;
-      if (grant.kind === "sense") return true;
+      if (!grant) return pcMarkSelected(mark, selections);
+      if (refresh?.ref === ref && !refresh.lines.some(({ apply }) => isTrait(apply) && sameTrait(grant, apply))) return false;
       if (grant.branch && !picked(PC_BRANCH_CHOICE + grant.branch.groupId, grant.branch.alternativeId)) return false;
-      return !grant.choice || picked(grant.choice, `${grant.category}:${grant.value}`);
+      return grant.kind !== "defense" || !grant.choice || picked(grant.choice, `${grant.category}:${grant.value}`);
     });
     if (applied.length !== origin.applied.length) build = updateOwnerOrigin(build, ref, held => {
       const next = { ...held, applied };
@@ -125,6 +143,13 @@ function retainedTraits(build: PcBuild, refresh?: { ref: PcOriginRef; lines: PcA
     });
   }
   return build;
+}
+
+/** The greatest of a mode's own speed, the alternatives' and the fixed ones the build's owners give. None: no such speed. */
+function bestSpeed(build: PcBuild | null, mode: string, entries: BranchSpeed[], prior: number | undefined): number | undefined {
+  const fixed = build ? pcFixedSpeedMarks(build).filter(entry => entry.mode === mode) : [];
+  const greatest = Math.max(prior ?? -1, ...entries.map(entry => entry.distance), ...fixed.map(entry => entry.distance));
+  return greatest < 0 ? undefined : greatest;
 }
 
 /** Restore a manual line verbatim. Only replace the range, leaving any qualifications intact. */
@@ -173,6 +198,22 @@ export function pcReconcileTraits(
     const senses = entity.senses ?? [];
     entity = { ...entity, senses: current === undefined ? [...senses, target!]
       : senses.flatMap(text => text === current ? target ?? [] : text) };
+  }
+  const speedsOf = (traits: AcceptedTrait[]) => traits.filter((grant): grant is BranchSpeed & { prior?: number } => grant.kind === "speed");
+  const oldSpeeds = speedsOf(was);
+  const newSpeeds = speedsOf(now);
+  for (const mode of new Set([...oldSpeeds, ...newSpeeds].map(entry => entry.mode))) {
+    const old = oldSpeeds.filter(entry => entry.mode === mode);
+    const next = newSpeeds.filter(entry => entry.mode === mode);
+    const { prior } = old[0] ?? next[0];
+    const current = entity.speeds[mode];
+    if (old.length > 0 && current !== bestSpeed(before, mode, old, prior)) continue;
+    const target = bestSpeed(build, mode, next, prior);
+    if (current === target) continue;
+    const speeds = { ...entity.speeds };
+    if (target === undefined) delete speeds[mode];
+    else speeds[mode] = target;
+    entity = { ...entity, speeds };
   }
   return build === state.build && entity === state.entity ? state : { build, entity };
 }

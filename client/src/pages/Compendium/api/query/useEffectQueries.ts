@@ -1,5 +1,5 @@
-import type { EffectChoiceInput, EffectSourceKind } from "shared/DTO/effects/library.js";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { EffectChoiceInput, EffectSourceKind, EffectSuggestion } from "shared/DTO/effects/library.js";
+import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import { listEffectRows, listEffectSuggestions, listEffects, listLinkedEffects, readEffect, readEffectChoice, writeEffectChoice, writeEffect, type EffectWrite } from "../effectApi.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
@@ -40,7 +40,7 @@ export const useLinkedEffects = (viewer: ItemViewer, kind: EffectSourceKind, id:
   queryFn: ({ signal }) => listLinkedEffects(viewer.campaignId, kind, id, signal),
 });
 
-const LIST_READS: readonly unknown[] = ["list", "rows", "linked"];
+const LIST_READS: readonly unknown[] = ["list", "rows", "linked", "suggestions"];
 
 export function useEffectDetail(viewer: ItemViewer, id: number | null) {
   const client = useQueryClient();
@@ -89,6 +89,28 @@ export function useEffectSuggestions(viewer: ItemViewer, entityId: number | unde
     enabled: typeof read === "number" && entityId !== undefined && viewer.campaignId !== null,
     queryFn: ({ signal }) => listEffectSuggestions(viewer.campaignId!, entityId!, signal),
   });
+}
+
+// One function for every render, so the combined answer changes only when a read does.
+const bySheet = (reads: UseQueryResult<EffectSuggestion[]>[]) => ({
+  data: reads.map(read => read.isFetchedAfterMount ? read.data : undefined),
+  loading: reads.some(read => read.isFetching && !read.isFetchedAfterMount),
+  failed: reads.some(read => read.isError),
+});
+
+/** The effects of several characters, in the order of `entityIds`. A sheet not read yet, or that failed, has none. */
+export function useCharacterSuggestions(viewer: ItemViewer, entityIds: readonly number[]) {
+  const client = useQueryClient();
+  const reads = useQueries({
+    queries: entityIds.map(entityId => ({
+      ...recheck,
+      queryKey: [...EFFECT_KEYS.scope(viewer), "suggestions", entityId],
+      enabled: viewer.campaignId !== null,
+      queryFn: ({ signal }: { signal: AbortSignal }) => listEffectSuggestions(viewer.campaignId!, entityId, signal),
+    })),
+    combine: bySheet,
+  });
+  return { ...reads, retry: () => client.refetchQueries({ queryKey: [...EFFECT_KEYS.scope(viewer), "suggestions"], type: "active" }) };
 }
 
 const beginChoice = overlappingWrites();

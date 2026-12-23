@@ -23,6 +23,11 @@ type LiveSourceTextProps<Draft, Modes> = {
   inline?: boolean;
   /** The class the sheet gives this text in view mode, so it reads the same while edited. */
   className?: string;
+  /**
+   * A short remark on the text as it stands in the field, drawn under it while it has focus. A
+   * message or the reference menu takes its place. It describes the field and is not announced.
+   */
+  note?: (text: string) => React.ReactNode;
 };
 
 /**
@@ -36,7 +41,7 @@ type LiveSourceTextProps<Draft, Modes> = {
  * editor buffer so Resume, a remount or Save still finds it.
  */
 export function LiveSourceText<Draft, Modes>({
-  id, bufferKey = id, label, read, parse, placeholder, inline = false, className,
+  id, bufferKey = id, label, read, parse, placeholder, inline = false, className, note,
 }: LiveSourceTextProps<Draft, Modes>): React.ReactElement {
   const edit = useActiveSheetEdit<Draft, Modes>();
   const { buffer, viewer } = edit;
@@ -63,6 +68,7 @@ export function LiveSourceText<Draft, Modes>({
   // Run-in: an empty mark where the line before ends, so the input's first line can start there.
   const markRef = useRef<HTMLSpanElement>(null);
   const errorId = useId();
+  const noteId = useId();
   const claim = useLiveTarget([id], areaRef);
   const fieldRef = useRef({ read, parse });
   useEffect(() => {
@@ -138,6 +144,8 @@ export function LiveSourceText<Draft, Modes>({
     },
   });
 
+  const noted = note !== undefined && focused && error === null && !menu.open;
+
   // A press on the shown text opens the input with the caret at the end, as a live field's first click does.
   const openFromPointer = (event: React.MouseEvent) => {
     const area = areaRef.current;
@@ -165,7 +173,7 @@ export function LiveSourceText<Draft, Modes>({
         {...menu.areaProps}
         aria-label={label}
         aria-invalid={error !== null}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={error ? errorId : noted ? noteId : undefined}
         placeholder={placeholder}
         rows={1}
         value={text}
@@ -204,6 +212,7 @@ export function LiveSourceText<Draft, Modes>({
       {/* Overlays under the text, its full width: the menu and a message move nothing. */}
       {menu.menu}
       {error && <span id={errorId} role="alert" className={styles.sourceError}>{error}</span>}
+      {noted && <span id={noteId}>{note(text)}</span>}
     </Box>
   );
 }

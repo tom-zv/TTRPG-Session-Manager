@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeature, PcFeatureChoice, PcFeatureId } from "shared/DTO/pcSheets/types.js";
 import { pcWithOriginAnswers } from "./origins.js";
-import { pcBranchChoices, pcSelectedBranches, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcCustomPartIssue } from "./branches.js";
+import { pcBranchChoices, pcUnavailableFeat, pcSelectedBranches, pcBackgroundGrantCounts, pcChoiceReplacedByCustom, pcCustomPartIssue } from "./branches.js";
 import { pcAcquireChoices } from "./choices.js";
 import { resolveAcquirePlan } from "./plan.js";
 import { pcWithoutDisplacedBranches, pcDisplacedFeatures } from "./replacements.js";
@@ -64,6 +64,16 @@ describe("exclusive packages (14b)", () => {
     }
     // One hidden feat is not offered; the others are.
     expect(pcBranchChoices(rewarded(lucky, feat(202, "Magic Initiate", true), skilled))[0]).toMatchObject({ values: [{ value: "feats-1" }, { value: "feats-3" }] });
+  });
+
+  test("a granted feat players cannot take is said with the same sentence, not while it is held or Another feat stands in for it", () => {
+    const spacer = { ...rewarded(), metadata: {}, choices: [], unavailableFeat: true as const };
+    const notice = pcUnavailableFeat(spacer);
+    expect(notice).toBe(pcBranchChoices(rewarded())[0].label);
+    expect([pcUnavailableFeat(spacer, { held: true }), pcUnavailableFeat(spacer, { custom: { feat: "own" as PcFeatureId } }), pcUnavailableFeat(rewarded()), pcUnavailableFeat(undefined)])
+      .toEqual([undefined, undefined, undefined, undefined]);
+    expect(pcUnavailableFeat(spacer, { custom: { skills: ["arcana"] } })).toBe(notice);
+    expect(pcAcquireChoices(spacer, { build: start(spacer), characterLevel: 1 })).toEqual([]);
   });
 
   test("a selected package gets its own feat even when a different origin has the same choice key and target", () => {

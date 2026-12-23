@@ -390,6 +390,7 @@ option	optionalfeature	TCE	S	47	0	0	22	0	0	0	25
 option	optionalfeature	WoW	S	12	0	0	0	0	0	0	12
 option	optionalfeature	XGE	S	22	0	0	10	0	0	0	12
 option	optionalfeature	XPHB	S	58	0	0	0	0	0	0	58
+option	psionic	UATheMysticClass	S	52	0	0	0	0	0	0	52
 option	race	AAG	S	6	0	0	0	0	0	0	6
 option	race	AI	S	1	0	0	0	0	0	0	1
 option	race	AWM	S	1	1	1	0	0	0	0	0

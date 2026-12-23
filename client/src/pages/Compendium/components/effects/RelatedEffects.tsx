@@ -6,10 +6,12 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import { ITEM_KEYS, canReadItems, type ItemViewer } from "../../api/query/itemKeys.js";
 import { useEffectWrite, useLinkedEffects } from "../../api/query/useEffectQueries.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
-import { EffectReader } from "./EffectBrowser.js";
+import { EffectReader } from "./EffectReader.js";
 import { EffectEditor } from "./EffectEditor.js";
+import { EffectEmblem } from "./EffectIcon.js";
 import type { EffectDraft } from "./effectDraft.js";
-import styles from "./EffectEditor.module.css";
+import { makerText } from "./effectText.js";
+import styles from "./RelatedEffects.module.css";
 
 type Source = { kind: EffectSourceKind; id: number; name: string; concentration?: boolean };
 
@@ -34,7 +36,7 @@ function Lookup({ viewer, source }: { viewer: ItemViewer; source: Source }) {
     write.reset();
     setDraft({ preset: {
       name: source.name,
-      sources: [{ candidateId: localEffectCandidate(source.kind, source.id) }],
+      sources: [{ candidateId: localEffectCandidate(source.kind, source.id), reference: source.name }],
       ...(source.concentration && { concentration: true }),
     } });
   };
@@ -44,9 +46,9 @@ function Lookup({ viewer, source }: { viewer: ItemViewer; source: Source }) {
       {draft ? <EffectEditor viewer={viewer} draft={draft} pending={write.isPending} error={write.error}
         update={setDraft} onCancel={close} onResolve={setDraft}
         onSave={() => write.mutate({ action: "create", input: draft.preset }, { onSuccess: () => setDraft(undefined) })} />
-        : <div className={styles.group}>
-          <button type="button" className="btn" onClick={create}>Create effect from {source.name}</button>
+        : <div className={styles.related}>
           <Matches viewer={viewer} source={source} close={close} />
+          <button type="button" className="btn" onClick={create}>Create effect from {source.name}</button>
         </div>}
       <ConfirmDialog isOpen={discard} title="Discard changes?" message="Your unsaved effect changes will be lost."
         confirmLabel="Discard changes" danger onCancel={() => setDiscard(false)}
@@ -60,11 +62,15 @@ function Matches({ viewer, source, close }: { viewer: ItemViewer; source: Source
   if (list.isError) return <button type="button" className="btn" onClick={() => void list.refetch()}>Retry loading effects</button>;
   if (!list.isFetchedAfterMount || !list.isSuccess) return <p role="status">Loading effects…</p>;
   if (!list.data.length) return <p>No linked effects.</p>;
-  return list.data.map(effect => <div key={effect.id}>
-    <Link to={`/compendium?effect=${effect.id}`} onClick={close}>{effect.preset.name}</Link>
+  return <ul className={styles.list}>{list.data.map(effect => <li key={effect.id}>
+    <EffectEmblem {...effect.preset} condition={effect.preset.conditions?.[0]?.name} />
+    <span className={styles.title}>
+      <Link to={`/compendium?effect=${effect.id}`} onClick={close}>{effect.preset.name}</Link>
+      {effect.maker && <span className={styles.maker}>{makerText(effect, viewer.userId)}</span>}
+    </span>
     <details>
       <summary>Preview rules and variants</summary>
-      <EffectReader effect={effect} onNavigate={close} />
+      <EffectReader compact effect={effect} onNavigate={close} />
     </details>
-  </div>);
+  </li>)}</ul>;
 }

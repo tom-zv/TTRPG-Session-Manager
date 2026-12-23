@@ -13,7 +13,7 @@ import { pcReconcileTraits } from "./pcAcquire/traits.js";
 import { pcTrainingClaims, resolveAcquirePlan } from "./pcAcquire/plan.js";
 import { applyAcquireLines } from "./pcAcquire/apply.js";
 import {
-  answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, pcConstitutionHitPoints, resolveChangePlan,
+  answersThroughLevel, outsideFeatureId, pcAcquiredTrim, pcPlanUnprepared, pcWithoutLostAwards, pcWithoutReleasedTraining, pcConstitutionHitPoints, pcSpeciesThroughLevel, resolveChangePlan,
 } from "./pcChangePlan.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { pcTrainingKey } from "./pcTraining.js";
@@ -713,6 +713,18 @@ describe("replacing a background or species", () => {
     expect(shape(back)).toEqual(shape(quarry));
     expect(back.build.background).toEqual(quarry.build.background);
   });
+});
+
+test("the text of a replaced background is named among what goes; an edited one is kept as the player's own", () => {
+  const [hand, scribe] = [option(411, "background", "Quarry Hand"), option(412, "background", "Scribe")];
+  const entry: PcFeature = { id: "text" as PcFeatureId, name: hand.name, source: pcCatalogOrigin(hand), category: "background", choices: [], paragraphs: ["Quarry Hand: rules."] };
+  const held = (feature: PcFeature): State => ({ build: { ...withClasses([]), background: pcBuildOrigin(hand), features: [feature] }, entity: ENTITY, play: initialPcPlayState() });
+  const swap = (feature: PcFeature) => plan(held(feature), { kind: "background", to: pcCatalogOrigin(scribe) }, new Map([[hand.id, hand], [scribe.id, scribe]]));
+  expect([labels(swap(entry).removes, "feature"), swap(entry).build.features]).toEqual([["Quarry Hand"], []]);
+  const edited = swap({ ...entry, paragraphs: ["Mine."], sourceParagraphs: entry.paragraphs });
+  expect(labels(edited.removes, "feature")).toEqual([]);
+  expect(edited.keeps).toContainEqual({ what: "feature", id: "text", label: "Quarry Hand", kept: "customText" });
+  expect(edited.build.features).toEqual([{ ...entry, paragraphs: ["Mine."], source: { name: "Quarry Hand", book: "IRONVALE" } }]);
 });
 
 describe("what an old origin gave beside the player's own", () => {
@@ -1609,6 +1621,21 @@ describe("a later class award (02-R3)", () => {
     return { ...state, build: applied.build };
   }
 
+  test("a question asked from a later level leaves below it, with what its answer asked in turn", () => {
+    const later = { ...minstrel, choices: [{ kind: "skill" as const, key: "deep", label: "Deep", count: 1, values: [{ value: "arcana", label: "Arcana" }], branch: { groupId: "later", alternativeId: "b" } }],
+      metadata: { groups: ["first", "later"].map(id => ({ id, label: id, alternatives: [{ id: "a", label: "A" }, { id: "b", label: "B" }], ...(id === "later" ? { level: 5, except: "first" } : {}) })) } };
+    const answers = ["branch.first", "branch.later", "deep"].map(key => ({ key, selections: [{ key: "b", label: "B" }] }));
+    const origin = { name: "Minstrel", catalogId: minstrel.id, choices: answers };
+    expect([4, 5].map(level => answersThroughLevel(origin, later, level).choices?.map(({ key }) => key))).toEqual([["branch.first"], ["branch.first", "branch.later", "deep"]]);
+  });
+
+  // EFA p36: a Khoravar's cantrip is a choice of level 1, and the species is held without a class too.
+  test("a species keeps its level 1 answer when the last class level goes", () => {
+    const khoravar = { ...minstrel, id: 990, kind: "species" as const, metadata: {}, choices: [{ kind: "skill" as const, key: "first", label: "First", count: 1, level: 1, values: [{ value: "arcana", label: "Arcana" }] }] };
+    const build = { ...initialPcBuild(ENTITY), species: { name: "Khoravar", catalogId: 990, choices: [{ key: "first", selections: [{ key: "arcana", label: "Arcana" }] }] } };
+    expect(pcSpeciesThroughLevel(build, khoravar, 0)).toBe(build);
+  });
+
   test("a Lute trained by hand stays on Undo and on removing the class, and its mark goes with the award", () => {
     const taken = levelTwo(at(2, { training: { armor: [], weapons: [], tools: ["Lute"], languages: [] } }));
     expect(taken.build.classes[0].origin.applied).toEqual(["prior.training:choice.tool-2.tool:lute"]);
@@ -2288,11 +2315,15 @@ describe("initiative, Jack of All Trades and movement after a change (08)", () =
     expect(sheet(applyPlan(taken, cleared)).speeds).toEqual({ walk: 30 });
     // Another owner of the same speed keeps it: listed as kept.
     const wings: PcFeature = { id: "feature-wings" as PcFeatureId, name: "Wings", source: { name: "Wings", catalogId: 960, applied: ["effect.walking=fly"] }, category: "feat", choices: [], paragraphs: [] };
-    const shared = { ...taken, build: { ...taken.build, features: [wings] } };
-    const kept = plan(shared, { kind: "species" }, catalog);
-    // The walking speed itself is always kept on a species change.
-    expect([labels(kept.removes, "speed"), labels(kept.keeps, "speed")]).toEqual([[], ["Walk speed 30 ft.", "Fly speed equal to walking speed"]]);
-    expect(sheet(applyPlan(shared, kept)).speeds).toEqual({ walk: 30, fly: 30 });
+    // Also when the owner that goes gave it by an answer to a question.
+    const answered = { ...taken.build.species!, applied: ["effect.walking=fly|form:wings"], choices: [{ key: "branch.form", selections: [{ key: "wings", label: "Wings" }] }] };
+    for (const species of [taken.build.species, answered]) {
+      const shared = { ...taken, build: { ...taken.build, species, features: [wings] } };
+      const kept = plan(shared, { kind: "species" }, catalog);
+      // The walking speed itself is always kept on a species change.
+      expect([labels(kept.removes, "speed"), labels(kept.keeps, "speed")]).toEqual([[], ["Walk speed 30 ft.", "Fly speed equal to walking speed"]]);
+      expect(sheet(applyPlan(shared, kept)).speeds).toEqual({ walk: 30, fly: 30 });
+    }
     const typed = { ...taken, entity: { ...taken.entity, speeds: { walk: 30, fly: 20 } } };
     const manual = plan(typed, { kind: "species" }, catalog);
     expect(labels(manual.removes, "speed")).toEqual([]);

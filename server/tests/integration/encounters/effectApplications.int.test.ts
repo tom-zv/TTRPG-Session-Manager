@@ -290,7 +290,7 @@ test("Private links stay out of shared replay and invalid variants or recipients
   const client = await start();
   const command = { type: "preset", source: "environment", presetId: id, revision: 2, variantKey: "glow", targets } satisfies ApplicationIntent;
   await refuse(client, { ...command, revision: 1 });
-  await send("put", `/effects/${id}/share${scope}`, { revision: 1, shared: true }).expect(200);
+  await send("put", `/effects/${id}/share${scope}`, { revision: 1, campaign: true, characterIds: [] }).expect(200);
   await send("put", `/items/${item.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
   for (const variantKey of ["missing", "drain", "absent"]) await refuse(host, { ...command, variantKey });
   await refuse(client, { ...command, preset });

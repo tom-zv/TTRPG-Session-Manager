@@ -25,6 +25,7 @@ function pinnedOptions(selection = { exclude: [] as string[] | undefined, includ
   const read = (file: string): unknown => JSON.parse(readFileSync(join(data, file), "utf8"));
   const { rows } = buildPcCatalogImportPlan({
     classFiles: [], races: read("races.json"), backgrounds: { background: [] }, feats: read("feats.json"), optionalFeatures: read("optionalfeatures.json"),
+    items: read("items.json"), itemsBase: read("items-base.json"),
   } as Parameters<typeof buildPcCatalogImportPlan>[0], createSourceFilter(selection));
   const identity = new Map(rows.map(({ key, kind, name, source, families }, index) => [key, { id: index + 1, kind, name, source, families, origin: "imported" as const }]));
   return new Map(rows.map(({ key, content, references }) => [key, {
@@ -95,7 +96,7 @@ const descent = (name: string) => `lineage:variant; ${name}|half-elf|phb|scag`;
 const colored = (name: (color: string) => string, given: (type: string) => Leaf) =>
   Object.fromEntries(Object.entries(COLORS).map(([color, type]) => [name(color), given(type)]));
 /** What a leaf gives of its own, and which of the species' questions it leaves unasked. The rest of what it prints is text. */
-interface Leaf { speeds?: Record<string, number>; resists?: string; unasked?: string }
+interface Leaf { speeds?: Record<string, number>; resists?: string; unasked?: string; spells?: string[] }
 const skillless: Leaf = { unasked: "skill-1" };
 
 /** Each lineage that asks for another, with its species, whether the default selection has it, and what every leaf gives. */
@@ -103,9 +104,9 @@ const LINEAGES: Record<string, { species: string; wider?: true; leaves: Record<s
   [descent("aquatic elf descent")]: { species: HALF_ELF, leaves: {
     [descent("aquatic elf descent; skill versatility")]: {}, [descent("aquatic elf descent; swim speed")]: { ...skillless, speeds: { swim: 30 } } } },
   [descent("drow descent")]: { species: HALF_ELF, leaves: {
-    [descent("drow descent; drow magic")]: skillless, [descent("drow descent; skill versatility")]: {} } },
+    [descent("drow descent; drow magic")]: { ...skillless, spells: ["dancing lights"] }, [descent("drow descent; skill versatility")]: {} } },
   [descent("moon elf or sun elf descent")]: { species: HALF_ELF, leaves: {
-    [descent("moon elf or sun elf descent; cantrip")]: skillless, [descent("moon elf or sun elf descent; elf weapon training")]: skillless,
+    [descent("moon elf or sun elf descent; cantrip")]: { ...skillless, spells: ["Choose spells"] }, [descent("moon elf or sun elf descent; elf weapon training")]: skillless,
     [descent("moon elf or sun elf descent; skill versatility")]: {} } },
   [descent("wood elf descent")]: { species: HALF_ELF, leaves: {
     [descent("wood elf descent; elf weapon training")]: skillless, [descent("wood elf descent; fleet of foot")]: { ...skillless, speeds: { walk: 35 } },
@@ -166,6 +167,109 @@ describe.skipIf(!existsSync(data))("a lineage the pinned records pick inside a l
       expect(pcAcquireChoices(folk, { build: state.build, characterLevel: 1, options: byId }).map(choice => choice.key))
         .toEqual(folk.choices.map(choice => choice.key).filter(key => key !== given.unasked));
       expect(resolveAcquirePlan(outer, { ...state, characterLevel: 1, options: byId }).lines.filter(line => line.kind === "feature" && !line.alreadyPresent)).toEqual([]);
-      expect(resolveAcquirePlan(inner, { ...state, characterLevel: 1, options: byId }).lines.filter(line => !line.alreadyPresent)).toEqual([]);
+      // The spells stay offered here: this test reads no spell text to add them with.
+      expect(resolveAcquirePlan(inner, { ...state, characterLevel: 1, options: byId }).lines.filter(line => !line.alreadyPresent).map(line => line.label)).toEqual(given.spells ?? []);
     });
+});
+
+// ─── What a lineage takes from its species ────────────────────────────────────
+
+const TIEFLING = "species:tiefling|phb";
+const infernal = (name: string, spells: string[]) => ({ [`lineage:${name}|tiefling|phb|mtf`]: { species: TIEFLING, spells } });
+const variant = (name: string, spells: string[]) => ({ [`lineage:variant; ${name}|tiefling|phb|scag`]: { species: TIEFLING, spells } });
+const LEGACY = ["thaumaturgy", "hellish rebuke", "darkness"];
+const ELVEN = ["Longsword", "Shortsword", "Shortbow", "Longbow"];
+
+/** What a character of level 5 has from its species and lineage together, for each part named. */
+interface Together { species: string; above?: string; spells?: string[]; asks?: string[]; increases?: string[]; skills?: string[]; weapons?: string[]; counters?: string[] }
+const TOGETHER: Record<string, Together> = {
+  // Its own spells, or none, instead of Infernal Legacy.
+  ...variant("winged", []), ...variant("devil's tongue", ["vicious mockery", "charm person", "enthrall"]), ...variant("hellfire", ["thaumaturgy", "burning hands", "darkness"]),
+  ...variant("infernal legacy", LEGACY), ...infernal("asmodeus", LEGACY),
+  ...infernal("baalzebul", ["thaumaturgy", "ray of sickness", "crown of madness"]), ...infernal("dispater", ["thaumaturgy", "disguise self", "detect thoughts"]),
+  ...infernal("fierna", ["friends", "charm person", "suggestion"]), ...infernal("glasya", ["minor illusion", "disguise self", "invisibility"]),
+  ...infernal("levistus", ["ray of frost", "armor of agathys", "darkness"]), ...infernal("mammon", ["mage hand", "tenser's floating disk", "arcane lock"]),
+  ...infernal("mephistopheles", ["mage hand", "burning hands", "flame blade"]), ...infernal("zariel", ["thaumaturgy", "searing smite", "branding smite"]),
+  // Versions of one trait: each gives its own.
+  "lineage:kobold; craftiness|kobold|mpmm|mpmm": { species: "species:kobold|mpmm", asks: ["skill-1"], spells: [] },
+  "lineage:kobold; defiance|kobold|mpmm|mpmm": { species: "species:kobold|mpmm", asks: [], spells: [] },
+  "lineage:kobold; draconic sorcery|kobold|mpmm|mpmm": { species: "species:kobold|mpmm", asks: ["spellcasting-ability", "spells-1-known-_-1"] },
+  [descent("drow descent; drow magic")]: { species: HALF_ELF, above: descent("drow descent"), spells: ["dancing lights", "faerie fire", "darkness"], asks: ["ability-1"] },
+  [descent("drow descent; skill versatility")]: { species: HALF_ELF, above: descent("drow descent"), spells: [], asks: ["ability-1", "skill-1"] },
+  [descent("moon elf or sun elf descent; cantrip")]: { species: HALF_ELF, above: descent("moon elf or sun elf descent"), asks: ["ability-1", "spells-1-known-1-_-1"], weapons: [] },
+  [descent("moon elf or sun elf descent; elf weapon training")]: { species: HALF_ELF, above: descent("moon elf or sun elf descent"), asks: ["ability-1"], weapons: ELVEN },
+  [descent("moon elf or sun elf descent; skill versatility")]: { species: HALF_ELF, above: descent("moon elf or sun elf descent"), asks: ["ability-1", "skill-1"], weapons: [] },
+  [descent("wood elf descent; elf weapon training")]: { species: HALF_ELF, above: descent("wood elf descent"), asks: ["ability-1"], weapons: ELVEN },
+  [descent("wood elf descent; fleet of foot")]: { species: HALF_ELF, above: descent("wood elf descent"), asks: ["ability-1"], weapons: [] },
+  [descent("wood elf descent; skill versatility")]: { species: HALF_ELF, above: descent("wood elf descent"), asks: ["ability-1", "skill-1"], weapons: [] },
+  // Marks that clear the skills, a second number for one ability, and a repeated question.
+  "lineage:variant; mark of detection|half-elf|phb|erlw": { species: HALF_ELF, asks: ["ability-1"] },
+  "lineage:variant; mark of storm|half-elf|phb|erlw": { species: HALF_ELF, asks: [] },
+  "lineage:variant; mark of finding|half-orc|phb|erlw": { species: "species:half-orc|phb", skills: [], counters: [] },
+  "lineage:zendikar; cosi creed|merfolk|psz|psz": { species: "species:merfolk|psz", increases: ["INT +1", "CHA +2"] },
+  "lineage:duergar|dwarf|phb|mtf": { species: "species:dwarf|phb", asks: ["tool-1"] },
+};
+
+describe.skipIf(!existsSync(data))("what a species and its lineage give together in the pinned records", () => {
+  const selections = existsSync(data) ? [pinnedOptions(), pinnedOptions({ exclude: undefined, includeReprinted: false })] : [];
+
+  /** Both plans at level 5, before anything is answered but the lineage. */
+  function together(options: Map<string, PcCatalogOptionDetail>, keys: string[]) {
+    const chain = keys.map(key => options.get(key)!);
+    const context = { build: { ...initialPcBuild(entity), species: pcBuildOrigin(chain[0]) }, entity, characterLevel: 5,
+      lineages: chain.slice(1).map(option => option.id), options: new Map(chain.map(option => [option.id, option])) };
+    const lines = chain.flatMap(option => resolveAcquirePlan(option, context).lines).filter(line => line.apply);
+    const labels = (kind: string) => lines.filter(line => line.kind === kind).map(line => line.label);
+    return {
+      spells: labels("spell"), increases: labels("abilityIncrease"), skills: labels("skill"), counters: labels("pool"),
+      weapons: lines.flatMap(({ apply, label }) => apply?.kind === "training" && apply.list === "weapons" ? [label] : []),
+      asks: chain.flatMap(option => pcAcquireChoices(option, context)).map(choice => choice.key).filter(asked => !/^(lineage|language)/.test(asked)).sort(),
+    };
+  }
+
+  test.each(Object.entries(TOGETHER))("%s", (key, { species, above, ...expected }) => {
+    // The usual selection leaves some of these species or lineages out.
+    const chain = [species, ...(above ? [above] : []), key];
+    for (const options of selections.filter((options, at) => at === 0 || chain.every(name => options.has(name)))) {
+      expect(together(options, chain)).toMatchObject(expected);
+    }
+  });
+
+  test("a species' spells go only with the lineages that print others: the rest add to them", () => {
+    const [options] = selections;
+    {
+      const gives = (option: PcCatalogOptionDetail) => (option.metadata.spellSuggestions?.length ?? 0) > 0 || option.choices.some(choice => choice.kind === "spell");
+      const found = [...options.values()].filter(option => option.kind === "species" && gives(option)).flatMap(species => species.choices.flatMap(choice =>
+        choice.kind === "lineage" ? choice.options.flatMap(({ id }) => [...options].filter(([, option]) => option.id === id)) : []));
+      expect(found.filter(([, option]) => option.metadata.replacesParentGrants?.includes("species-spells")).map(([key]) => key).sort())
+        .toEqual(Object.entries(TOGETHER).filter(([, row]) => row.species === TIEFLING && row.spells?.join() !== LEGACY.join()).map(([key]) => key).sort());
+      // Every other one leaves them all, and none prints a spell of its species a second time.
+      for (const [key, option] of found.filter(([, option]) => !option.metadata.replacesParentGrants?.includes("species-spells"))) {
+        expect({ key, gives: gives(option) }).toEqual({ key, gives: false });
+      }
+    }
+  });
+
+  test("a lineage gives and takes the same when the usual selection leaves its species out", () => {
+    const [wider, usual] = selections;
+    const held = Object.keys(TOGETHER).filter(key => usual.has(key));
+    expect(held).toEqual(expect.arrayContaining(["lineage:variant; winged|tiefling|phb|scag", "lineage:zariel|tiefling|phb|mtf"]));
+    expect(held.map(key => usual.get(key)!.metadata)).toEqual(held.map(key => wider.get(key)!.metadata));
+  });
+
+  test("a Dragonborn is asked its color alone, and its element only when no color settles it", () => {
+    for (const [at, options] of selections.entries()) {
+      const settled = [...options].filter(([, option]) => option.choices.some(choice => "context" in choice && choice.context === "lineage")).map(([key]) => key).sort();
+      expect(settled).toEqual(["species:draenei|wow", ...(at === 0 ? ["species:dragonborn (chromatic)|ftd"] : []), "species:dragonborn (gem)|ftd",
+        ...(at === 0 ? ["species:dragonborn (metallic)|ftd", DRAGONBORN] : []), "species:dragonborn|xphb", "species:tiefling|xphb"]);
+      for (const key of settled) {
+        const species = options.get(key)!;
+        const context = { build: initialPcBuild(entity), characterLevel: 1 };
+        const asked = (option: PcCatalogOptionDetail) => pcAcquireChoices(option, context).map(choice => choice.key);
+        expect(asked(species)).not.toContain("resist-1");
+        const hidden = { ...species, choices: species.choices.map(choice => choice.kind === "lineage" ? { ...choice, options: choice.options.map(option => ({ ...option, hidden: true as const })) } : choice) };
+        expect(asked(hidden)).toContain("resist-1");
+      }
+    }
+  });
 });

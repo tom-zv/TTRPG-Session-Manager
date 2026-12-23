@@ -10,7 +10,7 @@ import { import5eToolsPcCatalog } from 'src/imports/5etools/5eToolsPcCatalogImpo
 import { buildPcCatalogImportPlan } from 'src/imports/5etools/convert/pc-catalog-converter.js';
 import { createSourceFilter } from 'src/imports/5etools/convert/source-filter.js';
 import { asToken } from '../../support/http.js';
-import { ID, classRules, setup, catalogIds } from '../../support/pcAcquireSetup.js';
+import { ID, classRules, setup, catalogIds, gainedFeatures } from '../../support/pcAcquireSetup.js';
 
 describe('Custom Lineage through Build', () => {
   const key = 'custom-lineage-feat';
@@ -126,7 +126,7 @@ describe('Custom Lineage through Build', () => {
     const clear = resolveChangePlan(next, { kind: 'species' }, options);
     await save({ expectedRevision: next.revisions.build, build: clear.build, entity: clear.entity }, owner.token).expect(200);
     const after = await read();
-    expect(after.build.features).toEqual([]);
+    expect(gainedFeatures(after.build)).toEqual([]);
     expect(after.build.skills.history?.rank).toBe('proficient');
     expect(after.entity.senses).toEqual(['darkvision 30 ft.']);
   });
@@ -1080,7 +1080,7 @@ describe('a background that leaves its feat only some packages', () => {
     const again = await made.save({ expectedRevision: sheet.revisions.build,
       build: { ...sheet.build, features: [...sheet.build.features, { id, name, category: 'feat', source: { name, catalogId: made.initiate.id }, choices: [], paragraphs: [] }] },
       acquire: [{ optionId: made.initiate.id, featureId: id, selections: answer('druid'), keys: [`${made.initiate.id}:skill:nature`] }] }, made.owner.token).expect(200);
-    expect((again.body as PcSheet).build.features[1].choices).toEqual(answer('druid'));
+    expect(gainedFeatures((again.body as PcSheet).build)[1].choices).toEqual(answer('druid'));
   });
 
   test('a package held from before the limit stays through an unchanged save and when sent again', async () => {

@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { GiCrossedSwords } from "react-icons/gi";
-import { MdChevronRight, MdEditNote, MdHelpOutline, MdHistory } from "react-icons/md";
+import { MdChevronRight, MdEditNote, MdHelpOutline, MdHistory, MdMoreHoriz } from "react-icons/md";
 import type { AnySystemEncounterSummary, EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import { ActionMenu } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import styles from "./EncounterListView.module.css";
@@ -37,6 +37,8 @@ export function EncounterMenu({ encounter, onDelete, deletePending }: { encounte
   return (
     <ActionMenu
       floating
+      icon={<MdMoreHoriz aria-hidden="true" />}
+      triggerClassName={styles.more}
       label={`More actions for ${encounter.name}`}
       items={[{ label: "Delete encounter…", disabled: deletePending, onSelect: () => onDelete(encounter.id) }]}
     />
@@ -85,8 +87,8 @@ function EncounterRow({ encounter, onOpen, ...menu }: { encounter: AnySystemEnco
         aria-label={`${action} ${encounter.name}`} aria-describedby={id} onClick={() => onOpen(encounter.id)}>
         <span className={styles.encounterName}>{encounter.name}</span>
         <span id={id} className={styles.facts}>
-          <span>{entityCount === undefined ? "" : `${entityCount} combatant${entityCount === 1 ? "" : "s"}`}</span>{" "}
-          <span>Created {formatDate(encounter.createdAt)}</span>
+          <span className={styles.count}>{entityCount === undefined ? "" : `${entityCount} combatant${entityCount === 1 ? "" : "s"}`}</span>{" "}
+          <span className={styles.created}>Created {formatDate(encounter.createdAt)}</span>
         </span>
         <span className={styles.cta}>{action}<MdChevronRight aria-hidden="true" /></span>
       </button>

@@ -4,8 +4,10 @@ import { diceRolls, repeatedPlayer, resolveAdditions } from "shared/domain/encou
 import { changeEffects, reconcileEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
-import type { RosterState, TurnKey } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
+import type { RosterState, SlotId, TurnKey } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { placeScore } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
+import { SCHEDULE_LIMITS, scheduleOf, scheduleRefusalText, type ReserveLink } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { extraSlotId } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -50,9 +52,9 @@ export function isPrepCommand(value: unknown): value is PrepCommand {
       (value.extra === undefined || value.extra === true) &&
       value.initiative === null && (value.roll === "missing" || value.roll === "reroll");
   }
-  const { templateId, quantity, hidden, inReserve, displayName, icon, disguised, privateLabel, affiliation, hp, initiative, group, actNext } = value;
+  const { templateId, quantity, hidden, inReserve, displayName, icon, disguised, privateLabel, affiliation, hp, initiative, extraTurn, group, actNext } = value;
   return value.type === "add" && only(value, "type", "templateId", "quantity", "hidden", "inReserve",
-    "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative", "group", "actNext") &&
+    "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative", "extraTurn", "group", "actNext") &&
     (actNext === undefined || typeof actNext === "string" && /^(actor|extra|group):\d+$/.test(actNext)) &&
     (icon === undefined || isPublicIconKey(icon)) && (disguised === undefined || disguised === true) &&
     index(templateId) && templateId > 0 && (quantity === undefined || (index(quantity) && quantity > 0 && quantity <= 100)) &&
@@ -61,6 +63,8 @@ export function isPrepCommand(value: unknown): value is PrepCommand {
     (affiliation === undefined || affiliation === "party" || affiliation === "ally" || affiliation === "neutral" || affiliation === "enemy") &&
     (hp === undefined || hp === "average" || hp === "roll" || (index(hp) && hp > 0 && hp <= 2_147_483_647)) &&
     (initiative === undefined || initiative === "roll" || Number.isFinite(initiative)) &&
+    (extraTurn === undefined || (record(extraTurn) && only(extraTurn, "initiative") &&
+      (extraTurn.initiative === undefined || Number.isFinite(extraTurn.initiative)))) &&
     (group === undefined || validGroup(group));
 }
 
@@ -195,6 +199,14 @@ async function startingEffects(db: SqlExecutor, user: UserDB, board: RosterState
     fallenProne: [...previous.fallenProne, ...staged.fallenProne] };
 }
 
+/** The entry these copies wait in now, under the name the GM reads there. */
+function reserveLink({ entityStates, roster }: RosterState, memberIds: number[], { members }: CompositionDefinition): ReserveLink {
+  const first = entityStates.find(member => member.instanceId === memberIds[0])!;
+  const group = roster.groups.find(item => item.memberIds.includes(first.instanceId));
+  const entry: SlotId = group ? `group:${group.id}` : `actor:${first.instanceId}`;
+  return { entry, memberIds, name: sharedTurn(roster.groups, entry)?.name ?? first.privateLabel ?? first.displayName ?? members.find(member => member.templateId === first.templateId)!.templateName };
+}
+
 export async function expandComposition(db: SqlExecutor, state: DnD5eEncounterState, user: UserDB,
   data: CompositionDefinition, authority: PcEncounterAuthority) {
   if (state.phase === "ended" || data.members.some(member => member.role === "pc" &&
@@ -202,11 +214,17 @@ export async function expandComposition(db: SqlExecutor, state: DnD5eEncounterSt
     throw new Error("Review the destination roster");
   }
   const { events, draft } = await planPrep(db, state, compositionPicks(data), authority);
-  if (!data.effects?.length) return { events };
   // One pick per member, in allocation order. Use actual allocated identities,
   // including gaps retained after a removal or undo.
   const added = draft.entityStates.slice(state.entityStates.length);
   const keys = new Map(data.members.map(({ key }, index) => [key, added[index].instanceId]));
+  // A fight that runs has its own schedule. What a template planned is for one that has yet to start.
+  if (state.phase === "setup" && data.reminders?.length) {
+    if (scheduleOf(state).reminders.length + data.reminders.length > SCHEDULE_LIMITS.reminders) throw new Error(scheduleRefusalText.full);
+    events.push({ type: "remindersPlanned", values: { plans: data.reminders.map(({ link, ...plan }) =>
+      ({ ...plan, ...(link && { link: reserveLink(draft, link.map(key => keys.get(key)!), data) }) })) } });
+  }
+  if (!data.effects?.length) return { events };
   const before = normalizeEffects(draft);
   let after = await startingEffects(db, user, draft, keys, data.effects, before);
   // Only the finished slot can start a turn, after all groups, PC seeds and effects are in place.

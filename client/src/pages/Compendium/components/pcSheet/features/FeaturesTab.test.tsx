@@ -978,6 +978,35 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(review.getByRole("group", { name: "Now" })).toHaveTextContent("Rune Ward: carved deeper.");
   });
 
+  test("a background's text is read and edited without its choices, and its review shows the text, also where a held character has none yet", async () => {
+    const user = userEvent.setup();
+    const acolyte = catalogOptions().find(entry => entry.id === CATALOG_IDS.acolyte)!;
+    const changed = { ...acolyte, revision: 2, sections: [{ text: "You serve a new temple." }] };
+    const text: PcFeature = {
+      id: "acolyte-text" as PcFeatureId, name: "Acolyte", category: "background", choices: [], paragraphs: ["You serve a temple."],
+      source: { name: "Acolyte", book: "XPHB", catalogId: acolyte.id, catalogRevision: 1 },
+    };
+    const sheetWith = (features: PcFeature[]) => ({
+      ...reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, background: { name: "Acolyte", book: "XPHB", catalogId: acolyte.id, choices: [] }, features } }),
+      catalogStates: { background: "changed" as const },
+    });
+    for (const [features, before] of [[[], "none"], [[text], "You serve a temple."]] as const) {
+      const { unmount } = renderFeatures({}, sheetWith([...features]), { options: [changed] });
+      await user.click(screen.getByRole("button", { name: "Review update" }));
+      const review = within(await screen.findByRole("region", { name: "Update Acolyte" }));
+      await user.click(review.getByText("changed"));
+      expect(review.getByRole("group", { name: "Before" })).toHaveTextContent(before);
+      expect(review.getByRole("group", { name: "Now" })).toHaveTextContent("You serve a new temple.");
+      unmount();
+    }
+    renderFeatures({}, sheetWith([text]), { options: [changed] });
+    await user.click(screen.getByRole("button", { name: "Hidden features (1)" }));
+    expect(rowNames()).toEqual(["Acolyte"]);
+    await openFullFeature(user, "Acolyte");
+    expect(screen.getByRole("button", { name: "Edit feature" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit choices" })).not.toBeInTheDocument();
+  });
+
   test("the review and the search read linked and tabled rules text as the reader shows it", async () => {
     const user = userEvent.setup();
     const [runeguardRow, sight, ward, surge] = runeguardCatalog();
@@ -1028,6 +1057,52 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(review.getByText("Initiative").closest("li")).toHaveTextContent(`Initiative ${sign(was)} → ${sign(now)}`);
     expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
   });
+
+  test("Update from before the attack counts lists what the feature gives now, and not that only hidden details changed", async () => {
+    const user = userEvent.setup();
+    const [runeguardRow, sight, ward, surge] = runeguardCatalog();
+    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, metadata: { ...ward.metadata, attacksByLevel: [2], pactWeaponAttacks: 3 } }, surge] });
+    // The count is the linked class's, so the feature names its class as a linked one does.
+    const build = { ...runeguardTamsin.build, features: runeguardTamsin.build.features.map(entry => ({ ...entry, classId: RUNE_IDS.classId })) };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...reprojectSheet(runeguardTamsin, { build }), catalogStates: { [`feature:${RUNE_IDS.wardFeature}`]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
+    expect(review.getByText("Attacks per action").closest("li")).toHaveTextContent("Attacks per action 1 → 2");
+    expect(review.getByText("Pact weapon attacks").closest("li")).toHaveTextContent(/3$/);
+    expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
+  });
+
+  test.each([["not taken yet", [], true], ["taken already", ["replaced.species-spells"], false]])(
+    "a lineage that replaces species benefits, %s: the review says so only while there is something to take, and the update lists it",
+    async (_when, applied, takes) => {
+      const user = userEvent.setup();
+      const winged = catalogOption({ id: 962, kind: "lineage", name: "Winged", source: "SCAG", origin: "imported", metadata: { replacesParentGrants: ["species-spells"] } });
+      const tiefling = catalogOption({ id: 961, kind: "species", name: "Tiefling", source: "PHB", origin: "imported",
+        choices: [{ kind: "lineage", key: "lineage", label: "Lineage", count: 1, options: [winged] }] });
+      const id = "feature-winged" as PcFeatureId;
+      const ref = `feature:${id}` as const;
+      const sheet = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build,
+        species: { name: "Tiefling", catalogId: 961, applied, choices: [{ key: "lineage", selections: [{ key: "962", label: "Winged", catalogId: 962 }] }] },
+        features: [...nerisVoss.build.features, { id, name: "Winged", kind: "species", description: "", source: { name: "Winged", catalogId: 962 },
+          choices: [], from: { ref: "species", choice: "lineage" } } as unknown as PcFeature] } });
+      renderSheet(
+        <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [tiefling, winged] }).adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+        { sheet: { ...sheet, catalogStates: { [ref]: "changed" } }, run: (_command, current) => ({ kind: "ok", sheet: { ...current, catalogStates: { [ref]: "current" },
+          ...(takes ? { refreshIssues: [{ field: "species.replaced", message: "Darkness" }] } : {}) } }) },
+      );
+      await user.click(screen.getByRole("button", { name: "Review update" }));
+      const review = within(await screen.findByRole("region", { name: "Update Winged" }));
+      const said = () => [/The lineage replaces benefits of the species/, /Only details the sheet does not show changed/].map(text => review.queryByText(text) !== null);
+      expect(said()[0]).toBe(takes);
+      expect(said()).not.toEqual([true, true]);
+      await user.click(review.getByRole("button", { name: "Update Winged" }));
+      const lists = () => screen.queryAllByRole("alert").map(alert => [...alert.querySelectorAll("p, li")].map(line => line.textContent));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Update Winged" })).not.toBeInTheDocument());
+      expect(lists()).toEqual(takes ? [["Winged updated from the Compendium.", "The lineage replaced these benefits of the species:", "Darkness"]] : []);
+    });
 
   test("a change made in the Compendium elsewhere shows once the Features tab opens or the page is looked at again", async () => {
     const ref = `class:${RUNE_IDS.classId}` as const;

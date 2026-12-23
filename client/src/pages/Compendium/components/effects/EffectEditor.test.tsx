@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
@@ -12,13 +12,17 @@ import { Compendium } from "../Compendium.js";
 import { spellSummary } from "../pcSheet/testSupport/catalogFixtures.js";
 
 const base = "/api/dnd5e/effects";
-const ward: LibraryEffect = { id: 7, revision: 1, origin: "personal", preset: { name: "Ward" } };
+const ward: LibraryEffect = { id: 7, revision: 1, origin: "homebrew", maker: { id: 1, name: "tester" }, preset: { name: "Ward" } };
 const button = (name: string) => screen.findByRole("button", { name });
 
 beforeEach(() => {
   installLayoutApis();
   installMatchMedia(1280);
-  server.use(http.get("/api/dnd5e/spells", () => json({ spells: [] })));
+  server.use(
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [] })),
+    http.get("/api/campaigns/:id/party", () => json({ party: [] })),
+  );
 });
 
 function open(read: () => LibraryEffect | null, isGm = false, campaign = false) {
@@ -109,10 +113,11 @@ test("editing linked defaults preserves distinct sources and explicit empty and 
   screen.getByLabelText("Find source").focus();
   await user.keyboard("Ward");
   await user.click(await button("Link and set concentration on"));
+  await user.click(screen.getByRole("button", { name: "Brief" }));
   const variant = within(screen.getByRole("group", { name: "Variant 1" }));
   await user.selectOptions(variant.getByLabelText("Concentration"), "Off");
   await user.click(variant.getByLabelText(/Override conditions/));
-  await user.click(variant.getByText("Remove prone"));
+  await user.click(variant.getByRole("button", { name: "Prone", pressed: true }));
   await user.click(await button("Save effect"));
   await button("Edit effect");
   expect(body).toEqual({ revision: 1, sourceProjection: '[["import:ward","staff"]]', patch: {
@@ -122,31 +127,33 @@ test("editing linked defaults preserves distinct sources and explicit empty and 
   } });
 });
 
-test("a player cannot edit or restore a built-in", async () => {
-  open(() => ({ ...ward, origin: "builtIn" }));
-  await button("Make private copy");
+test("a player can only copy an official effect", async () => {
+  open(() => ({ ...ward, origin: "imported", maker: undefined }));
+  await button("Make a copy");
   expect(screen.queryByText("Edit effect")).toBeNull();
-  expect(screen.queryByText("Restore built-in")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Options for/ })).toBeNull();
 });
 
-test("a GM can restore an edited built-in", async () => {
-  let current: LibraryEffect = { ...ward, origin: "builtIn", gm: { hidden: false, locallyEdited: true } };
+test("a GM can restore an edited official effect", async () => {
+  let current: LibraryEffect = { ...ward, origin: "edited", maker: undefined, gm: { hidden: false, locallyEdited: true } };
   let body: unknown;
   server.use(http.post(`${base}/7/reset`, async ({ request }) => {
     body = await request.json();
-    current = { ...current, revision: 2, preset: { name: "Official ward" }, gm: { hidden: false, locallyEdited: false } };
+    current = { ...current, revision: 2, origin: "imported", preset: { name: "Official ward" }, gm: { hidden: false, locallyEdited: false } };
     return json(current);
   }));
   const user = open(() => current, true);
-  await user.click(await button("Restore built-in"));
-  await user.click(await button("Restore"));
+  await user.click(await button("Options for Ward"));
+  await user.click(await screen.findByRole("menuitem", { name: /Reset to official/ }));
+  await user.click(await button("Reset"));
   await screen.findByRole("heading", { name: "Official ward" });
   expect(body).toEqual({ revision: 1 });
-  expect(screen.queryByText("Restore built-in")).toBeNull();
+  await user.click(await button("Options for Official ward"));
+  expect(screen.queryByRole("menuitem", { name: /Reset to official/ })).toBeNull();
 });
 
 test("a GM losing the current campaign through availability clears the selected effect", async () => {
-  let current: LibraryEffect | null = { ...ward, origin: "catalog", gm: { hidden: false, locallyEdited: false } };
+  let current: LibraryEffect | null = { ...ward, origin: "imported", maker: undefined, gm: { hidden: false, locallyEdited: false } };
   let body: unknown;
   server.use(http.put(`${base}/7/campaigns`, async ({ request }) => {
     body = await request.json();
@@ -154,7 +161,7 @@ test("a GM losing the current campaign through availability clears the selected 
     return json(null);
   }));
   const user = open(() => current, true, true);
-  await user.click(await button("Effect visibility"));
+  await user.click(await button("Options for Ward"));
   await user.click(await screen.findByText("Available in…"));
   await user.click(await button("Save campaigns"));
   await screen.findByText("No effects yet.");
@@ -204,6 +211,7 @@ test.each([
   await user.click(await button("Edit effect"));
   screen.getByLabelText("Source reference").focus();
   await user.keyboard("{End} II");
+  await user.click(await button("Brief"));
   screen.getByLabelText("Variant name").focus();
   await user.keyboard("{End} II");
   screen.getByLabelText("Category").focus();
@@ -214,6 +222,7 @@ test.each([
   await user.click(await button("Keep other changes and reload"));
   expect(screen.getAllByLabelText("Source reference").map(input => input.getAttribute("value")))
     .toEqual(restored ? ["Staff", "Spark"] : ["Staff"]);
+  await user.click(await button("Brief"));
   expect(screen.getByDisplayValue("Spell text")).toBeVisible();
   await user.click(await button("Save effect"));
   await button("Edit effect");
@@ -247,12 +256,12 @@ test("declining discard after a conflict and failed refresh keeps the draft for 
 });
 
 test("a failed availability change keeps the checked campaigns through a delayed refresh and conflict", async () => {
-  let current: LibraryEffect = { ...ward, origin: "catalog", gm: { hidden: false, locallyEdited: false } };
+  let current: LibraryEffect = { ...ward, origin: "imported", maker: undefined, gm: { hidden: false, locallyEdited: false } };
   const writes: unknown[] = [];
   let release!: () => void;
   const refresh = new Promise<void>(resolve => { release = resolve; });
   const user = open(() => current, true, true);
-  await user.click(await button("Effect visibility"));
+  await user.click(await button("Options for Ward"));
   await user.click(await screen.findByText("Available in…"));
   await user.click(screen.getByLabelText("Only some campaigns"));
   server.use(
@@ -276,15 +285,15 @@ test("a failed availability change keeps the checked campaigns through a delayed
   await user.click(await button("Reapply my selection"));
   expect(screen.getByLabelText("Only some campaigns")).toBeChecked();
   await user.click(await button("Save campaigns"));
-  await button("Effect visibility");
+  await button("Options for Ward");
   expect(screen.queryByText("Save campaigns")).toBeNull();
   expect(writes[2]).toEqual({ revision: 2, campaignIds: [1] });
 });
 
 test("availability survives a failed refresh and canceled discard but closes on revocation", async () => {
-  const current: LibraryEffect = { ...ward, origin: "catalog", gm: { hidden: false, locallyEdited: false } };
+  const current: LibraryEffect = { ...ward, origin: "imported", maker: undefined, gm: { hidden: false, locallyEdited: false } };
   const user = open(() => current, true, true);
-  await user.click(await button("Effect visibility"));
+  await user.click(await button("Options for Ward"));
   await user.click(await screen.findByText("Available in…"));
   await user.click(screen.getByLabelText("Only some campaigns"));
   server.use(
@@ -299,6 +308,53 @@ test("availability survives a failed refresh and canceled discard but closes on 
   server.use(http.get(`${base}/7`, () => json({}, 404), { once: true }));
   await user.click(await button("Save campaigns"));
   await user.click(await button("Try again"));
-  await button("Effect visibility");
+  await button("Options for Ward");
   expect(screen.queryByText("Save campaigns")).toBeNull();
+});
+
+test("choosing another effect while editing asks before the draft is lost", async () => {
+  const other: LibraryEffect = { ...ward, id: 8, preset: { name: "Flame", reference: "Torch" } };
+  const user = open(() => ward);
+  server.use(http.get(`${base}/rows`, () => json([ward, other].map(toEffectRow))), http.get(`${base}/8`, () => json(other)));
+  await user.click(await button("Edit effect"));
+  // In jsdom's zero-size panes a pointer press focuses the panel separator: focus the field, press rows with mousedown.
+  screen.getByLabelText("Description").focus();
+  await user.keyboard("Glows");
+  const chooseFlame = () => fireEvent.mouseDown(screen.getByRole("option", { name: /Flame/ }));
+  chooseFlame();
+  await user.click(within(await screen.findByRole("dialog", { name: "Discard changes?" })).getByText("Cancel"));
+  expect(screen.getByLabelText("Description")).toHaveValue("Glows");
+  chooseFlame();
+  await user.click(await button("Discard changes"));
+  await screen.findByRole("heading", { name: "Flame" });
+  expect(screen.queryByLabelText("Description")).toBeNull();
+});
+
+test("a rule left unfinished in a variant that is not on screen stops the save and is shown", async () => {
+  const current: LibraryEffect = { ...ward, preset: {
+    name: "Ward", endsWhen: ["sourceDead"], variants: [{ key: "v", name: "Brief", rules: {} }, { key: "w", name: "Long", rules: {} }],
+  } };
+  const writes: unknown[] = [];
+  server.use(http.put(`${base}/7`, async ({ request }) => {
+    writes.push(await request.json());
+    return json(current);
+  }));
+  const user = open(() => current);
+  await user.click(await button("Edit effect"));
+  await user.click(await button("Brief"));
+  await user.click(screen.getByLabelText("Override reminders"));
+  await user.click(await button("Add reminder"));
+  await user.click(await button("Long"));
+  await user.click(await button("Save effect"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Variant Brief");
+  screen.getByLabelText("Reminder").focus();
+  await user.keyboard("Glows");
+  await user.click(screen.getByLabelText("Override early end"));
+  await user.click(await button("Dies"));
+  await user.click(await button("Save effect"));
+  await button("Edit effect");
+  expect(writes).toEqual([{ revision: 1, sourceProjection: "[]", patch: { variants: [
+    { key: "v", name: "Brief", rules: { reminders: [{ context: "active", text: "Glows" }], endsWhen: [] } },
+    { key: "w", name: "Long", rules: {} },
+  ] } }]);
 });

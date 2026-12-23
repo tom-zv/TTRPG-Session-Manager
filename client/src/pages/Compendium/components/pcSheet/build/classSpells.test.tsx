@@ -188,6 +188,16 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     expect(screen.queryByText(/could not be prepared/)).not.toBeInTheDocument();
   });
 
+  // C9-1: what the class may replace, from its catalog record, beside the spells the level asks for.
+  test("the level's spell ask says what the class may replace", async () => {
+    const user = userEvent.setup();
+    const changes = "When you gain a Songweaver level, you can replace one cantrip and one prepared spell.";
+    renderBuild(songweaverOne(), {}, [{ ...songweaver, metadata: { ...songweaver.metadata, spellChanges: [{ text: changes }] } }]);
+    const level = await openLevelStop(user, 2);
+    await user.click(level.getByRole("button", { name: "Spells" }));
+    expect(await level.findByText(changes)).toBeInTheDocument();
+  });
+
   test("a blank row confirms; the loose ends do not repeat the open row, and after Confirm they say what is left", async () => {
     const user = userEvent.setup();
     const { recorder } = renderBuild(songweaverOne());

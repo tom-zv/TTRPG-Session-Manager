@@ -5,11 +5,11 @@ import { isPcBookChoice, PC_SPELL_POOL, pcBookRankFits, pcSpellKey, pcSpellMark,
 import { pcVitalEffects } from "../pcVitals.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
 import {
-  abilityOf, CLASS_KINDS, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcCatalogParagraphs, pcOriginAt, pcPickedFrom,
+  abilityOf, CLASS_KINDS, isPcOriginText, ownerFeature, owningClass, parsePcOriginRef, pcCatalogOrigin, pcCatalogParagraphs, pcOriginAt, pcPickedFrom,
   pcTrainingOwners, pcWithoutPickLink, replaceWhere,
   updateOwnerOrigin,
 } from "./origins.js";
-import { pcWithOptionMarks } from "./marks.js";
+import { pcWithBranchEffects, pcWithOptionMarks } from "./marks.js";
 import {
   joinSharedPools, keepConsumedPools, linkCosts, lostBuiltInPools, pcCostPools, pcWithFeatureMarks, refreshedSharedPool, releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks, withoutRetiredPools,
   withoutSubmittedSharedLinks,
@@ -26,14 +26,16 @@ const refreshedOrigin = (option: PcCatalogOptionDetail, { applied, custom }: PcO
   ({ ...pcCatalogOrigin(option), ...(applied ? { applied } : {}), ...(custom ? { custom } : {}) });
 
 /** A held class, subclass, species or background at its option's current version, with its stored answers or the ones that still fit (`choices`). */
-const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, choices?: PcFeatureChoice[]): PcBuildOrigin =>
-  pcWithOptionMarks({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: origin.catalogId === undefined ? [] : choices ?? origin.choices }, option);
+const refreshedBuildOrigin = (option: PcCatalogOptionDetail, origin: PcBuildOrigin, choices?: PcFeatureChoice[]): PcBuildOrigin => {
+  const answers = origin.catalogId === undefined ? [] : choices ?? origin.choices;
+  return pcWithBranchEffects(pcWithOptionMarks({ ...refreshedOrigin(option, origin), catalogId: option.id, choices: answers }, option), option, answers);
+};
 
 /** The player's own text stays in `paragraphs`, beside the new acquired text. */
 function refreshedFeature(feature: PcFeature, option: PcCatalogOptionDetail, choices: PcFeatureChoice[]): PcFeature {
   const acquired = pcCatalogParagraphs(option);
   return {
-    ...feature, choices, source: pcWithFeatureMarks(refreshedOrigin(option, feature.source), option),
+    ...feature, choices, source: pcWithBranchEffects(pcWithFeatureMarks(refreshedOrigin(option, feature.source), option), option, choices),
     name: feature.name === feature.source.name ? option.name : feature.name,
     ...(feature.sourceParagraphs ? { sourceParagraphs: acquired } : { paragraphs: acquired }),
   };
@@ -159,11 +161,16 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
     case "species":
     case "background": {
       const held = build[kind];
-      return held ? { ...next, [kind]: refreshedBuildOrigin(option, held, choices) } : next;
+      if (!held) return next;
+      // The entry that shows its text follows it.
+      const features = replaceWhere(next.features, feature => feature.source.catalogId === option.id && isPcOriginText(build, feature),
+        feature => ({ ...refreshedFeature(feature, option, []), source: pcCatalogOrigin(option) }));
+      return { ...next, features, [kind]: refreshedBuildOrigin(option, held, choices) };
     }
     default: {
-      // A feature refreshed to maximum HP per class level follows the one class holding its parent, as a direct add does.
-      const follows = classId === undefined && metadata.hitPointBonus?.by === "class" ? owningClass(option, { build })?.id : undefined;
+      // A feature refreshed to maximum HP, attacks per action or spell slot prices by class level follows the one class
+      // holding its parent, as a direct add does.
+      const follows = classId === undefined && (metadata.hitPointBonus?.by === "class" || metadata.attacksByLevel?.length || metadata.slotConversion) ? owningClass(option, { build })?.id : undefined;
       return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,
         feature => ({ ...refreshedFeature(feature, option, choices ?? feature.choices), ...(follows !== undefined ? { classId: follows } : {}) })) });
     }

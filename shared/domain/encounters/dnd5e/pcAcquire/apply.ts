@@ -1,10 +1,10 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireEntity, PcAcquireLine, PcBuild, PcClass, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcSpellMark } from "../pcSpellGrants.js";
-import { pcEffectMark, pcWalkingMark } from "../pcSheet.js";
+import { pcEffectMark, pcRestingPools, pcWalkingMark } from "../pcSheet.js";
 import { pcHeldIdentity } from "../pcTraining.js";
 import {
-  CLASS_KINDS, followsOneClass, isPcBuildOriginRef, isPcOriginKind, ownerFeature, owningClass, PC_KIND_CATEGORY, type PcAcquireContext, pcAcquireOwner,
+  CLASS_KINDS, followsOneClass, isPcBuildOriginRef, pcHoldsClassSpells, isPcOriginKind, ownerFeature, owningClass, PC_KIND_CATEGORY, type PcAcquireContext, pcAcquireOwner,
   pcCatalogOrigin, pcCatalogParagraphs, pcGrantClassId, pcOriginAt, pcPickIsFeature, pcWithoutOriginAnswers, replaceWhere, same, selectionsOf, storedAnswers,
   updateOwnerOrigin,
 } from "./origins.js";
@@ -12,10 +12,11 @@ import { bindSpell, castingAbility, castsWithClass, grantedSpell, ownSource, pcC
 import { pcChoiceDefinition, selectedBranches } from "./branches.js";
 import { pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcPickedSpeedMark, pcTrainingMark, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
+import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcPickedSpeedMark, pcTrainingMark, pcHasBranchEffects, pcWithBranchEffects, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
+import { pcPlainMark } from "../pcBranchMarks.js";
 import { pcReconcileTraits, recordTrait } from "./traits.js";
 import { joinSharedPools, linkCosts, pcManualClassPool, pcWithFeatureMarks, withoutLostPoolLinks } from "./pools.js";
-import { pcSpeciesLineageIds, speciesLineage } from "./lineage.js";
+import { pcResourceGrant, pcSpeciesLineageIds, speciesLineage } from "./lineage.js";
 import { pcDisplacedBranchKeys, pcWithLineageReplacement } from "./replacements.js";
 import { pcReconcileSpellGrants } from "./grants.js";
 
@@ -52,10 +53,14 @@ export function applyAcquireLines(
     build = { ...build, classes: replaceWhere(build.classes, entry => entry.id === classId, update) };
   };
   let owner = pcAcquireOwner(option, context);
-  // A held feature added with its own class records the class it follows, so its costs link that class's pools (13-F001)
-  // and its maximum HP counts that class's levels.
+  // A held feature added with its own class records the class it follows, so its costs link that class's pools (13-F001),
+  // its maximum HP counts that class's levels and its spells wait on that class's level. With two holding its parent and
+  // none named, spells alone name none.
   const held = ownerFeature(build, owner);
-  if (held && held.classId === undefined && classId !== undefined && followsOneClass(option)) {
+  const namedOrOnly = context.classId !== undefined || build.classes.filter(entry =>
+    entry.origin.catalogId === option.parent?.id || entry.subclass?.catalogId === option.parent?.id).length === 1;
+  if (held && held.classId === undefined && classId !== undefined
+    && (followsOneClass(option) || (pcHoldsClassSpells(option) && namedOrOnly))) {
     build = { ...build, features: replaceWhere(build.features, feature => feature.id === held.id, feature => ({ ...feature, classId })) };
   }
   const selections = context.selections ?? ownerFeature(build, owner)?.choices ?? [];
@@ -133,8 +138,12 @@ export function applyAcquireLines(
           const mark = pcWalkingMark(apply);
           const mode = pcEffectMark("walking", apply.mode);
           if (owner) build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [
-            ...(origin.applied ?? []).filter(entry => entry !== mode && !entry.startsWith(`${mode}/`)), mark,
+            ...(origin.applied ?? []).filter(entry => pcPlainMark(entry) !== mode && !entry.startsWith(`${mode}/`)), mark,
           ] }));
+          break;
+        }
+        if (apply.branch) {
+          if (owner) build = recordTrait(build, owner, entity, { ...apply, branch: apply.branch });
           break;
         }
         entity = { ...entity, speeds: { ...entity.speeds, [apply.mode]: apply.distance } };
@@ -176,7 +185,7 @@ export function applyAcquireLines(
         const id = data.newId("feature") as PcFeatureId;
         const isOwner = apply.optionId === option.id;
         const grantClass = isPcOriginKind(option.kind) ? classId : ownerFeature(build, owner)?.classId;
-        const classSpells = CLASS_KINDS.includes(detail.kind) && (detail.metadata.spellSuggestions?.length || detail.choices.some(choice => choice.kind === "spell"));
+        const classSpells = pcHoldsClassSpells(detail);
         // Costs, counters and per-class-level HP follow one class, also on a feature acquired fresh (catalog-vitals 02-R1).
         const resourceClass = classSpells || followsOneClass(detail) ? (isOwner ? classId : grantClass) : undefined;
         const featureClassId = isOwner ? resourceClass : pcGrantClassId(option.kind, detail.kind, grantClass) ?? resourceClass;
@@ -221,15 +230,18 @@ export function applyAcquireLines(
         const mark = pcSpellMark(added.id, line, apply.spell.level, basis, apply.spell.choice, pcGivenBranch(option, owner, apply.spell.branch));
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...origin.applied ?? [], mark] }));
         build = { ...build, spellSources: replaceWhere(build.spellSources, entry => entry.id === sourceId, entry => ({
-          ...entry, ...(book ? { ritualFromSpellbook: true } : {}), spells: [...entry.spells, added],
+          ...entry, ...(book || added.inSpellbook ? { ritualFromSpellbook: true } : {}), spells: [...entry.spells, added],
         })) };
         break;
       }
       case "pool": {
         const { resource } = apply;
-        // Reuse the manual pool's id so every feature and spell still points to the restored counter.
+        // Reuse the manual pool's id so every feature and spell still points to the restored counter, and the ID of one the
+        // lineage set aside, for its spent uses.
         const manual = pcManualClassPool(build, option, resource);
-        const id = manual?.id ?? data.newId("pool") as PcManualPoolId;
+        const rested = option.kind === "species" ? pcRestingPools(build).find(entry => entry.grantId === pcResourceGrant(resource.key)) : undefined;
+        if (rested) build = updateOwnerOrigin(build, "species", origin => ({ ...origin, applied: origin.applied?.filter(mark => mark !== rested.mark) }));
+        const id = manual?.id ?? rested?.poolId as PcManualPoolId | undefined ?? data.newId("pool") as PcManualPoolId;
         const restored: PcPoolDefinition = {
           id, label: resource.label, capacity: 0, scaling: { ...resource.capacity, ...(classId ? { classId } : {}) },
           source: pcCatalogOrigin(option), resourceKey: resource.key, recovery: resource.recovery,
@@ -263,6 +275,10 @@ export function applyAcquireLines(
   const heldBefore = owner !== undefined && data.stored != null && pcOriginAt(data.stored, owner)?.catalogId === option.id;
   if (owner && !heldBefore && pcOriginAt(build, owner)?.catalogId === option.id) {
     build = updateOwnerOrigin(build, owner, origin => pcWithOptionMarks(origin, option));
+  }
+  // An answer given here gives its alternative's effects, also on an owner held before.
+  if (owner && pcHasBranchEffects(option)) {
+    build = updateOwnerOrigin(build, owner, origin => pcWithBranchEffects(origin, option, spellAnswers));
   }
   // A casting ability answered after the option's own spell source was made (its spells added before the answer) reaches
   // that source, which had none: with or without lines, so the answer alone repairs it. An ability the source holds stays.

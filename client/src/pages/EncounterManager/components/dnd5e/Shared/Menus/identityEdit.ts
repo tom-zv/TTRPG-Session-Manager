@@ -1,6 +1,6 @@
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  editPublicIdentity, publicIdentities, publicIdentityOf, type IdentityProfile, type PublicIdentity, type PublicIdentityEdit,
+  disguiseToEdit, editPublicIdentity, publicIdentities, publicIdentityOf, type IdentityProfile, type PublicIdentity, type PublicIdentityEdit,
 } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 
 /** The whole roster as the board holds it. Numbers and what players see depend on every copy, not on this one alone. */
@@ -41,6 +41,9 @@ export interface IdentityPlan {
 /** The text a copy starts with in the name field: its public name, or its automatic one. */
 export const startingName = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
 
+/** The icon a disguise starts with in the form, as the server would keep it. Null is the plain token. */
+export const startingIcon = (entity: DnD5eEntity) => disguiseToEdit(entity)?.icon ?? null;
+
 export function hasPublicName(entity: DnD5eEntity) {
   return !!entity.displayName?.trim() && entity.displayNameSource !== "automatic";
 }
@@ -68,7 +71,7 @@ export function planIdentity(entity: DnD5eEntity, form: IdentityForm): IdentityP
   const choice = showDisguise ? form.disguised : undefined;
   if (choice !== undefined && choice !== implied) edit.disguised = choice;
   const after = isPc ? false : choice ?? implied;
-  if (after && form.icon !== undefined && form.icon !== (entity.publicIdentity?.icon ?? null)) edit.icon = form.icon;
+  if (after && form.icon !== undefined && form.icon !== startingIcon(entity)) edit.icon = form.icon;
   return {
     edit: Object.keys(edit).length ? edit : null,
     hasPublicName: had, before, after, showDisguise,

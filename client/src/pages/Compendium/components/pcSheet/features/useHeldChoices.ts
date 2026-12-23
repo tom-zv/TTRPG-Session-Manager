@@ -6,6 +6,7 @@ import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/bra
 import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcExpertiseOffers, pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcAbilityAward } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { pcHasBranchEffects } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
@@ -124,7 +125,9 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
       // A casting ability answered alone adds nothing, but its spell source takes it from the request.
       const casts = (request: PcAcquireRequest, at: number) => preview.nodes.find(entry => entry.id === preview.requestNodes[at])?.reached
         .some(choice => isCastingAbilityChoice(choice) && request.selections?.some(answer => answer.key === choice.key));
-      const requests = preview.requests.filter((request, at) => request.keys.length > 0 || casts(request, at));
+      const requests = preview.requests.filter((request, at) => request.keys.length > 0 || casts(request, at)
+        // So does an effect of an answer that no line names.
+        || (option?.id === request.optionId && request.selections !== undefined && pcHasBranchEffects(option)));
       // A changed ability award is confirmed whole: the server releases the old award before it judges the new one, so a point
       // that stays on the same ability (+2 DEX to +1 DEX and +1 CON) is sent again (12-R7).
       const award = option ? awardKeys(feature, option, kept) : [];

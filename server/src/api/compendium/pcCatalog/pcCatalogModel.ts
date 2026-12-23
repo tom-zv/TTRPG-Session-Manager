@@ -64,12 +64,18 @@ function listConditions(query: PcCatalogListQuery, preview?: { ids?: number[] })
     params.push(query.family);
   }
   if (query.parentId !== undefined) {
+    // A class's subclass list also holds those of the classes that lend it theirs (World of Warcraft).
+    const lent = query.kind === "subclass" ? ` OR p.id IN (
+        SELECT l.target_id FROM dnd5e.pc_catalog_relations l
+        JOIN visible_options c ON c.id = l.option_id AND c.kind = 'class'
+        WHERE l.option_id = ? AND l.relation = 'mention' AND l.grants_subclass = 1 AND l.target_kind = 'class'
+      )` : "";
     conditions.push(`EXISTS (
       SELECT 1 FROM dnd5e.pc_catalog_relations r
       JOIN visible_options p ON p.id = r.target_id AND p.kind = r.target_kind
-      WHERE r.option_id = o.id AND r.relation = 'parent' AND p.id = ?
+      WHERE r.option_id = o.id AND r.relation = 'parent' AND (p.id = ?${lent})
     )`);
-    params.push(query.parentId);
+    params.push(query.parentId, ...lent ? [query.parentId] : []);
   }
   if (query.q !== undefined && query.match === "name") {
     conditions.push("LOCATE(CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_ai_ci, o.name) > 0");
@@ -145,7 +151,9 @@ export async function readEligibilityLinks(executor: SqlExecutor, campaignId: nu
     `SELECT o.id, o.kind, o.import_key, o.official->>'$.name' AS official_name, o.content->'$.choices' AS choices,
        (SELECT r.target_id FROM dnd5e.pc_catalog_relations r
         WHERE r.option_id = o.id AND r.relation = 'parent' AND r.target_kind = 'class'
-        ORDER BY r.position LIMIT 1) AS parent_id
+        ORDER BY r.position LIMIT 1) AS parent_id,
+       (SELECT JSON_ARRAYAGG(r.target_id) FROM dnd5e.pc_catalog_relations r
+        WHERE r.option_id = o.id AND r.relation = 'mention' AND r.grants_subclass = 1 AND r.target_kind = 'class') AS lender_ids
      FROM dnd5e.pc_catalog_options o
      WHERE o.id IN (${ids.map(() => "?").join(", ")}) AND ${visibility.sql}`,
     [...ids, ...visibility.params],

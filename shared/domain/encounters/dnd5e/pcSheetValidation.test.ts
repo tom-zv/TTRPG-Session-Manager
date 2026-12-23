@@ -37,6 +37,17 @@ describe("PC sheet write decoding", () => {
     expect(validatePcBuildSave({ ...save, offers: [] }).ok).toBe(false);
   });
 
+  test("a conversion names points, a slot pool and one direction, and never the price", () => {
+    const convert = { kind: "convertSlot", expected: { build: 1, play: 3 }, poolId: "points", slotPoolId: "slot:1", gain: "slot" };
+    expect(validatePcSheetCommand(convert)).toEqual({ ok: true, value: convert });
+    expect(validatePcSheetCommand({ ...convert, slotPoolId: "pact:hex", gain: "points" }).ok).toBe(true);
+    for (const fields of [
+      { expected: { build: 1 } }, { expected: { play: 3 } }, { gain: "both" }, { poolId: "slot:1" }, { slotPoolId: "slot:0" }, { slotPoolId: "slot:10" },
+      { slotPoolId: "points" }, { slotPoolId: "hd:hex" }, { amount: 1 }, { points: 1 },
+    ]) expect(validatePcSheetCommand({ ...convert, ...fields }).ok).toBe(false);
+    expect(validatePcBuildSave({ ...save, createdSlots: { "slot:1": 1 } }).ok).toBe(false);
+  });
+
   test("catalog resources and saved pools accept the same bounded optional rules", () => {
     const short = { on: "short", kind: "optional", allowance: "restoration", levelFactor: 0.5, fromLevel: 5 };
     const start = { on: "initiative", kind: "optional", allowance: "metabolism", healsLevelPlusDie: true };

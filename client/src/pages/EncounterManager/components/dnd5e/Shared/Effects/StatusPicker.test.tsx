@@ -82,7 +82,7 @@ async function board(gm = true, snapshot = fight()) {
   return { user: userEvent.setup(), queryClient };
 }
 
-const bless = { id: 42, revision: 3, origin: "personal", preset: { name: "Bless" } };
+const bless = { id: 42, revision: 3, origin: "homebrew", preset: { name: "Bless" } };
 const button = (name: string) => screen.getByRole("button", { name });
 const requests = () => socket().emitsOf("encounter:request");
 

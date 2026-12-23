@@ -1,60 +1,80 @@
-import { Link } from "react-router-dom";
-import { useMemo, useState } from "react";
-import { isProtectedEffectField, sourceProjection, type EffectRow, type EffectTracking, type LibraryEffect } from "shared/DTO/effects/library.js";
-import type { EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
+import { useCallback, useMemo, useState } from "react";
+import { MdContentCopy, MdDelete, MdEdit, MdGroups, MdRestore } from "react-icons/md";
+import { isProtectedEffectField, sourceProjection, type EffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
+import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
+import { CreateButton } from "src/components/CreateButton/CreateButton.js";
+import { capitalize } from "src/utils/text.js";
 import { EffectConflict, EffectUnavailable, type EffectWrite } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useEffectDetail, useEffectRows, useEffectWrite } from "../../api/query/useEffectQueries.js";
+import { ActionMenu, type ActionMenuItem } from "../ActionMenu/ActionMenu.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
-import { BrowserList } from "../browser/BrowserList.js";
-import { ActionMenu } from "../ActionMenu/ActionMenu.js";
+import { BrowserList, type SelectVia } from "../browser/BrowserList.js";
+import { BrowserListStatus } from "../browser/BrowserListStatus.js";
+import { OriginBadge } from "../provenance/OriginBadge.js";
 import { CampaignsDialog } from "../sheetEditor/CampaignsDialog.js";
 import { campaignVisibilityActions } from "../sheetEditor/visibilityActions.js";
-import { EffectEditor, EffectIcon } from "./EffectEditor.js";
+import { characterList, searchList, useCharacterEffects, type ListedEffect } from "./characterEffects.js";
 import { changedFields, type EffectDraft } from "./effectDraft.js";
-import editor from "./EffectEditor.module.css";
+import { EffectEditor } from "./EffectEditor.js";
+import { EffectFilters } from "./EffectFilters.js";
+import { collectEffectOptions, EMPTY_EFFECT_FILTERS, filterEffects, isSearching, sortEffects, type EffectSort } from "./effectFilters.js";
+import { EffectEmblem } from "./EffectIcon.js";
+import { EffectReader } from "./EffectReader.js";
+import { makerText, splitEffectName } from "./effectText.js";
+import { ShareDialog } from "./ShareDialog.js";
 import browser from "../browser/Browser.module.css";
+import spells from "../spells/SpellBrowser.module.css";
 import styles from "./EffectBrowser.module.css";
 
-const origins = { personal: "Personal", shared: "Shared", catalog: "Catalog", builtIn: "Built-in" };
-const tracking = ["Concentration", "Conditions", "Saving throws", "Timed", "Manual"];
-
-function matches(tracked: EffectTracking, filter: string, search: string) {
-  const tracks = !filter || (filter === "Concentration" && tracked.concentration)
-    || (filter === "Conditions" && tracked.conditions)
-    || (filter === "Saving throws" && tracked.saves)
-    || (tracked.timed ? "Timed" : "Manual") === filter;
-  return tracks && (!search || tracked.conditions?.some(name => name.includes(search)));
-}
-
-const getId = (effect: EffectRow) => effect.id;
-const row = ({ name, category, concentration, glyph, tint, origin }: EffectRow) => (
-  <>
-    <span className={browser.rowName}><EffectIcon glyph={glyph} tint={tint} />{name}</span>
-    <span className={browser.rowMeta}>
-      <span className={styles.badge}>{origins[origin]}</span> {category}
-      {concentration && " · Concentration"}
+const NO_ROWS: EffectRow[] = [];
+const getId = ({ row }: ListedEffect) => row.id;
+const sectionOf = ({ section }: ListedEffect) => section;
+const renderEffect = ({ row, holders }: ListedEffect, userId: number) => {
+  const { name, category, concentration, conditions, saves, variants, glyph, tint, origin } = row;
+  const { owner, title } = splitEffectName(name);
+  return <>
+    <span className={browser.rowName}>
+      <EffectEmblem glyph={glyph} tint={tint} category={category} condition={conditions?.[0]} />
+      <span className={styles.name}>{owner && <span className={styles.owner}>{owner} — </span>}{title}</span>
+      {/* Nearly every effect is official: only the exceptions are marked. */}
+      {origin !== "imported" && <OriginBadge origin={origin} />}
+      {concentration && <abbr className={spells.badge} title="Concentration">C</abbr>}
     </span>
-  </>
-);
+    <span className={browser.rowMeta}>
+      {holders && <span className={styles.holders}>{holders}</span>}
+      {row.maker && <span>{makerText(row, userId)}</span>}
+      {category && <span>{category}</span>}
+      {conditions && <span>{conditions.map(capitalize).join(", ")}</span>}
+      {saves && <span>Repeat save</span>}
+      {variants && <span>{variants.length} {variants.length === 1 ? "variant" : "variants"}</span>}
+    </span>
+  </>;
+};
 
-type CampaignDraft = Extract<EffectWrite, { action: "campaigns" }>;
+/** Where leaving a draft goes: back to the reader, to another record, to none (null), or to a new draft. */
+type Exit = { to: "reader" | "new" | number | null };
+
+/** A choice under review in its dialog. It outlives a failed save and the refresh after it. */
+type AccessDraft = Extract<EffectWrite, { action: "campaigns" | "share" }>;
 type Props = { viewer: ItemViewer; selectedId: number | null; onSelect: (id: number | null) => void };
 
 export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
-  const [search, setSearch] = useState("");
-  const [origin, setOrigin] = useState("");
-  const [filter, setFilter] = useState("");
+  const [filters, setFilters] = useState(EMPTY_EFFECT_FILTERS);
+  const [sort, setSort] = useState<EffectSort>("name");
   const [draft, setDraft] = useState<EffectDraft>();
-  const [dialog, setDialog] = useState<"delete" | "reset" | CampaignDraft>();
-  const [discarding, setDiscarding] = useState<"cancel" | "leave">();
+  const [dialog, setDialog] = useState<"delete" | "reset" | AccessDraft>();
+  const [discarding, setDiscarding] = useState<Exit>();
+  const [character, setCharacter] = useState<number>();
   const campaignList = useCampaignList();
   const write = useEffectWrite(viewer);
   const detailState = useBrowserDetail({ selectedId, keepOpen: !!draft });
   const list = useEffectRows(viewer);
+  const table = useCharacterEffects(viewer);
+  const { characters } = table;
   const detailId = draft?.original?.id ?? selectedId;
   const detail = useEffectDetail(viewer, detailId);
   // A refresh after the viewer's own write keeps the rows on screen. Only the mount check must finish first.
@@ -62,38 +82,50 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
   const listed = loaded && list.data.some(item => item.id === detailId);
   const selected = listed && detail.isFetchedAfterMount && detail.isSuccess && !detail.isFetching ? detail.data : undefined;
   const unavailable = detailId !== null && (detail.isError || list.isError || (loaded && !listed));
-  const campaigns = typeof dialog === "object" ? dialog : undefined;
+  const access = typeof dialog === "object" ? dialog : undefined;
   // A transient refresh error offers retry. A different record or revoked access ends this selection.
-  if (campaigns && (campaigns.id !== selectedId || detail.error instanceof EffectUnavailable
-    || (loaded && !listed) || (selected && !selected.gm))) {
+  if (access && (access.id !== selectedId || detail.error instanceof EffectUnavailable
+    || (loaded && !listed) || (selected && !(access.action === "share" ? selected.sharing : selected.gm)))) {
     setDialog(undefined);
   }
+  const options = useMemo(() => collectEffectOptions(list.data ?? NO_ROWS), [list.data]);
+  const searching = isSearching(filters);
+  const picked = characters.some(({ id }) => id === character) ? character : undefined;
   const rows = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return list.data?.filter(effect => {
-      const { id, name, category, origin: source, variants } = effect;
-      if ((origin && source !== origin) || (id === selectedId && unavailable)) return false;
-      const term = [name, category].some(value => value?.toLowerCase().includes(query)) ? "" : query;
-      return matches(effect, filter, term) || variants?.some(variant =>
-        matches(variant, filter, variant.name.toLowerCase().includes(term) ? "" : term));
-    }) ?? [];
-  }, [list.data, origin, search, filter, selectedId, unavailable]);
+    const found = sortEffects(filterEffects(list.data ?? NO_ROWS, filters).filter(effect => effect.id !== selectedId || !unavailable), sort);
+    return searching ? searchList(found, characters, viewer) : characterList(found, characters, viewer, picked);
+  }, [list.data, filters, sort, selectedId, unavailable, searching, characters, viewer, picked]);
+  const { userId } = viewer;
+  const renderRow = useCallback((item: ListedEffect) => renderEffect(item, userId), [userId]);
+  // A search has the whole library to show at once. The characters' list waits, or it would grow under the pointer.
+  const ready = loaded && (searching || !table.loading);
 
   const edit = (next?: EffectDraft) => {
     write.reset();
     setDraft(next);
     setDialog(undefined);
   };
-  const discard = (leave: boolean) => {
+  const leave = ({ to }: Exit) => {
     setDiscarding(undefined);
-    edit();
-    if (leave) onSelect(null);
+    edit(to === "new" ? { preset: { name: "" } } : undefined);
+    if (to === null || typeof to === "number") onSelect(to);
   };
-  const cancel = (leave = false) => {
+  const cancel = (to: Exit["to"] = "reader") => {
     if (write.isPending) return;
-    if (campaigns || (draft && Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length)) {
-      setDiscarding(leave ? "leave" : "cancel");
-    } else discard(leave);
+    if (access || (draft && Object.keys(changedFields(draft.original?.preset ?? { name: "" }, draft.preset)).length)) {
+      setDiscarding({ to });
+    } else leave({ to });
+  };
+  const select = (id: number, via: SelectVia) => {
+    if (draft) {
+      if (id !== draft.original?.id) cancel(id);
+      return;
+    }
+    detailState.onRowSelected(id, via);
+    onSelect(id);
+  };
+  const startEdit = () => {
+    if (selected) edit({ original: selected, preset: selected.preset });
   };
   const submit = (command: EffectWrite) => {
     write.mutate(command, {
@@ -101,9 +133,8 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
         setDialog(undefined);
         setDraft(undefined);
         if (command.action === "create" || command.action === "duplicate") {
-          setOrigin("");
-          setFilter("");
-          setSearch("");
+          setFilters(EMPTY_EFFECT_FILTERS);
+          setCharacter(undefined);
           onSelect(result?.id ?? null);
         } else if (!result) onSelect(null);
       },
@@ -118,15 +149,41 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
       ...(Object.keys(patch).some(isProtectedEffectField) && { sourceProjection: sourceProjection(original.preset) }),
     } });
   };
+  const saveAccess = (command: AccessDraft) => {
+    setDialog(command);
+    submit(command);
+  };
+  const closeAccess = () => {
+    if (!write.isPending) edit();
+  };
   const retry = () => {
     void list.refetch();
     if (detailId !== null) void detail.refetch();
   };
+  const editable = !!selected && canEdit(selected, viewer);
+  const create = <CreateButton onClick={() => cancel("new")} title="New effect (n)" aria-keyshortcuts="n">New effect</CreateButton>;
+  const hidden = searching && selected && !rows.some(item => item.row.id === selected.id)
+    ? { name: selected.preset.name, onShow: () => setFilters({ ...EMPTY_EFFECT_FILTERS, search: selected.preset.name }) } : undefined;
+
+  // The browser is mounted only while its tab is shown.
+  useKeyboardShortcuts({
+    id: "compendium-effects-actions",
+    title: "Compendium",
+    priority: 11,
+    enabled: !draft && !dialog,
+    shortcuts: [
+      { id: "compendium-new-effect", bindings: [{ key: "n" }], label: "New effect", section: "view", action: () => { cancel("new"); } },
+      ...(editable ? [{
+        id: "compendium-edit-effect", bindings: [{ key: "e" }], label: "Edit selected effect", section: "view" as const, action: startEdit,
+      }] : []),
+    ],
+  });
+
   const recovery = (
     <div role="alert" className={browser.status}>
       <p>{list.isError ? "Could not load effects." : "This effect is unavailable."}</p>
       <button type="button" className="btn" onClick={retry}>Try again</button>
-      {detailId !== null && <button type="button" className="btn" disabled={write.isPending} onClick={() => cancel(true)}>Back to effects</button>}
+      {detailId !== null && <button type="button" className="btn" disabled={write.isPending} onClick={() => cancel(null)}>Back to effects</button>}
     </div>
   );
 
@@ -137,164 +194,125 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
         detailLabel="Effect details"
         dialogTitle={draft ? "Effect editor" : selected?.preset.name ?? "Effect details"}
         hasSelection={!!draft || selectedId !== null}
-        toolbar={
-          <search className={styles.filters}>
-            <input type="search" aria-label="Search effects" placeholder="Name, variant or condition"
-              value={search} onChange={event => setSearch(event.target.value)} />
-            <select aria-label="Tracking" value={filter} onChange={event => setFilter(event.target.value)}>
-              <option value="">All tracking</option>
-              {tracking.map(label => <option key={label}>{label}</option>)}
-            </select>
-            <select aria-label="Origin" value={origin} onChange={event => setOrigin(event.target.value)}>
-              <option value="">All origins</option>
-              {Object.entries(origins).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-            <Button className={editor.create} variant="primary" disabled={!!draft || write.isPending}
-              onClick={() => edit({ preset: { name: "" } })}>New effect</Button>
-          </search>
-        }
-        list={draft ? <p className={browser.status}>Save or cancel to return to the list.</p>
-          : list.isError ? recovery : !loaded ? <p role="status">Loading effects…</p>
-          : !rows.length ? <p className={browser.status}>{list.data.length ? "No matching effects." : "No effects yet."}</p>
-            : <BrowserList items={rows} getId={getId} renderRow={row} label="Effects" idPrefix="effect-option"
-                selectedId={selectedId} onSelect={(id, via) => { detailState.onRowSelected(id, via); onSelect(id); }}
-                onActivate={detailState.open} />}
+        toolbar={<EffectFilters filters={filters} onChange={setFilters} sort={sort} onSortChange={setSort} options={options}
+          resultCount={rows.length} total={!ready ? undefined : searching ? list.data?.length : rows.length} actions={create} />}
+        list={<>
+          {!searching && characters.length > 1 && (
+            <div className={styles.characters} role="group" aria-label="Character">
+              {[{ id: undefined, name: viewer.isGm ? "Everyone" : "All" }, ...characters].map(({ id, name }) => (
+                <button key={id ?? "all"} type="button" aria-pressed={id === picked}
+                  className={`${browser.chip} ${id === picked ? browser.chipActive : ""}`} onClick={() => setCharacter(id)}>{name}</button>
+              ))}
+            </div>
+          )}
+          {!searching && table.failed && <p className={styles.partial} role="alert">
+            Some characters’ effects did not load.
+            <button type="button" className={browser.secondaryButton} onClick={table.retry}>Try again</button>
+          </p>}
+          <BrowserListStatus plural="effects" loading={!ready && !list.isError} hidden={hidden}
+            failed={list.isError ? { message: "Could not load effects.", onRetry: retry } : undefined}
+            empty={!ready || rows.length > 0 || table.failed ? undefined
+              : !list.data?.length ? { text: "No effects yet." }
+              : searching ? undefined : { text: `${nothingHere(viewer, characters.length)} Search or filter to find any effect in the library.` }}
+            noMatch={ready && searching && !!list.data?.length && !rows.length} />
+          {ready && rows.length > 0 && <BrowserList items={rows} getId={getId} renderRow={renderRow} sectionOf={sectionOf} label="Effects" idPrefix="effect-option"
+            selectedId={draft && !draft.original ? null : selectedId} onSelect={select} onActivate={detailState.open} />}
+        </>}
         detail={draft && (!draft.original || !unavailable) ? (
           <EffectEditor viewer={viewer} draft={draft} latest={selected} pending={write.isPending} error={write.error}
             update={setDraft} onCancel={() => cancel()} onSave={() => save(draft)} onResolve={edit} />
         ) : unavailable ? recovery
-          : selectedId === null ? <p className={browser.status}>Select an effect to read its rules.</p>
-          : selected ? <>
-            <EffectActions effect={selected} viewer={viewer} pending={write.isPending} submit={submit}
-              onEdit={() => edit({ original: selected, preset: selected.preset })}
+          : selectedId === null ? <p className={`${browser.status} ${browser.selectPrompt}`}>Select an effect to read its rules.</p>
+          : selected ? <EffectReader key={selected.id} effect={selected}
+            notice={write.error && !access && write.variables?.action !== "create" && write.variables?.id === selected.id
+              && <p role="alert" className={styles.notice}>{write.error.message}</p>}
+            headerAction={<EffectActions effect={selected} viewer={viewer} pending={write.isPending} submit={submit} onEdit={startEdit}
               open={action => {
                 write.reset();
-                setDialog(action === "campaigns" ? {
-                  action, id: selected.id,
-                  input: { revision: selected.revision, campaignIds: selected.gm?.campaignIds ?? null },
-                } : action);
-              }} />
-            {write.error && !campaigns && write.variables?.action !== "create" && write.variables?.id === selected.id
-              && <p role="alert">{write.error.message}</p>}
-            <EffectReader key={selected.id} effect={selected} />
-          </> : <p role="status">Loading effect…</p>}
+                const { id, revision, gm, sharing } = selected;
+                setDialog(action === "campaigns" ? { action, id, input: { revision, campaignIds: gm?.campaignIds ?? null } }
+                  : action === "share" ? { action, id, input: { revision, characterIds: [], ...sharing } } : action);
+              }} />} />
+          : <p role="status" className={browser.status}>Loading effect…</p>}
       />
       <ConfirmDialog isOpen={!!discarding} title="Discard changes?" message="Your unsaved effect changes will be lost."
-        confirmLabel="Discard changes" danger onConfirm={() => discard(discarding === "leave")}
+        confirmLabel="Discard changes" danger onConfirm={() => { if (discarding) leave(discarding); }}
         onCancel={() => setDiscarding(undefined)} />
       {selected && (dialog === "delete" || dialog === "reset") && <ConfirmDialog isOpen danger
-        title={dialog === "delete" ? "Delete effect?" : "Restore built-in?"}
-        message={dialog === "delete" ? `Remove ${selected.preset.name} from your library and shares?`
-          : `Replace all local changes to ${selected.preset.name} with the official version?`}
-        confirmLabel={dialog === "delete" ? "Delete" : "Restore"}
+        title={dialog === "delete" ? "Delete effect?" : "Reset to official?"}
+        message={dialog === "delete" ? deletionWarning(selected, userId)
+          : `Replace every change made to ${selected.preset.name} with the official version?`}
+        confirmLabel={dialog === "delete" ? "Delete" : "Reset"}
         onConfirm={() => {
           setDialog(undefined);
           submit({ action: dialog, id: selected.id, input: { revision: selected.revision } });
         }} onCancel={() => setDialog(undefined)} />}
-      {selected?.gm && campaigns && (
-        selected.revision !== campaigns.input.revision || write.error instanceof EffectConflict
-          ? <ConfirmDialog isOpen title="Campaign availability changed"
+      {selected && access && (
+        selected.revision !== access.input.revision || write.error instanceof EffectConflict
+          ? <ConfirmDialog isOpen title={access.action === "share" ? "Effect changed" : "Campaign availability changed"}
               message={<>
-                Revision {selected.revision} is available in {selected.gm.campaignIds?.map(id =>
-                  campaignList.find(campaign => campaign.id === id)?.name ?? `#${id}`).join(", ") ?? "every campaign"}.
+                {access.action === "share" ? `Revision ${selected.revision} was saved meanwhile.`
+                  : <>Revision {selected.revision} is available in {selected.gm?.campaignIds?.map(id =>
+                    campaignList.find(campaign => campaign.id === id)?.name ?? `#${id}`).join(", ") ?? "every campaign"}.</>}
                 {" "}Reapply your selection for review before saving?
               </>}
               confirmLabel="Reapply my selection" cancelLabel="Discard selection"
               onConfirm={() => {
                 write.reset();
-                setDialog({ ...campaigns, input: { ...campaigns.input, revision: selected.revision } });
+                setDialog(atRevision(access, selected.revision));
               }} onCancel={() => edit()} />
-          : <CampaignsDialog name={selected.preset.name} initial={campaigns.input.campaignIds}
-              pending={write.isPending} error={write.error}
-              onSave={campaignIds => {
-                const command = { ...campaigns, input: { ...campaigns.input, campaignIds } };
-                setDialog(command);
-                submit(command);
-              }} onClose={() => { if (!write.isPending) edit(); }} />
+          : access.action === "share"
+            ? <ShareDialog name={selected.preset.name} initial={access.input} pending={write.isPending} error={write.error}
+                onSave={sharing => saveAccess({ ...access, input: { ...access.input, ...sharing } })} onClose={closeAccess} />
+            : <CampaignsDialog name={selected.preset.name} initial={access.input.campaignIds} pending={write.isPending} error={write.error}
+                onSave={campaignIds => saveAccess({ ...access, input: { ...access.input, campaignIds } })} onClose={closeAccess} />
       )}
     </>
   );
 }
 
+const atRevision = (draft: AccessDraft, revision: number): AccessDraft => draft.action === "share"
+  ? { ...draft, input: { ...draft.input, revision } } : { ...draft, input: { ...draft.input, revision } };
+
+const nothingHere = ({ campaignId, isGm }: ItemViewer, characters: number) =>
+  characters > 0 ? "Nothing on these sheets has an effect yet."
+    : campaignId === null ? "Select a campaign to see its characters’ effects."
+    : isGm ? "This campaign’s party has no characters yet." : "You have no character in this campaign yet.";
+
+const deletionWarning = ({ preset, maker }: LibraryEffect, userId: number) => maker && maker.id !== userId
+  ? `${preset.name} was made by ${maker.name}. It is deleted for them, and for everyone it is shared with.`
+  : `${preset.name} is deleted for you, and for everyone it is shared with.`;
+
+const canEdit = ({ maker }: LibraryEffect, viewer: ItemViewer) => viewer.isGm || maker?.id === viewer.userId;
+
+/** The likeliest action as a button, the rest in a menu. */
 function EffectActions({ effect, viewer, pending, submit, onEdit, open }: {
   effect: LibraryEffect;
   viewer: ItemViewer;
   pending: boolean;
   submit: (command: EffectWrite) => void;
   onEdit: () => void;
-  open: (action: "delete" | "reset" | "campaigns") => void;
+  open: (action: "delete" | "reset" | AccessDraft["action"]) => void;
 }) {
-  const { id, revision, origin, sharedHere } = effect;
-  const personal = origin === "personal";
-  const gm = viewer.isGm && (origin === "builtIn" || origin === "catalog") ? effect.gm : undefined;
-  return <div className={editor.actions}>
-    {(personal || gm) && <Button disabled={pending} variant="primary" onClick={onEdit}>Edit effect</Button>}
-    <Button disabled={pending} onClick={() => submit({ action: "duplicate", id, input: { revision } })}>Make private copy</Button>
-    {personal && viewer.campaignId !== null && <Button disabled={pending}
-      onClick={() => submit({ action: "share", id, input: { revision, shared: !sharedHere } })}>
-      {sharedHere ? "Stop sharing here" : "Share with campaign"}
-    </Button>}
-    {personal && <Button disabled={pending} onClick={() => open("delete")}>Delete</Button>}
-    {gm && !pending && <>
-      <ActionMenu floating label="Effect visibility" items={campaignVisibilityActions({
-        gm, campaignId: viewer.campaignId, onCampaigns: () => open("campaigns"),
-        change: change => submit({ action: "visibility", id, input: { revision, ...change } }),
-      })} />
-      {origin === "builtIn" && gm.locallyEdited && <Button onClick={() => open("reset")}>Restore built-in</Button>}
-    </>}
-  </div>;
-}
-
-const timing = ({ boundary, anchor }: EffectTiming) =>
-  `${boundary} of ${typeof anchor === "string" ? anchor : `combatant #${anchor.instanceId}`} turn`;
-
-function dc(value: EffectValue) {
-  if (value.kind === "fixed") return value.value;
-  if (value.kind === "manual") return "manual";
-  const label = value.kind === "feature" ? value.key : value.kind === "sourceDC" ? "source DC" : "proficiency";
-  return `${label} (fallback: ${value.fallback ?? "manual"})`;
-}
-
-export function EffectReader({ effect: { preset, origin, sourceLinks }, onNavigate }: { effect: LibraryEffect; onNavigate?: () => void }) {
-  const [key, setKey] = useState("");
-  const variant = preset.variants?.find(entry => entry.key === key);
-  const rules = { ...preset, ...variant?.rules };
-  const duration = rules.duration;
-  return (
-    <article className={styles.reader}>
-      <header>
-        <span className={styles.badge}>{origins[origin]}</span> {preset.category}
-        <h2><EffectIcon {...preset} /> {preset.name}</h2>
-      </header>
-      {preset.description && <p>{preset.description}</p>}
-      {!!preset.variants?.length && (
-        <label>Variant <select value={key} onChange={event => setKey(event.target.value)}>
-          <option value="">Base rules</option>
-          {preset.variants.map(entry => <option key={entry.key} value={entry.key}>{entry.name}</option>)}
-        </select></label>
-      )}
-      <h3>Tracking</h3>
-      <p>{!duration || duration.kind === "manual" ? "Manual duration"
-        : `${duration.kind === "nextTurn" ? "Next turn" : `${duration.count} ${duration.kind}`} · ${timing(duration)}`}
-        {rules.concentration && " · Concentration"}</p>
-      {rules.conditions?.map(condition => <p key={condition.name}>{condition.name}
-        {condition.dependsOn && ` while ${condition.dependsOn}`}</p>)}
-      {rules.saves?.map((save, index) => (
-        <p key={index}>{save.ability.toUpperCase()} save · DC {dc(save.dc)} · {timing(save)}.
-          Success: {{ endRecipient: "end for target", endApplication: "end for everyone", manual: "manual" }[save.onSuccess]}.
-          Failure: {save.onFailure}.</p>
-      ))}
-      {rules.reminders?.map(({ context, text }, index) => <p key={index}><strong>{context}</strong> · {text}</p>)}
-      {rules.reference && <p>{rules.reference}</p>}
-      {preset.sources?.map((source, index) => {
-        const link = sourceLinks?.[index];
-        const label = source.reference ?? source.candidateId;
-        if (!link) return <p key={index}>{label}</p>;
-        const view = link.kind === "entity" ? "&view=browse" : "";
-        return <p key={index}><Link to={`/compendium?${link.kind}=${link.id}${view}`} onClick={onNavigate}>
-          {source.reference ?? `Open ${link.kind} #${link.id}`}
-        </Link></p>;
-      })}
-    </article>
-  );
+  const { id, revision, origin, sharing, gm, preset } = effect;
+  const editable = canEdit(effect, viewer);
+  const copy = () => submit({ action: "duplicate", id, input: { revision } });
+  const items: ActionMenuItem[] = [
+    ...(editable ? [{ label: "Make a copy", icon: <MdContentCopy />, onSelect: copy }] : []),
+    ...(sharing ? [{
+      label: sharing.campaign === undefined ? "Give to a character…" : "Share…", icon: <MdGroups />, onSelect: () => open("share"),
+    }] : []),
+    ...(origin === "edited" && gm ? [{ label: "Reset to official…", icon: <MdRestore />, onSelect: () => open("reset") }] : []),
+    ...(gm ? campaignVisibilityActions({
+      gm, campaignId: viewer.campaignId, onCampaigns: () => open("campaigns"),
+      change: change => submit({ action: "visibility", id, input: { revision, ...change } }),
+    }) : []),
+    ...(editable && origin === "homebrew" ? [{ label: "Delete…", icon: <MdDelete />, onSelect: () => open("delete") }] : []),
+  ];
+  return <>
+    {editable
+      ? <Button size="sm" icon={<MdEdit aria-hidden="true" />} disabled={pending} onClick={onEdit} title="Edit (e)" aria-keyshortcuts="e">Edit effect</Button>
+      : <Button size="sm" icon={<MdContentCopy aria-hidden="true" />} disabled={pending} onClick={copy}>Make a copy</Button>}
+    {items.length > 0 && !pending && <ActionMenu floating label={`Options for ${preset.name}`} items={items} />}
+  </>;
 }

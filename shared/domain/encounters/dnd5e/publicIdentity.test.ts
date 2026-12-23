@@ -228,3 +228,17 @@ test("A copy disguised under its automatic name counts with the others in sight 
   expect(shown(save(board, 1, { disguised: false }), 1)).toEqual({ name: "Mimic 2", disguised: false, art: template });
   expect(shown(save(save(board, 1, { disguised: false }), 1, { name: "Crate" }), 1)).toMatchObject({ disguised: true });
 });
+
+test("Lifting a disguise from an automatic name keeps its icon for the Library alone: a first public name takes the plain token, and the way back to automatic forgets it", () => {
+  const board = add(add(roster(), MIMIC, { publicIdentity: { disguised: true, icon: "tent" } }), MIMIC);
+  const revealed = save(board, 0, { disguised: false });
+  expect(shown(revealed, 0)).toEqual({ name: "Mimic 1", disguised: false, art: template });
+  expect(revealed.entityStates[0].publicIdentity).toEqual({ disguised: false, icon: "tent" });
+  expect(save(revealed, 0, { disguised: false })).toEqual(revealed);
+  for (const named of [save(revealed, 0, { name: "Crate" }), change(revealed, { type: "edit", instanceId: 0, displayName: "Crate" })]) {
+    expect(shown(named, 0)).toEqual({ name: "Crate", disguised: true, art: token });
+    expect(named.entityStates[0].publicIdentity?.icon).toBeUndefined();
+  }
+  for (const from of [board, revealed]) expect(save(from, 0, { name: null }).entityStates[0].publicIdentity).toBeUndefined();
+  expect(save(board, 1, { disguised: false }).entityStates[1].publicIdentity).toBeUndefined();
+});

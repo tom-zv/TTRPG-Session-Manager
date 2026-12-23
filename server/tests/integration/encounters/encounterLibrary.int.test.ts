@@ -204,7 +204,7 @@ test("Preset edits require review and a linked source must still be readable in 
     overrides: { concentration: false, reference: null }, targets: [{ key: "a" }] };
   const saved = await save({ ...squad, effects: [effect] });
   const url = `${path}/${saved.id}`;
-  await send("get", url + here, undefined, (await createGm()).token).expect(404);
+  await send("get", url + here, undefined, (await createGm()).token).expect(200);
   await send("put", `/effects/${preset.id}${here}`, { revision: 1, patch: { name: "New ward" } }).expect(200);
   expect(await read(saved.id)).toEqual({ ...saved, changed: true });
   await send("put", url + here, { revision: 1, patch: { tags: [] } }).expect(409);
