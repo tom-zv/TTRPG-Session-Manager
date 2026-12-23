@@ -582,6 +582,17 @@
   background: var(--bg-primary);
 }
 
+/* A rule this list does not meet, in words. Empty while it is met. */
+.schoolMark {
+  margin: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.schoolMark:empty {
+  position: absolute;
+}
+
 .editorSourceName {
   margin: 0;
   font-size: var(--fs-sm);

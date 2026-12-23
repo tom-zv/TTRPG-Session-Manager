@@ -91,7 +91,7 @@ test('POST and PUT return field issues for malformed writes and leave stored dat
   const entity = await create({ name: 'Storm Herald' });
   const response = await put(entity.templateId, {
     name: 'Invalid rename',
-    actions: [{ name: 'x'.repeat(65), description: 'The strike lands.', actionType: 'action' }],
+    actions: [{ name: 'x'.repeat(256), description: 'The strike lands.', actionType: 'action' }],
     settings: { party: { member: 'yes' } },
   }).expect(400);
   expect(response.body).toMatchObject({

@@ -16,11 +16,15 @@ import {
   calcMod,
   EntityCardEntry,
   EntityCardSection,
+  entryParts,
+  formatAc,
+  formatCr,
   formatCreatureSummary,
   formatHp,
+  formatInitiative,
   formatSignedNumber,
   formatSignedValue,
-  formatSpeeds,
+  formatSpeedLine,
   formatSpellFrequencyGroup,
   formatSpellLevelLabel,
   titleCase,
@@ -62,21 +66,20 @@ export const EntityHeader = ({ entity }: { entity: DnD5eEntityDetails | DnD5eEnt
   </div>
 );
 
+/** A PC's speed is calculated on its sheet, which this block does not have; the stored one leaves out features and gear. */
 export const StatSummary: React.FC<EntitySectionProps> = ({ entity }) => {
-  const initiative = formatSignedNumber(calcMod(entity.abilityScores.dex));
-
   return (
     <div className={styles.statline}>
       <div className={styles.statlineRow}>
-        <StatItem label="AC" value={String(entity.ac)} />
+        <StatItem label="AC" value={formatAc(entity)} />
         <StatItem label="HP" value={formatHp(entity)} />
       </div>
       <div className={styles.statlineRow}>
-        <StatItem label="Speed" value={formatSpeeds(entity.speeds)} />
-        <StatItem label="Initiative" value={initiative} />
+        {entity.role !== "pc" && <StatItem label="Speed" value={formatSpeedLine(entity)} />}
+        <StatItem label="Initiative" value={formatInitiative(entity)} />
       </div>
       <div className={styles.statlineRow}>
-        <StatItem label="CR" value={entity.cr || "—"} />
+        <StatItem label="CR" value={formatCr(entity)} />
         <StatItem label="Role" value={titleCase(entity.role)} />
       </div>
     </div>
@@ -93,7 +96,9 @@ export const PublicVitals: React.FC<{ entity: DnD5eEntity }> = ({ entity: { ac, 
   </div>
 );
 
-export const AbilityGrid: React.FC<EntitySectionProps> = ({ entity }) => (
+export const AbilityGrid: React.FC<EntitySectionProps> = ({ entity }) => entity.printedDetails?.abilities ? (
+  <div className={styles.infoBlock}><InfoLine label="Abilities" items={[entity.printedDetails.abilities]} /></div>
+) : (
   <div className={styles.abilityGrid}>
     <div className={`${styles.gridHead} ${styles.empty}`} />
     <div className={styles.gridHead}>MOD</div>
@@ -275,12 +280,26 @@ type TextEntryProps = {
   renderName?: EntryNameRenderer;
 };
 
-const TextEntry: React.FC<TextEntryProps> = ({ name, description, renderName }) => (
-  <p className={styles.entry}>
-    <strong className={styles.entryName}>{renderName ? renderName(formatEntryName(name)) : formatEntryName(name)}</strong>{" "}
-    <MonsterText text={description} className={styles.entryText} />
-  </p>
-);
+const TextEntry: React.FC<TextEntryProps> = ({ name, description, renderName }) => {
+  const parts = entryParts(description);
+  // The first paragraph runs on from the name, as in print; lists and tables stand under it.
+  const [lead, rest] = parts[0]?.type === "text" ? [parts[0].text, parts.slice(1)] : ["", parts];
+  const opening = (
+    <p className={styles.entry}>
+      <strong className={styles.entryName}>{renderName ? renderName(formatEntryName(name)) : formatEntryName(name)}</strong>{" "}
+      <MonsterText text={lead} className={styles.entryText} />
+    </p>
+  );
+  if (rest.length === 0) return opening;
+  return (
+    <div className={styles.entryBlock}>
+      {opening}
+      {rest.map((part, index) => part.type === "text"
+        ? <p key={index} className={styles.entry}><MonsterText text={part.text} className={styles.entryText} /></p>
+        : <MonsterText key={index} text={part.text} block className={styles.entry} />)}
+    </div>
+  );
+};
 
 type SpellcastingEntryProps = {
   spellcasting: EntitySpellcasting;
@@ -363,11 +382,13 @@ const SpellListLine: React.FC<SpellListLineProps> = ({ label, spells }) => {
   );
 };
 
-const MonsterText: React.FC<{ text: string; className?: string }> = ({ text, className }) => {
+/** `block` is the source of a list or a table; everything else is running text. */
+const MonsterText: React.FC<{ text: string; block?: boolean; className?: string }> = ({ text, block = false, className }) => {
   const renderItem = useContext(ItemLinks);
   const renderReference = useContext(ReferenceLinks);
   const renderSpell = useContext(SpellLinks);
   const decorate = useContext(DecorateText);
+  if (block) return <RichText text={text} renderText={decorate} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} className={className} />;
   // Leave tagged references whole for RichText, including numbers in names or display text.
   if (decorate) return (
     <span className={className}>

@@ -5,6 +5,7 @@ import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import type { RosterRequest, ResolvedRosterChange } from "../combat/rosterRequest.js";
 import type { ArrivalPlace, DeparturePlace, TurnToken } from "../combat/rosterTypes.js";
+import type { ReminderAnswer, RemindersDue, ScheduleCommand } from "../combat/encounterSchedule.js";
 import type { DamageRequest } from "../combat/damageRequest.js";
 import type { CombatRestore } from "../combat/restore.js";
 import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
@@ -19,6 +20,8 @@ export interface TurnAdvance {
   pendingIds: string[];
   defer: boolean;
   resolutions?: SaveResolution[];
+  /** GM only. One for every reminder the review showed, so one that changed since is reviewed again. */
+  reminders?: ReminderAnswer[];
 }
 
 /** One PC's starting HP and the vitals the GM reviewed when choosing it. */
@@ -85,6 +88,10 @@ export type DnD5eEncounterEvent =
     /** Set by the server on the recorded End. Older records have none. */
     identities?: Record<number, RecordedIdentity> }>
   | GlobalEventBase<'advanceTurn', TurnAdvance>
+  /** The GM's private schedule. */
+  | GlobalEventBase<'schedule', ScheduleCommand>
+  // Replay only. Follows the turn start that passed them, in the same operation.
+  | GlobalEventBase<'remindersDue', RemindersDue>
   // Replay only, including operations recorded before turn guards.
   | GlobalEventBase<'nextTurn', Record<string, never>>
   | GlobalEventBase<'resetEncounter', { review?: string }>

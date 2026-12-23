@@ -439,6 +439,16 @@ describe("a held Battle Master asks its maneuvers once (05)", () => {
     expect(openIn(battleMaster(7))).toEqual([["level:7", "Maneuvers"]]);
   });
 
+  test("the maneuvers of a Martial Adept take none of the Battle Master's places", () => {
+    const adept = originOption({ id: 780, kind: "feat", name: "Martial Adept", choices: [{ kind: "optionalFeature", key: "adept", label: "Maneuvers", count: 2, filter: { families: ["MV:B"] } }] });
+    const picked = maneuvers.slice(3);
+    const parent = { ...featHeld(adept, "feature-adept"), acquiredAtLevel: 4, choices: [{ key: "adept", selections: picked.map(target => ({ key: `new-${target.id}`, label: target.name, catalogId: target.id })) }] };
+    const learned = picked.map(target => ({ ...featHeld(target, `feature-${target.id}`), from: { ref: `feature:${parent.id}` as const, choice: "adept" } }));
+    const seven = battleMaster(7);
+    const found = openDecisions({ ...seven, features: [...seven.features, parent, ...learned] }, runeguardTamsin.entity, catalogOf([...options(), adept]));
+    expect(found.decisions.map(decision => [decision.stop, decision.label])).toEqual([["level:7", "Maneuvers"]]);
+  });
+
   test("the list as imported before 05 asks a second time on the same stop", () => {
     expect(openIn(battleMaster(3, listedBefore), listedBefore)).toEqual([["level:3", "Choose features"]]);
   });

@@ -13,6 +13,7 @@ CREATE TABLE
         hp INT NOT NULL DEFAULT 1,
         current_hp INT NULL,                         -- player characters: HP carried over from the last finished combat; NULL means full
         hp_formula VARCHAR(255) NULL,                -- e.g. '6d10 + 12', or a summon's rules text ('5 + five times your Ranger level ...')
+        printed_details JSON NULL,                   -- the printed line by stat where the number says less, e.g. {"ac": "11 (16 with barkskin)"}; display only
         speeds JSON,                                 -- {type: INT} e.g. {walk: 30, fly: 60}
         size VARCHAR(64) NOT NULL DEFAULT 'medium', -- a creatureSize vocabulary term
         alignment VARCHAR(64) NOT NULL DEFAULT 'unaligned',
@@ -44,7 +45,7 @@ CREATE TABLE
     IF NOT EXISTS dnd5e.entity_traits (
         id INT AUTO_INCREMENT PRIMARY KEY,
         entity_id INT NOT NULL,
-        name VARCHAR(64) NOT NULL,
+        name VARCHAR(255) NOT NULL,
         description TEXT NOT NULL,
         sort_order SMALLINT NOT NULL DEFAULT 0,
         CONSTRAINT fk_entity_trait_entity FOREIGN KEY (entity_id) REFERENCES dnd5e.entities (id) ON DELETE CASCADE
@@ -53,7 +54,7 @@ CREATE TABLE
     IF NOT EXISTS dnd5e.entity_actions (
         id INT AUTO_INCREMENT PRIMARY KEY,
         entity_id INT NOT NULL,
-        name VARCHAR(64) NOT NULL,
+        name VARCHAR(255) NOT NULL,
         description TEXT NOT NULL,
         action_type VARCHAR(64) NOT NULL DEFAULT 'action', -- 'action','bonus action','reaction','legendary','mythic','villain','lair'
         sort_order SMALLINT NOT NULL DEFAULT 0,

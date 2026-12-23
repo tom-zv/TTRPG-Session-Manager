@@ -97,19 +97,26 @@ function readDraft(key: string): EncounterNotes | null {
   return null;
 }
 
+const notesDraftKey = (userId: number, campaignId: number, encounterId: number) =>
+  ["encounterNotesDraft", userId, campaignId, encounterId] as const;
+
+/** The draft alone, for a mark on a closed tool. It reads nothing from the server. */
+export function useNotesDraft(userId: number, campaignId: number, encounterId: number) {
+  const queryKey = notesDraftKey(userId, campaignId, encounterId);
+  return useQuery({ queryKey, queryFn: skipToken, initialData: () => readDraft(queryKey.join(".")), gcTime: Infinity }).data;
+}
+
 export function useEncounterNotes(userId: number, campaignId: number, encounterId: number) {
   const client = useQueryClient();
   const url = inCampaign(base + "/notes/" + encounterId, campaignId);
   const queryKey = ["encounterNotes", userId, url] as const;
-  const draftKey = ["encounterNotesDraft", userId, campaignId, encounterId] as const;
+  const draftKey = notesDraftKey(userId, campaignId, encounterId);
   const key = draftKey.join(".");
   const saved = useQuery({
     queryKey, queryFn: ({ signal }) => requestJson<EncounterNotes>(url, "Could not read notes.", { signal }),
     refetchOnMount: "always", retry: false, gcTime: 0,
   });
-  const { data: draft } = useQuery({
-    queryKey: draftKey, queryFn: skipToken, initialData: () => readDraft(key), gcTime: Infinity,
-  });
+  const draft = useNotesDraft(userId, campaignId, encounterId);
   // Controlled input must update synchronously. Query notifications can arrive after the next keystroke.
   const [, setEditVersion] = useState(0);
   function edit(next: EncounterNotes | null) {

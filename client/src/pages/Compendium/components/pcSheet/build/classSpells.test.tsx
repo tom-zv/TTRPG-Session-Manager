@@ -15,6 +15,7 @@ import { BuildChip } from "./BuildChip.js";
 import { LooseEnds } from "./LooseEnds.js";
 import { BuildView } from "./BuildView.js";
 import { unpreparedText, withClassSpells } from "./classSpells.js";
+import { SpellsTab } from "../spells/SpellsTab.js";
 
 beforeEach(() => {
   installLayoutApis();
@@ -223,6 +224,98 @@ describe("O11: a spellcasting class's level asks for its spells", () => {
     const stop = await openLevelStop(user, 4);
     await stop.findByText(/^What this level adds/);
     expect(stop.queryByRole("button", { name: "Spells" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the 2014 Eldritch Knight's schools (PHB p74)", () => {
+  const FIGHTER = 610;
+  const KNIGHT = 611;
+  const casting: PcCatalogSpellcastingRules = {
+    ability: "int", progression: "third", preparation: "known", countByLevel: [0, 0, 3, 4], cantripsByLevel: [0, 0, 2, 2],
+  };
+  const fighter: PcCatalogOptionDetail = {
+    id: FIGHTER, kind: "class", name: "Fighter", source: "PHB", origin: "imported", revision: 1,
+    sections: [], metadata: { hitDie: { count: 1, faces: 10 } }, choices: [], references: [],
+  };
+  const knight: PcCatalogOptionDetail = {
+    ...fighter, id: KNIGHT, kind: "subclass", name: "Eldritch Knight", metadata: { spellcasting: casting }, parent: fighter,
+  };
+  const spells = [
+    spellSummary(801, "Shield", 1, ["Wizard"], { school: "abjuration" }),
+    spellSummary(802, "Magic Missile", 1, ["Wizard"]),
+    spellSummary(803, "False Life", 1, ["Wizard"], { school: "necromancy" }),
+    spellSummary(804, "Ray of Sickness", 1, ["Wizard"], { school: "necromancy" }),
+    spellSummary(805, "Burning Hands", 1, ["Wizard"]),
+  ];
+  const knightId = "fighter" as PcClassId;
+
+  function eldritchKnight(): PcSheet {
+    const origin = { name: "Fighter", book: "PHB", catalogId: FIGHTER, catalogRevision: 1, choices: [] };
+    const subclass = { name: "Eldritch Knight", book: "PHB", catalogId: KNIGHT, catalogRevision: 1, choices: [] };
+    return reprojectSheet(newPc, {
+      entity: { ...newPc.entity, templateId: ++nextId },
+      build: {
+        ...newPc.build,
+        classes: [{ id: knightId, origin, subclass, level: 3, hitDie: 10, rules: { subclassSpellcasting: casting } }],
+        startingClassId: knightId,
+        levels: [1, 2, 3].map(level => ({ level, classId: knightId, hp: { method: "max" as const, value: 10 }, spells: [] })),
+        spellSources: [{
+          id: "knight-spells" as PcSpellSourceId, origin, classId: knightId,
+          spells: [spell(801, "Shield", 1, "learned"), spell(802, "Magic Missile", 1, "learned"), spell(803, "False Life", 1, "learned")],
+        }],
+      },
+    });
+  }
+
+  test("the Level stop marks the second spell from another school and clears it when it is exchanged", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({
+      options: [fighter, knight], spells, spellLists: { [FIGHTER]: [801, 802, 803, 804, 805], [KNIGHT]: [801, 802, 803, 804, 805] },
+    });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>, { sheet: withGrantedLevel(eldritchKnight(), 4) });
+    const stop = await openLevelStop(user, 4);
+    await user.click(stop.getByRole("button", { name: "Spells" }));
+    const row = stop.getByRole("button", { name: "Spells" });
+    const list = within(stop.getByRole("group", { name: /^Level 1.*spells$/ }));
+    expect(row).not.toHaveAccessibleDescription(/Abjuration or Evocation/);
+    await user.click(list.getByRole("checkbox", { name: "Ray of Sickness" }));
+    expect(row).toHaveAccessibleDescription(/2 leveled spells are not Abjuration or Evocation, but Fighter level 4 allows 1/);
+    await user.click(list.getByRole("checkbox", { name: "Ray of Sickness" }));
+    await user.click(list.getByRole("checkbox", { name: "Burning Hands" }));
+    expect(row).not.toHaveAccessibleDescription(/Abjuration or Evocation/);
+  });
+
+  test("the spell editor marks a held excess and clears it when one of them is removed", async () => {
+    const user = userEvent.setup();
+    const base = eldritchKnight();
+    const [source] = base.build.spellSources;
+    const sheet = reprojectSheet(base, {
+      build: { ...base.build, spellSources: [{ ...source, spells: [...source.spells, spell(804, "Ray of Sickness", 1, "learned")] }] },
+    });
+    const catalog = createFakeCatalog({ options: [fighter, knight], spells });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><SpellsTab layout="wide" /></PcCatalogAdapterContext.Provider>, { sheet });
+    await user.click(screen.getByRole("button", { name: /^Edit spells/ }));
+    const editor = within(screen.getByRole("region", { name: "Edit spell list" }));
+    const add = editor.getByRole("button", { name: "Add custom spell to Fighter" });
+    expect(add).toHaveAccessibleDescription(/2 leveled spells are not Abjuration or Evocation, but Fighter level 3 allows 1/);
+    await user.click(editor.getByRole("button", { name: "Remove Ray of Sickness" }));
+    expect(add).toHaveAccessibleDescription("");
+  });
+
+  test("the spell editor marks a second off-school spell as soon as it is added from the catalog", async () => {
+    const user = userEvent.setup();
+    const catalog = createFakeCatalog({ options: [fighter, knight], spells, spellLists: { [FIGHTER]: spells.map(({ id }) => id), [KNIGHT]: spells.map(({ id }) => id) } });
+    renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><SpellsTab layout="wide" /></PcCatalogAdapterContext.Provider>, { sheet: eldritchKnight() });
+    await user.click(screen.getByRole("button", { name: /^Edit spells/ }));
+    const editor = within(screen.getByRole("region", { name: "Edit spell list" }));
+    const add = editor.getByRole("button", { name: "Add catalog spell to Fighter" });
+    expect(add).toHaveAccessibleDescription("");
+    await user.click(add);
+    await user.type(editor.getByRole("combobox", { name: "Find a catalog spell" }), "sickness");
+    await user.click(await editor.findByRole("option", { name: /Ray of Sickness/ }));
+    await user.click(editor.getByRole("button", { name: "Add to list" }));
+    expect(editor.getByRole("button", { name: "Add custom spell to Fighter" }))
+      .toHaveAccessibleDescription(/2 leveled spells are not Abjuration or Evocation, but Fighter level 3 allows 1/);
   });
 });
 

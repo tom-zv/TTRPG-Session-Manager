@@ -41,6 +41,7 @@ function extractDnD5eTableFields(data: DnD5eEntityUpdateDB) {
     ac: data.ac,
     hp: data.hp,
     hp_formula: data.hp_formula,
+    printed_details: data.printed_details,
     speeds: data.speeds,
     size: data.size,
     alignment: data.alignment,
@@ -68,7 +69,7 @@ const ENTITY_SELECT = `
     e.catalog, e.import_key,
     IF(e.role = 'pc', (SELECT ps.build FROM dnd5e.pc_sheets ps WHERE ps.entity_id = e.id), NULL) AS class_build,
     e.role, e.settings, e.creature_type, e.type_tags, e.cr,
-    e.ac, e.hp, e.hp_formula, e.speeds, e.size, e.alignment,
+    e.ac, e.hp, e.hp_formula, e.printed_details, e.speeds, e.size, e.alignment,
     e.ability_scores, e.saves, e.skills,
     e.passive_perception, e.languages,
     e.legendary_action_count, e.legendary_header,
@@ -542,6 +543,7 @@ export const HAS_INVENTORY_SQL = `e.deleted_at IS NULL AND (e.role = 'pc' OR ${F
 
 // One summary projection for every list, so the general and the party-character lists agree.
 const SUMMARY_COLUMNS = `c.id, c.name, e.role, e.cr, e.hp, e.creature_type, e.size,
+         (e.role <> 'pc' AND COALESCE(JSON_CONTAINS_PATH(e.printed_details, 'one', '$.hp'), FALSE)) AS hp_by_rule,
          ${FEATURED_NPC_SQL} AS featured_npc,
          ${PROVENANCE_SELECT}`;
 const SUMMARY_SELECT = `

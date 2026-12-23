@@ -117,13 +117,62 @@ describe("Armor alternatives and bonuses", () => {
     expect(validatePcBuild(removed)).toMatchObject([{ field: "armor.selectedId" }]);
   });
 
-  test("Tortle ignores Dexterity, MPMM forbids worn armor and TTP gains nothing from it", () => {
+  test("a Tortle's 17 ignores Dexterity and worn armor in both printings, and a shield adds to it", () => {
     const shell = (id: string) => ({ ...base, species: { name: "Tortle", applied: [`effect.armor=formula:${id}`] } });
     expect(formulas(shell("tortle"), shield)).toMatchObject([{ total: 19, eligible: true, classGranted: false }]);
-    for (const weight of ["light", "medium", "heavy"]) {
-      expect(formulas(shell("tortle"), armor(weight))[0]).toMatchObject({ eligible: false, reason: expect.stringMatching(/armor/i) });
+    for (const id of ["tortle", "tortle-ttp"]) {
+      for (const weight of ["light", "medium", "heavy"]) {
+        expect(formulas(shell(id), armor(weight))[0]).toMatchObject({ eligible: true, total: 17 });
+        expect(formulas(shell(id), armor(weight), shield)[0]).toMatchObject({ eligible: true, total: 19 });
+      }
     }
-    expect(formulas(shell("tortle-ttp"), armor("heavy"), shield)[0]).toMatchObject({ eligible: true, total: 19 });
+  });
+
+  // XGE p74: "While you aren't wearing armor, you can calculate your AC as 13 + your Dexterity modifier. You can use a shield".
+  test("Dragon Hide gives 13 + Dexterity without armor, with a shield, and never beside another base", () => {
+    const hide = { ...base, features: [{ ...feature(9, "effect.armor=formula:dragon-hide"), category: "feat" as const }] };
+    expect(formulas(hide)).toMatchObject([{ total: 15, eligible: true, classGranted: false }]);
+    expect(formulas(hide, shield)).toMatchObject([{ total: 17, eligible: true }]);
+    expect(formulas(hide, armor("light"))).toMatchObject([{ total: 18, eligible: false }]);
+  });
+
+  // SRD 5.1 p56: a character who has Unarmored Defense does not gain it a second time from another class.
+  describe("a second Unarmored Defense under the 2014 rules", () => {
+    const taken = (name: string, id: string, book: string | undefined, level: number | undefined = 1): PcFeature => ({
+      ...feature(id.length, `effect.armor=formula:${id}`), id: name as PcFeature["id"], classId: name as PcClass["id"], ...(level === undefined ? {} : { level }),
+      source: { name: "Unarmored Defense", ...(book ? { book } : {}), applied: [`effect.armor=formula:${id}`] },
+    });
+    const order = (...names: string[]) => names.map((name, index) => ({ level: index + 1, classId: name as PcClass["id"], spells: [] }));
+    const both = (books: [string?, string?], names: string[] | undefined, selectedId?: string): PcBuild => ({
+      ...base, classes: [pcClass("Barbarian", 1), pcClass("Monk", 1)], ...(names ? { levels: order(...names) } : {}),
+      features: [taken("Barbarian", "barbarian", books[0]), taken("Monk", "monk", books[1])],
+      armor: { options: [], ...(selectedId ? { selectedId: `formula:${selectedId}` as PcArmorId } : {}) },
+    });
+    const offered = (build: PcBuild) => formulas(build).map(entry => entry.id.slice("formula:".length));
+
+    test("the class taken first keeps its own, whichever it is", () => {
+      expect(offered(both(["PHB", "PHB"], ["Barbarian", "Monk"]))).toEqual(["barbarian"]);
+      expect(offered(both(["PHB", "PHB"], ["Monk", "Barbarian"]))).toEqual(["monk"]);
+    });
+
+    test("only a 2014 feature is lost: 2024 offers both, and a 2024 class can add its own to a 2014 one", () => {
+      expect(offered(both(["XPHB", "XPHB"], ["Barbarian", "Monk"]))).toEqual(["barbarian", "monk"]);
+      expect(offered(both(["PHB", "XPHB"], ["Barbarian", "Monk"]))).toEqual(["barbarian", "monk"]);
+      expect(offered(both(["XPHB", "PHB"], ["Barbarian", "Monk"]))).toEqual(["barbarian"]);
+    });
+
+    test("both stay when the build cannot tell which came first, or a book is not named", () => {
+      expect(offered(both(["PHB", "PHB"], undefined))).toEqual(["barbarian", "monk"]);
+      expect(offered(both([undefined, undefined], ["Barbarian", "Monk"]))).toEqual(["barbarian", "monk"]);
+      const added = both(["PHB", "PHB"], ["Barbarian", "Monk"]);
+      expect(offered({ ...added, features: added.features.map(({ classId: _, ...entry }) => entry) })).toEqual(["barbarian", "monk"]);
+    });
+
+    test("one already selected stays selected and savable", () => {
+      const selected = both(["PHB", "PHB"], ["Barbarian", "Monk"], "monk");
+      expect(offered(selected)).toEqual(["barbarian", "monk"]);
+      expect(validatePcBuild(selected).filter(issue => issue.field === "armor.selectedId")).toEqual([]);
+    });
   });
 
   test("only body armor enables Defense and only heavy enables Soul of the Forge", () => {

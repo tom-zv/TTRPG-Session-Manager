@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { isProtectedEffectField, type EffectChoice, type EffectPatch } from "shared/DTO/effects/library.js";
+import { isProtectedEffectField, type EffectChoice, type EffectPatch, type EffectSourceKind } from "shared/DTO/effects/library.js";
 import { isCompendiumId, validateCampaignsInput, validateVisibilityInput } from "shared/domain/compendiumScope.js";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
@@ -59,6 +59,22 @@ function readChoice(input: unknown): EffectChoice | null {
 async function list(req: Request, res: Response, next: NextFunction) {
   try {
     res.json(await service.listEffects(viewer(req)));
+  } catch (error) { next(error); }
+}
+
+async function rows(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await service.listEffectRows(viewer(req)));
+  } catch (error) { next(error); }
+}
+
+const SOURCE_KINDS: readonly EffectSourceKind[] = ["spell", "item", "option", "entity"];
+
+async function linked(req: Request, res: Response, next: NextFunction) {
+  try {
+    const kind = SOURCE_KINDS.find(value => value === req.params.kind);
+    if (!kind) throw new ValidationError("Unknown source type.");
+    res.json(await service.listLinkedEffects(viewer(req), kind, id(req.params.id)));
   } catch (error) { next(error); }
 }
 
@@ -155,4 +171,4 @@ async function setChoice(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-export default { list, suggestions, detail, create, edit, duplicate, share, visibility, campaigns, reset, remove, getChoice, setChoice };
+export default { list, rows, linked, suggestions, detail, create, edit, duplicate, share, visibility, campaigns, reset, remove, getChoice, setChoice };

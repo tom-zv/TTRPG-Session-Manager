@@ -20,6 +20,10 @@ const router = express.Router();
 router.use(userAuth());
 router.get("/", controller.list);
 router.post("/", effectJson, trimBodyStrings, controller.create);
+// The Compendium list: EffectRow[], the same effects as "/" without their rules.
+router.get("/rows", controller.rows);
+// The full effects linked to one record, for its page.
+router.get("/linked/:kind/:id", controller.linked);
 router.get("/suggestions/:entityId", controller.suggestions);
 router.get("/:id", controller.detail);
 router.put("/:id", effectJson, trimBodyStrings, controller.edit);

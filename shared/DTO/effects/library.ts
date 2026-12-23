@@ -1,5 +1,5 @@
 import type { CompendiumCampaignsInput, CompendiumGmState, CompendiumVisibilityInput } from "../../domain/compendiumScope.js";
-import type { EffectOverrides, EffectPreset, EffectSnapshot, EffectSource } from "./types.js";
+import type { EffectOverrides, EffectPreset, EffectRules, EffectSnapshot, EffectSource } from "./types.js";
 
 export interface LibraryEffect {
   id: number;
@@ -11,6 +11,41 @@ export interface LibraryEffect {
   /** Only the owner sees whether they share it in the current campaign. */
   sharedHere?: boolean;
   gm?: CompendiumGmState & { locallyEdited: boolean };
+}
+
+/** What the Compendium list filters and searches by. An absent flag is false; without `timed` the duration is manual. */
+export interface EffectTracking {
+  concentration?: true;
+  saves?: true;
+  timed?: true;
+  /** Condition names. */
+  conditions?: string[];
+}
+
+/** One line of the Compendium's effect list. The rules, sources and permissions come with the detail read. */
+export interface EffectRow extends EffectTracking, Pick<EffectPreset, "name" | "category" | "glyph" | "tint"> {
+  id: number;
+  origin: LibraryEffect["origin"];
+  /** Each variant's tracking with the base rules it keeps. */
+  variants?: (EffectTracking & { name: string })[];
+}
+
+const trackingOf = ({ concentration, saves, duration, conditions }: EffectRules): EffectTracking => ({
+  ...(concentration && { concentration }),
+  ...(saves?.length && { saves: true }),
+  ...(duration && duration.kind !== "manual" && { timed: true }),
+  ...(conditions?.length && { conditions: conditions.map(condition => condition.name) }),
+});
+
+/** Reads nothing that depends on which of the effect's sources the viewer may see. */
+export function toEffectRow({ id, origin, preset }: Pick<LibraryEffect, "id" | "origin" | "preset">): EffectRow {
+  const { name, category, glyph, tint, variants } = preset;
+  return {
+    id, origin, name, category, glyph, tint, ...trackingOf(preset),
+    ...(variants?.length && {
+      variants: variants.map(variant => ({ name: variant.name, ...trackingOf({ ...preset, ...variant.rules }) })),
+    }),
+  };
 }
 
 /** Omit unchanged fields. Null removes an optional field from the preset. */

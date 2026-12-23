@@ -32,6 +32,9 @@ export function castPoolId(spell: PcSpellView) {
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   if (!spell.binding) return "No slot left";
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
+  // The use is still there, so the Pact Magic slot it also takes is what is missing.
+  if (spell.binding.kind === "pactSlot" && spell.eligible && pool && pool.current > 0) return "No slot left";
+  if (spell.binding.kind === "resource" && spell.eligible && !pool) return "No linked counter pays for this";
   if (!spell.eligible || !pool || pool.current >= (spell.binding.kind === "resource" ? spell.binding.amount : 1)) return "Grant unavailable";
   if (spell.binding.kind === "resource") return `Needs ${spell.binding.amount} ${pool.label} · ${pool.current} left`;
   return pool.recovery.some(rule => rule.on === "short") ? "Spent · short or long rest" : "Spent · long rest";
@@ -44,6 +47,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
   const pools = sheet.calculated.pools;
   const poolId = castPoolId(spell);
   const resource = spell.binding?.kind === "resource" ? spell.binding : undefined;
+  const use = spell.binding?.kind === "pactSlot" ? pools.find(entry => entry.id === poolId) : undefined;
   const candidates: { payment: PcCastingPayment; label: string }[] = [
     { payment: { kind: "atWill" }, label: spell.binding?.kind === "chain" ? "Magic action, no slot" : "At will" },
     { payment: { kind: "ritual" }, label: "Ritual, no slot" },
@@ -60,10 +64,16 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
     const recharge = payment.kind === "freeUse" && spell.binding?.kind === "limited"
       ? pool?.recovery.some(rule => rule.on === "short") ? " · short or long rest" : " · long rest"
       : "";
+    const { castLevel } = result.cast;
+    // A grant that casts above the spell's own level says so, as a slot does.
+    const raised = payment.kind !== "slot" && castLevel > spell.level;
+    if (use && pool) return [{ payment, castLevel, label: `${pool.label} and 1 use`, remaining: `${usesLeft(pool)} · use ${usesLeft(use)} · long rest` }];
+    const free = raised ? `Level ${castLevel} free use` : "Free use";
     return [{
       payment,
-      castLevel: result.cast.castLevel,
-      label: payment.kind === "resource" ? `${pool?.label} × ${resource?.amount}` : recharge ? `Free use · ${pool?.label}` : pool?.label ?? label,
+      castLevel,
+      label: payment.kind === "resource" ? `${pool?.label} × ${resource?.amount}` : pool ? recharge || raised ? `${free} · ${pool.label}` : pool.label
+        : raised ? `${label} at level ${castLevel}` : label,
       remaining: pool ? `${usesLeft(pool)}${recharge}` : undefined,
     }];
   });

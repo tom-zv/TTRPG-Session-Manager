@@ -3,9 +3,9 @@ item	field	baseitem:additionalEntries	shown	17	17	3
 item	field	baseitem:additionalSources	limit	17	17	1
 item	field	baseitem:additionalSources.page	limit	17	17	1
 item	field	baseitem:additionalSources.source	limit	17	17	1
-item	field	baseitem:age	lost	24	24	8
+item	field	baseitem:age	shown	24	24	3
 item	field	baseitem:alias	shown	1	1	3
-item	field	baseitem:ammoType	lost	36	36	8
+item	field	baseitem:ammoType	shown	36	36	3
 item	field	baseitem:armor	used	25	25	9
 item	field	baseitem:arrow	used	4	4	9
 item	field	baseitem:axe	used	6	6	9
@@ -24,7 +24,7 @@ item	field	baseitem:dmg2	shown	17	17	3
 item	field	baseitem:dmgType	shown	101	101	3
 item	field	baseitem:edition	used	176	176	11
 item	field	baseitem:entries	shown	71	71	3
-item	field	baseitem:firearm	lost	20	20	8
+item	field	baseitem:firearm	shown	20	20	3
 item	field	baseitem:group	limit	12	12	12
 item	field	baseitem:hammer	limit	6	6	10
 item	field	baseitem:hasFluff	limit	4	4	1
@@ -48,7 +48,7 @@ item	field	baseitem:range	shown	52	52	3
 item	field	baseitem:rapier	limit	2	2	10
 item	field	baseitem:rarity	shown	230	230	3
 item	field	baseitem:referenceSources	limit	108	108	1
-item	field	baseitem:reload	lost	16	16	8
+item	field	baseitem:reload	shown	16	16	3
 item	field	baseitem:reprintedAs	limit	106	106	5
 item	field	baseitem:reprintedAs.tag	limit	1	1	5
 item	field	baseitem:reprintedAs.uid	limit	1	1	5
@@ -63,7 +63,7 @@ item	field	baseitem:strength	shown	6	6	3
 item	field	baseitem:sword	used	11	11	9
 item	field	baseitem:type	shown	230	230	3
 item	field	baseitem:value	shown	196	196	3
-item	field	baseitem:valueRarity	lost	8	8	8
+item	field	baseitem:valueRarity	shown	8	8	3
 item	field	baseitem:weapon	used	98	98	9
 item	field	baseitem:weaponCategory	shown	102	102	3
 item	field	baseitem:weight	shown	216	216	3
@@ -95,10 +95,10 @@ item	field	item:_copy.source	used	90	90	13
 item	field	item:ability	used	77	77	15
 item	field	item:ability.amount	limit	2	2	16
 item	field	item:ability.cha	used	4	4	15
-item	field	item:ability.choose	lost	5	5	17
-item	field	item:ability.choose.amount	lost	4	4	17
-item	field	item:ability.choose.count	lost	5	5	17
-item	field	item:ability.choose.from	lost	5	5	17
+item	field	item:ability.choose	limit	5	5	17
+item	field	item:ability.choose.amount	limit	4	4	17
+item	field	item:ability.choose.count	limit	5	5	17
+item	field	item:ability.choose.from	limit	5	5	17
 item	field	item:ability.con	used	6	6	15
 item	field	item:ability.count	limit	2	2	16
 item	field	item:ability.dex	used	4	4	15
@@ -116,9 +116,9 @@ item	field	item:additionalEntries	shown	7	7	3
 item	field	item:additionalSources	limit	7	7	1
 item	field	item:additionalSources.page	limit	7	7	1
 item	field	item:additionalSources.source	limit	7	7	1
-item	field	item:age	lost	19	19	8
+item	field	item:age	shown	19	19	3
 item	field	item:alias	shown	5	5	3
-item	field	item:ammoType	lost	8	8	8
+item	field	item:ammoType	shown	8	8	3
 item	field	item:atomicPackContents	limit	2	2	10
 item	field	item:attachedSpells	used	446	446	15
 item	field	item:attachedSpells.ability	limit	9	9	16
@@ -133,10 +133,10 @@ item	field	item:attachedSpells.rest	used	4	4	15
 item	field	item:attachedSpells.rest.#	used	4	4	15
 item	field	item:attachedSpells.ritual	used	1	1	15
 item	field	item:attachedSpells.will	used	55	55	15
-item	field	item:barDimensions	lost	3	3	8
-item	field	item:barDimensions.h	lost	3	3	8
-item	field	item:barDimensions.l	lost	3	3	8
-item	field	item:barDimensions.w	lost	3	3	8
+item	field	item:barDimensions	shown	3	3	3
+item	field	item:barDimensions.h	shown	3	3	3
+item	field	item:barDimensions.l	shown	3	3	3
+item	field	item:barDimensions.w	shown	3	3	3
 item	field	item:baseItem	used	256	256	18
 item	field	item:basicRules	limit	205	205	1
 item	field	item:basicRules2024	limit	439	439	1
@@ -151,41 +151,41 @@ item	field	item:bonusSpellSaveDc	used	36	36	15
 item	field	item:bonusWeapon	used	211	211	15
 item	field	item:bonusWeaponAttack	used	3	3	15
 item	field	item:bonusWeaponDamage	used	4	4	15
-item	field	item:capCargo	lost	36	36	8
-item	field	item:capPassenger	lost	22	22	8
-item	field	item:carryingCapacity	lost	34	34	8
+item	field	item:capCargo	shown	36	36	3
+item	field	item:capPassenger	shown	22	22	3
+item	field	item:carryingCapacity	shown	34	34	3
 item	field	item:charges	used	293	293	15
 item	field	item:classFeatures	limit	40	40	12
 item	field	item:conditionImmune	shown	35	35	3
-item	field	item:containerCapacity	lost	31	31	8
-item	field	item:containerCapacity.item	lost	10	10	8
-item	field	item:containerCapacity.item.arrow|phb	lost	2	2	8
-item	field	item:containerCapacity.item.arrow|xphb	lost	2	2	8
-item	field	item:containerCapacity.item.blowgun needle|phb	lost	1	1	8
-item	field	item:containerCapacity.item.bolt|xphb	lost	2	2	8
-item	field	item:containerCapacity.item.crossbow bolt|phb	lost	2	2	8
-item	field	item:containerCapacity.item.firearm bullet|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.javelin|phb	lost	1	1	8
-item	field	item:containerCapacity.item.javelin|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.longbow|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.needle|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.paper (one sheet)|phb	lost	1	1	8
-item	field	item:containerCapacity.item.paper|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.parchment (one sheet)|phb	lost	1	1	8
-item	field	item:containerCapacity.item.parchment|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.quarterstaff|phb	lost	1	1	8
-item	field	item:containerCapacity.item.quarterstaff|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.shortbow|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.sling bullet|phb	lost	1	1	8
-item	field	item:containerCapacity.item.sling bullet|xphb	lost	1	1	8
-item	field	item:containerCapacity.item.spear|phb	lost	1	1	8
-item	field	item:containerCapacity.item.spear|xphb	lost	1	1	8
-item	field	item:containerCapacity.volume	lost	8	8	8
-item	field	item:containerCapacity.weight	lost	15	15	8
-item	field	item:containerCapacity.weightless	lost	7	7	8
-item	field	item:crew	lost	39	39	8
-item	field	item:crewMax	lost	1	1	8
-item	field	item:crewMin	lost	1	1	8
+item	field	item:containerCapacity	shown	31	31	3
+item	field	item:containerCapacity.item	shown	10	10	3
+item	field	item:containerCapacity.item.arrow|phb	shown	2	2	3
+item	field	item:containerCapacity.item.arrow|xphb	shown	2	2	3
+item	field	item:containerCapacity.item.blowgun needle|phb	shown	1	1	3
+item	field	item:containerCapacity.item.bolt|xphb	shown	2	2	3
+item	field	item:containerCapacity.item.crossbow bolt|phb	shown	2	2	3
+item	field	item:containerCapacity.item.firearm bullet|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.javelin|phb	shown	1	1	3
+item	field	item:containerCapacity.item.javelin|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.longbow|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.needle|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.paper (one sheet)|phb	shown	1	1	3
+item	field	item:containerCapacity.item.paper|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.parchment (one sheet)|phb	shown	1	1	3
+item	field	item:containerCapacity.item.parchment|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.quarterstaff|phb	shown	1	1	3
+item	field	item:containerCapacity.item.quarterstaff|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.shortbow|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.sling bullet|phb	shown	1	1	3
+item	field	item:containerCapacity.item.sling bullet|xphb	shown	1	1	3
+item	field	item:containerCapacity.item.spear|phb	shown	1	1	3
+item	field	item:containerCapacity.item.spear|xphb	shown	1	1	3
+item	field	item:containerCapacity.volume	shown	8	8	3
+item	field	item:containerCapacity.weight	shown	15	15	3
+item	field	item:containerCapacity.weightless	shown	7	7	3
+item	field	item:crew	shown	39	39	3
+item	field	item:crewMax	shown	1	1	3
+item	field	item:crewMin	shown	1	1	3
 item	field	item:critThreshold	limit	6	6	19
 item	field	item:curse	limit	38	38	19
 item	field	item:detail1	shown	59	59	3
@@ -195,8 +195,8 @@ item	field	item:dmg1	shown	255	255	3
 item	field	item:dmg2	shown	139	139	3
 item	field	item:dmgType	shown	254	254	3
 item	field	item:entries	shown	2217	2217	3
-item	field	item:firearm	lost	3	3	8
-item	field	item:focus	lost	55	55	8
+item	field	item:firearm	shown	3	3	3
+item	field	item:focus	shown	55	55	3
 item	field	item:grantsLanguage	limit	25	25	19
 item	field	item:grantsProficiency	limit	22	22	19
 item	field	item:group	limit	11	11	12
@@ -213,22 +213,22 @@ item	field	item:mastery	shown	71	71	3
 item	field	item:mastery.note	shown	1	1	3
 item	field	item:mastery.uid	shown	1	1	3
 item	field	item:miscTags	limit	408	408	12
-item	field	item:modifySpeed	lost	45	45	17
-item	field	item:modifySpeed.bonus	lost	1	1	17
-item	field	item:modifySpeed.bonus.*	lost	1	1	17
-item	field	item:modifySpeed.equal	lost	24	24	17
-item	field	item:modifySpeed.equal.burrow	lost	2	2	17
-item	field	item:modifySpeed.equal.climb	lost	9	9	17
-item	field	item:modifySpeed.equal.fly	lost	9	9	17
-item	field	item:modifySpeed.equal.swim	lost	4	4	17
-item	field	item:modifySpeed.multiply	lost	3	3	17
-item	field	item:modifySpeed.multiply.fly	lost	1	1	17
-item	field	item:modifySpeed.multiply.walk	lost	2	2	17
-item	field	item:modifySpeed.static	lost	18	18	17
-item	field	item:modifySpeed.static.burrow	lost	1	1	17
-item	field	item:modifySpeed.static.fly	lost	8	8	17
-item	field	item:modifySpeed.static.swim	lost	7	7	17
-item	field	item:modifySpeed.static.walk	lost	2	2	17
+item	field	item:modifySpeed	used	45	45	15
+item	field	item:modifySpeed.bonus	limit	1	1	17
+item	field	item:modifySpeed.bonus.*	limit	1	1	17
+item	field	item:modifySpeed.equal	limit	24	24	17
+item	field	item:modifySpeed.equal.burrow	limit	2	2	17
+item	field	item:modifySpeed.equal.climb	limit	9	9	17
+item	field	item:modifySpeed.equal.fly	limit	9	9	17
+item	field	item:modifySpeed.equal.swim	limit	4	4	17
+item	field	item:modifySpeed.multiply	limit	3	3	17
+item	field	item:modifySpeed.multiply.fly	limit	1	1	17
+item	field	item:modifySpeed.multiply.walk	limit	2	2	17
+item	field	item:modifySpeed.static	used	18	18	15
+item	field	item:modifySpeed.static.burrow	used	1	1	15
+item	field	item:modifySpeed.static.fly	used	8	8	15
+item	field	item:modifySpeed.static.swim	used	7	7	15
+item	field	item:modifySpeed.static.walk	used	2	2	15
 item	field	item:name	shown	2608	2608	3
 item	field	item:optionalfeatures	limit	100	100	12
 item	field	item:otherSources	limit	57	57	1
@@ -240,7 +240,7 @@ item	field	item:packContents.quantity	shown	44	18	3
 item	field	item:packContents.special	shown	8	4	3
 item	field	item:page	shown	2518	2518	3
 item	field	item:poison	limit	40	40	19
-item	field	item:poisonTypes	lost	38	38	8
+item	field	item:poisonTypes	shown	38	38	3
 item	field	item:property	shown	237	237	3
 item	field	item:range	shown	61	61	3
 item	field	item:rarity	shown	2557	2557	3
@@ -251,7 +251,7 @@ item	field	item:reprintedAs	limit	695	695	5
 item	field	item:reprintedAs.tag	limit	11	11	5
 item	field	item:reprintedAs.uid	limit	11	11	5
 item	field	item:reqAttune	shown	943	943	20
-item	field	item:reqAttuneAlt	lost	1	1	17
+item	field	item:reqAttuneAlt	limit	1	1	53
 item	field	item:reqAttuneTags	limit	257	257	12
 item	field	item:reqAttuneTags.alignment	limit	27	23	12
 item	field	item:reqAttuneTags.background	limit	10	10	12
@@ -266,12 +266,12 @@ item	field	item:reqAttuneTags.skillProficiency	limit	1	1	12
 item	field	item:reqAttuneTags.spellcasting	limit	72	72	12
 item	field	item:resist	shown	158	158	3
 item	field	item:scfType	limit	16	16	10
-item	field	item:seeAlsoDeck	lost	8	8	8
-item	field	item:seeAlsoVehicle	lost	31	31	8
+item	field	item:seeAlsoDeck	shown	8	8	3
+item	field	item:seeAlsoVehicle	shown	31	31	3
 item	field	item:sentient	limit	46	46	19
-item	field	item:shippingCost	lost	1	1	8
+item	field	item:shippingCost	shown	1	1	3
 item	field	item:source	shown	2608	2608	3
-item	field	item:speed	lost	17	17	8
+item	field	item:speed	shown	17	17	3
 item	field	item:spellScrollLevel	limit	29	29	19
 item	field	item:srd	limit	493	493	1
 item	field	item:srd52	limit	456	456	1
@@ -280,15 +280,15 @@ item	field	item:stealth	shown	35	35	3
 item	field	item:strength	shown	15	15	3
 item	field	item:tattoo	limit	27	27	10
 item	field	item:tier	limit	406	406	12
-item	field	item:travelCost	lost	1	1	8
+item	field	item:travelCost	shown	1	1	3
 item	field	item:type	shown	1580	1580	3
 item	field	item:typeAlt	limit	4	4	19
 item	field	item:value	shown	726	726	3
-item	field	item:valueRarity	lost	3	3	8
-item	field	item:vehAc	lost	39	39	8
-item	field	item:vehDmgThresh	lost	30	30	8
-item	field	item:vehHp	lost	39	39	8
-item	field	item:vehSpeed	lost	40	40	8
+item	field	item:valueRarity	shown	3	3	3
+item	field	item:vehAc	shown	39	39	3
+item	field	item:vehDmgThresh	shown	30	30	3
+item	field	item:vehHp	shown	39	39	3
+item	field	item:vehSpeed	shown	40	40	3
 item	field	item:vulnerable	shown	10	10	3
 item	field	item:weaponCategory	shown	246	246	3
 item	field	item:weight	shown	887	887	3
@@ -324,7 +324,7 @@ item	field	itemGroup:dmg1	shown	13	13	3
 item	field	itemGroup:dmg2	shown	5	5	3
 item	field	itemGroup:dmgType	shown	14	14	3
 item	field	itemGroup:entries	shown	72	72	3
-item	field	itemGroup:focus	lost	7	7	8
+item	field	itemGroup:focus	shown	7	7	3
 item	field	itemGroup:grantsProficiency	limit	1	1	19
 item	field	itemGroup:hasFluff	limit	2	2	1
 item	field	itemGroup:hasFluffImages	limit	63	63	1
@@ -337,9 +337,9 @@ item	field	itemGroup:light.dim	limit	1	1	19
 item	field	itemGroup:lootTables	limit	25	25	12
 item	field	itemGroup:mastery	shown	4	4	3
 item	field	itemGroup:miscTags	limit	24	24	12
-item	field	itemGroup:modifySpeed	lost	1	1	17
-item	field	itemGroup:modifySpeed.equal	lost	1	1	17
-item	field	itemGroup:modifySpeed.equal.climb	lost	1	1	17
+item	field	itemGroup:modifySpeed	limit	1	1	17
+item	field	itemGroup:modifySpeed.equal	limit	1	1	17
+item	field	itemGroup:modifySpeed.equal.climb	limit	1	1	17
 item	field	itemGroup:name	shown	127	127	3
 item	field	itemGroup:otherSources	limit	1	1	1
 item	field	itemGroup:otherSources.page	limit	1	1	1
@@ -477,12 +477,12 @@ item	field	magicvariant:inherits.light.bright	limit	12	12	19
 item	field	magicvariant:inherits.light.dim	limit	14	13	19
 item	field	magicvariant:inherits.lootTables	limit	76	76	12
 item	field	magicvariant:inherits.miscTags	limit	11	11	12
-item	field	magicvariant:inherits.modifySpeed	lost	5	5	17
-item	field	magicvariant:inherits.modifySpeed.equal	lost	3	3	17
-item	field	magicvariant:inherits.modifySpeed.equal.swim	lost	3	3	17
-item	field	magicvariant:inherits.modifySpeed.static	lost	2	2	17
-item	field	magicvariant:inherits.modifySpeed.static.fly	lost	1	1	17
-item	field	magicvariant:inherits.modifySpeed.static.swim	lost	2	2	17
+item	field	magicvariant:inherits.modifySpeed	used	5	5	15
+item	field	magicvariant:inherits.modifySpeed.equal	limit	3	3	17
+item	field	magicvariant:inherits.modifySpeed.equal.swim	limit	3	3	17
+item	field	magicvariant:inherits.modifySpeed.static	used	2	2	15
+item	field	magicvariant:inherits.modifySpeed.static.fly	used	1	1	15
+item	field	magicvariant:inherits.modifySpeed.static.swim	used	2	2	15
 item	field	magicvariant:inherits.namePrefix	used	172	172	9
 item	field	magicvariant:inherits.nameRemove	used	1	1	9
 item	field	magicvariant:inherits.nameSuffix	used	53	53	9
@@ -540,10 +540,10 @@ item	field	magicvariant:requires.weaponCategory	used	42	22	18
 item	field	magicvariant:source	shown	5	5	3
 item	field	magicvariant:type	shown	225	225	3
 item	field	«cell».entry	shown	131	5	6
-item	field	«cell».roll	lost	131	5	23
-item	field	«cell».roll.exact	lost	130	5	23
-item	field	«cell».roll.max	lost	1	1	23
-item	field	«cell».roll.min	lost	1	1	23
+item	field	«cell».roll	limit	131	5	53
+item	field	«cell».roll.exact	limit	130	5	53
+item	field	«cell».roll.max	limit	1	1	53
+item	field	«cell».roll.min	limit	1	1	53
 item	field	«cell».type	shown	131	5	6
 item	field	«entries».entries	shown	1575	599	6
 item	field	«entries».name	shown	1574	599	6
@@ -574,7 +574,7 @@ item	field	«table».data.genTables	limit	2	2	24
 item	field	«table».data.genTables.reprintedAs	limit	1	1	24
 item	field	«table».data.genTables.tableInclude	limit	2	2	24
 item	field	«table».data.genTables.tableName	limit	1	1	24
-item	field	«table».footnotes	lost	2	2	25
+item	field	«table».footnotes	shown	2	2	3
 item	field	«table».page	limit	9	9	1
 item	field	«table».rows	shown	208	199	6
 item	field	«table».srd52	limit	1	1	1
@@ -606,7 +606,7 @@ item	tag	chance	shown	33	20	48
 item	tag	color	shown	28	28	48
 item	tag	note	shown	26	15	48
 item	tag	bonusAc	used	24	15	51
-item	tag	adventure	lost	15	15	52
+item	tag	adventure	shown	15	15	3
 item	tag	hazard	limit	12	12	47
 item	tag	itemProperty	limit	11	11	47
 item	tag	baseName	limit	10	0	50

@@ -1,6 +1,6 @@
 import type {
   EffectCampaignsInput, EffectChoice, EffectChoiceInput, EffectDuplicateInput, EffectEditInput, EffectRevision,
-  EffectShareInput, EffectSuggestion, EffectVisibilityInput, LibraryEffect,
+  EffectRow, EffectShareInput, EffectSourceKind, EffectSuggestion, EffectVisibilityInput, LibraryEffect,
 } from "shared/DTO/effects/library.js";
 import type { EffectPreset } from "shared/DTO/effects/types.js";
 import { inCampaign, readFailure, requestJson } from "src/api/request.js";
@@ -10,6 +10,12 @@ const base = "/api/dnd5e/effects";
 
 export const listEffects = (campaignId: number | null, signal: AbortSignal) =>
   requestJson<LibraryEffect[]>(inCampaign(base, campaignId), "Could not load effects.", { signal });
+
+export const listEffectRows = (campaignId: number | null, signal: AbortSignal) =>
+  requestJson<EffectRow[]>(inCampaign(`${base}/rows`, campaignId), "Could not load effects.", { signal });
+
+export const listLinkedEffects = (campaignId: number | null, kind: EffectSourceKind, id: number, signal: AbortSignal) =>
+  requestJson<LibraryEffect[]>(inCampaign(`${base}/linked/${kind}/${id}`, campaignId), "Could not load effects.", { signal });
 
 export class EffectUnavailable extends Error {}
 

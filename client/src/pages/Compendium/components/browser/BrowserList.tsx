@@ -1,4 +1,4 @@
-import React, { memo, useContext, useEffect, useMemo, useRef } from "react";
+import React, { memo, startTransition, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import { BrowserActiveContext } from "./BrowserLayout.js";
@@ -24,6 +24,11 @@ type BrowserListProps<Item> = {
 };
 
 const PAGE_STEP = 10;
+
+/** Rows per group. The browser skips groups out of view, and checks each one on every scroll frame. */
+const GROUP_SIZE = 40;
+/** Groups drawn at once: more than a tall screen shows. The others follow without holding it up. */
+const FIRST_GROUPS = 2;
 
 type BrowserRowProps<Item> = {
   item: Item;
@@ -53,12 +58,40 @@ const BrowserRowView = <Item,>({ item, id, optionId, selected, renderRow, onPick
 // memo() drops the type parameter; the cast puts it back.
 const BrowserRow = memo(BrowserRowView) as typeof BrowserRowView;
 
+type BrowserRowGroupProps<Item> = Pick<BrowserListProps<Item>, "items" | "getId" | "renderRow" | "idPrefix"> & {
+  /** null when the selected row is in another group. */
+  selectedId: number | null;
+  onPick: (id: number) => void;
+};
+
+const BrowserRowGroupView = <Item,>({ items, getId, renderRow, idPrefix, selectedId, onPick }: BrowserRowGroupProps<Item>) => (
+  <div role="presentation" className={styles.rowGroup} style={{ "--row-count": items.length } as React.CSSProperties}>
+    {items.map(item => {
+      const id = getId(item);
+      return (
+        <BrowserRow
+          key={id}
+          item={item}
+          id={id}
+          optionId={`${idPrefix}-${id}`}
+          selected={id === selectedId}
+          renderRow={renderRow}
+          onPick={onPick}
+        />
+      );
+    })}
+  </div>
+);
+
+const BrowserRowGroup = memo(BrowserRowGroupView) as typeof BrowserRowGroupView;
+
 /**
  * A single-select listbox. The list owns focus and the keyboard (aria-activedescendant);
  * options only take the pointer.
  *
  * Lists hold thousands of rows and stay mounted while hidden, so every URL change in the app renders
- * this component. The rows are memoized as a whole, and one by one for a change of selection.
+ * this component. The rows are memoized in groups, and one by one for a change of selection.
+ * Every row is in the page, so the browser's own search finds it.
  */
 export const BrowserList = <Item,>({
   items,
@@ -119,11 +152,6 @@ export const BrowserList = <Item,>({
     ],
   });
 
-  useEffect(() => {
-    if (selectedOptionId === null) return;
-    listRef.current?.querySelector(`#${selectedOptionId}`)?.scrollIntoView({ block: "nearest" });
-  }, [selectedOptionId]);
-
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (items.length === 0) return;
     const index = items.findIndex(item => getId(item) === selectedId);
@@ -151,22 +179,41 @@ export const BrowserList = <Item,>({
     listRef.current?.focus();
     onSelect(id, "pointer");
   });
-  const rows = useMemo(() => items.map(item => {
-    const id = getId(item);
-    return (
-      <BrowserRow
-        key={id}
-        item={item}
-        id={id}
-        optionId={`${idPrefix}-${id}`}
-        selected={id === selectedId}
-        renderRow={renderRow}
-        onPick={pick}
-      />
-    );
-  }), [items, getId, idPrefix, selectedId, renderRow, pick]);
+  const groups = useMemo(() => {
+    const slices: (readonly Item[])[] = [];
+    for (let start = 0; start < items.length; start += GROUP_SIZE) slices.push(items.slice(start, start + GROUP_SIZE));
+    return slices;
+  }, [items]);
+  const [filled, setFilled] = useState(FIRST_GROUPS);
+  const drawn = Math.min(groups.length, Math.max(filled, FIRST_GROUPS));
+  useEffect(() => {
+    startTransition(() => setFilled(groups.length));
+  }, [groups.length]);
+  const rows = useMemo(() => groups.slice(0, drawn).map((group, index) => (
+    <BrowserRowGroup
+      key={index}
+      items={group}
+      getId={getId}
+      renderRow={renderRow}
+      idPrefix={idPrefix}
+      selectedId={group.some(item => getId(item) === selectedId) ? selectedId : null}
+      onPick={pick}
+    />
+  )), [groups, drawn, getId, renderRow, idPrefix, selectedId, pick]);
+  const waiting = Math.max(0, items.length - drawn * GROUP_SIZE);
 
-  const selectedVisible = items.some(item => getId(item) === selectedId);
+  // Once per selection, when its row is drawn: a later filter change leaves the list where it is.
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (scrolledTo.current === selectedOptionId) return;
+    const row = selectedOptionId === null ? null : listRef.current?.querySelector(`#${selectedOptionId}`);
+    if (selectedOptionId !== null && !row && waiting > 0) return;
+    scrolledTo.current = selectedOptionId;
+    row?.scrollIntoView({ block: "nearest" });
+  }, [selectedOptionId, waiting]);
+
+  const selectedIndex = items.findIndex(item => getId(item) === selectedId);
+  const selectedDrawn = selectedIndex >= 0 && selectedIndex < drawn * GROUP_SIZE;
 
   return (
     <div
@@ -175,10 +222,11 @@ export const BrowserList = <Item,>({
       role="listbox"
       aria-label={label}
       tabIndex={0}
-      aria-activedescendant={selectedVisible && selectedOptionId !== null ? selectedOptionId : undefined}
+      aria-activedescendant={selectedDrawn && selectedOptionId !== null ? selectedOptionId : undefined}
       onKeyDown={handleKeyDown}
     >
       {rows}
+      {waiting > 0 && <div role="presentation" className={styles.rowGroup} style={{ "--row-count": waiting } as React.CSSProperties} />}
     </div>
   );
 };

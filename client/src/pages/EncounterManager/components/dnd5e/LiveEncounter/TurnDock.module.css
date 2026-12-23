@@ -217,16 +217,22 @@
   flex: none;
   max-height: 8rem;
   overflow: auto;
-  margin-bottom: var(--spacing-sm);
   font-size: var(--fs-sm);
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
 
+/* Inherited type and a start edge, against the 16px centred default of every button. */
 .reminders button {
   width: 100%;
   text-align: start;
   display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  /* One line fills a control's height, and a second adds to it, so both keep equal space above and below. */
+  padding: calc((var(--control-h) - 1lh) / 2) clamp(8px, 2cqi, 14px);
+  color: inherit;
+  font-size: inherit;
   gap: var(--spacing-sm);
   cursor: pointer;
 }

@@ -59,6 +59,22 @@ for (const tier of ["dormant", "awakened", "exalted"]) {
   reviewedPassives.set(`named:infiltrator's key (${tier})|egw`, omit("attack"));
 }
 
+/**
+ * Items whose fixed speeds hold for as long as they are worn or held, by family for their variants.
+ * Upstream lists a speed the same way when it needs an action, a charge, a drawn card or a god's favor,
+ * so only read records are here.
+ */
+export const wornSpeeds: ReadonlySet<string> = new Set([
+  "named:boots of striding and springing|xdmg",
+  "named:claws of the umber hulk|pota",
+  "named:cloak of the manta ray|xdmg",
+  "named:helm of underwater action|gos",
+  "named:peregrine mask|ggr",
+  "named:ring of swimming|xdmg",
+  "family:aquatic wave-swept weapon|au",
+  "family:ascendant wave-swept weapon|au",
+]);
+
 // ─── Spells ───────────────────────────────────────────────────────────────────
 
 /**

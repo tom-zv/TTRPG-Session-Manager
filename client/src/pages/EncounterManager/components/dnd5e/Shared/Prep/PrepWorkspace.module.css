@@ -582,7 +582,7 @@
   font-weight: 600;
 }
 
-/* The bottom bar, with room between its tools for the schedule. */
+/* The bottom bar, its tools together in the middle. */
 .foot {
   display: flex;
   margin-inline: -14px;
@@ -652,6 +652,20 @@
   max-height: min(560px, calc(100% - 50px));
   padding: 0;
   background: #192431;
+}
+
+.tray[data-narrow] {
+  width: min(578px, calc(100% - 24px));
+  overflow: hidden;
+  background: #202c3b;
+  border: 1px solid #53677f;
+  border-bottom: 0;
+  border-radius: 11px 11px 0 0;
+  box-shadow: 0 -11px 38px #030a1570;
+}
+
+.tray[data-narrow]:has([data-wide]) {
+  width: min(610px, calc(100% - 18px));
 }
 
 .tray:not([data-bare]) h2 {

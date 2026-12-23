@@ -121,7 +121,7 @@ function tileBoard(extra: Record<string, unknown> = {}) {
   const mark = vi.fn(async () => true);
   const reread = vi.fn();
   const targets = { ids: [], selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin, mark, reread,
-    version: 4, scope: "s", ...extra } as unknown as CombatTargets;
+    version: 4, seen: { version: 4, play: 4 }, scope: "s", ...extra } as unknown as CombatTargets;
   const entities = guards(5);
   const view = list(entities, { targets, canMutate: true }, [1, 2, 3, 4, 5]);
   return { ...view, begin, mark, reread, entities };
@@ -198,7 +198,7 @@ function drive(entities: DnD5eEntity[], extra: Record<string, unknown> = {}, gro
   const mark = vi.fn(async () => true);
   const reread = vi.fn();
   const targets = { ids: [], selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin, mark, reread,
-    version: 4, scope: "s", ...extra } as unknown as CombatTargets;
+    version: 4, seen: { version: 4, play: 4 }, scope: "s", ...extra } as unknown as CombatTargets;
   const transmit = vi.fn(async () => {});
   installLayoutApis();
   const ui = (list: DnD5eEntity[], more: Partial<React.ComponentProps<typeof DnD5eEntityList>> = {}) => <DnD5eEntityList entities={list}
@@ -218,13 +218,13 @@ test("a tile's HP is the Damage action; the touch Heal keeps its place and addre
   const before = place();
   expect(damage()).toHaveAccessibleName("Damage copy 2 · Guard 2 · 10 of 10 HP");
   await user.click(damage());
-  expect(begin).toHaveBeenCalledWith("damage", 2, "", 4);
+  expect(begin).toHaveBeenCalledWith("damage", 2, "", { version: 4, play: 4 });
   const at = (hp: number, extra: Partial<DnD5eEntity> = {}) => entities.map(e => e.instanceId === 2 ? { ...e, currentHp: hp, ...extra } : e);
   rerender(ui(at(0)));
   expect(screen.getByRole("button", { name: "Move Guard 2 to the grave" })).toBeInTheDocument();
   expect(place()).toBe(before);
   await user.click(damage());
-  expect(begin).toHaveBeenLastCalledWith("damage", 2, "", 4);
+  expect(begin).toHaveBeenLastCalledWith("damage", 2, "", { version: 4, play: 4 });
   rerender(ui(at(0, { role: "pc", deathSaveFailures: 3, settings: { combat: { deathSaves: true } } } as Partial<DnD5eEntity>)));
   expect(screen.getByRole("button", { name: "Move Guard 2 to the grave" })).toBeInTheDocument();
   expect(place()).toBe(before);
@@ -234,7 +234,7 @@ test("a tile's HP is the Damage action; the touch Heal keeps its place and addre
   expect(screen.queryByRole("button", { name: /to the grave$/ })).toBeNull();
   expect(place()).toBe(before);
   await user.click(screen.getByRole("button", { name: "Heal copy 2 · Guard 2" }));
-  expect(begin).toHaveBeenLastCalledWith("heal", 2, "", 4);
+  expect(begin).toHaveBeenLastCalledWith("heal", 2, "", { version: 4, play: 4 });
 });
 
 test("an open draft makes a tile's own controls inert; ending it gives the same tile back, for exactly that copy", async () => {

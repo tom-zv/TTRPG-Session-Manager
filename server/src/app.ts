@@ -21,6 +21,7 @@ import notesRoutes from './api/notes/notesRoutes.js';
 import path from 'path';
 import { initSocketServer } from './socket/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { compressJson } from './middleware/compressJson.js';
 
 export function createApp() {
   const app = express();
@@ -72,6 +73,7 @@ export function createApp() {
     return cb(new Error(`CORS blocked origin: ${origin}`));
   }));
 
+  app.use(compressJson);
 
   // Routes whose valid bodies exceed Express's 100 KiB default get their own bounded parser. A body
   // over the bound is a deliberate 413; every other route keeps the default.

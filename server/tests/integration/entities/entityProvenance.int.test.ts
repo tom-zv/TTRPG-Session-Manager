@@ -103,7 +103,7 @@ test('a duplicate is a hidden homebrew copy that names its original', async () =
   expect(entity).toMatchObject({
     name: 'Storm Goblin (copy)', source: 'Circle', origin: 'homebrew', imported: false, derivedFromId: id, hp: 7,
   });
-  expect(summary).toMatchObject({ origin: 'homebrew', gm: { hidden: true, campaignIds: [campaign.id] } });
+  expect(summary).toMatchObject({ imported: false, gm: { hidden: true, campaignIds: [campaign.id] } });
   expect(await get(entity.templateId)).toMatchObject({ derivedFromId: id });
   const sources = (await asToken(http.get('/api/dnd5e/sources'), token).expect(200)).body as { sources: Array<{ code: string; kind: string }> };
   expect(sources.sources).toContainEqual(expect.objectContaining({ code: 'Circle', kind: 'homebrew' }));
@@ -128,7 +128,7 @@ test('a duplicate draft saved as a full create input is that new entity and name
   const { entity, summary } = (await send('post', `/${id}/duplicate`, draft).expect(201)).body as CreateEntityResponse;
   // The input's stat block and placement, not the original's (hp 7) or a short duplicate's (hidden).
   expect(entity).toMatchObject({ name: 'Rune Goblin', source: 'IRONVALE', hp: 12, origin: 'homebrew', derivedFromId: id });
-  expect(summary).toMatchObject({ origin: 'homebrew', gm: { hidden: false } });
+  expect(summary).toMatchObject({ imported: false, gm: { hidden: false } });
   expect(await get(entity.templateId)).toMatchObject({ derivedFromId: id });
 
   await send('post', `/${id}/duplicate`, { ...draft, data: { name: '' } }).expect(400);

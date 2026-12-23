@@ -28,6 +28,7 @@ import {
   normalizeDamageModifiers,
 } from "./modifier-normalizers.js";
 import { normalizeRuleTraits, type UntypedDefenses } from "./rule-traits.js";
+import { printedDetails } from "./printed-details.js";
 import { normalizeSpellcasting } from "./spellcasting-normalizer.js";
 import { buildTags } from "./tag-normalizer.js";
 import { asArray, asNumber, asString, fitField } from "./primitives.js";
@@ -73,6 +74,7 @@ export function transform5eToolsMonster(
     ac: normalizeAc(monster.ac),
     hp: hp.average,
     hp_formula: hp.formula,
+    printed_details: printedDetails(monster, warnings),
     speeds: normalizeSpeeds(monster.speed),
     size: normalizeSize(monster.size),
     alignment: printedAlignment(monster, warnings),

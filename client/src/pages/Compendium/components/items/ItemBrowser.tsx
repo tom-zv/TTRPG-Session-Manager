@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { MdContentCopy, MdEdit, MdPersonAdd } from "react-icons/md";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
-import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemSummary, type ItemWriteResult } from "shared/domain/dnd5e/item.js";
+import { HOMEBREW_ITEM_SOURCE, type Item, type ItemDetails, type ItemRow, type ItemWriteResult } from "shared/domain/dnd5e/item.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { useCampaignList, useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
@@ -113,9 +113,9 @@ function toIndexFilters(filters: ItemFilterState, query: string): ItemIndexFilte
   return params;
 }
 
-const itemId = (item: ItemSummary) => item.id;
+const itemId = (item: ItemRow) => item.id;
 
-const renderItemRow = (item: ItemSummary) => (
+const renderItemRow = (item: ItemRow) => (
   <>
     <span className={browserStyles.rowName}>
       {item.name}

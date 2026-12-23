@@ -1,4 +1,5 @@
 import { isRecord } from "./primitives.js";
+import { xpForCr } from "shared/domain/encounters/dnd5e/combat/budgetRules.js";
 
 // 5etools `_copy` inheritance within one record list (items.json and magicvariants.json internal
 // copies, the bestiary across all its files, bestiary/template.json). A record names a parent by name
@@ -425,7 +426,7 @@ const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
 const sortLower = (values: unknown[]) => values.sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase()));
 
 /** Upstream Parser.crToPb: CR below 5 gives +2, then +1 per 4 CR. */
-function proficiencyBonus(cr: unknown): number {
+export function proficiencyBonus(cr: unknown): number {
   const value = isRecord(cr) ? cr.cr : cr;
   if (typeof value !== "string" && typeof value !== "number") return 0;
   const [numerator, denominator] = String(value).split("/").map(Number);
@@ -470,9 +471,11 @@ function applyCreatureMod(target: UpstreamRecord, path: string[] | null, modInfo
       return true;
     }
     case "scalarMultXp":
-      // The app derives XP from CR; only an explicit XP value is scaled.
-      if (isRecord(target.cr) && typeof target.cr.xp === "number") {
-        target.cr.xp = modInfo.floor ? Math.floor(target.cr.xp * scalar) : target.cr.xp * scalar;
+      // A CR without an XP value of its own has the standard one, which the scaled one then replaces.
+      {
+        const cr: UpstreamRecord = isRecord(target.cr) ? target.cr : { cr: target.cr };
+        const xp = typeof cr.xp === "number" ? cr.xp : xpForCr(typeof cr.cr === "string" ? cr.cr : null);
+        if (xp !== null) target.cr = { ...cr, xp: modInfo.floor ? Math.floor(xp * scalar) : xp * scalar };
       }
       return true;
     case "addSenses": {

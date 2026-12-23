@@ -4,7 +4,7 @@ import { useState } from "react";
 import { pcCastingFixture } from "shared/domain/encounters/dnd5e/pcCastingFixtures.testSupport.js";
 import { predictSheet } from "../predictSheet.js";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcBuild, PcAttackId, PcSheet, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcAttackId, PcPoolId, PcSheet, PcSpell, PcSpellId } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import Dialog from "src/components/Dialog/Dialog.js";
@@ -14,6 +14,7 @@ import { CATALOG_SPELLS, catalogSpell, createFakeCatalog } from "../testSupport/
 import { emptyCaster, NERIS_IDS, readOnlyContext, nerisVoss, reprojectSheet, SPELL_HEAVY_IDS, spellHeavyNeris } from "../testSupport/fixtures.js";
 import { renderSheet, saveLocally, type RenderSheetOptions } from "../testSupport/renderSheet.js";
 import { detailsFromCatalogSpell } from "./SpellListEditor.js";
+import { castUnavailable } from "../play/CastPopover.js";
 import { SpellsTab } from "./SpellsTab.js";
 import { PlayerReaderContext } from "../ui/gmReader.js";
 import { RUNE_IDS, runeguardTamsin } from "../testSupport/acquireFixtures.js";
@@ -833,6 +834,34 @@ describe("Casting from a protected grant", () => {
     expect(trigger).toHaveFocus();
   });
 
+  test("a spell that takes a Pact Magic slot and its use shows both, and says which one is missing", async () => {
+    const user = userEvent.setup();
+    const sheet = pcCastingFixture("fates");
+    const poolId = sheet.calculated.spells[0].rights!.poolId!;
+    const { recorder } = renderSpells(sheet);
+    expect(screen.queryByText("Free")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cast Bane" }));
+    const choices = castChoices(screen.getByRole("dialog"));
+    expect(choices.map(button => button.textContent)).toEqual(["Pact Magic (level 2) and 1 use 2 of 2 left · use 1 of 1 left · long rest"]);
+    await user.click(choices[0]);
+    expect(recorder.runs).toEqual([expect.objectContaining({ payment: { kind: "slot", poolId: "pact:caster" } })]);
+    const unavailable = (spent: PcSheet["play"]["spent"]) => {
+      const next = reprojectSheet(sheet, { play: { ...sheet.play, spent } });
+      return castUnavailable(next, next.calculated.spells[0]);
+    };
+    expect(unavailable({ [poolId]: 1 })).toBe("Spent · long rest");
+    expect(unavailable({ ["pact:caster" as PcPoolId]: 2 })).toBe("No slot left");
+  });
+
+  test("a counter the player made manual pays for no granted spell, and the row says so", () => {
+    const sheet = pcCastingFixture("monk");
+    const manual = { ...sheet.build.pools[0], capacity: 3 };
+    delete manual.scaling;
+    renderSpells(reprojectSheet(sheet, { build: { ...sheet.build, pools: [manual] } }));
+    expect(screen.getByText("No linked counter pays for this")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Cast Darkness/ })).toBeNull();
+  });
+
   test("two points cannot pay three, even with slots available", () => {
     const sheet = pcCastingFixture("shadow");
     renderSpells(reprojectSheet(sheet, { play: { ...sheet.play, spent: { [sheet.calculated.spells[0].rights!.poolId!]: 4 } } }));
@@ -859,6 +888,7 @@ describe("Casting from a protected grant", () => {
     ["wild", "Cast Beast Sense as ritual", ["Ritual, no slot"], 0, { kind: "ritual" }],
     ["chain", "Cast Find Familiar", ["Magic action, no slot", "Ritual, no slot"], 0, { kind: "atWill" }],
     ["chain", "Cast Find Familiar", ["Magic action, no slot", "Ritual, no slot"], 1, { kind: "ritual" }],
+    ["shadows", "Cast Mage Armor", ["At will"], 0, { kind: "atWill" }],
   ] as const)("%s offers only its printed modes and pays choice $3", async (key, name, labels, index, payment) => {
     const user = userEvent.setup();
     const { recorder } = renderSpells(pcCastingFixture(key));
@@ -867,6 +897,18 @@ describe("Casting from a protected grant", () => {
     expect(choices.map(button => button.textContent?.trim())).toEqual(labels);
     await user.click(choices[index]);
     expect(recorder.runs).toEqual([expect.objectContaining({ payment })]);
+  });
+
+  test("a free use above the spell's own level names the level it casts at", async () => {
+    const user = userEvent.setup();
+    const sheet = pcCastingFixture("gnome");
+    sheet.build.spellSources[0].spells[0].castLevel = 2;
+    renderSpells(sheet);
+    await user.click(screen.getByRole("button", { name: "Cast Speak with Animals" }));
+    const choices = castChoices(screen.getByRole("dialog"));
+    expect(choices.map(button => button.textContent)).toEqual([
+      expect.stringMatching(/^Ritual/), expect.stringMatching(/^Level 2 free use · Speak with Animals/), expect.stringMatching(/^Level 1 slot/), expect.stringMatching(/^Level 2 slot/),
+    ]);
   });
 
   test("Forest Gnome can choose ritual, free use, a slot or an upcast independently", async () => {

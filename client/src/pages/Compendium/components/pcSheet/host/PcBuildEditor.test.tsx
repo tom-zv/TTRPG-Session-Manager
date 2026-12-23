@@ -8,7 +8,7 @@ import type { PcBuildSave } from "shared/DTO/pcSheets/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { newPc, nerisVoss, reprojectSheet } from "../testSupport/fixtures.js";
@@ -101,7 +101,7 @@ beforeEach(() => {
   resetFakeSockets();
   fakeSocket("/encounter").autoAck(PcSheetSocketEvents.WATCH, () => ({ success: true }));
   server.use(
-    http.get("/api/dnd5e/items", () => json({ items: [] })),
+    http.get(ITEM_LISTS, () => json({ items: [] })),
     http.get("/api/dnd5e/pc-options", ({ request }) => {
       const url = new URL(request.url);
       const kind = url.searchParams.get("kind");

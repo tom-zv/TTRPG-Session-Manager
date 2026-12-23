@@ -166,6 +166,12 @@
   color: var(--text-primary);
 }
 
+/* Edit mode: the printed line beside the number it stands for. */
+.printed {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
 /* Ability tables and info lines share one band: side by side when the pane is wide, stacked when
    it is narrow. */
 .sheetSummary {

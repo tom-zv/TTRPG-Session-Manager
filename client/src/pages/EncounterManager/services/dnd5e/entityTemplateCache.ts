@@ -18,9 +18,9 @@ const templateQueries = [...ENCOUNTER_KEYS.all, "entityTemplates"];
 
 const entityToSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   templateId: entity.templateId, name: entity.name, role: entity.role,
-  hp: entity.hp, cr: entity.cr, creatureType: entity.creatureType, size: entity.size,
+  hp: entity.hp, ...(entity.printedDetails?.hp ? { hpByRule: true } : {}), cr: entity.cr, creatureType: entity.creatureType, size: entity.size,
   featuredNpc: isFeaturedNpc(entity),
-  source: entity.source, page: entity.page, imported: entity.imported, locallyEdited: entity.locallyEdited,
+  source: entity.source, imported: entity.imported, locallyEdited: entity.locallyEdited,
 });
 
 const byName = (a: DnD5eEntitySummary, b: DnD5eEntitySummary) => a.name.localeCompare(b.name);

@@ -2,7 +2,7 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
-import { itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects } from "./pcItemEffects.js";
+import { itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
 import { PC_XP_THRESHOLDS } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
@@ -14,7 +14,9 @@ function formula(
 }
 
 // An accepted mark contains only the ID, even when the viewer cannot read the catalog
-// option. Import and calculation share its definition. Changed rules need a new ID.
+// option. Import and calculation share its definition. Changed rules need a new ID. The MPMM Tortle
+// kept its ID when `cannotWear` became `any`: the printed rule is the same, it was misread. A Tortle
+// can't wear armor (MPMM p34), so worn armor never replaces the shell's 17, and a character may have it selected.
 export const PC_ARMOR_FORMULAS = {
   barbarian: formula("barbarian", "Unarmored Defense (Barbarian)", 10, ["dex", "con"]),
   monk: formula("monk", "Unarmored Defense (Monk)", 10, ["dex", "wis"], "forbidden"),
@@ -25,8 +27,9 @@ export const PC_ARMOR_FORMULAS = {
   genie: formula("genie", "Genie's Splendor", 10, ["dex", "cha"]),
   autognome: formula("autognome", "Armored Casing", 13, ["dex"]),
   thriKreen: formula("thri-kreen", "Chameleon Carapace", 13, ["dex"]),
+  dragonHide: formula("dragon-hide", "Dragon Hide", 13, ["dex"]),
   goblin: formula("goblin", "Grit", 11, ["dex"]),
-  tortle: formula("tortle", "Natural Armor (Tortle)", 17, [], "allowed", "cannotWear"),
+  tortle: formula("tortle", "Natural Armor (Tortle)", 17, [], "allowed", "any"),
   tortleTtp: formula("tortle-ttp", "Natural Armor (Tortle)", 17, [], "allowed", "any"),
 };
 
@@ -42,6 +45,8 @@ interface EffectOwner {
   origin: PcOrigin;
   classId?: PcClassId;
   classGranted: boolean;
+  /** The feature's own level, a class level for a class's feature. */
+  level?: number;
 }
 
 /** Keep the class link alongside each mark, including features granted by a subclass. */
@@ -53,8 +58,8 @@ export function pcEffectOwners(build: PcBuild): EffectOwner[] {
   }
   if (build.species) owners.push({ origin: build.species, classGranted: false });
   if (build.background) owners.push({ origin: build.background, classGranted: false });
-  for (const { source, category, classId } of build.features) {
-    owners.push({ origin: source, classId, classGranted: category === "class" || category === "subclass" });
+  for (const { source, category, classId, level } of build.features) {
+    owners.push({ origin: source, classId, classGranted: category === "class" || category === "subclass", level });
   }
   return owners;
 }
@@ -63,6 +68,7 @@ export interface PcVitalEffects {
   hp?: (HitPointBonus & { classId?: PcClassId })[];
   armor?: (PcArmorFormula & { classGranted: boolean })[];
   armorBonus?: ArmorBonus[];
+  mediumArmorDexterity?: number;
   size?: SizeByLevel;
 }
 
@@ -94,12 +100,36 @@ function sizeByLevel(value: string): SizeByLevel | undefined {
 /** A response-local group for copies of a hidden grant. Never a catalog ID or a stored mark. */
 export const PC_VITAL_GROUP_MARK = "effect.vitalGroup=";
 
+/** What makes two marks one grant: the same catalog option, also as a viewer it is hidden from reads it. */
+export const pcEffectIdentity = (origin: PcOrigin): number | string | PcOrigin =>
+  origin.catalogId ?? origin.applied?.find(mark => mark.startsWith(PC_VITAL_GROUP_MARK)) ?? origin;
+
+const UNARMORED_DEFENSE: readonly string[] = [PC_ARMOR_FORMULAS.barbarian.id, PC_ARMOR_FORMULAS.monk.id, PC_ARMOR_FORMULAS.dance.id];
+
+/**
+ * The owners whose Unarmored Defense the 2014 rules never gave: a character who has the feature does not gain it again from
+ * another class (SRD 5.1 p56). It is a rule of the later feature, so of that feature's own book. Without level records or
+ * a class link nothing says which came first, and both stay.
+ */
+function ungainedDefenses(build: PcBuild, owners: readonly EffectOwner[]): Set<EffectOwner> {
+  const held = owners.flatMap(owner => {
+    const { origin, classId, level } = owner;
+    if (!origin.applied?.some(mark => UNARMORED_DEFENSE.includes(mark.slice("effect.armor=".length)) && mark.startsWith("effect.armor="))) return [];
+    const gained = level === undefined ? undefined : build.levels?.filter(record => record.classId === classId)[level - 1]?.level;
+    return gained === undefined ? [] : [{ owner, gained }];
+  });
+  return new Set(held.filter(({ owner, gained }) => owner.origin.book === "PHB"
+    && held.some(other => other.owner.classId !== owner.classId && other.gained < gained)).map(({ owner }) => owner));
+}
+
 export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): PcVitalEffects {
   const effects: PcVitalEffects = {};
   const creditedHp = new Set<number | string | PcOrigin>();
   const creditedArmor = new Set<number | string | PcOrigin>();
-  for (const { origin, classId, classGranted } of owners) {
-    const identity = origin.catalogId ?? origin.applied?.find(mark => mark.startsWith(PC_VITAL_GROUP_MARK)) ?? origin;
+  const ungained = ungainedDefenses(build, owners);
+  for (const owner of owners) {
+    const { origin, classId, classGranted } = owner;
+    const identity = pcEffectIdentity(origin);
     for (const mark of origin.applied ?? []) {
       if (mark.startsWith("effect.hp=")) {
         const bonus = hitPointBonus(mark.slice("effect.hp=".length));
@@ -113,10 +143,14 @@ export function pcVitalEffects(build: PcBuild, owners = pcEffectOwners(build)): 
         creditedArmor.add(identity);
       } else if (mark.startsWith("effect.armor=")) {
         const entry = pcArmorFormula(mark.slice("effect.armor=".length));
-        if (!entry) continue;
+        // One the character already uses stays its own choice.
+        if (!entry || (ungained.has(owner) && UNARMORED_DEFENSE.includes(entry.id) && build.armor.selectedId !== entry.id)) continue;
         const held = effects.armor?.find(candidate => candidate.id === entry.id);
         if (held) held.classGranted ||= classGranted;
         else (effects.armor ??= []).push({ ...entry, classGranted });
+      } else if (mark.startsWith("effect.mediumArmorDexterity=")) {
+        const most = /^(?:[3-9]|10)$/.exec(mark.slice("effect.mediumArmorDexterity=".length));
+        if (most) effects.mediumArmorDexterity = Math.max(effects.mediumArmorDexterity ?? 0, Number(most[0]));
       } else if (origin === build.species && mark.startsWith("effect.size=")) {
         const sizes = sizeByLevel(mark.slice("effect.size=".length));
         if (sizes) effects.size = sizes;
@@ -165,10 +199,35 @@ export function pcArmorBonus(build: PcBuild, worn: readonly PcInventoryRow[], ef
   return total;
 }
 
+// The books whose classes and shields settle an edition. Any other book says nothing.
+const BOOKS_2014: readonly string[] = ["PHB", "TCE", "UATheMysticClass"];
+const BOOKS_2024: readonly string[] = ["XPHB", "XDMG", "EFA", "WoW"];
+
+/** The starting class's edition decides, as it does for origins; without a known one, the shield's own book. */
+function shieldNeedsTraining(build: PcBuild, row: PcInventoryRow): boolean {
+  const book = (build.classes.find(entry => entry.id === build.startingClassId) ?? build.classes[0])?.origin.book;
+  if (book !== undefined && BOOKS_2014.includes(book)) return false;
+  return [book, row.item?.source].some(source => source !== undefined && BOOKS_2024.includes(source));
+}
+
+/**
+ * What the character's training and features change about worn armor. The 2024 rules give a shield's Armor Class only with
+ * training (SRD 5.2.1 p92), the 2014 rules always. No armor training at all is a sheet that never recorded any: trained.
+ */
+export function pcArmorWearer(build: PcBuild, rows: readonly PcInventoryRow[], effects = pcVitalEffects(build)): PcArmorWearer {
+  const { armor } = build.training;
+  const trained = armor.length === 0 || armor.some(entry => /shield|\ball\b/i.test(entry));
+  return {
+    untrainedShields: new Set(trained ? [] : rows
+      .filter(row => row.rules?.category === "shield" && shieldNeedsTraining(build, row)).map(row => row.rowId)),
+    mediumDexterity: effects.mediumArmorDexterity,
+  };
+}
+
 /** Worn armor supplies the base when available, even for a character with high Dexterity. */
-export function pcFallbackArmorClass(items: readonly PcItemModifier[], rows: readonly PcInventoryRow[], dexterity: number): number {
+export function pcFallbackArmorClass(items: readonly PcItemModifier[], rows: readonly PcInventoryRow[], dexterity: number, wearer?: PcArmorWearer): number {
   const armored = items.some(({ effect }) => effect.kind === "armorClass" && effect.mode === "base");
-  return itemArmorClass(items, rows, { base: armored ? -Infinity : 10 + dexterity, shield: 0 }, dexterity);
+  return itemArmorClass(items, rows, { base: armored ? -Infinity : 10 + dexterity, shield: 0 }, dexterity, wearer);
 }
 
 /** Preview each alternative independently. An unavailable formula shows the fallback total.
@@ -181,21 +240,22 @@ export function pcArmorFormulas(
   const granted = effects.armor;
   if (!granted) return [];
   const { armor, shield } = pcWornArmor(worn);
+  const wearer = pcArmorWearer(build, worn, effects);
   return granted.map(entry => {
     let reason: string | undefined;
     if (armor.size && entry.armor !== "any") {
-      reason = entry.armor === "cannotWear" ? "Cannot wear armor." : "Armor is equipped.";
+      reason = "Armor is equipped.";
     } else if (entry.shield === "forbidden" && shield) {
       reason = "A shield is equipped.";
     }
     let items = entry.id === build.armor.selectedId && selectedItems ? selectedItems : projectItemEffects(worn).modifiers;
     if (reason) {
-      const total = pcFallbackArmorClass(items, worn, modifiers.dex) + pcArmorBonus(build, worn, effects);
+      const total = pcFallbackArmorClass(items, worn, modifiers.dex, wearer) + pcArmorBonus(build, worn, effects);
       return { ...entry, total, eligible: false, reason };
     }
     const bonus = entry.abilities.reduce((sum, ability) => sum + modifiers[ability], 0);
     const base = entry.base + Math.min(bonus, entry.maximumAbilityBonus ?? Infinity);
-    // The original Tortle shell ignores body armor, including magic bonuses on that armor.
+    // A Tortle's shell ignores body armor, including magic bonuses on that armor.
     let rows = worn;
     if (entry.armor === "any" && armor.size) {
       const ignored = new Set(worn.filter(row => pcWornArmor([row]).armor.size).map(row => row.rowId));
@@ -203,7 +263,7 @@ export function pcArmorFormulas(
       items = items.filter(item => !ignored.has(item.rowId));
       rows = worn.filter(row => !ignored.has(row.rowId));
     }
-    const total = itemArmorClass(items, rows, { base, shield: 0 }, modifiers.dex) + pcArmorBonus(build, rows, effects);
+    const total = itemArmorClass(items, rows, { base, shield: 0 }, modifiers.dex, wearer) + pcArmorBonus(build, rows, effects);
     return { ...entry, total, eligible: true };
   });
 }

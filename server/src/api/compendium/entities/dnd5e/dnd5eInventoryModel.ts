@@ -72,24 +72,26 @@ type CatalogLink = {
 /** The catalog columns behind DnD5eInventoryItemRules. JSON_OBJECT gives null for a missing detail. */
 const RULES_SQL = `i.requires_attunement, JSON_OBJECT(
               'effects', JSON_EXTRACT(i.details, '$.effects'), 'damage', JSON_EXTRACT(i.details, '$.damage'),
-              'weaponCategory', JSON_EXTRACT(i.details, '$.weaponCategory'), 'range', JSON_EXTRACT(i.details, '$.range'),
+              'strength', JSON_EXTRACT(i.details, '$.strength'), 'weaponCategory', JSON_EXTRACT(i.details, '$.weaponCategory'), 'range', JSON_EXTRACT(i.details, '$.range'),
               'properties', JSON_EXTRACT(i.details, '$.properties'), 'mastery', JSON_EXTRACT(i.details, '$.mastery')) AS rules`;
 
 type StoredRules = {
-  effects: ItemEffect[] | null; damage: ItemDamage | null; weaponCategory: string | null; range: string | null;
+  effects: ItemEffect[] | null; strength: number | null; damage: ItemDamage | null; weaponCategory: string | null; range: string | null;
   properties: string[] | null; mastery: string[] | null;
 };
 
 function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
-  const { effects, damage, weaponCategory, range, properties, mastery } =
+  const { effects, strength, damage, weaponCategory, range, properties, mastery } =
     (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
   if (!effects?.length && !damage) return undefined;
   return {
     ...(row.category ? { category: row.category as ItemCategory } : {}),
     ...(row.requires_attunement ? { requiresAttunement: true } : {}),
     ...(effects?.length ? { effects } : {}),
+    ...(strength ? { strength } : {}),
     ...(damage ? {
       weapon: {
+        name: row.name as string, ...(row.rarity !== "none" ? { rarity: row.rarity as ItemRarity } : {}),
         damage, ...(weaponCategory ? { weaponCategory } : {}), ...(range ? { range } : {}),
         ...(properties?.length ? { properties } : {}), ...(mastery?.length ? { mastery } : {}),
       },

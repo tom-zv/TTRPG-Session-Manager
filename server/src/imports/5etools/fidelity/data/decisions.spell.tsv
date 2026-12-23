@@ -12,7 +12,7 @@ spell	field	components.m	shown	529	529	3
 spell	field	components.m.consume	used	86	86	2
 spell	field	components.m.cost	used	173	173	2
 spell	field	components.m.text	shown	182	182	3
-spell	field	components.r	lost	3	3	4
+spell	field	components.r	shown	3	3	3
 spell	field	components.s	shown	867	867	3
 spell	field	components.v	shown	986	986	3
 spell	field	conditionImmune	limit	21	21	0
@@ -84,7 +84,7 @@ spell	field	«item».type	shown	63	19	6
 spell	field	«list».items	shown	58	57	6
 spell	field	«list».style	limit	19	19	7
 spell	field	«list».type	shown	58	57	6
-spell	field	«quote».by	lost	3	3	4
+spell	field	«quote».by	shown	3	3	3
 spell	field	«quote».entries	shown	3	3	6
 spell	field	«quote».type	shown	3	3	6
 spell	field	«table».caption	shown	22	17	6

@@ -81,7 +81,8 @@ export function spellOffered(option: PcCatalogOptionDetail, offer: SpellOffer, s
 }
 
 export function groupAbility(option: PcCatalogOptionDetail, answers: PcFeatureChoice[], group: NonNullable<PcCatalogMetadata["spellGroups"]>[number]) {
-  const choice = option.choices.find(entry => entry.key === group.abilityChoiceKey && isCastingAbilityChoice(entry));
+  // A casting ability question, or the feat's own increase: an increase kept or worth no point still names its ability.
+  const choice = option.choices.find(entry => entry.key === group.abilityChoiceKey && entry.kind === "ability" && entry.count === 1);
   return group.ability ?? (choice && abilityOf(selectionsOf(choice, answers)[0]?.key));
 }
 
@@ -131,6 +132,20 @@ export function pcSiblingNamedSpells(option: Pick<PcCatalogOptionDetail, "metada
   const asks = option.choices.some(entry => entry.kind === "spell" && entry.branch?.groupId === branch.groupId && entry.branch.alternativeId !== branch.alternativeId);
   if (asks || named(packages(true)).length > 0) return new Set();
   return new Set(named(packages(false)).map(spell => spell.name.toLowerCase()));
+}
+
+/**
+ * The spells an option's other choices took from the same printed list as this one, by spell ID: each pick from it is a
+ * different one (BGG's runes, one at level 1, 9 and 17).
+ */
+export function pcSameListPicks(option: Pick<PcCatalogOptionDetail, "choices">, key: string, answers: readonly PcFeatureChoice[]): ReadonlySet<number> {
+  const listOf = (id: string) => {
+    const choice = option.choices.find(entry => entry.key === id);
+    return choice?.kind === "spell" && choice.filter.names ? [...choice.filter.names].map(name => name.toLowerCase()).sort().join("|") : undefined;
+  };
+  const list = listOf(key);
+  if (list === undefined) return new Set();
+  return new Set(answers.flatMap(answer => answer.key !== key && listOf(answer.key) === list ? answer.selections.flatMap(pick => pick.spellId ?? []) : []));
 }
 
 /**
@@ -225,11 +240,58 @@ export function pcClassSpellSources(build: PcBuild, entry: PcClass): PcSpellSour
   return unlinked ? [unlinked] : [];
 }
 
-/** The converter reserves this choice for EFA's Potent Dragonmark. Look up held feats by ID, never by display name. */
-export function pcDragonmarkSources(option: PcCatalogOptionDetail, build: PcBuild): number[] {
-  if (option.kind !== "feat" || !option.choices.some(choice => choice.key === "dragonmark-ability")) return [];
-  return [...new Set(build.features.flatMap(feature => feature.source.catalogId !== option.id && feature.source.catalogId !== undefined
-    && feature.category === "feat" ? [feature.source.catalogId] : []))];
+/**
+ * The converter reserves this choice for a feat that casts with another held feat's ability: a Magic Initiate (AU's Magic
+ * Connoisseur), or the one feat its text names (the Robes, Outlands Envoy, Warlike Familiar). Stored answers use the key.
+ */
+export const PC_INITIATE_ABILITY = "initiate-ability";
+const followsInitiate = (option: PcCatalogOptionDetail) => option.kind === "feat" && option.choices.some(choice => choice.key === PC_INITIATE_ABILITY);
+
+/**
+ * The held feats an option's choices are read against: for EFA's Potent Dragonmark (its reserved choice) every other one,
+ * for a feat that casts with another feat's ability those it links. Look them up by ID, never by display name.
+ */
+export function pcHeldFeatSources(option: PcCatalogOptionDetail, build: PcBuild): number[] {
+  const linked = followsInitiate(option) ? new Set(option.references.map(reference => reference.option.id)) : undefined;
+  if (!linked && (option.kind !== "feat" || !option.choices.some(choice => choice.key === "dragonmark-ability"))) return [];
+  return [...new Set(build.features.flatMap(({ category, source: { catalogId } }) => catalogId !== undefined && catalogId !== option.id
+    && category === "feat" && (!linked || linked.has(catalogId)) ? [catalogId] : []))];
+}
+
+/** The held feats such a feat follows, each with its selected packages and the ability it casts with. */
+function pcFollowedFeats(option: PcCatalogOptionDetail, { build, options }: PcAcquireContext) {
+  if (!followsInitiate(option)) return [];
+  const sources = new Set(pcHeldFeatSources(option, build));
+  return build.features.flatMap(({ source, choices }) => {
+    const held = source.catalogId !== undefined && sources.has(source.catalogId) ? options?.get(source.catalogId) : undefined;
+    if (!held) return [];
+    const selected = pcSelectedBranches(held, choices);
+    return [{ held, selected, ability: castingAbility(held, choices, selectedCastingChoice(held, selected)) }];
+  });
+}
+
+/** The abilities the feats a packageless follower names cast with. Empty while none is held or answered. */
+export const pcFollowedAbilities = (option: PcCatalogOptionDetail, context: PcAcquireContext): Set<PcAbility> =>
+  new Set(pcFollowedFeats(option, context).flatMap(({ ability }) => ability ?? []));
+
+/**
+ * The packages of a feat that follows a Magic Initiate which take their spells from the list of a held one, each with the
+ * abilities those cast with. Undefined for any other option, and while no held one's list is known: every package is open.
+ */
+export function pcInitiatePackages(option: PcCatalogOptionDetail, context: PcAcquireContext): Map<string, Set<PcAbility>> | undefined {
+  const lists = (detail: PcCatalogOptionDetail, open: (branch: PcCatalogBranch | undefined) => boolean) => new Set(detail.choices.flatMap(choice =>
+    choice.kind === "spell" && open(pcChoiceBranch(detail, choice)) ? (choice.filter.classes ?? []).map(name => name.toLowerCase()) : []));
+  const packages = new Map<string, Set<PcAbility>>();
+  for (const { held, selected, ability } of pcFollowedFeats(option, context)) {
+    const known = lists(held, branch => inSelected(selected)({ branch }));
+    for (const { id } of option.metadata.groups?.flatMap(group => group.alternatives) ?? []) {
+      if (![...lists(option, branch => branch?.alternativeId === id)].some(name => known.has(name))) continue;
+      const abilities = packages.get(id) ?? new Set();
+      if (ability) abilities.add(ability);
+      packages.set(id, abilities);
+    }
+  }
+  return packages.size > 0 ? packages : undefined;
 }
 
 export function dragonmarkAbility({ build, options }: PcAcquireContext): PcAbility | undefined {
@@ -249,6 +311,7 @@ export function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGran
   return {
     ...spell, availability: learned ? "learned" : "alwaysPrepared",
     ...(withSlot !== undefined ? { withSlot } : {}),
+    ...(offer.spellGrant?.castLevel ? { castLevel: offer.spellGrant.castLevel } : {}),
     ...(source.classId && offer.ability ? { ability: offer.ability } : {}),
   };
 }
@@ -262,9 +325,11 @@ export function bindSpell(
   if (pool) {
     spell.freeUsePoolId = pool.id;
     if (terms?.kind === "limited") spell.binding = { ...terms, poolId: pool.id, withSlot: spell.withSlot === true };
+    if (terms?.kind === "pactSlot") spell.binding = { ...terms, poolId: pool.id };
     return pcWithSpellPool(build, pool);
   }
   if (terms?.kind === "resource" && entry) spell.binding = { ...terms, classId: entry.id };
+  if (terms?.kind === "atWill") spell.binding = { ...terms, withSlot: spell.withSlot === true };
   if (terms?.kind === "ritual" || terms?.kind === "chain") spell.binding = terms;
   return build;
 }

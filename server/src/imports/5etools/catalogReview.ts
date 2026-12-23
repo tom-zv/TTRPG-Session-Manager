@@ -23,9 +23,10 @@ export interface CatalogReview {
 }
 
 // Live reads sort senses and add local spell IDs. Keep spell names, sources and list order
-// bound to the review, but exclude library links and the GM's independently retained portrait.
+// bound to the review, but exclude library links, the GM's independently retained portrait and the
+// printed lines, which say more about numbers the review already holds.
 export function statBlockHash(block: UpdateEntityRequest): string {
-  const stats = { ...block, imageUrl: undefined, senses: block.senses?.slice().sort() };
+  const stats = { ...block, imageUrl: undefined, printedDetails: undefined, senses: block.senses?.slice().sort() };
   return sha256(JSON.stringify(stats, (key, value: unknown) => {
     if (key === "spellId") return undefined;
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;

@@ -166,7 +166,7 @@ describe("adding an option whose progression pick leaves out its own grant", () 
     choices: [{ kind: "optionalFeature", key: "optionalfeatureProgression-1-*", label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] } }],
   });
 
-  test.each([["GM", true], ["player", false]])("a %s is offered every visible discipline but the granted one, and saves the pick and sends the grant", async (_role, gm) => {
+  test.each([["GM", true], ["player", false]])("a %s is offered every visible discipline but the granted one, and saves the pick and sends both as lines", async (_role, gm) => {
     const user = userEvent.setup();
     const fake = createFakeCatalog({ gm, options: [...catalogOptions(), student, attunement, fangs, gong] });
     const { recorder } = renderSheet(
@@ -188,7 +188,9 @@ describe("adding an option whose progression pick leaves out its own grant", () 
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     const added = recorder.saves[0].build.features.find(feature => feature.source.catalogId === student.id);
     expect(added?.choices).toEqual([{ key: "optionalfeatureProgression-1-*", selections: [expect.objectContaining({ catalogId: fangs.id })] }]);
-    // The grant goes as its acquire line, which the server applies.
-    expect(recorder.saves[0].acquire?.flatMap(request => request.keys)).toEqual([`${student.id}:feature:${attunement.id}`]);
+    // The grant and the pick, which becomes a feature of its own, go as acquire lines the server applies.
+    expect(recorder.saves[0].acquire?.flatMap(request => request.keys)).toEqual([
+      `${student.id}:feature:${attunement.id}`, `${student.id}:feature:choice.optionalfeatureProgression-1-*.${fangs.id}`,
+    ]);
   });
 });

@@ -195,11 +195,10 @@ function BoardChanged({ changed, ended, proceed }: ReturnType<typeof changedEffe
 export function StatusDetails({ board, member, close }: DetailsProps) {
   const { effects, viewer, targets } = board;
   const { instanceId } = member;
-  // A correction can restore an old application revision. Keep the matching board version too.
-  const [reviewed, setReviewed] = useState({ version: targets?.version, effects });
-  const { version } = reviewed;
+  // A correction can restore an old application revision. Keep the board it was read on too.
+  const [reviewed, setReviewed] = useState({ play: targets?.seen.play, effects });
   const [status, setStatus] = useState<"ready" | "sending" | "failed" | "unconfirmed">("ready");
-  const moved = version !== targets?.version || effects?.applications.some(app =>
+  const moved = reviewed.play !== targets?.seen.play || effects?.applications.some(app =>
     reviewed.effects?.applications.find(old => old.id === app.id)?.revision !== app.revision);
   // The viewer's own change arrives before its acknowledgement.
   const stale = moved && status !== "sending";
@@ -207,9 +206,9 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
   const targetable = writable && targets.members.some(m => m.instanceId === instanceId);
   const grave = writable && viewer.isGm && member.inGrave && board.selected?.instanceId === instanceId;
   const submit: Send | undefined = targetable || grave ? async command => {
-    if (version === undefined || moved || status !== "ready" || !targets.actions) return;
+    if (moved || status !== "ready" || !targets.actions) return;
     setStatus("sending");
-    if (await targets.actions.effects.apply(version, command)) close();
+    if (await targets.actions.effects.apply(targets.version, command)) close();
     else setStatus(board.lastSendUnconfirmed() ? "unconfirmed" : "failed");
   } : undefined;
   const send = targetable ? submit : undefined;
@@ -222,7 +221,7 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
   return <div ref={root} tabIndex={-1} className={styles.root}>
     {stale && <BoardChanged {...changedEffects(board, instanceId, reviewed.effects)} proceed={() => {
       root.current?.focus();
-      setReviewed({ version: targets?.version, effects });
+      setReviewed({ play: targets?.seen.play, effects });
       setStatus("ready");
     }} />}
     {(status === "failed" || status === "unconfirmed") && <p role="alert">{status === "failed"

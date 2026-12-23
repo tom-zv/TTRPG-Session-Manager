@@ -45,7 +45,7 @@ test('a PUT on an imported entity saves in place with no flag and marks it edite
   expect(saved.body).toMatchObject({ entity: { hp: 9, source: 'MM', imported: true, locallyEdited: true, origin: 'edited' } });
   expect(await get(id)).toEqual((saved.body as { entity: DnD5eEntityDetails }).entity);
   expect(await summaries()).toEqual([expect.objectContaining({
-    templateId: id, source: 'MM', page: 166, imported: true, locallyEdited: true, origin: 'edited',
+    templateId: id, source: 'MM', imported: true, locallyEdited: true,
   })]);
 });
 

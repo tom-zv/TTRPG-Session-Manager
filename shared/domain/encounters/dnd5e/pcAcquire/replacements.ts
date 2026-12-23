@@ -2,12 +2,12 @@ import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalo
 import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { inSelected, isLinkedChoice } from "./branches.js";
 import { pcChoiceBranch } from "./casting.js";
-import { isPcBuildOriginRef, markOf, ownerFeature, pcKeepsOwnText, pcOriginAt, pcPickedFrom, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
+import { isPcBuildOriginRef, markOf, ownerFeature, pcKeepsOwnText, pcOriginAt, pcPickAncestors, pcPickedFrom, pcTrainingOwnerIds, pcTrainingOwners, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
 import { clampScore, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease } from "./scores.js";
 import { withoutFeature } from "./refresh.js";
 import { pcReconcileTraits } from "./traits.js";
 import { pcParentGrants, replacedMark } from "./lineage.js";
-import { isPcPriorMarkOf, PC_REPLACED_MARK } from "./marks.js";
+import { isPcPriorMarkOf, PC_REPLACED_MARK, pcPickedSpeedMark } from "./marks.js";
 
 // ─── Replacements ─────────────────────────────────────────────────────────────
 
@@ -99,7 +99,7 @@ export function pcWithoutDisplacedBranches(
 /**
  * `state` without these features, held for a pick that is gone, by the normal removal rules (design §1): one the player
  * wrote or changed stays as their own (`pcKeepsOwnText`), any other goes with what only it owned and the features held for
- * its own picks, and each gives back the points it applied.
+ * its own picks, and each gives back the points it applied and the speed it gave.
  */
 export function pcWithoutPickedFeatures(
   state: { build: PcBuild; entity: PcAcquireEntity }, features: readonly PcFeature[], options?: ReadonlyMap<number, PcCatalogOptionDetail>, decrease?: PcScoreDecrease,
@@ -115,9 +115,55 @@ export function pcWithoutPickedFeatures(
       const detail = options?.get(gone.source.catalogId!);
       if (detail) ({ build, entity } = pcReleaseIncreaseMarks({ build, entity }, `feature:${gone.id}`, gone.source, detail, gone.choices, decrease));
     }
-    build = withoutFeature(build, feature.id);
+    const left = withoutFeature(build, feature.id);
+    entity = pcReleasePickedSpeeds(build, { build: left, entity }, options);
+    build = left;
   }
   return { build, entity };
+}
+
+const WALK_MARK = "speed.walk.";
+
+/** The options to read before a speed these features gave may go: every owner's, as any other could name it too. */
+export const pcPickedSpeedOwnerIds = (build: PcBuild, gone: readonly PcFeature[]): number[] =>
+  gone.some(feature => feature.source.applied?.some(mark => mark.startsWith("speed."))) ? pcTrainingOwnerIds(build) : [];
+
+/** The features of `before` that `after` no longer holds, or holds for another option. */
+export const pcGoneFeatures = (before: PcBuild, after: PcBuild): PcFeature[] =>
+  before.features.filter(feature => !after.features.some(entry => entry.id === feature.id && entry.source.catalogId === feature.source.catalogId));
+
+/**
+ * A speed the features gone since `before` gave, by their marks, goes while the sheet still shows it unchanged and no
+ * option the character keeps names that mode. An owner that cannot be read could: the speed stays. The walking speed is never
+ * taken off, only given back (`pcReleasePickedWalk`).
+ */
+export function pcReleasePickedSpeeds(
+  before: PcBuild, { build, entity }: { build: PcBuild; entity: PcAcquireEntity }, options?: ReadonlyMap<number, PcCatalogOptionDetail>,
+): PcAcquireEntity {
+  const gone = pcGoneFeatures(before, build);
+  entity = pcReleasePickedWalk(before, { build, entity }, gone);
+  const marks = new Set(gone.flatMap(feature => feature.source.applied ?? []));
+  const given = Object.entries(entity.speeds).filter(([mode, distance]) => mode !== "walk" && marks.has(pcPickedSpeedMark(mode, distance))).map(([mode]) => mode);
+  if (given.length === 0) return entity;
+  const kept = pcTrainingOwnerIds(build).map(id => options?.get(id));
+  if (kept.some(option => !option)) return entity;
+  const going = given.filter(mode => !kept.some(option => option?.metadata.speeds?.[mode] !== undefined));
+  return going.length === 0 ? entity : { ...entity, speeds: Object.fromEntries(Object.entries(entity.speeds).filter(([mode]) => !going.includes(mode))) };
+}
+
+/**
+ * A walking speed a gone pick gave (Fleet of Foot's 35) goes back, while the sheet still shows it, to what the nearest owner it
+ * was picked in marked as its own: the lineages above it, then the species. Without such a mark, or while another owner
+ * marked the same speed, it stays.
+ */
+function pcReleasePickedWalk(before: PcBuild, { build, entity }: { build: PcBuild; entity: PcAcquireEntity }, gone: readonly PcFeature[]): PcAcquireEntity {
+  const walkOf = (origin: PcOrigin | undefined) => origin?.applied?.find(mark => mark.startsWith(WALK_MARK));
+  const shown = pcPickedSpeedMark("walk", entity.speeds.walk ?? 0);
+  const pick = gone.find(feature => feature.from?.ref.startsWith("feature:") && walkOf(feature.source) === shown);
+  if (!pick || pcTrainingOwners(build).some(({ origin }) => walkOf(origin) === shown)) return entity;
+  const above = pcPickAncestors(before, pick).map(feature => build.features.find(entry => entry.id === feature.id)?.source);
+  const [own] = [...above, build.species].flatMap(origin => walkOf(origin) ?? []);
+  return own === undefined ? entity : { ...entity, speeds: { ...entity.speeds, walk: Number(own.slice(WALK_MARK.length)) } };
 }
 
 /**

@@ -62,6 +62,8 @@ describe("option draft", () => {
         senseEffects: [{ mode: "add", sense: "darkvision", distance: 30 }, { mode: "absolute", sense: "blindsight", distance: 10, conditionNote: "In water" }],
         walkingSpeeds: [{ mode: "fly", restriction: "noMediumOrHeavyArmor" }],
         initiative: "proficiency", jackOfAllTrades: "skills", attunementLimit: 4, arcaneRecovery: true,
+        mediumArmorDexterity: 3, speeds: { swim: 30 }, speedRestrictions: [{ mode: "swim", restriction: "noHeavyArmor" }],
+        speedBonus: { amount: 10, modes: ["walk", "climb"], when: "noHeavyArmor" }, weaponRules: ["monk2024"], unarmedRules: ["monk2024"],
         unarmoredMovementByLevel: [0, 10], consumes: [{ resourceKey: "rune-power", amount: 2 }],
         spellcasting: { ...original.metadata.spellcasting!, bookByLevel: [6, 2], allowLowerBookLevels: true, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }] },
         equipmentSuggestions: [
@@ -79,9 +81,9 @@ describe("option draft", () => {
         ...original.choices,
         { kind: "ability", key: "casting", label: "Casting", context: "spellcasting", count: 1, values: [{ value: "int", label: "Intelligence" }], branch },
         { kind: "spell", key: "mark", label: "Mark", mode: "prepared", count: 1, filter: { levels: [1] }, branch,
-          spellGrant: { groupId: "magic", withSlot: true, terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, per: "spell", recovery: "short" } } },
+          spellGrant: { groupId: "magic", withSlot: true, castLevel: 3, terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, per: "spell", recovery: "short" } } },
         { kind: "spell", key: "gift", label: "Gift", mode: "prepared", count: 1, filter: { levels: [1] }, level: 3,
-          spellGrant: { groupId: "magic", levelBasis: "characterLevel", withSlot: true, daily: { uses: 1, per: "spell", recovery: "long" } } },
+          spellGrant: { groupId: "magic", levelBasis: "characterLevel", withSlot: true, castLevel: 2, daily: { uses: 1, per: "spell", recovery: "long" } } },
         { kind: "ability", key: "save", label: "Resolve", linkedSave: "untrained", count: 1, ceiling: 20, values: [{ value: "wis", label: "Wisdom" }] },
         { kind: "manual", key: "fallback", label: "Training", text: "Name one tool", training: { kind: "tool", count: 1 } },
       ],
@@ -91,6 +93,19 @@ describe("option draft", () => {
     const edited = { ...input, sections };
     expect(validatePcCatalogOption(knownInput(state.draft))).toEqual({ ok: true, value: edited });
     expect(draftToInput(state.draft)).toStrictEqual(edited);
+  });
+
+  test("clearing a speed drops the armor rule on it, so the option saves; the rule on another speed stays", () => {
+    const stored = { ...runeWarden(), metadata: { speeds: { fly: 50, climb: 20 }, speedRestrictions: [
+      { mode: "fly" as const, restriction: "noMediumOrHeavyArmor" as const }, { mode: "climb" as const, restriction: "noHeavyArmor" as const },
+    ] } };
+    const cleared = (speeds?: Record<string, number>) => {
+      const { draft } = reduce(createSheetDraftState(draftOf(stored)), { type: "commit", patch: { speeds } });
+      expect(validatePcCatalogOption(knownInput(draft))).toMatchObject({ ok: true });
+      return draftToInput(draft).metadata;
+    };
+    expect(cleared({ climb: 20 })).toEqual({ speeds: { climb: 20 }, speedRestrictions: [{ mode: "climb", restriction: "noHeavyArmor" }] });
+    expect(cleared(undefined)).toEqual({});
   });
 
   test("metadata the editor does not know survives an edit of another field", () => {

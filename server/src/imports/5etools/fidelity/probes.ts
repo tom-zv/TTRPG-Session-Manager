@@ -133,6 +133,21 @@ const show = (value: unknown): string => value === undefined || value === null |
     : typeof value === "object" ? JSON.stringify(value) : norm(value) || String(value);
 const modifier = (score: number) => Math.floor((score - 10) / 2);
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
+/** The line the reader shows in place of a stat's number, where the book prints more than the number. */
+const printedLine = (out: Json, stat: string) => str(asRecord(out.printed_details)[stat]);
+/** One mode of a printed speed line, without its name and unit: "Fly 30 ft. (hover)" is "30 hover". */
+function printedSpeed(line: string, mode: string): string {
+  const modeOf = (part: string) => /^(?:[A-Z][a-z]+ or )?[A-Z][a-z]+(?= )/.exec(part)?.[0].toLowerCase() ?? "walk";
+  return norm(line.split(/[,;] (?![^(]*\))/).filter(part => modeOf(part).split(" or ").includes(mode))
+    .map(part => part.replace(/^[^\d]*/, "").replace(" ft.", "")).join(", "));
+}
+/** The number that stands before the qualifier in a printed AC: 16 in "11 (16 with barkskin)". */
+function qualifiedAc(out: Json, fragment: string): string | undefined {
+  const line = words(printedLine(out, "ac"));
+  const size = Number(fragment.split(".")[0]);
+  const start = line.findIndex((_word, i) => phrase(line.slice(i, i + size).join(" ")) === fragment);
+  return start < 0 ? undefined : line.slice(0, start).filter(word => /^\d+$/.test(word)).at(-1);
+}
 const tagsOf = (out: Json, type: string) => records(out.tags).filter(tag => tag.tag_type === type).map(tag => str(tag.tag));
 
 const DERIVED: Record<string, (out: Json, arg: string) => string> = {
@@ -151,8 +166,12 @@ const DERIVED: Record<string, (out: Json, arg: string) => string> = {
   versatile: out => norm(`${str(asRecord(asRecord(out.details).damage).versatileDice)} ${str(asRecord(asRecord(out.details).damage).type)}`),
   recharge: out => norm(`${String(asRecord(out.details).rechargeAmount)} ${String(asRecord(out.details).recharge)}`),
   count: (out, path) => String((at(out, path) as unknown[] | undefined)?.length ?? 0),
-  xp: out => `xp ${String(out.xp ?? xpForCr(out.cr as Parameters<typeof xpForCr>[0]) ?? "(none)")}`,
+  xp: out => `xp ${String(/XP (\d+(?:,\d{3})*)/.exec(printedLine(out, "cr"))?.[1].replace(",", "") ?? out.xp ?? xpForCr(out.cr as Parameters<typeof xpForCr>[0]) ?? "(none)")}`,
+  ac: out => norm(printedLine(out, "ac") || out.ac),
+  size: out => norm(printedLine(out, "size") || out.size),
+  speed: (out, mode) => printedSpeed(printedLine(out, "speed"), mode) || show(at(out, `speeds.${mode}`)),
   initiative: out => {
+    if (printedLine(out, "initiative")) return norm(printedLine(out, "initiative"));
     const value = modifier(Number(asRecord(out.ability_scores).dex));
     return norm(`${signed(value)} (${10 + value})`);
   },
@@ -228,6 +247,8 @@ export function evaluate(subject: View, probe: string): string {
   if (op === "v") return show(at(subject.out, arg));
   if (op === "d") return DERIVED[rest[0]](subject.out, rest.slice(1).join(":"));
   if (op === "t") return yes(phrases(subject, arg));
+  // The phrases stand in the line shown in place of this stat's number.
+  if (op === "pl") return yes(rest[1].split("+").every(fragment => hasPhrase(printedLine(subject.out, rest[0]), fragment)));
   if (op === "has") {
     const list = at(subject.out, rest[0]);
     return yes(Array.isArray(list) && list.some(entry => phrase(typeof entry === "object" ? Object.values(asRecord(entry)).join(" ") : entry) === rest[1]));
@@ -363,7 +384,7 @@ export function evaluate(subject: View, probe: string): string {
   if (op === "li") return yes(textBlocks(subject).some(block => block.type === "list" && block.items.length === Number(rest[0])
     && (!rest[1] || hasPhrase(Object.values(block.items[0]).join(" "), rest[1]))));
   // A value followed by whether the words that qualify it are printed anywhere in the record.
-  if (op === "ac") return `${show(subject.out.ac)}${arg ? ` ${phrases(subject, arg) ? "with" : "without"} its qualifier` : ""}`;
+  if (op === "ac") return `${qualifiedAc(subject.out, arg) ?? show(subject.out.ac)}${arg ? ` ${phrases(subject, arg) ? "with" : "without"} its qualifier` : ""}`;
   if (op === "sec") return yes(subject.entries.some(entry => entry.section === arg));
   if (op === "hd") return yes(headings(subject).some(name => hash(name) === arg) || subject.entries.some(entry => hash(norm(entry.name)) === arg));
   if (op === "tl") return yes(tables(subject).some(table => table.rows.length === Number(arg)));

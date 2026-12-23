@@ -23,7 +23,7 @@ describe('entity write validation', () => {
       legendaryActionCount: 128,
       senses: ['x'.repeat(129)],
       traits: [{ name: 'Trait', description: '😀'.repeat(16_384), sortOrder: -32_769 }],
-      actions: [{ name: 'x'.repeat(65), description: 'A custom section.', actionType: 'Villain' }],
+      actions: [{ name: 'x'.repeat(256), description: 'A custom section.', actionType: 'Villain' }],
       conditionImmunities: [{ conditionName: 'frightened', conditionNote: 'x'.repeat(257) }],
       spellcasting: [{
         name: 'Spells',

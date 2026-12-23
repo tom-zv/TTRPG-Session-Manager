@@ -8,7 +8,7 @@ import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCa
 import { EntrySections } from "../../Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
 import {
   ABILITY_KEYS, ABILITY_LABELS, buildEntityInfoLines, buildEntitySections, calcMod,
-  formatCreatureSummary, formatSignedNumber, formatSignedValue, formatSpeeds,
+  formatAc, formatCr, formatCreatureSummary, formatHp, formatInitiative, formatSignedNumber, formatSignedValue, formatSpeedLine,
 } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
 import styles from "./CreatureReader.module.css";
 import cardStyles from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.module.css";
@@ -19,7 +19,7 @@ function emphasize(text: string) {
 }
 
 const primary = ["trait", "action", "bonus action", "reaction"];
-const details = new Set(["Skills", "Senses", "Languages"]);
+const details = new Set(["Skills", "Gear", "Senses", "Languages", "Proficiency Bonus"]);
 
 export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
   const pc = entity.role === "pc";
@@ -30,15 +30,15 @@ export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
         <CreatureMark iconKey={entity.iconKey} affiliation={entity.affiliation ?? entity.role} />
         <div className={styles.title}>
           <h3>{entity.privateLabel || entity.displayName || entity.name}</h3>
-          {!pc && <div>{formatCreatureSummary(entity)}{entity.cr && ` · CR ${entity.cr}`}
+          {!pc && <div>{formatCreatureSummary(entity)}{(entity.cr || entity.printedDetails?.cr) && ` · CR ${formatCr(entity)}`}
             {!!roles?.length && <Tactics key={entity.instanceId} roles={roles} />}</div>}
         </div>
       </header>
       <div className={styles.vitals}>
-        <span>AC <b>{entity.ac}</b></span>
+        <span>AC <b>{formatAc(entity)}</b></span>
         <span>HP <b>{entity.currentHp} / {entity.maxHp}</b>{entity.tempHp > 0 && <em> +{entity.tempHp} temp</em>}</span>
-        {!pc && <span>Speed <b>{formatSpeeds(entity.speeds)}</b></span>}
-        {!pc && <span>Initiative <b>{formatSignedNumber(calcMod(entity.abilityScores.dex))}</b></span>}
+        {!pc && <span>Speed <b>{formatSpeedLine(entity)}</b></span>}
+        {!pc && <span>Initiative <b>{formatInitiative(entity)}</b></span>}
       </div>
       <InspectionConditions />
       {!pc && <StatBlock entity={entity} />}
@@ -58,9 +58,9 @@ export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntity
       </div>
     </header>
     <div className={styles.vitals}>
-      <span>AC <b>{entity.ac}</b></span>
-      <span>HP <b>{entity.hp}</b></span>
-      <span>Speed <b>{formatSpeeds(entity.speeds)}</b></span>
+      <span>AC <b>{formatAc(entity)}</b></span>
+      <span>HP <b>{entity.printedDetails?.hp ?? entity.hp}</b></span>
+      <span>Speed <b>{formatSpeedLine(entity)}</b></span>
       {!!roles?.length && <Tactics key={entity.templateId} roles={roles} inline />}
     </div>
     <StatBlock entity={entity} jumps={false} />
@@ -83,7 +83,7 @@ function StatBlock({ entity, jumps = true }: { entity: DnD5eEntityDetails; jumps
   return (
     <>
       {jumps && <Jumps sections={[...ordered, { key: "details", title: "Details" }]} />}
-      <table aria-label="Abilities and saves">
+      {entity.printedDetails?.abilities ? <div><b>Abilities:</b> {entity.printedDetails.abilities}</div> : <table aria-label="Abilities and saves">
         <thead><tr><th />{abilities.map(({ key }) => <th scope="col" key={key}>{ABILITY_LABELS[key]}</th>)}</tr></thead>
         <tbody>
           {(["score", "mod", "save"] as const).map(row => (
@@ -92,14 +92,15 @@ function StatBlock({ entity, jumps = true }: { entity: DnD5eEntityDetails; jumps
             </tr>
           ))}
         </tbody>
-      </table>
+      </table>}
       {info(false)}
       <SpellLookupStatus />
       <EntrySections entity={entity} sections={ordered} decorate={emphasize} />
       <section data-entry="details">
         <h4 className={cardStyles.sectionTitle}>Details</h4>
+        {entity.printedDetails?.hp && <div><b>Hit Points:</b> {formatHp(entity)}</div>}
         {info(true)}
-        <div><b>Initiative:</b> {formatSignedNumber(calcMod(entity.abilityScores.dex))}</div>
+        <div><b>Initiative:</b> {formatInitiative(entity)}</div>
       </section>
     </>
   );

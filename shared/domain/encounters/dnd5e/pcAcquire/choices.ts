@@ -9,7 +9,8 @@ import {
 import { autoPicked, inSelected, isPcBranchChoice, pcBranchChoices, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
 import { speciesReplaced } from "./lineage.js";
 import { pcIgnoredIncreases } from "./originPackage.js";
-import { dragonmarkAbility, pcDefaultPackage, pcGivenCopy, spellOffered } from "./casting.js";
+import { dragonmarkAbility, PC_INITIATE_ABILITY, pcDefaultPackage, pcFollowedAbilities, pcGivenCopy, pcInitiatePackages, spellOffered } from "./casting.js";
+import { pcFollowedPicks } from "./follows.js";
 import { hasGrantMark, PC_AWARD_MARK } from "./marks.js";
 
 // ─── Asked choices ────────────────────────────────────────────────────────────
@@ -64,12 +65,14 @@ export function pcExpertiseOffers(value: PcCatalogValue, eligible: ReadonlySet<P
 }
 
 /**
- * The packages a held feat may take when the background granted it and names only some (`grantedPackages`), by
- * alternative id. Undefined when the feat came from elsewhere, or the background or its ids cannot be read: it offers
- * every package.
+ * The packages a feat may take, by alternative id: a held one the background granted by naming only some
+ * (`grantedPackages`), and one that follows a Magic Initiate those of the lists the character's hold. Undefined when the
+ * feat came from elsewhere, or what decides it cannot be read: it offers every package.
  */
 export function pcGrantedPackages(option: PcCatalogOptionDetail, context: PcAcquireContext): string[] | undefined {
   if (option.kind !== "feat" || !option.metadata.groups) return undefined;
+  const initiates = pcInitiatePackages(option, context);
+  if (initiates) return [...initiates.keys()];
   const { background } = context.build;
   const owner = pcAcquireOwner(option, context);
   const source = owner && pcOriginAt(context.build, owner);
@@ -77,6 +80,16 @@ export function pcGrantedPackages(option: PcCatalogOptionDetail, context: PcAcqu
   const allowed = context.options?.get(background.catalogId)?.metadata.grantedPackages;
   const named = option.metadata.groups.flatMap(group => group.alternatives.flatMap(({ id }) => allowed?.includes(id) ? [id] : []));
   return named.length > 0 ? named : undefined;
+}
+
+/** The casting abilities a feat that follows another may take, with its chosen package where it has some. Undefined: any of them. */
+export function pcInitiateAbilities(option: PcCatalogOptionDetail, context: PcAcquireContext): ReadonlySet<string> | undefined {
+  const packages = pcInitiatePackages(option, context);
+  const chosen = new Set(selectedBranches(option, context).values());
+  const abilities = option.metadata.groups
+    ? new Set([...packages ?? []].flatMap(([id, held]) => chosen.size === 0 || chosen.has(id) ? [...held] : []))
+    : pcFollowedAbilities(option, context);
+  return abilities.size > 0 ? abilities : undefined;
 }
 
 /**
@@ -109,12 +122,23 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const marks = owner ? pcOriginAt(context.build, owner)?.applied : undefined;
   const ignored = pcIgnoredIncreases(option, context.build, context.options, marks);
   const packages = pcGrantedPackages(option, context);
+  const followed = pcFollowedPicks(option, context.build, ownerFeature(context.build, owner)?.classId ?? context.classId);
   return reached.filter(choice => !ignored?.choice(choice)).map(choice => {
     if (packages && choice.kind === "proficiency" && isPcBranchChoice(choice.key)) {
       const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.key;
       return { ...choice, values: choice.values.filter(({ value }) => packages.includes(value) || value === held) };
     }
+    const target = followed.get(choice.key);
+    if (target && "options" in choice) {
+      const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.catalogId;
+      return { ...choice, options: choice.options.filter(({ id }) => id === target.id || id === held) };
+    }
     if (choice.kind !== "ability") return choice;
+    if (choice.key === PC_INITIATE_ABILITY) {
+      const abilities = pcInitiateAbilities(option, context);
+      const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.key;
+      return abilities ? { ...choice, values: choice.values.filter(({ value }) => abilities.has(value) || value === held) } : choice;
+    }
     const dragonmark = option.kind === "feat" && choice.key === "dragonmark-ability";
     if (!dragonmark && choice.linkedSave !== "untrained") return choice;
     const casting = dragonmark ? dragonmarkAbility(context) : undefined;

@@ -639,6 +639,20 @@ describe("Choosing what Actions and Limited uses show", () => {
     expect(recorder.saves[0].build.attacks.find(attack => attack.id === before?.id)).toEqual({ ...before, name: "Silver Dagger" });
   });
 
+  test("a natural attack of a held feature is a line to read, without an editor, that the player can hide", async () => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, species: { name: "Lizardfolk", applied: ["effect.unarmed=bite6Slashing"] } } });
+    const { recorder } = renderSheet(<PlayTab layout="wide" />, { sheet });
+    const { abilities: { str }, proficiency } = sheet.calculated;
+    const bite = actions().getByRole("button", { name: "Bite" });
+    expect(bite.closest("li")).toHaveTextContent(`+${str.modifier + proficiency}`);
+    expect(bite.closest("li")).toHaveTextContent(/1d6\S* slashing/);
+    await user.click(bite);
+    expect(screen.getByRole("button", { name: "Close Bite" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit attack" })).not.toBeInTheDocument();
+    expect(recorder.saves).toHaveLength(0);
+  });
+
   test("an attack linked to its feature is one action with the feature's uses and text", async () => {
     const user = userEvent.setup();
     const feature = nerisVoss.build.features.find(entry => entry.id === NERIS_IDS.magicalCunning);

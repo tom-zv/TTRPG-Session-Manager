@@ -434,6 +434,17 @@
   background: var(--bg-secondary);
 }
 
+/* A run of rows skipped together when out of view: thousands of rows that each skip themselves make
+   every scroll frame slow. */
+.rowGroup {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--row-count) * 4rem);
+}
+
+.rowGroup > .row {
+  content-visibility: visible;
+}
+
 .row {
   /* Lists hold thousands of rows: skip layout and paint for the ones out of view. The size is a
      two-line row's, until the browser has measured the real one. */

@@ -51,3 +51,8 @@
 50	outside default selection before expansion
 51	expanded item template
 52	wrong display part or nested label
+53	a flag beside a note or value that is shown
+54	used on the character sheet; the option page does not list it
+55	part of a class table, which the option page does not have
+56	no line for it on the option page; the allowed sizes are kept, and some books also print it as a trait
+57	the Monk's Unarmored Movement by level counts in the sheet's speed; the option page has no class table and its text points to that table

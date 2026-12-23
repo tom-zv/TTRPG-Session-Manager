@@ -9,6 +9,7 @@ import {
   type SpellFrequencyGroup,
 } from "./entity.js";
 import { isPlainObject } from "../settings.js";
+import { isPrintedStat, PRINTED_DETAIL_LENGTH, type PrintedDetails } from "./printedDetails.js";
 import { validateEntitySettingsPatch } from "./settings.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import type { CompendiumPlacement } from "../../compendiumScope.js";
@@ -48,7 +49,7 @@ export interface EntityScopeResult {
 }
 
 const NULLABLE_COLUMNS = [
-  "imageUrl", "creatureType", "typeTags", "cr", "hpFormula", "speeds", "saves", "skills",
+  "imageUrl", "creatureType", "typeTags", "cr", "hpFormula", "printedDetails", "speeds", "saves", "skills",
   "passivePerception", "languages", "legendaryHeader",
 ] as const satisfies readonly (keyof DnD5eEntityWrite)[];
 
@@ -102,7 +103,10 @@ export const ENTITY_LIMITS = {
   alignment: 64,
   source: 32,
   sense: 128,
-  entryName: 64,
+  /** A trait or an action. */
+  entryName: 255,
+  /** A spell, and a spellcasting block. */
+  spellName: 64,
   actionType: 64,
   conditionName: 64,
   conditionNote: 256,
@@ -245,6 +249,7 @@ export function validateDnD5eEntityWrite(
   });
 
   const entryName = text(limits.entryName, true);
+  const spellName = text(limits.spellName, true);
   const nonnegativeInt = integer(0, limits.int[1]);
   const maxOrderedRows = limits.smallInt[1] + 1; // Implicit sort orders start at zero.
   const strings = list(text());
@@ -268,7 +273,7 @@ export function validateDnD5eEntityWrite(
     conditionNote: conditionNote(entry, path),
   }));
   const spell = row<SpellEntry>((entry, path) => ({
-    name: entryName(entry.name, `${path}.name`) ?? "",
+    name: spellName(entry.name, `${path}.name`) ?? "",
     source: optional(text(limits.spellSource))(entry.source, `${path}.source`),
     note: optional(text(limits.spellNote))(entry.note, `${path}.note`),
   }));
@@ -304,7 +309,7 @@ export function validateDnD5eEntityWrite(
       .reduce((total, group) => total + group.spells.length, 0);
     if (spellCount > maxOrderedRows) issue(path, `Must have at most ${maxOrderedRows} spells per block.`);
     return {
-      name: entryName(entry.name, `${path}.name`) ?? "",
+      name: spellName(entry.name, `${path}.name`) ?? "",
       displayAs: optional(choice(SPELLCASTING_DISPLAYS))(entry.displayAs, `${path}.displayAs`),
       ability: optional(choice(ABILITIES))(entry.ability, `${path}.ability`),
       saveDc: optional(integer(0, limits.tinyInt[1]))(entry.saveDc, `${path}.saveDc`),
@@ -314,6 +319,22 @@ export function validateDnD5eEntityWrite(
       levels,
       frequencyGroups,
     };
+  });
+
+  const printedLine = text(PRINTED_DETAIL_LENGTH, true);
+  const printedDetails = row<PrintedDetails>((entry, path) => {
+    const lines: PrintedDetails = {};
+    for (const [stat, raw] of Object.entries(entry)) {
+      const statPath = `${path}.${stat}`;
+      if (!isPrintedStat(stat)) {
+        issue(statPath, "Is not a stat with a printed line.");
+        continue;
+      }
+      const line = printedLine(raw, statPath);
+      if (line !== undefined && /<[a-z/!]/i.test(line)) issue(statPath, "Must be plain text, without HTML.");
+      else if (line !== undefined) lines[stat] = line;
+    }
+    return lines;
   });
 
   const read = <T>(key: keyof DnD5eEntityWrite, reader: Reader<T>) => optional(reader)(value[key], key);
@@ -346,6 +367,7 @@ export function validateDnD5eEntityWrite(
     ac: read("ac", nonnegativeInt),
     hp: read("hp", nonnegativeInt),
     hpFormula: nullable("hpFormula", text(limits.hpFormula)),
+    printedDetails: nullable("printedDetails", printedDetails),
     speeds: nullable("speeds", map(nonnegativeInt)),
     size: read("size", term("creatureSize")),
     source: read("source", text(limits.source, true)),

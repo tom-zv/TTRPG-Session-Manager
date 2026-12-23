@@ -1,6 +1,7 @@
 import { effectSlice, projectBoard, replaceEffects, type EffectKeys, type EffectSlice } from "./applicationEvents.js";
 import type { DnD5eEncounterState } from "../encounter.js";
 import type { DnD5eEntityState } from "../entity.js";
+import { replaceSchedule, scheduleOf, scheduleSlice, type ScheduleKeys, type ScheduleSlice } from "./encounterSchedule.js";
 import { retainRosterAllocations } from "./roster.js";
 import { hasRoster } from "./rosterReplay.js";
 
@@ -18,6 +19,7 @@ const memberKeys = new Set<keyof MemberFields>([
 
 export type CombatChange =
   | { scope: "effects"; keys: EffectKeys; before: EffectSlice; after: EffectSlice; nextId: number }
+  | { scope: "schedule"; keys: ScheduleKeys; before: ScheduleSlice; after: ScheduleSlice; nextId: number }
   | { scope: "board"; before: Partial<BoardFields>; after: Partial<BoardFields> }
   | { scope: "entity"; instanceId: number } & (
       | { before: Partial<MemberFields>; after: Partial<MemberFields> }
@@ -56,6 +58,12 @@ function patch<T extends object>(current: T, from: Partial<T>, to: Partial<T>, a
   return true;
 }
 
+/** Whether it changes the GM's private schedule and nothing else. */
+export const isPrivateRestore = ({ steps }: CombatRestore) => {
+  const changes = steps.flat();
+  return changes.length > 0 && changes.every(change => change.scope === "schedule");
+};
+
 /** Apply only server-approved slices, without running the original event handlers.
  * A stale field anywhere rejects the entire restore and leaves the input untouched. */
 export function restoreCombat(state: RestoredState, restore: CombatRestore): RestoredState | null {
@@ -68,6 +76,13 @@ export function restoreCombat(state: RestoredState, restore: CombatRestore): Res
         const { keys, before, after, nextId } = change;
         if (!current || !sameValue(effectSlice(current, keys), undo ? after : before)) return null;
         projectBoard(draft, replaceEffects(current, keys, undo ? before : after, nextId));
+        continue;
+      }
+      if (change.scope === "schedule") {
+        const current = scheduleOf(draft);
+        const { keys, before, after, nextId } = change;
+        if (!sameValue(scheduleSlice(current, keys), undo ? after : before)) return null;
+        draft.schedule = replaceSchedule(current, keys, undo ? before : after, nextId);
         continue;
       }
       if (change.scope === "board") {
@@ -105,6 +120,8 @@ export function restoreCombat(state: RestoredState, restore: CombatRestore): Res
       }
     }
   }
+  // Taking back a schedule edit is another one that players have no part in.
+  if (draft.schedule && isPrivateRestore(restore)) draft.schedule.edits++;
   if (restore.advanceTurn) draft.turnGeneration = (draft.turnGeneration ?? 0) + 1;
   return draft;
 }

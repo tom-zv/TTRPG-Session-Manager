@@ -3,8 +3,10 @@
 // Requests go through the real engine and executor. Only the database is replaced: template
 // authorization, the party list, PC authority and the action store are doubles, and a correction
 // is prepared by `prepareReversalDouble` from the actions this journal has recorded.
+import fc from "fast-check";
 import { STEP_KINDS, PRESETS, resolveStep, type Step } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
+import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -23,6 +25,17 @@ import { planReversal, previewReversal, type ReversalContext, type ReversalPrevi
 
 export const gm = encounterUser();
 export const RUN_ID = "123e4567-e89b-12d3-a456-426614174000";
+
+/** The boards a property runs on. On the second one a member has two turns, the other anywhere from ahead
+ * of its main turn to the tail. */
+export const BOARDS = [
+  { board: "one turn each", secondTurn: false, extra: fc.constant(undefined) },
+  { board: "a second turn", secondTurn: true, extra: fc.integer({ min: -2, max: 22 }) },
+];
+
+/** One seeded sequence of runs in two cases. In one case the runs are 2 s of work alone, which a busy
+ * machine stretches past the 5 s limit. A single number as `path` starts at that run of the sequence. */
+export const halves = (runs: number) => [0, runs / 2].map(first => ({ path: `${first}`, numRuns: runs / 2 }));
 
 /** The text and numbers planted in a combatant that players must never be shown. */
 export const MARKER_NAMES = ["ZZ-hidden-name", "ZZ-private-label", "ZZ-condition", "ZZ-template-103",
@@ -100,6 +113,18 @@ class JournalEngine extends RecordingEncounterEngine {
     super(state, async ids => ids.map(id => combatProfile(id, { role: isPc(id) ? "pc" : "creature" })));
   }
 
+  private copy?: { of: DnD5eEncounterState; board: DnD5eEncounterState };
+
+  /** One copy per accepted operation, shared by every reader. A run reads the board several times per
+   * step, and an accepted operation replaces the engine's board instead of editing it. */
+  override snapshot(): DnD5eEncounterState {
+    if (this.copy?.of !== this.state) this.copy = { of: this.state, board: super.snapshot() };
+    return this.copy.board;
+  }
+
+  /** The properties read the engine's board, never the saved ones. */
+  protected override async persistSnapshot(): Promise<void> {}
+
   protected override async beforeRequest(transaction?: SqlExecutor, executor?: DnD5eRequestExecutor) {
     if (!executor || !transaction) throw new Error("Missing request executor");
     executor.transaction = transaction;
@@ -131,7 +156,11 @@ function startingBoard(markers: boolean): DnD5eEncounterState {
     encounterEntity(4, markers ? { initiative: 7, displayName: "ZZ-reserve-name", privateLabel: "ZZ-reserve-label",
       maxHp: 8888, currentHp: 8881, tempHp: 8883 } : { ...hp, initiative: 7 }),
   ];
-  return normalizeDnD5eEncounterState(encounterState(members));
+  const reminder = (count: number | null, side: "start" | "end", index: number) =>
+    ({ id: index + 1, revision: 1, text: `Reminder ${index}`, round: 1, repeat: true, count, side });
+  return { ...normalizeDnD5eEncounterState(encounterState(members)), schedule: { nextId: 7, due: [], done: [], edits: 0, reminders: [
+    reminder(null, "start", 0), reminder(16, "end", 1), reminder(12, "start", 2), reminder(12, "end", 3),
+    reminder(-1, "start", 4), reminder(null, "end", 5)] } };
 }
 
 export interface PlayOptions {
@@ -143,6 +172,8 @@ export interface PlayOptions {
   allow?: (events: DnD5eEncounterEvent[]) => boolean;
   /** Give the first member a second turn at this count before the run begins. */
   extraTurn?: number;
+  /** Begin with Start, so the first turn is on record too, and with no reminder written. */
+  started?: boolean;
 }
 
 /** Requests that would show the hidden or parked member to players. */
@@ -179,7 +210,11 @@ export async function play(steps: Step[], options: PlayOptions = {}): Promise<Pl
   const journal = new Journal();
   active = journal;
   const names = new Map(options.markers ? [[103, "ZZ-template-103"], [104, "ZZ-template-104"]] : []);
-  const board = startingBoard(Boolean(options.markers));
+  let board = startingBoard(Boolean(options.markers));
+  if (options.started) {
+    board = { ...board, phase: "setup", currentRound: 0, schedule: undefined };
+    DnD5eEventProcessor.applyEvent(board, { type: "startCombat", values: { blanksLast: true } });
+  }
   const engine = new JournalEngine(options.extraTurn === undefined ? board
     : withExtraTurn(rosterState(board), 0, options.extraTurn), journal);
   const profile = (id: number) => combatProfile(id, { role: isPc(id) ? "pc" : "creature", ...(names.has(id) ? { name: names.get(id)! } : {}) });

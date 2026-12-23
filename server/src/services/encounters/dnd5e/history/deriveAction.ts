@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { effectAnchors } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { endings, linked, projectEffects, recipientEffect, timingAnchors } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import { scheduleOf, scheduleSlice } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { buriedKey, buriedTurn, countsOf, passedTurns, previousCount, roundCursor, scheduledBoundaries, type BuriedTurn } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import type { RosterState, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
@@ -16,7 +17,7 @@ import { controlsEntity, isInPlay } from "shared/domain/encounters/dnd5e/view.js
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PreparedDamage } from "../damageRequest.js";
-import { effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
+import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
 import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
 import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
 
@@ -40,10 +41,18 @@ function changedFields<T extends object>(previous: T, next: T, skip: (keyof T)[]
   return Object.keys(before).length || Object.keys(after).length ? { before, after } : null;
 }
 
+/** Entry by entry, so an unrelated reminder never stands in the way of a correction. */
+function scheduleDelta(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange | null {
+  const old = scheduleOf(previous), now = scheduleOf(next);
+  const keys = { reminders: changedIds(old.reminders, now.reminders), due: changedIds(old.due, now.due), done: changedIds(old.done, now.done) };
+  if (!Object.values(keys).some(ids => ids.length) && old.nextId === now.nextId) return null;
+  return { scope: "schedule", keys, before: scheduleSlice(old, keys), after: scheduleSlice(now, keys), nextId: now.nextId };
+}
+
 function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState): ActionChange[] {
   const changes: ActionChange[] = [];
   const effects = previous.effects && next.effects && effectDelta(previous.effects, next.effects);
-  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects"]);
+  const board = changedFields(previous, next, ["id", "system", "version", "entityStates", "turnGeneration", "effects", "schedule"]);
   if (board) changes.push({ scope: "board", ...board });
   const remaining = new Map(next.entityStates.map(entity => [entity.instanceId, entity]));
   for (const [index, before] of previous.entityStates.entries()) {
@@ -60,6 +69,8 @@ function changedSlices(previous: DnD5eEncounterState, next: DnD5eEncounterState)
   }
   for (const [instanceId, after] of remaining) changes.push({ scope: "entity", instanceId, before: null, after });
   if (effects) changes.push({ scope: "effects", ...effects });
+  const schedule = scheduleDelta(previous, next);
+  if (schedule) changes.push(schedule);
   return changes;
 }
 
@@ -450,6 +461,15 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
       // The restore slice contains the complete settings object.
       write.add("settings");
       for (const section of Object.keys(event.values.patch)) write.add(`settings:${section}`);
+      break;
+    case "schedule": {
+      const command = event.values;
+      write.add(command.type === "done" ? `reminderDone:${command.dueId}` : `reminder:${command.id}`);
+      break;
+    }
+    case "remindersDue":
+      // Neither the reminder nor a later Done: the turn can be taken back past an edit or an answer.
+      for (const { id } of event.values.due) write.add(`reminderDue:${id}`);
       break;
     case "markSecondaryPc":
       write.add("secondaryPcIds");

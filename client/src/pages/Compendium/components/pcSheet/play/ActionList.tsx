@@ -97,7 +97,8 @@ type AttackParts = {
   attack: Attack;
   /** The feature this attack belongs to. */
   feature?: PcFeature;
-  onEdit: () => void;
+  /** Absent for an attack the sheet makes from a held feature: the build has nothing to edit. */
+  onEdit?: () => void;
   onOpenInFeatures?: (id: PcFeatureId) => void;
 };
 
@@ -105,6 +106,7 @@ type AttackParts = {
 function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackParts) {
   const { context } = usePcSheetAdapter();
   const close = useCloseSheetPreview();
+  const edit = context.capabilities.editBuild ? onEdit : undefined;
   const facts = [
     ["Roll", rollText(attack)],
     ["Damage", damageText(attack)],
@@ -121,12 +123,12 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
       </dl>
       {attack.notes && <p>{attack.notes}</p>}
       {feature && <FeatureDetail feature={feature} />}
-      {(context.capabilities.editBuild || (feature && onOpenInFeatures)) && (
+      {(edit || (feature && onOpenInFeatures)) && (
         <footer className={styles.featurePreviewFooter}>
           {feature && onOpenInFeatures && (
             <Button size="sm" variant="ghost" onClick={() => { close(); onOpenInFeatures(feature.id); }}>Open in Features</Button>
           )}
-          {context.capabilities.editBuild && <Button size="sm" variant="ghost" onClick={() => { close(); onEdit(); }}>Edit attack</Button>}
+          {edit && <Button size="sm" variant="ghost" onClick={() => { close(); edit(); }}>Edit attack</Button>}
         </footer>
       )}
     </article>
@@ -224,7 +226,8 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
       {spell.level > 0 && !inGrave && (
         <div className={styles.actionSide}>
           {pool && pool.current > 0 && payable && <span className={`${styles.actionMeta} ${gm ? styles.freeUses : ""}`}>
-            {spell.binding?.kind === "resource" ? `${pool.label} × ${spell.binding.amount} · ${pool.unlimited ? UNLIMITED_USES.toLowerCase() : `${pool.current} left`}` : `${pool.unlimited ? UNLIMITED_USES : pool.current} free`}
+            {spell.binding?.kind === "resource" ? `${pool.label} × ${spell.binding.amount} · ${pool.unlimited ? UNLIMITED_USES.toLowerCase() : `${pool.current} left`}`
+              : `${pool.unlimited ? UNLIMITED_USES : pool.current} ${spell.binding?.kind === "pactSlot" ? "left" : "free"}`}
           </span>}
           {spent ? <NoSlots id={spentId} level={spell.level} />
             : !payable && <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>}
@@ -336,7 +339,8 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners }: ActionList
 
   const row = (entry: ActionEntry) => {
     switch (entry.kind) {
-      case "attack":
+      case "attack": {
+        const own = sheet.build.attacks.find(attack => attack.id === entry.attack.id);
         return (
           <AttackRow
             key={entry.key}
@@ -345,9 +349,10 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners }: ActionList
             feature={entry.feature}
             onOpenInFeatures={onOpenInFeatures}
             onCast={onCast}
-            onEdit={() => setEditing(sheet.build.attacks.find(attack => attack.id === entry.attack.id) ?? null)}
+            onEdit={own && (() => setEditing(own))}
           />
         );
+      }
       case "spell":
         return <SpellRow key={entry.key} spell={entry.spell} onCast={onCast} />;
       case "feature":

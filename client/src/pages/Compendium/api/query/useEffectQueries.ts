@@ -1,13 +1,17 @@
-import type { EffectChoiceInput } from "shared/DTO/effects/library.js";
+import type { EffectChoiceInput, EffectSourceKind } from "shared/DTO/effects/library.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
-import { listEffectSuggestions, listEffects, readEffect, readEffectChoice, writeEffectChoice, writeEffect, type EffectWrite } from "../effectApi.js";
+import { listEffectRows, listEffectSuggestions, listEffects, listLinkedEffects, readEffect, readEffectChoice, writeEffectChoice, writeEffect, type EffectWrite } from "../effectApi.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 
 export const EFFECT_KEYS = {
   all: ["compendium", "dnd5e", "effects"] as const,
   scope: (viewer: ItemViewer) => [...EFFECT_KEYS.all, ITEM_KEYS.scopeSegment(viewer)] as const,
+  /** Every effect with its rules, for the encounter screens. */
   list: (viewer: ItemViewer) => [...EFFECT_KEYS.scope(viewer), "list"] as const,
+  /** The Compendium's list. */
+  rows: (viewer: ItemViewer) => [...EFFECT_KEYS.scope(viewer), "rows"] as const,
+  linked: (viewer: ItemViewer, kind: EffectSourceKind, id: number) => [...EFFECT_KEYS.scope(viewer), "linked", kind, id] as const,
   detail: (viewer: ItemViewer, id: number | null) => [...EFFECT_KEYS.scope(viewer), "detail", id] as const,
 };
 
@@ -24,6 +28,20 @@ export const useEffects = (viewer: ItemViewer, { reuse = false }: { reuse?: bool
   queryFn: ({ signal }) => listEffects(viewer.campaignId, signal),
 });
 
+export const useEffectRows = (viewer: ItemViewer) => useQuery({
+  ...recheck,
+  queryKey: EFFECT_KEYS.rows(viewer),
+  queryFn: ({ signal }) => listEffectRows(viewer.campaignId, signal),
+});
+
+export const useLinkedEffects = (viewer: ItemViewer, kind: EffectSourceKind, id: number) => useQuery({
+  ...recheck,
+  queryKey: EFFECT_KEYS.linked(viewer, kind, id),
+  queryFn: ({ signal }) => listLinkedEffects(viewer.campaignId, kind, id, signal),
+});
+
+const LIST_READS: readonly unknown[] = ["list", "rows", "linked"];
+
 export function useEffectDetail(viewer: ItemViewer, id: number | null) {
   const client = useQueryClient();
   return useQuery({
@@ -35,7 +53,10 @@ export function useEffectDetail(viewer: ItemViewer, id: number | null) {
         return await readEffect(viewer.campaignId, id!, signal);
       } catch (error) {
         // A revoked share can still be in the mounted list. Refresh before offering Back.
-        if (!signal.aborted) await client.invalidateQueries({ queryKey: EFFECT_KEYS.list(viewer) });
+        if (!signal.aborted) {
+          await Promise.all([EFFECT_KEYS.rows(viewer), EFFECT_KEYS.list(viewer)].map(queryKey =>
+            client.invalidateQueries({ queryKey })));
+        }
         throw error;
       }
     },
@@ -53,7 +74,7 @@ export function useEffectWrite(viewer: ItemViewer) {
       pending?.finish();
       // A list read still in flight began before this write. Without cached rows, invalidation would
       // reuse that read and trust its stale answer, so cancel it and let the refetch start fresh.
-      await client.cancelQueries({ queryKey: EFFECT_KEYS.all, predicate: query => query.queryKey.at(-1) === "list" });
+      await client.cancelQueries({ queryKey: EFFECT_KEYS.all, predicate: query => LIST_READS.includes(query.queryKey[EFFECT_KEYS.all.length + 1]) });
       // A share, edit or removal may change several campaigns. Never install a write response.
       await client.invalidateQueries({ queryKey: EFFECT_KEYS.all });
     },

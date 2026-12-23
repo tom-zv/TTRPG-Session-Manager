@@ -5,6 +5,9 @@ import { render5eToolsText } from "./text-renderer.js";
 
 // Lines a stat block prints outside its traits that no stored field holds.
 
+/** The trait that holds what a shapeshifter's form says in place of numbers. */
+export const FORM_RULES = "Form Rules";
+
 type RuleTrait = Pick<EntityTraitDB, "name" | "description">;
 
 /** Printed defenses that name no damage type, by the upstream list they stand in. */
@@ -46,7 +49,7 @@ function formRules(monster: FiveEToolsMonster): RuleTrait[] {
   const hp = isRecord(monster.hp) && monster.hp.isTemporary === true ? special(monster.hp) : undefined;
   const type = asString(monster.typeNote)?.replace(/^\((.*)\)$/, "$1");
   const lines = [type, hp && `Temporary Hit Points: ${hp}`, ...scores].filter((line): line is string => Boolean(line));
-  return lines.length > 0 ? [{ name: "Form Rules", description: lines.map(line => sentence(render5eToolsText(line))).join(" ") }] : [];
+  return lines.length > 0 ? [{ name: FORM_RULES, description: lines.map(line => sentence(render5eToolsText(line))).join(" ") }] : [];
 }
 
 const sentence = (text: string) => {

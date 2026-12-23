@@ -1,0 +1,111 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { beforeEach, expect, test } from "vitest";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcClassId, PcFeatureId, PcSheet } from "shared/DTO/pcSheets/types.js";
+import { pcBuildOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { usePcSheetAdapter } from "../adapter.js";
+import { PcCatalogAdapterContext } from "../catalogAdapter.js";
+import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
+import { emptyCaster, reprojectSheet } from "../testSupport/fixtures.js";
+import { acquireAsServer } from "../testSupport/realShapes.js";
+import { renderSheet, saveLocally } from "../testSupport/renderSheet.js";
+import { NO_ANSWERS, previewAcquire, type AcquireAnswers } from "./acquireDraft.js";
+import { useFeatureEditing } from "./FeatureEditing.js";
+
+beforeEach(() => {
+  installMatchMedia(1280);
+  installLayoutApis();
+});
+
+// Storm Soul's environment is the one saved in Storm Aura: one question for both.
+const ID = "barbarian" as PcClassId;
+const option = (id: number, name: string, level: number | undefined, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail => ({
+  id, kind: "classFeature", name, source: "IRONVALE", origin: "homebrew", ...(level === undefined ? {} : { level }), sections: [{ text: `${name} rules.` }], metadata: {}, choices: [], references: [], ...patch,
+});
+const list = (targets: PcCatalogOptionDetail[]) => [{ key: "storm", label: "Choose an environment", kind: "catalog" as const, count: 1, options: targets }];
+const [desert3, tundra3] = [option(1, "Desert", 3), option(2, "Tundra", 3)];
+const [desert6, tundra6] = [["fire", 3, "Desert"], ["cold", 4, "Tundra"]].map(([value, id, name]) =>
+  option(id as number, name as string, 6, { metadata: { defenses: [{ category: "resistances", value: value as string }] } }));
+const bareAura = option(10, "Storm Aura", 3, { choices: list([desert3, tundra3]) });
+const soul = option(11, "Storm Soul", 6, { choices: list([desert6, tundra6]), references: [{ relation: "mention", option: bareAura }] });
+const aura = { ...bareAura, references: [{ relation: "mention" as const, option: soul }] };
+const barbarian = option(12, "Barbarian", undefined, { kind: "class", references: [{ relation: "progression", option: aura, level: 3 }, { relation: "progression", option: soul, level: 6 }] });
+const options = new Map([barbarian, aura, soul, desert3, tundra3, desert6, tundra6].map(entry => [entry.id, entry]));
+const catalog = { options, failed: new Set<number>() };
+
+const base: PcBuild = {
+  ...emptyCaster.build, classes: [{ id: ID, origin: pcBuildOrigin(barbarian), level: 6, hitDie: 12 }], startingClassId: ID, features: [], spellSources: [],
+  levels: [1, 2, 3, 4, 5, 6].map(level => ({ level, classId: ID, spells: [] })),
+};
+const item = { optionId: barbarian.id, classId: ID };
+const node = (feature: PcCatalogOptionDetail) => `${barbarian.id}@${ID}>${barbarian.id}:feature:${feature.id}`;
+const inDesert: AcquireAnswers = { ticks: {}, choices: { [node(aura)]: { storm: { picks: [{ key: "1", label: "Desert", catalogId: desert3.id }], dirty: true } } } };
+const preview = (answers: AcquireAnswers) => previewAcquire({ build: base, entity: emptyCaster.entity }, [item], answers, catalog);
+const asked = (answers: AcquireAnswers, feature: PcCatalogOptionDetail) => preview(answers).nodes.find(entry => entry.id === node(feature))?.choices.map(choice => choice.key);
+const environments = (build: PcBuild) => build.features.filter(feature => feature.from).map(feature => [feature.name, feature.source.catalogId]);
+const taken = () => acquireAsServer(base, emptyCaster.entity, preview(inDesert).requests, options);
+
+test("a level that brings both asks the environment once, in Storm Aura", () => {
+  expect([asked(NO_ANSWERS, aura), asked(NO_ANSWERS, soul)]).toEqual([["storm"], ["storm"]]);
+  expect(asked(inDesert, soul)).toEqual([]);
+  expect(environments(preview(inDesert).build)).toEqual([["Desert", desert3.id], ["Desert", desert6.id]]);
+  expect(environments(taken())).toEqual([["Desert", desert3.id], ["Desert", desert6.id]]);
+});
+
+/** Opens Edit choices on a held feature, picks a choice and saves: what the save sends and leaves. */
+async function edit(build: PcBuild, name: string, press: RegExp, read: ReadonlyMap<number, PcCatalogOptionDetail> = options) {
+  const user = userEvent.setup();
+  function Controls() {
+    const { sheet } = usePcSheetAdapter();
+    const { choices, panel } = useFeatureEditing(sheet.build.features.find(feature => feature.name === name)!, () => {});
+    return <>{choices}{panel}</>;
+  }
+  const stored: { sheet?: PcSheet } = {};
+  const { recorder } = renderSheet(
+    <PcCatalogAdapterContext.Provider value={createFakeCatalog({ gm: true, options: [...read.values()] }).adapter}><Controls /></PcCatalogAdapterContext.Provider>,
+    { sheet: reprojectSheet(emptyCaster, { build }), saveBuild: (change, current) => {
+      const outcome = saveLocally(current, { ...change, build: acquireAsServer(change.build, current.entity, change.acquire ?? [], read, current.build) });
+      if (outcome.kind === "ok") stored.sheet = outcome.sheet;
+      return outcome;
+    } },
+  );
+  await user.click(await screen.findByRole("button", { name: "Edit choices" }));
+  const form = within(screen.getByRole("form", { name: `Edit choices for ${name}` }));
+  await user.click(form.getByRole("button", { name: press }));
+  await user.click(form.getByRole("button", { name: "Save choices" }));
+  await waitFor(() => expect(recorder.saves).toHaveLength(1));
+  return { acquire: recorder.saves[0].acquire, build: stored.sheet!.build };
+}
+
+test("changing Storm Aura in Features sends Storm Soul's new environment with it", async () => {
+  const { acquire, build } = await edit(taken(), "Storm Aura", /^Tundra/);
+  expect(acquire?.map(request => request.keys)).toEqual([
+    [`${aura.id}:feature:choice.storm.${tundra3.id}`], [`${soul.id}:feature:choice.storm.${tundra6.id}`], [expect.stringContaining("cold")],
+  ]);
+  expect(environments(build)).toEqual([["Tundra", tundra3.id], ["Tundra", tundra6.id]]);
+});
+
+test("a Storm Soul hidden from players is not sent when a GM changes Storm Aura", async () => {
+  const seen = new Map([...options, [soul.id, { ...soul, placement: { campaignId: 1, hidden: true } }]]);
+  const { acquire, build } = await edit(taken(), "Storm Aura", /^Tundra/, seen);
+  expect(acquire?.map(request => request.optionId)).toEqual([aura.id]);
+  expect(environments(build)).toEqual([["Desert", desert6.id], ["Tundra", tundra3.id]]);
+});
+
+test("changing only a feature's casting ability is sent, and reaches its spells", async () => {
+  const shaper = option(20, "Rune Shaper", undefined, { kind: "feat", metadata: { spellGroups: [{ id: "runes", label: "Runes", abilityChoiceKey: "ability" }],
+    spellSuggestions: [{ name: "Comprehend Languages", source: "PHB", mode: "innate", spellGrant: { groupId: "runes" } }] },
+  choices: [{ key: "ability", label: "Spellcasting ability", kind: "ability", context: "spellcasting", count: 1, values: [{ value: "wis", label: "Wisdom" }, { value: "int", label: "Intelligence" }] }] });
+  const read = new Map([...options, [shaper.id, shaper]]);
+  const id = "shaper" as PcFeatureId;
+  const holding = { ...base, features: [{ id, name: shaper.name, category: "feat" as const, source: { name: shaper.name, catalogId: shaper.id }, choices: [], paragraphs: [] }] };
+  const picked = previewAcquire({ build: holding, entity: emptyCaster.entity }, [{ optionId: shaper.id, featureId: id }],
+    { ticks: {}, choices: { [`${shaper.id}@${id}`]: { ability: { picks: [{ key: "wis", label: "Wisdom" }], dirty: true } } } }, { options: read, failed: new Set() });
+  const held = acquireAsServer(holding, emptyCaster.entity, picked.requests, read);
+  expect(held.spellSources.map(source => source.ability)).toEqual(["wis"]);
+  const { acquire, build } = await edit(held, "Rune Shaper", /^Intelligence/, read);
+  expect(acquire).toEqual([expect.objectContaining({ optionId: shaper.id, keys: [], selections: [expect.objectContaining({ key: "ability" })] })]);
+  expect(build.spellSources.map(source => source.ability)).toEqual(["int"]);
+});

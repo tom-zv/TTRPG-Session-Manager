@@ -40,7 +40,6 @@ const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   size: entity.size,
   featuredNpc: entity.role === "npc" && entity.settings?.compendium?.featured === true,
   source: entity.source,
-  page: entity.page,
   imported: entity.imported,
   locallyEdited: entity.locallyEdited,
 });
@@ -55,8 +54,8 @@ const owlbear = template(15, "Owlbear", {
   cr: "3", source: "MM", page: 249, imported: true, creatureType: "monstrosity", size: "large", hp: 59,
   actions: [{ name: "Beak", description: "Melee attack.", actionType: "action" }],
 });
-// Stored before the write contract limited entry names to 64 characters.
-const legacy = template(16, "Ogre", { traits: [{ name: "x".repeat(70), description: "Old text." }] });
+// Stored before the write contract limited entry names to 255 characters.
+const legacy = template(16, "Ogre", { traits: [{ name: "x".repeat(260), description: "Old text." }] });
 
 const gm = testUser({ id: 1, username: "gm", isGm: true });
 
@@ -400,9 +399,9 @@ describe("validation", () => {
     expect(await details().findByRole("alert")).toHaveTextContent("Not saved. Fix 1 issue first.");
     expect(requests.puts).toEqual([]);
     // The first issue's editor opens at once; the list stays for the others.
-    expect(details().getByRole("textbox", { name: /^Name of x{70}, Traits$/ })).toHaveFocus();
+    expect(details().getByRole("textbox", { name: /^Name of x{260}, Traits$/ })).toHaveFocus();
     const issues = within(details().getByRole("list", { name: "Issues" }));
-    expect(issues.getByRole("button", { name: /^Traits: x{70}: Must have at most 64 characters\.$/ })).toBeVisible();
+    expect(issues.getByRole("button", { name: /^Traits: x{260}: Must have at most 255 characters\.$/ })).toBeVisible();
     expect(toolbar().getByRole("button", { name: "1 issue" })).toHaveAttribute("aria-expanded", "true");
   });
 
@@ -440,8 +439,8 @@ describe("the order of a save", () => {
     render(`/compendium?entity=${legacy.templateId}`);
     await startEditing(user, "Ogre");
     // Fix the stored trait name, so the first Save passes the validator and fails at the server.
-    await user.click(details().getByRole("button", { name: /^Edit Name of x{70}, Traits$/ }));
-    await replaceText(user, details().getByRole("textbox", { name: /^Name of x{70}, Traits$/ }), "Short");
+    await user.click(details().getByRole("button", { name: /^Edit Name of x{260}, Traits$/ }));
+    await replaceText(user, details().getByRole("textbox", { name: /^Name of x{260}, Traits$/ }), "Short");
     await user.click(toolbar().getByRole("button", { name: "Save" }));
     expect(await details().findByRole("alert")).toHaveTextContent("Server down");
 

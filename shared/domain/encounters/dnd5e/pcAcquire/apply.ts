@@ -12,7 +12,7 @@ import { bindSpell, castingAbility, castsWithClass, grantedSpell, ownSource, pcC
 import { pcChoiceDefinition, selectedBranches } from "./branches.js";
 import { pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcTrainingMark, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
+import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcPickedSpeedMark, pcTrainingMark, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
 import { pcReconcileTraits, recordTrait } from "./traits.js";
 import { joinSharedPools, linkCosts, pcManualClassPool, pcWithFeatureMarks, withoutLostPoolLinks } from "./pools.js";
 import { pcSpeciesLineageIds, speciesLineage } from "./lineage.js";
@@ -144,6 +144,9 @@ export function applyAcquireLines(
             const kept = (origin.applied ?? []).filter(entry => !entry.startsWith("speed.walk."));
             return { ...origin, applied: [...kept, mark] };
           });
+        } else if (owner && apply.mode !== "walk" && ownerFeature(build, owner)?.from?.ref.startsWith("feature:")) {
+          const mark = pcPickedSpeedMark(apply.mode, apply.distance);
+          build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [...(origin.applied ?? []).filter(entry => entry !== mark), mark] }));
         }
         break;
       case "defense":
@@ -278,7 +281,7 @@ export function applyAcquireLines(
     const ids = pcSpeciesLineageIds(option, build, selections);
     const before = held ? pcSpeciesLineageIds(option, held) : undefined;
     const changed = !before || before.length !== ids.length || before.some((id, at) => id !== ids[at]);
-    const lineage = speciesLineage(option, build, selections, new Map([...context.options ?? [], ...data.options]));
+    const lineage = speciesLineage(option, { build, selections, options: new Map([...context.options ?? [], ...data.options]) });
     const offered = !held && lines.some(line => line.apply?.kind === "abilityIncrease" && line.apply.mark.startsWith("fixed."));
     if (changed && lineage.known) ({ build, entity } = pcWithLineageReplacement({ build, entity }, option, lineage.details, offered));
   }

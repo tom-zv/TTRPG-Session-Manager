@@ -2,7 +2,7 @@ import { localEffectCandidate, type EffectSourceKind } from "../../../DTO/effect
 import type { EffectContext, EffectSource } from "../../../DTO/effects/types.js";
 import type { PcClass, PcClassId, PcSheet, PcSpellId } from "../../../DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "../../encounters/dnd5e/entity.js";
-import { pcTrainingOwners, type PcTrainingOwner } from "../../encounters/dnd5e/pcAcquire/origins.js";
+import { pcPickAncestors, pcTrainingOwners, type PcTrainingOwner } from "../../encounters/dnd5e/pcAcquire/origins.js";
 import { PC_AWARD_MARK } from "../../encounters/dnd5e/pcAcquire/marks.js";
 import { classCasting } from "../../encounters/dnd5e/pcClassRules.js";
 import { itemBonuses, itemBonusTotal } from "../../encounters/dnd5e/pcItemEffects.js";
@@ -93,9 +93,13 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
   }
 
   const bonus = itemBonusTotal(itemBonuses(calculated.itemModifiers, "spellDc"));
+  const heldPicks = new Set(build.features.flatMap(({ from, source }) => from && source.catalogId !== undefined ? [`${from.ref} ${from.choice} ${source.catalogId}`] : []));
   for (const { ref, origin, classId, featureId, selections } of owners) {
     if (!visibleOwner(ref)) continue;
-    const classAbility = classId ? classAbilities.get(classId) : undefined;
+    const feature = featureId && features.get(featureId);
+    // A pick without a class of its own casts as the feature it was picked in did (Eldritch Adept's invocation).
+    const casterId = classId ?? (feature && feature.from ? pcPickAncestors(build, feature).find(entry => entry.classId)?.classId : undefined);
+    const classAbility = casterId ? classAbilities.get(casterId) : undefined;
     const direct = visibleSources.filter(source => featureId ? source.featureId === featureId
       : source.origin.catalogId === origin.catalogId);
     const sources = direct.length || !classId ? direct : visibleSources.filter(source =>
@@ -106,7 +110,8 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
       const dc = source?.dcOverride ?? (ability && 8 + calculated.proficiency + calculated.abilities[ability].modifier + bonus);
       grant(actor, "option", origin.catalogId, { ability, dc });
       for (const choice of selections) {
-        for (const pick of choice.selections) grant(actor, "option", pick.catalogId, { ability, dc });
+        // A pick held as its own feature grants its effect itself, with its own casting.
+        for (const pick of choice.selections) if (!heldPicks.has(`${ref} ${choice.key} ${pick.catalogId}`)) grant(actor, "option", pick.catalogId, { ability, dc });
       }
     }
   }

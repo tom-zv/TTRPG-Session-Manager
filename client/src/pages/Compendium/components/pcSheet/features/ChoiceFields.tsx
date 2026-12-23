@@ -1,12 +1,12 @@
 import { useContext, useState } from "react";
 import type { PcAcquireContext } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
-import { pcChoiceBranch, pcDragonmarkSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcChoiceBranch, pcHeldFeatSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcAcquireChoices, pcOpenSubstitutes, pcSubstitutesForReview } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcHoldsTraining, pcTypedAnswer, pcTypedLines, pcTypedMessage } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { PcSheetAdapterContext } from "../adapter.js";
-import { choiceEligibility } from "../build/choiceDecisions.js";
+import { choiceEligibility, takenVariants } from "../build/choiceDecisions.js";
 import type { AcquireNode } from "./acquireDraft.js";
 import { eligibilityDraft, usePcCatalogAdapter } from "../catalogAdapter.js";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
@@ -162,7 +162,7 @@ export function ChoiceFields({ node, proposed, definitions: listed, value, onCha
   const catalog = usePcCatalogAdapter();
   const [initial] = useState(value);
   // Feature editors receive the raw definitions. A held answer stays selectable when editing its own award.
-  const sources = owner && sheet ? pcDragonmarkSources(owner, sheet.build) : [];
+  const sources = owner && sheet ? pcHeldFeatSources(owner, sheet.build) : [];
   const details = catalog?.useDetails(sources);
   // The owner is the saved copy of the feature being edited: a new copy, or a plan's own choices, were asked by the preview (09-R4).
   const asked = owner && sheet && feature && !node
@@ -226,6 +226,7 @@ export function ChoiceFields({ node, proposed, definitions: listed, value, onCha
               scores={scores}
               owner={owner}
               eligibility={context && (node ? choiceEligibility(context, node, definition) : eligibilityDraft(context))}
+              taken={context && node && takenVariants(context, node, definition)}
               // A kept pick whose trigger is gone is left as it is until the trigger returns (policy 1): no replacement.
               disabled={asked.review.includes(definition.key)}
               // The chooser leaves the choice's own picks out of what reads as held, so a saved pick being changed stays pickable

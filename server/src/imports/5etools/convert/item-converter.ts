@@ -19,7 +19,7 @@ import {
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks } from "./text-renderer.js";
-import { reviewedPassives, reviewedSpells, reviewSpell } from "./item-effect-exceptions.js";
+import { reviewedPassives, reviewedSpells, reviewSpell, wornSpeeds } from "./item-effect-exceptions.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
 import { printedFacts, propertyDetail, type ItemBundle } from "./item-facts.js";
@@ -856,10 +856,11 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
     }
   }
 
-  // This ring needs only equipment. Other fixed speeds need activation or both flags.
-  if (key === "named:ring of swimming|xdmg" && isRecord(record.modifySpeed) && isRecord(record.modifySpeed.static)) {
-    const swim = asNumber(record.modifySpeed.static.swim);
-    if (swim !== undefined) effects.push({ kind: "speed", mode: "swim", value: swim });
+  if (wornSpeeds.has(key) && isRecord(record.modifySpeed) && isRecord(record.modifySpeed.static)) {
+    for (const [mode, speed] of Object.entries(record.modifySpeed.static)) {
+      const value = asNumber(speed);
+      if (value !== undefined) effects.push({ kind: "speed", mode, value });
+    }
   }
 
   if (isRecord(record.attachedSpells)) {

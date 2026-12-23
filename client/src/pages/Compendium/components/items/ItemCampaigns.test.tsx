@@ -8,7 +8,7 @@ import type { Item, ItemInput, ItemListResult, ItemRef, ItemSummary } from "shar
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
@@ -95,7 +95,7 @@ function serveCatalog(items: Item[], options: { hiddenIn?: Record<number, number
   let nextId = 100;
 
   server.use(
-    http.get("/api/dnd5e/items", async ({ request }) => {
+    http.get(ITEM_LISTS, async ({ request }) => {
       const campaignId = campaignOf(request.url);
       record("LIST", request.url);
       if (campaignId !== null) await state.holdList.get(campaignId);

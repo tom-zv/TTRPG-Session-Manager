@@ -466,7 +466,11 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "text": "You can use your Dexterity modifier instead of your Strength modifier for the attack and damage rolls of your Unarmed Strikes and Monk weapons. In addition, when you use the Grapple or Shove option of your Unarmed Strike, you can use your Dexterity modifier instead of your Strength modifier to determine the save DC."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "weaponRules": [
+    "monk2024"
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -722,7 +726,11 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "text": "You can roll 1d6 in place of the normal damage of your Unarmed Strike or Monk weapons. This die changes as you gain Monk levels, as shown in the Martial Arts column of the Monk Features table."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "unarmedRules": [
+    "monk2024"
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -767,7 +775,14 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "text": "You gain the following benefits while you are unarmed or wielding only Monk weapons and you aren't wearing armor or wielding a {@item Shield|XPHB}."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "weaponRules": [
+    "monk2024"
+   ],
+   "unarmedRules": [
+    "monk2024"
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -3016,7 +3031,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
        "recovery": "long"
       },
       "groupId": "spells-1",
-      "withSlot": false,
+      "withSlot": true,
       "levelBasis": "characterLevel"
      }
     },
@@ -3032,7 +3047,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
        "recovery": "long"
       },
       "groupId": "spells-1",
-      "withSlot": false,
+      "withSlot": true,
       "levelBasis": "characterLevel"
      }
     }
@@ -3138,7 +3153,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
        "recovery": "long"
       },
       "groupId": "spells-1",
-      "withSlot": false,
+      "withSlot": true,
       "levelBasis": "characterLevel"
      }
     },
@@ -3154,7 +3169,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
        "recovery": "long"
       },
       "groupId": "spells-1",
-      "withSlot": false,
+      "withSlot": true,
       "levelBasis": "characterLevel"
      }
     }
@@ -3293,7 +3308,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
        "recovery": "long"
       },
       "groupId": "spells-1",
-      "withSlot": false,
+      "withSlot": true,
       "levelBasis": "characterLevel"
      }
     },
@@ -3309,7 +3324,7 @@ export const REAL_OPTIONS: PcRealOption[] = [
        "recovery": "long"
       },
       "groupId": "spells-1",
-      "withSlot": false,
+      "withSlot": true,
       "levelBasis": "characterLevel"
      }
     }
@@ -5494,6 +5509,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "name": "Martial Arts",
       "page": 101,
       "applied": [
+       "effect.weapon=monk2024",
+       "effect.unarmed=monk2024",
        "award.class:class-1"
       ],
       "catalogId": 9012,

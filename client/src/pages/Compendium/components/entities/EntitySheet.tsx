@@ -8,11 +8,14 @@ import {
   buildEntityInfoLines,
   buildEntitySections,
   calcMod,
+  formatAc,
+  formatCr,
   formatCreatureSummary,
   formatHp,
+  formatInitiative,
   formatSignedNumber,
   formatSignedValue,
-  formatSpeeds,
+  formatSpeedLine,
   type AbilityKey,
   type EntityCardEntry,
   type EntityInfoLine,
@@ -62,16 +65,18 @@ const ROLE_LABELS: Record<DnD5eEntityDetails["role"], string> = { pc: "Player ch
 const SPELLCASTING_ONLY: readonly EntityCardEntry["kind"][] = ["spellcasting"];
 const WITHOUT_SPELLCASTING: readonly EntityCardEntry["kind"][] = ["trait", "action"];
 
-/** The stat block's label/value lines in sheet order, each with its editor and its live fields. */
-const INFO_EDITORS: ReadonlyArray<{ label: string; id: string; editor: React.ReactNode; live?: React.ReactNode }> = [
+/** The stat block's label/value lines in sheet order, each with its editor and its live fields. A printed line without a field is only read. */
+const INFO_EDITORS: ReadonlyArray<{ label: string; id: string; editor?: React.ReactNode; live?: React.ReactNode }> = [
   { label: "Other Saving Throws", id: "saves", editor: <ProficiencyEditor field="saves" /> },
   { label: "Skills", id: "skills", editor: <ProficiencyEditor field="skills" />, live: <LiveSkills /> },
   { label: "Vulnerabilities", id: "vulnerabilities", editor: <DefenseEditor field="vulnerabilities" />, live: <LiveDefense field="vulnerabilities" /> },
   { label: "Resistances", id: "resistances", editor: <DefenseEditor field="resistances" />, live: <LiveDefense field="resistances" /> },
   { label: "Immunities", id: "immunities", editor: <DefenseEditor field="immunities" />, live: <LiveDefense field="immunities" /> },
   { label: "Condition Immunities", id: "conditionImmunities", editor: <DefenseEditor field="conditionImmunities" />, live: <LiveDefense field="conditionImmunities" /> },
+  { label: "Gear", id: "gear" },
   { label: "Senses", id: "senses", editor: <TagListEditor field="senses" />, live: <LiveSenses /> },
   { label: "Languages", id: "languages", editor: <TagListEditor field="languages" />, live: <LiveLanguages /> },
+  { label: "Proficiency Bonus", id: "proficiencyBonus" },
 ];
 
 /**
@@ -114,13 +119,15 @@ export const EntitySheet: React.FC<{
   // Editing shows every section, folded or not, so a PC's traits and actions are within reach.
   const showAllSections = editing || !isPc;
 
+  // What the book prints in place of a number. A live field shows it beside the number it edits.
+  const printed = entity.printedDetails ?? {};
   // Each stat's region is the target that edits it (see `useLiveRegion`).
   const stats = [
-    { label: "AC", region: "ac", value: String(entity.ac) },
-    { label: isPc ? "Template HP" : "HP", region: "hp", value: formatHp(entity) },
-    { label: "Speed", region: "speeds", value: formatSpeeds(entity.speeds) },
-    { label: "Initiative", region: "initiative", value: formatSignedNumber(calcMod(entity.abilityScores.dex)) },
-    ...(isPc ? [] : [{ label: "CR", region: "cr", value: entity.cr || "—" }]),
+    { label: "AC", region: "ac", value: formatAc(entity), printed: printed.ac },
+    { label: isPc ? "Template HP" : "HP", region: "hp", value: formatHp(entity), printed: printed.hp },
+    { label: "Speed", region: "speeds", value: formatSpeedLine(entity), printed: printed.speed },
+    { label: "Initiative", region: "initiative", value: formatInitiative(entity), printed: printed.initiative },
+    ...(isPc ? [] : [{ label: "CR", region: "cr", value: formatCr(entity), printed: printed.cr }]),
   ];
   const inParty = isPc && partyMember;
   const summary = formatCreatureSummary(entity);
@@ -129,22 +136,23 @@ export const EntitySheet: React.FC<{
     const live = liveAt(stat.region);
     switch (stat.region) {
       case "ac":
-        return live ? <LiveAc /> : <EditTarget id="ac" kind="inline" label={`Armor Class, ${stat.value}`} editor={<AcEditor />}>{stat.value}</EditTarget>;
+        return live ? <><LiveAc /><PrintedLine text={stat.printed} /></> : <EditTarget id="ac" kind="inline" label={`Armor Class, ${stat.value}`} editor={<AcEditor />}>{stat.value}</EditTarget>;
       case "hp":
-        return live ? <LiveHp /> : (
+        // A rule with no average is stored as the formula too, so its field already shows it.
+        return live ? <><LiveHp />{stat.printed !== entity.hpFormula && <PrintedLine text={stat.printed} />}</> : (
           <>
             <EditTarget id="hp" label={`${stat.label}, ${stat.value}`} editor={<HpEditor />}>{stat.value}</EditTarget>
             {!entity.hpFormula && <EditTarget id="hpFormula" opens="hp" label="HP formula" placeholder />}
           </>
         );
       case "speeds":
-        return live ? <LiveSpeeds /> : <EditTarget id="speeds" label={`Speed, ${stat.value}`} editor={<SpeedsEditor />}>{stat.value}</EditTarget>;
+        return live ? <><LiveSpeeds /><PrintedLine text={stat.printed} /></> : <EditTarget id="speeds" label={`Speed, ${stat.value}`} editor={<SpeedsEditor />}>{stat.value}</EditTarget>;
       case "initiative":
-        return editing ? <span title="From the Dex modifier">{stat.value}</span> : stat.value;
+        return editing ? <span title={stat.printed ? "As printed. Changing Dexterity shows its modifier" : "From the Dex modifier"}>{stat.value}</span> : stat.value;
       default:
         return (
           <>
-            {live ? <LiveCr /> : <EditTarget id="cr" kind="inline" label={`Challenge Rating, ${stat.value}`} editor={<CrEditor />}>{stat.value}</EditTarget>}
+            {live ? <><LiveCr /><PrintedLine text={stat.printed} /></> : <EditTarget id="cr" kind="inline" label={`Challenge Rating, ${stat.value}`} editor={<CrEditor />}>{stat.value}</EditTarget>}
             {editing && <span title="Proficiency bonus from CR"> PB {formatSignedNumber(getProficiencyBonusForCr(entity.cr))}</span>}
           </>
         );
@@ -164,7 +172,7 @@ export const EntitySheet: React.FC<{
         <div className={styles.sheetTitle}>
           {!renderEditHeading && title}
           <Subtitle editing={editing}>
-            {liveAt("subtitle") ? <LiveSubtitle /> : <EditTarget id="subtitle" label={`Type, ${summary}`} editor={<SubtitleEditor />}>{summary}</EditTarget>}
+            {liveAt("subtitle") ? <><LiveSubtitle /><PrintedLine text={printed.size} /></> : <EditTarget id="subtitle" label={`Type, ${summary}`} editor={<SubtitleEditor />}>{summary}</EditTarget>}
             <span className={styles.sheetRole}> · {liveAt("subtitle") ? <LiveRole /> : isFeaturedNpc(entity) ? "Featured NPC" : ROLE_LABELS[entity.role]}</span>
             <SourceBadge entity={entity} className={styles.inlineBadge} />
             {inParty && <Badge tone="accent" className={styles.inlineBadge}>Party</Badge>}
@@ -198,14 +206,34 @@ export const EntitySheet: React.FC<{
       {/* Abilities beside the info lines when the pane is wide, so the text sections start high. */}
       <div className={styles.sheetSummary}>
         <div className={styles.abilityTables}>
-          <AbilityTable entity={entity} caption="Physical abilities" abilities={PHYSICAL} tone="physical" />
-          <AbilityTable entity={entity} caption="Mental abilities" abilities={MENTAL} tone="mental" />
+          {printed.abilities && (
+            <dl className={styles.vitals}>
+              <div>
+                <dt>Abilities</dt>
+                <dd>{printed.abilities}</dd>
+              </div>
+            </dl>
+          )}
+          {(editing || !printed.abilities) && (
+            <>
+              <AbilityTable entity={entity} caption="Physical abilities" abilities={PHYSICAL} tone="physical" />
+              <AbilityTable entity={entity} caption="Mental abilities" abilities={MENTAL} tone="mental" />
+            </>
+          )}
         </div>
         {editing ? (
           <dl className={styles.sheetInfo}>
             {INFO_EDITORS.map(({ label, id, editor, live: liveLine }) => {
               const line = infoLines.find(candidate => candidate.label === label);
-              if (id === "saves" && !line) return null;
+              if ((id === "saves" || !editor) && !line) return null;
+              if (!editor) {
+                return (
+                  <div key={id}>
+                    <dt>{label}</dt>
+                    <dd>{line?.items.join(", ")}</dd>
+                  </div>
+                );
+              }
               // Every line has a row while editing, so adding the first value keeps its control
               // (and focus) mounted. An absent line's placeholder takes the whole row and its label
               // is only read out, so the label column stays as wide as view mode's.
@@ -266,6 +294,10 @@ export const EntitySheet: React.FC<{
     </article>
   );
 };
+
+/** The printed line beside the field of its number, while editing. */
+const PrintedLine: React.FC<{ text: string | undefined }> = ({ text }) =>
+  text ? <span className={styles.printed} title="As printed. Changing the number removes it"> {text}</span> : null;
 
 /**
  * Traits, actions and spellcasting in columns placed by `useSheetColumns`. While editing

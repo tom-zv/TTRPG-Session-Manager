@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { WriteValidationError } from "src/api/writeFailure.js";
 import { NotesApi, NotesApiError } from "src/pages/Notes/api/notesApi.js";
 import { uploadNoteImage } from "src/pages/Notes/api/uploadNoteImage.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { InventoryApi, InventoryConflictError } from "./inventoryApi.js";
 import { ItemApi } from "./itemApi.js";
@@ -135,7 +135,7 @@ describe("error details survive", () => {
     server.use(
       http.put("/api/dnd5e/items/1", () => HttpResponse.json({ message: "Invalid", details: [issue] }, { status: 400 })),
       http.get("/api/dnd5e/items/2", () => apiError(404, "Gone")),
-      http.get("/api/dnd5e/items", badGateway),
+      http.get(ITEM_LISTS, badGateway),
       http.get("/api/dnd5e/spells/2", () => apiError(404, "Gone")),
       http.get("/api/dnd5e/spells", badGateway),
       http.delete("/api/dnd5e/spells/3", () => new HttpResponse(null, { status: 204 })),

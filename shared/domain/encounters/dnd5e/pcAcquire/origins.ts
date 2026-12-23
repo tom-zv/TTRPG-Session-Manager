@@ -1,7 +1,8 @@
-import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
 import { parseRichTextBlocks } from "../../../dnd5e/richText.js";
 import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
+import { pcUnarmedDieFollowsClass } from "../pcUnarmedRules.js";
 
 // ─── Origins ──────────────────────────────────────────────────────────────────
 
@@ -140,8 +141,14 @@ export interface PcAcquireContext {
   /**
    * Other options the plan reads: the held feats of Potent Dragonmark, a species' lineages, and for a species or lineage
    * both origins and the starting class (`pcOriginPackageIds`). Without those, its increases are offered as printed.
+   * A feature's family picks (`pcFamilyPickIds`) too: one that is missing here is hidden or unread, and makes no line.
    */
   options?: ReadonlyMap<number, PcCatalogOptionDetail>;
+  /**
+   * The species' chosen lineage and the ones picked in it, given by the client's preview when one below the species is only
+   * drafted. Defaults to the ones the build holds (`pcSpeciesLineageIds`).
+   */
+  lineages?: readonly number[];
 }
 
 export const CLASS_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];
@@ -150,17 +157,48 @@ const ORIGIN_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species", 
 /** Held as an origin of the build itself. Every other kind is held as a feature. */
 export const isPcOriginKind = (kind: PcCatalogKind) => ORIGIN_KINDS.includes(kind);
 
-const CLASS_FEATURE_KINDS: readonly PcCatalogKind[] = ["classFeature", "subclassFeature"];
+export const CLASS_FEATURE_KINDS: readonly PcCatalogKind[] = ["classFeature", "subclassFeature"];
 const isClassFeatureKind = (kind: PcCatalogKind) => CLASS_FEATURE_KINDS.includes(kind);
+const isFeatKind = (kind: PcCatalogKind) => kind === "feat" || kind === "optionalFeature";
 
 /**
  * Whether a pick of `owner`'s choice becomes a feature of its own. A class, subclass, species or background keeps no pick
  * itself, so each does. A class feature's pick does when it is a class feature too (Divine Order's Protector, a totem's
- * animal): that one has text, training and questions the parent's label cannot hold. Any other pick of a feature (a
- * style, an invocation, a feat, a lineage) stays its answer.
+ * animal), and a feat's or optional feature's pick does when it is one of those two (Magic Initiate's Cleric, Martial
+ * Adept's maneuvers, Lessons of the First Ones' feat), and a lineage's pick of a lineage (a Dragonborn's color, a Half-Elf
+ * descent's trait): that one has text, training, questions and spells the parent's label cannot hold. Any other pick of a
+ * feature (a class feature's style or feat) stays its answer.
  */
 export const pcPickIsFeature = (owner: PcCatalogKind, target: PcCatalogKind) =>
-  isPcOriginKind(owner) || (isClassFeatureKind(owner) && isClassFeatureKind(target));
+  isPcOriginKind(owner) || (isClassFeatureKind(owner) && isClassFeatureKind(target)) || (isFeatKind(owner) && isFeatKind(target))
+  || (owner === "lineage" && target === "lineage");
+
+export type PcFamilyChoice = Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>;
+
+/** Whether a family choice, which lists no targets, takes this option: its kind, a family and the book it asks for. */
+export const pcFitsFamily = ({ kind, filter }: PcFamilyChoice, option: Pick<PcCatalogOptionIdentity, "kind" | "families" | "source">) =>
+  option.kind === kind && (filter.families.length === 0 || (option.families ?? []).some(family => filter.families.includes(family)))
+  && (!filter.sources?.length || filter.sources.includes(option.source));
+
+/**
+ * The targets a feat's or optional feature's family choices name in these answers. The option does not list them, so the
+ * plan needs their own details (`PcAcquireContext.options`) to tell that each can be seen and still fits.
+ */
+export const pcFamilyPickIds = (option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]): number[] =>
+  isPcOriginKind(option.kind) ? [] : option.choices.flatMap(choice => (choice.kind === "feat" || choice.kind === "optionalFeature") && pcPickIsFeature(option.kind, choice.kind)
+    ? answers.filter(answer => answer.key === choice.key).flatMap(answer => answer.selections.flatMap(pick => pick.catalogId ?? [])) : []);
+
+/** The features this one was picked in (`from`), the nearest first. Links that form a cycle end. */
+export function pcPickAncestors(build: Pick<PcBuild, "features">, feature: PcFeature): PcFeature[] {
+  const found = [feature];
+  for (let at: PcFeature | undefined = feature; at?.from;) {
+    const ref: string = at.from.ref;
+    at = build.features.find(entry => `feature:${entry.id}` === ref);
+    if (!at || found.includes(at)) break;
+    found.push(at);
+  }
+  return found.slice(1);
+}
 
 /** A feature the player wrote, or whose text they changed: it outlives the pick it was held for. */
 export const pcKeepsOwnText = (feature: PcFeature) => feature.source.catalogId === undefined || feature.sourceParagraphs !== undefined;
@@ -212,13 +250,14 @@ export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
   owner?.startsWith("feature:") ? build.features.find(feature => `feature:${feature.id}` === owner) : undefined;
 
 /**
- * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04) count only
+ * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04, and an unarmed strike's) count only
  * toward one class, so they need an unambiguous owner.
  */
 export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
-  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length;
+  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length
+  || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false);
 
 /** The class a class option belongs to: the one named, else the one that links its parent. */
 export function owningClass(option: PcCatalogOptionDetail, { build, classId, featureId }: Pick<PcAcquireContext, "build" | "classId" | "featureId">): PcClass | undefined {

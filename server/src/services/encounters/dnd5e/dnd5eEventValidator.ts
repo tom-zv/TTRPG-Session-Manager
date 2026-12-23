@@ -4,6 +4,7 @@ import { isStandardCondition } from "shared/domain/dnd5e/effects/conditionRules.
 import { resolveEffectSnapshot, validateEffectPreset } from "shared/domain/dnd5e/effects/spec.js";
 import { isDamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { SCHEDULE_LIMITS } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
@@ -129,6 +130,37 @@ export function isOrdinaryRosterCommand(value: unknown): boolean {
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
+
+const DUE_ID = /^\d{1,15}:\d{1,15}:\d{1,15}$/;
+
+function validReminderAnswers(value: unknown) {
+  return Array.isArray(value) && value.length <= 2 * SCHEDULE_LIMITS.reminders && value.every((item: unknown) =>
+    record(item) && Object.keys(item).length === (item.done === undefined ? 3 : 4) && (item.done === undefined || item.done === true) &&
+    rosterId(item.reminderId) && rosterId(item.round) && rosterId(item.revision));
+}
+
+function validReminderPlan(value: unknown) {
+  if (!record(value)) return false;
+  const { text, round, repeat, count, side, link } = value;
+  return Object.keys(value).length === (link === undefined ? 5 : 6) &&
+    typeof text === "string" && !!text && text === text.trim() && text.length <= SCHEDULE_LIMITS.text &&
+    id(round) && round >= 1 && round <= SCHEDULE_LIMITS.round && typeof repeat === "boolean" &&
+    (count === null || (finite(count) && Math.abs(count) <= SCHEDULE_LIMITS.count)) && (side === "start" || side === "end") &&
+    (link === undefined || (record(link) && Object.keys(link).length === 3 && rosterLabel(link.name) &&
+      typeof link.entry === "string" && SLOT_ID.test(link.entry) && rosterIds(link.memberIds)));
+}
+
+function validSchedule(command: Record<string, unknown>) {
+  const { type, id: reminder, revision, plan, dueId } = command;
+  const fields = Object.keys(command).length;
+  switch (type) {
+    case "create": return fields === 3 && rosterId(reminder) && validReminderPlan(plan);
+    case "edit": return fields === 4 && rosterId(reminder) && rosterId(revision) && validReminderPlan(plan);
+    case "stop": return fields === 3 && rosterId(reminder) && rosterId(revision);
+    case "done": return fields === 2 && typeof dueId === "string" && DUE_ID.test(dueId);
+    default: return false;
+  }
+}
 
 function validManualRules(rules: EffectRules) {
   return !rules.conditions?.some(condition => condition.name === "exhaustion") &&
@@ -261,7 +293,8 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       const { token, controllers, pendingIds, defer } = values;
       if (!token || typeof token !== "object" || Array.isArray(token)) return false;
       const { runId, turnGeneration, slotId } = token as Record<string, unknown>;
-      return Object.keys(e).length === 2 && Object.keys(values).length === (values.resolutions === undefined ? 4 : 5) &&
+      return Object.keys(e).length === 2 && Object.keys(values).length === 4 + Number(values.resolutions !== undefined) + Number(values.reminders !== undefined) &&
+        (values.reminders === undefined || validReminderAnswers(values.reminders)) &&
         (values.resolutions === undefined || validResolutions(values.resolutions)) && Object.keys(token).length === 3 &&
         typeof runId === "string" && (historyId(runId) || /^legacy:\d+$/.test(runId)) &&
         rosterId(turnGeneration) && typeof slotId === "string" && /^(actor|extra|group):\d+$/.test(slotId) &&
@@ -275,6 +308,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
         Array.isArray(pendingIds) && pendingIds.every((key: unknown) => typeof key === "string") &&
         typeof defer === "boolean";
     }
+    case "schedule": return Object.keys(e).length === 2 && validSchedule(values);
     case "history": return Object.keys(e).length === 2 && validPreview(values);
     case "reviewDamage": return Object.keys(e).length === 2 && isDamageRequest(values);
     case "addEntity":

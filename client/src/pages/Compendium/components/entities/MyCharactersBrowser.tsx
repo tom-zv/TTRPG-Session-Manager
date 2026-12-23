@@ -288,7 +288,7 @@ const CharacterCard: React.FC<CharacterProps & {
   if (isLoading) return <p className={browserStyles.status}>Loading the character…</p>;
   if (!character || sheet === null) return null;
 
-  const walk = character.speeds.walk;
+  const walk = sheet?.calculated.speeds.walk;
   return (
     <section className={styles.card} aria-labelledby={`my-character-${id}`}>
       <div className={styles.cardHeader}>

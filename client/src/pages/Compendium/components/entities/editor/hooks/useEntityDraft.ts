@@ -8,6 +8,7 @@ import {
 } from "../../../sheetEditor/sheetDraft.js";
 import { loadEntityDraft, type EntityDraft } from "../model/defaults.js";
 import { carryEntryKey } from "../model/entryKeys.js";
+import { printedAfterEdit } from "shared/domain/encounters/dnd5e/printedDetails.js";
 import {
   getAutoPassivePerception,
   inferEntityModes,
@@ -61,7 +62,8 @@ const inferEditedRecord = (
 
 /**
  * An entity commit: an edited save or skill record infers its modes from the values unless the
- * editor sent them, and a score or CR change refreshes the values that follow from them.
+ * editor sent them, and a score or CR change refreshes the values that follow from them. A changed
+ * number drops the printed line that stood for it, as the server does; Undo brings both back.
  */
 const normalizeEntityCommit: SheetDraftNormalize<EntityDraft, EntityDraftModes> = (previous, next, patch, patchModes) => {
   const { draft, modes } = next;
@@ -73,6 +75,7 @@ const normalizeEntityCommit: SheetDraftNormalize<EntityDraft, EntityDraftModes> 
       if (stored?.[index]) carryEntryKey(row, stored[index]);
     });
   }
+  if (draft.printedDetails) draft.printedDetails = printedAfterEdit(previous.draft, draft);
   const fields: readonly ProficiencyField[] = ["saves", "skills"];
   for (const field of fields) {
     if (Object.hasOwn(patch, field)) {

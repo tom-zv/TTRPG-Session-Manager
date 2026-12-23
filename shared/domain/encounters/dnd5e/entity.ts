@@ -5,6 +5,7 @@ import type { CompendiumGmState } from "../../compendiumScope.js";
 import { CoreEntity } from "../coreEntity.js";
 import type { EntitySettings } from "./settings.js";
 import type { PublicIdentity } from "./publicIdentity.js";
+import type { PrintedDetails } from "./printedDetails.js";
 
 export interface DamageModifier {
   damageType: string;
@@ -117,6 +118,8 @@ export interface DnD5eEntityDetails extends CoreEntity {
   ac: number;
   hp: number;
   hpFormula?: string;      // e.g. '6d10 + 12'
+  /** The printed lines shown in place of numbers (printedDetails.ts). Never on a player character. */
+  printedDetails?: PrintedDetails;
   speeds: { [key: string]: number }; // e.g., { walk: 30, fly: 40, swim: 20 }
   size: DnD5eEntitySize;
   alignment: string;
@@ -167,17 +170,16 @@ export interface DnD5eEntitySummary {
   name: string;
   role: 'pc' | 'npc' | 'creature';
   hp: number;
+  /** The book gives a rule for the hit points, so `hp` is only what an encounter starts from. */
+  hpByRule?: boolean;
   cr?: string;
   creatureType?: string;
   size: DnD5eEntitySize;
   /** An NPC with the entity setting `compendium.featured`; false for every other role. */
   featuredNpc: boolean;
   source: string;
-  page?: number;
   imported: boolean;
   locallyEdited: boolean;
-  /** Every server answer carries it (see DnD5eEntityDetails). */
-  origin?: EntityOrigin;
   /** GM reads: campaigns and visibility in the read's campaign. */
   gm?: CompendiumGmState;
 }

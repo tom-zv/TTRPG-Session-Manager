@@ -126,6 +126,8 @@ B	{"kind":"spell","name":"antimagic field","cost":{"kind":"perRest","uses":1,"re
 @family:aquatic wave-swept weapon|au
 S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	5	e50003	generated
 S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	2da8c6	own
+S	{"kind":"speed","mode":"swim","value":30}	#modifySpeed	1	2da8c6	own
+S	{"kind":"speed","mode":"swim","value":30}	#modifySpeed	5	e50003	generated
 @family:armor of acid resistance|xdmg
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:leather armor|xphb#baseAc	1	eb7448	generated
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:padded armor|xphb#baseAc	1	eb7448	generated
@@ -330,11 +332,11 @@ S	{"kind":"armorClass","mode":"base","value":16,"dexCap":0,"requires":"equipped"
 S	{"kind":"armorClass","mode":"base","value":17,"dexCap":0,"requires":"equipped"}	base:splint armor|xphb#baseAc	1	2f0d2e	generated
 S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0,"requires":"equipped"}	base:plate armor|xphb#baseAc	1	cec242	generated
 B	{"kind":"defense","mode":"resist","value":"bludgeoning"}	#resist	12	8ba108	generated	["bludgeoning"] | worn	attuned counts as worn or held
-L	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	12	8ba108	generated	Curse can persist if attunement ends without curse removal	curse
-L	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	12	8ba108	generated	Curse can persist if attunement ends without curse removal	curse
+B	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	12	8ba108	generated	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
+B	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	12	8ba108	generated	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
 B	{"kind":"defense","mode":"resist","value":"bludgeoning"}	#resist	1	200899	own	["bludgeoning"] | worn	attuned counts as worn or held
-L	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	1	200899	own	Curse can persist if attunement ends without curse removal	curse
-L	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	1	200899	own	Curse can persist if attunement ends without curse removal	curse
+B	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	1	200899	own	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
+B	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	1	200899	own	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
 @family:armor of vulnerability (piercing)|xdmg
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:leather armor|xphb#baseAc	1	f5708c	generated
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:padded armor|xphb#baseAc	1	f5708c	generated
@@ -349,11 +351,11 @@ S	{"kind":"armorClass","mode":"base","value":16,"dexCap":0,"requires":"equipped"
 S	{"kind":"armorClass","mode":"base","value":17,"dexCap":0,"requires":"equipped"}	base:splint armor|xphb#baseAc	1	e19138	generated
 S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0,"requires":"equipped"}	base:plate armor|xphb#baseAc	1	1d6759	generated
 B	{"kind":"defense","mode":"resist","value":"piercing"}	#resist	12	5b1402	generated	["piercing"] | worn	attuned counts as worn or held
-L	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	12	5b1402	generated	Curse can persist if attunement ends without curse removal	curse
-L	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	12	5b1402	generated	Curse can persist if attunement ends without curse removal	curse
+B	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	12	5b1402	generated	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
+B	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	12	5b1402	generated	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
 B	{"kind":"defense","mode":"resist","value":"piercing"}	#resist	1	6d3f66	own	["piercing"] | worn	attuned counts as worn or held
-L	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	1	6d3f66	own	Curse can persist if attunement ends without curse removal	curse
-L	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	1	6d3f66	own	Curse can persist if attunement ends without curse removal	curse
+B	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	1	6d3f66	own	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
+B	{"kind":"defense","mode":"vulnerable","value":"slashing"}	#vulnerable	1	6d3f66	own	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
 @family:armor of vulnerability (slashing)|xdmg
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:leather armor|xphb#baseAc	1	38ed8d	generated
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:padded armor|xphb#baseAc	1	38ed8d	generated
@@ -368,11 +370,11 @@ S	{"kind":"armorClass","mode":"base","value":16,"dexCap":0,"requires":"equipped"
 S	{"kind":"armorClass","mode":"base","value":17,"dexCap":0,"requires":"equipped"}	base:splint armor|xphb#baseAc	1	fde0d8	generated
 S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0,"requires":"equipped"}	base:plate armor|xphb#baseAc	1	63cf1e	generated
 B	{"kind":"defense","mode":"resist","value":"slashing"}	#resist	12	9eb0c3	generated	["slashing"] | worn	attuned counts as worn or held
-L	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	12	9eb0c3	generated	Curse can persist if attunement ends without curse removal	curse
-L	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	12	9eb0c3	generated	Curse can persist if attunement ends without curse removal	curse
+B	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	12	9eb0c3	generated	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
+B	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	12	9eb0c3	generated	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
 B	{"kind":"defense","mode":"resist","value":"slashing"}	#resist	1	77518a	own	["slashing"] | worn	attuned counts as worn or held
-L	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	1	77518a	own	Curse can persist if attunement ends without curse removal	curse
-L	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	1	77518a	own	Curse can persist if attunement ends without curse removal	curse
+B	{"kind":"defense","mode":"vulnerable","value":"bludgeoning"}	#vulnerable	1	77518a	own	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
+B	{"kind":"defense","mode":"vulnerable","value":"piercing"}	#vulnerable	1	77518a	own	Curse can persist if attunement ends without curse removal	a curse can outlast attunement; the sheet applies it while attuned
 @family:armor of weightlessness|bmt
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:leather armor|xphb#baseAc	1	5c782c	generated
 S	{"kind":"armorClass","mode":"base","value":11,"requires":"equipped"}	base:padded armor|xphb#baseAc	1	5c782c	generated
@@ -397,6 +399,10 @@ S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	c50c93	own
 @family:ascendant wave-swept weapon|au
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	5	2e8c08	generated
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	4ce066	own
+S	{"kind":"speed","mode":"fly","value":30}	#modifySpeed	1	4ce066	own
+S	{"kind":"speed","mode":"swim","value":30}	#modifySpeed	1	4ce066	own
+S	{"kind":"speed","mode":"fly","value":30}	#modifySpeed	5	2e8c08	generated
+S	{"kind":"speed","mode":"swim","value":30}	#modifySpeed	5	2e8c08	generated
 @family:barnacled wave-swept weapon|au
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	5	a2a3f2	generated
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	456ebf	own
@@ -404,8 +410,8 @@ S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	456ebf	own
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	3	16595e	generated
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	a2ef5e	own
 @family:bloodshed blade|bgg
-L	{"kind":"attack","damageBonus":1}	#bonusWeaponDamage	6	7abba4	generated	Constitution modifier, minimum +1	ability-modifier
-L	{"kind":"attack","damageBonus":1}	#bonusWeaponDamage	1	3ff7b3	own	Constitution modifier, minimum +1	ability-modifier
+B	{"kind":"attack","damageBonus":1}	#bonusWeaponDamage	6	7abba4	generated	Constitution modifier, minimum +1	an effect holds a fixed number; the text gives the ability rule
+B	{"kind":"attack","damageBonus":1}	#bonusWeaponDamage	1	3ff7b3	own	Constitution modifier, minimum +1	an effect holds a fixed number; the text gives the ability rule
 @family:cast-off armor|xdmg
 S	{"kind":"armorClass","mode":"base","value":11}	base:leather armor|xphb#baseAc	1	030b78	generated
 S	{"kind":"armorClass","mode":"base","value":11}	base:padded armor|xphb#baseAc	1	030b78	generated
@@ -973,87 +979,87 @@ S	{"kind":"spell","name":"locate creature","cost":{"kind":"atWill"}}	#attachedSp
 S	{"kind":"spell","name":"locate object","cost":{"kind":"atWill"}}	#attachedSpells	1	7bb780	own
 S	{"kind":"spell","name":"scrying","saveDc":20,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	7bb780	own
 @group:verminshroud|egw
-L	{"kind":"spell","name":"insect plague","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	dba3b8	own	{"daily":{"1e":["insect plague","polymorph"] | per tier	spell-roll
+B	{"kind":"spell","name":"insect plague","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	dba3b8	own	{"daily":{"1e":["insect plague","polymorph"] | per tier	the book sets the casting ability or DC by form; the sheet uses the character's own
 D	{"kind":"spell","name":"polymorph","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	dba3b8	own	{"daily":{"1e":["insect plague","polymorph"] | per tier	uncertain
 @named:+1 all-purpose tool|tce
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	40e7ee	own	Sheet cannot scope to class spells | +1 | artificer spells only	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	40e7ee	own	Sheet cannot scope to class spells | +1 | artificer spells only	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	40e7ee	own	Sheet cannot scope to class spells | +1 | artificer spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	40e7ee	own	Sheet cannot scope to class spells | +1 | artificer spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+1 amulet of the devout|tce
 B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	11a656	own	+1 | while worn/holy symbol	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	11a656	own	+1 | while worn	attuned counts as worn or held
 @named:+1 arcane grimoire|tce
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	411046	own	Sheet cannot scope to class spells | +1 | wizard spells only	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	411046	own	Sheet cannot scope to class spells | +1 | wizard spells only	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	411046	own	Sheet cannot scope to class spells | +1 | wizard spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	411046	own	Sheet cannot scope to class spells | +1 | wizard spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+1 bloodwell vial|tce
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	958644	own	Sheet cannot scope to class spells | +1 | sorcerer spells	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	958644	own	Sheet cannot scope to class spells | +1 | sorcerer spells; wear or hold	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	958644	own	Sheet cannot scope to class spells | +1 | sorcerer spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	958644	own	Sheet cannot scope to class spells | +1 | sorcerer spells; wear or hold	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+1 fate dealer's deck|bmt
 B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	3b6b55	own	+1 | holding deck	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	3b6b55	own	+1 | holding	attuned counts as worn or held
 @named:+1 moon sickle|tce
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	5634f4	own
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	5634f4	own	Sheet cannot scope to class spells | +1 | druid/ranger spells holding	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	5634f4	own	Sheet cannot scope to class spells | +1 | druid/ranger	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	5634f4	own	Sheet cannot scope to class spells | +1 | druid/ranger spells holding	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	5634f4	own	Sheet cannot scope to class spells | +1 | druid/ranger	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+1 rhythm-maker's drum|tce
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	232d51	own	Sheet cannot scope to class spells | +1 | bard spells	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	232d51	own	Sheet cannot scope to class spells | +1 | bard	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	232d51	own	Sheet cannot scope to class spells | +1 | bard spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	232d51	own	Sheet cannot scope to class spells | +1 | bard	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+1 rod of the pact keeper|xdmg
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	4e67b2	own	Sheet cannot scope to class spells | +1 | warlock spells	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	4e67b2	own	Sheet cannot scope to class spells | +1 | warlock	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	4e67b2	own	Sheet cannot scope to class spells | +1 | warlock spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	4e67b2	own	Sheet cannot scope to class spells | +1 | warlock	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+1 wand of the war mage|xdmg
 B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	b6358b	own	+1 | holding	attuned counts as worn or held
 @named:+2 all-purpose tool|tce
-L	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	a7bd98	own	Sheet cannot scope to class spells | +2 | artificer spells only	roll-scope
-L	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	a7bd98	own	Sheet cannot scope to class spells | +2 | artificer spells only	roll-scope
+B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	a7bd98	own	Sheet cannot scope to class spells | +2 | artificer spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	a7bd98	own	Sheet cannot scope to class spells | +2 | artificer spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+2 amulet of the devout|tce
 B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	a84845	own	+2 | while worn/holy symbol	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	a84845	own	+2 | while worn	attuned counts as worn or held
 @named:+2 arcane grimoire|tce
-L	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	8bc240	own	Sheet cannot scope to class spells | +2 | wizard spells only	roll-scope
-L	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	8bc240	own	Sheet cannot scope to class spells | +2 | wizard spells only	roll-scope
+B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	8bc240	own	Sheet cannot scope to class spells | +2 | wizard spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	8bc240	own	Sheet cannot scope to class spells | +2 | wizard spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+2 bloodwell vial|tce
-L	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	5a8763	own	Sheet cannot scope to class spells | +2 | sorcerer spells	roll-scope
-L	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	5a8763	own	Sheet cannot scope to class spells | +2 | sorcerer spells; wear or hold	roll-scope
+B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	5a8763	own	Sheet cannot scope to class spells | +2 | sorcerer spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	5a8763	own	Sheet cannot scope to class spells | +2 | sorcerer spells; wear or hold	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+2 fate dealer's deck|bmt
 B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	6bb956	own	+2 | holding deck	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	6bb956	own	+2 | holding	attuned counts as worn or held
 @named:+2 moon sickle|tce
 S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	f62b20	own
-L	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	f62b20	own	Sheet cannot scope to class spells | +2 | druid/ranger spells holding	roll-scope
-L	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	f62b20	own	Sheet cannot scope to class spells | +2 | druid/ranger	roll-scope
+B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	f62b20	own	Sheet cannot scope to class spells | +2 | druid/ranger spells holding	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	f62b20	own	Sheet cannot scope to class spells | +2 | druid/ranger	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+2 rhythm-maker's drum|tce
-L	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	e96bec	own	Sheet cannot scope to class spells | +2 | bard spells	roll-scope
-L	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	e96bec	own	Sheet cannot scope to class spells | +2 | bard	roll-scope
+B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	e96bec	own	Sheet cannot scope to class spells | +2 | bard spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	e96bec	own	Sheet cannot scope to class spells | +2 | bard	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+2 rod of the pact keeper|xdmg
-L	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	8f928e	own	Sheet cannot scope to class spells | +2 | warlock spells	roll-scope
-L	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	8f928e	own	Sheet cannot scope to class spells | +2 | warlock	roll-scope
+B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	8f928e	own	Sheet cannot scope to class spells | +2 | warlock spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	8f928e	own	Sheet cannot scope to class spells | +2 | warlock	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+2 wand of the war mage|xdmg
 B	{"kind":"spellAttack","bonus":2}	#bonusSpellAttack	1	5be025	own	+2 | holding	attuned counts as worn or held
 @named:+3 all-purpose tool|tce
-L	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	7bc21f	own	Sheet cannot scope to class spells | +3 | artificer spells only	roll-scope
-L	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	7bc21f	own	Sheet cannot scope to class spells | +3 | artificer spells only	roll-scope
+B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	7bc21f	own	Sheet cannot scope to class spells | +3 | artificer spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	7bc21f	own	Sheet cannot scope to class spells | +3 | artificer spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+3 amulet of the devout|tce
 B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	ff5887	own	+3 | while worn/holy symbol	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	ff5887	own	+3 | while worn	attuned counts as worn or held
 @named:+3 arcane grimoire|tce
-L	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	aad8b3	own	Sheet cannot scope to class spells | +3 | wizard spells only	roll-scope
-L	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	aad8b3	own	Sheet cannot scope to class spells | +3 | wizard spells only	roll-scope
+B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	aad8b3	own	Sheet cannot scope to class spells | +3 | wizard spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	aad8b3	own	Sheet cannot scope to class spells | +3 | wizard spells only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+3 bloodwell vial|tce
-L	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	c48d46	own	Sheet cannot scope to class spells | +3 | sorcerer spells	roll-scope
-L	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	c48d46	own	Sheet cannot scope to class spells | +3 | sorcerer spells; wear or hold	roll-scope
+B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	c48d46	own	Sheet cannot scope to class spells | +3 | sorcerer spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	c48d46	own	Sheet cannot scope to class spells | +3 | sorcerer spells; wear or hold	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+3 fate dealer's deck|bmt
 B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	df70ac	own	+3 | holding deck	attuned counts as worn or held
 B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	df70ac	own	+3 | holding	attuned counts as worn or held
 @named:+3 moon sickle|tce
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	c51fd9	own
-L	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	c51fd9	own	Sheet cannot scope to class spells | +3 | druid/ranger spells holding	roll-scope
-L	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	c51fd9	own	Sheet cannot scope to class spells | +3 | druid/ranger	roll-scope
+B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	c51fd9	own	Sheet cannot scope to class spells | +3 | druid/ranger spells holding	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	c51fd9	own	Sheet cannot scope to class spells | +3 | druid/ranger	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+3 rhythm-maker's drum|tce
-L	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	ecb9a6	own	Sheet cannot scope to class spells | +3 | bard spells	roll-scope
-L	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	ecb9a6	own	Sheet cannot scope to class spells | +3 | bard	roll-scope
+B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	ecb9a6	own	Sheet cannot scope to class spells | +3 | bard spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	ecb9a6	own	Sheet cannot scope to class spells | +3 | bard	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+3 rod of the pact keeper|xdmg
-L	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	a01b92	own	Sheet cannot scope to class spells | +3 | warlock spells	roll-scope
-L	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	a01b92	own	Sheet cannot scope to class spells | +3 | warlock	roll-scope
+B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	a01b92	own	Sheet cannot scope to class spells | +3 | warlock spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	a01b92	own	Sheet cannot scope to class spells | +3 | warlock	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:+3 wand of the war mage|xdmg
 B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	db9ef5	own	+3 | holding	attuned counts as worn or held
 @named:acid absorbing tattoo|tce
@@ -1182,7 +1188,7 @@ S	{"kind":"defense","mode":"resist","value":"acid"}	#resist	1	ddc9f8	own
 S	{"kind":"spell","name":"eyebite","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	2b87b4	own
 S	{"kind":"spell","name":"gate","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	2b87b4	own
 @named:black dragon mask|hotdq
-L	{"kind":"defense","mode":"resist","value":"acid"}	#resist	1	71367b	own	["acid"] | acid attuned (upgrades to immunity / hea	upgrade
+B	{"kind":"defense","mode":"resist","value":"acid"}	#resist	1	71367b	own	["acid"] | acid attuned (upgrades to immunity / hea	the sheet gives the resistance; the text gives the step to immunity
 @named:black dragon scale mail|xdmg
 S	{"kind":"armorClass","mode":"base","value":14,"dexCap":2,"requires":"equipped"}	#baseAc	1	f943f6	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	f943f6	own
@@ -1196,7 +1202,7 @@ B	{"kind":"armorClass","mode":"bonus","value":2}	#bonusAc	1	2c2a8e	own	+2 | hold
 S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	2c2a8e	own
 B	{"kind":"saves","bonus":2}	#bonusSavingThrow	1	2c2a8e	own	+2 | holding	attuned counts as worn or held
 B	{"kind":"spell","name":"cone of cold","cost":{"kind":"charges","amount":5}}	#attachedSpells	1	2c2a8e	own	{"charges":{"1":["dispel magic","magic missile","r | action, holding, spell charge costs; Dis	attuned counts as worn or held
-L	{"kind":"spell","name":"dispel magic","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	2c2a8e	own	{"charges":{"1":["dispel magic","magic missile","r | action, holding, spell charge costs; Dis	conditional
+B	{"kind":"spell","name":"dispel magic","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	2c2a8e	own	{"charges":{"1":["dispel magic","magic missile","r | action, holding, spell charge costs; Dis	the sheet cannot see the condition; the text states it
 B	{"kind":"spell","name":"fireball","level":5,"cost":{"kind":"charges","amount":5}}	#attachedSpells	1	2c2a8e	own	{"charges":{"1":["dispel magic","magic missile","r | action, holding, spell charge costs; Dis	attuned counts as worn or held
 B	{"kind":"spell","name":"globe of invulnerability","cost":{"kind":"charges","amount":6}}	#attachedSpells	1	2c2a8e	own	{"charges":{"1":["dispel magic","magic missile","r | action, holding, spell charge costs; Dis	attuned counts as worn or held
 B	{"kind":"spell","name":"hold monster","cost":{"kind":"charges","amount":5}}	#attachedSpells	1	2c2a8e	own	{"charges":{"1":["dispel magic","magic missile","r | action, holding, spell charge costs; Dis	attuned counts as worn or held
@@ -1235,7 +1241,7 @@ S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	26d340	own
 @named:blue chromatic rose|wbtw
 S	{"kind":"defense","mode":"resist","value":"lightning"}	#resist	1	53dd54	own
 @named:blue dragon mask|rotos
-L	{"kind":"defense","mode":"resist","value":"lightning"}	#resist	1	9aba77	own	["lightning"] | lightning attuned	upgrade
+B	{"kind":"defense","mode":"resist","value":"lightning"}	#resist	1	9aba77	own	["lightning"] | lightning attuned	the sheet gives the resistance; the text gives the step to immunity
 @named:blue dragon scale mail|xdmg
 S	{"kind":"armorClass","mode":"base","value":14,"dexCap":2,"requires":"equipped"}	#baseAc	1	1e0e0a	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	1e0e0a	own
@@ -1266,6 +1272,8 @@ D	{"kind":"spell","name":"dimension door","cost":{"kind":"perRest","uses":1,"res
 S	{"kind":"armorClass","mode":"bonus","value":2,"requires":"equipped"}	#baseAc	1	0c6782	own
 @named:boots of levitation|xdmg
 B	{"kind":"spell","name":"levitate","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	1c0463	own	{"will":["levitate|xphb"] | self only	attuned counts as worn or held
+@named:boots of striding and springing|xdmg
+S	{"kind":"speed","mode":"walk","value":30}	#modifySpeed	1	8a30c0	own
 @named:boots of the winterlands|xdmg
 B	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	fb8da3	own	["cold"] | cold	attuned counts as worn or held
 @named:boros guild signet|ggr
@@ -1307,6 +1315,8 @@ B	{"kind":"spell","name":"chill touch","source":"XPHB","cost":{"kind":"atWill"}}
 S	{"kind":"spell","name":"banishment","saveDc":20,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	dad3ea	own
 @named:circlet of blasting|xdmg
 S	{"kind":"spell","name":"scorching ray","source":"XPHB","attackBonus":5,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	8c50c8	own
+@named:claws of the umber hulk|pota
+S	{"kind":"speed","mode":"burrow","value":20}	#modifySpeed	1	a3e750	own
 @named:cloak of arachnida|xdmg
 B	{"kind":"defense","mode":"resist","value":"poison"}	#resist	1	313e36	own	["poison"] | poison	attuned counts as worn or held
 B	{"kind":"spell","name":"web","source":"XPHB","saveDc":13,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	313e36	own	{"daily":{"1e":["web|xphb"] | web DC13 1/dawn	attuned counts as worn or held
@@ -1314,7 +1324,9 @@ B	{"kind":"spell","name":"web","source":"XPHB","saveDc":13,"cost":{"kind":"perRe
 B	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	450adc	own	+1 | worn	attuned counts as worn or held
 B	{"kind":"saves","bonus":1}	#bonusSavingThrow	1	450adc	own	+1 | all saves	attuned counts as worn or held
 @named:cloak of the bat|xdmg
-L	{"kind":"spell","name":"polymorph","source":"XPHB","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	2cf7f7	own	{"daily":{"1e":["polymorph|xphb"] | dim/dark, self, 1/dawn	conditional
+B	{"kind":"spell","name":"polymorph","source":"XPHB","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	2cf7f7	own	{"daily":{"1e":["polymorph|xphb"] | dim/dark, self, 1/dawn	the sheet cannot see the condition; the text states it
+@named:cloak of the manta ray|xdmg
+S	{"kind":"speed","mode":"swim","value":60}	#modifySpeed	1	d5822a	own
 @named:cold absorbing tattoo|tce
 S	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	524343	own
 @named:conch of teleportation|skt
@@ -1413,8 +1425,8 @@ S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	e0080d	own
 B	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	e0080d	own	["cold"] | cold attuned/holding per entry "You have	attuned counts as worn or held
 B	{"kind":"spell","name":"dominate monster","saveDc":17,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e0080d	own	{"daily":{"1e":["dominate monster"] | dominate only a water elemental 1/dawn	attuned counts as worn or held
 @named:duskcrusher|egw
-L	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	68b368	own	Radiant head must be active	conditional
-L	{"kind":"spell","name":"sunbeam","saveDc":15,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	68b368	own	{"daily":{"1e":["sunbeam"] | holding, head active, action DC15 1/dawn	conditional
+B	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	68b368	own	Radiant head must be active	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"sunbeam","saveDc":15,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	68b368	own	{"daily":{"1e":["sunbeam"] | holding, head active, action DC15 1/dawn	the sheet cannot see the condition; the text states it
 @named:dwarven thrower|xdmg
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	ead6bd	own
 @named:dyrrn's tentacle whip|erlw
@@ -1458,7 +1470,7 @@ S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	723a8a	own
 S	{"kind":"spell","name":"bane","saveDc":15,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	f3756c	own
 S	{"kind":"spell","name":"conjure celestial","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	f3756c	own
 @named:finder's goggles|erlw
-L	{"kind":"spell","name":"locate creature","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	211e9d	own	{"daily":{"1e":["locate creature"] | after Investigation success, 1/dawn	conditional
+B	{"kind":"spell","name":"locate creature","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	211e9d	own	{"daily":{"1e":["locate creature"] | after Investigation success, 1/dawn	the sheet cannot see the condition; the text states it
 @named:fire absorbing tattoo|tce
 S	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	37e362	own
 @named:flail of tiamat|ftd
@@ -1507,7 +1519,7 @@ B	{"kind":"defense","mode":"resist","value":"psychic"}	#resist	1	1677ac	own	["ps
 @named:green chromatic rose|wbtw
 S	{"kind":"defense","mode":"resist","value":"poison"}	#resist	1	cc4ddd	own
 @named:green dragon mask|rotos
-L	{"kind":"defense","mode":"resist","value":"poison"}	#resist	1	25a2f1	own	["poison"] | poison attuned	upgrade
+B	{"kind":"defense","mode":"resist","value":"poison"}	#resist	1	25a2f1	own	["poison"] | poison attuned	the sheet gives the resistance; the text gives the step to immunity
 @named:green dragon scale mail|xdmg
 S	{"kind":"armorClass","mode":"base","value":14,"dexCap":2,"requires":"equipped"}	#baseAc	1	01a734	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	01a734	own
@@ -1543,7 +1555,7 @@ D	{"kind":"spell","name":"calm emotions","saveDc":19,"cost":{"kind":"perRest","u
 B	{"kind":"spell","name":"disguise self","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	60b1a2	own	{"will":["disguise self|xphb"] | at will	attuned counts as worn or held
 @named:hazirawn|hotdq
 S	{"kind":"attack","attackBonus":1,"damageBonus":1,"requires":"equipped"}	#bonusWeapon	1	842907	own
-L	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	842907	own	Second +1 while attuned, gear label active even when stowed	tier
+B	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	842907	own	Second +1 while attuned, gear label active even when stowed	the gear label names only the attuned step; attacks add both
 B	{"kind":"spell","name":"detect evil and good","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	842907	own	{"charges":{"1":["detect evil and good","detect ma | attuned and held, 4 charges, rc midnight	attuned counts as worn or held
 B	{"kind":"spell","name":"detect magic","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	842907	own	{"charges":{"1":["detect evil and good","detect ma | attuned and held, 4 charges, rc midnight	attuned counts as worn or held
 B	{"kind":"spell","name":"detect thoughts","cost":{"kind":"charges","amount":2}}	#attachedSpells	1	842907	own	{"charges":{"1":["detect evil and good","detect ma | attuned and held, 4 charges, rc midnight	attuned counts as worn or held
@@ -1552,7 +1564,7 @@ B	{"kind":"abilityScore","ability":"int","mode":"set","value":19}	#ability	1	4c8
 @named:heliacal wand of celestial prowess|au
 B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	5ffc5b	own	+1 | holding	attuned counts as worn or held
 @named:helm of brilliance|xdmg
-L	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	449975	own	While at least one ruby remains	conditional
+B	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	449975	own	While at least one ruby remains	the sheet cannot see the condition; the text states it
 @named:helm of comprehending languages|xdmg
 S	{"kind":"spell","name":"comprehend languages","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	5172eb	own
 @named:helm of devil command|bgdia
@@ -1575,6 +1587,8 @@ B	{"kind":"spell","name":"detect thoughts","source":"XPHB","saveDc":13,"cost":{"
 B	{"kind":"spell","name":"suggestion","source":"XPHB","saveDc":13,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	d399e3	own	{"will":["detect thoughts|xphb"],"daily":{"1e":["s | DC13 each 1/dawn	attuned counts as worn or held
 @named:helm of teleportation|xdmg
 B	{"kind":"spell","name":"teleport","source":"XPHB","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	3d5b70	own	{"charges":{"1":["teleport|xphb"] | 1 charge	attuned counts as worn or held
+@named:helm of underwater action|gos
+S	{"kind":"speed","mode":"swim","value":30}	#modifySpeed	1	6522c7	own
 @named:heretic|qftis
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	6ab1c8	own
 B	{"kind":"spell","name":"detect evil and good","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	6ab1c8	own	{"charges":{"1":["detect evil and good"],"2":["fly | holding action charges	attuned counts as worn or held
@@ -1722,8 +1736,8 @@ S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	bc0d33	own
 @named:jester card|bmt
 S	{"kind":"spell","name":"otto's irresistible dance","saveDc":17,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	593842	own
 @named:jester's mask|bmt
-L	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	8bcbac	own	Sheet cannot scope to Charisma spells | +3 | Charisma-based spell attacks only	roll-scope
-L	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	8bcbac	own	Sheet cannot scope to Charisma spells | +3 | Charisma-based DCs only	roll-scope
+B	{"kind":"spellAttack","bonus":3}	#bonusSpellAttack	1	8bcbac	own	Sheet cannot scope to Charisma spells | +3 | Charisma-based spell attacks only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":3}	#bonusSpellSaveDc	1	8bcbac	own	Sheet cannot scope to Charisma spells | +3 | Charisma-based DCs only	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:jewel of three prayers (awakened)|crcotn
 B	{"kind":"armorClass","mode":"bonus","value":2}	#bonusAc	1	e6926e	own	+2 | +2 worn (awakened)	attuned counts as worn or held
 B	{"kind":"spell","name":"invisibility","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	e6926e	own	{"charges":{"1":["invisibility"] | holding	attuned counts as worn or held
@@ -1874,7 +1888,7 @@ S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0}	#baseAc	1	3b8ee8	own
 S	{"kind":"armorClass","mode":"bonus","value":2}	#bonusAc	1	3b8ee8	own
 S	{"kind":"defense","mode":"resist","value":"poison"}	#resist	1	3b8ee8	own
 @named:occultant abacus|ai
-L	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e1a81d	own	{"daily":{"1e":["augury"] | augury near corpse 1/dawn	conditional
+B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e1a81d	own	{"daily":{"1e":["augury"] | augury near corpse 1/dawn	the sheet cannot see the condition; the text states it
 @named:ominous staff of skulls|au
 B	{"kind":"spell","name":"chill touch","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	1411dc	own	{"will":["chill touch|xphb"] | chill touch at will	attuned counts as worn or held
 @named:opal of the ild rune|skt
@@ -1886,24 +1900,24 @@ S	{"kind":"spell","name":"hold person","source":"XPHB","saveDc":18,"cost":{"kind
 S	{"kind":"spell","name":"see invisibility","source":"XPHB","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	30ba77	own
 S	{"kind":"spell","name":"summon dragon","source":"XPHB","level":9,"saveDc":18,"attackBonus":10,"cost":{"kind":"charges","amount":4}}	#attachedSpells	1	30ba77	own
 @named:orb of dragonkind|xdmg
-L	{"kind":"spell","name":"cure wounds","source":"XPHB","level":9,"cost":{"kind":"charges","amount":4}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	conditional
-L	{"kind":"spell","name":"daylight","source":"XPHB","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	conditional
-L	{"kind":"spell","name":"death ward","source":"XPHB","cost":{"kind":"charges","amount":2}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	conditional
-L	{"kind":"spell","name":"detect magic","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	conditional
-L	{"kind":"spell","name":"scrying","source":"XPHB","saveDc":18,"cost":{"kind":"charges","amount":3}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	conditional
+B	{"kind":"spell","name":"cure wounds","source":"XPHB","level":9,"cost":{"kind":"charges","amount":4}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"daylight","source":"XPHB","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"death ward","source":"XPHB","cost":{"kind":"charges","amount":2}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"detect magic","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"scrying","source":"XPHB","saveDc":18,"cost":{"kind":"charges","amount":3}}	#attachedSpells	1	8565cb	own	{"will":["detect magic|xphb"],"charges":{"1":["day | in control, DC18	the sheet cannot see the condition; the text states it
 @named:orb of the stein rune|skt
 B	{"kind":"defense","mode":"conditionImmune","value":"petrified"}	#conditionImmune	1	51fe0e	own	["petrified"] | petrified attuned	attuned counts as worn or held
 B	{"kind":"spell","name":"meld into stone","cost":{"kind":"perRest","uses":1,"rest":"short"}}	#attachedSpells	1	51fe0e	own	{"rest":{"1e":["meld into stone"] | meld into stone bonus action (rest)	attuned counts as worn or held
 @named:orcsplitter|pota
 S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	2940e0	own
-L	{"kind":"defense","mode":"conditionImmune","value":"frightened"}	#conditionImmune	1	2940e0	own	While not incapacitated	conditional
+B	{"kind":"defense","mode":"conditionImmune","value":"frightened"}	#conditionImmune	1	2940e0	own	While not incapacitated	the sheet cannot see the condition; the text states it
 @named:orrery of the wanderer|ai
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	a8f2c7	own
-L	{"kind":"spell","name":"contact other plane","cost":{"kind":"charges","amount":3}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	conditional
-L	{"kind":"spell","name":"demiplane","cost":{"kind":"charges","amount":6}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	conditional
-L	{"kind":"spell","name":"gate","cost":{"kind":"charges","amount":7}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	conditional
-L	{"kind":"spell","name":"plane shift","saveDc":17,"cost":{"kind":"charges","amount":5}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	conditional
-L	{"kind":"spell","name":"teleportation circle","cost":{"kind":"charges","amount":3}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	conditional
+B	{"kind":"spell","name":"contact other plane","cost":{"kind":"charges","amount":3}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"demiplane","cost":{"kind":"charges","amount":6}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"gate","cost":{"kind":"charges","amount":7}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"plane shift","saveDc":17,"cost":{"kind":"charges","amount":5}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"teleportation circle","cost":{"kind":"charges","amount":3}}	#attachedSpells	1	a8f2c7	own	{"charges":{"3":["contact other plane","teleportat | touching, only all six components instal	the sheet cannot see the condition; the text states it
 @named:orzhov guild signet|ggr
 B	{"kind":"spell","name":"command","saveDc":13,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	368116	own	{"charges":{"1":["command"] | worn 1 charge DC13	attuned counts as worn or held
 @named:pariah's shield|ggr
@@ -1913,6 +1927,8 @@ S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	9954dd	own
 @named:pennant of the vind rune|skt
 B	{"kind":"spell","name":"feather fall","cost":{"kind":"perRest","uses":1,"rest":"short"}}	#attachedSpells	1	6405dc	own	{"rest":{"1e":["feather fall","levitate"] | feather fall per rest; levitate bonus ac	attuned counts as worn or held
 B	{"kind":"spell","name":"levitate","cost":{"kind":"perRest","uses":1,"rest":"short"}}	#attachedSpells	1	6405dc	own	{"rest":{"1e":["feather fall","levitate"] | feather fall per rest; levitate bonus ac	attuned counts as worn or held
+@named:peregrine mask|ggr
+S	{"kind":"speed","mode":"fly","value":60}	#modifySpeed	1	12625c	own
 @named:periapt of proof against poison|xdmg
 B	{"kind":"defense","mode":"conditionImmune","value":"poisoned"}	#conditionImmune	1	3829be	own	["poisoned"] | poisoned	attuned counts as worn or held
 B	{"kind":"defense","mode":"immune","value":"poison"}	#immune	1	3829be	own	["poison"] | poison worn	attuned counts as worn or held
@@ -1923,7 +1939,7 @@ S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	921b76	own
 @named:piwafwi of fire resistance|oota
 B	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	caaaf3	own	["fire"] | fire worn	attuned counts as worn or held
 @named:planar key|aitfr-thp
-L	{"kind":"spell","name":"plane shift","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	270488	own	{"charges":{"1":["plane shift"] | 1 charge, fixed destination	spell-cost
+B	{"kind":"spell","name":"plane shift","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	270488	own	{"charges":{"1":["plane shift"] | 1 charge, fixed destination	the fixed destination is text
 @named:plate of knight's fellowship|bmt
 S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0,"requires":"equipped"}	#baseAc	1	545a7a	own
 @named:poison absorbing tattoo|tce
@@ -1933,8 +1949,8 @@ B	{"kind":"abilityScore","ability":"str","mode":"set","value":18}	#ability	1	f32
 S	{"kind":"armorClass","mode":"base","value":18,"dexCap":0,"requires":"equipped"}	#baseAc	1	f3219c	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	f3219c	own
 @named:psionic rod of the honed mind|au
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	7073db	own	Sheet cannot scope to class spells | +1 | warlock spells	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	7073db	own	Sheet cannot scope to class spells | +1 | warlock	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	7073db	own	Sheet cannot scope to class spells | +1 | warlock spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	7073db	own	Sheet cannot scope to class spells | +1 | warlock	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:psychic absorbing tattoo|tce
 S	{"kind":"defense","mode":"resist","value":"psychic"}	#resist	1	258c46	own
 @named:pulverizing staff of skulls|au
@@ -1967,7 +1983,7 @@ S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	1b58d2	own
 @named:red chromatic rose|wbtw
 S	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	e5c6c2	own
 @named:red dragon mask|rotos
-L	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	309376	own	["fire"] | fire attuned	upgrade
+B	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	309376	own	["fire"] | fire attuned	the sheet gives the resistance; the text gives the step to immunity
 @named:red dragon scale mail|xdmg
 S	{"kind":"armorClass","mode":"base","value":14,"dexCap":2,"requires":"equipped"}	#baseAc	1	c4c73a	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	c4c73a	own
@@ -1979,7 +1995,7 @@ S	{"kind":"armorClass","mode":"bonus","value":2}	#baseAc	1	10a310	own
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	26c9fd	own
 @named:reveler's concertina|tce
 B	{"kind":"spell","name":"otto's irresistible dance","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	f94d1d	own	{"daily":{"1e":["otto's irresistible dance"] | action 1/dawn	attuned counts as worn or held
-L	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	f94d1d	own	Sheet cannot scope to class spells | +2 | +2 bard spell DC while holding	roll-scope
+B	{"kind":"spellDc","bonus":2}	#bonusSpellSaveDc	1	f94d1d	own	Sheet cannot scope to class spells | +2 | +2 bard spell DC while holding	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:ring of acid resistance|xdmg
 S	{"kind":"defense","mode":"resist","value":"acid"}	#resist	1	24c39e	own
 @named:ring of animal influence|xdmg
@@ -2082,7 +2098,7 @@ B	{"kind":"defense","mode":"resist","value":"fire"}	#resist	1	cb9087	own	["fire"
 B	{"kind":"defense","mode":"resist","value":"necrotic"}	#resist	1	cb9087	own	["fire","necrotic"] | fire+necrotic holding/attuned	attuned counts as worn or held
 B	{"kind":"spell","name":"hellish rebuke","level":4,"saveDc":16,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cb9087	own	{"daily":{"1e":["hellish rebuke"] | 4th-level DC16 1/dawn	attuned counts as worn or held
 @named:rod of lordly might|xdmg
-L	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	7c98c5	own	+3 | forms	no-attack
+B	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	7c98c5	own	+3 | forms	the item is no weapon in the catalog; the text gives its weapon forms
 @named:rod of resurrection|xdmg
 B	{"kind":"spell","name":"heal","source":"XPHB","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	92baf7	own	{"charges":{"1":["heal|xphb"],"5":["resurrection|x | holding	attuned counts as worn or held
 B	{"kind":"spell","name":"resurrection","source":"XPHB","cost":{"kind":"charges","amount":5}}	#attachedSpells	1	92baf7	own	{"charges":{"1":["heal|xphb"],"5":["resurrection|x | holding	attuned counts as worn or held
@@ -2103,9 +2119,9 @@ D	{"kind":"spell","name":"locate object","cost":{"kind":"charges","amount":1}}	#
 @named:rogue's mantle|bmt
 B	{"kind":"spell","name":"antagonize","source":"BMT","saveDc":15,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	1f6267	own	{"daily":{"1e":["antagonize|bmt"] | 1/dawn	attuned counts as worn or held
 @named:ruby rod of asmodeus|coa
-L	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	4bc5b0	own	+2 | rod as morningstar	no-attack
-L	{"kind":"spell","name":"greater restoration","cost":{"kind":"charges","amount":12}}	#attachedSpells	1	4bc5b0	own	{"charges":{"3":["lesser restoration"],"12":["grea | reaction on detrimental effect	conditional
-L	{"kind":"spell","name":"lesser restoration","cost":{"kind":"charges","amount":3}}	#attachedSpells	1	4bc5b0	own	{"charges":{"3":["lesser restoration"],"12":["grea | reaction on detrimental effect	conditional
+B	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	4bc5b0	own	+2 | rod as morningstar	the item is no weapon in the catalog; the text gives its weapon forms
+B	{"kind":"spell","name":"greater restoration","cost":{"kind":"charges","amount":12}}	#attachedSpells	1	4bc5b0	own	{"charges":{"3":["lesser restoration"],"12":["grea | reaction on detrimental effect	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"lesser restoration","cost":{"kind":"charges","amount":3}}	#attachedSpells	1	4bc5b0	own	{"charges":{"3":["lesser restoration"],"12":["grea | reaction on detrimental effect	the sheet cannot see the condition; the text states it
 @named:ruidium shield|crcotn
 S	{"kind":"armorClass","mode":"bonus","value":2,"requires":"equipped"}	#baseAc	1	d93391	own
 S	{"kind":"armorClass","mode":"bonus","value":2}	#bonusAc	1	d93391	own
@@ -2130,24 +2146,24 @@ S	{"kind":"spell","name":"find the path","cost":{"kind":"charges","amount":1}}	#
 S	{"kind":"spell","name":"legend lore","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	fb9d6b	own
 @named:sage's signet (bear)|bmt
 B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	5ee50a	own	{"daily":{"1e":["augury","enlarge/reduce","polymor | listed spells once each/dawn, Int	attuned counts as worn or held
-L	{"kind":"spell","name":"enlarge/reduce","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	5ee50a	own	{"daily":{"1e":["augury","enlarge/reduce","polymor | listed spells once each/dawn, Int	spell-roll
-L	{"kind":"spell","name":"polymorph","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	5ee50a	own	{"daily":{"1e":["augury","enlarge/reduce","polymor | listed spells once each/dawn, Int	spell-roll
+B	{"kind":"spell","name":"enlarge/reduce","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	5ee50a	own	{"daily":{"1e":["augury","enlarge/reduce","polymor | listed spells once each/dawn, Int	the book sets the casting ability or DC by form; the sheet uses the character's own
+B	{"kind":"spell","name":"polymorph","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	5ee50a	own	{"daily":{"1e":["augury","enlarge/reduce","polymor | listed spells once each/dawn, Int	the book sets the casting ability or DC by form; the sheet uses the character's own
 @named:sage's signet (hart)|bmt
 B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	9e49a9	own	{"daily":{"1e":["augury","aura of vitality","mass  | once each/dawn	attuned counts as worn or held
 B	{"kind":"spell","name":"aura of vitality","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	9e49a9	own	{"daily":{"1e":["augury","aura of vitality","mass  | once each/dawn	attuned counts as worn or held
 B	{"kind":"spell","name":"mass cure wounds","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	9e49a9	own	{"daily":{"1e":["augury","aura of vitality","mass  | once each/dawn	attuned counts as worn or held
 @named:sage's signet (lion)|bmt
 B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e5a01b	own	{"daily":{"1e":["augury","destructive wave","fireb | once each/dawn	attuned counts as worn or held
-L	{"kind":"spell","name":"destructive wave","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e5a01b	own	{"daily":{"1e":["augury","destructive wave","fireb | once each/dawn	spell-roll
-L	{"kind":"spell","name":"fireball","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e5a01b	own	{"daily":{"1e":["augury","destructive wave","fireb | once each/dawn	spell-roll
+B	{"kind":"spell","name":"destructive wave","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e5a01b	own	{"daily":{"1e":["augury","destructive wave","fireb | once each/dawn	the book sets the casting ability or DC by form; the sheet uses the character's own
+B	{"kind":"spell","name":"fireball","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	e5a01b	own	{"daily":{"1e":["augury","destructive wave","fireb | once each/dawn	the book sets the casting ability or DC by form; the sheet uses the character's own
 @named:sage's signet (serpent)|bmt
 B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	8a0b12	own	{"daily":{"1e":["augury","fear","hex"],"ability":" | once each/dawn	attuned counts as worn or held
-L	{"kind":"spell","name":"fear","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	8a0b12	own	{"daily":{"1e":["augury","fear","hex"],"ability":" | once each/dawn	spell-roll
+B	{"kind":"spell","name":"fear","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	8a0b12	own	{"daily":{"1e":["augury","fear","hex"],"ability":" | once each/dawn	the book sets the casting ability or DC by form; the sheet uses the character's own
 B	{"kind":"spell","name":"hex","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	8a0b12	own	{"daily":{"1e":["augury","fear","hex"],"ability":" | once each/dawn	attuned counts as worn or held
 @named:sage's signet (songbird)|bmt
 B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	3fa2f5	own	{"daily":{"1e":["augury","charm person","hypnotic  | once each/dawn	attuned counts as worn or held
-L	{"kind":"spell","name":"charm person","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	3fa2f5	own	{"daily":{"1e":["augury","charm person","hypnotic  | once each/dawn	spell-roll
-L	{"kind":"spell","name":"hypnotic pattern","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	3fa2f5	own	{"daily":{"1e":["augury","charm person","hypnotic  | once each/dawn	spell-roll
+B	{"kind":"spell","name":"charm person","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	3fa2f5	own	{"daily":{"1e":["augury","charm person","hypnotic  | once each/dawn	the book sets the casting ability or DC by form; the sheet uses the character's own
+B	{"kind":"spell","name":"hypnotic pattern","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	3fa2f5	own	{"daily":{"1e":["augury","charm person","hypnotic  | once each/dawn	the book sets the casting ability or DC by form; the sheet uses the character's own
 @named:sage's signet (wolf)|bmt
 B	{"kind":"spell","name":"augury","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	3093ba	own	{"daily":{"1e":["augury","freedom of movement","pa | once each/dawn	attuned counts as worn or held
 B	{"kind":"spell","name":"freedom of movement","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	3093ba	own	{"daily":{"1e":["augury","freedom of movement","pa | once each/dawn	attuned counts as worn or held
@@ -2177,9 +2193,9 @@ S	{"kind":"armorClass","mode":"bonus","value":2}	#baseAc	1	5e8250	own
 S	{"kind":"armorClass","mode":"base","value":14}	#baseAc	1	34af74	own
 @named:shadow's edge|icc
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	cb2dd4	own
-L	{"kind":"spell","name":"blight","source":"XPHB","saveDc":19,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cb2dd4	own	{"daily":{"1e":["blight|xphb","cone of cold|xphb", | cast on hit bonus action, each 1/dawn	conditional
-L	{"kind":"spell","name":"cone of cold","source":"XPHB","saveDc":19,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cb2dd4	own	{"daily":{"1e":["blight|xphb","cone of cold|xphb", | cast on hit bonus action, each 1/dawn	conditional
-L	{"kind":"spell","name":"evard's black tentacles","source":"XPHB","saveDc":19,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cb2dd4	own	{"daily":{"1e":["blight|xphb","cone of cold|xphb", | cast on hit bonus action, each 1/dawn	conditional
+B	{"kind":"spell","name":"blight","source":"XPHB","saveDc":19,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cb2dd4	own	{"daily":{"1e":["blight|xphb","cone of cold|xphb", | cast on hit bonus action, each 1/dawn	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"cone of cold","source":"XPHB","saveDc":19,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cb2dd4	own	{"daily":{"1e":["blight|xphb","cone of cold|xphb", | cast on hit bonus action, each 1/dawn	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"evard's black tentacles","source":"XPHB","saveDc":19,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cb2dd4	own	{"daily":{"1e":["blight|xphb","cone of cold|xphb", | cast on hit bonus action, each 1/dawn	the sheet cannot see the condition; the text states it
 @named:shadowfang|wow
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	de081a	own
 @named:shadowmourne|icc
@@ -2298,7 +2314,7 @@ B	{"kind":"spell","name":"plant growth","source":"XPHB","cost":{"kind":"perRest"
 @named:spear of backbiting|tftyp
 S	{"kind":"attack","attackBonus":2,"damageBonus":2}	#bonusWeapon	1	d8d7e4	own
 @named:spell duelist's trophy|au
-L	{"kind":"spell","name":"dispel magic","source":"XPHB","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	4275ed	own	{"will":["mage hand|xphb"],"daily":{"1e":["dispel  | mage hand at will; dispel 1/dawn on spel	conditional
+B	{"kind":"spell","name":"dispel magic","source":"XPHB","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	4275ed	own	{"will":["mage hand|xphb"],"daily":{"1e":["dispel  | mage hand at will; dispel 1/dawn on spel	the sheet cannot see the condition; the text states it
 B	{"kind":"spell","name":"mage hand","source":"XPHB","cost":{"kind":"atWill"}}	#attachedSpells	1	4275ed	own	{"will":["mage hand|xphb"],"daily":{"1e":["dispel  | mage hand at will; dispel 1/dawn on spel	attuned counts as worn or held
 @named:spellguard shield|xdmg
 S	{"kind":"armorClass","mode":"bonus","value":2,"requires":"equipped"}	#baseAc	1	971cab	own
@@ -2506,9 +2522,9 @@ S	{"kind":"spell","name":"finger of death","source":"XPHB","saveDc":18,"cost":{"
 @named:sword of the paruns|ggr
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	776424	own
 @named:sword of zariel|bgdia
-L	{"kind":"abilityScore","ability":"cha","mode":"set","value":20}	#ability	1	eda625	own	Transformation also lasts after attunement ends	conditional
-L	{"kind":"defense","mode":"resist","value":"necrotic"}	#resist	1	eda625	own	Transformation also lasts after attunement ends	conditional
-L	{"kind":"defense","mode":"resist","value":"radiant"}	#resist	1	eda625	own	Transformation also lasts after attunement ends	conditional
+B	{"kind":"abilityScore","ability":"cha","mode":"set","value":20}	#ability	1	eda625	own	Transformation also lasts after attunement ends	the sheet cannot see the condition; the text states it
+B	{"kind":"defense","mode":"resist","value":"necrotic"}	#resist	1	eda625	own	Transformation also lasts after attunement ends	the sheet cannot see the condition; the text states it
+B	{"kind":"defense","mode":"resist","value":"radiant"}	#resist	1	eda625	own	Transformation also lasts after attunement ends	the sheet cannot see the condition; the text states it
 @named:tarnished idol of good fortunes|au
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	10f4ad	own
 B	{"kind":"spell","name":"augury","source":"XPHB","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	10f4ad	own	{"daily":{"1e":["augury|xphb"] | augury 1/dawn	attuned counts as worn or held
@@ -2563,27 +2579,27 @@ D	{"kind":"spell","name":"passwall","cost":{"kind":"charges","amount":5}}	#attac
 @named:topaz annihilator|ftd
 S	{"kind":"spell","name":"disintegrate","saveDc":18,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	563455	own
 @named:tranquil rod of the honed mind|au
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	fd6626	own	Sheet cannot scope to class spells | +1 | warlock spells	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	fd6626	own	Sheet cannot scope to class spells | +1 | warlock	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	fd6626	own	Sheet cannot scope to class spells | +1 | warlock spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	fd6626	own	Sheet cannot scope to class spells | +1 | warlock	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:traveler's pearl|au
 B	{"kind":"spell","name":"teleport","source":"XPHB","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	cc59e1	own	{"daily":{"1e":["teleport|xphb"] | holding command word	attuned counts as worn or held
 @named:trident of fish command|xdmg
 S	{"kind":"spell","name":"dominate beast","source":"XPHB","saveDc":15,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	c59f81	own
 @named:true-ice shards (dagger)|coa
 S	{"kind":"spell","name":"detect thoughts","saveDc":20,"cost":{"kind":"atWill"}}	#attachedSpells	1	7127d0	own
-L	{"kind":"spell","name":"find the path","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	7127d0	own	{"will":["detect thoughts","locate animals or plan | attuned	shared-use
+B	{"kind":"spell","name":"find the path","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	7127d0	own	{"will":["detect thoughts","locate animals or plan | attuned	the pair shares one use in print; each row counts its own
 S	{"kind":"spell","name":"locate animals or plants","cost":{"kind":"atWill"}}	#attachedSpells	1	7127d0	own
 S	{"kind":"spell","name":"locate creature","cost":{"kind":"atWill"}}	#attachedSpells	1	7127d0	own
 S	{"kind":"spell","name":"locate object","cost":{"kind":"atWill"}}	#attachedSpells	1	7127d0	own
-L	{"kind":"spell","name":"scrying","saveDc":20,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	7127d0	own	{"will":["detect thoughts","locate animals or plan | attuned	shared-use
+B	{"kind":"spell","name":"scrying","saveDc":20,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	7127d0	own	{"will":["detect thoughts","locate animals or plan | attuned	the pair shares one use in print; each row counts its own
 @named:true-ice shards (rapier)|coa
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	4d2bb3	own
 S	{"kind":"spell","name":"detect thoughts","saveDc":20,"cost":{"kind":"atWill"}}	#attachedSpells	1	4d2bb3	own
-L	{"kind":"spell","name":"find the path","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	4d2bb3	own	{"will":["detect thoughts","locate animals or plan | attuned	shared-use
+B	{"kind":"spell","name":"find the path","cost":{"kind":"charges","amount":1}}	#attachedSpells	1	4d2bb3	own	{"will":["detect thoughts","locate animals or plan | attuned	the pair shares one use in print; each row counts its own
 S	{"kind":"spell","name":"locate animals or plants","cost":{"kind":"atWill"}}	#attachedSpells	1	4d2bb3	own
 S	{"kind":"spell","name":"locate creature","cost":{"kind":"atWill"}}	#attachedSpells	1	4d2bb3	own
 S	{"kind":"spell","name":"locate object","cost":{"kind":"atWill"}}	#attachedSpells	1	4d2bb3	own
-L	{"kind":"spell","name":"scrying","saveDc":20,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	4d2bb3	own	{"will":["detect thoughts","locate animals or plan | attuned	shared-use
+B	{"kind":"spell","name":"scrying","saveDc":20,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	4d2bb3	own	{"will":["detect thoughts","locate animals or plan | attuned	the pair shares one use in print; each row counts its own
 @named:twin blades of azzinoth|wow
 S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	0f87ed	own
 @named:two-birds sling|mot
@@ -2606,8 +2622,8 @@ B	{"kind":"defense","mode":"resist","value":"poison"}	#resist	1	817161	own	["poi
 B	{"kind":"spell","name":"insect plague","saveDc":15,"cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	817161	own	{"daily":{"1e":["insect plague","polymorph"] | 1/dawn	attuned counts as worn or held
 B	{"kind":"spell","name":"polymorph","cost":{"kind":"perRest","uses":1,"rest":"dawn"}}	#attachedSpells	1	817161	own	{"daily":{"1e":["insect plague","polymorph"] | 1/dawn	attuned counts as worn or held
 @named:vigilant rod of the honed mind|au
-L	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	1c447e	own	Sheet cannot scope to class spells | +1 | warlock spells	roll-scope
-L	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	1c447e	own	Sheet cannot scope to class spells | +1 | warlock	roll-scope
+B	{"kind":"spellAttack","bonus":1}	#bonusSpellAttack	1	1c447e	own	Sheet cannot scope to class spells | +1 | warlock spells	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
+B	{"kind":"spellDc","bonus":1}	#bonusSpellSaveDc	1	1c447e	own	Sheet cannot scope to class spells | +1 | warlock	the sheet adds an item's bonus to every spell attack and save DC; the text names the spells it is for
 @named:voidwalker armor|bmt
 S	{"kind":"armorClass","mode":"base","value":12,"requires":"equipped"}	#baseAc	1	d4bb49	own
 @named:voting kit|ai
@@ -2698,7 +2714,7 @@ S	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	3c1382	own
 @named:white dragon cape|tftyp
 S	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	c74206	own
 @named:white dragon mask|rotos
-L	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	a1c850	own	["cold"] | cold attuned	upgrade
+B	{"kind":"defense","mode":"resist","value":"cold"}	#resist	1	a1c850	own	["cold"] | cold attuned	the sheet gives the resistance; the text gives the step to immunity
 @named:white dragon scale mail|xdmg
 S	{"kind":"armorClass","mode":"base","value":14,"dexCap":2,"requires":"equipped"}	#baseAc	1	7ef3ce	own
 S	{"kind":"armorClass","mode":"bonus","value":1}	#bonusAc	1	7ef3ce	own
@@ -2728,7 +2744,7 @@ B	{"kind":"spell","name":"dominate monster","saveDc":17,"cost":{"kind":"perRest"
 @named:winter's dark bite|hftt
 S	{"kind":"attack","attackBonus":1,"damageBonus":1}	#bonusWeapon	1	ed2694	own
 @named:witchlight vane|wbtw
-L	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	b3a3b1	own	+3 | mace form +3 attuned	no-attack
+B	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	b3a3b1	own	+3 | mace form +3 attuned	the item is no weapon in the catalog; the text gives its weapon forms
 S	{"kind":"defense","mode":"conditionImmune","value":"blinded"}	#conditionImmune	1	b3a3b1	own
 S	{"kind":"defense","mode":"conditionImmune","value":"deafened"}	#conditionImmune	1	b3a3b1	own
 S	{"kind":"defense","mode":"conditionImmune","value":"petrified"}	#conditionImmune	1	b3a3b1	own
@@ -2742,7 +2758,7 @@ S	{"kind":"attack","attackBonus":3,"damageBonus":3}	#bonusWeapon	1	02021b	own
 S	{"kind":"saves","bonus":2}	#bonusSavingThrow	1	02021b	own
 B	{"kind":"spell","name":"searing smite","level":6,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	02021b	own	{"charges":{"1":["searing smite#6"] | searing smite self 1 charge	attuned counts as worn or held
 @named:wyrmskull throne|skt
-L	{"kind":"spell","name":"globe of invulnerability","cost":{"kind":"charges","amount":2}}	#attachedSpells	1	88658b	own	{"charges":{"1":["lightning bolt#9"],"2":["globe o | throne controller uses action, charges D	conditional
-L	{"kind":"spell","name":"lightning bolt","level":9,"saveDc":19,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	88658b	own	{"charges":{"1":["lightning bolt#9"],"2":["globe o | throne controller uses action, charges D	conditional
+B	{"kind":"spell","name":"globe of invulnerability","cost":{"kind":"charges","amount":2}}	#attachedSpells	1	88658b	own	{"charges":{"1":["lightning bolt#9"],"2":["globe o | throne controller uses action, charges D	the sheet cannot see the condition; the text states it
+B	{"kind":"spell","name":"lightning bolt","level":9,"saveDc":19,"cost":{"kind":"charges","amount":1}}	#attachedSpells	1	88658b	own	{"charges":{"1":["lightning bolt#9"],"2":["globe o | throne controller uses action, charges D	the sheet cannot see the condition; the text states it
 @named:ythryn mythallar|idrotf
-L	{"kind":"spell","name":"control weather","cost":{"kind":"atWill"}}	#attachedSpells	1	876628	own	{"will":["control weather"] | mythallar action	conditional
+B	{"kind":"spell","name":"control weather","cost":{"kind":"atWill"}}	#attachedSpells	1	876628	own	{"will":["control weather"] | mythallar action	the sheet cannot see the condition; the text states it

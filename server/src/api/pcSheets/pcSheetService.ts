@@ -173,7 +173,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const counted = (ability: PcAbility) => pcCountedScore(stored, released, ability, heldScores[ability], patch.abilityScores?.[ability] ?? heldScores[ability], lost);
     resolver.refuseCustomOverCap(stored, released, counted, state.entity.abilityScores);
     const constitution = counted("con");
-    state = pcReconcileTraits(stored, state);
+    state = await resolver.releasedSpeeds(stored, pcReconcileTraits(stored, state));
     picks.see(state.build);
     for (const [index, request] of (save.acquire ?? []).entries()) {
       const moved = requested.levels?.find(record => record.classId === request.classId
@@ -451,6 +451,7 @@ async function refreshOrigin(
       .filter((choice, index) => choice.selections.length > 0 || stored[index].selections.length === 0);
     const entry = kind === "subclass" ? build?.classes.find(candidate => candidate.id === id) : undefined;
     const fitted = option && judged ? await resolver.fitChoices(option, judged, entry) : undefined;
+    if (fitted && option && build && feature) fitted.choices = await resolver.withFollowedAbility(option, build, feature.id, fitted.choices);
     const dropped = fitted?.dropped ?? [];
     const outcome = applyPcSheetCommand(projectPcSheet({
       entity, build, play: locked.row.play, currentHp: locked.currentHp,

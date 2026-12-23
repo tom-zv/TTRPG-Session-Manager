@@ -4,7 +4,7 @@ import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Spell, SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
-import { json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
@@ -62,7 +62,7 @@ beforeEach(() => {
   installMatchMedia(1280);
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: SPELLS })),
-    http.get("/api/dnd5e/effects", () => json([])),
+    http.get("/api/dnd5e/effects/rows", () => json([])),
     http.get("/api/dnd5e/pc-options", () => json({ rows: [], total: 0, offset: 0, limit: 25 })),
     http.get("/api/dnd5e/spells/:id", ({ params }) => {
       const spell = SPELLS.find(candidate => candidate.id === Number(params.id));
@@ -72,7 +72,7 @@ beforeEach(() => {
     http.get("/api/dnd5e/entities/mine", () => json({ entities: [] })),
     http.get("/api/dnd5e/entities/mine/:id", () => json({ message: "Character not found" }, 404)),
     // Items are covered in items/Items.test.tsx.
-    http.get("/api/dnd5e/items", () =>
+    http.get(ITEM_LISTS, () =>
       json({ items: [], total: 0, offset: 0, limit: 50, facets: { kinds: [], categories: [], origins: [], rarities: [], sources: [] } }))
   );
 });

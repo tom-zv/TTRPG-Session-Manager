@@ -241,10 +241,10 @@ describe("traits and actions in edit mode", () => {
     const sheet = await startEditing(user, drake);
 
     await user.click(sheet.getByRole("button", { name: "+ Add trait" }));
-    const longName = "x".repeat(65);
+    const longName = "x".repeat(256);
     await user.keyboard(`${longName}{Enter}`);
     const invalid = sheet.getByRole("textbox", { name: "Name of new entry, Traits" });
-    expect(invalid).toHaveAccessibleDescription("Name: At most 64 characters.");
+    expect(invalid).toHaveAccessibleDescription("Name: At most 255 characters.");
 
     await user.click(sheet.getByRole("button", { name: "+ Add action" }));
     expect(invalid).toBeVisible();
@@ -275,19 +275,19 @@ describe("traits and actions in edit mode", () => {
     const sheet = await startEditing(user, drake);
 
     await user.click(sheet.getByRole("button", { name: "+ Add action" }));
-    const longName = "x".repeat(65);
+    const longName = "x".repeat(256);
     await user.keyboard(`${longName}{Enter}`);
     await fill(user, sheet.getByRole("textbox", { name: "Text of new entry, Actions" }), "Strikes from behind.");
     await user.keyboard("{Tab}");
 
     let name = await sheet.findByRole("textbox", { name: "Name of unnamed entry, Actions" });
     expect(name).toHaveValue(longName);
-    expect(name).toHaveAccessibleDescription("Name: At most 64 characters.");
+    expect(name).toHaveAccessibleDescription("Name: At most 255 characters.");
 
     await chooseOption(user, "unnamed entry", "Move to section ▸", "Traits");
     name = sheet.getByRole("textbox", { name: "Name of unnamed entry, Traits" });
     expect(name).toHaveValue(longName);
-    expect(name).toHaveAccessibleDescription("Name: At most 64 characters.");
+    expect(name).toHaveAccessibleDescription("Name: At most 255 characters.");
     expect(sheet.getByRole("textbox", { name: "Text of unnamed entry, Traits" })).toHaveValue("Strikes from behind.");
 
     pressRow("Mage");
@@ -297,7 +297,7 @@ describe("traits and actions in edit mode", () => {
     const resumed = within(await screen.findByRole("article", { name: "Drake" }));
     name = resumed.getByRole("textbox", { name: "Name of unnamed entry, Traits" });
     expect(name).toHaveValue(longName);
-    expect(name).toHaveAccessibleDescription("Name: At most 64 characters.");
+    expect(name).toHaveAccessibleDescription("Name: At most 255 characters.");
     expect(resumed.getByRole("textbox", { name: "Text of unnamed entry, Traits" })).toHaveValue("Strikes from behind.");
 
     await fill(user, name, "Ambush{Enter}");

@@ -141,15 +141,19 @@ export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell
   const key = pcSpellKey(owner, source.catalogId, scope, list ?? [grant?.spellGrant?.groupId, line, spell.spellId ?? spell.name]);
   return {
     id: `${PC_SPELL_POOL}${scope}-${key}` as PcManualPoolId, source,
-    label: list ? source.name : spell.name, capacity: daily?.uses ?? 1, recovery: [{ on: "long", kind: "all" }],
+    label: list ? source.name : spell.name, capacity: daily?.uses ?? 1,
+    recovery: [...(daily?.recovery === "short" ? [{ on: "short", kind: "all" } as const] : []), { on: "long", kind: "all" }],
   };
 }
+
+/** An older option's Ki is paid from the Focus Points of a Monk that has those instead. */
+const paysFor = (key: string | undefined, cost: string) => key === cost || (cost === "ki-points" && key === "focus-points");
 
 /** These costs all draw from the acquired class itself. A detached or ambiguous tracker cannot pay. */
 export function pcSpellResourcePool(build: PcBuild, binding: Extract<PcSpellBinding, { kind: "resource" }>) {
   const entry = build.classes.find(candidate => candidate.id === binding.classId);
   if (entry?.origin.catalogId === undefined) return undefined;
-  const matches = build.pools.filter(pool => pool.resourceKey === binding.resourceKey
+  const matches = build.pools.filter(pool => paysFor(pool.resourceKey, binding.resourceKey)
     && pool.scaling?.classId === entry.id && pool.source.catalogId === entry.origin.catalogId);
   return matches.length === 1 ? matches[0] : undefined;
 }
@@ -187,14 +191,19 @@ export function pcSpellRights(build: PcBuild) {
     if (!owner || (owner.picks && (spell.spellId === undefined || !owner.picks.some(pick => pick.spellId === spell.spellId)))) return undefined;
     if (source.classId ? source.classId !== owner.classId : source.origin.catalogId !== owner.origin.catalogId) return undefined;
     if (source.featureId && owner.ref !== `feature:${source.featureId}`) return undefined;
-    const withSlot = binding.kind === "limited" && binding.withSlot;
+    const withSlot = (binding.kind === "limited" || binding.kind === "atWill") && binding.withSlot;
     const ritual = binding.kind === "ritual" || binding.kind === "chain" || (withSlot && spell.ritual === true);
-    const rights = { withSlot, ritual, atWill: binding.kind === "chain" };
+    const rights = { withSlot, ritual, atWill: binding.kind === "chain" || binding.kind === "atWill" };
     if (binding.kind === "resource" && binding.classId === owner.classId) {
       const pool = pcSpellResourcePool(build, binding);
       if (pool) return { ...rights, poolId: pool.id };
     }
     if (binding.kind === "limited" && binding.poolId === pcSpellAllowanceId(owner.ref, owner.origin, spell.id, binding)
+      && build.pools.some(pool => pool.id === binding.poolId && pool.source.catalogId === owner.origin.catalogId)) {
+      return { ...rights, poolId: binding.poolId };
+    }
+    // The use keeps the pool it had while it was a free one, so only the server's own row says which that is.
+    if (binding.kind === "pactSlot" && binding.poolId === spell.freeUsePoolId && binding.poolId.startsWith(PC_SPELL_POOL)
       && build.pools.some(pool => pool.id === binding.poolId && pool.source.catalogId === owner.origin.catalogId)) {
       return { ...rights, poolId: binding.poolId };
     }

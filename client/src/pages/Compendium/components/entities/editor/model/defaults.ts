@@ -44,6 +44,7 @@ export const loadEntityDraft = (entity: EntityDraft): EntityDraft => structuredC
   ac: entity.ac,
   hp: entity.hp,
   hpFormula: entity.hpFormula,
+  printedDetails: entity.printedDetails,
   speeds: entity.speeds,
   size: entity.size,
   alignment: entity.alignment,

@@ -119,15 +119,14 @@ const summaryOf = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   name: entity.name,
   role: entity.role,
   hp: entity.hp,
+  ...(entity.printedDetails?.hp ? { hpByRule: true } : {}),
   cr: entity.cr,
   creatureType: entity.creatureType,
   size: entity.size,
   featuredNpc: entity.role === "npc" && entity.settings?.compendium?.featured === true,
   source: entity.source,
-  page: entity.page,
   imported: entity.imported,
   locallyEdited: entity.locallyEdited,
-  origin: entity.origin,
 });
 
 /** Whether saving creates an entity: a new one or a duplicate of a player character. */
@@ -569,7 +568,7 @@ const EntityProvenanceDialogs: React.FC<{
         name: summary.name,
         current: entity ?? summary,
         optionalKeys: [
-          "imageUrl", "creatureType", "typeTags", "cr", "hpFormula", "speeds", "saves", "skills",
+          "imageUrl", "creatureType", "typeTags", "cr", "hpFormula", "printedDetails", "speeds", "saves", "skills",
           "passivePerception", "languages", "legendaryHeader",
         ],
         officialKey: OFFICIAL_KEYS.entity(viewer, summary.templateId),

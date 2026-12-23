@@ -9,7 +9,7 @@ import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shar
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
 import {
-  isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
+  isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcFitsFamily, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
   pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, type PcAcquireContext, type PcTrainingOwner,
   pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -24,9 +24,10 @@ import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/poo
 import {
   pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcReplacedByCustom, pcSelectedBranches,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { pcLineageChain, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
-  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcDragonmarkSources, pcChoiceBranch,
+  pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
 } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcIgnoredIncreases, pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcProgressionGrantIds, pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
@@ -35,10 +36,10 @@ import {
   pcAbilityAward, pcAppliedIncreases, pcAbilityIssue, pcReleaseAbilityAnswers, type PcScoreDecrease,
 } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { pcLostIncreaseIds } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
-import { pcGrantedPackages } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
+import { pcGrantedPackages, pcInitiateAbilities } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcTrainingClaims, type PcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import {
-  pcDisplacedFeatures, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures,
+  pcDisplacedFeatures, pcGoneFeatures, pcPickedSpeedOwnerIds, pcReleasePickedSpeeds, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures,
 } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import {
   applyPcBackgroundCustom, NO_OTHER_GRANTS, sameBackground, pcBackgroundCustomTakes, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
@@ -199,6 +200,7 @@ function withStoredSpells(build: PcBuild, stored: PcBuild | null): PcBuild {
       const previous = granted.get(spell.id);
       if (!previous) {
         if (spell.binding) throw buildIssue(`${path}.spells.${at}.binding`, "Casting terms can only be assigned by a spell grant.");
+        if (spell.castLevel !== undefined) throw buildIssue(`${path}.spells.${at}.castLevel`, "Casting terms can only be assigned by a spell grant.");
         if (spell.freeUsePoolId?.startsWith(PC_SPELL_POOL)) throw buildIssue(`${path}.spells.${at}.freeUsePoolId`, "This use belongs to another spell.");
         return spell;
       }
@@ -416,11 +418,21 @@ export class BuildResolver {
     return pcWithoutDisplacedBranches(state, owner, full, selected, { answers: selections, options, decrease, full: retarget, accepted });
   }
 
+  /** `state` without the speeds of the picked features `before` held and it does not: dropped with the build itself, no acquisition releases them. */
+  async releasedSpeeds(before: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity }): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const ids = before ? pcPickedSpeedOwnerIds(state.build, pcGoneFeatures(before, state.build)) : [];
+    if (!before || ids.length === 0) return state;
+    const read = await Promise.all(ids.map(id => this.ownedDetail(id)));
+    const entity = pcReleasePickedSpeeds(before, state, new Map(read.flatMap(option => option ? [[option.id, option] as const] : [])));
+    return entity === state.entity ? state : { ...state, entity };
+  }
+
   /** The options of these features and of the ones held for their picks, hidden ones included: what they gave is released by them. */
   private async pickDetails(build: PcBuild, features: readonly PcFeature[]): Promise<Map<number, PcCatalogOptionDetail>> {
     const options = new Map<number, PcCatalogOptionDetail>();
-    for (const { source } of features.flatMap(feature => [feature, ...pcPickedFrom(build, feature.id).gone])) {
-      const detail = source.catalogId === undefined ? null : await this.ownedDetail(source.catalogId);
+    const gone = features.flatMap(feature => [feature, ...pcPickedFrom(build, feature.id).gone]);
+    for (const id of [...gone.map(({ source }) => source.catalogId), ...pcPickedSpeedOwnerIds(build, gone)]) {
+      const detail = id === undefined ? null : await this.ownedDetail(id);
       if (detail) options.set(detail.id, detail);
     }
     return options;
@@ -633,9 +645,7 @@ export class BuildResolver {
       const detail = apply?.kind === "feature" ? await this.ownedDetail(apply.optionId) : null;
       // A filtered slot still takes its target as the catalog stands, as a new pick of it would (`choice` above).
       const choice = evidenced.get(key);
-      const fits = detail !== null && (!choice || "options" in choice || choice.kind !== "feat" && choice.kind !== "optionalFeature"
-        || (detail.kind === choice.kind && (choice.filter.families.length === 0 || (detail.families ?? []).some(family => choice.filter.families.includes(family)))
-          && (!choice.filter.sources?.length || choice.filter.sources.includes(detail.source))));
+      const fits = detail !== null && (!choice || "options" in choice || choice.kind !== "feat" && choice.kind !== "optionalFeature" || pcFitsFamily(choice, detail));
       if (detail && fits) options.set(detail.id, detail);
     }
     const restored = lines.filter(({ apply }) => apply?.kind === "feature" && options.has(apply.optionId));
@@ -817,9 +827,7 @@ export class BuildResolver {
             : await this.option(selection.catalogId);
           const fits = picked !== null && ("options" in definition
             ? definition.options.some(option => option.id === picked.id)
-            : picked.kind === definition.kind
-              && (definition.filter.families.length === 0 || (picked.families ?? []).some(family => definition.filter.families.includes(family)))
-              && (!definition.filter.sources?.length || definition.filter.sources.includes(picked.source)));
+            : (definition.kind === "feat" || definition.kind === "optionalFeature") && pcFitsFamily(definition, picked));
           if (!picked || !fits) throw issue(`selections.${s}.catalogId`, "The option is not available.");
           if (granted.has(picked.id)) throw issue(`selections.${s}.catalogId`, `${owner.name} grants ${picked.name} already: choose another.`);
           selections.push({ key: "", label: picked.name, paragraphs: sectionParagraphs(picked), catalogId: picked.id });
@@ -928,6 +936,23 @@ export class BuildResolver {
       default:
         return definition;
     }
+  }
+
+  /**
+   * A refreshed feat that casts with another held feat's ability takes it where only one can be meant, so its spells keep
+   * their numbers when the catalog replaces the question it asked before. An answer it holds stays.
+   */
+  async withFollowedAbility(option: PcCatalogOptionDetail, build: PcBuild, featureId: PcFeature["id"] | undefined, choices: PcFeatureChoice[]): Promise<PcFeatureChoice[]> {
+    const question = option.choices.find(choice => choice.key === PC_INITIATE_ABILITY);
+    if (question?.kind !== "ability" || choices.some(choice => choice.key === question.key)) return choices;
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const id of pcHeldFeatSources(option, build)) {
+      const detail = await this.option(id);
+      if (detail) options.set(id, detail);
+    }
+    const abilities = pcInitiateAbilities(option, { build, options, featureId, selections: choices, characterLevel: 1 });
+    const value = abilities?.size === 1 ? question.values.find(entry => abilities.has(entry.value)) : undefined;
+    return value ? [...choices, { key: question.key, selections: [{ key: value.value, label: value.label }] }] : choices;
   }
 
   /**
@@ -1300,12 +1325,34 @@ export class BuildResolver {
     const background = option.kind === "feat" && option.metadata.groups ? build.background?.catalogId : undefined;
     const granter = background === undefined ? null : await this.option(background);
     if (granter) options.set(granter.id, granter);
-    const packages = pcGrantedPackages(option, { build, options, classId, featureId, characterLevel: 1 });
-    const closed = packages ? answers.findIndex(answer => isPcBranchChoice(answer.key) && !packages.includes(answer.selections[0]?.key ?? "")
-      && !taken.some(old => old.key === answer.key && old.selections[0]?.key === answer.selections[0]?.key)) : -1;
+    // A feat that follows another held one takes its list and its casting ability.
+    for (const id of pcHeldFeatSources(option, build)) {
+      const detail = await this.option(id);
+      if (detail) options.set(id, detail);
+    }
+    const reading = { build, options, classId, featureId, selections, characterLevel: 1 };
+    const packages = pcGrantedPackages(option, reading);
+    const abilities = pcInitiateAbilities(option, reading);
+    const followed = pcFollowedPicks(option, build, ownerFeature(build, owner)?.classId ?? classId);
+    const closed = answers.findIndex(answer => {
+      const target = followed.get(answer.key);
+      const picked = answer.selections[0]?.catalogId;
+      if (target && picked !== undefined) return picked !== target.id && !taken.some(old => old.key === answer.key && old.selections[0]?.catalogId === picked);
+      const given = answer.selections[0]?.key ?? "";
+      const refused = isPcBranchChoice(answer.key) ? packages && !packages.includes(given)
+        : answer.key === PC_INITIATE_ABILITY && abilities && !abilities.has(given);
+      return refused && !taken.some(old => old.key === answer.key && old.selections[0]?.key === given);
+    });
     if (closed >= 0) {
       const sent = request.selections?.findIndex(answer => answer.key === answers[closed].key) ?? -1;
       throw sent >= 0 ? issue(`selections.${sent}.selections.0.key`, "Not one of this choice's values.") : issue("selections", "Not one of this choice's values.");
+    }
+    for (const answer of answers) {
+      const at = request.selections?.findIndex(sent => sent.key === answer.key) ?? -1;
+      const others = pcSameListPicks(option, answer.key, answers);
+      const held = taken.find(old => old.key === answer.key)?.selections.map(pick => pick.spellId);
+      const repeated = answer.selections.findIndex(({ spellId }) => spellId !== undefined && others.has(spellId) && !held?.includes(spellId));
+      if (repeated >= 0) throw issue(at >= 0 ? `selections.${at}.selections.${repeated}.key` : "selections", "Another choice of this option already has this spell.");
     }
     const awards = answers.filter(answer => pcAbilityAward(option, answer.key));
     const previous = owner && this.awarded.get(owner);
@@ -1324,7 +1371,8 @@ export class BuildResolver {
       const detail = await this.option(id);
       if (detail) options.set(id, detail);
     }
-    for (const id of pcDragonmarkSources(option, build)) {
+    // A feat's or optional feature's family pick becomes a feature only when a player can see it and it still fits.
+    for (const id of pcFamilyPickIds(option, answers)) {
       const detail = await this.option(id);
       if (detail) options.set(id, detail);
     }

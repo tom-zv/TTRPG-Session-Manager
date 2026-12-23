@@ -221,6 +221,9 @@ export interface ItemSummary {
   gm?: ItemVisibility;
 }
 
+/** One line of the Compendium's item list. The server filters and searches it, so it holds only what a line shows. */
+export type ItemRow = Pick<ItemSummary, "id" | "kind" | "origin" | "name" | "source" | "category" | "rarity" | "family" | "base" | "gm">;
+
 export interface Item extends Omit<ItemSummary, "gm"> {
   page?: number;
   details: ItemDetails;
@@ -242,6 +245,7 @@ export const ITEM_LIST_LIMITS = { defaultLimit: 50, maxLimit: 100, query: 128 } 
  * Enumerated filters use repeated keys or comma-separated values (`rarities=rare,very rare`).
  * Each `sources` parameter carries one URL-encoded literal source, including any commas
  * (`sources=Coast%2C%20Vol%201&sources=PHB`). A flag is `true` or `false`.
+ * GET /api/dnd5e/items/rows takes the same parameters and answers with ItemRow lines.
  */
 export interface ItemListParams {
   campaignId?: number;        // the campaign read in; players must give it (also on detail, members and resolve)
@@ -266,8 +270,8 @@ export interface ItemFacets {
   sources: string[];
 }
 
-export interface ItemListResult {
-  items: ItemSummary[];
+export interface ItemListResult<Row = ItemSummary> {
+  items: Row[];
   total: number;
   offset: number;
   limit: number | null;       // null: no limit was asked for

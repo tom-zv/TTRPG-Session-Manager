@@ -40,8 +40,8 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   // Only a source the user picked is a change. Otherwise the form follows the application.
   const [picked, setPicked] = useState<ApplicationSource>();
   const source = picked ?? app.source;
-  const [chosen, setChoice] = useState<"without" | { source: ApplicationSource; version: number; replaces?: HeldConcentration }>();
-  const { members, version } = board.targets!;
+  const [chosen, setChoice] = useState<"without" | { source: ApplicationSource; play: number; replaces?: HeldConcentration }>();
+  const { members, seen: { play } } = board.targets!;
   const dead = board.members.find(m => m.inGrave && m.instanceId === app.source);
   const current = recipient ? recipientEffect(app, recipient) : app.snapshot;
   const base = frozenRules(current);
@@ -59,10 +59,10 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
       && other.recipients.some(r => linked(other, r))));
   const hold = replacedHold(board, source, app.id);
   // Consent to end one concentration does not carry over to another source or to whatever took its place.
-  // A choice that does not name what it ends is for that exact board.
+  // A choice that does not name what it ends is for the board it was made on.
   const agreed = typeof chosen === "object" ? chosen : undefined;
   const stands = agreed?.source === source && (agreed.replaces
-    ? !!hold && sameConcentration(hold.held, agreed.replaces) : agreed.version === version);
+    ? !!hold && sameConcentration(hold.held, agreed.replaces) : agreed.play === play);
   const choice = stands ? "replace" : chosen === "without" ? chosen : undefined;
   const needsChoice = concentrating && (typeof source !== "number" || conflict || choice === "without");
   const timed = typeof source !== "number" && ((draft && draft.duration.kind !== "manual" && draft.duration.anchor === "source")
@@ -136,7 +136,7 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     </details>
     {needsChoice && !recipient && hold && <p>{hold.ends}</p>}
     {needsChoice && !recipient && <div className={styles.line}>
-      {conflict && <Button size="sm" aria-pressed={choice === "replace"} onClick={() => setChoice({ source, version, replaces: hold?.held })}>
+      {conflict && <Button size="sm" aria-pressed={choice === "replace"} onClick={() => setChoice({ source, play, replaces: hold?.held })}>
         Replace concentration</Button>}
       <Button size="sm" aria-pressed={choice === "without"} onClick={() => setChoice(choice === "without" ? undefined : "without")}>
         Drop concentration for all targets</Button>

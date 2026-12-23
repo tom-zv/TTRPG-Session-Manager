@@ -23,3 +23,6 @@ export const json = <T extends JsonBodyType>(body: T, status = 200) => HttpRespo
 
 /** An error response in the shape the API modules read: `{ message }`. */
 export const apiError = (status: number, message: string) => HttpResponse.json({ message }, { status });
+
+/** The item list as the Items page reads it and as the item picker does. */
+export const ITEM_LISTS = /\/api\/dnd5e\/items(?:\/rows)?$/;

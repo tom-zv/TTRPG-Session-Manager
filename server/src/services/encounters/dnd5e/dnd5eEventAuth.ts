@@ -185,6 +185,8 @@ const DND5E_EVENT_AUTH_RULES = {
   endCombat: gmOnly,
   resetEncounter: gmOnly,
   updateEncounterSettings: gmOnly,
+  schedule: gmOnly,
+  remindersDue: () => false,
   moveToGrave: gmOnly,
   restoreFromGrave: gmOnly,
   setHp: gmOnly,

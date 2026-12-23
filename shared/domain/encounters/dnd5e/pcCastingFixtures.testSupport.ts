@@ -1,4 +1,4 @@
-import type { PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogSpellGrant, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcClass, PcFeature, PcManualPoolId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { initialPcBuild, projectPcSheet } from "./pcSheet.js";
@@ -12,6 +12,10 @@ interface Example {
   spells: [string, number, boolean?][];
   terms: PcSpellTerms;
   withSlot?: boolean;
+  /** Pays with a Pact Magic slot beside this use. */
+  daily?: PcCatalogSpellGrant["daily"];
+  /** Owned by the species, on its own source and by character level. */
+  species?: true;
 }
 
 const examples = {
@@ -20,7 +24,7 @@ const examples = {
     terms: { kind: "limited", capacity: { kind: "ability", ability: "cha" }, recovery: "long", per: "spell" },
   },
   gnome: {
-    caster: "Wizard", level: 4, owner: "Forest Gnome", ability: "wis", spells: [["Speak with Animals", 1, true]], withSlot: true,
+    caster: "Wizard", level: 4, owner: "Forest Gnome", ability: "wis", spells: [["Speak with Animals", 1, true]], withSlot: true, species: true,
     terms: { kind: "limited", capacity: { kind: "proficiency" }, recovery: "long", per: "spell" },
   },
   guardian: {
@@ -43,11 +47,23 @@ const examples = {
     caster: "Warlock", level: 3, owner: "Pact of the Chain", ability: "cha", spells: [["Find Familiar", 1, true]],
     terms: { kind: "chain" },
   },
+  shadows: {
+    caster: "Warlock", level: 3, owner: "Armor of Shadows", ability: "cha", spells: [["Mage Armor", 1]],
+    terms: { kind: "atWill" },
+  },
+  rote: {
+    caster: "Wizard", level: 4, owner: "Rote Casting", ability: "int", spells: [["Shield", 1]], withSlot: true,
+    terms: { kind: "atWill" },
+  },
+  fates: {
+    caster: "Warlock", level: 3, owner: "Thief of Five Fates", ability: "cha", spells: [["Bane", 1]],
+    terms: { kind: "pactSlot" }, daily: { uses: 1, per: "spell", recovery: "long" },
+  },
 } satisfies Record<string, Example>;
 
 /** Synthetic accepted grants for shared commands and the two casting surfaces. */
 export function pcCastingFixture(key: keyof typeof examples): PcSheet {
-  const { caster, level, owner, ability, spells, terms, withSlot = false }: Example = examples[key];
+  const { caster, level, owner, ability, spells, terms, withSlot = false, daily, species }: Example = examples[key];
   const entity: DnD5eEntityDetails = {
     templateId: 7, name: "Sorrel", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 12,
     abilityScores: { str: 8, dex: 14, con: 12, int: 18, wis: 12, cha: 16 },
@@ -60,7 +76,7 @@ export function pcCastingFixture(key: keyof typeof examples): PcSheet {
   const origin = { name: owner, catalogId: 20 };
   const feature: PcFeature = {
     id: "grant" as PcFeature["id"], name: owner, source: { ...origin, applied: [] }, choices: [], paragraphs: [],
-    ...(key === "gnome" ? { category: "species" } : { category: "subclass", classId: entry.id }),
+    ...(species ? { category: "species" } : { category: "subclass", classId: entry.id }),
   };
   let build = initialPcBuild(entity);
   build.classes.push(entry);
@@ -76,11 +92,13 @@ export function pcCastingFixture(key: keyof typeof examples): PcSheet {
   const rows = spells.map(([name, rank, ritual], index): PcSpell => {
     const id = `spell-${index}` as PcSpellId;
     const line = `line-${index}`;
-    feature.source.applied!.push(pcSpellMark(id, line, key === "gnome" ? 1 : level, key === "gnome" ? "characterLevel" : "classLevel"));
+    feature.source.applied!.push(pcSpellMark(id, line, species ? 1 : level, species ? "characterLevel" : "classLevel"));
     const row: PcSpell = { id, name, level: rank, availability: "alwaysPrepared", ability, ritual, withSlot };
-    if (terms.kind !== "limited") return { ...row, binding: terms.kind === "resource" ? { ...terms, classId: entry.id } : { ...terms } };
-    const pool = pcSpellPool(`feature:${feature.id}`, origin, row, line, { spellGrant: { groupId: key, terms, withSlot } })!;
+    if (terms.kind === "atWill") return { ...row, binding: { ...terms, withSlot } };
+    if (terms.kind !== "limited" && terms.kind !== "pactSlot") return { ...row, binding: terms.kind === "resource" ? { ...terms, classId: entry.id } : { ...terms } };
+    const pool = pcSpellPool(`feature:${feature.id}`, origin, row, line, { spellGrant: { groupId: key, terms, withSlot, daily } })!;
     build = pcWithSpellPool(build, pool);
+    if (terms.kind === "pactSlot") return { ...row, freeUsePoolId: pool.id, binding: { ...terms, poolId: pool.id } };
     return { ...row, freeUsePoolId: pool.id, binding: { ...terms, withSlot, poolId: pool.id } };
   });
   build.spellSources.push({

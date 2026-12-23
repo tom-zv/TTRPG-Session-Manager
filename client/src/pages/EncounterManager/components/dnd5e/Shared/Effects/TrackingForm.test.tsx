@@ -15,7 +15,7 @@ test("a dead source is named as dead and stays selectable, unlike one that left 
     targets: [{ instanceId: 1 }], preset: { name: "Breath", conditions: [{ name: "paralyzed" }] } })!;
   const [dragon, ...rest] = roster.entityStates.map((member, id) => ({ ...member, name: ["Dragon", "Seren", "Guard"][id] }));
   const board = (members: object[]) => ({
-    targets: { members: rest }, members, effects, viewer: { isGm: true, userId: 1, campaignId: 1 },
+    targets: { members: rest, seen: { version: 3, play: 3 } }, members, effects, viewer: { isGm: true, userId: 1, campaignId: 1 },
   }) as unknown as Board;
   const props = { app: effects.applications[0], send: vi.fn(), cancel: vi.fn() };
   const { rerender } = render(<TrackingForm {...props} board={board([{ ...dragon, inGrave: true }, ...rest])} />);
@@ -37,7 +37,7 @@ test("a displayed dead source cannot take new concentration, while other edits s
   const effects = changeEffects(normalizeEffects(roster), roster, { type: "apply", source: 0,
     targets: [{ instanceId: 1 }], preset: { name: "Breath", conditions: [{ name: "paralyzed" }] } })!;
   const [dragon, ...rest] = roster.entityStates.map((member, id) => ({ ...member, name: ["Dragon", "Seren", "Guard"][id] }));
-  const board = { targets: { members: rest }, members: [{ ...dragon, inGrave: true }, ...rest], effects,
+  const board = { targets: { members: rest, seen: { version: 3, play: 3 } }, members: [{ ...dragon, inGrave: true }, ...rest], effects,
     viewer: { isGm: false, userId: 2, campaignId: 1 } } as unknown as Board;
   const send = vi.fn();
   const user = userEvent.setup();
@@ -63,7 +63,7 @@ function edited() {
   /** The GM's form, or a player's when `hidden` is given: the creature they cannot see, or null for none. */
   const show = (effects: EffectsState, version = 3, hidden?: number | null) => {
     const seen = members.filter(m => m.instanceId !== hidden);
-    return <TrackingForm app={effects.applications[0]} send={send} cancel={vi.fn()} board={{ targets: { members: seen, version },
+    return <TrackingForm app={effects.applications[0]} send={send} cancel={vi.fn()} board={{ targets: { members: seen, version, seen: { version, play: version } },
       members: seen, effects, viewer: { isGm: hidden === undefined, userId: 1, campaignId: 1 } } as unknown as Board} />;
   };
   return { roster, apply, breath, send, show, user: userEvent.setup() };

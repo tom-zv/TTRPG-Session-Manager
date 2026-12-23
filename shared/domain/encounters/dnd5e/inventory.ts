@@ -94,8 +94,10 @@ export type DnD5eInventoryItemRules = {
   category?: ItemCategory;
   requiresAttunement?: true;
   effects?: ItemEffect[];
-  /** A weapon's own attack. */
-  weapon?: { damage: ItemDamage; weaponCategory?: string; range?: string; properties?: string[]; mastery?: string[] };
+  /** The Strength score armor asks for, or it slows its wearer. */
+  strength?: number;
+  /** A weapon's own attack, with the catalog's name and rarity (absent for `none`), which rows without `item` carry only here. */
+  weapon?: { name?: string; rarity?: ItemRarity; damage: ItemDamage; weaponCategory?: string; range?: string; properties?: string[]; mastery?: string[] };
 };
 
 /**

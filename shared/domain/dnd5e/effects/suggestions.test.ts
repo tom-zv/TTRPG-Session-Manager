@@ -165,3 +165,23 @@ test("a spell source follows its feature's award back through the owner's origin
   expect(grants.has("local:spell:44")).toBe(false);
   expect(grants.has("local:option:20")).toBe(false);
 });
+
+test("a pick held as its own feature grants its effect once, with its own casting, and two copies of it conflict only by ability", () => {
+  const feat = (id: string, catalogId: number, patch: Partial<PcBuild["features"][number]> = {}): PcBuild["features"][number] =>
+    ({ id: id as PcFeatureId, category: "feat", name: id, paragraphs: [], choices: [], source: { name: id, catalogId }, ...patch });
+  const answer = [{ key: "variant", selections: [{ key: "pick", label: "Cleric", catalogId: 9 }] }];
+  const copy = (id: string) => [feat(id, 6, { choices: answer }), feat(`${id}-list`, 9, { from: { ref: `feature:${id as PcFeatureId}`, choice: "variant" } })];
+  const casts = (id: string, ability: "int" | "wis" | "cha") => ({ id: `${id}-source` as PcSpellSourceId, origin: { name: id, catalogId: 9 }, featureId: `${id}-list` as PcFeatureId, ability, spells: [] });
+  const granted = (second: "wis" | "cha") => sources({ ...build, features: [...copy("first"), ...copy("second")],
+    spellSources: [...build.spellSources, casts("first", "wis"), casts("second", second)] }).grants.get("local:option:9");
+  expect(granted("wis")).toEqual({ ability: "wis", dc: 14 });
+  expect(granted("cha")).toBeNull();
+  // The answer alone, without its feature, still grants it.
+  expect(sources({ ...build, features: [copy("first")[0]] }).grants.has("local:option:9")).toBe(true);
+});
+
+test("an invocation picked inside a class's feature casts as that class", () => {
+  const parent = { id: "gift" as PcFeatureId, classId, category: "class" as const, name: "Gift", paragraphs: [], source: { name: "Gift", catalogId: 6 }, choices: [] };
+  const child = { ...parent, id: "pick" as PcFeatureId, classId: undefined, source: { name: "Pick", catalogId: 9 }, from: { ref: "feature:gift" as `feature:${PcFeatureId}`, choice: "branch" } };
+  expect(sources({ ...build, features: [parent, child] }).grants.get("local:option:9")).toEqual({ ability: "int", dc: 14 });
+});

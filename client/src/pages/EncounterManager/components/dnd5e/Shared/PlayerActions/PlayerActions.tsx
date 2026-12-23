@@ -54,7 +54,7 @@ export function PlayerActions({ controller, board, member, onAccepted, onEffect 
   const { viewer } = controller;
   const own = controlsEntity(viewer, member);
   const exact = own && controller.hpDisplayForEntity(member) === "exact";
-  const start = (action: "damage" | "heal") => targets.begin(action, member.instanceId, "", targets.version, onAccepted,
+  const start = (action: "damage" | "heal") => targets.begin(action, member.instanceId, "", targets.seen, onAccepted,
     startingSource(action, [member], () => own, controller.actionSource));
   return (
     <div role="group" aria-label={`Actions for ${name}`} className={styles.choices}>
@@ -65,7 +65,7 @@ export function PlayerActions({ controller, board, member, onAccepted, onEffect 
         <button type="button" aria-pressed={targets.ids.includes(member.instanceId)}
           onClick={() => targets.toggle(member.instanceId)}>{targets.ids.includes(member.instanceId) ? "Deselect" : "Select"}</button>
       {exact && <button type="button" className="btn btn-secondary"
-        onClick={() => targets.begin("setCurrentHp", member.instanceId, String(member.currentHp), targets.version, onAccepted, controller.actionSource)}>
+        onClick={() => targets.begin("setCurrentHp", member.instanceId, String(member.currentHp), targets.seen, onAccepted, controller.actionSource)}>
         Set HP</button>}
       </div>
       {own && <ReactionAction controller={controller} member={member} targets={targets} />}
@@ -332,10 +332,10 @@ function PlayerVitalsForm({ controller, targets, onHealing }: {
         }
         const entry: NoticeEntry = { id: member.instanceId, kind: current ? "hp" : "temp", from: old, to: next };
         const scope = controller.boardScope;
-        void targets.submit(async memberIds => {
+        void targets.submit(async (memberIds, expectedVersion) => {
           const applied = await actions.hp.applyBatch(memberIds, current
-            ? { type: "setCurrentHp", actionSource: source, hp: next, expectedVersion: draft.version }
-            : { type: "setTempHp", actionSource: source, tempHp: next, expectedVersion: draft.version });
+            ? { type: "setCurrentHp", actionSource: source, hp: next, expectedVersion }
+            : { type: "setTempHp", actionSource: source, tempHp: next, expectedVersion });
           if (applied) announce?.([entry], scope);
           return applied;
         });

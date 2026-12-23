@@ -4,8 +4,9 @@ import { asArray, asString, fitField, isRecord, titleCase } from "./primitives.j
 import { render5eToolsText, renderEntry, renderEntryBlocks, renderEntryList } from "./text-renderer.js";
 import { MONSTER_TEXT_OPTIONS } from "./constants.js";
 import { walkStrings } from "./copy.js";
+import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
 
-const NAME_LENGTH = 64;
+const NAME_LENGTH = ENTITY_LIMITS.entryName;
 
 export function normalizeActions(monster: FiveEToolsMonster, traits: EntityTraitDB[], warnings: string[]): EntityActionDB[] {
   // `heading` is the section's title in the book and on the card. It names text that belongs to the

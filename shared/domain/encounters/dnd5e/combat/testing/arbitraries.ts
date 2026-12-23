@@ -5,6 +5,7 @@ import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encount
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { rosterState } from "../rosterReplay.js";
+import { firstOpenRound, forecastReminders, lastRoundOf, scheduleClock, scheduleOf } from "../encounterSchedule.js";
 import { pendingForTurn } from "../triggers.js";
 import { currentSlot, turnToken } from "../turnSlots.js";
 
@@ -19,7 +20,8 @@ export const STEP_KINDS = [
   // that reach a queued save and a buried timed source, which a random walk almost never meets.
   "undo", "redo", "rewind", "saveMacro", "sourceMacro",
 ] as const;
-export type StepKind = (typeof STEP_KINDS)[number];
+/** `reminder` is not in the walk above: only the property that asks for it writes, edits and stops them. */
+export type StepKind = (typeof STEP_KINDS)[number] | "reminder";
 
 export interface Step {
   kind: StepKind;
@@ -30,14 +32,16 @@ export interface Step {
   variant: number;
 }
 
-export const stepArbitrary: fc.Arbitrary<Step> = fc.record({
-  kind: fc.constantFrom(...STEP_KINDS),
+export const stepOf = (kinds: readonly StepKind[]): fc.Arbitrary<Step> => fc.record({
+  kind: fc.constantFrom(...kinds),
   pick: fc.nat(40),
   pick2: fc.nat(40),
   amount: fc.integer({ min: 0, max: 18 }),
   flag: fc.boolean(),
   variant: fc.nat(5),
 });
+
+export const stepArbitrary = stepOf(STEP_KINDS);
 
 export const stepsArbitrary = (maxLength = 14) => fc.array(stepArbitrary, { minLength: 1, maxLength });
 
@@ -146,6 +150,17 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
       }
       return target && roster(state, { type: "edit", instanceId: target.instanceId, displayName: `Renamed ${step.amount}`, hidden: step.flag });
     case "addCreature": return roster(state, { type: "add", templateId: nextTemplateId, hidden: step.flag, inReserve: step.pick2 % 4 === 0 });
+    case "reminder": {
+      const schedule = scheduleOf(state);
+      const current = step.variant > 1 ? pick(schedule.reminders, step.pick) : undefined;
+      if (current && step.variant === 5) return single({ type: "schedule", values: { type: "stop", id: current.id, revision: current.revision } });
+      const place = { count: step.pick2 % 9 === 0 ? null : step.amount + 3, side: step.flag ? "start" as const : "end" as const };
+      const round = firstOpenRound(place, scheduleClock(state), current && lastRoundOf(schedule, current.id));
+      if (round === null) return null;
+      const plan = { ...place, round, repeat: step.pick % 2 === 0, text: `Reminder ${step.pick}` };
+      return single({ type: "schedule", values: current
+        ? { type: "edit", id: current.id, revision: current.revision, plan } : { type: "create", id: schedule.nextId, plan } });
+    }
     case "removeCreature": return target && single({ type: "removeEntity", values: { instanceId: target.instanceId } });
     case "undo": case "redo": case "rewind": case "saveMacro": case "sourceMacro": return null;
     case "nextTurn": {
@@ -159,8 +174,11 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
       const resolutions = step.pick2 % 2 === 0 && due.length
         ? due.map(({ id, revision }) => ({ pendingId: id, revision, outcome: step.flag ? "success" as const : "failure" as const }))
         : undefined;
+      // The GM settles some of the reminders this turn passes and puts the others off.
+      const reminders = forecastReminders(board).map(({ reminderId, round, revision }, index) =>
+        ({ reminderId, round, revision, ...((step.pick + index) % 2 === 0 && { done: true as const }) }));
       return { needsTurn: true, baseVersion: state.version, events: [{ type: "advanceTurn",
-        values: { token, controllers, pendingIds: due.map(row => String(row.id)), defer: due.length > 0 && !resolutions,
+        values: { ...(reminders.length && { reminders }), token, controllers, pendingIds: due.map(row => String(row.id)), defer: due.length > 0 && !resolutions,
           ...(resolutions ? { resolutions } : {}) } }] };
     }
   }

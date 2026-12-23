@@ -96,6 +96,8 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
   const rows: PickRow[] = linkedOptions(candidates, picks).map(pick => {
     const id = pick.catalogId;
     const match = matches.find(row => row.id === id);
+    // A held pick from another printing of a listed name says its book, so the two can be told apart.
+    const shown = match ?? (matches.some(row => row.name === pick.label) ? held?.data?.rows.find(row => row.id === id) : undefined);
     const unmet = id !== undefined && !!(eligible?.data?.unmetIds.includes(id) || held?.data?.unmetIds.includes(id));
     const group = id === undefined || !match ? "Chosen" : grouped.get(id) ?? "Other";
     return {
@@ -103,7 +105,7 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
       name: pick.label,
       group: group === "Chosen" || group === "Other" ? group : familyName(group),
       groupOrder: group === "Chosen" ? "" : group === leading ? " " : familyName(group),
-      facts: match || unmet ? <>{match && <span>{match.source}</span>}{unmet && <span>{UNMET}</span>}</> : undefined,
+      facts: shown || unmet ? <>{shown && <span>{shown.source}</span>}{unmet && <span>{UNMET}</span>}</> : undefined,
       detail: id === undefined ? undefined : () => <OptionDetail id={id} unmet={unmet} />,
     };
   });

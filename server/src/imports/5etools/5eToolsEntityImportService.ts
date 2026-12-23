@@ -300,6 +300,7 @@ function asModelWriteData(entity: DnD5eEntityWriteDB): DnD5eEntityWriteDB {
     type_tags: entity.type_tags ?? null,
     cr: entity.cr ?? null,
     hp_formula: entity.hp_formula ?? null,
+    printed_details: entity.printed_details ?? null,
     saves: entity.saves ?? null,
     skills: entity.skills ?? null,
     passive_perception: entity.passive_perception ?? null,

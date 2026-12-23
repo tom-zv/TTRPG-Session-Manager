@@ -15,7 +15,7 @@ import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.
 import type { User } from "src/api/types.js";
 import { updateTemplateCache } from "src/pages/EncounterManager/services/dnd5e/entityTemplateCache.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
@@ -108,7 +108,7 @@ function serveEntities() {
 
   server.use(
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
-    http.get("/api/dnd5e/items", () => json(empty)),
+    http.get(ITEM_LISTS, () => json(empty)),
     http.get("/api/dnd5e/entities/summary", async ({ request }) => {
       const campaignId = campaignOf(request);
       requests.push({ method: "SUMMARY", campaignId });

@@ -14,6 +14,7 @@ import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import { notifyRenameRepair, writeWithRepair, prepareRename, retryRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import type { CreateEntityRequest, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { printedAfterEdit, type PrintedDetails } from "shared/domain/encounters/dnd5e/printedDetails.js";
 import {
   addEntityController,
   addPartyMember,
@@ -66,7 +67,7 @@ async function insertEntity<T extends SystemType>(
         await dnd5eModel.insertEntity(
           connection,
           entityId,
-          data
+          data.role === "pc" ? { ...data, printed_details: null } : data
         );
         if (derivedFrom) await dnd5eModel.setDerivedFrom(connection, entityId, derivedFrom.id);
         break;
@@ -137,6 +138,28 @@ async function writeNames<R>(
 }
 
 /**
+ * The printed lines a row keeps after an app edit. A request that leaves them out keeps those whose
+ * number did not change. A player character has none.
+ */
+async function printedAfterUpdate(connection: PoolConnection, id: number, data: DnD5eEntityUpdateDB): Promise<PrintedDetails | null | undefined> {
+  const stored = await dnd5eModel.readEntity(connection, id);
+  if (!stored?.printed_details && !data.printed_details) return data.printed_details;
+  if (!stored || (data.role ?? stored.role) === "pc") return null;
+  const before = dnd5eEntityDbToDomain(stored);
+  const sent = data.printed_details === undefined ? before.printedDetails : data.printed_details;
+  return printedAfterEdit(before, {
+    ac: data.ac ?? before.ac,
+    hp: data.hp ?? before.hp,
+    hpFormula: data.hp_formula === undefined ? before.hpFormula : data.hp_formula,
+    speeds: data.speeds === undefined ? before.speeds : data.speeds,
+    size: data.size ?? before.size,
+    abilityScores: data.ability_scores ?? before.abilityScores,
+    cr: data.cr === undefined ? before.cr : data.cr,
+    printedDetails: sent,
+  });
+}
+
+/**
  * An app edit of an entity template, in place: an imported entity becomes locally edited, so
  * re-imports skip it. A new name or source repairs the references to it, and a new `source` code is
  * registered as a homebrew source, in the same transaction.
@@ -156,7 +179,7 @@ async function updateEntity<T extends SystemType>(
     // A GM edits only the entities in the campaign they read in. Locks the core row first.
     if (!await lockTemplateInScope(connection, id, viewer)) return "outOfScope";
     if (data.source !== undefined) await registerSource(connection, data.source);
-    await writeTemplate(connection, id, data, viewer);
+    await writeTemplate(connection, id, { ...data, printed_details: await printedAfterUpdate(connection, id, data) }, viewer);
     await dnd5eModel.markLocallyEdited(connection, id);
     return { renamed: await repair() };
   });
@@ -187,7 +210,9 @@ async function resetEntity<T extends SystemType>(
     const template = await lockTemplateInScope(connection, id, viewer);
     if (!template) return "outOfScope";
     if (!template.official) return "none";
-    await writeTemplate(connection, id, dnd5eEntityToWriteDb(template.official), viewer);
+    const official = dnd5eEntityToWriteDb(template.official);
+    // The official version is written whole: its texts belong to its numbers, and without any it clears the row's.
+    await writeTemplate(connection, id, { ...official, printed_details: official.printed_details ?? null }, viewer);
     await dnd5eModel.clearLocallyEdited(connection, id);
     return { renamed: await repair() };
   });

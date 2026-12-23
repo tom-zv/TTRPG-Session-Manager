@@ -9,6 +9,7 @@ import { usePcSheetAdapter } from "../adapter.js";
 import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { newLocalId, sameJson, useBuildSave } from "../features/buildChanges.js";
+import { SchoolMark } from "../build/classSpells.js";
 import { textParagraphs } from "../features/LocalFeatureForm.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import styles from "./SpellsTab.module.css";
@@ -142,6 +143,8 @@ function spellFromDraft(draft: SpellDraft, base?: PcSpell, catalog?: SpellDetail
     ...(draft.ritual ? { ritual: true } : {}),
     ...(draft.freeUsePoolId ? { freeUsePoolId: draft.freeUsePoolId as PcSpell["freeUsePoolId"] } : {}),
     ...(details ? { details } : {}),
+    // The save would link it by name; linking it here lets the draft's school mark count it.
+    ...(draft.catalogSpellId !== undefined ? { spellId: draft.catalogSpellId } : {}),
   };
 }
 
@@ -408,7 +411,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const save = useBuildSave();
-  const ids = { customName: useId(), customAbility: useId(), customClass: useId() };
+  const ids = { customName: useId(), customAbility: useId(), customClass: useId(), schools: useId() };
   const saveRef = useRef<HTMLButtonElement>(null);
   const [base, setBase] = useState(() => ({ revision: sheet.revisions.build, sources: sheet.build.spellSources }));
   const [sources, setSources] = useState<PcSpellSource[]>(() => sheet.build.spellSources);
@@ -699,6 +702,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
           const levels = [...new Set(matching.map(spell => spell.level))].sort((a, b) => a - b);
           const catalogOpen = addPanel?.target === source.id && addPanel.mode === "catalog";
           const customOpen = addPanel?.target === source.id && addPanel.mode === "custom";
+          const schoolMarkId = `${ids.schools}-${source.id}`;
           return (
             <div key={source.id} className={styles.editorSource}>
               <div className={styles.editorHeading}>
@@ -712,6 +716,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                       size="sm"
                       variant={catalogOpen ? "secondary" : "ghost"}
                       aria-label={`Add catalog spell to ${source.origin.name}`}
+                      aria-describedby={schoolMarkId}
                       aria-pressed={catalogOpen}
                       icon={<MdAdd aria-hidden="true" />}
                       onClick={() => openAddPanel(source.id, "catalog", source)}
@@ -723,6 +728,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                     size="sm"
                     variant={customOpen ? "secondary" : "ghost"}
                     aria-label={`Add custom spell to ${source.origin.name}`}
+                    aria-describedby={schoolMarkId}
                     aria-pressed={customOpen}
                     icon={<MdAdd aria-hidden="true" />}
                     onClick={() => openAddPanel(source.id, "custom", source)}
@@ -731,6 +737,7 @@ export function SpellListEditor({ onClose }: { onClose: () => void }) {
                   </Button>
                 </div>
               </div>
+              <SchoolMark id={schoolMarkId} build={{ ...sheet.build, spellSources: sources }} source={source} className={styles.schoolMark} />
               {addPanel?.target === source.id && renderAddPanel(source.origin.name, addPanel.mode)}
               {source.spells.length === 0 ? <p className={styles.muted}>No spells.</p> : matching.length === 0 ? <p className={styles.muted}>No matching spells.</p> : (
                 <div className={styles.editorLevels}>

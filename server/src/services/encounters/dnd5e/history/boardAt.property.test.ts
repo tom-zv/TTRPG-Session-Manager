@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { stepsArbitrary } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { play } from "../propertyHarness.testSupport.js";
+import { halves, play } from "../propertyHarness.testSupport.js";
 import { boardAt } from "./boardAt.js";
 import { recordOlderWithdrawals } from "../../../../../tests/support/olderWithdrawals.js";
 
@@ -27,9 +27,10 @@ function identities(members: ReturnType<typeof rosterState>["entityStates"], gro
   };
 }
 
-test("The board of any earlier operation reads back as it was, through later changes, Undo, Redo and rewinds", async () => {
-  let reversals = 0;
-  let regrouped = 0;
+let reversals = 0;
+let regrouped = 0;
+test.each(halves(120))(
+  "The board of any earlier operation reads back as it was, through later changes, Undo, Redo and rewinds, from run $path", async half => {
   await fc.assert(fc.asyncProperty(stepsArbitrary(16), async steps => {
     const { start, accepted, records } = await play(steps, { corrections: true });
     const live = (state: DnD5eEncounterState) => {
@@ -46,7 +47,9 @@ test("The board of any earlier operation reads back as it was, through later cha
       if (JSON.stringify(live(after)) !== JSON.stringify(live(last))) regrouped++;
       before = after;
     }
-  }), { seed: 20261221, numRuns: 120 });
+  }), { seed: 20261221, ...half });
+});
+test("Those runs took actions back and moved combatants between groups", () => {
   // Otherwise the current board would have been the answer every time.
   expect(reversals).toBeGreaterThan(50);
   expect(regrouped).toBeGreaterThan(100);

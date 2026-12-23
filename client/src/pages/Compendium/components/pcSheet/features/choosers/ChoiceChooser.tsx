@@ -26,6 +26,7 @@ export const StopSpellPicksContext = createContext<StopSpellPicks>({ ordinary: [
 
 const HELD_WORDS = "Already proficient";
 const EXPERT_WORDS = "Already expert";
+const TAKEN_WORDS = "Already taken";
 
 export type ChoiceChooserProps = {
   definition: PcCatalogChoice;
@@ -50,6 +51,8 @@ export type ChoiceChooserProps = {
    */
   build?: PcBuild;
   eligibility?: PcEligibilityDraft;
+  /** Variants the character has from another choice, by ID: marked, and still selectable (D2). */
+  taken?: ReadonlySet<number>;
   /** The picks this choice already has saved: the build holding them is this answer, so they stay pickable after being cleared. */
   saved?: readonly Pick[];
   disabled?: boolean;
@@ -121,7 +124,7 @@ function OnLists({ lists, levels, found = new Set(), children }: {
  * option list, or a text box for what the import cannot express. It presents only; the save's
  * validators and the server decide what is accepted.
  */
-export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, eligibility, saved, disabled, owner }: ChoiceChooserProps) {
+export function ChoiceChooser({ definition, draft, onChange, error, scores, anyAbility, heldSpells, held, build, eligibility, taken, saved, disabled, owner }: ChoiceChooserProps) {
   const textId = useId();
   const catalog = usePcCatalogAdapter();
   const stopPicks = useContext(StopSpellPicksContext);
@@ -176,7 +179,7 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
       // A target players cannot see is not offered (the save would refuse it), but a pick already held stays.
       const offered = definition.options.filter(option => !option.hidden);
       const options = linkedOptions(offered.map(option => ({ key: `new-${option.id}`, label: option.name, catalogId: option.id })), draft.picks);
-      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={options.map(pick => ({ pick }))} onChange={setPicks} disabled={disabled} noun="options" />;
+      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={options.map(pick => ({ pick, ...(pick.catalogId !== undefined && taken?.has(pick.catalogId) ? { hint: TAKEN_WORDS } : {}) }))} onChange={setPicks} disabled={disabled} noun="options" />;
       break;
     }
     case "feat":

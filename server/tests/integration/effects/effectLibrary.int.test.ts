@@ -239,3 +239,76 @@ test("restoring a hidden source without changing the effect revision cannot eras
   }, player.token).expect(200);
   expect(updated.body.preset).toEqual({ ...fresh.preset, sources: [...patch.sources, linked.sources[1]] });
 });
+
+test("a list row carries the tracking of the base rules and of each variant, not the rules", async () => {
+  const { send, player } = await createCompendium();
+  const mine = (await send("post", "/effects", ward, player.token).expect(201)).body as LibraryEffect;
+  expect((await send("get", "/effects/rows", undefined, player.token).expect(200)).body).toEqual([{
+    id: mine.id, origin: "personal", name: "Ward", category: "Magic", glyph: "shield", tint: "blue",
+    concentration: true, saves: true, timed: true, conditions: ["prone"],
+    variants: [
+      { name: "Brief", conditions: ["prone"] },
+      { name: "Long", concentration: true, saves: true, timed: true },
+    ],
+  }]);
+});
+
+test("a player's rows and a record's linked effects leave out hidden effects and hidden sources", async () => {
+  const { send, player, campaign, createItem } = await createCompendium();
+  const scope = `?campaignId=${campaign.id}`;
+  const staff = await createItem("Staff");
+  const other = await createItem("Wand");
+  await withTransaction(dnd5ePool, async db => {
+    const link = (candidateId: string) => ({ candidateId });
+    await upsertCatalogEffect(db, { importKey: "rows/local", importRevision: "v1",
+      preset: { name: "Glow", sources: [link(localEffectCandidate("item", staff.id))] } });
+    await upsertCatalogEffect(db, { importKey: "rows/bound", importRevision: "v1",
+      preset: { name: "Gleam", description: "Staff text", sources: [link("2024|staff")] },
+      metadata: { sourceBindings: [{ candidateId: "2024|staff", kind: "item", id: staff.id }] } });
+    await upsertCatalogEffect(db, { importKey: "rows/other", importRevision: "v1",
+      preset: { name: "Spark", sources: [link(localEffectCandidate("item", other.id))] } });
+  });
+  const names = async (path: string, token?: string) =>
+    ((await send("get", path + scope, undefined, token).expect(200)).body as { name?: string; preset?: EffectPreset }[])
+      .map(effect => effect.name ?? effect.preset?.name).filter(name => ["Glow", "Gleam", "Spark"].includes(name!));
+  const linked = `/effects/linked/item/${staff.id}`;
+  expect(await names("/effects/rows", player.token)).toEqual(["Glow", "Gleam", "Spark"]);
+  expect(await names(linked, player.token)).toEqual(["Glow", "Gleam"]);
+
+  const glow = ((await send("get", linked + scope).expect(200)).body as LibraryEffect[])[0];
+  await send("put", `/effects/${glow.id}/visibility${scope}`, { revision: glow.revision, scope: "campaign", hidden: true }).expect(200);
+  expect(await names("/effects/rows", player.token)).toEqual(["Gleam", "Spark"]);
+  expect(await names(linked, player.token)).toEqual(["Gleam"]);
+  expect(await names(linked)).toEqual(["Glow", "Gleam"]);
+
+  await send("put", `/items/${staff.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  expect(await names(linked, player.token)).toEqual([]);
+  expect(await names(linked)).toEqual(["Glow", "Gleam"]);
+
+  await send("get", `/effects/linked/scroll/${staff.id}${scope}`).expect(400);
+  await send("get", "/effects/rows?campaignId=999999", undefined, player.token).expect(404);
+});
+
+test("a record's linked effects leave out those of another kind of record with the same ID", async () => {
+  const { send, campaign, createItem } = await createCompendium();
+  const scope = `?campaignId=${campaign.id}`;
+  const staff = await createItem("Staff");
+  const { spell } = (await send("post", "/spells", {
+    name: "Ember", source: "homebrew", level: 2, school: "evocation", ritual: false, concentration: false,
+    castingTime: "1 action", castingUnit: "action", range: "60 feet", components: { v: true, s: true, m: false },
+    materialConsumed: false, duration: "Instantaneous", description: "Rules.",
+    classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
+    placement: { campaignIds: null, hidden: false },
+  }).expect(201)).body as { spell: { id: number } };
+  await dnd5ePool.execute("UPDATE spells SET id = ? WHERE id = ?", [staff.id, spell.id]);
+  await withTransaction(dnd5ePool, async db => {
+    for (const [name, kind] of [["Glow", "item"], ["Burn", "spell"]] as const) {
+      await upsertCatalogEffect(db, { importKey: `linked/${kind}`, importRevision: "v1",
+        preset: { name, sources: [{ candidateId: localEffectCandidate(kind, staff.id) }] } });
+    }
+  });
+  const names = async (kind: string) =>
+    ((await send("get", `/effects/linked/${kind}/${staff.id}${scope}`).expect(200)).body as LibraryEffect[]).map(effect => effect.preset.name);
+  expect(await names("item")).toEqual(["Glow"]);
+  expect(await names("spell")).toEqual(["Burn"]);
+});

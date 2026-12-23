@@ -20,21 +20,25 @@ function dailyAllowance(key: string): Daily | undefined {
 
 /** Keep the original path for answer keys, and the allowance on every leaf of its bucket. */
 export function* spellEntries(
-  value: unknown, unsupported: (message: string) => void, rule?: SpellPaymentRule, path = "", daily?: Daily,
+  value: unknown, unsupported: (message: string) => void, rules: readonly SpellPaymentRule[] = [], path = "", daily?: Daily,
 ): Generator<SpellEntry> {
-  if (rule && !rule.bucket) {
-    for (const [index, spell] of rule.spells.entries()) yield { value: spell, path: `-${index + 1}`, payment: rule };
+  const bare = rules.find(rule => !rule.bucket);
+  if (bare) {
+    if (!bare.omit) for (const [index, spell] of bare.spells.entries()) yield { value: spell, path: `-${index + 1}`, payment: bare };
   } else if (typeof value === "string" || (isRecord(value) && ("choose" in value || "all" in value))) {
     yield { value, path, daily };
   } else if (Array.isArray(value)) {
-    for (const [index, child] of value.entries()) yield* spellEntries(child, unsupported, undefined, `${path}-${index + 1}`, daily);
+    for (const [index, child] of value.entries()) yield* spellEntries(child, unsupported, [], `${path}-${index + 1}`, daily);
   } else if (isRecord(value)) {
     for (const [key, child] of Object.entries(value)) {
-      if (rule && key === rule.bucket) {
+      const rule = rules.find(({ bucket }) => key === bucket);
+      if (rule) {
         if (!rule.mergePrepared) {
           const prefix = `-${key}${rule.quantity ? `-${rule.quantity}` : ""}`;
           for (const [index, spell] of rule.spells.entries()) {
-            yield { value: spell, path: `${prefix}-${index + 1}`, payment: rule };
+            const uses = (rule.shortRest || rule.terms?.kind === "pactSlot") && rule.quantity ? dailyAllowance(rule.quantity) : undefined;
+            yield { value: spell, path: `${prefix}-${index + 1}`, payment: rule,
+              ...(uses ? { daily: { ...uses, ...(rule.shortRest ? { recovery: "short" as const } : {}) } } : {}) };
           }
         }
         continue;
@@ -44,7 +48,7 @@ export function* spellEntries(
         continue;
       }
       if (key !== "daily") {
-        yield* spellEntries(child, unsupported, undefined, `${path}-${key}`, daily);
+        yield* spellEntries(child, unsupported, [], `${path}-${key}`, daily);
         continue;
       }
       if (daily || !isRecord(child)) {
@@ -57,25 +61,10 @@ export function* spellEntries(
           unsupported("Unsupported daily spell allowance.");
           continue;
         }
-        yield* spellEntries(spells, unsupported, undefined, `${path}-daily-${quantity}`, allowance);
+        yield* spellEntries(spells, unsupported, [], `${path}-daily-${quantity}`, allowance);
       }
     }
   }
-}
-
-const INITIATE_LISTS = new Map([
-  ["feat:magic initiate; cleric|xphb", "cleric"],
-  ["feat:magic initiate; druid|xphb", "druid"],
-  ["feat:magic initiate; wizard|xphb", "wizard"],
-]);
-
-/** The reviewed permission belongs only to the variant's level-one pick. */
-export function initiateWithSlot(
-  key: string, mode: PcCatalogSuggestion["mode"], filter: PcCatalogSpellFilter, count: number, daily: Daily,
-): boolean {
-  return mode === "innate" && count === 1 && daily.uses === 1 && daily.per === "group"
-    && filter.levels?.length === 1 && filter.levels[0] === 1
-    && filter.classes?.length === 1 && filter.classes[0].toLowerCase() === INITIATE_LISTS.get(key);
 }
 
 // PHB p. 51: at 18 the bard takes two more spells from any class, of a level they can cast, or cantrips. Upstream

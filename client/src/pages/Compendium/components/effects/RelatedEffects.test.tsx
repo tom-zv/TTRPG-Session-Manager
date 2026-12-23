@@ -10,6 +10,7 @@ import { catalogSpell, spellSummary } from "../pcSheet/testSupport/catalogFixtur
 import { SpellCard } from "../spells/SpellCard.js";
 
 const base = "/api/dnd5e/effects";
+const linked = `${base}/linked/spell/3`;
 const spell = { ...catalogSpell(spellSummary(3, "Remove Poison", 2, [], { concentration: true })),
   conditions: ["poisoned"], description: "Cures poison." };
 
@@ -27,19 +28,13 @@ async function open() {
   return { user, trigger };
 }
 
-test("renamed sources resolve by installed kind and ID, with variant review and keyboard return", async () => {
+test("the effects linked to the spell are reviewed with their variants, and the keyboard returns to the button", async () => {
   const preset = { name: "Ward", sources: [{ candidateId: "opaque" }],
     variants: [{ name: "Strong", key: "strong", rules: { concentration: true } }] };
-  server.use(http.get(base, () => json([
-    { id: 7, preset, sourceLinks: [{ kind: "spell", id: 3 }] },
-    { id: 8, preset: { name: spell.name }, sourceLinks: [{ kind: "item", id: 3 }] },
-    { id: 9, preset: { name: spell.name }, sourceLinks: [{ kind: "spell", id: 4 }] },
-    { id: 10, preset: { name: spell.name } },
-  ])));
+  server.use(http.get(linked, () => json([{ id: 7, preset, sourceLinks: [{ kind: "spell", id: 3 }] }])));
   const { user, trigger } = await open();
   const dialog = within(await screen.findByRole("dialog"));
   expect(await dialog.findByRole("link", { name: "Ward" })).toHaveAttribute("href", "/compendium?effect=7");
-  expect(dialog.queryByRole("link", { name: spell.name })).toBeNull();
   await user.click(dialog.getByText("Preview rules and variants"));
   await user.selectOptions(dialog.getByLabelText("Variant"), "Strong");
   expect(dialog.getByText(/Manual duration/)).toHaveTextContent("Concentration");
@@ -49,7 +44,7 @@ test("renamed sources resolve by installed kind and ID, with variant review and 
 
 test("review before creation carries concentration but never infers affliction from a cure tag", async () => {
   const writes: unknown[] = [];
-  server.use(http.get(base, () => json([])), http.post(base, async ({ request }) => {
+  server.use(http.get(linked, () => json([])), http.post(base, async ({ request }) => {
     writes.push(await request.json());
     return json({ id: 11 }, 201);
   }));

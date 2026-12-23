@@ -16,7 +16,7 @@ import { LiveEncounter } from "./LiveEncounterView.js";
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 afterEach(() => resetFakeSockets());
 
-test("T and the turn button both require explicit defer and discard a stale confirmation", async () => {
+test("T and the turn button both require explicit defer and keep the review open over an unrelated change", async () => {
   installLayoutApis();
   installMatchMedia(1440);
   const user = userEvent.setup();
@@ -51,17 +51,18 @@ test("T and the turn button both require explicit defer and discard a stale conf
   const next = await screen.findByRole("button", { name: /Next Turn/ });
   await waitFor(() => expect(next).toBeEnabled());
   await user.keyboard("t");
-  expect(await screen.findByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(await screen.findByRole("button", { name: "Back" })).toHaveFocus();
   await user.keyboard("{Escape}");
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  expect(next).toHaveFocus();
   await user.click(next);
-  expect(screen.getByRole("button", { name: "Defer and advance" })).toBeVisible();
   act(() => socket.serverEmit("encounter:operation", { encounterId: 7, version: 1, operationId: "changed",
     appliedEvents: [{ type: "damage", values: { targetId: 0, amount: 1 } }] }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Defer and advance" })).toBeNull());
+  await screen.findByText("9");
   expect(socket.emitsOf("encounter:request")).toHaveLength(0);
-  await user.keyboard("t");
-  await user.click(await screen.findByRole("button", { name: "Defer and advance" }));
-  expect(socket.emitsOf("encounter:request").map(args => args[0])).toMatchObject([{
+  expect(screen.getByText("1 save to Pending")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Advance to Scout" }));
+  expect(socket.emitsOf("encounter:request").map(args => args[0])).toMatchObject([{ baseVersion: 1,
     requestedEvents: [{ type: "advanceTurn", values: {
       pendingIds: [String(board.effects.nextId + 1)], defer: true,
       controllers: [{ controllerUserIds: [], controllerRevision: 3 }],

@@ -38,7 +38,7 @@ export function saveRule({ save, reason }: PendingEffect, concentrationLoss = tr
   return `${save.ability.toUpperCase()} DC ${save.dc ?? "manual"} · ${result}`;
 }
 
-function groupChecks(rows: SaveRow[]) {
+export function groupChecks(rows: SaveRow[]) {
   const groups = new Map<string, SaveRow[]>();
   for (const row of rows) {
     const { applicationId, reason, save, status } = row.prompt;

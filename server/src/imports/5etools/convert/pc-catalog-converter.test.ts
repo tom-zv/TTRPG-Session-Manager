@@ -415,6 +415,7 @@ describe("PC option import planning", () => {
     const { rows, invalid } = buildPcCatalogImportPlan({
       ...pcCatalogFixtureInputs(), feats: { feat: [
         { name: "Magic Initiate", source: "XPHB", additionalSpells: current,
+          entries: ["You can also cast the spell using any spell slots you have."],
           _versions: lists.map((name, i) => ({ name: `Magic Initiate; ${name}`, source: "XPHB", additionalSpells: [current[i]] })) },
         { name: "Magic Initiate", source: "PHB", additionalSpells: classic.map(([name, ability]) => spells(name, ability)) },
         { name: "Magic Initiate; Wizard", source: "HB", additionalSpells: [current[2]] },
@@ -2704,7 +2705,7 @@ describe("keyed feature benefits (15)", () => {
 
   test("15-R4: every fixed training grant of the keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
     const records = Object.entries(FEATURE_BENEFITS);
-    expect(records).toHaveLength(141);
+    expect(records).toHaveLength(212);
     const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
     expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
     // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
@@ -3699,6 +3700,7 @@ describe("catalog vitals by reviewed identity (catalog-vitals 02, design §7)", 
       "species:warforged|erlw": bonus("always", 1),
       "species:troglodyte|dmg": bonus("always", 1),
       "species:lizardfolk|dmg": bonus("always", 3),
+      "feat:dragon hide|xge": formula("dragonHide"),
       "feat:defense|xphb": bonus("body", 1),
       "optionalFeature:defense|phb": bonus("body", 1),
       "subclassFeature:soul of the forge|cleric|phb|forge|xge|6|xge": bonus("heavy", 1),
@@ -3712,7 +3714,7 @@ describe("catalog vitals by reviewed identity (catalog-vitals 02, design §7)", 
   test("the two Tortle shells stay distinct, Monk and Dance forbid a shield, and formulas follow the shared definitions", () => {
     const { rows } = plan(inputs);
     const armor = (key: string) => rows.find(row => row.key === key)?.content.metadata.armorFormulas?.[0];
-    expect(armor("species:tortle|mpmm")).toEqual({ id: "formula:tortle", label: "Natural Armor (Tortle)", base: 17, abilities: [], armor: "cannotWear", shield: "allowed" });
+    expect(armor("species:tortle|mpmm")).toEqual({ id: "formula:tortle", label: "Natural Armor (Tortle)", base: 17, abilities: [], armor: "any", shield: "allowed" });
     expect(armor("species:tortle|ttp")).toEqual({ id: "formula:tortle-ttp", label: "Natural Armor (Tortle)", base: 17, abilities: [], armor: "any", shield: "allowed" });
     expect(armor("classFeature:unarmored defense|monk|xphb|1|xphb")).toMatchObject({ base: 10, abilities: ["dex", "wis"], armor: "none", shield: "forbidden" });
     expect(armor("subclassFeature:unarmored defense|bard|xphb|dance|xphb|3|xphb")).toMatchObject({ base: 10, abilities: ["dex", "cha"], armor: "none", shield: "forbidden" });

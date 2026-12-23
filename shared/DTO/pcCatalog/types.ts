@@ -1,5 +1,7 @@
 import type { PcAbility, PcArmorFormula, PcRecoveryRule, PcSize } from "../pcSheets/types.js";
 import type { SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
+import type { PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
+import type { PcWeaponRule } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import type { RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumGmState, CompendiumPlacement } from "shared/domain/compendiumScope.js";
 
@@ -96,19 +98,24 @@ export type PcSpellAllowance = {
 
 export type PcSpellTerms =
   | PcSpellAllowance
-  | { kind: "resource"; resourceKey: "focus-points" | "rages" | "sorcery-points"; amount: number }
+  | { kind: "resource"; resourceKey: "focus-points" | "ki-points" | "rages" | "sorcery-points"; amount: number }
   | { kind: "ritual" }
-  | { kind: "chain" };
+  | { kind: "chain" }
+  | { kind: "atWill" }
+  /** Each use of the grant's own `daily` allowance also spends a Pact Magic slot, and the cast is made at that slot's level. */
+  | { kind: "pactSlot" };
 
 export interface PcCatalogSpellGrant {
-  /** Requires explicit withSlot. Chain grants both the Magic action and ritual. */
+  /** Requires explicit withSlot. At will spends nothing, and slots pay too where `withSlot` says so. Chain grants both the Magic action and ritual. */
   terms?: PcSpellTerms;
   groupId: string;
-  /** Gate on the enclosing suggestion or choice's level. */
+  /** Gate on the enclosing suggestion or choice's level. A resource cost without a level still says here that it follows a class. */
   levelBasis?: "characterLevel" | "classLevel" | "slotLevel";
   withSlot?: boolean;
+  /** The level the grant's own cast is made at, where the record prints one above the spell's. A slot casts at its own level. */
+  castLevel?: number;
   /** "group" shares uses within one daily list (group ID, mode, level basis and unlock level). "spell" gives each spell its own uses. */
-  daily?: { uses: number; per: "group" | "spell"; recovery: "long" };
+  daily?: { uses: number; per: "group" | "spell"; recovery: "short" | "long" };
 }
 
 export interface PcCatalogSpellGroup {
@@ -116,7 +123,7 @@ export interface PcCatalogSpellGroup {
   label: string;
   branch?: PcCatalogBranch;
   ability?: PcAbility;
-  /** Key of a single spellcasting ability choice in this branch. */
+  /** Key of a single spellcasting ability choice in this branch, or of the option's own unbranched single increase it casts with. */
   abilityChoiceKey?: string;
 }
 
@@ -332,6 +339,8 @@ export interface PcCatalogMetadata {
   hitPointBonus?: { by: "level" | "class" | "flat"; amount: number };
   armorFormulas?: PcArmorFormula[];
   armorBonus?: { when: "always" | "body" | "heavy"; amount: number };
+  /** The most Dexterity medium armor adds. */
+  mediumArmorDexterity?: number;
   speeds?: Record<string, number>;
   senses?: Record<string, number>;
   defenses?: Array<{ category: PcCatalogDefense; value: string; grantId?: string; branch?: PcCatalogBranch; conditionNote?: string }>;
@@ -341,6 +350,14 @@ export interface PcCatalogMetadata {
     mode: "absolute" | "add"; distance: number; conditionNote?: string; grantId?: string;
   }>;
   walkingSpeeds?: Array<{ mode: "climb" | "swim" | "fly" | "burrow"; restriction?: "noHeavyArmor" | "noMediumOrHeavyArmor" }>;
+  /** Worn armor that takes one of `speeds` away. */
+  speedRestrictions?: Array<{ mode: "climb" | "swim" | "fly" | "burrow"; restriction: "noHeavyArmor" | "noMediumOrHeavyArmor" }>;
+  /** A bonus to speeds the character already has. */
+  speedBonus?: { amount: number; modes: Array<"walk" | "climb" | "swim">; when?: "noHeavyArmor" };
+  /** Rules for the attacks of equipped weapons, by ID. */
+  weaponRules?: PcWeaponRule[];
+  /** Unarmed strikes and natural attacks, by ID. */
+  unarmedRules?: PcUnarmedRule[];
   /** Bonus by owning class level, only without armor or shield. */
   unarmoredMovementByLevel?: PcProgressionTable;
   initiative?: "proficiency" | "plusFive";

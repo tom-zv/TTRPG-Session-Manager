@@ -53,6 +53,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
     <button
       className={styles.nextTurnButton}
       data-slotted={endSlot ? true : undefined}
+      data-next-turn={canMutate || undefined}
       onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
       onClick={event => {
         // The first click may have advanced to a new grant already.

@@ -4,7 +4,7 @@ import { localEffectCandidate, type EffectSourceKind } from "shared/DTO/effects/
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { ITEM_KEYS, canReadItems, type ItemViewer } from "../../api/query/itemKeys.js";
-import { useEffects, useEffectWrite } from "../../api/query/useEffectQueries.js";
+import { useEffectWrite, useLinkedEffects } from "../../api/query/useEffectQueries.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { EffectReader } from "./EffectBrowser.js";
 import { EffectEditor } from "./EffectEditor.js";
@@ -56,13 +56,11 @@ function Lookup({ viewer, source }: { viewer: ItemViewer; source: Source }) {
 }
 
 function Matches({ viewer, source, close }: { viewer: ItemViewer; source: Source; close: () => void }) {
-  const list = useEffects(viewer);
+  const list = useLinkedEffects(viewer, source.kind, source.id);
   if (list.isError) return <button type="button" className="btn" onClick={() => void list.refetch()}>Retry loading effects</button>;
   if (!list.isFetchedAfterMount || !list.isSuccess) return <p role="status">Loading effects…</p>;
-  const related = list.data.filter(effect => effect.sourceLinks?.some(link =>
-    link?.kind === source.kind && link.id === source.id));
-  if (!related.length) return <p>No linked effects.</p>;
-  return related.map(effect => <div key={effect.id}>
+  if (!list.data.length) return <p>No linked effects.</p>;
+  return list.data.map(effect => <div key={effect.id}>
     <Link to={`/compendium?effect=${effect.id}`} onClick={close}>{effect.preset.name}</Link>
     <details>
       <summary>Preview rules and variants</summary>

@@ -9,6 +9,7 @@ import type {
   ItemListResult,
   ItemMembersResult,
   ItemResolveResult,
+  ItemRow,
   ItemSummary,
 } from 'shared/domain/dnd5e/item.js';
 import { dnd5ePool } from '../../../src/db.js';
@@ -263,6 +264,22 @@ describe('item visibility', () => {
 
     await hide(secret.id, false);
     expect((await detail(player.token, secret.id).expect(200)).body.item.name).toBe('Whispering Lantern');
+  });
+
+  test('the rows are the same list as the summaries, filtered and hidden alike, with only what a line shows', async () => {
+    const { http, gm, player, list, scoped, hide, id } = await setup();
+    await hide(id('Longsword|PHB'));
+    const rows = async (token: string, query: string) =>
+      (await asToken(http.get(scoped(token, '/api/dnd5e/items/rows', query)), token).expect(200)).body as ItemListResult<ItemRow>;
+    for (const { token } of [gm, player]) {
+      for (const query of ['', '?q=sword', '?specifics=true&rarities=rare', '?limit=2&offset=1']) {
+        const summaries = await list(token, query);
+        const lines = summaries.items.map(({ requiresAttunement: _a, attunementNote: _n, valueCp: _v, weightLb: _w, aliases: _l, ...line }) => line);
+        expect(await rows(token, query)).toEqual({ ...summaries, items: lines });
+      }
+    }
+    expect((await rows(gm.token, '?q=longsword')).items.map(label)).toContain('Longsword|PHB');
+    expect((await rows(player.token, '?q=longsword')).items.map(label)).not.toContain('Longsword|PHB');
   });
 
   test('a hidden base item disappears from the links, pack contents and ambiguity a player sees', async () => {

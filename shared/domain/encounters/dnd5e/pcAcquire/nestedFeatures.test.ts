@@ -11,7 +11,8 @@ import { pcIsChosenTrait } from "./originPackage.js";
 import { pcBuildOrigin } from "./origins.js";
 import { resolveAcquirePlan } from "./plan.js";
 import { withoutFeature } from "./refresh.js";
-import { pcDisplacedFeatures, pcWithoutDisplacedBranches } from "./replacements.js";
+import { pcDisplacedFeatures, pcReleasePickedSpeeds, pcWithoutDisplacedBranches } from "./replacements.js";
+import { pcDropsReplacingLineage } from "./savedIncreases.js";
 
 // ─── A class whose features hold a pick of another class feature ──────────────
 
@@ -192,8 +193,40 @@ test("only a pick of the species' own chain counts as the species' trait", () =>
   const build = full();
   const lineage: PcFeature = { ...build.features[0], id: "lineage" as PcFeature["id"], from: { ref: "species", choice: "lineage" } };
   const nested: PcFeature = { ...lineage, id: "nested" as PcFeature["id"], from: { ref: "feature:lineage" as `feature:${PcFeature["id"]}`, choice: "lineage" } };
-  const held = { features: [...build.features, lineage, nested] };
-  expect(held.features.filter(feature => pcIsChosenTrait(held, feature)).map(feature => feature.id)).toEqual(["lineage", "nested"]);
+  // What the species' feat was asked (Magic Initiate's Cleric) is the feat's own choice, not the species'.
+  const feat: PcFeature = { ...lineage, id: "feat" as PcFeature["id"], category: "feat", from: { ref: "species", choice: "feat" } };
+  const list: PcFeature = { ...feat, id: "list" as PcFeature["id"], from: { ref: "feature:feat" as `feature:${PcFeature["id"]}`, choice: "variant" } };
+  const held = { features: [...build.features, lineage, nested, feat, list] };
+  expect(held.features.filter(feature => pcIsChosenTrait(held, feature)).map(feature => feature.id)).toEqual(["lineage", "nested", "feat"]);
+});
+
+test("a changed species leaves the maximum hit points unsettled for a lineage picked in its lineage, not for what its feat was asked", () => {
+  const link = (id: string, name: string, ref: string, choice: string): PcFeature =>
+    ({ id: id as PcFeature["id"], name, category: "species", source: { name, catalogId: 70 }, choices: [], paragraphs: [], from: { ref: ref as "species", choice } });
+  const [descent, trait, feat, list] = [link("descent", "Descent", "species", "lineage"), link("trait", "Trait", "feature:descent", "lineage"),
+    link("feat", "Magic Initiate", "species", "feat"), link("list", "Cleric", "feature:feat", "variant")];
+  const at = (...features: PcFeature[]) => withClass(classOf(), { species: { name: "Folk", catalogId: 60, choices: [], applied: ["replaced.skill-1"] }, features });
+  expect([[descent, feat, list], [descent, trait, feat]].map(left => pcDropsReplacingLineage(at(descent, trait, feat, list), at(...left)))).toEqual([true, false]);
+});
+
+describe("a walking speed a lineage's own lineage gave", () => {
+  const walk = (distance: number) => [`speed.walk.${distance}`];
+  const link = (id: string, ref: string, applied?: string[]): PcFeature => ({ id: id as PcFeature["id"], name: id, category: "species",
+    source: { name: id, ...(applied ? { applied } : {}) }, choices: [], paragraphs: [], from: { ref: ref as "species", choice: "lineage" } });
+  const fleet = link("fleet", "feature:descent", walk(35));
+  const release = (species: string[] | undefined, descent: string[] | undefined, shown: number, kept: PcFeature[] = []) => {
+    const held = withClass(classOf(), { species: { name: "Half-Elf", choices: [], ...(species ? { applied: species } : {}) }, features: [link("descent", "species", descent), fleet, ...kept] });
+    const build = { ...held, features: held.features.filter(feature => feature !== fleet) };
+    return pcReleasePickedSpeeds(held, { build, entity: { ...entity, speeds: { walk: shown } } }).speeds.walk;
+  };
+
+  test("goes back to the one its lineage marked, else the species'", () => {
+    expect([release(walk(30), undefined, 35), release(walk(30), walk(25), 35)]).toEqual([30, 25]);
+  });
+
+  test("stays when the player typed another, another owner gave the same, or nothing says what it was", () => {
+    expect([release(walk(30), undefined, 40), release(walk(30), undefined, 35, [link("boots", "species", walk(35))]), release(undefined, undefined, 35)]).toEqual([40, 35, 35]);
+  });
 });
 
 test("a save's level moves are read from its stored notes: each outside pick takes its children along, also into an id another leaves", () => {
@@ -245,5 +278,44 @@ describe("a pick a package makes by itself", () => {
     expect(offered(packed(sage))).toEqual(["Divine Order", "Sage"]);
     expect(offered(packed(sage, hidden), pick("role", protector))).toEqual(["Divine Order"]);
     expect(offered(packed(sage), pick("role", protector))).toEqual(["Divine Order"]);
+  });
+});
+
+describe("a family pick inside a feat or option", () => {
+  const family = { kind: "feat" as const, key: "lesson", label: "Origin feat", count: 1, filter: { families: ["O"] } };
+  const tough = option(61, "feat", "Tough", { families: ["O"] });
+  const lessons = option(60, "optionalFeature", "Lessons", { choices: [family] });
+  const adept = option(62, "feat", "Eldritch Adept", { choices: [{ ...family, kind: "optionalFeature", key: "invocation", filter: { families: ["EI"] } }] });
+  const invocation = { ...lessons, families: ["EI"] };
+  const plan = (owner: PcCatalogOptionDetail, answer: PcFeatureChoice, ...read: PcCatalogOptionDetail[]) =>
+    resolveAcquirePlan(owner, { build: start(), entity, characterLevel: 3, selections: [answer], options: new Map(read.map(entry => [entry.id, entry])) })
+      .lines.filter(line => line.apply && line.key !== `${owner.id}:feature:${owner.id}`).map(line => line.label);
+
+  test("is a feature once its own option is read, visible and of the family, and otherwise makes no line", () => {
+    const answer = pick("lesson", tough);
+    expect(plan(lessons, answer, tough)).toEqual(["Tough"]);
+    expect(plan(lessons, answer)).toEqual([]);
+    expect(plan(lessons, answer, { ...tough, placement: { campaignId: 1, hidden: true } })).toEqual([]);
+    expect(plan(lessons, answer, { ...tough, families: ["G"] })).toEqual([]);
+    expect(plan(lessons, answer, { ...tough, kind: "optionalFeature" })).toEqual([]);
+  });
+
+  test("a class feature's pick of a feat stays its answer", () => {
+    expect(plan({ ...order, choices: [family] }, pick("lesson", tough), tough)).toEqual([]);
+  });
+
+  test("three picks deep go together with the first, whatever another copy of the last holds", () => {
+    const options = new Map([...catalog, ...[adept, invocation, tough].map(entry => [entry.id, entry] as const)]);
+    const add = (build: PcBuild, detail: PcCatalogOptionDetail, answer: PcFeatureChoice, featureId?: PcFeature["id"]) => {
+      const context = { build, entity, characterLevel: 3, selections: [answer], options, ...(featureId ? { featureId } : {}) };
+      const { lines } = resolveAcquirePlan(detail, context);
+      return applyAcquireLines(detail, context, lines.filter(line => line.apply && !line.alreadyPresent), { options, spells: new Map(), newId: prefix => `${prefix}-${ids += 1}` }).build;
+    };
+    const own = add(start(), invocation, pick("lesson", tough));
+    const adepted = add(own, adept, pick("invocation", invocation));
+    const deep = add(adepted, invocation, pick("lesson", tough), adepted.features.at(-1)!.id);
+    expect(names(deep)).toEqual(["Lessons", "Tough", "Eldritch Adept", "Lessons", "Tough"]);
+    expect(names(withoutFeature(deep, named(deep, "Eldritch Adept")[0].id))).toEqual(["Lessons", "Tough"]);
+    expect(withoutFeature(deep, named(deep, "Eldritch Adept")[0].id).features.map(feature => feature.id)).toEqual(own.features.map(feature => feature.id));
   });
 });

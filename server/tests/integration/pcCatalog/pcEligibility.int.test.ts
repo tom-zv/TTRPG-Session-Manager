@@ -1,7 +1,7 @@
 import type { ResultSetHeader } from "mysql2/promise";
 import { expect, test } from "vitest";
 import type { PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
-import type { PcCatalogKind, PcCatalogPage, PcCatalogRelationKind } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogEdition, PcCatalogKind, PcCatalogPage, PcCatalogRelationKind } from "shared/DTO/pcCatalog/types.js";
 import { dnd5ePool } from "src/db.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
@@ -30,7 +30,7 @@ async function setup() {
 // Hand-authored live JSON, independent of the importer's normalization and of the GM write projection.
 async function option(name: string, extra: {
   kind?: PcCatalogKind; source?: string; level?: number; families?: string[]; hidden?: boolean;
-  key?: string; officialName?: string; rules?: unknown; prerequisites?: unknown; choices?: unknown[];
+  key?: string; officialName?: string; rules?: unknown; prerequisites?: unknown; choices?: unknown[]; edition?: PcCatalogEdition | null;
 } = {}) {
   const content = {
     sections: [], metadata: {}, choices: extra.choices ?? [],
@@ -39,8 +39,8 @@ async function option(name: string, extra: {
   const [result] = await dnd5ePool.execute<ResultSetHeader>(
     `INSERT INTO dnd5e.pc_catalog_options
       (kind, name, source, edition, level, families, is_hidden, import_key, official, search_text, content)
-     VALUES (?, ?, ?, '2024', ?, ?, ?, ?, ?, '', ?)`,
-    [extra.kind ?? "feat", name, extra.source ?? "XPHB", extra.level ?? null, JSON.stringify(extra.families ?? []),
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
+    [extra.kind ?? "feat", name, extra.source ?? "XPHB", extra.edition === undefined ? "2024" : extra.edition, extra.level ?? null, JSON.stringify(extra.families ?? []),
       extra.hidden ? 1 : 0, extra.key ?? null, extra.officialName ? JSON.stringify({ name: extra.officialName }) : null,
       JSON.stringify(content)],
   );
@@ -272,5 +272,74 @@ test("a free discipline excludes grants and other slots' held or pending picks e
     expect(ids(revealed)).toEqual([own, next]);
     expect(revealed).toMatchObject({ total: 2, unmetIds: [next], unmetHidden: false });
     expect(await preview({ ...request, ids: [grant, held, pending] }, token)).toMatchObject({ total: 0, unmetHidden: false });
+  }
+});
+
+test("a family choice lists the award edition's printing of a same-named option and keeps every other one", async () => {
+  const { preview } = await setup();
+  const metamagic = (name: string, edition: PcCatalogEdition | null, extra: Parameters<typeof option>[1] = {}) => option(name, {
+    kind: "optionalFeature", families: ["MM"], edition, source: edition === "2014" ? "PHB" : "XPHB",
+    key: `optionalFeature:${name.toLowerCase()}|${edition}`, ...extra,
+  });
+  const key = "optionalfeatureProgression-1-2";
+  const owner = (edition: PcCatalogEdition | null) => option(`Metamagic ${edition}`, {
+    kind: "classFeature", edition, key: `classFeature:metamagic|sorcerer|${edition}`, choices: [family(key, 2, ["MM"])],
+  });
+  const [newer, older] = await Promise.all([owner("2024"), owner("2014")]);
+  const unread = await option("Metamagic of an unknown book", {
+    kind: "classFeature", edition: null, source: "WoW", key: "classFeature:metamagic|sorcerer|wow", choices: [family(key, 2, ["MM"])],
+  });
+  const careful = await metamagic("Careful", "2024");
+  const oldCareful = await metamagic("Careful", "2014");
+  const brace = await metamagic("Brace", "2014");
+  const behindHidden = await metamagic("Distant", "2014");
+  await metamagic("Distant", "2024", { hidden: true });
+  const otherFamily = await metamagic("Subtle", "2014");
+  await metamagic("Subtle", "2024", { families: ["AS"] });
+  const homebrew = await metamagic("Careful", "2014", { key: undefined, source: "homebrew" });
+  // A book the catalog stores no edition for, which the importer's book list reads as 2014.
+  const tasha = await metamagic("Seeking", null, { source: "TCE" });
+  const seeking = await metamagic("Seeking", "2024");
+  const request = (optionId: number) => ({
+    classes: [], choice: { owner: "feature:f", optionId, key },
+  });
+  const all = (page: PcEligibilityPage) => [...ids(page)].sort((a, b) => a - b);
+  const sorted = (...rows: number[]) => rows.sort((a, b) => a - b);
+
+  const page = await preview(request(newer));
+  expect(all(page)).toEqual(sorted(careful, brace, behindHidden, otherFamily, homebrew, seeking));
+  expect(page.total).toBe(6);
+  const paged = await preview({ ...request(newer), limit: 2, offset: 4 });
+  expect([paged.total, paged.rows.length]).toEqual([6, 2]);
+  expect((await preview({ ...request(newer), q: "Careful" })).total).toBe(2);
+  expect(all(await preview(request(older)))).toEqual(sorted(oldCareful, brace, behindHidden, otherFamily, homebrew, tasha));
+  expect((await preview(request(unread))).total).toBe(8);
+  // A held pick and a browse without a choice reach either printing.
+  expect(ids(await preview({ ...request(newer), ids: [oldCareful, tasha] }))).toEqual([oldCareful, tasha]);
+  expect(all(await preview({ classes: [], kind: "optionalFeature", q: "Careful" }))).toEqual(sorted(careful, oldCareful, homebrew));
+});
+
+test("Eldritch Adept marks every invocation with a prerequisite for a character who is no warlock", async () => {
+  const { preview } = await setup();
+  const key = "optionalfeatureProgression-1-1";
+  const feat = (name: string, source: string) => option(name, {
+    kind: "feat", source, choices: [family(key, 1, ["EI"])],
+  });
+  const [adept, other] = await Promise.all([feat("Eldritch Adept", "TCE"), feat("Other Adept", "TCE")]);
+  const invocation = { kind: "optionalFeature" as const, families: ["EI"] };
+  const free = await option("Armor of Shadows", { ...invocation, rules: [] });
+  const gated = await option("Agonizing Blast", { ...invocation,
+    rules: [{ requires: [], clauses: [{ kind: "guidance", field: "spell", value: ["eldritch blast"] }] }] });
+  const warlock = await option("Warlock", { kind: "class", key: "class:warlock|xphb" });
+  const fighter = await option("Fighter", { kind: "class", key: "class:fighter|xphb" });
+  const ask = (optionId: number, catalogId?: number) => ({
+    classes: [{ id: "c", level: 4, catalogId }], choice: { owner: "feature:f", optionId, key },
+  });
+
+  expect(await preview(ask(adept, fighter))).toMatchObject({ total: 1, unmetHidden: true });
+  const searched = await preview({ ...ask(adept, fighter), q: "a", includeUnmet: true });
+  expect([ids(searched), searched.unmetIds]).toEqual([[gated, free], [gated]]);
+  for (const allowed of [ask(adept, warlock), ask(adept), ask(other, fighter)]) {
+    expect(await preview(allowed)).toMatchObject({ total: 2, unmetHidden: false });
   }
 });

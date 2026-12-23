@@ -1,4 +1,5 @@
 import type { DnD5eEncounterEvent, OpeningHp, TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { ScheduleCommand } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { EncounterSettingsPatch } from "shared/domain/encounters/dnd5e/settings.js";
 
 type SendEvent = (event: DnD5eEncounterEvent) => Promise<boolean>;
@@ -45,6 +46,9 @@ export class DnD5eGlobalActions {
 
   confirmLifecycle = (type: "endCombat" | "resetEncounter", review: string): Promise<boolean> =>
     this.sendEvent({ type, values: { review } });
+
+  /** One change to the GM's private reminders. */
+  schedule = (command: ScheduleCommand): Promise<boolean> => this.sendEvent({ type: "schedule", values: command });
 
   nextTurn = (values: TurnAdvance): Promise<boolean> => this.sendEvent({ type: "advanceTurn", values });
 }

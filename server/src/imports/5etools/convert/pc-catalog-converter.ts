@@ -12,6 +12,7 @@ import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import type { PcPrerequisiteBranch, PcPrerequisiteClause } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import { PC_COIN_VALUES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { PC_INITIATE_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
 import { ITEM_COPY_PROFILE, resolveCopies, type UpstreamRecord } from "./copy.js";
 import { asArray, isRecord, titleCase, uniqueBy } from "./primitives.js";
@@ -29,8 +30,9 @@ import {
 } from "./resourceGrants.js";
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
 import { printedUses } from "./printedUses.js";
-import { reviewedPayments } from "./spellPayments.js";
-import { initiateWithSlot, invocationCondition, reviewedSpellFilter, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
+import { rageDamageEntries } from "./rageDamage.js";
+import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, spellSlots } from "./spellPayments.js";
+import { invocationCondition, reviewedSpellFilter, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
 export interface PcCatalogInputs {
@@ -467,6 +469,8 @@ type NormalizeContext = {
   optionLists: FeatureList[];
   /** The rules-text spell prompt a reviewed school award replaces (catalogAwards.schoolAwards), with its warning. */
   supersededChoice?: string;
+  /** The style feats a level offers instead of a Fighting Style feat, as printed below its text. */
+  styleLinks: string[];
 };
 
 /** Reviewed awards computed once for the whole plan, before any row is normalized. */
@@ -1060,6 +1064,7 @@ function pickValues(pool: PickPool, context: NormalizeContext): PcCatalogValue[]
   if (pool === "anySkill") return skills.map(skill => typedSkill(skill));
   if (typeof pool === "object") {
     if ("languages" in pool) return pool.languages.map(label => ({ category: "language", value: `language:${pcTrainingKey(label)}`, label }));
+    if ("resistances" in pool) return pool.resistances.map(type => ({ category: "resistances", value: `resistances:${type}`, label: titleCase(type) }));
     return "skills" in pool ? pool.skills.map(skill => typedSkill(skill))
       : pool.saves.map(ability => ({ category: "save", value: `save:${ability}`, label: ABILITY_NAMES[ability] }));
   }
@@ -1109,6 +1114,13 @@ function featureBenefits(context: NormalizeContext): void {
       .map(value => ({ ...value, eligibility: "untrained" as const }));
     if (values.length) choices.push({ kind: "proficiency", key, label, count: 1, substituteFor: grantId, values });
   }
+  if (benefit.saved) {
+    const { id: groupId, label, alternatives } = benefit.saved;
+    const listed = alternatives.map(name => ({ id: pcTrainingKey(name), label: name }));
+    (metadata.groups ??= []).push({ id: groupId, label, alternatives: listed });
+    metadata.proficiencies = [...metadata.proficiencies ?? [], ...listed.flatMap(({ id }) =>
+      (benefit.fixed ?? []).map(({ kind, value, label: name }) => ({ kind, value, label: name, branch: { groupId, alternativeId: id } })))];
+  }
   for (const pick of benefit.picks ?? []) {
     const choice = reviewedPick(pick, own, context);
     if (choice) choices.push(choice);
@@ -1127,6 +1139,16 @@ function featureBenefits(context: NormalizeContext): void {
   }
   for (const sense of benefit.senses ?? []) {
     (metadata.senseEffects ??= []).push({ ...sense, grantId: `${sense.sense}-${sense.mode}` });
+  }
+  if (benefit.speeds) metadata.speeds = { ...metadata.speeds, ...benefit.speeds };
+  if (benefit.walking) metadata.walkingSpeeds = [...metadata.walkingSpeeds ?? [], ...benefit.walking.map(mode => ({ mode }))];
+  if (benefit.speedBonus) metadata.speedBonus = { ...benefit.speedBonus, modes: [...benefit.speedBonus.modes] };
+  if (benefit.weaponRules) metadata.weaponRules = [...benefit.weaponRules];
+  if (benefit.unarmedRules) metadata.unarmedRules = [...benefit.unarmedRules];
+  if (benefit.extraCantrip) {
+    metadata.spellGroups = [{ id: "extra-cantrip", label: "Extra cantrip" }];
+    choices.push({ kind: "spell", key: "extra-cantrip", label: `Choose an extra ${benefit.extraCantrip} cantrip`, count: 1,
+      filter: { levels: [0], classes: [benefit.extraCantrip] }, mode: "known", spellGrant: { groupId: "extra-cantrip" } });
   }
   if (benefit.attunementLimit !== undefined) metadata.attunementLimit = benefit.attunementLimit;
 }
@@ -1258,6 +1280,17 @@ const WALKING_SPEED_RESTRICTIONS: Readonly<Record<string, NonNullable<PcCatalogM
   "species:owlin|scc": "noMediumOrHeavyArmor",
 };
 
+/** A speed of a fixed distance its text bars in armor, by catalog key. "While encumbered" stays text. */
+const FIXED_SPEED_RESTRICTIONS: Readonly<Record<string, NonNullable<PcCatalogMetadata["speedRestrictions"]>[number]>> = {
+  "species:aarakocra|eepc": { mode: "fly", restriction: "noMediumOrHeavyArmor" },
+  "species:aven|psa": { mode: "fly", restriction: "noMediumOrHeavyArmor" },
+  "species:aven|psd": { mode: "fly", restriction: "noMediumOrHeavyArmor" },
+  "species:siren|psx": { mode: "fly", restriction: "noMediumOrHeavyArmor" },
+  "species:kor|psz": { mode: "climb", restriction: "noHeavyArmor" },
+  "lineage:variant; winged|tiefling|phb|scag": { mode: "fly", restriction: "noHeavyArmor" },
+  "lineage:ixalan|goblin|psz|psx": { mode: "climb", restriction: "noMediumOrHeavyArmor" },
+};
+
 /** Classes whose table's speed bonus applies only without armor or shield (Unarmored Movement, 08), by catalog key. */
 const UNARMORED_MOVEMENT_CLASSES: ReadonlySet<string> = new Set(["class:monk|phb", "class:monk|xphb", "class:monk|wow"]);
 
@@ -1308,8 +1341,10 @@ function normalizeMovement(raw: UpstreamRecord, row: PcCatalogImportRow): void {
       }
     }
   }
-  if (Object.keys(speeds).length) metadata.speeds = speeds;
-  if (walkingSpeeds.length) metadata.walkingSpeeds = walkingSpeeds;
+  if (Object.keys(speeds).length) metadata.speeds = { ...metadata.speeds, ...speeds };
+  const restricted = FIXED_SPEED_RESTRICTIONS[row.key];
+  if (restricted && metadata.speeds?.[restricted.mode] !== undefined) metadata.speedRestrictions = [{ ...restricted }];
+  if (walkingSpeeds.length) metadata.walkingSpeeds = [...metadata.walkingSpeeds ?? [], ...walkingSpeeds];
   const senses: Record<string, number> = {};
   for (const sense of ["darkvision", "blindsight", "tremorsense", "truesight"] as const) {
     const ranges = [raw, ...records(raw.senses)].flatMap(entry => integer(entry[sense], 0, 999) ?? []);
@@ -1372,8 +1407,34 @@ function suggestion(uid: string, defaultSource: "PHB" | "DMG"): PcCatalogSuggest
   return name ? { name, source: source || defaultSource, label } : undefined;
 }
 
-function spellPackages(groups: UpstreamRecord[], { row, unsupported }: NormalizeContext): PcCatalogSpellGroup[] {
+/** The level upstream prints a granted spell is cast at (`hellish rebuke#2`). `#c` marks a cantrip. */
+function printedCastLevel(uid: string): Pick<PcCatalogSpellGrant, "castLevel"> {
+  const level = /#([1-9])$/.exec(uid)?.[1];
+  return level ? { castLevel: Number(level) } : {};
+}
+
+const MAGIC_CONNOISSEUR = "feat:magic connoisseur|au";
+/** Feats whose spells use the ability chosen for another held feat. Each links that feat, so the held one is found by ID. */
+const FOLLOWED_CASTING: Readonly<Record<string, string>> = {
+  [MAGIC_CONNOISSEUR]: "that Magic Initiate",
+  "feat:adept of the black robes|dsotdq": "your Initiate of High Sorcery",
+  "feat:adept of the red robes|dsotdq": "your Initiate of High Sorcery",
+  "feat:adept of the white robes|dsotdq": "your Initiate of High Sorcery",
+  "feat:outlands envoy|sato": "your Scion of the Outer Planes",
+  "feat:warlike familiar|au": "your Familiar Friend",
+};
+/** The sentence that makes a feat's own increase its casting ability, whether upstream has it as "inherit", a question or nothing. */
+const INCREASED_ABILITY = /\bspellcasting ability\b[^.]*\bis the ability increased by this feat\b/i;
+/** Features whose pick is the one an earlier feature's answer names ("based on the environment you chose for your Storm Aura"). */
+const FOLLOWED_ANSWERS: ReadonlyArray<{ answer: string; followers: readonly string[] }> = [{
+  answer: "Storm Aura|Barbarian|PHB|Storm Herald|XGE|3|XGE",
+  followers: ["Storm Soul|Barbarian|PHB|Storm Herald|XGE|6|XGE", "Raging Storm|Barbarian|PHB|Storm Herald|XGE|14|XGE"],
+}];
+
+function spellPackages(raw: UpstreamRecord, groups: UpstreamRecord[], { row, unsupported }: NormalizeContext): PcCatalogSpellGroup[] {
   const { metadata, choices } = row.content;
+  const followed = FOLLOWED_CASTING[row.key];
+  const increased = INCREASED_ABILITY.test(JSON.stringify(raw.entries ?? []));
   // Scion already pairs each cantrip with its resistance under one Planar Infusion answer.
   const planar = metadata.spellGroups;
   const ids = new Set<string>();
@@ -1386,7 +1447,9 @@ function spellPackages(groups: UpstreamRecord[], { row, unsupported }: Normalize
     const branch = groups.length > 1 ? { groupId: "spell-package", alternativeId: id } : undefined;
     const entry: PcCatalogSpellGroup = planar?.[index] ?? { id, label, ...(branch ? { branch } : {}) };
     const ability = abilityCode(group.ability);
-    if (ability) {
+    if (followed) entry.abilityChoiceKey = PC_INITIATE_ABILITY;
+    else if (increased) return entry; // `linkIncreasedAbility` names it once the increase is read.
+    else if (ability) {
       entry.ability = ability;
       if (groups.length === 1) metadata.spellcastingAbility = ability;
     } else if (isRecord(group.ability)) {
@@ -1399,6 +1462,11 @@ function spellPackages(groups: UpstreamRecord[], { row, unsupported }: Normalize
     }
     return entry;
   });
+  // One answer for every package: the ability of the held feat.
+  if (followed) {
+    choices.push({ kind: "ability", key: PC_INITIATE_ABILITY, label: `Spellcasting ability of ${followed} feat`, count: 1,
+      values: valuesOf(["int", "wis", "cha"], ABILITY_NAMES), context: "spellcasting" });
+  }
   if (packages.length > 1 && !planar) {
     const alternatives = packages.map(({ id, label }) => ({ id, label }));
     (metadata.groups ??= []).push({ id: "spell-package", label: "Spell package", alternatives });
@@ -1407,14 +1475,30 @@ function spellPackages(groups: UpstreamRecord[], { row, unsupported }: Normalize
   return packages;
 }
 
+/** A feat that casts with the ability it raises asks once: its packages take the increase's answer, or its one fixed increase. */
+function linkIncreasedAbility(raw: UpstreamRecord, { row, unsupported }: NormalizeContext): void {
+  const { metadata, choices } = row.content;
+  if (!metadata.spellGroups || !INCREASED_ABILITY.test(JSON.stringify(raw.entries ?? []))) return;
+  const raises = choices.filter(choice => choice.kind === "ability" && !choice.context && choice.count === 1);
+  const fixed = metadata.abilityIncreases ?? [];
+  for (const group of metadata.spellGroups) {
+    if (raises.length === 1 && !fixed.length) group.abilityChoiceKey = raises[0].key;
+    else if (!raises.length && fixed.length === 1) group.ability = abilityCode(fixed[0].ability);
+    else unsupported("Unsupported spellcasting ability choice.");
+  }
+}
+
 function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   const { row, unsupported } = context;
-  const groups = records(raw.additionalSpells);
+  const listed = records(raw.additionalSpells);
+  const own = listed.length ? [] : ownPrintedSpells(row.key);
+  const groups: UpstreamRecord[] = own.length ? [{ ability: own[0].ability }] : listed;
   if (!groups.length) return;
-  const packages = spellPackages(groups, context);
+  const packages = spellPackages(raw, groups, context);
   const suggestions: PcCatalogSuggestion[] = [];
   const sharedUses = new Map<string, number>();
   const basis = CLASS_KINDS.some(kind => kind === row.kind) ? "classLevel" : "characterLevel";
+  const slots = spellSlots(row.key, raw.entries);
   groups.forEach((group, index) => {
     const { id: groupId, label, branch } = packages[index];
     const groupName = branch ? label : text(group.name);
@@ -1435,16 +1519,24 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           unsupported("Spell grant uses a slot-level or special unlock.");
           continue;
         }
-        const rule = payments.find(item => (item.mode ?? "innate") === mode && item.level === atLevel);
-        for (const { value, path, daily, payment } of spellEntries(entry, unsupported, rule)) {
-          const benefit = payment ?? (mode === "prepared" && atLevel === "3"
+        const rules = payments.filter(item => (item.mode ?? "innate") === mode && item.level === atLevel);
+        for (const { value, path, daily, payment } of spellEntries(entry, unsupported, rules)) {
+          let benefit = payment ?? (mode === "prepared" && atLevel === "3"
             ? payments.find(item => item.mergePrepared === value) : undefined);
+          if (benefit?.only && !benefit.only.some(spell => spell === value)) benefit = undefined;
+          if (typeof value === "string" && (payment?.atWill?.includes(value)
+            || (!payment && !daily && mode === "innate" && castsAtWill(raw.entries, value)))) benefit = AT_WILL;
           const spellGrant: PcCatalogSpellGrant = { groupId };
-          if (benefit) {
+          // A payment is for a cast the character has, not a spell of its known list.
+          const cast = benefit?.terms && mode === "known" ? "innate" : mode;
+          if (benefit?.terms) {
             spellGrant.terms = benefit.terms;
             spellGrant.withSlot = benefit.withSlot;
           }
+          else if (slots.prepared && mode === "prepared") spellGrant.withSlot = true;
           if (level) spellGrant.levelBasis = slot ? "slotLevel" : basis;
+          // The class whose pool pays: an optional feature has no class of its own to name it.
+          else if (benefit?.terms?.kind === "resource") spellGrant.levelBasis = "classLevel";
           if (daily && mode !== "expanded") {
             spellGrant.daily = daily;
             const list = pcSharedDailyListKey({ spellGrant, mode, level });
@@ -1455,11 +1547,12 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
               }
               sharedUses.set(list, daily.uses);
             }
-            spellGrant.withSlot = false;
+            spellGrant.withSlot = slots.daily;
           }
           if (typeof value === "string") {
             const spell = suggestion(value, "PHB");
-            if (spell) suggestions.push({ ...spell, group: groupName, level, mode: benefit?.prepared ? "prepared" : mode, spellGrant });
+            if (spell) suggestions.push({ ...spell, group: groupName, level, mode: benefit?.prepared ? "prepared" : cast,
+              spellGrant: mode === "expanded" ? spellGrant : { ...spellGrant, ...printedCastLevel(value) } });
             continue;
           }
           if (mode === "expanded" && value.choose === undefined) {
@@ -1485,9 +1578,6 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           if (filter && count && (!filter.names || count <= filter.names.length)) {
             if (row.key === "feat:boon of magic school mastery|au" && mode === "prepared" && path === "-will-1"
               && filter.levels?.length === 1 && filter.levels[0] === 1 && filter.schools) filter.ownList = true;
-            if (daily && mode !== "expanded" && groups.length === 1 && atLevel === "_") {
-              spellGrant.withSlot = initiateWithSlot(row.key, mode, filter, count, daily);
-            }
             row.content.choices.push({ kind: "spell", key, label: "Choose spells", count, filter, level, mode, branch, spellGrant });
           } else {
             row.content.choices.push({ kind: "manual", key, label: "Choose spells", text: "Use the spell selection rules in this option.", level, branch });
@@ -1495,6 +1585,11 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           }
         }
       }
+    }
+    for (const { spell, level, terms, withSlot } of [...reviewedAdditions(row.key, group), ...own]) {
+      const added = suggestion(spell, "PHB");
+      const spellGrant: PcCatalogSpellGrant = { groupId, ...(terms ? { terms, withSlot } : {}), ...(level ? { levelBasis: basis } : {}) };
+      if (added) suggestions.push({ ...added, group: groupName, level, mode: terms ? "innate" : "known", spellGrant });
     }
   });
   if (suggestions.length) row.content.metadata.spellSuggestions = uniqueBy(suggestions, value => JSON.stringify(value));
@@ -1639,6 +1734,23 @@ const STYLE_ALTERNATIVES: Record<string, string[]> = {
   "classFeature:fighting style|ranger|xphb|2|xphb": ["feat:druidic warrior|xphb"],
   "classFeature:fighting style|demon hunter|wow|2|wow": ["feat:druidic warrior|xphb", VOID_WARRIOR],
 };
+
+/** The printed wording of a species' creature type, where it is not Humanoid. */
+const CREATURE_TYPE_WORDS: Readonly<Record<string, string>> = {
+  aberration: "an Aberration", construct: "a Construct", dragon: "a Dragon", fey: "a Fey",
+  monstrosity: "a Monstrosity", ooze: "an Ooze", undead: "Undead",
+};
+
+// Eberron, Ravenloft, Lorwyn and WoW species record a type their text never prints. A text that already
+// says it keeps its own line.
+function creatureTypeSection(raw: UpstreamRecord, { row, unsupported }: NormalizeContext): void {
+  const [type, ...others] = strings(raw.creatureTypes);
+  if (row.kind !== "species" || !type || type === "humanoid" && !others.length) return;
+  if (row.content.sections.some(({ title, text }) => /creature type/i.test(`${title ?? ""} ${text}`))) return;
+  const words = others.length ? undefined : CREATURE_TYPE_WORDS[type];
+  if (words) row.content.sections.unshift({ title: "Creature Type", text: `You are ${words}.` });
+  else unsupported("Unsupported creature type.");
+}
 
 // XGE p. 28 names its options Arrows and AU p. 9 names them Shots: each subclass printing offers its own book's.
 const ARCANE_SHOT_SOURCES: Record<string, string> = {
@@ -2318,7 +2430,7 @@ function normalizeRow(
   const unsupportedMessages = new Set<string>();
   let renderedParagraphs: string[] | undefined;
   const context: NormalizeContext = {
-    row, pools: pools.tools, weapons: pools.weapons, statblock: pools.statblock, optionLists: [], supersededChoice: awards.superseded.get(identity.key),
+    row, pools: pools.tools, weapons: pools.weapons, statblock: pools.statblock, optionLists: [], styleLinks: [], supersededChoice: awards.superseded.get(identity.key),
     poolEdition: poolEditionOf(raw, identity.source),
     paragraphs: () => (renderedParagraphs ??= paragraphs(raw.entries)),
     itemLines: () => itemLines(raw.entries),
@@ -2333,7 +2445,10 @@ function normalizeRow(
       }
       // These inline feats describe the class progression's alternatives.
       // Keep text mentions so hidden targets still gate the whole paragraph.
-      if (relation === "feature" && kind === "feat" && STYLE_ALTERNATIVES[row.key]?.includes(target.key)) return undefined;
+      if (relation === "feature" && kind === "feat" && STYLE_ALTERNATIVES[row.key]?.includes(target.key)) {
+        context.styleLinks.push(String(uid));
+        return undefined;
+      }
       if (relation === "mention") {
         const existing = row.references.findIndex(reference => reference.target.key === target.key);
         if (existing >= 0) return existing;
@@ -2443,21 +2558,39 @@ function normalizeRow(
   normalizeMovement(grants, row);
   calculatedEffects(context, raw);
   abilityChoices(raw, context);
+  linkIncreasedAbility(raw, context);
   const mastery = masteryAwards(row.key, raw, awards.masteryKinds, awards.meleeMasteryKinds);
   row.content.choices.push(...mastery.choices);
   if (mastery.diagnostic) context.unsupported(mastery.diagnostic);
   normalizeGroups(raw, context, input.parent && index.get(input.parent.key));
   const entries = [
-    ...asArray(raw.entries),
+    ...asArray(raw.entries), ...rageDamageEntries(row.key, key => index.get(key)?.normalized, context.unsupported),
     ...(isRecord(raw.startingEquipment) && raw.startingEquipment.entries
       ? [{ name: "Starting equipment", entries: raw.startingEquipment.entries }]
       : []),
   ];
   row.content.sections = normalizeSections(entries, context);
+  creatureTypeSection(raw, context);
+  // The books print those feats under the text that says "the option below", so each gets a linked line there.
+  // It is guarded by the feat, so a hidden or left out one is not named.
+  for (const uid of context.styleLinks) {
+    const [name = "", source = ""] = uid.split("|");
+    const position = context.reference("mention", "feat", uid);
+    if (position !== undefined) row.content.sections.push({ text: `{@option ${name}|${source}|feat}`, requires: [position] });
+  }
   // The 2014, sidekick and Mystic improvement prints no feat link, but is the same rule as the feat: the link makes
   // the Level stop ask for it. A hidden XPHB feat is left out of a player's read with the link.
   if (row.key.startsWith("classFeature:ability score improvement|") && !row.references.some(reference => reference.target.key === ASI_FEAT)) {
     context.reference("mention", "feat", "ability score improvement|xphb");
+  }
+  // Magic Connoisseur continues a held Magic Initiate, which is held as one of these records.
+  if (row.key === MAGIC_CONNOISSEUR) {
+    for (const uid of ["cleric", "druid", "wizard"]) context.reference("mention", "feat", `magic initiate; ${uid}|xphb`);
+  }
+  // Each side links the other, so a sheet that reads one knows which held features its answer belongs with.
+  for (const { answer, followers } of FOLLOWED_ANSWERS) {
+    const is = (uid: string) => row.key === `subclassFeature:${uid.toLowerCase()}`;
+    for (const uid of is(answer) ? followers : followers.some(is) ? [answer] : []) context.reference("mention", "subclassFeature", uid);
   }
   const prerequisites = normalizePrerequisites(raw.prerequisite, context);
   row.content.prerequisites = prerequisites.sections;
@@ -2537,6 +2670,11 @@ function stripLineageSpeciesGrants(
       if (kept.length > 0) metadata.speeds = Object.fromEntries(kept);
       else delete metadata.speeds;
     }
+    if (metadata.speedRestrictions) {
+      const kept = metadata.speedRestrictions.filter(({ mode }) => metadata.speeds?.[mode] !== undefined);
+      if (kept.length) metadata.speedRestrictions = kept;
+      else delete metadata.speedRestrictions;
+    }
     if (metadata.walkingSpeeds) {
       // The species' mode, under its restriction, covers the lineage's copy of it (the Faerie lineages' flight).
       const kept = metadata.walkingSpeeds.filter(({ mode }) => !ancestors.some(ancestor => ancestor.metadata.walkingSpeeds?.some(other => other.mode === mode)));
@@ -2560,7 +2698,10 @@ function stripLineageSpeciesGrants(
       else delete metadata.abilityIncreases;
     }
     if (metadata.spellSuggestions) {
-      const kept = metadata.spellSuggestions.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.spellSuggestions ?? []).some(other => sameJson(entry, other))));
+      // SCAG's Infernal Legacy variant repeats the species' Hellish Rebuke without the level it is cast at.
+      const grant = (entry: PcCatalogSuggestion) => ({ ...entry, spellGrant: entry.spellGrant && { ...entry.spellGrant, castLevel: undefined } });
+      const kept = metadata.spellSuggestions.filter(entry => !ancestors.some(ancestor => (ancestor.metadata.spellSuggestions ?? []).some(other =>
+        sameJson(entry, other) || (!entry.spellGrant?.castLevel && sameJson(grant(entry), grant(other))))));
       if (kept.length > 0) metadata.spellSuggestions = kept;
       else delete metadata.spellSuggestions;
     }

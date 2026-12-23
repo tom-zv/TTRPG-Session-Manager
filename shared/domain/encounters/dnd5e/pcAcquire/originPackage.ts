@@ -1,8 +1,9 @@
 import type { PcCatalogChoice, PcCatalogEdition, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcOrigin } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { isCastingAbilityChoice } from "./branches.js";
 import { pcOffersLineage, pcSpeciesLineageIds } from "./lineage.js";
+import { pcPickAncestors } from "./origins.js";
 
 // ─── One package of increases ─────────────────────────────────────────────────
 // A character takes the ability increases of one origin. A background that gives them is that origin, and an older
@@ -40,16 +41,14 @@ export const pcOwesPart = (background: PcCatalogOptionDetail | undefined, part: 
 export const isPcIncreaseMark = (mark: string) =>
   (mark.startsWith("fixed.") || mark.startsWith("choice.")) && ABILITY_KEYS.some(ability => mark.endsWith(`.${ability}`));
 
-/** Whether a feature was taken as a choice of the species, or of a feature taken so, such as its lineage. A class feature's pick was not. */
+/**
+ * Whether a feature was taken as a choice of the species, or as a lineage picked in its lineage. Those links all answer one
+ * choice key, as `pcSelectedLineages` follows them. What a species' feat was asked (Magic Initiate's Cleric) is that feat's.
+ */
 export function pcIsChosenTrait(build: Pick<PcBuild, "features">, feature: PcFeature): boolean {
-  const seen = new Set<string>();
-  for (let at: PcFeature | undefined = feature; at?.from && !seen.has(at.id);) {
-    const ref: PcOriginRef = at.from.ref;
-    if (ref === "species") return true;
-    seen.add(at.id);
-    at = build.features.find(entry => `feature:${entry.id}` === ref);
-  }
-  return false;
+  const chain = [feature, ...pcPickAncestors(build, feature)];
+  const root = chain.at(-1)?.from;
+  return root?.ref === "species" && chain.every(({ from }) => from?.choice === root.choice);
 }
 
 /** The linked features that may be a lineage of the species. Only their options tell (`pcHeldLineages`). */

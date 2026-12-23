@@ -3,9 +3,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
+import { pcUnarmedAttacks, type PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
+import { isFirearm } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
+import { buildItemImportPlan } from "./item-converter.js";
 import { createSourceFilter } from "./source-filter.js";
 
 // The reviewed entries of featureBenefits.ts against the pinned 5etools records themselves, so a key that matches no
@@ -29,6 +32,7 @@ function pinnedRows(): PcCatalogImportRow[] {
 function granted(row: PcCatalogImportRow): string[] {
   const { metadata, choices } = row.content;
   const picks = choices.flatMap(choice => {
+    if (choice.kind === "spell") return [`${choice.count} spell level ${choice.filter.levels?.join()} ${choice.filter.classes?.join()}`];
     if (choice.kind !== "proficiency" && choice.kind !== "skill") return [];
     const groups = new Map<string, string[]>();
     for (const value of choice.values) {
@@ -42,9 +46,13 @@ function granted(row: PcCatalogImportRow): string[] {
     return [`${choice.count} ${from}${instead}`];
   });
   return [
-    ...(metadata.proficiencies ?? []).map(entry => `${entry.kind}:${entry.value}${entry.rank ? "!" : ""}`),
+    ...(metadata.groups ?? []).map(group => `one of ${group.alternatives.map(entry => entry.label).join(", ")}`),
+    ...(metadata.proficiencies ?? []).filter(entry => !entry.branch).map(entry => `${entry.kind}:${entry.value}${entry.rank ? "!" : ""}`),
     ...picks,
     ...(metadata.defenses ?? []).map(entry => `${entry.category}:${entry.value}${entry.conditionNote ? ` (${entry.conditionNote})` : ""}`),
+    ...Object.entries(metadata.speeds ?? {}).filter(([mode]) => mode !== "walk").map(([mode, distance]) => `${mode} ${distance} ft.`),
+    ...(metadata.walkingSpeeds ?? []).map(({ mode, restriction }) => `${mode} as walking${restriction ? ` (${restriction})` : ""}`),
+    ...(metadata.speedBonus ? [`+${metadata.speedBonus.amount} ft. ${metadata.speedBonus.modes.join("/")}${metadata.speedBonus.when ? ` (${metadata.speedBonus.when})` : ""}`] : []),
     ...Object.entries(metadata.senses ?? {}).map(([sense, distance]) => `${sense} ${distance}`),
     ...(metadata.senseEffects ?? []).map(entry => `${entry.sense} ${entry.mode === "add" ? "+" : ""}${entry.distance}`),
   ];
@@ -118,7 +126,10 @@ const PRINTED: Readonly<Record<string, string[]>> = {
     "2 skill acrobatics/animal handling/athletics/intimidation/nature/perception/survival",
   ],
   "classFeature:sharp mind|expert sidekick|tce|18|tce": ["1 save int/wis/cha"],
-  "subclassFeature:dragon ancestor|sorcerer|phb|draconic|phb|1|phb": ["language:draconic"],
+  "subclassFeature:dragon ancestor|sorcerer|phb|draconic|phb|1|phb": [
+    "one of Black (acid), Blue (lightning), Brass (fire), Bronze (lightning), Copper (acid), Gold (fire), Green (poison), Red (fire), Silver (cold), White (cold)", "language:draconic",
+  ],
+  "subclassFeature:elemental affinity|sorcerer|xphb|draconic|xphb|6|xphb": ["1 resistances acid/cold/fire/lightning/poison"],
   "subclassFeature:wind speaker|sorcerer|phb|storm|xge|1|xge": ["language:primordial"],
   "subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge": [MEDIUM, SHIELD, MARTIAL],
   "subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce": [LIGHT, "skill:performance"],
@@ -161,7 +172,7 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:power of shadow|sorcerer|xphb|shadow|rhw|3|rhw": ["darkvision 120", "blindsight 10"],
   "subclassFeature:eyes of the dark|sorcerer|phb|shadow|xge|1|xge": ["darkvision 120"],
   "subclassFeature:heart of the storm|sorcerer|phb|storm|xge|6|xge": ["resistances:lightning", "resistances:thunder"],
-  "subclassFeature:wind soul|sorcerer|phb|storm|xge|18|xge": ["immunities:lightning", "immunities:thunder"],
+  "subclassFeature:wind soul|sorcerer|phb|storm|xge|18|xge": ["immunities:lightning", "immunities:thunder", "fly 60 ft."],
   "subclassFeature:fire in the veins|sorcerer|phb|pyromancer (psk)|psk|6|psk": ["resistances:fire"],
   "subclassFeature:fiery soul|sorcerer|phb|pyromancer (psk)|psk|18|psk": ["immunities:fire"],
   "subclassFeature:oceanic soul|warlock|phb|fathomless|tce|6|tce": ["resistances:cold"],
@@ -175,10 +186,34 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:inured to undeath|wizard|phb|necromancy|phb|10|phb": ["resistances:necrotic"],
   "species:grimlock|dmg": ["language:undercommon", "conditionImmunities:blinded", "blindsight 30"],
 
+  "classFeature:thaumaturge|cleric|xphb|1|xphb": ["1 spell level 0 Cleric"],
+  "classFeature:magician|druid|xphb|1|xphb": ["1 spell level 0 Druid"],
   "classFeature:warden|druid|xphb|1|xphb": [MARTIAL, MEDIUM],
   "subclassFeature:desert|barbarian|phb|storm herald|xge|6|xge": ["resistances:fire"],
-  "subclassFeature:sea|barbarian|phb|storm herald|xge|6|xge": ["resistances:lightning"],
+  "subclassFeature:sea|barbarian|phb|storm herald|xge|6|xge": ["resistances:lightning", "swim 30 ft."],
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|6|xge": ["resistances:cold"],
+
+  "classFeature:fast movement|barbarian|xphb|5|xphb": ["+10 ft. walk (noHeavyArmor)"],
+  "classFeature:fast movement|barbarian|phb|5|phb": ["+10 ft. walk (noHeavyArmor)"],
+  "classFeature:roving|ranger|xphb|6|xphb": ["climb as walking", "swim as walking", "+10 ft. walk (noHeavyArmor)"],
+  "classFeature:deft explorer improvement|ranger|phb|6|tce": ["climb as walking", "swim as walking", "+5 ft. walk"],
+  "subclassFeature:aura of alacrity|paladin|phb|glory|tce|7|tce": ["+10 ft. walk"],
+  "subclassFeature:aura of alacrity|paladin|xphb|glory|xphb|7|xphb": ["+10 ft. walk"],
+  "subclassFeature:superior mobility|rogue|phb|scout|xge|9|xge": ["+10 ft. walk/climb/swim"],
+  "subclassFeature:aquatic affinity|druid|xphb|sea|xphb|6|xphb": ["swim as walking"],
+  "subclassFeature:second-story work|rogue|xphb|thief|xphb|3|xphb": ["climb as walking"],
+  "subclassFeature:gift of the sea|warlock|phb|fathomless|tce|1|tce": ["swim 40 ft."],
+  "optionalFeature:gift of the depths|xphb": ["swim as walking"],
+  "optionalFeature:gift of the depths|xge": ["swim as walking"],
+  "lineage:ixalan|goblin|psz|psx": ["climb 25 ft."],
+  "feat:athlete|xphb": ["climb as walking"],
+  "feat:child of the sea|wow": ["swim as walking"],
+  "feat:boon of speed|xphb": ["+30 ft. walk"],
+  "feat:mark of passage|efa": ["+5 ft. walk"],
+  "feat:mobile|phb": ["+10 ft. walk"],
+  "feat:speedy|xphb": ["+10 ft. walk"],
+  "feat:squat nimbleness|xge": ["1 skill acrobatics/athletics", "+5 ft. walk"],
+  "feat:transmuted anatomy|au": ["+5 ft. walk"],
 };
 
 /** Each pick as `key: values`. */
@@ -201,6 +236,114 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(validatePcCatalogOption({
       kind: row.kind, name: row.name, description: "Rules.", level: row.level, metadata: row.content.metadata, choices: row.content.choices,
     } as never)).toMatchObject({ ok: true });
+  });
+
+  test("the Armor Class rules of features, feats and the Taunka", () => {
+    const vitals = (key: string) => {
+      const { armorBonus, armorFormulas, mediumArmorDexterity } = rows.get(key)!.content.metadata;
+      return { ...(armorBonus ? { armorBonus } : {}), ...(armorFormulas ? { formula: armorFormulas.map(({ base, abilities, armor, shield }) => [base, ...abilities, armor, shield].join(" ")) } : {}),
+        ...(mediumArmorDexterity ? { mediumArmorDexterity } : {}) };
+    };
+    const always = { armorBonus: { when: "always", amount: 1 } };
+    expect(Object.fromEntries([
+      "species:tortle|mpmm", "feat:dragon hide|xge", "feat:medium armor master|xphb", "feat:medium armor master|phb",
+      "classFeature:improved defense|warrior sidekick|tce|10|tce", "species:tauren|wow", ...[...rows.keys()].filter(key => key.startsWith("lineage:tauren;")),
+      "feat:dual wielder|phb", "feat:revenant blade|erlw",
+    ].map(key => [key, vitals(key)]))).toEqual({
+      "species:tortle|mpmm": { formula: ["17 any allowed"] }, "feat:dragon hide|xge": { formula: ["13 dex none allowed"] },
+      "feat:medium armor master|xphb": { mediumArmorDexterity: 3 }, "feat:medium armor master|phb": { mediumArmorDexterity: 3 },
+      "classFeature:improved defense|warrior sidekick|tce|10|tce": always,
+      "species:tauren|wow": {}, "lineage:tauren; taunka lineage|tauren|wow|wow": always,
+      "lineage:tauren; highmountain lineage|tauren|wow|wow": {}, "lineage:tauren; mulgore lineage|tauren|wow|wow": {},
+      // What the hands hold stays text.
+      "feat:dual wielder|phb": {}, "feat:revenant blade|erlw": {},
+    });
+  });
+
+  test("the rules for the attacks of equipped weapons, and no other record", () => {
+    const ruled = [...rows].flatMap(([key, { content: { metadata } }]) => metadata.weaponRules ? [[key, metadata.weaponRules.join()]] : []);
+    expect(Object.fromEntries(ruled)).toEqual({
+      "classFeature:martial arts|monk|xphb|1|xphb": "monk2024", "classFeature:dexterous attacks|monk|xphb|1|xphb": "monk2024",
+      "classFeature:martial arts|monk|phb|1|phb": "monk2014",
+      "subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa": "magicIntelligence",
+      "subclassFeature:battle ready|artificer|tce|battle smith|tce|3|tce": "magicIntelligence",
+      "feat:revenant blade|erlw": "revenantBlade",
+      "feat:archery|xphb": "archery", "optionalFeature:archery|phb": "archery",
+      "feat:dueling|xphb": "dueling", "optionalFeature:dueling|phb": "dueling",
+      "feat:thrown weapon fighting|xphb": "thrownWeapon", "optionalFeature:thrown weapon fighting|tce": "thrownWeapon",
+      "subclassFeature:aura of hate|paladin|phb|oathbreaker|dmg|7|dmg": "auraOfHate",
+    });
+  });
+
+  test("the unarmed strikes and natural attacks, and no other record", () => {
+    const ruled = [...rows].flatMap(([key, { content: { metadata } }]) => metadata.unarmedRules ? [[key, metadata.unarmedRules.join()]] : []);
+    expect(Object.fromEntries(ruled)).toEqual({
+      "classFeature:martial arts|monk|xphb|1|xphb": "monk2024", "classFeature:martial arts die|monk|xphb|1|xphb": "monk2024",
+      "classFeature:martial arts|monk|phb|1|phb": "monk2014",
+      "subclassFeature:bardic damage|bard|xphb|dance|xphb|3|xphb": "bardicDamage",
+      "subclassFeature:soul knife|mystic|uathemysticclass|soul knife|uathemysticclass|1|uathemysticclass": "psychicKnives",
+      "feat:unarmed fighting|xphb": "unarmedFighting", "optionalFeature:unarmed fighting|tce": "unarmedFighting",
+      "feat:tavern brawler|xphb": "tavernBrawler", "feat:tavern brawler|phb": "tavernBrawler", "feat:dragon hide|xge": "claws4",
+      "species:aarakocra|mpmm": "talons6", "species:aarakocra|eepc": "talons4", "species:aarakocra|dmg": "talons4",
+      "species:centaur|mpmm": "hooves6", "species:centaur|ggr": "hooves4", "species:centaur|mot": "hooves4",
+      "species:dhampir|rhw": "vampiricBiteDamage", "species:dhampir|vrgr": "vampiricBite", "species:gnoll|dmg": "bite4", "species:leonin|mot": "claws4",
+      "species:lizardfolk|mpmm": "bite6Slashing", "species:lizardfolk|vgm": "bite6", "species:lupin|rhw": "slashing",
+      "species:minotaur|mpmm": "horns6", "species:minotaur|ggr": "horns6", "species:minotaur|mot": "horns6", "species:minotaur (amonkhet)|psa": "horns6Bludgeoning",
+      "species:naga|psa": "bite4,constrict6", "species:satyr|mpmm": "ram6", "species:satyr|mot": "ram4",
+      "species:tabaxi|mpmm": "claws6", "species:tabaxi|vgm": "claws4", "species:tortle|mpmm": "claws6", "species:tortle|ttp": "claws4",
+      "species:tauren|wow": "horns6", "lineage:tauren; highmountain lineage|tauren|wow|wow": "horns6",
+      "lineage:tauren; mulgore lineage|tauren|wow|wow": "horns6", "lineage:tauren; taunka lineage|tauren|wow|wow": "horns6",
+    });
+  });
+
+  test("each natural attack's die and damage type are the ones its record prints", () => {
+    const lineOf = (rule: PcUnarmedRule) => pcUnarmedAttacks(new Map([[rule, 0]]), {
+      rows: [], weaponRules: new Set(), abilities: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 }, armor: false, shield: false })[0];
+    const natural = [...rows].filter(([key, row]) => /^(?:species|lineage):|dragon hide|soul knife/.test(key) && row.content.metadata.unarmedRules);
+    expect(natural).toHaveLength(30);
+    for (const [key, { content }] of natural) {
+      const text = JSON.stringify(content).toLowerCase();
+      for (const rule of content.metadata.unarmedRules!) {
+        const { dice, type } = lineOf(rule).damage[0];
+        expect([key, text.includes(type), !dice || text.includes(`1d${dice.sides}`)]).toEqual([key, true, true]);
+      }
+    }
+  });
+
+  // PHB p47, XPHB p51: +2 at levels 1 to 8, +3 at 9 to 15, +4 from 16. The WoW Shaman refers to the XPHB record.
+  test("Rage says its damage bonus by level, and nothing on the sheet's attacks", () => {
+    for (const book of ["phb", "xphb"]) {
+      const { sections, metadata } = rows.get(`classFeature:rage|barbarian|${book}|1|${book}`)!.content;
+      expect(sections.at(-1)).toEqual({ title: "Rage Damage by level", text: "+2 from level 1, +3 from level 9 and +4 from level 16 of this class." });
+      expect(metadata.weaponRules).toBeUndefined();
+    }
+    expect(rows.get("class:shaman|wow")!.references.some(({ target }) => target.key === "classFeature:rage|barbarian|xphb|1|xphb")).toBe(true);
+    expect([...rows.values()].filter(row => row.content.sections.some(section => section.title === "Rage Damage by level"))).toHaveLength(2);
+  });
+
+  test("a base weapon is a firearm for the sheet exactly where its record says so", () => {
+    const read = (file: string): unknown => JSON.parse(readFileSync(join(data, file), "utf8"));
+    const { records } = buildItemImportPlan({ items: read("items.json"), base: read("items-base.json"), variants: read("magicvariants.json") });
+    const weapons = records.filter(({ upstreamKind, details }) => upstreamKind === "base" && details.damage);
+    const flagged = weapons.filter(({ details }) => (details.upstream as { record: { firearm?: boolean } }).record.firearm).map(item => `${item.name}|${item.source}`);
+    const seen = weapons.filter(({ name, category, details: { damage, properties } }) =>
+      isFirearm({ rowId: name, name, quantity: 1, rules: { category, weapon: { damage: damage!, properties } } })).map(item => `${item.name}|${item.source}`);
+    expect(flagged).toEqual(expect.arrayContaining(["Pistol|XPHB", "Musket|XPHB", "Laser Rifle|XDMG"]));
+    expect(seen).toEqual(flagged);
+  });
+
+  test("a fixed speed its text bars in armor, and no other", () => {
+    const barred = [...rows].flatMap(([key, { content: { metadata } }]) => (metadata.speedRestrictions ?? [])
+      .map(({ mode, restriction }) => [key, `${mode} ${metadata.speeds?.[mode]} ${restriction}`]));
+    expect(Object.fromEntries(barred)).toEqual({
+      "species:aarakocra|eepc": "fly 50 noMediumOrHeavyArmor",
+      "species:aven|psa": "fly 30 noMediumOrHeavyArmor",
+      "species:aven|psd": "fly 30 noMediumOrHeavyArmor",
+      "species:siren|psx": "fly 30 noMediumOrHeavyArmor",
+      "species:kor|psz": "climb 30 noHeavyArmor",
+      "lineage:variant; winged|tiefling|phb|scag": "fly 30 noHeavyArmor",
+      "lineage:ixalan|goblin|psz|psx": "climb 25 noMediumOrHeavyArmor",
+    });
   });
 
   test("a pick offers its own edition's languages", () => {
@@ -256,12 +399,48 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(picks("background:feylost|wbtw")["language-1-anyStandard"]).toBeUndefined();
   });
 
+  // AU p. 31: "the same list you selected for the Magic Initiate feat's cantrips" and that feat's ability.
+  test("Magic Connoisseur asks one ability for whichever list, and links every Magic Initiate it can follow", () => {
+    const { content, references } = rows.get("feat:magic connoisseur|au")!;
+    expect(content.choices.filter(choice => choice.kind === "ability" && choice.context === "spellcasting")).toEqual([
+      expect.objectContaining({ key: "initiate-ability", count: 1, values: ["int", "wis", "cha"].map(value => expect.objectContaining({ value })) }),
+    ]);
+    expect(content.metadata.spellGroups?.map(group => group.abilityChoiceKey)).toEqual(Array(3).fill("initiate-ability"));
+    expect(references.map(({ relation, target }) => [relation, target.key]).sort()).toEqual([
+      "feat:magic initiate; cleric|xphb", "feat:magic initiate; druid|xphb", "feat:magic initiate; wizard|xphb", "feat:magic initiate|xphb",
+    ].map(key => ["mention", key]));
+  });
+
+  // XGE p. 10: "The benefits are based on the environment you chose for your Storm Aura."
+  test("Storm Soul and Raging Storm keep their own lists and are linked with Storm Aura, which decides them", () => {
+    const linked = (name: string) => {
+      const { content, references } = rows.get(`subclassFeature:${name}|xge`)!;
+      return [content.choices.map(({ key, kind }) => [key, kind]), references.filter(({ relation }) => relation === "mention").map(({ target }) => target.key)];
+    };
+    const [aura, soul, raging] = ["storm aura|barbarian|phb|storm herald|xge|3", "storm soul|barbarian|phb|storm herald|xge|6", "raging storm|barbarian|phb|storm herald|xge|14"];
+    expect(linked(aura)).toEqual([[["options-4", "catalog"]], [soul, raging].map(name => `subclassFeature:${name}|xge`)]);
+    for (const name of [soul, raging]) expect(linked(name)).toEqual([[["options-2", "catalog"]], [`subclassFeature:${aura}|xge`]]);
+  });
+
+  // BGG p. 18: "a number of runes equal to half your proficiency bonus (rounded down)", in the table's thirteen spells.
+  test("Rune Shaper asks a rune at 1, 9 and 17 and grants only Comprehend Languages outright", () => {
+    const { metadata, choices } = rows.get("feat:rune shaper|bgg")!.content;
+    const once = { groupId: "spells-1", daily: { uses: 1, per: "spell", recovery: "long" }, withSlot: true };
+    expect(metadata.spellSuggestions).toEqual([expect.objectContaining({ name: "comprehend languages", spellGrant: once })]);
+    const runes = choices.flatMap(choice => choice.kind === "spell" ? [choice] : []).sort((a, b) => (a.level ?? 1) - (b.level ?? 1));
+    expect(runes.map(({ level, count, filter, spellGrant }) => [level, count, filter.names?.length, spellGrant])).toEqual([
+      [undefined, 1, 13, once], [9, 1, 13, { ...once, levelBasis: "characterLevel" }], [17, 1, 13, { ...once, levelBasis: "characterLevel" }],
+    ]);
+    expect(choices).toContainEqual(expect.objectContaining({ kind: "ability", context: "spellcasting", values: ["int", "wis", "cha"].map(value => expect.objectContaining({ value })) }));
+    expect(rows.get("background:rune carver|bgg")!.references).toContainEqual(expect.objectContaining({ relation: "grant", target: { kind: "feat", key: "feat:rune shaper|bgg" } }));
+  });
+
   // AU p. 33: one use per Long Rest. EFA p. 45: one per Short or Long Rest. Both add "using any spell slots you have".
   test.each([
     ["feat:boon of magic school mastery|au", 8, "long"], ["feat:boon of siberys|efa", 13, "short"],
   ])("%s has one free cast in each of its %i packages, back on a %s rest", (key, packages, recovery) => {
     const { choices, metadata } = rows.get(key)!.content;
-    const grants = [...choices, ...metadata.spellSuggestions ?? []].flatMap(entry => "spellGrant" in entry && entry.spellGrant?.withSlot !== undefined ? [entry.spellGrant] : []);
+    const grants = [...choices, ...metadata.spellSuggestions ?? []].flatMap(entry => "spellGrant" in entry && entry.spellGrant?.terms?.kind === "limited" ? [entry.spellGrant] : []);
     expect(new Set(grants.map(grant => grant.groupId)).size).toBe(packages);
     expect(metadata.groups?.[0].alternatives.map(entry => entry.id)).toEqual(grants.map(grant => grant.groupId).sort((a, b) =>
       metadata.spellGroups!.findIndex(group => group.id === a) - metadata.spellGroups!.findIndex(group => group.id === b)));

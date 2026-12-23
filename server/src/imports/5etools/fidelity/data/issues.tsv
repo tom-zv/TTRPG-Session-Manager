@@ -1,38 +1,16 @@
-creature	Amethyst Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
 creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
-creature	Arasta|MOT	Truncated trait name from 69 to 64 characters.
 creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
-creature	Conjurer|VGM	Truncated trait name from 101 to 64 characters.
-creature	Crystal Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
-creature	Deep Scion|MPMM	Truncated action name from 72 to 64 characters.
-creature	Deep Scion|VGM	Truncated action name from 72 to 64 characters.
-creature	Diviner|VGM	Truncated trait name from 85 to 64 characters.
-creature	Emerald Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
-creature	Enchanter|VGM	Truncated reaction name from 99 to 64 characters.
-creature	Female Steeder|OotA	Truncated action name from 65 to 64 characters.
-creature	Furbolg Ursa|WoW	Truncated bonus name from 78 to 64 characters.
 creature	Green Hag|MM	Unhandled entry type "spellcasting" rendered as plain text.
-creature	Illusionist|VGM	Truncated trait name from 93 to 64 characters.
-creature	Jim Darkmagic|AI	Truncated trait name from 92 to 64 characters.
-creature	Male Steeder|OotA	Truncated action name from 65 to 64 characters.
-creature	Malivar|AitFR-ISF	Truncated trait name from 96 to 64 characters.
-creature	Mennek Ariz|TftYP	Truncated reaction name from 99 to 64 characters.
-creature	Morwena Veilmist|AitFR-THP	Truncated reaction name from 93 to 64 characters.
 creature	Night Hag|MM	Unhandled entry type "spellcasting" rendered as plain text.
-creature	Sapphire Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
 creature	Sea Hag|MM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Thri-kreen|MM	Unhandled entry type "spellcasting" rendered as plain text.
-creature	Topaz Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
-creature	Tromokratis|MOT	Truncated trait name from 73 to 64 characters.
-creature	Tyreus, Illusionist|AitFR-FCD	Truncated trait name from 84 to 64 characters.
 creature	Umbraxakar|WDMM	Legendary group "Shadow Dragon (Bronze Dragon)|MM" is not in the legendary group file.
-creature	Usagt|AitFR-THP	Truncated reaction name from 78 to 64 characters.
 option	background:baldur's gate acolyte|bgdia	unsupported: Text uses "@note"; its readable label was kept.
 option	background:baldur's gate charlatan|bgdia	unsupported: Text uses "@note"; its readable label was kept.
 option	background:baldur's gate criminal|bgdia	unsupported: Text uses "@note"; its readable label was kept.
@@ -46,13 +24,8 @@ option	background:baldur's gate sage|bgdia	unsupported: Text uses "@note"; its r
 option	background:baldur's gate sailor|bgdia	unsupported: Text uses "@note"; its readable label was kept.
 option	background:baldur's gate soldier|bgdia	unsupported: Text uses "@note"; its readable label was kept.
 option	background:baldur's gate urchin|bgdia	unsupported: Text uses "@note"; its readable label was kept.
-option	class:bard|phb	unsupported: Unsupported spell grant or filter.
-option	classFeature:channel divinity: harness divine power|cleric|phb|2|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	classFeature:channel divinity: harness divine power|paladin|phb|3|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	classFeature:channel divinity: turn undead|cleric|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	classFeature:tactical master|fighter|xphb|9|xphb	unsupported: Text uses "@itemmastery"; its readable label was kept.
 option	classFeature:wild companion|druid|phb|2|tce	unsupported: Unresolved resource "Wild Shape" stays manual.
-option	feat:aberrant dragonmark|erlw	unsupported: Unsupported spell payment: rest.
 option	feat:bomber|abh	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	feat:crossbow expert|xphb	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	feat:dual wielder|xphb	unsupported: Text uses "@itemproperty"; its readable label was kept.
@@ -62,7 +35,6 @@ option	feat:great weapon master|xphb	unsupported: Text uses "@itemproperty"; its
 option	feat:gunner|tce	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	feat:hot streak|wow	unsupported: Text uses "@hazard"; its readable label was kept.
 option	feat:revenant blade|erlw	unsupported: Text uses "@itemproperty"; its readable label was kept.
-option	feat:servo crafting|psk	unsupported: Unsupported spell payment: ritual.
 option	feat:spell sniper|phb	unsupported: Unsupported spell grant or filter.
 option	feat:thrown weapon fighting|xphb	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	feat:two-weapon fighting|xphb	unsupported: Text uses "@itemproperty"; its readable label was kept.
@@ -71,13 +43,10 @@ option	lineage:bishatar and tirahar|elf (kaladesh)|psk|psk	unsupported: Text use
 option	lineage:drow|elf|phb|phb	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:duergar|dwarf|phb|mtf	unsupported: Unknown edition of source MTF: the 2024 lists are offered.
 option	lineage:eladrin|elf|phb|dmg	unsupported: Text uses "@note"; its readable label was kept.
-option	lineage:eladrin|elf|phb|dmg	unsupported: Unsupported spell payment: rest.
 option	lineage:eladrin|elf|phb|mtf	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:githyanki|gith|mtf|mtf	unsupported: Unknown edition of source MTF: the 2024 lists are offered.
 option	lineage:high|elf|phb|phb	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:keldon|human|phb|psd	unsupported: Text uses "@hazard"; its readable label was kept.
-option	lineage:mark of handling|human|phb|erlw	unsupported: Unsupported spell payment: rest.
-option	lineage:mark of scribing|gnome|phb|erlw	unsupported: Unsupported spell payment: rest.
 option	lineage:mark of shadow|elf|phb|erlw	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:pallid|elf|phb|egw	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:sea|elf|phb|mtf	unsupported: Text uses "@note"; its readable label was kept.
@@ -90,78 +59,39 @@ option	optionalFeature:banishing shot|au	unsupported: Unresolved resource "Arcan
 option	optionalFeature:beguiling arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:beguiling shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:book of ancient secrets|phb	unsupported: Unsupported spell payment: ritual.
-option	optionalFeature:breath of winter|phb	unsupported: Unsupported spell payment: resource.
 option	optionalFeature:bursting arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:bursting shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
-option	optionalFeature:clench of the north wind|phb	unsupported: Unsupported spell payment: resource.
 option	optionalFeature:enfeebling arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:enfeebling shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
-option	optionalFeature:eternal mountain defense|phb	unsupported: Unsupported spell payment: resource.
-option	optionalFeature:fist of four thunders|phb	unsupported: Unsupported spell payment: resource.
-option	optionalFeature:flames of the phoenix|phb	unsupported: Unsupported spell payment: resource.
-option	optionalFeature:gong of the summit|phb	unsupported: Unsupported spell payment: resource.
 option	optionalFeature:grasping arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:grasping shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
-option	optionalFeature:mist stance|phb	unsupported: Unsupported spell payment: resource.
-option	optionalFeature:pact of the chain|phb	unsupported: Unsupported spell payment: ritual.
 option	optionalFeature:piercing arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:piercing shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
-option	optionalFeature:ride the wind|phb	unsupported: Unsupported spell payment: resource.
-option	optionalFeature:river of hungry flame|phb	unsupported: Unsupported spell payment: resource.
-option	optionalFeature:rush of the gale spirits|phb	unsupported: Unsupported spell payment: resource.
 option	optionalFeature:seeking arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:seeking shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:shadow arrow|xge	unsupported: Unresolved resource "Arcane Shot" stays manual.
 option	optionalFeature:shadow shot|au	unsupported: Unresolved resource "Arcane Shot" stays manual.
-option	optionalFeature:sweeping cinder strike|phb	unsupported: Unsupported spell payment: resource.
 option	optionalFeature:twinned spell|phb	unsupported: Variable or unsupported cost for "Sorcery Point" stays manual.
-option	optionalFeature:wave of rolling earth|phb	unsupported: Unsupported spell payment: resource.
+option	species:dragonborn (chromatic)|ftd	unsupported: Unknown edition of source FTD: the 2024 lists are offered.
+option	species:dragonborn (gem)|ftd	unsupported: Unknown edition of source FTD: the 2024 lists are offered.
+option	species:dragonborn (metallic)|ftd	unsupported: Unknown edition of source FTD: the 2024 lists are offered.
 option	species:elf (kaladesh)|psk	unsupported: Text uses "@note"; its readable label was kept.
 option	species:elf|phb	unsupported: Text uses "@note"; its readable label was kept.
-option	species:firbolg|vgm	unsupported: Unsupported spell payment: rest.
 option	species:giff|aag	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	species:minotaur|ggr	unsupported: Text uses "@note"; its readable label was kept.
 option	species:minotaur|mot	unsupported: Text uses "@note"; its readable label was kept.
 option	species:thri-kreen|aag	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	species:tortle|ttp	unsupported: Text uses "@note"; its readable label was kept.
 option	subclass:demon hunter|demon hunter|wow|wow	unsupported: Unsupported spell payment: resource.
-option	subclass:shadow|monk|phb|phb	unsupported: Unsupported spell payment: resource.
-option	subclass:shadow|monk|xphb|phb	unsupported: Unsupported spell payment: resource.
 option	subclass:sun soul|monk|phb|xge	unsupported: Unsupported spell payment: resource.
 option	subclass:sun soul|monk|xphb|xge	unsupported: Unsupported spell payment: resource.
 option	subclass:totem warrior|barbarian|phb|phb	unsupported: Unsupported spell payment: ritual.
 option	subclass:totem warrior|barbarian|xphb|phb	unsupported: Unsupported spell payment: ritual.
-option	subclassFeature:abjure enemy|paladin|phb|vengeance|phb|3|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:abjure the extraplanar|paladin|phb|watchers|tce|3|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	subclassFeature:bastion of law|sorcerer|phb|clockwork soul|tce|6|tce	unsupported: Variable or unsupported cost for "Sorcery Point" stays manual.
 option	subclassFeature:bastion of law|sorcerer|xphb|clockwork|xphb|6|xphb	unsupported: Variable or unsupported cost for "Sorcery Point" stays manual.
 option	subclassFeature:battering roots|barbarian|xphb|world tree|xphb|10|xphb	unsupported: Text uses "@itemmastery"; its readable label was kept.
 option	subclassFeature:bulwark of force|fighter|xphb|psi warrior|xphb|15|xphb	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
-option	subclassFeature:champion challenge|paladin|phb|crown|scag|3|scag	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: arcane abjuration|cleric|phb|arcana|scag|2|scag	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: artisan's blessing|cleric|phb|forge|xge|2|xge	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: balm of peace|cleric|phb|peace|tce|2|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: charm animals and plants|cleric|phb|nature|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: cloak of shadows|cleric|phb|ambition (psa)|psa|6|psa	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: cloak of shadows|cleric|phb|trickery|phb|6|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: consuming fervor|cleric|phb|zeal (psa)|psa|2|psa	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: destructive wrath|cleric|phb|tempest|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: feat of strength|cleric|phb|strength (psa)|psa|2|psa	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: guided strike|cleric|phb|war|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: invoke duplicity|cleric|phb|ambition (psa)|psa|2|psa	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: invoke duplicity|cleric|phb|trickery|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: knowledge of the ages|cleric|phb|knowledge|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: order's demand|cleric|phb|order|tce|2|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: path to the grave|cleric|phb|grave|xge|2|xge	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: preserve life|cleric|phb|life|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: preserve life|cleric|phb|solidarity (psa)|psa|2|psa	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: radiance of the dawn|cleric|phb|light|phb|2|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: read thoughts|cleric|phb|knowledge|phb|6|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: touch of death|cleric|phb|death|dmg|2|dmg	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: twilight sanctuary|cleric|phb|twilight|tce|2|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:channel divinity: war god's blessing|cleric|phb|war|phb|6|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:conquering presence|paladin|phb|conquest|xge|3|xge	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:curving shot|fighter|xphb|arcane archer|au|7|au	unsupported: Text uses "@itemproperty"; its readable label was kept.
 option	subclassFeature:disrupt|demon hunter|wow|demon hunter|wow|11|wow	unsupported: Unresolved resource "Soul Fragment" stays manual.
 option	subclassFeature:double jump|demon hunter|wow|demon hunter|wow|3|wow	unsupported: Unresolved resource "Soul Fragment" stays manual.
@@ -170,29 +100,20 @@ option	subclassFeature:eldritch cannon|artificer|efa|artillerist|efa|3|efa	unsup
 option	subclassFeature:eldritch cannon|artificer|tce|artillerist|tce|3|tce	unsupported: Text uses "@object"; its readable label was kept.
 option	subclassFeature:elemental overload|barbarian|xphb|elements|wow|14|wow	unsupported: Text uses "@hazard"; its readable label was kept.
 option	subclassFeature:elemental wild shape|druid|phb|moon|phb|10|phb	unsupported: Unresolved resource "Wild Shape" stays manual.
-option	subclassFeature:emissary of peace|paladin|phb|redemption|xge|3|xge	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:explosive cannon|artificer|efa|artillerist|efa|9|efa	unsupported: Text uses "@object"; its readable label was kept.
 option	subclassFeature:fortified position|artificer|efa|artillerist|efa|15|efa	unsupported: Text uses "@object"; its readable label was kept.
 option	subclassFeature:grave touched|warlock|xphb|undead|rhw|6|rhw	unsupported: Text uses "@hazard"; its readable label was kept.
 option	subclassFeature:guarded mind|fighter|xphb|psi warrior|xphb|10|xphb	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
-option	subclassFeature:guided strike|paladin|phb|conquest|xge|3|xge	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:homing strikes|rogue|xphb|soulknife|xphb|9|xphb	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
-option	subclassFeature:inspiring smite|paladin|phb|glory|tce|3|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:master transmuter|wizard|phb|transmutation|phb|14|phb	unsupported: Mixed or unsupported entry options.
 option	subclassFeature:mystical connection|bard|phb|spirits|vrgr|14|vrgr	unsupported: Text uses "@deck"; its readable label was kept.
-option	subclassFeature:nature's wrath|paladin|phb|ancients|phb|3|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:peerless athlete|paladin|phb|glory|tce|3|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:protective field|fighter|phb|psi warrior|tce|3|tce	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
 option	subclassFeature:psi-bolstered knack|rogue|phb|soulknife|tce|3|tce	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
 option	subclassFeature:psi-bolstered knack|rogue|xphb|soulknife|xphb|3|xphb	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
 option	subclassFeature:psi-powered leap|fighter|xphb|psi warrior|xphb|7|xphb	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
-option	subclassFeature:psionic strike|fighter|phb|psi warrior|tce|3|tce	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
 option	subclassFeature:psychic veil|rogue|xphb|soulknife|xphb|13|xphb	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
 option	subclassFeature:psychic whispers|rogue|xphb|soulknife|xphb|3|xphb	unsupported: Unresolved resource "Psionic Energy Die" stays manual.
-option	subclassFeature:rebuke the violent|paladin|phb|redemption|xge|3|xge	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:rot and violence|ranger|xphb|hollow warden|rhw|11|rhw	unsupported: Text uses "@itemmastery"; its readable label was kept.
 option	subclassFeature:runeforging|death knight|wow|ebon blade|wow|3|wow	unsupported: Text uses "@itemproperty"; its readable label was kept.
-option	subclassFeature:sacred weapon|paladin|phb|devotion|phb|3|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:searing arc strike|monk|phb|sun soul|xge|6|xge	unsupported: Variable or unsupported cost for "Ki" stays manual.
 option	subclassFeature:sharpen the blade|monk|phb|kensei|xge|11|xge	unsupported: Variable or unsupported cost for "Ki" stays manual.
 option	subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow	unsupported: Unresolved resource "Soul Fragment" stays manual.
@@ -206,9 +127,4 @@ option	subclassFeature:telekinetic movement|fighter|xphb|psi warrior|xphb|3|xphb
 option	subclassFeature:the third eye|wizard|phb|divination|phb|10|phb	unsupported: Mixed or unsupported entry options.
 option	subclassFeature:touch of the long death|monk|phb|long death|scag|17|scag	unsupported: Variable or unsupported cost for "Ki" stays manual.
 option	subclassFeature:training in war and song|wizard|xphb|bladesinger|frhof|3|frhof	unsupported: Text uses "@itemproperty"; its readable label was kept.
-option	subclassFeature:turn the faithless|paladin|phb|ancients|phb|3|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:turn the tide|paladin|phb|crown|scag|3|scag	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:turn the unholy|paladin|phb|devotion|phb|3|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
-option	subclassFeature:vow of enmity|paladin|phb|vengeance|phb|3|phb	unsupported: Unresolved resource "Channel Divinity" stays manual.
 option	subclassFeature:warglaive mastery|demon hunter|wow|demon hunter|wow|11|wow	unsupported: Unresolved resource "Soul Fragment" stays manual.
-option	subclassFeature:watcher's will|paladin|phb|watchers|tce|3|tce	unsupported: Unresolved resource "Channel Divinity" stays manual.

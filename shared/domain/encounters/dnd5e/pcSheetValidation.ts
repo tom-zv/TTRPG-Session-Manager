@@ -197,7 +197,7 @@ const allowance = {
   }),
 };
 const resourceCost = {
-  kind: choices("resource"), resourceKey: choices("focus-points", "rages", "sorcery-points"), amount: spellCount,
+  kind: choices("resource"), resourceKey: choices("focus-points", "ki-points", "rages", "sorcery-points"), amount: spellCount,
 };
 const repeatable = { ritual: object({ kind: choices("ritual") }), chain: object({ kind: choices("chain") }) };
 const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group">("per", {
@@ -205,16 +205,17 @@ const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group
   group: object({ ...allowance, ...extra, per: choices("group"), bucketId: id }),
 });
 export const checkPcSpellTerms = taggedVariant<PcSpellTerms["kind"]>("kind", {
-  ...repeatable, limited: limited({}), resource: object(resourceCost),
+  ...repeatable, atWill: object({ kind: choices("atWill") }), pactSlot: object({ kind: choices("pactSlot") }), limited: limited({}), resource: object(resourceCost),
 });
 const binding = taggedVariant<PcSpellBinding["kind"]>("kind", {
-  ...repeatable, limited: limited({ poolId: manualPoolId, withSlot: flag }), resource: object({ ...resourceCost, classId: id }),
+  ...repeatable, atWill: object({ kind: choices("atWill"), withSlot: flag }), pactSlot: object({ kind: choices("pactSlot"), poolId: manualPoolId }),
+  limited: limited({ poolId: manualPoolId, withSlot: flag }), resource: object({ ...resourceCost, classId: id }),
 });
 const pcSpell = object<PcSpell>({
   binding: optional(binding),
   id: featureId, spellId: optional(catalogId), name: label, source: optional(shortText), note: optional(longText), level: integer(0, 9),
   availability: choices("learned", "preparable", "alwaysPrepared"),
-  inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag),
+  inSpellbook: optional(flag), ritual: optional(flag), withSlot: optional(flag), atWill: optional(flag), castLevel: optional(integer(1, 9)),
   freeUsePoolId: optional(poolId), ability: optional(ability), attackOverride: optional(combatBonus), dcOverride: optional(combatTotal),
   details: optional(object({
     castingTime: shortText, range: shortText, duration: shortText, concentration: optional(flag), components: shortText,

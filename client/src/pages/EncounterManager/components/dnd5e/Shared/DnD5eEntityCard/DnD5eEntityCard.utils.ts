@@ -1,3 +1,4 @@
+import { parseRichTextBlocks } from "shared/domain/dnd5e/richText.js";
 import type {
   ConditionImmunity,
   DamageModifier,
@@ -12,6 +13,8 @@ import type {
 import {
   ABILITY_KEYS,
   ABILITY_LABELS,
+  calcMod,
+  formatSignedNumber,
   formatSignedValue,
   titleCase,
 } from "../dnd5eUtils.js";
@@ -95,7 +98,7 @@ export const formatCreatureSummary = (entity: DnD5eEntityDetails): string => {
       ? ` (${entity.typeTags.join(", ")})`
       : "";
   const typeLine = [
-    capitalize(entity.size),
+    entity.printedDetails?.size ?? capitalize(entity.size),
     typeName ? `${titleCase(typeName)}${typeTags}` : undefined,
   ]
     .filter(Boolean)
@@ -104,7 +107,23 @@ export const formatCreatureSummary = (entity: DnD5eEntityDetails): string => {
   return [typeLine, entity.alignment].filter(Boolean).join(", ");
 };
 
+// Each of these reads the printed line (shared/domain/encounters/dnd5e/printedDetails.ts) where the
+// book says more than the number: "11 (16 with barkskin)", or a rule a number cannot hold.
+
+export const formatAc = (entity: DnD5eEntityDetails): string => entity.printedDetails?.ac ?? String(entity.ac);
+
+export const formatInitiative = (entity: DnD5eEntityDetails): string =>
+  entity.printedDetails?.initiative ?? formatSignedNumber(calcMod(entity.abilityScores.dex));
+
+export const formatCr = (entity: DnD5eEntityDetails): string => entity.printedDetails?.cr ?? (entity.cr || "—");
+
+export const formatSpeedLine = (entity: DnD5eEntityDetails): string =>
+  entity.printedDetails?.speed ?? formatSpeeds(entity.speeds);
+
 export const formatHp = (entity: DnD5eEntityDetails): string =>
+  entity.printedDetails?.hp ?? formatHpNumbers(entity);
+
+const formatHpNumbers = (entity: DnD5eEntityDetails): string =>
   entity.hpFormula ? `${entity.hp} (${entity.hpFormula})` : String(entity.hp);
 
 export const formatSpeeds = (speeds: DnD5eEntityDetails["speeds"] | undefined): string => {
@@ -161,6 +180,8 @@ export const buildEntityInfoLines = (entity: DnD5eEntityDetails): EntityInfoLine
   const otherSaves = Object.fromEntries(Object.entries(entity.saves ?? {})
     .filter(([key]) => !Object.hasOwn(ABILITY_LABELS, key)));
 
+  const { gear, proficiencyBonus } = entity.printedDetails ?? {};
+
   return [
     { label: "Other Saving Throws", items: formatRecordEntries(otherSaves) },
     { label: "Skills", items: formatRecordEntries(entity.skills) },
@@ -168,8 +189,10 @@ export const buildEntityInfoLines = (entity: DnD5eEntityDetails): EntityInfoLine
     { label: "Resistances", items: entity.resistances?.map(formatDamageModifier) ?? [] },
     { label: "Immunities", items: entity.immunities?.map(formatDamageModifier) ?? [] },
     { label: "Condition Immunities", items: entity.conditionImmunities?.map(formatConditionImmunity) ?? [] },
+    { label: "Gear", items: gear ? [gear] : [] },
     { label: "Senses", items: senses },
     { label: "Languages", items: entity.languages ?? [] },
+    { label: "Proficiency Bonus", items: proficiencyBonus ? [proficiencyBonus] : [] },
   ].filter(line => line.items.length > 0);
 };
 
@@ -275,6 +298,15 @@ export const buildEntitySections = (entity: EntitySectionSource): EntityCardSect
       entries: [...entries].sort((left, right) => left.sortOrder - right.sortOrder),
     }));
 };
+
+/** One part of an entry's text: running text, or the source of a list or a table. */
+export type EntryPart = { type: "text" | "block"; text: string };
+
+/** An entry's paragraphs, lists and tables. Text without any of them is one part, line breaks included. */
+export const entryParts = (description: string): EntryPart[] =>
+  description.split(/\r?\n\s*\r?\n/).filter(part => part.trim()).map(text => ({
+    type: parseRichTextBlocks(text)[0]?.type === "paragraph" ? "text" : "block", text,
+  }));
 
 const traitToEntry = (trait: EntityTrait, index: number): EntityCardEntry => ({
   kind: "trait",

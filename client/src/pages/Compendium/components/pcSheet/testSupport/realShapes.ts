@@ -7,7 +7,7 @@ import type { PcAcquireEntity, PcAcquireRequest, PcBuild, PcPlayState, PcSheet, 
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcWithoutLostFeaturePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
-import { isPcBuildOriginRef, ownerFeature, pcAcquireOwner, pcOriginAt, pcWithOriginAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcBuildOriginRef, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcOriginAt, pcWithOriginAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcWithoutDisplacedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcAbilityAward, pcReleaseAbilityAnswers } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
@@ -96,6 +96,8 @@ export function acquiredAsServer(
     const context = {
       build: current, entity: state, characterLevel: pcTotalLevel(current), ...(request.classId ? { classId: request.classId } : {}),
       ...(request.featureId ? { featureId: request.featureId } : {}), ...(request.selections ? { selections: request.selections } : {}),
+      // The server reads each family pick a feature's answers name.
+      options: new Map(pcFamilyPickIds(option, request.selections ?? answers).flatMap(id => { const read = options.get(id); return read ? [[id, read] as const] : []; })),
     };
     const lines = resolveAcquirePlan(option, context).lines.filter(line => request.keys.includes(line.key));
     const spells = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell"

@@ -4,6 +4,8 @@ import type {
   PcItemSpellSource, PcPoolView, PcRecoveryRule,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
+import { pcMartialArtsDie, type PcUnarmedRules } from "./pcUnarmedRules.js";
+import { isFirearm, pcWeaponUse, type PcWeaponRule } from "./pcWeaponRules.js";
 
 // What carried items do on a player character's sheet. Only `calculatePcSheet` applies it, from the
 // `rules` the server adds to a row (see DnD5eInventoryItemRules): a hidden or deleted item has none.
@@ -83,6 +85,15 @@ export function itemAbilityScore(modifiers: readonly PcItemModifier[], ability: 
   return score;
 }
 
+/** What the character brings to worn armor and shields. */
+export interface PcArmorWearer {
+  /** Rows of shields that give this character no Armor Class. They still count as held. */
+  untrainedShields?: ReadonlySet<string>;
+  /** The most Dexterity medium armor adds, when more than the usual 2. */
+  mediumDexterity?: number;
+}
+const MEDIUM_DEXTERITY = 2;
+
 /**
  * Armor Class from the character's own calculation and the items. One armor counts, the best with its
  * own bonuses, since calculations never combine; one shield counts, the build's or the best carried
@@ -90,16 +101,20 @@ export function itemAbilityScore(modifiers: readonly PcItemModifier[], ability: 
  */
 export function itemArmorClass(
   modifiers: readonly PcItemModifier[], rows: readonly PcInventoryRow[], own: { base: number; shield: number }, dexterity: number,
+  { untrainedShields, mediumDexterity = 0 }: PcArmorWearer = {},
 ): number {
   const armor = ofKind(modifiers, "armorClass");
   const bonusOf = (rowId: string) =>
     sum(armor.filter(modifier => modifier.rowId === rowId && modifier.effect.mode === "bonus").map(({ effect }) => effect.value));
   const armorRows = new Set(rows.filter(hasArmorBase).map(row => row.rowId));
+  const mediumRows = new Set(rows.filter(row => row.rules?.category === "medium armor").map(row => row.rowId));
   let base = own.base;
   let worn: PcItemModifier | undefined;
   for (const modifier of armor) {
-    const { mode, value, dexCap } = modifier.effect;
+    const { mode, value } = modifier.effect;
     if (mode !== "base") continue;
+    const dexCap = modifier.effect.dexCap === MEDIUM_DEXTERITY && mediumRows.has(modifier.rowId)
+      ? Math.max(MEDIUM_DEXTERITY, mediumDexterity) : modifier.effect.dexCap;
     const total = value + (dexCap === 0 ? 0 : Math.min(dexterity, dexCap ?? Infinity)) + bonusOf(modifier.rowId);
     if (total <= base) continue;
     worn = modifier;
@@ -110,7 +125,7 @@ export function itemArmorClass(
   let shield = own.shield;
   let held: string | undefined;
   for (const rowId of shieldRows) {
-    if (bonusOf(rowId) <= shield) continue;
+    if (untrainedShields?.has(rowId) || bonusOf(rowId) <= shield) continue;
     held = rowId;
     shield = bonusOf(rowId);
   }
@@ -174,29 +189,41 @@ export function itemDefenses(modifiers: readonly PcItemModifier[], entity: Defen
 
 // ─── Weapons ──────────────────────────────────────────────────────────────────
 
-/** Training entries are free text: "Martial weapons", "Longswords". Without any, assume the character can use it. */
+/**
+ * Training entries are free text: "Martial weapons", "Longswords", "Firearms" for the whole group. Without any, assume the
+ * character can use it.
+ */
 function isTrained(training: readonly string[], row: PcInventoryRow): boolean {
   const words = [row.rules?.weapon?.weaponCategory, row.name].flatMap(word => word?.toLowerCase() ?? []);
   return training.length === 0 || training.some(entry => {
     const text = entry.trim().toLowerCase();
+    if (/\bfirearms?\b/.test(text) && isFirearm(row)) return true;
     return text !== "" && words.some(word => text.includes(word) || word.includes(text.replace(/s$/, "")));
   });
 }
 
-/** An attack for each equipped weapon, with the bonuses of its own active effects. The player can add it to the build. */
+/**
+ * An attack for each equipped weapon, with the bonuses of its own active effects and the rules of held features, on the best
+ * ability it may use. `ownShield`: the build's own armor option holds a shield, which no row shows. The player can add it to the build.
+ */
 export function suggestedAttacks(
   rows: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[], abilities: Record<PcAbility, number>, build: PcBuild,
+  rules: ReadonlySet<PcWeaponRule> = new Set(), ownShield = false, unarmed: PcUnarmedRules = new Map(),
 ): PcAttack[] {
+  const worn = pcWornArmor(rows);
+  const unarmored = worn.armor.size === 0 && !worn.shield && !ownShield;
+  const martialArtsDie = pcMartialArtsDie(unarmed, rows, unarmored);
   return rows.flatMap((row): PcAttack[] => {
     const weapon = row.rules?.weapon;
     if (!weapon || !row.equipped) return [];
     const own = ofKind(modifiers, "attack").filter(modifier => modifier.rowId === row.rowId);
-    const adjustment = sum(own.map(({ effect }) => effect.attackBonus ?? 0));
-    const flat = sum(own.map(({ effect }) => effect.damageBonus ?? 0));
-    const finesse = weapon.properties?.some(property => /^finesse\b/i.test(property));
-    const ability = row.rules?.category === "ranged weapon" || (finesse && abilities.dex > abilities.str) ? "dex" : "str";
-    const dice = /^(\d+)d(\d+)$/.exec(weapon.damage.dice.replaceAll(" ", ""));
-    const fixed = /^\d+$/.test(weapon.damage.dice) ? Number(weapon.damage.dice) : 0;
+    const use = pcWeaponUse(row, rows, rules, unarmored, abilities.cha, martialArtsDie);
+    const adjustment = sum(own.map(({ effect }) => effect.attackBonus ?? 0)) + use.attack;
+    const flat = sum(own.map(({ effect }) => effect.damageBonus ?? 0)) + use.damage;
+    const ability = use.abilities.reduce((best, candidate) => abilities[candidate] > abilities[best] ? candidate : best);
+    const properties = [...weapon.properties ?? [], ...use.properties];
+    const dice = /^(\d+)d(\d+)$/.exec(use.die ? `1d${use.die}` : weapon.damage.dice.replaceAll(" ", ""));
+    const fixed = !use.die && /^\d+$/.test(weapon.damage.dice) ? Number(weapon.damage.dice) : 0;
     const damage = dice || fixed
       ? { ...(dice ? { dice: { count: Number(dice[1]), sides: Number(dice[2]) } } : {}), ...(fixed + flat ? { flat: fixed + flat } : {}), ability } as const
       : { expression: `${weapon.damage.dice}${signed(flat + abilities[ability])}` };
@@ -206,8 +233,8 @@ export function suggestedAttacks(
       damage: [{ type: weapon.damage.type ?? "", ...damage }],
       ...(weapon.range ? { range: weapon.range } : {}),
       ...(weapon.mastery?.length ? { mastery: weapon.mastery.join(", ") } : {}),
-      ...(weapon.properties?.length ? { properties: [...weapon.properties] } : {}),
-      ...(weapon.damage.versatileDice ? { notes: `Two-handed: ${weapon.damage.versatileDice}` } : {}),
+      ...(properties.length ? { properties } : {}),
+      ...(use.notes.length ? { notes: use.notes.join(". ") } : {}),
     }];
   });
 }

@@ -1,13 +1,13 @@
 import { Link } from "react-router-dom";
 import { useMemo, useState } from "react";
-import { isProtectedEffectField, sourceProjection, type LibraryEffect } from "shared/DTO/effects/library.js";
-import type { EffectRules, EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
+import { isProtectedEffectField, sourceProjection, type EffectRow, type EffectTracking, type LibraryEffect } from "shared/DTO/effects/library.js";
+import type { EffectTiming, EffectValue } from "shared/DTO/effects/types.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
 import { Button } from "src/components/Button/Button.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
 import { EffectConflict, EffectUnavailable, type EffectWrite } from "../../api/effectApi.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
-import { useEffectDetail, useEffects, useEffectWrite } from "../../api/query/useEffectQueries.js";
+import { useEffectDetail, useEffectRows, useEffectWrite } from "../../api/query/useEffectQueries.js";
 import { BrowserLayout, useBrowserDetail } from "../browser/BrowserLayout.js";
 import { BrowserList } from "../browser/BrowserList.js";
 import { ActionMenu } from "../ActionMenu/ActionMenu.js";
@@ -22,21 +22,21 @@ import styles from "./EffectBrowser.module.css";
 const origins = { personal: "Personal", shared: "Shared", catalog: "Catalog", builtIn: "Built-in" };
 const tracking = ["Concentration", "Conditions", "Saving throws", "Timed", "Manual"];
 
-function matches(rules: EffectRules, filter: string, search: string) {
-  const tracks = !filter || (filter === "Concentration" && rules.concentration)
-    || (filter === "Conditions" && rules.conditions?.length)
-    || (filter === "Saving throws" && rules.saves?.length)
-    || ((rules.duration?.kind ?? "manual") === "manual" ? "Manual" : "Timed") === filter;
-  return tracks && (!search || rules.conditions?.some(condition => condition.name.includes(search)));
+function matches(tracked: EffectTracking, filter: string, search: string) {
+  const tracks = !filter || (filter === "Concentration" && tracked.concentration)
+    || (filter === "Conditions" && tracked.conditions)
+    || (filter === "Saving throws" && tracked.saves)
+    || (tracked.timed ? "Timed" : "Manual") === filter;
+  return tracks && (!search || tracked.conditions?.some(name => name.includes(search)));
 }
 
-const getId = (effect: LibraryEffect) => effect.id;
-const row = ({ preset, origin }: LibraryEffect) => (
+const getId = (effect: EffectRow) => effect.id;
+const row = ({ name, category, concentration, glyph, tint, origin }: EffectRow) => (
   <>
-    <span className={browser.rowName}><EffectIcon {...preset} />{preset.name}</span>
+    <span className={browser.rowName}><EffectIcon glyph={glyph} tint={tint} />{name}</span>
     <span className={browser.rowMeta}>
-      <span className={styles.badge}>{origins[origin]}</span> {preset.category}
-      {preset.concentration && " · Concentration"}
+      <span className={styles.badge}>{origins[origin]}</span> {category}
+      {concentration && " · Concentration"}
     </span>
   </>
 );
@@ -54,7 +54,7 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
   const campaignList = useCampaignList();
   const write = useEffectWrite(viewer);
   const detailState = useBrowserDetail({ selectedId, keepOpen: !!draft });
-  const list = useEffects(viewer);
+  const list = useEffectRows(viewer);
   const detailId = draft?.original?.id ?? selectedId;
   const detail = useEffectDetail(viewer, detailId);
   // A refresh after the viewer's own write keeps the rows on screen. Only the mount check must finish first.
@@ -70,11 +70,12 @@ export function EffectBrowser({ viewer, selectedId, onSelect }: Props) {
   }
   const rows = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return list.data?.filter(({ id, preset, origin: source }) => {
+    return list.data?.filter(effect => {
+      const { id, name, category, origin: source, variants } = effect;
       if ((origin && source !== origin) || (id === selectedId && unavailable)) return false;
-      const term = [preset.name, preset.category].some(value => value?.toLowerCase().includes(query)) ? "" : query;
-      return matches(preset, filter, term) || preset.variants?.some(variant =>
-        matches({ ...preset, ...variant.rules }, filter, variant.name.toLowerCase().includes(term) ? "" : term));
+      const term = [name, category].some(value => value?.toLowerCase().includes(query)) ? "" : query;
+      return matches(effect, filter, term) || variants?.some(variant =>
+        matches(variant, filter, variant.name.toLowerCase().includes(term) ? "" : term));
     }) ?? [];
   }, [list.data, origin, search, filter, selectedId, unavailable]);
 

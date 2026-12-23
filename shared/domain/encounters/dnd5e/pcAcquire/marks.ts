@@ -3,7 +3,7 @@ import type { PcAbility, PcAcquireLine, PcBuild, PcBuildPatch, PcFeatureChoice, 
 import { PC_SPELL_MARK } from "../pcSpellGrants.js";
 import { PC_FEATURE_DICE_MARK, pcFeatureDiceMark } from "../pcFeatureDice.js";
 import { PC_MASTERY_MARK } from "../pcMastery.js";
-import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_LIMITS, pcEffectMark, pcWalkingMark } from "../pcSheet.js";
+import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, PC_FIXED_SPEED_MODES, PC_LIMITS, pcEffectMark, pcFixedSpeedMark, pcSpeedBonusMark, pcWalkingMark } from "../pcSheet.js";
 import { pcFixedIdentity, pcHeldIdentity, pcTrainingKey, pcTypedFallback } from "../pcTraining.js";
 import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin } from "./origins.js";
 
@@ -217,14 +217,17 @@ export function pcWithCarriedRanks(
  * (08), or none when the option grants none. The sheet reads the held marks (`pcAttunementLimit`, `pcGrantedEffects`), so
  * each goes with its owner. A speed equal to the walking speed is accepted by its own line; its mark stays only while
  * the option still grants that speed with that restriction. Its vitals (catalog-vitals 02) are automatic too: maximum HP
- * `effect.hp=<by>:<n>`, each armor formula by ID `effect.armor=<id>`, an additive `effect.armorBonus=<when>:<n>` and a
- * species' `effect.size=<size>@<level>,…`. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`). A refresh that
+ * `effect.hp=<by>:<n>`, each armor formula by ID `effect.armor=<id>`, an additive `effect.armorBonus=<when>:<n>`,
+ * `effect.mediumArmorDexterity=<n>`, a
+ * species' `effect.size=<size>@<level>,…` a bonus to speed `effect.speedBonus=<n>:<modes>`, a weapon rule by ID `effect.weapon=<id>`,
+ * an unarmed strike or natural attack by ID `effect.unarmed=<id>`
+ * and each fixed speed but the walk `effect.fixedSpeed=<mode>:<n>`, with the armor that bars it. A feature's dice by class level are `effect.dice=` (`pcFeatureDice.ts`). A refresh that
  * drops one drops its mark.
  */
 export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail): T {
-  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, hitPointBonus, armorFormulas, armorBonus, sizeByLevel, featureDice } = option.metadata;
+  const { attunementLimit, initiative, jackOfAllTrades, walkingSpeeds, speeds, speedRestrictions, speedBonus, weaponRules, unarmedRules, hitPointBonus, armorFormulas, armorBonus, mediumArmorDexterity, sizeByLevel, featureDice } = option.metadata;
   const walking = new Set((walkingSpeeds ?? []).map(pcWalkingMark));
-  const automatic = [...(["initiative", "jack", "hp", "armor", "armorBonus", "size"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK];
+  const automatic = [...(["initiative", "jack", "hp", "armor", "armorBonus", "mediumArmorDexterity", "size", "fixedSpeed", "speedBonus", "weapon", "unarmed"] as const).map(effect => pcEffectMark(effect, "")), PC_FEATURE_DICE_MARK];
   const kept = (origin.applied ?? []).filter(mark => !mark.startsWith(PC_ATTUNEMENT_MARK) && !automatic.some(prefix => mark.startsWith(prefix))
     && (!mark.startsWith(pcEffectMark("walking", "")) || walking.has(mark)));
   const applied = [
@@ -233,7 +236,14 @@ export function pcWithOptionMarks<T extends PcOrigin>(origin: T, option: PcCatal
     ...hitPointBonus ? [pcEffectMark("hp", `${hitPointBonus.by}:${hitPointBonus.amount}`)] : [],
     ...[...new Set((armorFormulas ?? []).map(entry => entry.id))].map(id => pcEffectMark("armor", id)),
     ...armorBonus ? [pcEffectMark("armorBonus", `${armorBonus.when}:${armorBonus.amount}`)] : [],
+    ...mediumArmorDexterity ? [pcEffectMark("mediumArmorDexterity", String(mediumArmorDexterity))] : [],
     ...sizeByLevel?.length ? [pcEffectMark("size", sizeByLevel.map(entry => `${entry.size}@${entry.level}`).join(","))] : [],
+    ...PC_FIXED_SPEED_MODES.flatMap(mode => speeds?.[mode] ? [pcFixedSpeedMark({
+      mode, distance: speeds[mode], restriction: speedRestrictions?.find(entry => entry.mode === mode)?.restriction,
+    })] : []),
+    ...speedBonus ? [pcSpeedBonusMark(speedBonus)] : [],
+    ...(weaponRules ?? []).map(rule => pcEffectMark("weapon", rule)),
+    ...(unarmedRules ?? []).map(rule => pcEffectMark("unarmed", rule)),
     ...featureDice?.length ? [pcFeatureDiceMark(featureDice)] : [],
   ];
   if (applied.length === (origin.applied ?? []).length && applied.every((mark, index) => mark === origin.applied?.[index])) return origin;
@@ -406,6 +416,8 @@ export function pcWithReleasedLines<T extends PcOrigin>(origin: T, { lines, mark
   return next;
 }
 
+/** A speed a feature picked in another gave the character: it goes with the pick (`pcReleasePickedSpeeds`). One held before has no mark. */
+export const pcPickedSpeedMark = (mode: string, distance: number) => `speed.${mode}.${distance}`;
 export const TRAIT_MARK = "trait.";
 
 /** The line key a fixed proficiency's grant has in its option's plan. */

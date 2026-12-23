@@ -4,6 +4,7 @@ import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.
 import type { SourceOption } from "../components/dnd5e/LiveEncounter/TurnDock.js";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
+import type { BoardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
@@ -12,7 +13,7 @@ type Action = "damage" | "heal" | "setTempHp" | "setCurrentHp" | "group" | "spli
 type Selection = { ids: number[]; anchor?: number };
 type Draft = Selection & {
   action: Action;
-  version: number;
+  seen: BoardSeen;
   input: string;
   onAccepted?: () => void;
   roller?: number;
@@ -54,7 +55,7 @@ type Options = {
   active?: boolean;
   phase?: EncounterPhase;
   members?: DnD5eEntity[];
-  version: number;
+  seen: BoardSeen;
   actions?: DnD5eEncounterActions;
   actionSource: CombatEventSource;
   guardedDamageTargetId?: number;
@@ -75,7 +76,7 @@ const empty: Selection = { ids: [] };
 
 /** The board and the picker each own their IDs and range anchor. Keep missing draft IDs
  * until explicit review so a roster change cannot turn Apply into a partial action. */
-export function useCombatTargets({ gm, scope, active = true, turn, phase, members, version, actions, actionSource, guardedDamageTargetId, heading, lastSendUnconfirmed, lastSendUnsent, syncs = 0, recheck, readFailed = false, showActivity }: Options) {
+export function useCombatTargets({ gm, scope, active = true, turn, phase, members, seen, actions, actionSource, guardedDamageTargetId, heading, lastSendUnconfirmed, lastSendUnsent, syncs = 0, recheck, readFailed = false, showActivity }: Options) {
   const [board, setBoard] = useState(empty);
   const [draft, setDraft] = useState<Draft>();
   const [held, setHeld] = useState<Draft>();
@@ -166,7 +167,7 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
   };
 
   /** `initialSource` is a player's own default for this one action. A GM's comes from the nomination. */
-  function begin(action: Action, rowId?: number, input = "", openingVersion = version, onAccepted?: () => void,
+  function begin(action: Action, rowId?: number, input = "", opened = seen, onAccepted?: () => void,
     initialSource?: CombatEventSource) {
     if (draft || (rowId !== undefined && !eligible.has(rowId))) return;
     const initial = rowId !== undefined ? [rowId] : [...selected];
@@ -176,8 +177,12 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
     setDraft({ action, input, onAccepted, turn,
       hp: new Map(members?.map(m => [m.instanceId, `${m.currentHp} + ${m.tempHp}`])),
       source: ordinary ? nomination?.source ?? actionSource : initialSource,
-      guard: nomination ? undefined : guardedDamageTargetId, roller: initial[0], version: openingVersion, ids: initial, anchor: rowId ?? initial.at(-1) });
+      guard: nomination ? undefined : guardedDamageTargetId, roller: initial[0], seen: opened, ids: initial, anchor: rowId ?? initial.at(-1) });
   }
+
+  // Work that nothing in play has touched since is sent for the board as it is now. Anything else keeps the
+  // version it was opened on, which is refused where it matters.
+  const versionFor = (opened: BoardSeen) => opened.play === seen.play ? seen.version : opened.version;
 
   // A late acknowledgement must never close a newer draft on another board.
   async function submit(send: (ids: number[], openingVersion: number) => Promise<boolean>) {
@@ -187,7 +192,7 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
     // A sender that throws leaves the draft to review, like one that answers false.
     let applied = false;
     try {
-      applied = await send(ids, draft.version);
+      applied = await send(ids, versionFor(draft.seen));
     } catch { /* stays false */ }
     if (applied && currentDraft.current === pending) draft.onAccepted?.();
     const outcome = applied ? undefined : settle(!!lastSendUnconfirmed?.());
@@ -211,16 +216,16 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
     return applied;
   }
 
-  function editTempHp(id: number, tempHp: number, openingVersion: number, input: string) {
+  function editTempHp(id: number, tempHp: number, opened: BoardSeen, input: string) {
     if (!actions || draft || !eligible.has(id)) return;
     if (selected.length || nomination) {
-      begin("setTempHp", id, input, openingVersion);
+      begin("setTempHp", id, input, opened);
       return;
     }
     // Preserve the inline single-edit shortcut, but reopen a rejected edit for review.
-    const pending: Draft = { action: "setTempHp", source: actionSource, input, version: openingVersion, ids: [id], pending: true };
+    const pending: Draft = { action: "setTempHp", source: actionSource, input, seen: opened, ids: [id], pending: true };
     setDraft(pending);
-    void actions.hp.applyBatch([id], { type: "setTempHp", actionSource, tempHp, expectedVersion: openingVersion })
+    void actions.hp.applyBatch([id], { type: "setTempHp", actionSource, tempHp, expectedVersion: versionFor(opened) })
       .then(applied => {
         const outcome = applied ? undefined : settle(!!lastSendUnconfirmed?.());
         setDraft(value => value !== pending ? value : outcome ?
@@ -255,7 +260,7 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
       }
     },
     scope: `${scope}/${phase}`, phase, members: members ?? [], selected, ids, draft, missing,
-    version, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
+    version: seen.version, seen, actions, actionSource: source, guardedDamageTargetId: draft ? draft.guard : guardedDamageTargetId,
     toggle, replace, begin, submit, editTempHp,
     rememberFacts: (reviewedFacts: Record<number, string>) => change(() => ({ reviewedFacts })),
     revoke: () => {
@@ -268,6 +273,8 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
     /** Answers recalculated from this render's draft. Dropped if the draft has changed since, which recalculates them. */
     settleAnswers: (answers: DamageEdits["answers"]) =>
       change(latest => latest === draft ? { dirty: true, damage: { ...latest.damage, answers } } : undefined),
+    /** Something in play changed since the draft was opened or reviewed. */
+    outdated: !!draft && draft.seen.play !== seen.play,
     cancel: () => {
       if (!draft) setBoard(empty);
       else if (!draft.pending) setDraft(undefined);
@@ -284,7 +291,7 @@ export function useCombatTargets({ gm, scope, active = true, turn, phase, member
       if (!draft || draft.pending) return;
       // A hit that may have applied waits for the next read, then for the GM to look at Activity.
       if (draft.unconfirmed && !(syncs > (draft.since ?? Infinity))) return;
-      setDraft({ ...draft, failed: false, unconfirmed: false, unsent: false, version, ids: ids.filter(id => eligible.has(id)) });
+      setDraft({ ...draft, failed: false, unconfirmed: false, unsent: false, seen, ids: ids.filter(id => eligible.has(id)) });
     },
   };
 }

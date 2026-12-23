@@ -17,11 +17,13 @@ import {
   type ItemListResult,
   type ItemMembersResult,
   type ItemOrigin,
+  type ItemRow,
   type ItemResolveResult,
   type ItemWriteResult,
 } from "shared/domain/dnd5e/item.js";
 import {
   itemDbToDomain,
+  itemDbToRow,
   itemDbToSummary,
 } from "./itemTransformer.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
@@ -157,6 +159,17 @@ async function listItems(req: Request, res: Response, next: NextFunction) {
     const viewer = await viewerOf(req);
     const { rows, ...page } = await itemService.listItems(readListFilter(req), viewer);
     const result: ItemListResult = { items: rows.map(row => itemDbToSummary(row, viewer)), ...page };
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function listItemRows(req: Request, res: Response, next: NextFunction) {
+  try {
+    const viewer = await viewerOf(req);
+    const { rows, ...page } = await itemService.listItems(readListFilter(req), viewer);
+    const result: ItemListResult<ItemRow> = { items: rows.map(row => itemDbToRow(row, viewer)), ...page };
     res.status(200).json(result);
   } catch (err) {
     next(err);
@@ -357,6 +370,7 @@ async function deleteItem(req: Request, res: Response, next: NextFunction) {
 
 export default {
   listItems,
+  listItemRows,
   getItemById,
   getItemUsage,
   getItemMembers,

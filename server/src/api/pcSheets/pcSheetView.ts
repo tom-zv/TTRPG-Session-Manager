@@ -96,7 +96,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
 function hiddenOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
   const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK));
   const group = origin.catalogId !== undefined && scope.vitalGroups.get(origin.catalogId);
-  if (group && kept.some(mark => mark.startsWith("effect.hp=") || mark.startsWith("effect.armorBonus="))) kept.push(group);
+  if (group && kept.some(mark => ["effect.hp=", "effect.armorBonus=", "effect.speedBonus="].some(prefix => mark.startsWith(prefix)))) kept.push(group);
   return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
 }
 

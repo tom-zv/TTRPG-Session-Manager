@@ -358,3 +358,39 @@ describe("a background leaves its feat only some packages", () => {
     expect(offered(holding(["award.background"], "druid"))).toEqual(["cleric", "druid"]);
   });
 });
+
+describe("a feat that follows a held Magic Initiate", () => {
+  const spells = (key: string, name: string, patch = {}) => ({ kind: "spell" as const, key, label: "Choose spells", count: 1, filter: { levels: [1], classes: [name] }, ...patch });
+  const ability = (key: string) => ({ kind: "ability" as const, key, label: "Spellcasting ability", count: 1, context: "spellcasting" as const,
+    values: ["int", "wis", "cha"].map(value => ({ value, label: value })) });
+  const initiate = (id: number, name: string) => option(id, "feat", `Magic Initiate – ${name}`, { choices: [ability("spellcasting-ability"), spells("spell", name)] });
+  const [druid, wizard, alert] = [initiate(1710, "Druid"), initiate(1711, "Wizard"), option(1712, "feat", "Alert")];
+  const lists = ["Cleric", "Druid", "Wizard"];
+  const connoisseur = option(1713, "feat", "Magic Connoisseur", {
+    metadata: { groups: [{ id: "spell-package", label: "Spell package", alternatives: lists.map(name => ({ id: name, label: name })) }] },
+    choices: [ability("initiate-ability"), ...lists.map(name => spells(`spells-${name}`, name, { branch: { groupId: "spell-package", alternativeId: name } }))],
+    references: [druid, wizard].map(target => ({ relation: "mention" as const, option: target })),
+  });
+  const holding = (...held: [PcCatalogOptionDetail, string | undefined][]) => withClass(classOf(), { features: held.map(([feat, picked], index): PcFeature => ({
+    id: `feat-${index}` as PcFeatureId, name: feat.name, category: "feat", paragraphs: [], source: pcCatalogOrigin(feat),
+    choices: picked ? [{ key: "spellcasting-ability", selections: [{ key: picked, label: picked }] }] : [],
+  })) });
+  const offered = (build: PcBuild, list?: string, options = new Map([druid, wizard, alert].map(entry => [entry.id, entry]))) =>
+    ["branch.spell-package", "initiate-ability"].map(key => {
+      const selections = list ? [{ key: "branch.spell-package", selections: [{ key: list, label: list }] }] : [];
+      const question = pcAcquireChoices(connoisseur, { build, options, characterLevel: 4, selections }).find(choice => choice.key === key);
+      return question && "values" in question ? question.values.map(value => value.value) : undefined;
+    });
+
+  test("offers the lists and abilities of those held, and every one while none is known", () => {
+    expect(offered(holding([druid, "wis"], [alert, undefined]))).toEqual([["Druid"], ["wis"]]);
+    const both = holding([druid, "wis"], [wizard, "int"]);
+    expect(offered(both)).toEqual([["Druid", "Wizard"], ["int", "wis"]]);
+    expect(offered(both, "Wizard")).toEqual([["Druid", "Wizard"], ["int"]]);
+    // An initiate whose own ability is still open leaves this one open.
+    expect(offered(holding([druid, undefined]), "Druid")).toEqual([["Druid"], ["int", "wis", "cha"]]);
+    const open = [lists, ["int", "wis", "cha"]];
+    expect(offered(holding([alert, undefined]))).toEqual(open);
+    expect(offered(both, undefined, new Map())).toEqual(open);
+  });
+});

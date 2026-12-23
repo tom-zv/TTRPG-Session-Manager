@@ -1,9 +1,15 @@
+import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
 import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { outsideFeatureId, resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
-import { ID, setup } from '../../support/pcAcquireSetup.js';
+import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
+import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
+import { dnd5ePool } from 'src/db.js';
+import { catalogIds, ID, setup } from '../../support/pcAcquireSetup.js';
+import { picks, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
 // A class feature picked inside another class feature (Divine Order's Protector) is a feature of its own: saved once with
 // its text and training, and gone with its pick, its parent or its level.
@@ -394,4 +400,458 @@ test.each([
 
   await save({ expectedRevision: switched.revisions.build, build: { ...switched.build, features: switched.build.features.filter(feature => feature.id !== parent.id) } }).expect(200);
   expect((await read()).build.training).toMatchObject({ weapons: shared ? ['Martial'] : [], armor: [] });
+});
+
+// ─── A feat or option picked inside a feat or option ──────────────────────────
+
+// The pinned records (01b77a4f) with the fields the importer reads.
+const LISTS = ['Cleric', 'Druid', 'Wizard'] as const;
+type List = typeof LISTS[number];
+const initiateSpells = (list: List) => ({ ability: { choose: ['int', 'wis', 'cha'] }, innate: { _: { daily: { 1: [{ choose: `level=1|class=${list}` }] } } },
+  known: { _: [{ choose: `level=0|class=${list}`, count: 2 }] } });
+const pinned = {
+  feats: [
+    { name: 'Magic Initiate', source: 'XPHB', page: 201, category: 'O', repeatable: true,
+      entries: ['You gain the following benefits.', { type: 'entries', name: 'Level 1 Spell', entries: ['You can also cast the spell using any spell slots you have.'] }],
+      additionalSpells: LISTS.map(list => ({ name: `${list} Spells`, ...initiateSpells(list) })),
+      _versions: LISTS.map(list => ({ name: `Magic Initiate; ${list}`, source: 'XPHB', additionalSpells: [initiateSpells(list)] })) },
+    { name: 'Tough', source: 'XPHB', page: 202, category: 'O', entries: ['Your Hit Point maximum increases by an amount equal to twice your character level.'] },
+  ],
+  backgrounds: [{ name: 'Acolyte', source: 'XPHB', page: 178, edition: 'one', feats: [{ 'magic initiate; cleric|xphb': true }], entries: ['Serves a temple.'] }],
+  races: [{ name: 'Human', source: 'XPHB', page: 194, edition: 'one', size: ['M'], speed: 30, feats: [{ anyFromCategory: { category: ['O'], count: 1 } }], entries: ['Versatile.'] }],
+  optionalFeatures: [{ name: 'Lessons of the First Ones', source: 'XPHB', page: 156, featureType: ['EI'],
+    featProgression: [{ name: 'Origin Feat', category: ['O'], progression: { '*': 1 } }], entries: ['You gain one Origin feat of your choice.'] }],
+};
+
+/**
+ * Saves what the client's own preview sends for these items, each option answered as given: the preview is read again
+ * after each answer, as a pick brings the option it names.
+ */
+const previewTaker = ({ read, save }: Awaited<ReturnType<typeof setup>>, options: ReadonlyMap<number, PcCatalogOptionDetail>) =>
+  async (change: (build: PcBuild) => PcBuild, items: object[], given: Map<PcCatalogOptionDetail, PcFeatureChoice[]>) => {
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: PreviewNodes };
+    const sheet = await read();
+    const base = { build: change(sheet.build), entity: sheet.entity, previous: sheet.build };
+    const choices: Record<string, object> = {};
+    const preview = () => previewAcquire(base, items, { ticks: {}, choices }, { options, failed: new Set() });
+    for (let step = 0; step < 6; step += 1) {
+      for (const node of preview().nodes) {
+        choices[node.id] = Object.fromEntries((given.get(node.option) ?? []).map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
+      }
+    }
+    const final = preview();
+    expect([final.loading, final.invalid]).toEqual([false, false]);
+    const response = await save({ expectedRevision: sheet.revisions.build, build: base.build, acquire: final.requests });
+    if (response.status !== 200) throw new Error(JSON.stringify(response.body));
+    const after = await read();
+    // What the preview showed is what the save left.
+    expect(after.build.features.map(feature => feature.name)).toEqual(final.build.features.map(feature => feature.name));
+    return after;
+  };
+
+async function initiates() {
+  const made = await pinnedWorld(pinned);
+  const { create, detail, option, read, command, createSpell } = made;
+  const spells = new Map<string, number>();
+  for (const list of LISTS) {
+    for (const [name, level] of [[`${list} Spark`, 0], [`${list} Light`, 0], [`${list} Ward`, 1]] as const) {
+      spells.set(name, await createSpell(name, false, level, false, 'XPHB', [list]));
+    }
+  }
+  const [initiate, tough, lessons, acolyte, human] = [await option('feat', 'Magic Initiate'), await option('feat', 'Tough'),
+    await option('optionalFeature', 'Lessons of the First Ones'), await option('background', 'Acolyte'), await option('species', 'Human')];
+  const lists = Object.fromEntries(await Promise.all(LISTS.map(async list => [list, await option('feat', `Magic Initiate – ${list}`)]))) as Record<List, PcCatalogOptionDetail>;
+  const warlock = await detail((await create({ kind: 'class', name: 'Warlock', description: 'Keeps a pact.', metadata: { hitDie: { count: 1, faces: 8 } },
+    choices: [{ kind: 'optionalFeature', key: 'invocations', label: 'Invocations', count: 1, level: 2, filter: { families: ['EI'] } }] })).id);
+  const options = new Map([initiate, tough, lessons, acolyte, human, warlock, ...Object.values(lists)].map(entry => [entry.id, entry]));
+
+  const target = (key: string, entry: PcCatalogOptionDetail) => picks(key, [`new-${entry.id}`, entry.name, { catalogId: entry.id }]);
+  const nestedKey = (entry: PcCatalogOptionDetail) => entry.choices.find(choice => choice.kind === 'variant' || choice.kind === 'feat')!.key;
+  /** What a player answers to one list's Magic Initiate. */
+  const listAnswers = (list: List, ability: [string, string]) => [picks('spellcasting-ability', ability),
+    picks('spells-1-known-_-1', ...['Spark', 'Light'].map((name, at) => [`new-${at}`, `${list} ${name}`, { spellId: spells.get(`${list} ${name}`) }] as [string, string, object])),
+    picks('spells-1-innate-_-daily-1-1', ['new-0', `${list} Ward`, { spellId: spells.get(`${list} Ward`) }])];
+  const take = previewTaker(made, options);
+  const source = (sheet: PcSheet, list: List) => sheet.build.spellSources.find(entry => entry.origin.catalogId === lists[list].id);
+  const free = (sheet: PcSheet, list: List) => {
+    const row = source(sheet, list)?.spells.find(spell => spell.level === 1);
+    return sheet.calculated.pools.find(pool => pool.id === row?.freeUsePoolId)?.current;
+  };
+  const expected = ({ revisions: { build, play } }: PcSheet) => ({ build, play });
+  const cast = async (list: List) => {
+    const sheet = await read();
+    const { id: sourceId, spells: rows } = source(sheet, list)!;
+    const row = rows.find(spell => spell.level === 1)!;
+    await command({ kind: 'cast', spellId: row.id, sourceId, expected: expected(sheet), payment: { kind: 'freeUse', poolId: row.freeUsePoolId } }).expect(200);
+    return read();
+  };
+  const rest = async () => {
+    await command({ kind: 'rest', expected: expected(await read()), rest: { kind: 'long', completed: true } }).expect(200);
+    return read();
+  };
+  /** Acolyte's Cleric and a Versatile Human's own Magic Initiate, answered at Origin in one save. */
+  const origin = (list: List = 'Druid') => take(
+    build => ({ ...build, background: pcBuildOrigin(acolyte), species: pcBuildOrigin(human) }), [{ optionId: acolyte.id }, { optionId: human.id }],
+    new Map([
+      [human, [target(human.choices.find(choice => choice.kind === 'feat')!.key, initiate)]], [initiate, [target(nestedKey(initiate), lists[list])]],
+      [lists.Cleric, listAnswers('Cleric', ['wis', 'Wisdom'])], [lists[list], listAnswers(list, ['int', 'Intelligence'])],
+    ]));
+  /** Warlock 2, whose one invocation is Lessons of the First Ones with this feat. */
+  const lessonsWith = (feat: PcCatalogOptionDetail, answers: [PcCatalogOptionDetail, PcFeatureChoice[]][] = []) => take(
+    build => ({ ...build, startingClassId: ID, classes: [{ id: ID, origin: pcBuildOrigin(warlock), level: 2, hitDie: 8 }],
+      levels: [1, 2].map(level => ({ level, classId: ID, spells: [] })) }),
+    [{ optionId: warlock.id, classId: ID }], new Map([[warlock, [target('invocations', lessons)]], [lessons, [target(nestedKey(lessons), feat)]], ...answers]));
+  return { ...made, options, initiate, tough, lessons, lists, warlock, listAnswers, target, nestedKey, source, free, cast, rest, take, origin, lessonsWith };
+}
+type PreviewNodes = (...args: Parameters<PreviewAcquire>) => ReturnType<PreviewAcquire> & { invalid: boolean; build: PcBuild; nodes: { id: string; option: PcCatalogOptionDetail }[] };
+/** Each feature with the name of the one it was picked in. */
+const tree = ({ build }: PcSheet) => build.features.map(({ name, from }) => [name, build.features.find(entry => `feature:${entry.id}` === from?.ref)?.name ?? from?.ref]);
+
+describe('Magic Initiate taken twice', () => {
+  test('two lists are two features with their own spells, ability and free use, and removing one leaves the other\'s spent use', async () => {
+    const { origin, source, free, cast, rest, unchanged, save, initiate, read } = await initiates();
+    const taken = await origin();
+    expect(tree(taken)).toEqual([['Magic Initiate – Cleric', undefined], ['Magic Initiate', 'species'], ['Magic Initiate – Druid', 'Magic Initiate']]);
+    expect((['Cleric', 'Druid'] as const).map(list => [source(taken, list)?.ability, source(taken, list)?.spells.map(spell => spell.name), free(taken, list)])).toEqual([
+      ['wis', ['Cleric Spark', 'Cleric Light', 'Cleric Ward'], 1], ['int', ['Druid Spark', 'Druid Light', 'Druid Ward'], 1]]);
+    const { before, after } = await unchanged();
+    expect(after.build).toEqual(before.build);
+
+    expect([free(await cast('Druid'), 'Druid'), free(await read(), 'Cleric')]).toEqual([0, 1]);
+    const rested = await rest();
+    expect([free(rested, 'Druid'), free(rested, 'Cleric')]).toEqual([1, 1]);
+    const spent = await cast('Cleric');
+    const without = withoutFeature(spent.build, spent.build.features.find(feature => feature.source.catalogId === initiate.id)!.id);
+    await save({ expectedRevision: spent.revisions.build, build: without }).expect(200);
+    const left = await read();
+    expect(tree(left)).toEqual([['Magic Initiate – Cleric', undefined]]);
+    expect([source(left, 'Druid'), free(left, 'Cleric')]).toEqual([undefined, 0]);
+  });
+
+  test('a changed list swaps the child, its spells and its free use, and leaves the other copy; an update changes nothing', async () => {
+    const { origin, source, free, cast, take, initiate, lists, listAnswers, target, nestedKey, command, read } = await initiates();
+    await origin();
+    const spent = await cast('Cleric');
+    const parent = named(spent.build, 'Magic Initiate')[0];
+    const answer = target(nestedKey(initiate), lists.Wizard);
+    const changed = await take(build => withAnswer(build, parent.id, [answer]), [{ optionId: initiate.id, featureId: parent.id, editing: true }],
+      new Map([[initiate, [answer]], [lists.Wizard, listAnswers('Wizard', ['cha', 'Charisma'])]]));
+    expect(tree(changed)).toEqual([['Magic Initiate – Cleric', undefined], ['Magic Initiate', 'species'], ['Magic Initiate – Wizard', 'Magic Initiate']]);
+    expect([source(changed, 'Druid'), source(changed, 'Wizard')?.ability, free(changed, 'Wizard'), free(changed, 'Cleric')]).toEqual([undefined, 'cha', 1, 0]);
+
+    for (const feature of changed.build.features) {
+      await command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: (await read()).revisions.build } }).expect(200);
+    }
+    const updated = await read();
+    expect(tree(updated)).toEqual(tree(changed));
+    expect([updated.build.spellSources, free(updated, 'Cleric')]).toEqual([changed.build.spellSources, 0]);
+  });
+
+  test('the same list twice is two copies, each with its own answers and free use', async () => {
+    const { origin, cast, lists, read } = await initiates();
+    const taken = await origin('Cleric');
+    const sources = taken.build.spellSources.filter(entry => entry.origin.catalogId === lists.Cleric.id);
+    expect(new Set(sources.map(entry => entry.featureId)).size).toBe(2);
+    const pools = sources.map(entry => entry.spells.find(spell => spell.level === 1)?.freeUsePoolId);
+    await cast('Cleric');
+    const after = await read();
+    expect(pools.map(id => after.calculated.pools.find(pool => pool.id === id)?.current)).toEqual([0, 1]);
+  });
+
+  test('a stale save is refused with the sheet as it is, and the same awards can be taken after it', async () => {
+    const { origin, lessonsWith, save, read, initiate, lists, listAnswers, target, nestedKey, undo, options, cast, free, source } = await initiates();
+    const first = await origin();
+    await save({ expectedRevision: first.revisions.build, build: { ...first.build, training: { ...first.build.training, languages: ['Elvish'] } } }).expect(200);
+    const stale = await save({ expectedRevision: first.revisions.build, build: { ...first.build, features: [] } }).expect(409);
+    expect(stale.body.sheet).toMatchObject({ build: { features: (await read()).build.features } });
+    await cast('Druid');
+
+    // A third copy, three picks deep, comes with the level and goes with it.
+    const deep = await lessonsWith(initiate, [[initiate, [target(nestedKey(initiate), lists.Wizard)]], [lists.Wizard, listAnswers('Wizard', ['cha', 'Charisma'])]]);
+    expect(tree(deep).slice(3)).toEqual([['Lessons of the First Ones', `class:${ID}`], ['Magic Initiate', 'Lessons of the First Ones'], ['Magic Initiate – Wizard', 'Magic Initiate']]);
+    expect([source(deep, 'Wizard')?.ability, free(deep, 'Wizard'), free(deep, 'Druid')]).toEqual(['cha', 1, 0]);
+    const undone = await undo(2, [...options.values()]);
+    expect(tree(undone)).toEqual(tree(first));
+    expect([source(undone, 'Wizard'), free(undone, 'Druid')]).toEqual([undefined, 0]);
+  });
+});
+
+test('Tough learned from Lessons of the First Ones raises maximum hit points once, and Undo takes it back', async () => {
+  const { lessonsWith, tough, unchanged, undo, options, read } = await initiates();
+  const bare = await read();
+  const taken = await lessonsWith(tough);
+  expect(tree(taken)).toEqual([['Lessons of the First Ones', `class:${ID}`], ['Tough', 'Lessons of the First Ones']]);
+  // Two at each of the Warlock's two levels.
+  expect(taken.entity.hp - bare.entity.hp).toBe(4);
+  const { after } = await unchanged();
+  expect([after.entity.hp, after.build]).toEqual([taken.entity.hp, taken.build]);
+  const undone = await undo(2, [...options.values()]);
+  expect([undone.build.features, undone.entity.hp]).toEqual([[], bare.entity.hp]);
+});
+
+describe('a family pick, which its choice does not list', () => {
+  const label = (build: PcBuild, lessons: PcCatalogOptionDetail, answers: PcFeatureChoice[]): PcBuild => ({ ...build, features: [...build.features,
+    { id: 'feature-lessons' as PcFeature['id'], name: lessons.name, category: 'class', source: { name: lessons.name, catalogId: lessons.id }, choices: answers, paragraphs: [] }] });
+
+  test('stored only as a label it stays one through saves and an update, and becomes a feature when asked', async () => {
+    const { lessons, tough, target, nestedKey, read, save, command, unchanged } = await initiates();
+    const bare = await read();
+    await save({ expectedRevision: bare.revisions.build, build: label(bare.build, lessons, [target(nestedKey(lessons), tough)]) }).expect(200);
+    const { after } = await unchanged();
+    await command({ kind: 'refreshOrigin', originRef: 'feature:feature-lessons', expected: { build: after.revisions.build } }).expect(200);
+    const kept = await read();
+    expect([tree(kept), kept.entity.hp]).toEqual([[['Lessons of the First Ones', undefined]], bare.entity.hp]);
+    expect(kept.build.features[0].choices).toEqual(after.build.features[0].choices);
+
+    await save({ expectedRevision: kept.revisions.build, build: kept.build,
+      acquire: [{ optionId: lessons.id, featureId: kept.build.features[0].id, keys: [`${lessons.id}:feature:choice.${nestedKey(lessons)}.${tough.id}`] }] }).expect(200);
+    expect(tree(await read())).toEqual([['Lessons of the First Ones', undefined], ['Tough', 'Lessons of the First Ones']]);
+  });
+
+  test.each(['hidden', 'of another family'])('one that is %s is refused and not named, and one held before stays', async state => {
+    const { lessons, tough, target, nestedKey, read, save, stored, hide, edit, owner, unchanged, lessonsWith, gm } = await initiates();
+    const answer = target(nestedKey(lessons), tough);
+    const lose = () => state === 'hidden' ? hide(tough.id) : edit(tough.id, { families: ['G'] });
+    const held = await lessonsWith(tough);
+    await lose();
+    await unchanged();
+    expect(tree(await read(gm.token))).toEqual(tree(held));
+
+    const before = await stored();
+    const sheet = await read();
+    const build = label(sheet.build, lessons, []);
+    const refused = await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: lessons.id, featureId: 'feature-lessons', keys: [`${lessons.id}:feature:choice.${nestedKey(lessons)}.${tough.id}`],
+      selections: [{ ...answer, selections: [{ ...answer.selections[0], label: 'A feat' }] }] }] }, owner.token).expect(400);
+    expect(JSON.stringify(refused.body)).not.toContain('Tough');
+    expect(await stored()).toEqual(before);
+  });
+});
+
+// ─── A lineage picked inside a lineage ───────────────────────────────────────
+
+// The pinned records (01b77a4f) with the fields the importer reads: `_versions` make the lineages below.
+const color = (name: string, damageType: string) => ({ _variables: { color: name, damageType }, resist: [damageType] });
+const descended = {
+  races: [
+    { name: 'Half-Elf', source: 'PHB', page: 38, size: ['M'], speed: 30, skillProficiencies: [{ any: 2 }], entries: [
+      { type: 'entries', name: 'Skill Versatility', entries: ['You gain proficiency in two skills of your choice.'] }] },
+    { name: 'Dragonborn', source: 'PHB', page: 32, size: ['M'], speed: 30, resist: [{ choose: { from: ['acid', 'cold', 'fire', 'lightning', 'poison'] } }], entries: [
+      { type: 'entries', name: 'Draconic Ancestry', entries: ['You have draconic ancestry.'] },
+      { type: 'entries', name: 'Damage Resistance', entries: ['You have resistance to the damage type associated with your draconic ancestry.'] }] },
+  ],
+  subraces: [
+    { source: 'PHB', raceName: 'Half-Elf', raceSource: 'PHB', page: 38 },
+    { name: 'Variant; Aquatic Elf Descent', source: 'SCAG', raceName: 'Half-Elf', raceSource: 'PHB', page: 116, speed: 30,
+      entries: [{ type: 'inset', name: 'Variant Feature (Choose 1)', entries: ['Skills or swimming.'], data: { overwrite: 'Skill Versatility' } }], _versions: [
+        { name: 'Variant; Aquatic Elf Descent; Skill Versatility', source: 'SCAG', skillProficiencies: [{ any: 2 }],
+          _mod: { entries: { mode: 'replaceArr', replace: 'Variant Feature (Choose 1)', items: { name: 'Variant Feature; Skill Versatility', type: 'entries', entries: ['You gain proficiency in two skills of your choice.'] } } } },
+        { name: 'Variant; Aquatic Elf Descent; Swim Speed', source: 'SCAG', speed: { walk: 30, swim: 30 }, skillProficiencies: null, overwrite: { skillProficiencies: true },
+          _mod: { entries: { mode: 'replaceArr', replace: 'Variant Feature (Choose 1)', items: { name: 'Variant Feature; Swim Speed', type: 'entries', entries: ['You gain a swimming speed of 30 ft.'] } } } }] },
+    { name: 'Variant; Wood Elf Descent', source: 'SCAG', raceName: 'Half-Elf', raceSource: 'PHB', page: 116, skillProficiencies: [{ any: 2 }], overwrite: { skillProficiencies: true },
+      entries: [{ type: 'inset', name: 'Variant Feature (Choose 1)', entries: ['Skills or speed.'], data: { overwrite: 'Skill Versatility' } }], _versions: [
+        { name: 'Variant; Wood Elf Descent; Fleet of Foot', source: 'SCAG', speed: 35, skillProficiencies: null,
+          _mod: { entries: { mode: 'replaceArr', replace: 'Variant Feature (Choose 1)', items: { name: 'Variant Feature; Fleet of Foot', type: 'entries', entries: ['Your base walking speed increases to 35 feet.'] } } } },
+        { name: 'Variant; Wood Elf Descent; Skill Versatility', source: 'SCAG',
+          _mod: { entries: { mode: 'replaceArr', replace: 'Variant Feature (Choose 1)', items: { name: 'Variant Feature; Skill Versatility', type: 'entries', entries: ['You gain proficiency in two skills of your choice.'] } } } }] },
+    { source: 'PHB', raceName: 'Dragonborn', raceSource: 'PHB', page: 32, _versions: [{
+      _abstract: { name: 'Dragonborn ({{color}})', source: 'PHB', _mod: { entries: [{ mode: 'removeArr', names: 'Draconic Ancestry' },
+        { mode: 'replaceArr', replace: 'Damage Resistance', items: { type: 'entries', name: 'Damage Resistance', entries: ['You have resistance to {{damageType}} damage.'] } }] } },
+      _implementations: [color('Blue', 'lightning'), color('Red', 'fire')] }] },
+  ],
+};
+
+async function descents() {
+  const made = await pinnedWorld(descended);
+  const { read, create, detail, owner } = made;
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>("SELECT id FROM dnd5e.pc_catalog_options WHERE kind IN ('species', 'lineage')");
+  const lightning = await create({ kind: 'feat', name: 'Storm Ward', description: 'Wards off storms.', metadata: { defenses: [{ category: 'resistances', value: 'lightning' }] } });
+  const all = await Promise.all([...rows.map(row => row.id as number), lightning.id].map(id => detail(id)));
+  const options = new Map(all.map(entry => [entry.id, entry]));
+  const find = (kind: string, end: string) => {
+    const found = all.filter(entry => entry.kind === kind && entry.name.endsWith(end));
+    if (found.length !== 1) throw new Error(`${end}: ${JSON.stringify(all.map(entry => [entry.kind, entry.name]))}`);
+    return found[0];
+  };
+  const take = previewTaker(made, options);
+  /** One lineage choice's answer. */
+  const answer = (entry: PcCatalogOptionDetail) => picks('lineage', [`new-${entry.id}`, entry.name, { catalogId: entry.id }]);
+  /** The species with its lineage and the one picked in that, answered at Origin in one save. */
+  const origin = (species: PcCatalogOptionDetail, middle: PcCatalogOptionDetail, leaf?: PcCatalogOptionDetail, own: PcFeatureChoice[] = []) =>
+    take(build => ({ ...build, species: pcBuildOrigin(species) }), [{ optionId: species.id }],
+      new Map([[species, [answer(middle), ...own]], [middle, leaf ? [answer(leaf)] : []]]));
+  /** Another pick on the held lineage, as Features edits it. */
+  const change = async (middle: PcCatalogOptionDetail, leaf: PcCatalogOptionDetail) => {
+    const parent = (await read()).build.features.find(feature => feature.source.catalogId === middle.id)!;
+    const given = answer(leaf);
+    return take(build => withAnswer(build, parent.id, [given]), [{ optionId: middle.id, featureId: parent.id, editing: true }], new Map([[middle, [given]]]));
+  };
+  /** What the species still asks, by the details a player reads. */
+  const asked = async (species: PcCatalogOptionDetail) => pcAcquireChoices(species, { build: (await read(owner.token)).build, characterLevel: 1, options }).map(choice => choice.key).sort();
+  /** The descent with only the label of the trait, as a character saved before it was a feature has it. */
+  const labelled = async (species: PcCatalogOptionDetail, middle: PcCatalogOptionDetail, leaf: PcCatalogOptionDetail) => {
+    const { revisions, build } = await origin(species, middle);
+    await made.save({ expectedRevision: revisions.build, build: withAnswer(build, build.features[0].id, [answer(leaf)]) }).expect(200);
+    return read();
+  };
+  const saveWith = async (change: (build: PcBuild) => PcBuild, entity?: object) => {
+    const { revisions, build } = await read();
+    await made.save({ expectedRevision: revisions.build, build: change(build), ...(entity ? { entity } : {}) }).expect(200);
+    return read();
+  };
+  return { ...made, labelled, saveWith, options, find, take, answer, origin, change, asked, lightning: options.get(lightning.id)! };
+}
+const resisted = (sheet: PcSheet) => (sheet.entity.resistances ?? []).map(entry => entry.damageType);
+const DESCENTS = { swim: ['Aquatic Elf Descent', 'Swim Speed', { swim: 30 }], walk: ['Wood Elf Descent', 'Fleet of Foot', { walk: 35 }] } as const;
+
+describe('a half-elf descent', () => {
+  test.each(['swim', 'walk'] as const)('its %s speed comes with the trait, goes with another and comes back, and the species asks its skills only without it', async mode => {
+    const { find, origin, change, take, asked, unchanged } = await descents();
+    const [descent, trait, speeds] = DESCENTS[mode];
+    const [elf, middle, leaf, versatile] = [find('species', 'Half-Elf'), find('lineage', descent), find('lineage', trait), find('lineage', `${descent} – Skill Versatility`)];
+    const first = await origin(elf, middle, leaf);
+    expect(tree(first)).toEqual([[middle.name, 'species'], [leaf.name, middle.name]]);
+    expect(named(first.build, leaf.name)[0].paragraphs.length).toBeGreaterThan(0);
+    expect([first.entity.speeds, await asked(elf)]).toEqual([{ walk: 30, ...speeds }, ['lineage']]);
+
+    const skilled = await change(middle, versatile);
+    expect(tree(skilled)).toEqual([[middle.name, 'species'], [versatile.name, middle.name]]);
+    expect([skilled.entity.speeds, await asked(elf)]).toEqual([{ walk: 30 }, ['lineage', 'skill-1']]);
+    // The trait's two skills are the species' own, asked and given once.
+    const skills = await take(build => build, [{ optionId: elf.id, editing: true }], new Map([[elf, [picks('skill-1', ['arcana', 'Arcana'], ['stealth', 'Stealth'])]]]));
+    expect(Object.entries(skills.build.skills).filter(([, skill]) => skill?.rank === 'proficient').map(([key]) => key).sort()).toEqual(['arcana', 'stealth']);
+    const given = await unchanged();
+    expect([given.after.build, given.after.entity]).toEqual([skills.build, skills.entity]);
+
+    const again = await change(middle, leaf);
+    expect([tree(again), again.entity.speeds, await asked(elf)]).toEqual([tree(first), { walk: 30, ...speeds }, ['lineage']]);
+    expect(again.build.species?.choices?.map(choice => choice.key)).toEqual(['lineage']);
+    const reloaded = await unchanged();
+    expect([reloaded.after.build, reloaded.after.entity]).toEqual([again.build, again.entity]);
+  });
+
+  test.each(['swim', 'walk'] as const)('a %s speed the player typed over it stays when the trait changes', async mode => {
+    const { find, origin, change, saveWith } = await descents();
+    const [descent, trait] = DESCENTS[mode];
+    const middle = find('lineage', descent);
+    await origin(find('species', 'Half-Elf'), middle, find('lineage', trait));
+    await saveWith(build => build, { speeds: { walk: 30, [mode]: 40 } });
+    expect((await change(middle, find('lineage', `${descent} – Skill Versatility`))).entity.speeds).toEqual({ walk: 30, [mode]: 40 });
+  });
+
+  test.each([['swim', { walk: 30 }], ['walk', { walk: 35 }]] as const)('Undo of level 1 keeps both lineages; removing the species takes them, with a swim speed (%s)', async (mode, left) => {
+    const { find, origin, read, save, options, levelTo, runeguard, undo } = await descents();
+    const [descent, trait, speeds] = DESCENTS[mode];
+    const bare = await origin(find('species', 'Half-Elf'), find('lineage', descent), find('lineage', trait));
+    const { option } = await runeguard();
+    await save(levelTo(bare, option, 1)).expect(200);
+    const held = await undo(1, [...options.values(), option]);
+    expect([tree(held), held.entity.speeds]).toEqual([tree(bare), { walk: 30, ...speeds }]);
+    const { build, entity } = resolveChangePlan(held, { kind: 'species' }, options);
+    await save({ expectedRevision: held.revisions.build, build, entity }).expect(200);
+    const after = await read();
+    // The walking speed a species gave has always stayed when it goes: nothing says what it was before.
+    expect([after.build.species, after.build.features, after.entity.speeds]).toEqual([undefined, [], left]);
+  });
+
+  test('stored only as a label it changes nothing by itself, and becomes one feature when asked', async () => {
+    const { find, labelled, unchanged, command, load, read, save, options, asked } = await descents();
+    const [elf, middle, leaf] = [find('species', 'Half-Elf'), find('lineage', 'Aquatic Elf Descent'), find('lineage', 'Swim Speed')];
+    const label = await labelled(elf, middle, leaf);
+    const { after } = await unchanged();
+    await load(descended);
+    for (const originRef of ['species', `feature:${label.build.features[0].id}`]) {
+      await command({ kind: 'refreshOrigin', originRef, expected: { build: (await read()).revisions.build } }).expect(200);
+    }
+    const kept = await read();
+    expect([tree(kept), kept.entity.speeds, await asked(elf)]).toEqual([[[middle.name, 'species']], { walk: 30 }, ['lineage']]);
+    expect(kept.build.features[0].choices).toEqual(after.build.features[0].choices);
+
+    // The client offers it, unticked.
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: (...args: Parameters<PreviewAcquire>) => {
+      requests: PcAcquireRequest[]; nodes: { lines: { line: { key: string; label: string }; ticked: boolean }[] }[] } };
+    const parent = kept.build.features[0];
+    const offer = previewAcquire({ build: kept.build, entity: kept.entity, previous: kept.build }, [{ optionId: middle.id, featureId: parent.id }], { ticks: {}, choices: {} }, { options, failed: new Set() });
+    expect([offer.requests, offer.nodes[0].lines.map(({ line, ticked }) => [line.label, ticked])]).toEqual([[], [[leaf.name, false]]]);
+
+    const accept = async () => {
+      const sheet = await read();
+      return save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [
+        { optionId: middle.id, featureId: parent.id, keys: [offer.nodes[0].lines[0].line.key] },
+        { optionId: leaf.id, keys: resolveAcquirePlan(leaf, { build: sheet.build, entity: sheet.entity, characterLevel: 1 }).lines.filter(line => line.kind === 'speed' && !line.alreadyPresent).map(line => line.key) },
+      ] }).expect(200);
+    };
+    await accept();
+    const taken = await read();
+    expect([tree(taken), taken.entity.speeds]).toEqual([[[middle.name, 'species'], [leaf.name, middle.name]], { walk: 30, swim: 30 }]);
+    expect(taken.build.features[0].choices).toEqual(kept.build.features[0].choices);
+    await accept();
+    expect((await read()).build.features).toEqual(taken.build.features);
+  });
+
+  test('a hidden trait gives nothing and is not named; one held before stays', async () => {
+    const { find, labelled, hide, read, save, stored, owner, gm, change, unchanged, detail, answer } = await descents();
+    const [elf, middle, leaf] = [find('species', 'Half-Elf'), find('lineage', 'Aquatic Elf Descent'), find('lineage', 'Swim Speed')];
+    await labelled(elf, middle, leaf);
+    await hide(leaf.id);
+    const before = await stored();
+    const seen = await read(owner.token);
+    // The sheet keeps the words the player saved, as for any hidden pick, without the link.
+    expect(seen.build.features[0].choices).toMatchObject([{ selections: [{ label: leaf.name }] }]);
+    expect(catalogIds(seen)).not.toContain(leaf.id);
+    const parent = seen.build.features[0].id;
+    expect(resolveAcquirePlan(await detail(middle.id, owner.token), { build: seen.build, characterLevel: 1, featureId: parent }).lines.filter(line => line.apply && !line.alreadyPresent)).toEqual([]);
+    const refused = await save({ expectedRevision: seen.revisions.build, build: seen.build,
+      acquire: [{ optionId: middle.id, featureId: parent, keys: [`${middle.id}:feature:choice.lineage.${leaf.id}`],
+        selections: [{ ...answer(leaf), selections: [{ key: 'pick-1', label: 'A trait', catalogId: leaf.id }] }] }] }, owner.token).expect(400);
+    expect(JSON.stringify(refused.body)).not.toContain('Swim Speed');
+    expect(await stored()).toEqual(before);
+
+    await hide(leaf.id, false);
+    await change(middle, find('lineage', 'Aquatic Elf Descent – Skill Versatility'));
+    const held = await change(middle, leaf);
+    await hide(leaf.id);
+    await unchanged();
+    const after = await read(gm.token);
+    expect([tree(after), after.entity.speeds]).toEqual([tree(held), { walk: 30, swim: 30 }]);
+  });
+});
+
+describe('a Dragonborn\'s color', () => {
+  test.each(['before the color', 'after it', 'never'] as const)('gives its own resistance, once; a lightning resistance taken from a feat %s stays through every change', async when => {
+    const { find, origin, change, saved, asks, read, saveWith, asked, unchanged, lightning } = await descents();
+    const [dragonborn, middle, blue, red] = [find('species', 'Dragonborn'), find('lineage', 'Dragonborn'), find('lineage', 'Blue)'), find('lineage', 'Red)')];
+    const storm = async () => saved([asks(await read(), lightning)]);
+    const kept = when === 'never' ? [] : ['lightning'];
+    if (when === 'before the color') await storm();
+    await origin(dragonborn, middle, blue);
+    if (when === 'after it') await storm();
+    const { after: first } = await unchanged();
+    expect([resisted(first), await asked(dragonborn)]).toEqual([['lightning'], ['lineage']]);
+
+    const second = await change(middle, red);
+    expect([resisted(second).sort(), await asked(dragonborn)]).toEqual([['fire', ...kept], ['lineage']]);
+    expect(named(second.build, blue.name)).toEqual([]);
+    const parent = second.build.features.find(feature => feature.source.catalogId === middle.id)!.id;
+    const third = await saveWith(build => withAnswer(build, parent, []));
+    // Without a color the species' own pick of one resistance is open again (C13).
+    expect([resisted(third), named(third.build, red.name), await asked(dragonborn)]).toEqual([kept, [], ['lineage', 'resist-1']]);
+    const last = await saveWith(build => withoutFeature(build, parent));
+    expect([resisted(last), last.build.features.map(feature => feature.name)]).toEqual([kept, when === 'never' ? [] : ['Storm Ward']]);
+  });
+
+  test('is drafted with its species in one save, and the species does not ask its own resistance beside it', async () => {
+    const { find, origin, options, answer, read } = await descents();
+    const [dragonborn, middle, blue] = [find('species', 'Dragonborn'), find('lineage', 'Dragonborn'), find('lineage', 'Blue)')];
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as { previewAcquire: (...args: Parameters<PreviewAcquire>) => { nodes: { id: string; choices: { key: string }[] }[] } };
+    const sheet = await read();
+    const base = { build: { ...sheet.build, species: pcBuildOrigin(dragonborn) }, entity: sheet.entity, previous: sheet.build };
+    const draft = (entry: PcCatalogOptionDetail) => ({ lineage: { picks: answer(entry).selections, dirty: true } });
+    const nodes = (choices: object) => previewAcquire(base, [{ optionId: dragonborn.id }], { ticks: {}, choices }, { options, failed: new Set() }).nodes;
+    const top = { [`${dragonborn.id}`]: draft(middle) };
+    const [species, below] = nodes(top);
+    expect(species.choices.map(choice => choice.key).sort()).toEqual(['lineage', 'resist-1']);
+    expect(nodes({ ...top, [below.id]: draft(blue) })[0].choices.map(choice => choice.key)).toEqual(['lineage']);
+    const taken = await origin(dragonborn, middle, blue);
+    expect([resisted(taken), taken.build.species?.applied?.filter(mark => mark.startsWith('replaced.'))]).toEqual([['lightning'], ['replaced.resist-1']]);
+  });
 });

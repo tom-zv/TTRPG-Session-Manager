@@ -164,7 +164,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
                   if (targets && (targets.draft || event.ctrlKey || event.metaKey || event.shiftKey)) {
                     targets.toggle(member.instanceId, event.shiftKey);
                   } else if (hpControls && targets) {
-                    targets.begin("damage", member.instanceId, "", targets.version);
+                    targets.begin("damage", member.instanceId, "", targets.seen);
                   } else pick(member.instanceId);
                 }}>
                 <span className={styles.tileHpText}>{member.hidden && <FiEyeOff className={styles.tileHidden} aria-hidden="true" />}{vital
@@ -183,7 +183,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
               {hpControls && targets && (
                 <span className={styles.tileActions}>
                   <button type="button" aria-label={`Heal copy ${member.copyNumber} · ${name}`} title="Heal"
-                    onClick={event => { event.stopPropagation(); targets.begin("heal", member.instanceId, "", targets.version); }}>
+                    onClick={event => { event.stopPropagation(); targets.begin("heal", member.instanceId, "", targets.seen); }}>
                     +
                   </button>
                 </span>)}

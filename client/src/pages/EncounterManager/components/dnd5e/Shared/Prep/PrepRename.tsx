@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { FiEdit2 } from "react-icons/fi";
+import { useQueryClient } from "@tanstack/react-query";
+import { refreshEncounterLists } from "src/api/query/useCampaignQueries.js";
 import { Button } from "src/components/Button/Button.js";
+import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
 import { renameEncounter } from "src/pages/EncounterManager/api/dnd5e/encounters/startApi.js";
 import styles from "./PrepWorkspace.module.css";
 
 interface Props {
+  campaignId: number;
   encounterId: number;
   name: string;
   disabled: boolean;
@@ -12,8 +16,9 @@ interface Props {
 }
 
 /** Sits beside the page title during setup. A refused rename keeps the typed name for another try. */
-export function PrepRename({ encounterId, name, disabled, onRenamed }: Props) {
+export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed }: Props) {
   const [renaming, setRenaming] = useState<{ text: string; status?: "saving" | "failed" }>();
+  const client = useQueryClient();
   const trimmed = renaming?.text.trim() ?? "";
   async function save() {
     if (!renaming || !trimmed || renaming.status === "saving") return;
@@ -21,6 +26,9 @@ export function PrepRename({ encounterId, name, disabled, onRenamed }: Props) {
     try {
       await renameEncounter(encounterId, trimmed);
       onRenamed(trimmed);
+      // The lists and any other mounted view of this encounter read the new name.
+      void refreshEncounterLists(client, campaignId);
+      void client.invalidateQueries({ queryKey: [...ENCOUNTER_KEYS.all, "details"] });
       setRenaming(undefined);
     } catch {
       setRenaming({ text: renaming.text, status: "failed" });

@@ -282,8 +282,14 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   ],
   // XPHB: Nature Magician. Evergreen Wild Shape beside it has no limit.
   "classFeature:archdruid|druid|xphb|20|xphb": [use("nature-magician", "Nature Magician")],
-  // XPHB: the slot recovery. The free cast beside it belongs to spell payments.
-  "subclassFeature:natural recovery|druid|xphb|land|xphb|6|xphb": [use("natural-recovery", "Natural Recovery")],
+  // XPHB: the slot recovery, and one cast of a prepared Circle spell. The land changes on a rest, so no spell row owns the cast.
+  "subclassFeature:natural recovery|druid|xphb|land|xphb|6|xphb": [
+    use("natural-recovery", "Natural Recovery"), use("natural-recovery-free-cast", "Natural Recovery (free Circle spell)"),
+  ],
+  // DSotDQ p. 34: one 1st-level spell of the current phase, and from Waxing and Waning (6) one of each phase.
+  "subclassFeature:lunar embodiment|sorcerer|phb|lunar|dsotdq|1|dsotdq": [
+    use("lunar-embodiment", "Lunar Embodiment (free phase spell)", byClass([1, 1], [6, 3])),
+  ],
   // XPHB: any prepared spell, so no spell payment holds it.
   "classFeature:divine intervention|cleric|xphb|10|xphb": [use("divine-intervention", "Divine Intervention")],
   // PHB: the stolen spell, one theft per Long Rest.
@@ -514,7 +520,7 @@ export function diceColumn(raw: unknown, column: string, unsupported: (message: 
   return cells;
 }
 
-type Vitals = Pick<PcCatalogMetadata, "hitPointBonus" | "armorFormulas" | "armorBonus" | "sizeByLevel">;
+type Vitals = Pick<PcCatalogMetadata, "hitPointBonus" | "armorFormulas" | "armorBonus" | "mediumArmorDexterity" | "sizeByLevel">;
 const formulas = (...ids: Array<keyof typeof PC_ARMOR_FORMULAS>): Vitals["armorFormulas"] => ids.map(id => ({ ...PC_ARMOR_FORMULAS[id] }));
 
 /**
@@ -522,8 +528,8 @@ const formulas = (...ids: Array<keyof typeof PC_ARMOR_FORMULAS>): Vitals["armorF
  * row names its raw record (file, then name|source or the feature's identity). Only the owner that states a rule
  * carries it: a lineage or subrace that inherits its species' rule (the Goblin PSZ tribes) carries nothing of its own,
  * and a printing's copy (Dwarf WoW `_copy` of Dwarf XPHB) is keyed beside the original. Conditional, temporary,
- * item and other-creature rules stay manual (Lizardfolk MPMM/VGM, Loxodon, Locathah, Circle Forms, Tortle Shell
- * Defense, Undead Thralls, Tenacity, Simic Hybrid Carapace, Dragon Hide).
+ * item and other-creature rules and what the hands hold (Dual Wielder PHB, Revenant Blade) stay manual (Lizardfolk MPMM/VGM, Loxodon, Locathah, Circle Forms, Tortle Shell
+ * Defense, Undead Thralls, Tenacity, Simic Hybrid Carapace).
  */
 const VITAL_GRANTS: Readonly<Record<string, Vitals>> = {
   // feats.json Tough|PHB, Tough|XPHB: twice the level, +2 per level after.
@@ -563,7 +569,7 @@ const VITAL_GRANTS: Readonly<Record<string, Vitals>> = {
   "species:thri-kreen|aag": { armorFormulas: formulas("thriKreen") },
   // races.json Goblin|PSZ Grit: 11 + DEX without armor. Its PSX and PSZ tribes inherit it through the species.
   "species:goblin|psz": { armorFormulas: formulas("goblin") },
-  // races.json Tortle|MPMM Natural Armor: 17, cannot wear armor. Tortle|TTP: 17, worn armor confers nothing.
+  // races.json Tortle|MPMM Natural Armor: 17, cannot wear armor, so none replaces it. Tortle|TTP: 17, worn armor confers nothing.
   "species:tortle|mpmm": { armorFormulas: formulas("tortle") },
   "species:tortle|ttp": { armorFormulas: formulas("tortleTtp") },
   // races.json Warforged|EFA, Warforged|ERLW Integrated Protection, Troglodyte|DMG Natural Armor: +1 always.
@@ -572,6 +578,15 @@ const VITAL_GRANTS: Readonly<Record<string, Vitals>> = {
   "species:troglodyte|dmg": { armorBonus: { when: "always", amount: 1 } },
   // races.json Lizardfolk|DMG Natural Armor: +3 always (the later MPMM and VGM printings are conditional bases, manual).
   "species:lizardfolk|dmg": { armorBonus: { when: "always", amount: 3 } },
+  // races.json Tauren|WoW, the Taunka of its lineages alone: +1 always. The species, which lists all three, carries nothing.
+  "lineage:tauren; taunka lineage|tauren|wow|wow": { armorBonus: { when: "always", amount: 1 } },
+  // class/class-sidekick.json Improved Defense|Warrior Sidekick|TCE|10: "Armor Class increases by 1".
+  "classFeature:improved defense|warrior sidekick|tce|10|tce": { armorBonus: { when: "always", amount: 1 } },
+  // feats.json Dragon Hide|XGE: 13 + DEX without armor, Shield allowed.
+  "feat:dragon hide|xge": { armorFormulas: formulas("dragonHide") },
+  // feats.json Medium Armor Master|XPHB, |PHB: 3 rather than 2 from Dexterity 16 on, which is a cap of 3.
+  "feat:medium armor master|xphb": { mediumArmorDexterity: 3 },
+  "feat:medium armor master|phb": { mediumArmorDexterity: 3 },
   // feats.json Defense|XPHB, optionalfeatures.json Defense|PHB (Fighting Style): +1 while wearing armor.
   "feat:defense|xphb": { armorBonus: { when: "body", amount: 1 } },
   "optionalFeature:defense|phb": { armorBonus: { when: "body", amount: 1 } },
@@ -588,6 +603,7 @@ export function vitalGrants(key: string, metadata: PcCatalogMetadata): void {
   if (grants.hitPointBonus) metadata.hitPointBonus = { ...grants.hitPointBonus };
   if (grants.armorFormulas) metadata.armorFormulas = grants.armorFormulas.map(entry => ({ ...entry, abilities: [...entry.abilities] }));
   if (grants.armorBonus) metadata.armorBonus = { ...grants.armorBonus };
+  if (grants.mediumArmorDexterity) metadata.mediumArmorDexterity = grants.mediumArmorDexterity;
   if (grants.sizeByLevel) metadata.sizeByLevel = grants.sizeByLevel.map(entry => ({ ...entry }));
 }
 

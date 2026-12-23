@@ -3,7 +3,9 @@ import type { PcAbility, PcBuild, PcClass, PcClassId, PcSheet, PcSheetCommand, P
 import type { PcSpellListOwner } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcOffSchoolExcess, pcSchoolRule } from "shared/domain/encounters/dnd5e/pcSchoolRules.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import styles from "../spells/SpellsTab.module.css";
 import { PickList } from "../features/choosers/PickList.js";
 import type { PcSheetAdapter } from "../adapter.js";
 import { classSpellList, usePcCatalogAdapter } from "../catalogAdapter.js";
@@ -58,6 +60,43 @@ function classSpellSource(build: PcBuild, entry: PcClass): PcSpellSource | undef
     ?? build.spellSources.find(({ classId, featureId, origin }) => classId === undefined && featureId === undefined
       && [entry.origin, entry.subclass].some(link => link && (origin.catalogId !== undefined
         ? origin.catalogId === link.catalogId : same(origin.name, link.name))));
+}
+
+/** The sources holding a class's own spells: every one linked to it, else the one from before class links. */
+function classSpellSources(build: PcBuild, entry: PcClass): PcSpellSource[] {
+  const linked = build.spellSources.filter(source => source.classId === entry.id && !source.featureId);
+  if (linked.length) return linked;
+  const legacy = classSpellSource(build, entry);
+  return legacy ? [legacy] : [];
+}
+
+const ALL_SPELLS = 100_000;
+const capitalized = (name: string) => name[0].toUpperCase() + name.slice(1);
+
+/**
+ * What is wrong with the schools of a 2014 Arcane Trickster's or Eldritch Knight's leveled spells, in words: those
+ * its class's sources hold and `added`, the picks not yet saved. Cantrips and spells another option gave do not count.
+ */
+export function useSchoolMark(build: PcBuild, entry: PcClass | undefined, added: readonly Pick[] = []): string | undefined {
+  const catalog = usePcCatalogAdapter();
+  const detail = catalog?.useDetail(entry?.subclass?.catalogId ?? null);
+  const rule = detail?.data && entry?.subclass?.catalogId === detail.data.id ? pcSchoolRule(detail.data) : undefined;
+  const index = catalog?.useSpellSearch({ q: "", limit: ALL_SPELLS }, { enabled: !!rule });
+  if (!entry || !rule || !index?.data) return undefined;
+  const schools = new Map(index.data.map(spell => [spell.id, spell.school]));
+  const place = pcSpellPlaces(build, entry);
+  const held = classSpellSources(build, entry).flatMap(source => source.spells).filter(spell => spell.level > 0
+    && spell.availability !== "alwaysPrepared" && spell.withSlot !== false && place(spell) === "spell");
+  const spells = [...held, ...added].flatMap(spell => spell.spellId ?? []);
+  const excess = pcOffSchoolExcess(rule, entry.level, spells.map(id => schools.get(id)));
+  return excess && `${rule.subclass}: ${excess.off} leveled spells are not ${rule.schools.map(capitalized).join(" or ")}, but ${rule.parent} level ${entry.level} allows ${excess.free}.`;
+}
+
+/** The school mark under the source holding a class's spells, announced when it appears. */
+export function SchoolMark({ id, build, source, className }: { id: string; build: PcBuild; source: PcSpellSource; className: string }) {
+  const entry = build.classes.find(candidate => classSpellSources(build, candidate)[0]?.id === source.id);
+  const mark = useSchoolMark(build, entry);
+  return entry?.subclass ? <p id={id} className={className} role="status">{mark}</p> : null;
 }
 
 /**
@@ -262,11 +301,13 @@ export function useClassSpellData(ask: ClassSpellAsk | undefined, picks: ClassSp
   return { picks: { cantrips: resolve(list, picks.cantrips.slice(0, ask.cantrips), [0], ask.held), spells, fixed, prepare }, reading, missing };
 }
 
-export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
+export function ClassSpellsPanel({ ask, picks, onPicks, disabled, mark }: {
   ask: ClassSpellAsk;
   picks: ClassSpellPicks;
   onPicks: (picks: ClassSpellPicks) => void;
   disabled?: boolean;
+  /** A rule the spells do not meet (the school limit). */
+  mark?: string;
 }) {
   const { listOptionId, listOwners, book } = ask;
   const available = [...(book?.available ?? []), ...picks.spells];
@@ -275,6 +316,7 @@ export function ClassSpellsPanel({ ask, picks, onPicks, disabled }: {
   const classHeld = [...ask.classHeld ?? [], ...free];
   return (
     <>
+      <p className={styles.schoolMark} role="status">{mark}</p>
       {ask.cantrips > 0 && (
         <SpellChooser label="Cantrips" named count={ask.cantrips} query={{ listOptionId, listOwners, levels: [0] }}
           picks={picks.cantrips} onChange={cantrips => onPicks({ ...picks, cantrips })} exclude={ask.held} disabled={disabled} />

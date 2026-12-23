@@ -67,7 +67,7 @@
 }
 
 
-.reference table {
+.reference > table {
   width: calc(100% - 32px);
   margin: 8px 16px 2px;
   font-size: var(--fs-md);
@@ -77,43 +77,43 @@
   line-height: 1.5;
 }
 
-.reference th,
-.reference td {
+.reference > table th,
+.reference > table td {
   padding: 1px 0;
   white-space: nowrap;
   font-weight: 500;
   color: var(--text-primary);
 }
 
-.reference th {
+.reference > table th {
   color: var(--enc-muted);
   font-size: var(--fs-xs);
 }
 
-.reference thead th {
+.reference > table thead th {
   font-size: var(--fs-cap);
   font-weight: 600;
   letter-spacing: 0.6px;
   text-transform: uppercase;
 }
 
-.reference tbody th {
+.reference > table tbody th {
   font-size: var(--fs-cap);
   text-transform: none;
 }
 
-.reference th:first-child {
+.reference > table th:first-child {
   width: 3.2rem;
   text-align: left;
 }
 
-.reference tbody tr:last-child {
+.reference > table tbody tr:last-child {
   background: none;
   font-weight: 600;
 }
 
-.reference tbody tr:last-child td,
-.reference tbody tr:last-child th {
+.reference > table tbody tr:last-child td,
+.reference > table tbody tr:last-child th {
   color: #a5ccff;
   font-weight: 600;
 }
@@ -358,7 +358,7 @@
   display: none;
 }
 
-.template table {
+.template > table {
   width: 100%;
   margin: 13px 0 0;
   border-block: 1px solid #344354;
@@ -366,41 +366,41 @@
   line-height: 1.4;
 }
 
-.template th:first-child {
+.template > table th:first-child {
   width: auto;
 }
 
-.template :is(th, td) {
+.template > table :is(th, td) {
   padding: 3px 0;
 }
 
-.template td {
+.template > table td {
   color: #eff4fb;
   font-weight: 400;
 }
 
-.template :is(thead, tbody) th {
+.template > table :is(thead, tbody) th {
   color: #aebfd3;
   font-size: var(--fs-xs);
   font-weight: 500;
   letter-spacing: 0;
 }
 
-.template thead th {
+.template > table thead th {
   padding-top: 9px;
 }
 
 /* The save row reads like the others here. The live reader tints it. */
-.template tbody tr:last-child :is(th, td) {
+.template > table tbody tr:last-child :is(th, td) {
   padding-bottom: 8px;
 }
 
-.template tbody tr:last-child td {
+.template > table tbody tr:last-child td {
   color: #eff4fb;
   font-weight: 400;
 }
 
-.template tbody tr:last-child th {
+.template > table tbody tr:last-child th {
   color: #aebfd3;
   font-weight: 500;
 }

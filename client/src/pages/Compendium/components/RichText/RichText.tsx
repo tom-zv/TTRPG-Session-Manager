@@ -13,6 +13,8 @@ export type LinkedRecordToken = Extract<InlineToken, { type: "option" | "creatur
 export type ReferenceTokenRenderer = (token: LinkedRecordToken, key: string) => React.ReactNode;
 
 type Renderers = {
+  /** How the words between references render, e.g. with dice in bold; as they are by default. */
+  renderText?: (text: string) => React.ReactNode;
   /** How {@spell} mentions render; plain text by default. */
   renderSpell?: SpellTokenRenderer;
   /** How {@item} mentions render; plain text by default. */
@@ -29,8 +31,8 @@ type RichTextProps = Renderers & {
 };
 
 // Renders the text format of shared/domain/dnd5e/richText.ts.
-export const RichText: React.FC<RichTextProps> = ({ text, inline = false, renderSpell, renderItem, renderReference, className }) => {
-  const renderers = { renderSpell, renderItem, renderReference };
+export const RichText: React.FC<RichTextProps> = ({ text, inline = false, renderText, renderSpell, renderItem, renderReference, className }) => {
+  const renderers = { renderText, renderSpell, renderItem, renderReference };
   if (inline) {
     return <span className={className}><InlineText text={text} {...renderers} /></span>;
   }
@@ -88,11 +90,11 @@ const Line: React.FC<Renderers & { line: RichTextLine }> = ({ line, ...renderers
   </>
 );
 
-const InlineText: React.FC<Renderers & { text: string }> = ({ text, renderSpell, renderItem, renderReference }) => (
+const InlineText: React.FC<Renderers & { text: string }> = ({ text, renderText, renderSpell, renderItem, renderReference }) => (
   <>
     {parseInlineTags(text).map((token, index) => {
       const key = `${token.type}-${index}`;
-      if (token.type === "text") return <React.Fragment key={key}>{token.text}</React.Fragment>;
+      if (token.type === "text") return <React.Fragment key={key}>{renderText ? renderText(token.text) : token.text}</React.Fragment>;
       if (token.type === "spell" && renderSpell) return renderSpell(token, key);
       if (token.type === "item" && renderItem) return renderItem(token, key);
       if (token.type !== "spell" && token.type !== "item" && renderReference) return renderReference(token, key);

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
-import { parsePcOriginRef, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { parsePcOriginRef, pcBuildOrigins, pcFamilyPickIds } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { refreshPcOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
@@ -187,6 +187,9 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   const catalogId = drift.origin.catalogId;
   const details = catalog.useDetails(catalogId === undefined ? [] : [catalogId]);
   const option: PcCatalogOptionDetail | undefined = catalogId === undefined ? undefined : details.options.get(catalogId);
+  // The options its family answers name, which it could still add as features of their own.
+  const feature = sheet.build.features.find(entry => `feature:${entry.id}` === drift.ref);
+  const picked = catalog.useDetails(option && feature ? pcFamilyPickIds(option, feature.choices) : []);
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [keep, setKeep] = useState<Record<string, boolean>>({});
   /** After the update: the answers it dropped, and lost rules whose keeping was refused, with the build they came from. */
@@ -248,6 +251,7 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
     build: refreshed, entity: sheet.entity, characterLevel: characterLevelOf(refreshed),
     ...(kind === "class" || kind === "subclass" ? { classId: localId as PcClassId } : {}),
     ...(kind === "feature" ? { featureId: localId as PcFeatureId } : {}),
+    options: picked.options,
   });
   // Lines the update could also add. They start unticked: the player may have left them out on purpose.
   const extra = plan.lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked && line.key !== `${option.id}:feature:${option.id}`);

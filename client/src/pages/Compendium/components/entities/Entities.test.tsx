@@ -14,7 +14,7 @@ import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
 import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
@@ -53,7 +53,6 @@ const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   size: entity.size,
   featuredNpc: entity.role === "npc" && entity.settings?.compendium?.featured === true,
   source: entity.source,
-  page: entity.page,
   imported: entity.imported,
   locallyEdited: entity.locallyEdited,
 });
@@ -206,7 +205,7 @@ function serveInventory(
 function serveItemSearch(items: ItemSummary[]) {
   const searches: string[] = [];
   server.use(
-    http.get("/api/dnd5e/items", ({ request }) => {
+    http.get(ITEM_LISTS, ({ request }) => {
       const params = new URL(request.url).searchParams;
       const q = params.get("q") ?? "";
       const offset = Number(params.get("offset") ?? 0);
@@ -401,7 +400,7 @@ describe("GM entity browser", () => {
         resolveRequests.push(refs);
         return json({ results: refs.map(ref => ({ ref, item: [wand, sword].find(item => item.name === ref.name && item.source === ref.source) ?? null })) });
       }),
-      http.get("/api/dnd5e/items", () => json({
+      http.get(ITEM_LISTS, () => json({
         items: [wand, sword], total: 2, offset: 0, limit: null,
         facets: { kinds: ["concrete"], categories: [], origins: ["imported"], rarities: ["none"], sources: ["DMG", "PHB"] },
       } satisfies ItemListResult)),

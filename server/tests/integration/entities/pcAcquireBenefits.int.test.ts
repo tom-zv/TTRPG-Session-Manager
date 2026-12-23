@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'vitest';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
-import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
+import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcFeatureId, PcSheet, PcSheetConflict } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { pcOpenSubstitutes, pcSubstitutesForReview } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
+import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
+import { dnd5ePool } from 'src/db.js';
+import { readRowsWithRules } from 'src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js';
+import { asToken } from '../../support/http.js';
 import { ID, setup } from '../../support/pcAcquireSetup.js';
+import { pinnedWorld, type PinnedRecords } from '../../support/pinnedPcCatalog.js';
 
 describe('accepted defenses and senses (03)', () => {
   const choice = (...values: string[]) => ({
@@ -1208,5 +1213,365 @@ describe('initiative and movement from accepted owners through the real save (08
     const refreshed = (await made.command({ kind: 'refreshOrigin', originRef: 'species', expected: { build: walked.revisions.build } }).expect(200)).body as PcSheet;
     expect(refreshed.build.species).toMatchObject({ catalogRevision: revised.revision, applied: ['speed.walk.35', 'effect.initiative=proficiency'] });
     expect([refreshed.calculated.speeds, refreshed.calculated.initiative.total]).toEqual([{ walk: 35 }, 4]);
+  });
+});
+
+// The pinned records (01b77a4f), with the fields the importer reads.
+describe('speed and Armor Class follow held features and worn gear through the import and the real save', () => {
+  type Book = 'PHB' | 'XPHB';
+  const TEXT = {
+    fast: { PHB: "Starting at 5th level, your speed increases by 10 feet while you aren't wearing heavy armor.", XPHB: "Your speed increases by 10 feet while you aren't wearing Heavy armor." },
+    movement: { PHB: 'Starting at 2nd level, your speed increases by 10 feet while you are not wearing armor or wielding a shield. This bonus increases when you reach certain monk levels, as shown in the Monk table.',
+      XPHB: "Your speed increases by 10 feet while you aren't wearing armor or wielding a {@item Shield|XPHB}. This bonus increases when you reach certain Monk levels, as shown on the Monk Features table." },
+    constitution: { PHB: 'While you are not wearing any armor, your Armor Class equals 10 + your Dexterity modifier + your Constitution modifier. You can use a shield and still gain this benefit.',
+      XPHB: "While you aren't wearing any armor, your base {@variantrule Armor Class|XPHB} equals 10 plus your Dexterity and Constitution modifiers. You can use a {@item Shield|XPHB} and still gain this benefit." },
+    wisdom: { PHB: 'Beginning at 1st level, while you are wearing no armor and not wielding a shield, your AC equals 10 + your Dexterity modifier + your Wisdom modifier.',
+      XPHB: "While you aren't wearing armor or wielding a {@item Shield|XPHB}, your base {@variantrule Armor Class|XPHB} equals 10 plus your Dexterity and Wisdom modifiers." },
+  };
+  const classFile = (book: Book): PinnedRecords['classFile'] => {
+    const feature = (className: string, name: string, level: number, text: string) =>
+      ({ name, source: book, className, classSource: book, level, entries: [text] });
+    const ref = (name: string, className: string, level: number) => `${name}|${className}|${book === 'PHB' ? '' : book}|${level}`;
+    return {
+      class: [
+        { name: 'Barbarian', source: book, hd: { number: 1, faces: 12 }, proficiency: ['str', 'con'], startingProficiencies: { armor: ['light', 'medium', 'shield'] },
+          classFeatures: [ref('Unarmored Defense', 'Barbarian', 1), ref('Fast Movement', 'Barbarian', 5)] },
+        { name: 'Monk', source: book, hd: { number: 1, faces: 8 }, proficiency: ['str', 'dex'], startingProficiencies: {},
+          classTableGroups: [{ colLabels: ['Unarmored Movement'], rows: Array.from({ length: 20 }, (_, index) => [{ type: 'bonusSpeed', value: index === 0 ? 0 : 5 * Math.floor((index + 1 + 6) / 4) }]) }],
+          classFeatures: [ref('Unarmored Defense', 'Monk', 1), ref('Unarmored Movement', 'Monk', 2)] },
+      ],
+      classFeature: [
+        feature('Barbarian', 'Unarmored Defense', 1, TEXT.constitution[book]), feature('Barbarian', 'Fast Movement', 5, TEXT.fast[book]),
+        feature('Monk', 'Unarmored Defense', 1, TEXT.wisdom[book]), feature('Monk', 'Unarmored Movement', 2, TEXT.movement[book]),
+      ],
+    };
+  };
+  const SPEEDY = { name: 'Speedy', source: 'XPHB', category: 'G', entries: ['You gain the following benefits.', { type: 'entries', name: 'Speed Increase', entries: ['Your {@variantrule Speed|XPHB} increases by 10 feet.'] }] };
+  const AARAKOCRA = { name: 'Aarakocra', source: 'EEPC', size: ['M'], speed: { walk: 25, fly: 50 }, entries: [
+    { type: 'entries', name: 'Flight', entries: ["You have a flying speed of 50 feet. To use this speed, you can't be wearing medium or heavy armor."] }] };
+  const armor = (value: number, dexCap?: number) => ({ kind: 'armorClass', mode: 'base', value, ...(dexCap === undefined ? {} : { dexCap }) });
+  const ITEMS = {
+    chainMail: { name: 'Chain Mail', category: 'heavy armor', details: { armorClass: 16, strength: 13, effects: [armor(16, 0)] } },
+    plate: { name: 'Plate Armor', category: 'heavy armor', details: { armorClass: 18, strength: 15, effects: [armor(18, 0)] } },
+    leather: { name: 'Leather Armor', category: 'light armor', details: { armorClass: 11, effects: [armor(11)] } },
+    shield: { name: 'Shield', category: 'shield', details: { armorClass: 2, effects: [{ kind: 'armorClass', mode: 'bonus', value: 2 }] } },
+  };
+  const weapon = (name: string, weaponCategory: string, properties: string[], damage: object, more: object = {}, category = 'melee weapon') =>
+    ({ name, category, details: { weaponCategory, damage: { type: 'piercing', ...damage }, properties, ...more } });
+  const WEAPONS = {
+    spear: weapon('Spear', 'simple', ['Thrown', 'Versatile'], { dice: '1d6', versatileDice: '1d8' }, { range: '20/60' }),
+    longsword: weapon('Longsword', 'martial', ['Versatile'], { dice: '1d8', versatileDice: '1d10' }),
+    plusOne: { ...weapon('+1 Longsword', 'martial', ['Versatile'], { dice: '1d8', versatileDice: '1d10' }, { effects: [{ kind: 'attack', attackBonus: 1, damageBonus: 1 }] }), rarity: 'uncommon' },
+    // Rare with no attunement and no bonus of its own, and a shortsword its owner renamed.
+    flameTongue: { ...weapon('Flame Tongue Longsword', 'martial', ['Versatile'], { dice: '1d8', versatileDice: '1d10' }), rarity: 'rare' },
+    fang: weapon('Shortsword', 'martial', ['Finesse', 'Light'], { dice: '1d6' }),
+    pistol: weapon('Pistol', 'martial', ['Ammunition (firearm bullet)', 'Loading'], { dice: '1d10' }, { range: '30/90' }, 'ranged weapon'),
+    longbow: weapon('Longbow', 'martial', ['Ammunition (arrow)', 'Heavy', 'Two-Handed'], { dice: '1d8' }, { range: '150/600' }, 'ranged weapon'),
+  };
+  const GEAR = { ...ITEMS, ...WEAPONS };
+  type Gear = keyof typeof GEAR;
+  const CARRIED_AS: Partial<Record<Gear, string>> = { fang: 'Fang' };
+
+  const world = async (records: PinnedRecords, scores: object, earlier?: Parameters<typeof pinnedWorld>[1]) => {
+    const made = await pinnedWorld(records, earlier);
+    const first = await made.read();
+    await made.save({ expectedRevision: first.revisions.build, build: { ...first.build, armor: { ...first.build.armor, manual: null } },
+      entity: { abilityScores: { ...first.entity.abilityScores, ...scores } } }).expect(200);
+    /** Takes the levels of a class after those held, with every line its preview ticks. */
+    const levels = async (name: string, to: number) => {
+      const option = await made.option('class', name);
+      const { build: held, entity, revisions } = await made.read();
+      const classId = name.toLowerCase() as PcClassId;
+      const taken = held.levels ?? [];
+      const before = held.classes.find(entry => entry.id === classId);
+      const characterLevel = taken.length + to - (before?.level ?? 0);
+      const build: PcBuild = { ...held, startingClassId: held.startingClassId ?? classId,
+        classes: [...held.classes.filter(entry => entry !== before), before ? { ...before, level: to } : { id: classId, origin: pcBuildOrigin(option), level: to, hitDie: 8 }],
+        levels: [...taken, ...Array.from({ length: characterLevel - taken.length }, (_, index) => ({ level: taken.length + index + 1, classId, spells: [] }))] };
+      const keys = resolveAcquirePlan(option, { build, entity, classId, characterLevel }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      await made.save({ expectedRevision: revisions.build, build, acquire: [{ optionId: option.id, classId, classLevel: to, keys }] }).expect(200);
+      return option;
+    };
+    const ids = new Map<Gear, number>();
+    const wear = async (...gear: Gear[]) => {
+      for (const kind of gear) if (!ids.has(kind)) {
+        const { body } = await asToken(made.http.post('/api/dnd5e/items'), made.gm.token).send({ source: 'XPHB', rarity: 'none', requiresAttunement: false, aliases: [],
+          ...GEAR[kind], placement: { campaignIds: null, hidden: false } }).expect(201);
+        ids.set(kind, (body as { item: { id: number } }).item.id);
+      }
+      await made.replaceInventory(gear.map(kind => ({ name: CARRIED_AS[kind] ?? GEAR[kind].name, quantity: 1, itemId: ids.get(kind), equipped: true })));
+      return made.read();
+    };
+    /** Uses one of the offered Armor Class formulas, and returns what was offered. */
+    const defendWith = async (name: string) => {
+      const { build, calculated, revisions } = await made.read();
+      const offered = calculated.ac.formulas.map(entry => entry.label);
+      await made.save({ expectedRevision: revisions.build, build: { ...build, armor: { ...build.armor, selectedId: `formula:${name}` } } }).expect(200);
+      return offered;
+    };
+    /** The Armor Class on the stat block, which the live board and the quick sheet read. */
+    const statBlockAc = async () => ((await asToken(made.http.get(`/api/dnd5e/entities/mine/${made.id}?campaignId=${made.campaign.id}`), made.owner.token).expect(200)).body as
+      { entity: { ac: number } }).entity.ac;
+    return { ...made, levels, wear, defendWith, statBlockAc };
+  };
+  const speeds = (sheet: PcSheet) => sheet.calculated.speeds;
+
+  test('Tharn, Barbarian 5 and Monk 2 with Speedy: 60, 50 with a shield, 40 in Chain Mail, 30 in Plate at Strength 13, also after a reload; Undo below 5 leaves Speedy', async () => {
+    const { levels, wear, option, saved, asks, read, undo, unchanged, hide, gm } = await world({ classFile: classFile('XPHB'), feats: [SPEEDY] }, { str: 13 });
+    await levels('Barbarian', 4);
+    const speedy = await option('feat', 'Speedy');
+    expect(speeds(await saved([asks(await read(), speedy)]))).toEqual({ walk: 40 });
+    const barbarian = await levels('Barbarian', 5);
+    expect(speeds(await read())).toEqual({ walk: 50 });
+    const monk = await levels('Monk', 2);
+    const { before, after } = await unchanged();
+    expect([speeds(before), speeds(after), after.entity.speeds]).toEqual([{ walk: 60 }, { walk: 60 }, { walk: 30 }]);
+    for (const [gear, walk] of [[['shield'], 50], [['chainMail'], 40], [['plate'], 30], [[], 60]] as [Gear[], number][]) {
+      expect([gear, speeds(await wear(...gear)), speeds(await read(gm.token))]).toEqual([gear, { walk }, { walk }]);
+    }
+
+    // The player reads what a hidden owner gives, and nothing that links to it.
+    const fast = await option('classFeature', 'Fast Movement');
+    await hide(fast.id);
+    const player = await read();
+    expect(speeds(player)).toEqual({ walk: 60 });
+    expect(JSON.stringify(player.build)).not.toContain(`"catalogId":${fast.id}`);
+    await hide(fast.id, false);
+
+    expect(speeds(await undo(5, [barbarian, monk, speedy]))).toEqual({ walk: 40 });
+  });
+
+  test('an Aarakocra of 2015 loses its flight in Chain Mail and has it again without', async () => {
+    const { wear, option, asks, read, save, saved } = await world({ races: [AARAKOCRA] }, { str: 13 });
+    const species = await option('species', 'Aarakocra');
+    const first = await read();
+    const build = { ...first.build, species: pcBuildOrigin(species) };
+    await save({ expectedRevision: first.revisions.build, build }).expect(200);
+    const sheet = await read();
+    expect(speeds(await saved([asks(sheet, species)]))).toEqual({ walk: 25, fly: 50 });
+    expect(speeds(await wear('chainMail'))).toEqual({ walk: 25 });
+    expect(speeds(await wear('leather'))).toEqual({ walk: 25, fly: 50 });
+    expect(speeds(await wear())).toEqual({ walk: 25, fly: 50 });
+  });
+
+  test('a Barbarian who held Fast Movement before the re-import keeps the old speed until Update; a speed raised by hand then counts twice until it is lowered', async () => {
+    const records = { classFile: classFile('XPHB') };
+    const { levels, option, load, read, save, command } = await world(records, { str: 13 }, { 'classFeature:fast movement|barbarian|xphb|5|xphb': { metadata: {} } });
+    await levels('Barbarian', 5);
+    const held = await read();
+    expect([(await option('classFeature', 'Fast Movement')).metadata.speedBonus, speeds(held)]).toEqual([undefined, { walk: 30 }]);
+    const raised = { ...held.entity.speeds, walk: 40 };
+    await save({ expectedRevision: held.revisions.build, build: held.build, entity: { speeds: raised } }).expect(200);
+
+    await load(records);
+    expect((await option('classFeature', 'Fast Movement')).metadata.speedBonus).toEqual({ amount: 10, modes: ['walk'], when: 'noHeavyArmor' });
+    const imported = await read();
+    expect(speeds(imported)).toEqual({ walk: 40 });
+    const feature = imported.build.features.find(entry => entry.name === 'Fast Movement')!;
+    const updated = (await command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: imported.revisions.build } }).expect(200)).body as PcSheet;
+    expect(speeds(updated)).toEqual({ walk: 50 });
+    const lowered = (await save({ expectedRevision: updated.revisions.build, build: updated.build, entity: { speeds: { ...raised, walk: 30 } } }).expect(200)).body as PcSheet;
+    expect(speeds(lowered)).toEqual({ walk: 40 });
+  });
+
+  test('Brom of 2014, Barbarian then Monk: 15 unarmored, 17 with a shield, 14 in leather and 16 with both, on the stat block too', async () => {
+    const { levels, wear, defendWith, statBlockAc } = await world({ classFile: classFile('PHB') }, { dex: 16, con: 14, wis: 16 });
+    await levels('Barbarian', 1);
+    await levels('Monk', 1);
+    expect(await defendWith('barbarian')).toEqual(['Unarmored Defense (Barbarian)']);
+    for (const [gear, total] of [[[], 15], [['shield'], 17], [['leather'], 14], [['leather', 'shield'], 16]] as [Gear[], number][]) {
+      expect([gear, (await wear(...gear)).calculated.ac.total, await statBlockAc()]).toEqual([gear, total, total]);
+    }
+  });
+
+  test('a 2024 Monk with light armor training gets nothing from a shield and loses the unarmored formula to it', async () => {
+    const { levels, wear, defendWith, statBlockAc, read, save } = await world({ classFile: classFile('XPHB') }, { dex: 16, con: 14, wis: 16 });
+    await levels('Monk', 1);
+    const sheet = await read();
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, training: { ...sheet.build.training, armor: ['Light'] } } }).expect(200);
+    await defendWith('monk');
+    for (const [gear, total] of [[[], 16], [['shield'], 13], [['leather', 'shield'], 14]] as [Gear[], number][]) {
+      expect([gear, (await wear(...gear)).calculated.ac.total, await statBlockAc()]).toEqual([gear, total, total]);
+    }
+  });
+
+  /** Each equipped weapon's attack in the gear list, as `Spear +5 1d6+3`. */
+  const gearAttacks = (sheet: PcSheet) => sheet.calculated.suggestedAttacks
+    .map(({ name, rollValue, damageValues, notes }) => [`${name} ${Number(rollValue) < 0 ? '' : '+'}${rollValue} ${damageValues[0].expression}`, notes ?? ''].filter(Boolean).join('; '));
+
+  /** The same from the rows the server calculates with, which carry no projected `item`. */
+  const onServer = async ({ entity, build, play }: PcSheet) => {
+    const rows = await readRowsWithRules(dnd5ePool, entity.templateId, { isGm: true, campaignId: null });
+    expect(rows.map(row => [row.item, row.rules !== undefined])).toEqual(rows.map(() => [undefined, true]));
+    return gearAttacks({ calculated: calculatePcSheet(entity, build, play, rows) } as PcSheet);
+  };
+
+  test('a renamed shortsword stays a Monk weapon of 2014 on the viewer\'s rows and on the server\'s', async () => {
+    const { levels, wear } = await world({ classFile: {
+      class: [{ name: 'Monk', source: 'PHB', hd: { number: 1, faces: 8 }, proficiency: ['str', 'dex'], startingProficiencies: { weapons: ['simple', 'shortswords'] }, classFeatures: ['Martial Arts|Monk||1'] }],
+      classFeature: [{ name: 'Martial Arts', source: 'PHB', className: 'Monk', classSource: 'PHB', level: 1, entries: ['You can use Dexterity instead of Strength for the attack and damage rolls of your unarmed strikes and monk weapons.'] }],
+    } }, { str: 8, dex: 16 });
+    await levels('Monk', 1);
+    // The spear is on Dexterity only while the other weapon is a Monk weapon too.
+    const sheet = await wear('spear', 'fang');
+    expect(gearAttacks(sheet)[0]).toBe('Spear +5 1d6+3; Two-handed: 1d8');
+    expect(await onServer(sheet)).toEqual(gearAttacks(sheet));
+  });
+
+  test('Kiri, Monk 1 with Strength 8 and Dexterity 16: a spear at +5 and 1d6+3, +1 and 1d6-1 with a shield, also after a reload and hidden from the player; Undo takes it back', async () => {
+    const monk = { name: 'Monk', source: 'XPHB', hd: { number: 1, faces: 8 }, proficiency: ['str', 'dex'], startingProficiencies: { weapons: ['simple'] }, classFeatures: ['Martial Arts|Monk|XPHB|1'] };
+    const feature = (name: string, entries: unknown[]) => ({ name, source: 'XPHB', className: 'Monk', classSource: 'XPHB', level: 1, entries });
+    const { levels, wear, option, unchanged, hide, read, gm, undo } = await world({ classFile: { class: [monk], classFeature: [
+      feature('Martial Arts', ["You gain the following benefits while you are unarmed or wielding only Monk weapons and you aren't wearing armor or wielding a {@item Shield|XPHB}.",
+        { type: 'entries', entries: [{ type: 'refClassFeature', classFeature: 'Dexterous Attacks|Monk|XPHB|1' }] }]),
+      feature('Dexterous Attacks', ['You can use your Dexterity modifier instead of your Strength modifier for the attack and damage rolls of your Unarmed Strikes and Monk weapons.']),
+    ] } }, { str: 8, dex: 16 });
+    const taken = await levels('Monk', 1);
+    const TWO_HANDED = 'Two-handed: 1d8';
+    expect(gearAttacks(await wear('spear'))).toEqual([`Spear +5 1d6+3; ${TWO_HANDED}`]);
+    expect(gearAttacks(await wear('spear', 'shield'))).toEqual([`Spear +1 1d6-1; ${TWO_HANDED}`]);
+    expect(gearAttacks(await wear('spear', 'leather'))).toEqual([`Spear +1 1d6-1; ${TWO_HANDED}`]);
+    await wear('spear');
+    const { before, after } = await unchanged();
+    expect([gearAttacks(before), gearAttacks(after)]).toEqual([[`Spear +5 1d6+3; ${TWO_HANDED}`], [`Spear +5 1d6+3; ${TWO_HANDED}`]]);
+
+    const owners = [await option('classFeature', 'Martial Arts'), await option('classFeature', 'Dexterous Attacks')];
+    for (const { id } of owners) await hide(id);
+    expect([gearAttacks(await read()), gearAttacks(await read(gm.token))]).toEqual([[`Spear +5 1d6+3; ${TWO_HANDED}`], [`Spear +5 1d6+3; ${TWO_HANDED}`]]);
+    for (const { id } of owners) await hide(id, false);
+    expect(gearAttacks(await undo(1, [taken]))).toEqual([`Spear +1 1d6-1; ${TWO_HANDED}`]);
+  });
+
+  test('Archery of 2024: a longbow at +6 with Dexterity 14 and a longsword without it, once with the 2014 style beside it', async () => {
+    const { wear, option, saved, asks, read, gm } = await world({
+      feats: [{ name: 'Archery', source: 'XPHB', category: 'FS', entries: ['You gain a +2 bonus to attack rolls you make with Ranged weapons.'] }],
+      optionalFeatures: [{ name: 'Archery', source: 'PHB', featureType: ['FS:F'], entries: ['You gain a +2 bonus to attack rolls you make with ranged weapons.'] }],
+    }, { str: 14, dex: 14 });
+    const lines = ['Longbow +6 1d8+2', 'Longsword +4 1d8+2; Two-handed: 1d10'];
+    await wear('longbow', 'longsword');
+    for (const kind of ['feat', 'optionalFeature'] as const) {
+      const sheet = await saved([asks(await read(), await option(kind, 'Archery'))]);
+      expect([gearAttacks(sheet), gearAttacks(await read(gm.token))]).toEqual([lines, lines]);
+    }
+  });
+
+  test('a Gunner with simple weapons and firearms is trained with a pistol and not with a longbow', async () => {
+    const { wear, option, saved, asks, read, save } = await world({ feats: [{ name: 'Gunner', source: 'TCE', ability: [{ dex: 1 }], weaponProficiencies: [{ firearms: true }], entries: ['You gain proficiency with firearms.'] }] }, { dex: 13 });
+    const sheet = await read();
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, training: { ...sheet.build.training, weapons: ['Simple'] } } }).expect(200);
+    expect(gearAttacks(await wear('pistol', 'longbow'))).toEqual(['Pistol +1 1d10+1', 'Longbow +1 1d8+1']);
+    expect(gearAttacks(await saved([asks(await read(), await option('feat', 'Gunner'))]))).toEqual(['Pistol +4 1d10+2', 'Longbow +2 1d8+2']);
+  });
+
+  test('an attack added before the feature keeps its number, and gets the new one when it is removed and added again', async () => {
+    const { wear, option, saved, asks, read, save } = await world({
+      feats: [{ name: 'Archery', source: 'XPHB', category: 'FS', entries: ['You gain a +2 bonus to attack rolls you make with Ranged weapons.'] }],
+    }, { dex: 14 });
+    const add = async (attacks: PcBuild['attacks'] = []) => {
+      const sheet = await read();
+      return (await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, attacks } }).expect(200)).body as PcSheet;
+    };
+    /** What "Add attack" writes: the suggestion without its calculated fields. */
+    const suggestion = ({ calculated: { suggestedAttacks: [{ rollValue: _roll, damageValues: _damage, rowId: _row, ...attack }] } }: PcSheet) => attack;
+    await add([suggestion(await wear('longbow'))]);
+    const styled = await saved([asks(await read(), await option('feat', 'Archery'))]);
+    expect([styled.calculated.attacks[0].rollValue, styled.calculated.suggestedAttacks[0].rollValue]).toEqual([4, 6]);
+    const removed = await add();
+    expect((await add([suggestion(removed)])).calculated.attacks.map(attack => attack.rollValue)).toEqual([6]);
+  });
+
+  test('a Battle Smith swings a +1 Longsword with Intelligence and a plain one with Strength', async () => {
+    const { wear, option, saved, asks, read } = await world({ classFile: {
+      class: [{ name: 'Artificer', source: 'EFA', hd: { number: 1, faces: 8 }, proficiency: ['con', 'int'], startingProficiencies: {}, classFeatures: [] }],
+      subclass: [{ name: 'Battle Smith', shortName: 'Battle Smith', source: 'EFA', className: 'Artificer', classSource: 'EFA', subclassFeatures: ['Battle Ready|Artificer|EFA|Battle Smith|EFA|3'] }],
+      subclassFeature: [{ name: 'Battle Ready', source: 'EFA', className: 'Artificer', classSource: 'EFA', subclassShortName: 'Battle Smith', subclassSource: 'EFA', level: 3, entries: [
+        { type: 'entries', name: 'Arcane Empowerment', entries: ['When you attack with a magic weapon, you can use your Intelligence modifier, instead of your Strength or Dexterity modifier, for the attack and damage rolls.'] },
+        { type: 'entries', name: 'Weapon Knowledge', entries: ['You gain proficiency with Martial weapons.'] },
+      ] }],
+    } }, { str: 14, dex: 10, int: 16 });
+    await saved([asks(await read(), await option('subclassFeature', 'Battle Ready'))]);
+    const lines = ['+1 Longsword +6 1d8+4; Two-handed: 1d10', 'Longsword +4 1d8+2; Two-handed: 1d10'];
+    expect(gearAttacks(await wear('plusOne', 'longsword'))).toEqual(lines);
+    const rare = await wear('flameTongue');
+    expect(gearAttacks(rare)).toEqual(['Flame Tongue Longsword +5 1d8+3; Two-handed: 1d10']);
+    expect(await onServer(rare)).toEqual(gearAttacks(rare));
+  });
+
+  /** The attack list Play, the player board and the live sheet read, as `Bite +5 1d6+3 slashing`. */
+  const played = (sheet: PcSheet) => sheet.calculated.attacks.map(({ name, rollValue, damageValues: [{ expression, type }] }) => `${name} +${rollValue} ${expression} ${type}`);
+  const LIZARDFOLK = { name: 'Lizardfolk', source: 'MPMM', size: ['S', 'M'], speed: { walk: 30, swim: true }, entries: [{ type: 'entries', name: 'Bite', entries: [
+    'You have a fanged maw that you can use to make unarmed strikes. When you hit with it, the strike deals {@damage 1d6} + your Strength modifier slashing damage, instead of the bludgeoning damage normal for an unarmed strike.'] }] };
+  const UNARMED = { name: 'Unarmed Fighting', source: 'XPHB', category: 'FS', entries: ["When you hit with your Unarmed Strike and deal damage, you can deal Bludgeoning damage equal to {@damage 1d6} plus your Strength modifier. If you aren't holding any weapons or a Shield when you make the attack roll, the d6 becomes a d8."] };
+
+  test('a Lizardfolk with Unarmed Fighting: a Bite, and 1d8+3 with empty hands or 1d6+3 with a shield, also after a reload and with hidden owners; both lines go with their owner', async () => {
+    const { wear, option, saved, asks, read, save, unchanged, hide, gm } = await world({ races: [LIZARDFOLK], feats: [UNARMED] }, { str: 16 });
+    const species = await option('species', 'Lizardfolk');
+    const first = await read();
+    await save({ expectedRevision: first.revisions.build, build: { ...first.build, species: pcBuildOrigin(species) } }).expect(200);
+    const BITE = 'Bite +5 1d6+3 slashing';
+    expect(played(await saved([asks(await read(), species)]))).toEqual([BITE]);
+    const style = await option('feat', 'Unarmed Fighting');
+    expect(played(await saved([asks(await read(), style)]))).toEqual(['Unarmed Strike +5 1d8+3 bludgeoning', BITE]);
+    const lines = ['Unarmed Strike +5 1d6+3 bludgeoning', BITE];
+    expect(played(await wear('shield'))).toEqual(lines);
+    const { before, after } = await unchanged();
+    expect([played(before), played(after), after.build.attacks]).toEqual([lines, lines, []]);
+
+    // An attack of the player's own with the same name stays beside it, ahead of the calculated one.
+    const mine = { id: 'attack-mine' as PcBuild['attacks'][number]['id'], name: 'Bite', timing: 'action' as const, roll: { kind: 'attack' as const, ability: 'str' as const, proficient: true, override: 9 }, damage: [{ type: 'acid', flat: 2 }] };
+    const own = (await save({ expectedRevision: after.revisions.build, build: { ...after.build, attacks: [mine] } }).expect(200)).body as PcSheet;
+    expect([played(own), own.build.attacks]).toEqual([['Bite +9 2 acid', ...lines], [mine]]);
+    await save({ expectedRevision: own.revisions.build, build: { ...own.build, attacks: [] } }).expect(200);
+
+    for (const { id } of [species, style]) await hide(id);
+    const player = await read();
+    expect([played(player), played(await read(gm.token))]).toEqual([lines, lines]);
+    for (const hidden of ['Lizardfolk', 'Unarmed Fighting']) expect(JSON.stringify(player.calculated.attacks)).not.toContain(hidden);
+    for (const { id } of [species, style]) await hide(id, false);
+
+    const held = await read();
+    const styled = (await save({ expectedRevision: held.revisions.build, build: { ...held.build, features: held.build.features.filter(entry => entry.source.catalogId !== style.id) } }).expect(200)).body as PcSheet;
+    expect(played(styled)).toEqual([BITE]);
+    const bare: PcBuild = { ...styled.build };
+    delete bare.species;
+    expect(played((await save({ expectedRevision: styled.revisions.build, build: bare }).expect(200)).body as PcSheet)).toEqual([]);
+  });
+
+  test('a Monk who held Martial Arts before the re-import has no line until Update, then the die of the Monk level; Undo takes it back', async () => {
+    const records = { classFile: {
+      class: [{ name: 'Monk', source: 'PHB', hd: { number: 1, faces: 8 }, proficiency: ['str', 'dex'], startingProficiencies: {}, classFeatures: ['Martial Arts|Monk||1'] }],
+      classFeature: [{ name: 'Martial Arts', source: 'PHB', className: 'Monk', classSource: 'PHB', level: 1, entries: ['You can use Dexterity instead of Strength for the attack and damage rolls of your unarmed strikes and monk weapons.', 'You can roll a {@damage d4} in place of the normal damage of your unarmed strike or monk weapon.'] }],
+    } };
+    const { levels, load, read, command, undo } = await world(records, { str: 8, dex: 16 }, { 'classFeature:martial arts|monk|phb|1|phb': { metadata: {} } });
+    const monk = await levels('Monk', 4);
+    expect(played(await read())).toEqual([]);
+    await load(records);
+    const imported = await read();
+    expect(played(imported)).toEqual([]);
+    const feature = imported.build.features.find(entry => entry.name === 'Martial Arts')!;
+    await command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: imported.revisions.build } }).expect(200);
+    expect(played(await read())).toEqual(['Unarmed Strike +5 1d4+3 bludgeoning']);
+    await levels('Monk', 5);
+    expect(played(await read())).toEqual(['Unarmed Strike +6 1d6+3 bludgeoning']);
+    expect(played(await undo(5, [monk]))).toEqual(['Unarmed Strike +5 1d4+3 bludgeoning']);
+    expect(played(await undo(1, [monk]))).toEqual([]);
+  });
+
+  test('a College of Dance Bard 5 punches with Dexterity and a d8, hidden subclass feature or not, and on Strength with a shield', async () => {
+    const { levels, wear, option, saved, asks, read, hide, gm } = await world({ classFile: {
+      class: [{ name: 'Bard', source: 'XPHB', hd: { number: 1, faces: 8 }, proficiency: ['dex', 'cha'], startingProficiencies: {}, classFeatures: [] }],
+      subclass: [{ name: 'College of Dance', shortName: 'Dance', source: 'XPHB', className: 'Bard', classSource: 'XPHB', subclassFeatures: ['Bardic Damage|Bard|XPHB|Dance|XPHB|3'] }],
+      subclassFeature: [{ name: 'Bardic Damage', source: 'XPHB', className: 'Bard', classSource: 'XPHB', subclassShortName: 'Dance', subclassSource: 'XPHB', level: 3, entries: ['You can use Dexterity instead of Strength for the attack rolls of your Unarmed Strikes.'] }],
+    } }, { str: 10, dex: 16 });
+    await levels('Bard', 5);
+    const damage = await option('subclassFeature', 'Bardic Damage');
+    const sheet = await read();
+    await saved([{ ...asks(sheet, damage), classId: sheet.build.classes[0].id }]);
+    const line = ['Unarmed Strike +6 1d8+3 bludgeoning'];
+    expect(played(await read())).toEqual(line);
+    await hide(damage.id);
+    expect([played(await read()), played(await read(gm.token))]).toEqual([line, line]);
+    expect(played(await wear('shield'))).toEqual(['Unarmed Strike +3 1 bludgeoning']);
   });
 });

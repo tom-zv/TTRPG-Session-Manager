@@ -1,3 +1,4 @@
+import { useContext, useRef, useState } from "react";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
@@ -6,6 +7,11 @@ import { calcMod, formatSignedValue } from "../../Shared/dnd5eUtils.js";
 import { memberLabel, shownEffectName } from "../../Shared/Effects/useEffectPicker.js";
 import type { LiveEncounterController } from "../useLiveEncounterController.js";
 import { saveRule, type SaveRow } from "./SaveGrid.js";
+import { ReminderPanel, ReminderRow } from "./ReminderParts.js";
+import { SaveLine } from "./TurnReview.js";
+import { ToolClose } from "../../Shared/toolClose.js";
+import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
+import reminderStyles from "./Schedule.module.css";
 import styles from "../TurnDock.module.css";
 
 export function saveRows(effects: EffectsState, due: PendingEffect[], members: DnD5eEntity[], gm: boolean,
@@ -41,6 +47,47 @@ function priority({ prompt }: SaveRow) {
 }
 
 export function Pending({ controller }: { controller: LiveEncounterController }) {
+  return controller.isGm ? <GmPending controller={controller} /> : <PlayerPending controller={controller} />;
+}
+
+/** Saves and private reminders that wait for the GM. Settling one leaves the turn and every other one alone. */
+function GmPending({ controller }: { controller: LiveEncounterController }) {
+  const close = useContext(ToolClose);
+  const { saves, handleNextTurn, nextTurnDisabled, dueReminders, board, changeSchedule } = controller;
+  const [sending, setSending] = useState<string>();
+  const [problem, setProblem] = useState<{ id: string; unanswered: boolean }>();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const total = saves.rows.length + dueReminders.length;
+  async function done(id: string) {
+    if (sending) return;
+    setSending(id);
+    setProblem(undefined);
+    const result = await changeSchedule({ type: "done", dueId: id });
+    setSending(undefined);
+    if (result === "accepted") closeButton.current?.focus({ preventScroll: true });
+    else setProblem({ id, unanswered: result === "unanswered" });
+  }
+  // A lost answer matters only while the board still shows the reminder.
+  const failed = problem && dueReminders.some(item => item.id === problem.id) ? problem : undefined;
+  return <ReminderPanel title={`Pending${!saves.rows.length && total > 1 ? ` · ${total}` : ""}`} rows={total > 2 ? "close" : undefined} foot={<>
+    <small>{total > 0 && "Settling an item keeps the current turn."}</small>
+    {saves.rows.some(row => row.projected) && <button type="button" className={reminderStyles.secondary} disabled={nextTurnDisabled}
+      onClick={handleNextTurn.request}>Review turn end</button>}
+    {saves.rows.some(row => !row.projected) && <button type="button" className={reminderStyles.secondary} disabled={saves.busy}
+      onClick={saves.open}>Resolve saves</button>}
+    <button ref={closeButton} type="button" className={reminderStyles.secondary} onClick={close}>Close</button>
+  </>}>
+    {!total && <p className={reminderStyles.empty}>Nothing pending.</p>}
+    {failed && <div role="alert" className={reminderStyles.changed}>{failed.unanswered ? NO_ANSWER_NOTICE : "Not cleared. Check the board and try again."}</div>}
+    {saves.rows.map(row => <div key={row.identity} className={reminderStyles.event} data-save-group><SaveLine row={row} /></div>)}
+    {board && dueReminders.map(item => <ReminderRow key={item.id} item={item} board={board} link={item.id}>
+      <button type="button" className={reminderStyles.secondary} disabled={!!sending} aria-label={`Done · ${item.text}`}
+        onClick={() => void done(item.id)}>Done</button>
+    </ReminderRow>)}
+  </ReminderPanel>;
+}
+
+function PlayerPending({ controller }: { controller: LiveEncounterController }) {
   const { saves, handleNextTurn, nextTurnDisabled, canEndTurn } = controller;
   const stored = saves.rows.some(row => !row.projected);
   const projected = saves.rows.some(row => row.projected);

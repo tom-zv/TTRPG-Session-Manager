@@ -16,7 +16,7 @@ import {
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
@@ -116,7 +116,7 @@ function serveCatalog(items: Item[], options: {
   };
 
   server.use(
-    http.get("/api/dnd5e/items", ({ request }) => {
+    http.get(ITEM_LISTS, ({ request }) => {
       const params = new URL(request.url).searchParams;
       catalog.listRequests.push(params);
       const q = params.get("q")?.toLowerCase();
@@ -1082,7 +1082,7 @@ describe("Item catalog regressions", () => {
 
     const validIndex = { items: [summaryOf(catalog.stored.get(6)!, false)], total: 1, offset: 0, limit: 50 };
     let available = false;
-    server.use(http.get("/api/dnd5e/items", () =>
+    server.use(http.get(ITEM_LISTS, () =>
       available ? json(validIndex) : apiError(400, "Unable to read the item index")
     ));
     fireEvent.change(input, { target: { value: "Bag" } });
@@ -2380,7 +2380,7 @@ describe("List states", () => {
     expect(await card(bagOfHolding.name)).toBeVisible();
     await itemList();
 
-    server.use(http.get("/api/dnd5e/items", () => apiError(400, "Unable to read the item index")));
+    server.use(http.get(ITEM_LISTS, () => apiError(400, "Unable to read the item index")));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search items by name" }), { target: { value: "longsword" } });
     await passSearchDelay();
     expect(await screen.findByRole("button", { name: "Retry items" })).toBeVisible();

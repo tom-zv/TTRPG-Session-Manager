@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, expect, test } from "vitest";
-import type { LibraryEffect } from "shared/DTO/effects/library.js";
+import { toEffectRow, type LibraryEffect } from "shared/DTO/effects/library.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -23,7 +23,7 @@ beforeEach(() => {
 
 function open(read: () => LibraryEffect | null, isGm = false, campaign = false) {
   server.use(
-    http.get(base, () => json(read() ? [read()] : [])),
+    http.get(`${base}/rows`, () => json([read()].flatMap(effect => effect ? [toEffectRow(effect)] : []))),
     http.get(`${base}/7`, () => json(read(), read() ? 200 : 404)),
   );
   renderWithProviders(<><Compendium /><RouterProbe /></>, {
@@ -84,6 +84,7 @@ test("a second writer can explicitly reapply a stale edit without replacing prot
   expect(screen.getByLabelText("Category")).toHaveValue("Protection");
   await user.click(await button("Save effect"));
   await screen.findByRole("heading", { name: "Ward II" });
+  expect(await screen.findByRole("option", { name: /Ward II.*Protection/ })).toBeVisible();
   expect(writes).toEqual([1, 3].map(revision => ({ revision, patch: { name: "Ward II" } })));
 });
 

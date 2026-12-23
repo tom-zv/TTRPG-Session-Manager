@@ -7,7 +7,7 @@ import type { PcSheet } from "shared/DTO/pcSheets/types.js";
 import { PcSheetSocketEvents } from "shared/sockets/encounters/socketEvents.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
@@ -44,7 +44,7 @@ function serveCharacters(read: (id: number) => PcSheet | undefined = id => id ==
       const sheet = read(id);
       return sheet ? json(sheet) : json({ message: "Not found" }, 404);
     }),
-    http.get("/api/dnd5e/items", () => json({ items: [] })),
+    http.get(ITEM_LISTS, () => json({ items: [] })),
     http.get("/api/dnd5e/spells", () => json({ spells: [] })),
   );
   return requests;

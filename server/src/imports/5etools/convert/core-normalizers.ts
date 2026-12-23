@@ -29,7 +29,9 @@ export function normalizeTypeTags(value: unknown): string[] | undefined {
       tags.push(render5eToolsText(tag));
     } else if (isRecord(tag)) {
       const rendered = asString(tag.tag) ?? asString(tag.type) ?? asString(tag.name);
-      if (rendered) tags.push(render5eToolsText(rendered));
+      // "Water" genasi. A hidden prefix is upstream's own sorting, not printed.
+      const prefix = tag.prefixHidden === true ? undefined : asString(tag.prefix);
+      if (rendered) tags.push(render5eToolsText(prefix ? `${prefix} ${rendered}` : rendered));
     }
   }
 
@@ -57,10 +59,18 @@ export function normalizeAc(value: unknown): number {
 // dnd5e.entities.hp_formula
 const HP_FORMULA_LENGTH = 255;
 
+/** Hit points printed as a plain number without dice ("40"), which upstream keeps as text. */
+export function fixedHitPoints(value: unknown): number | undefined {
+  const text = isRecord(value) ? asString(value.special) : undefined;
+  return text !== undefined && /^\d+$/.test(text.trim()) ? Number(text) : undefined;
+}
+
 export function normalizeHp(value: unknown, warnings: string[] = []): { average: number; formula?: string } {
   if (typeof value === "number") return { average: value };
 
   if (isRecord(value)) {
+    const fixed = fixedHitPoints(value);
+    if (fixed !== undefined) return { average: fixed };
     const average = asNumber(value.average) ?? 1;
     // Summoned creatures give rules text instead ("5 + five times your Ranger level ...").
     const text = asString(value.formula) ?? asString(value.special);

@@ -1,4 +1,4 @@
-import type { PcCatalogChoice, PcCatalogOptionSummary, PcCatalogSpellFilter } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogSpellFilter } from "shared/DTO/pcCatalog/types.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 
 const lower = (value: string) => value.split("|")[0].trim().toLowerCase();
@@ -20,16 +20,9 @@ export function spellFitsFilter(filter: PcCatalogSpellFilter, spell: SpellSummar
     && has([spell.name], filter.names);
 }
 
-export type FamilyChoice = Extract<PcCatalogChoice, { kind: "feat" | "optionalFeature" }>;
-
 /**
- * Step 05's save predicate for a feat or optional-feature pick, with its exact string comparisons.
+ * The save's own predicate for a feat or optional-feature pick, with its exact string comparisons.
  * The search narrows by the same fields in SQL, whose collation may ignore case, so each returned
  * row is checked again: a row the save would refuse is never offered.
  */
-export function fitsFamilyChoice(definition: FamilyChoice, row: Omit<PcCatalogOptionSummary, "id" | "name" | "origin">): boolean {
-  const { families, sources } = definition.filter;
-  return row.kind === definition.kind
-    && (families.length === 0 || (row.families ?? []).some(family => families.includes(family)))
-    && (!sources?.length || sources.includes(row.source));
-}
+export { pcFitsFamily as fitsFamilyChoice, type PcFamilyChoice as FamilyChoice } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";

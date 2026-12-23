@@ -32,7 +32,7 @@ type DnD5eEntityRowProps = {
   /** The score of a turn in the running fight, with its editor. */
   score?: React.ReactNode;
   targets?: CombatTargets;
-  tempEditor?: Pick<CombatTargets, "scope" | "version" | "editTempHp">;
+  tempEditor?: Pick<CombatTargets, "scope" | "seen" | "editTempHp">;
   isActive: boolean;
   isSelected?: boolean;
   mode: "edit" | "live";
@@ -130,10 +130,10 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     actions.hp.setCurrentHp(entity.instanceId, newCurrentHp);
   }, [actions.hp, entity.instanceId]);
 
-  const tempVersion = useRef(tempEditor?.version);
+  const tempOpened = useRef(tempEditor?.seen);
   const handleTempHpChange = useCallback((value: number, input: string) => {
     if (canMutate) {
-      if (tempVersion.current !== undefined) tempEditor?.editTempHp(entity.instanceId, value, tempVersion.current, input);
+      if (tempOpened.current) tempEditor?.editTempHp(entity.instanceId, value, tempOpened.current, input);
       return;
     }
     return actions.hp.setTempHp(actionSource, entity.instanceId, value);
@@ -169,7 +169,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   const mayCorrect = !canMutate && canControl && hpDisplay === "exact" && isLive && !readOnly && !!targets &&
     targets.members.some(member => member.instanceId === entity.instanceId);
   const openTemp = mayCorrect && targets
-    ? () => targets.begin("setTempHp", entity.instanceId, String(entity.tempHp), targets.version, undefined, actionSource) : undefined;
+    ? () => targets.begin("setTempHp", entity.instanceId, String(entity.tempHp), targets.seen, undefined, actionSource) : undefined;
   const secondaryActionsId = `entity-secondary-actions-${entity.instanceId}`;
 
 
@@ -298,7 +298,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
       </div>
 
       <div className={styles.entityRowContent} inert={!!targets?.draft}
-        onFocusCapture={() => { tempVersion.current = tempEditor?.version; }}>
+        onFocusCapture={() => { tempOpened.current = tempEditor?.seen; }}>
         <EntityHpStats
           entity={entity}
           mode={mode}

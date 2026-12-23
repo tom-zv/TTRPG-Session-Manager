@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { passedReminders, scheduleClock, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { restoreCombat, type CombatRestore, type RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
@@ -29,7 +30,7 @@ export interface ReversalPreview extends ActionRun, ActionReversal {
 
 type Refusal = {
   ok: false;
-  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch";
+  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder";
   /** Server only. Project through the viewer's history filter before explaining. */
   blockerId?: string;
 };
@@ -42,6 +43,7 @@ const reversible = new Set<DnD5eEncounterEvent["type"]>([
   "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setReactionUsed", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
   "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
+  "schedule", "remindersDue",
 ]);
 
 /** A reviewed hit that reached nobody. It records a decision and what that decision read, so
@@ -71,6 +73,8 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
   const { viewer, profilesByTemplateId } = context;
   if (action.source !== "player" || action.actorUserId !== viewer.userId) return false;
   let board = before;
+  // The GM's reminders ride on the turn that passed them. They are no part of what the player did.
+  const appliedEvents = action.appliedEvents.filter(event => event.type !== "remindersDue");
   const entity = (id: number) => board.entityStates.find(row => row.instanceId === id);
   const profile = (id: number) => {
     const row = entity(id);
@@ -105,14 +109,14 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
 
   // Check intentions against the would-be pre-action board with today's grants.
   // A generated burial belongs to its hit, never to a separate player command.
-  for (let index = 0; index < action.appliedEvents.length; index++) {
-    const event = action.appliedEvents[index];
-    const preceding = action.appliedEvents[index - 1];
+  for (let index = 0; index < appliedEvents.length; index++) {
+    const event = appliedEvents[index];
+    const preceding = appliedEvents[index - 1];
     if (event.type === "moveToGrave" && (preceding?.type === "damage" || preceding?.type === "setCurrentHp") &&
         preceding.values.targetId === event.values.targetId) {
       // Check the cascade while the caster is still in play. Earlier burials
       // already count, including any loss of the player's last controller.
-      const consequence = action.appliedEvents[index + 1];
+      const consequence = appliedEvents[index + 1];
       if (consequence?.type === "effectChange" && consequence.values.kind === "placement") {
         if (!mayChangeEffects({ state: board, isGm: false, controls, hpDisplay }, consequence.values)) return false;
         index++;
@@ -130,7 +134,7 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
         if (![...change.affectedIds, ...change.references].includes(preceding.values.targetId)) return false;
       } else if (change.kind === "turn") {
         if (preceding?.type !== "nextTurn") return false;
-      } else if ((change.kind !== "manual" && change.kind !== "resolution") || action.appliedEvents.length !== 1) return false;
+      } else if ((change.kind !== "manual" && change.kind !== "resolution") || appliedEvents.length !== 1) return false;
       // Only a new preset requires control of its caster. Existing applications
       // can be edited by any participant, even when the edit changes the source.
       for (const app of change.resolved.applications) {
@@ -140,8 +144,8 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
       continue;
     }
     if (event.type === "nextTurn") {
-      const consequence = action.appliedEvents[1];
-      if (index !== 0 || action.appliedEvents.length > 2 ||
+      const consequence = appliedEvents[1];
+      if (index !== 0 || appliedEvents.length > 2 ||
         (consequence && (consequence.type !== "effectChange" || consequence.values.kind !== "turn")) ||
         !turnAccess(rosterState(before), viewer,
         id => profilesByTemplateId.get(id))?.eligible) return false;
@@ -161,6 +165,17 @@ function playerAllowed(context: ReversalContext, action: ActionRecord, before: R
     }
   }
   return true;
+}
+
+/** Whether a reminder would be back on the schedule with its time gone by and no record that it came up.
+ * A turn that comes back passes what an advance from here would. An edited reminder returns to a place that was
+ * ahead when it was written, so wherever that place is behind now, it has to have come up. */
+function leavesReminderBehind(state: RestoredState, restored: RestoredState, targets: readonly ActionRecord[], redo: boolean) {
+  const { reminders, due } = scheduleOf(restored);
+  const after = scheduleClock(restored);
+  if (redo && passedReminders({ reminders, due }, scheduleClock(state), after).length) return true;
+  const edited = new Set(targets.flatMap(action => action.changes.flatMap(change => change.scope === "schedule" ? change.keys.reminders : [])));
+  return passedReminders({ reminders: reminders.filter(({ id }) => edited.has(id)), due }, { round: 0, reached: null }, after).length > 0;
 }
 
 function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operationId: string) {
@@ -201,6 +216,7 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   // An inactive edit may now affect the acting slot. Older journals also lack some turn dependencies.
   restore.advanceTurn ||= turnGrantChanged(rosterState(state), rosterState(restored));
   if (!viewer.isGm && !playerAllowed(context, first, redo ? state : restored)) return refuse("forbidden");
+  if (leavesReminderBehind(state, restored, targets, redo)) return refuse("reminder");
   const preview: ReversalPreview = {
     encounterId, runId, version: state.version, kind, anchorOperationId: operationId,
     targets: targets.map(action => ({ operationId: action.operationId, expectedLastReversalId: action.lastReversalId })),

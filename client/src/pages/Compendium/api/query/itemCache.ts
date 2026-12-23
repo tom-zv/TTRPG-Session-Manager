@@ -1,5 +1,5 @@
 import type { InfiniteData, QueryClient, QueryFilters } from "@tanstack/react-query";
-import type { Item, ItemListResult, ItemMembersResult, ItemSummary } from "shared/domain/dnd5e/item.js";
+import type { Item, ItemListResult, ItemMembersResult, ItemRow, ItemSummary } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
 import { ITEM_KEYS, type ItemViewer } from "./itemKeys.js";
 import { SPELL_KEYS } from "./keys.js";
@@ -13,7 +13,7 @@ export type ItemMutationScope = {
   isCampaignCurrent?: () => boolean;
 };
 
-type IndexData = ItemListResult;
+type IndexData = ItemListResult<ItemRow>;
 type MembersData = InfiniteData<ItemMembersResult | null, number>;
 
 const itemToSummary = (item: Item): ItemSummary => ({
@@ -49,7 +49,7 @@ const itemToSummary = (item: Item): ItemSummary => ({
 export const reachesOtherCampaigns = (campaignIds: readonly number[] | null | undefined): boolean =>
   campaignIds === null || campaignIds === undefined || campaignIds.length > 1;
 
-const mapIndexes = (queryClient: QueryClient, viewer: ItemViewer, map: (page: ItemListResult) => ItemListResult) =>
+const mapIndexes = (queryClient: QueryClient, viewer: ItemViewer, map: (page: IndexData) => IndexData) =>
   queryClient.setQueriesData<IndexData>({ queryKey: ITEM_KEYS.indexes(viewer) }, old =>
     old ? map(old) : old);
 

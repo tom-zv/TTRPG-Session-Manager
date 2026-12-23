@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolConnection } from "mysql2/promise";
-import { isProtectedEffectField, localEffectCandidate, sourceProjection, type EffectChoice, type EffectEditInput, type EffectSuggestion } from "shared/DTO/effects/library.js";
+import {
+  isProtectedEffectField, localEffectCandidate, sourceProjection, toEffectRow,
+  type EffectChoice, type EffectEditInput, type EffectSourceKind, type EffectSuggestion,
+} from "shared/DTO/effects/library.js";
 import type { EffectPreset, EffectSource } from "shared/DTO/effects/types.js";
 import { validateCampaignsInput, type CompendiumCampaignsInput, type CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import { effectContext } from "shared/domain/dnd5e/effects/suggestions.js";
@@ -12,7 +15,7 @@ import entityModel from "../entities/dnd5e/dnd5eEntityModel.js";
 import { checkCampaigns } from "../compendiumScope.js";
 import * as model from "./effectModel.js";
 import { matches, matchSources, readSuggestionActor } from "./effectSuggestions.js";
-import { projectPreset, toLibraryEffect } from "./effectTransformer.js";
+import { effectOrigin, projectPreset, toLibraryEffect } from "./effectTransformer.js";
 
 /** Construct from the authenticated user. Unresolved sources stay private until
  * the caller supplies an access check against the current installation. */
@@ -78,6 +81,28 @@ export function listEffects(viewer: EffectAccess) {
     await checkAccess(db, viewer, false);
     const rows = await model.fetchEffects(db, viewer);
     return presentAll(db, viewer, rows);
+  });
+}
+
+/** The same effects as listEffects. A row shows nothing of the sources, so their access is not looked up. */
+export function listEffectRows(viewer: EffectAccess) {
+  return withReadSnapshot(dnd5ePool, async db => {
+    await checkAccess(db, viewer, false);
+    const rows = await model.fetchEffects(db, viewer);
+    return rows.map(row => toEffectRow({ id: row.id, origin: effectOrigin(row, viewer), preset: row.preset }));
+  });
+}
+
+/** The effects the viewer may see that link this record. */
+export function listLinkedEffects(viewer: EffectAccess, kind: EffectSourceKind, sourceId: number) {
+  return withReadSnapshot(dnd5ePool, async db => {
+    await checkAccess(db, viewer, false);
+    const candidate = localEffectCandidate(kind, sourceId);
+    const isSource = (link: { kind: EffectSourceKind; id: number } | null) => link?.kind === kind && link.id === sourceId;
+    // As for suggestions, a possible link only earns the scoped read. The projected links decide.
+    const rows = (await model.fetchEffects(db, viewer)).filter(row => row.metadata.sourceBindings?.some(isSource)
+      || row.preset.sources?.some(source => source.candidateId === candidate));
+    return (await presentAll(db, viewer, rows)).filter(effect => effect.sourceLinks?.some(isSource));
   });
 }
 

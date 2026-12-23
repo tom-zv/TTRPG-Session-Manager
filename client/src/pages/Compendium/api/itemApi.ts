@@ -12,6 +12,7 @@ import type {
   ItemOfficialResult,
   ItemRef,
   ItemResolveResult,
+  ItemRow,
   ItemVisibilityInput,
   ItemWriteResult,
 } from "shared/domain/dnd5e/item.js";
@@ -50,6 +51,11 @@ const withCampaign = (params: ItemListParams, campaignId: number | null): ItemLi
 export const ItemApi = {
   list(params: ItemListParams, campaignId: number | null, signal?: AbortSignal): Promise<ItemListResult> {
     return call(`${BASE}${itemListSearch(withCampaign(params, campaignId))}`, "Failed to load items", { signal });
+  },
+
+  /** The Compendium list. The picker needs more of each item and uses `list`. */
+  rows(params: ItemListParams, campaignId: number | null, signal?: AbortSignal): Promise<ItemListResult<ItemRow>> {
+    return call(`${BASE}/rows${itemListSearch(withCampaign(params, campaignId))}`, "Failed to load items", { signal });
   },
 
   /** The item, or null when it is not available to this viewer in the campaign (hidden, deleted, another campaign's or missing). */

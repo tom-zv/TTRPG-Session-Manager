@@ -13,6 +13,7 @@ import { ArrivalEditor } from "./ArrivalEditor.js";
 import { MoveToReserves } from "./MoveToReserves.js";
 import { arrivedText, doubtText, labelIn, visibilityText } from "./placement.js";
 import { hpText, Moved, TurnRow } from "./ReserveParts.js";
+import { ReserveLinkContext } from "./reserveLink.js";
 import styles from "./Reserves.module.css";
 
 export interface PlacementProps {
@@ -36,12 +37,18 @@ export function Reserves({ encounter, apply, facts, disabled = false }: Placemen
   const board = useMemo(() => readBoard(encounter, facts), [encounter, facts]);
   const { state } = board;
   const live = state.phase === "running";
-  const [editing, setEditing] = useState<Editing>();
+  // A reminder opens the entry it names, on whoever of it still waits.
+  const link = useContext(ReserveLinkContext)?.opened;
+  const [editing, setEditing] = useState<Editing | undefined>(() => {
+    const index = link ? reserveEntries(state).findIndex(entry => entry.members.some(row => link.memberIds.includes(row.instanceId))) : -1;
+    const entry = reserveEntries(state)[index];
+    return link && entry && { entry, index, name: "", attempt: 0, picks: link.memberIds };
+  });
   const [finished, setFinished] = useState<Finished>();
   const [told, setTold] = useState<string>();
   const [returning, setReturning] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const focusOn = useRef<string>(undefined);
+  const focusOn = useRef<string | undefined>(editing && `[data-entry="${editing.entry.id}"]`);
   useEffect(() => {
     if (!focusOn.current) return;
     root.current?.querySelector<HTMLElement>(focusOn.current)?.focus({ preventScroll: true });
@@ -122,7 +129,8 @@ export function Reserves({ encounter, apply, facts, disabled = false }: Placemen
           setReturning(true);
           focusOn.current = "header button";
         }}>Move to reserves…</button>}
-        <span>{live ? "Outside the turn order" : "Off the opening roster"}</span>
+        <span>{link ? "The reminder and the turn stay as they are." : live ? "Outside the turn order" : "Off the opening roster"}</span>
+        {link && <button type="button" onClick={close}>{link.back}</button>}
       </div>
     </>}
   </div>;

@@ -19,6 +19,10 @@ describe("PC catalog class rules", () => {
     }
     expect(validatePcCatalogOption(option({ armorFormulas: [monk, monk] }))).toMatchObject({ ok: false });
     expect(validatePcCatalogOption(option({ hitPointBonus: { by: "level", amount: -1 } }))).toMatchObject({ ok: false });
+    // A Tortle stored before its definition was corrected can still be edited.
+    const tortle = { id: "formula:tortle", label: "Natural Armor (Tortle)", base: 17, abilities: [], shield: "allowed" };
+    expect(validatePcCatalogOption(option({ armorFormulas: [{ ...tortle, armor: "cannotWear" }] }))).toMatchObject({ ok: true });
+    expect(validatePcCatalogOption(option({ armorFormulas: [{ ...tortle, armor: "none" }] }))).toMatchObject({ ok: false });
     expect(validatePcCatalogOption(option({ armorBonus: { when: "shield", amount: 1 } }))).toMatchObject({ ok: false });
   });
 
@@ -138,7 +142,7 @@ describe("catalog effect limits and packages", () => {
     const valid = (terms: unknown, fields = {}, mode = "innate") => validatePcCatalogOption(option({
       spellGroups: [group], spellSuggestions: [{ ...spell, mode, spellGrant: { groupId: group.id, terms, withSlot: false, ...fields } }],
     })).ok;
-    for (const terms of [resource, limited, { kind: "ritual" }, { kind: "chain" }]) expect(valid(terms)).toBe(true);
+    for (const terms of [resource, limited, { kind: "ritual" }, { kind: "chain" }, { kind: "atWill" }]) expect(valid(terms)).toBe(true);
     expect(valid({ ...limited, capacity: { kind: "proficiency" } }, { withSlot: true }, "prepared")).toBe(true);
     for (const terms of [
       { ...resource, amount: 0 }, { ...resource, amount: 1.5 }, { ...resource, resourceKey: "ki" },
@@ -150,6 +154,30 @@ describe("catalog effect limits and packages", () => {
     expect(valid(limited, {}, "expanded")).toBe(false);
     expect(valid(resource, { withSlot: true })).toBe(false);
     expect(valid({ kind: "ritual" }, {}, "prepared")).toBe(false);
+    expect(valid(limited, { castLevel: 2 })).toBe(true);
+    // A Pact Magic slot goes with a use of the spell's own, and only that.
+    const pact = { kind: "pactSlot" };
+    expect(valid(pact, { daily: { ...daily, per: "spell" } })).toBe(true);
+    for (const fields of [{}, { daily }, { daily: { ...daily, per: "spell" }, withSlot: true }]) expect(valid(pact, fields)).toBe(false);
+    // Only a class's resource may follow a class without a level.
+    expect([resource, limited].map(terms => valid(terms, { levelBasis: "classLevel" }))).toEqual([true, false]);
+    for (const castLevel of [0, 10, 1.5]) expect(valid(limited, { castLevel })).toBe(false);
+  });
+
+  test("a package casts with one casting ability of its branch, or with the option's own unbranched single increase", () => {
+    const values = [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }];
+    const branch = { groupId: "path", alternativeId: "a" };
+    const valid = (choice: object, own: object = {}) => validatePcCatalogOption({
+      ...option({ groups: [{ id: "path", label: "Path", alternatives: [alternative, { id: "b", label: "B" }] }], spellGroups: [{ id: "rites", label: "Rites", abilityChoiceKey: "raise", ...own }] }),
+      choices: [{ kind: "ability", key: "raise", label: "Raise", count: 1, values, ...choice }],
+    }).ok;
+    expect(valid({ amount: 1 })).toBe(true);
+    expect(valid({ amount: 1 }, { branch })).toBe(true);
+    expect(valid({ context: "spellcasting" })).toBe(true);
+    expect(valid({ context: "spellcasting" }, { branch })).toBe(false);
+    expect(valid({ amount: 1, branch }, { branch })).toBe(false);
+    expect(valid({ amount: 1, count: 2 })).toBe(false);
+    expect(valid({ amount: 1 }, { ability: "cha" })).toBe(false);
   });
 
   test("fixed spells and picks sharing a bucket agree on capacity and recovery", () => {
@@ -209,6 +237,12 @@ describe("catalog effect limits and packages", () => {
     ["a negative book count", { spellcasting: { ...spellcasting, bookByLevel: [6, -1] } }],
     ["a missing book table", { spellcasting: { ...spellcasting, allowLowerBookLevels: true } }],
     ["a fixed and relative speed together", { speeds: { fly: 30 }, walkingSpeeds: [{ mode: "fly" }] }],
+    ["an armor rule on a speed it does not give", { speeds: { walk: 30 }, speedRestrictions: [{ mode: "fly", restriction: "noHeavyArmor" }] }],
+    ["a bonus naming one speed twice", { speedBonus: { amount: 10, modes: ["walk", "walk"] } }],
+    ["a weapon rule nobody knows", { weaponRules: ["parry"] }],
+    ["a weapon rule named twice", { weaponRules: ["monk2024", "monk2024"] }],
+    ["an unarmed rule nobody knows", { unarmedRules: ["kick"] }],
+    ["an unarmed rule named twice", { unarmedRules: ["bite6", "bite6"] }],
     ["an overlong movement table", { unarmoredMovementByLevel: Array<number>(21).fill(10) }],
     ["a spell with an equipment pack", { spellSuggestions: [{ name: "Light", source: "TST", pack: 0 }] }],
     ["a duplicated grant ID", { defenses: ["fire", "cold"].map(value => ({ category: "resistances", value, grantId: "element" })) }],

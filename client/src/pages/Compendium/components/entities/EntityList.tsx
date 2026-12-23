@@ -37,7 +37,7 @@ const renderEntityRow = (entity: DnD5eEntitySummary, partyIds: ReadonlySet<numbe
     <span className={browserStyles.rowMeta}>
       {entity.cr && <span>CR {entity.cr}</span>}
       <span>{[capitalize(entity.size), entity.creatureType].filter(Boolean).join(" ")}</span>
-      <span className={styles.rowHp}>{entity.hp} HP</span>
+      <span className={styles.rowHp}>{entity.hpByRule ? "—" : entity.hp} HP</span>
     </span>
   </>
 );

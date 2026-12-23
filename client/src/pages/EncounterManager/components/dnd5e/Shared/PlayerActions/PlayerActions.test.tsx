@@ -654,6 +654,30 @@ test.each([true, false])("a temporary HP grant never turns into ordinary healing
   ]]);
 });
 
+const PRIVATE = { type: "schedule", values: { type: "create", id: 1, plan: { text: "ZZ gate", round: 2, repeat: false, count: 20, side: "end" } } };
+
+test.each([true, false])("temporary HP typed before a private GM edit is sent as it stands, and a hit in between still asks for a look (phone %s)", async phone => {
+  const user = await board(phone);
+  await start(user, "Seren", "Heal");
+  await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Temporary HP" }), { target: { value: "4" } });
+  const form = screen.getByRole("form", { name: "Temporary HP" }).textContent;
+  deliver(42, PRIVATE);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(screen.getByRole("form", { name: "Temporary HP" }).textContent).toBe(form);
+  await apply(user);
+  expect(requests()).toMatchObject([{ baseVersion: 42, requestedEvents: [{ type: "setTempHp", values: { tempHp: 4 } }] }]);
+
+  await start(user, "Seren", "Heal");
+  await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Temporary HP" }), { target: { value: "5" } });
+  deliver(43, { type: "damage", values: { targetId: GOBLIN, amount: 1, source: { kind: "unknown" } } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await apply(user);
+  expect(await screen.findByText(/Action failed. Review before retrying./)).toBeVisible();
+  expect(requests()).toHaveLength(1);
+});
+
 test("a temporary HP grant stays a grant when its character stops being a target the player can correct", async () => {
   const user = await board(false);
   await start(user, "Seren", "Heal");

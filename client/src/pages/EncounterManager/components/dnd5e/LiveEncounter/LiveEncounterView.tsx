@@ -16,6 +16,10 @@ import { TurnDock } from "./TurnDock.js";
 import { Overview } from "./Console/Overview.js";
 import { SaveGrid } from "./Console/SaveGrid.js";
 import { Pending } from "./Console/Pending.js";
+import { TurnReview } from "./Console/TurnReview.js";
+import { ReminderCue } from "./Console/ReminderCue.js";
+import { Schedule } from "./Console/Schedule.js";
+import { NotesMark, ScheduleMark } from "./Console/DraftMarks.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { Console } from "./Console/Console.js";
 import { EncounterNotes } from "./Console/EncounterNotes.js";
@@ -222,8 +226,14 @@ const DesktopEncounter = ({ controller, visitName }: {
     <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
       campaignId={campaignId} encounterId={encounterId} isGm={gmBoard}
       reveal={controller.activityRequest}
+      review={controller.turnReview && { node: <TurnReview review={controller.turnReview} next={controller.nextEntityName ?? "the next turn"} />, close: controller.turnReview.close }}
+      cue={gmBoard && isRunning && encounter ? openPending => controller.reminderNotice && <ReminderCue key={controller.reminderNotice.key} encounter={encounter}
+        notice={controller.reminderNotice} dismiss={controller.dismissReminders} open={openPending} /> : undefined}
+      pendingSeen={controller.dismissReminders}
+      marks={gmBoard ? { Schedule: <ScheduleMark userId={currentUser.id} encounterId={encounterId} />,
+        Notes: <NotesMark userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} /> } : undefined}
       show={found?.place === "reserve" ? { tab: "Reserves", count: found.count } : found?.place === "grave" ? { tab: "Grave", count: found.count } : undefined}
-      pendingCount={isRunning ? controller.saves.rows.length : 0}
+      pendingCount={isRunning ? controller.saves.rows.length + controller.dueReminders.length : 0}
       toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
         onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}><FiMaximize aria-hidden="true" />{focusMode ? "Exit focus" : "Focus"}</button>}
       counts={{
@@ -250,9 +260,11 @@ const DesktopEncounter = ({ controller, visitName }: {
         Notes: gmBoard && (isWritable || canReset) && <EncounterNotes
           userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
         ...(isRunning && isWritable ? {
-          Pending: controller.saves.rows.length > 0 && <Pending controller={controller} />,
+          Pending: (gmBoard || controller.saves.rows.length > 0) && <Pending controller={controller} />,
           Effects: gmBoard && <Overview controller={controller} />,
         } : {}),
+        Schedule: gmBoard && isRunning && !isHistory && encounter && <Schedule encounter={encounter} userId={currentUser.id} disabled={!isWritable}
+          send={controller.changeSchedule} />,
         // It stays open and read-only while the board cannot be changed, so a draft outlives a short disconnect.
         Reserves: gmBoard && isRunning && !isHistory && actions && encounter && <Reserves encounter={encounter} disabled={!isWritable}
           apply={(version, command) => actions.roster.apply(version, command)} />,
@@ -320,7 +332,7 @@ const DesktopEncounter = ({ controller, visitName }: {
                   ? "Error Loading Encounter"
                   : "Loading Encounter...")}
             </h1>
-            {prepShown && <PrepRename key={encounterId} encounterId={encounterId} name={name ?? ""}
+            {prepShown && <PrepRename key={encounterId} campaignId={campaignId} encounterId={encounterId} name={name ?? ""}
               disabled={!canMutate || isBootstrapping || addingParty} onRenamed={next => setRenamed({ id: encounterId, name: next })} />}
             {prepShown && <span className={styles.prepChip}><FiLock aria-hidden="true" /> Preparation · GM only</span>}
             {players && players.id !== encounterId && (
@@ -461,6 +473,7 @@ const DesktopEncounter = ({ controller, visitName }: {
               <PrepWorkspace key={`${controller.boardScope}/${encounterId}`} encounter={encounter} name={name ?? ""} actions={actions}
                 userId={currentUser.id} campaignId={campaignId} editable={canMutate && !isBootstrapping} addingParty={addingParty}
                 additions={additions} unanswered={lastSendUnconfirmed}
+                changeSchedule={controller.changeSchedule}
                 showReserves={found?.place === "reserve" ? found.count : undefined}
                 addCombatants={openPicker} canAdd={canMutate} librarySlot={setLibrarySlot} banner={partyNotices}
                 playersSee={controller.selection?.status === "selected"

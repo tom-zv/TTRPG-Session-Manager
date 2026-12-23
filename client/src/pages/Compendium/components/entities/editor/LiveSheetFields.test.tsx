@@ -63,7 +63,11 @@ const warded = template(17, "Warded Goblin", {
     { conditionName: "Dazed (magical)" },
   ],
 });
-const CATALOG = [goblin, mara, skyGoblin, seer, warded];
+const spirit = template(18, "Spirit", {
+  ac: 10, hp: 1, hpFormula: "40 + 10 for each spell level above 4",
+  printedDetails: { ac: "11 + the spell's level", hp: "40 + 10 for each spell level above 4" },
+});
+const CATALOG = [goblin, mara, skyGoblin, seer, warded, spirit];
 const gm = testUser({ id: 1, username: "gm", isGm: true });
 
 function serveCatalog({ rejectPut, holdPut }: { rejectPut?: EntityWriteIssue[]; holdPut?: Promise<void> } = {}) {
@@ -131,6 +135,23 @@ describe("live presentation (a mouse on a wide pane)", () => {
   beforeEach(() => {
     installLayoutApis();
     installMatchMedia(1500, { pointer: "fine" });
+  });
+
+  test("a printed line stands beside its live number until that changes, and a rule already in the formula field is not repeated", async () => {
+    const user = userEvent.setup();
+    serveCatalog();
+    renderSheet(spirit.templateId);
+    const sheet = await startEditing(user, "Spirit");
+
+    expect(sheet.getByText("11 + the spell's level")).toBeVisible();
+    expect(sheet.getByRole("textbox", { name: "Hit point formula" })).toHaveValue("40 + 10 for each spell level above 4");
+    expect(sheet.queryByTitle("As printed. Changing the number removes it", { exact: true })?.textContent).toBe(" 11 + the spell's level");
+
+    await retype(user, sheet.getByRole("textbox", { name: "Armor Class" }), "15");
+    await user.keyboard("{Enter}");
+    expect(sheet.queryByText("11 + the spell's level")).not.toBeInTheDocument();
+    await user.click(toolbar().getByRole("button", { name: "Undo" }));
+    expect(sheet.getByText("11 + the spell's level")).toBeVisible();
   });
 
   test("an invalid AC keeps its text and message and holds Save; Escape reverts it, and a valid AC saves", async () => {

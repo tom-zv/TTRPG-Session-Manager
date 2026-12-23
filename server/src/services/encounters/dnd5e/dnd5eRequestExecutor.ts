@@ -15,6 +15,7 @@ import { randomInt } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { placementRefusalText, resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { advanceTurn, currentSlot, extraSlotId, scheduledSuccessor } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { changeSchedule, dueReminders, passedReminders, samePlan, scheduleClock, scheduleOf, scheduleRefusalText, type ReminderAnswer } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
@@ -28,6 +29,7 @@ import type { PreparedDamage } from "./damageRequest.js";
 import { prepareReviewedDamage } from "./prepareReviewedDamage.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
+import { isPrivateRestore } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { rosterBefore } from "./history/boardAt.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEncounterEvent, isEntityEvent, type TurnAdvance } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -57,7 +59,7 @@ export function isCombatRecordingEvent(event: DnD5eEncounterEvent) {
         event.type === "setDeathSaves" || event.type === "restoreFromGrave";
 }
 
-function validateHpBatch(events: DnD5eEncounterEvent[], version: number, baseVersion?: number) {
+function validateHpBatch(events: DnD5eEncounterEvent[]) {
     const type = events[0]?.type;
     if (type !== "damage" && type !== "heal" && type !== "setTempHp") return;
     // Mixed commands are ordered sequences and may revisit a target, e.g. damage followed by healing.
@@ -69,13 +71,12 @@ function validateHpBatch(events: DnD5eEncounterEvent[], version: number, baseVer
     if (events.length > 500 || targets.size !== events.length) {
         throw new Error("Choose up to 500 distinct HP targets");
     }
-    if (type === "setTempHp" && (events.length > 1 || baseVersion !== undefined) && baseVersion !== version) {
-        throw new Error("The encounter changed. Review the targets and try again.");
-    }
 }
 
-function changedIds<T extends number | { id: number }>(before: T[], after: T[]) {
-    const id = (row: T) => typeof row === "number" ? row : row.id;
+type IdOf<T> = T extends { id: infer K } ? K : T;
+
+export function changedIds<T extends number | string | { id: number | string }>(before: T[], after: T[]) {
+    const id = (row: T) => (typeof row === "object" ? row.id : row) as IdOf<T>;
     const old = new Map(before.map(row => [id(row), row]));
     const next = new Map(after.map(row => [id(row), row]));
     return [...new Set([...old.keys(), ...next.keys()])].filter(key => !isDeepStrictEqual(old.get(key), next.get(key)));
@@ -221,9 +222,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
 
     /** Check the request against the queued board before loading profiles or expanding events. */
     protected async prepareEvents(events: DnD5eEncounterEvent[], user: UserDB, baseVersion?: number): Promise<void> {
-        validateHpBatch(events, this.state.version, baseVersion);
+        validateHpBatch(events);
+        if (events.every(event => event.type === "setTempHp") && (events.length > 1 || baseVersion !== undefined) && !await this.unchangedSince(baseVersion)) {
+            throw new Error("The encounter changed. Review the targets and try again.");
+        }
         // A mark carries no turn identity. One sent before a turn began must not spend the reaction that turn just refreshed.
-        if (events.some(event => event.type === "setReactionUsed") && baseVersion !== this.state.version) {
+        if (events.some(event => event.type === "setReactionUsed") && !await this.unchangedSince(baseVersion)) {
             throw new Error("The encounter changed. Review the board and mark the reaction again.");
         }
         // A change can share an older board within a fight. After Reset and Start the same IDs
@@ -245,7 +249,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             // then reuse that revision number, so absolute edits need both guards.
             if (("applicationId" in command || command.type === "endConcentration" ||
                 command.type === "stand" || command.type === "exhaustion" || command.type === "resolve" ||
-                ("concentration" in command && command.concentration === "replace" && !replaces)) && baseVersion !== this.state.version) {
+                ("concentration" in command && command.concentration === "replace" && !replaces)) && !await this.unchangedSince(baseVersion)) {
                 throw new Error("Review the current effect before replacing or ending it");
             }
             // The choice is consent to end one particular concentration, so it names it by IDs.
@@ -415,7 +419,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const next = advanceTurn(board, turnRunId(this.state.id, run?.runId ?? null), token);
             if (!next || !isDeepStrictEqual(controllers, access.controllers) ||
                 baseVersion === undefined || !Number.isSafeInteger(baseVersion) || baseVersion < 0 || baseVersion > board.version ||
-                (pendingIds.length && baseVersion !== board.version)) {
+                (pendingIds.length && !await this.unchangedSince(baseVersion))) {
                 throw new Error("Turn changed. Refresh the encounter and try again.");
             }
             // Deployment, a burial or a new score can replace the scheduled successor without changing
@@ -431,6 +435,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 const shown = intervening && rosterBefore(board, intervening);
                 if (!shown || scheduledSuccessor(shown)?.id !== scheduledSuccessor(board)?.id) {
                     throw new Error("The next turn changed. Refresh the encounter and try again.");
+                }
+            }
+            // Whatever the GM settles or puts off must be exactly what this advance passes.
+            if (this.isGm) {
+                const due = passedReminders(scheduleOf(board), scheduleClock(board), scheduleClock(next.state));
+                const answers = this.reminderAnswers(advancing.values);
+                if (answers.length !== due.length || due.some((item, index) => !samePlan(answers[index], item))) {
+                    throw new Error("The reminders for this turn changed. Review them before advancing.");
                 }
             }
             this.turn = { eligible: access.eligible, state: next.state,
@@ -498,7 +510,19 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     protected applyValidatedEvent(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
         this.assertAllowedInPhase(requested);
         const opening = this.state.phase === "setup" ? { ...rosterState(this.state) } : undefined;
+        const clock = scheduleClock(this.state);
         const applied = this.applyRequested(requested);
+        // Whatever began a turn, what it passed is recorded with it. A correction puts back what was recorded.
+        if (requested.type !== "history") {
+            const passed = passedReminders(scheduleOf(this.state), clock, scheduleClock(this.state));
+            const answers = requested.type === "advanceTurn" ? this.reminderAnswers(requested.values) : [];
+            if (passed.length) {
+                const event: DnD5eEncounterEvent = { type: "remindersDue",
+                    values: { due: dueReminders(this.state, passed, answers) } };
+                this.applyEvent(event);
+                applied.push(event);
+            }
+        }
         // A total typed in preparation is saved with its place. A manual order is already the GM's own.
         const order = opening && !(requested.type === "roster" && requested.values.command.type === "order") &&
             openingPlacement(opening, rosterState(this.state), this.profiles);
@@ -508,6 +532,24 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             applied.push(event);
         }
         return applied;
+    }
+
+    /** Whether every version since then touched the GM's private schedule alone. A player who is not told about it
+     * must not be refused over it either. */
+    private async unchangedSince(version: number | undefined) {
+        const passed = this.state.version - (version ?? NaN);
+        if (version === undefined || passed === 0) return passed === 0;
+        if (!(passed > 0 && passed <= (this.state.schedule?.edits ?? 0)) || !this.transaction) return false;
+        const run = await this.actionStore?.currentRun(this.state.id, this.transaction);
+        const since = run ? await actionModel.listAfter(run, version, this.transaction) : [];
+        // A version this run has no record of may have been anything.
+        return since.length === passed && since.every(({ appliedEvents }) => appliedEvents.length > 0 &&
+            appliedEvents.every(event => event.type === "schedule" || (event.type === "restoreCombat" && isPrivateRestore(event.values))));
+    }
+
+    /** A player's request says nothing about reminders and is never refused over one. */
+    private reminderAnswers({ reminders = [] }: TurnAdvance): ReminderAnswer[] {
+        return this.isGm ? reminders : [];
     }
 
     private applyRequested(requested: DnD5eEncounterEvent): DnD5eEncounterEvent[] {
@@ -527,6 +569,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             const applied: DnD5eEncounterEvent[] = [{ type: "nextTurn", values: {} }];
             this.applyEffects(this.turn.effects, applied);
             return applied;
+        }
+        if (requested.type === "schedule") {
+            const next = changeSchedule(this.state, requested.values);
+            if ("refusal" in next) throw new Error(scheduleRefusalText[next.refusal]);
+            this.applyEvent(requested);
+            return [requested];
         }
         if (requested.type === "history") {
             if (!this.reversal) throw new Error("Missing history preview");

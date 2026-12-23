@@ -13,6 +13,9 @@ router.use(userAuth());
 // GET /items - One page of summaries with total and filter choices (query: ItemListParams)
 router.get("/", itemController.listItems);
 
+// GET /items/rows - The same list as the Compendium shows it, one ItemRow per item (query: ItemListParams)
+router.get("/rows", itemController.listItemRows);
+
 // POST /items/resolve - Resolve a batch of item references (body: ItemResolveRequest)
 router.post("/resolve", itemController.resolveItems);
 

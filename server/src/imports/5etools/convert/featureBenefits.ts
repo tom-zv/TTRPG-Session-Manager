@@ -17,7 +17,7 @@ export type FixedTraining = Pick<PcCatalogProficiency, "kind" | "value" | "label
 /** Where a pick takes its values: a list of the option's edition, any skill, or a printed list. */
 export type PickPool =
   | "anyArtisansTool" | "anyGamingSet" | "anyTool" | "anyLanguage" | "anySkill"
-  | { skills: readonly string[] } | { saves: readonly PcAbility[] } | { languages: readonly string[] };
+  | { skills: readonly string[] } | { saves: readonly PcAbility[] } | { languages: readonly string[] } | { resistances: readonly string[] };
 
 export interface FeaturePick {
   key: string;
@@ -43,6 +43,23 @@ export interface FeatureBenefit {
   defenses?: ReadonlyArray<{ category: PcCatalogDefense; value: string; conditionNote?: string }>;
   /** A permanent sense: a range of its own, or one added to what the character has. */
   senses?: ReadonlyArray<Omit<NonNullable<PcCatalogMetadata["senseEffects"]>[number], "grantId">>;
+  /**
+   * An answer other rules text refers to, which gives nothing of its own (a dragon type). An alternative has to hold
+   * something to be offered, so each repeats the record's fixed training, which the record gives whatever the answer.
+   */
+  saved?: { id: string; label: string; alternatives: readonly string[] };
+  /** A permanent speed of its own, in feet. */
+  speeds?: Readonly<Record<string, number>>;
+  /** A permanent speed equal to the walking speed. */
+  walking?: ReadonlyArray<"climb" | "swim">;
+  /** A permanent bonus to speeds the character has. */
+  speedBonus?: NonNullable<PcCatalogMetadata["speedBonus"]>;
+  /** Rules for the attacks of equipped weapons. */
+  weaponRules?: NonNullable<PcCatalogMetadata["weaponRules"]>;
+  /** Unarmed strikes and natural attacks. */
+  unarmedRules?: NonNullable<PcCatalogMetadata["unarmedRules"]>;
+  /** "One extra cantrip" from this class's spell list, on top of what the class table gives. */
+  extraCantrip?: "Cleric" | "Druid";
   /** The number of items the character can attune to: a limit, never an addition. */
   attunementLimit?: number;
 }
@@ -123,6 +140,9 @@ const unaffected = (...values: string[]) => defenses("conditionImmunities", valu
 const traits = (...entries: Defense[][]): FeatureBenefit => ({ defenses: entries.flat() });
 const sense = (name: Sense["sense"], distance: number, mode: Sense["mode"] = "absolute"): Sense => ({ sense: name, mode, distance });
 const senses = (...entries: Sense[]): FeatureBenefit => ({ senses: entries });
+const faster = (amount: number, when?: "noHeavyArmor"): FeatureBenefit => ({ speedBonus: { amount, modes: ["walk"], ...(when ? { when } : {}) } });
+const unarmed = (...unarmedRules: NonNullable<FeatureBenefit["unarmedRules"]>): FeatureBenefit => ({ unarmedRules });
+const asWalking = (...walking: ("climb" | "swim")[]): FeatureBenefit => ({ walking });
 const PHYSICAL = ["bludgeoning", "piercing", "slashing"];
 const NONMAGICAL = "From nonmagical attacks";
 const CONSCIOUS = "While conscious";
@@ -137,13 +157,13 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa": artisanTools(tool("Smith's Tools", "XPHB")),
   "subclassFeature:tools of the trade|artificer|efa|artillerist|efa|3|efa": { ...artisanTools(WOODCARVER), fixed: [...MARTIAL_RANGED, WOODCARVER] },
   "subclassFeature:tools of the trade|artificer|efa|battle smith|efa|3|efa": artisanTools(tool("Smith's Tools", "XPHB")),
-  "subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa": { fixed: [MARTIAL] },
+  "subclassFeature:battle ready|artificer|efa|battle smith|efa|3|efa": { fixed: [MARTIAL], weaponRules: ["magicIntelligence"] },
   "subclassFeature:tools of the trade|artificer|efa|cartographer|efa|3|efa": artisanTools(tool("Calligrapher's Supplies", "XPHB"), tool("Cartographer's Tools", "XPHB")),
   "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": artisanTools(tool("Alchemist's Supplies", "XPHB")),
   "subclassFeature:tool proficiency|artificer|tce|alchemist|tce|3|tce": artisanTools(tool("Alchemist's Supplies", "PHB")),
   "subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce": artisanTools(tool("Smith's Tools", "PHB")),
   "subclassFeature:tool proficiency|artificer|tce|artillerist|tce|3|tce": artisanTools(tool("Woodcarver's Tools", "PHB")),
-  "subclassFeature:battle ready|artificer|tce|battle smith|tce|3|tce": { fixed: [MARTIAL] },
+  "subclassFeature:battle ready|artificer|tce|battle smith|tce|3|tce": { fixed: [MARTIAL], weaponRules: ["magicIntelligence"] },
   "subclassFeature:tool proficiency|artificer|tce|battle smith|tce|3|tce": artisanTools(tool("Smith's Tools", "PHB")),
 
   // XPHB adds a skill from the Fighter's level-1 list; PHB gives the tool alone.
@@ -278,7 +298,16 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   },
   "classFeature:sharp mind|expert sidekick|tce|18|tce": { picks: [savePick(["int", "wis", "cha"], true)] },
 
-  "subclassFeature:dragon ancestor|sorcerer|phb|draconic|phb|1|phb": grant(language("Draconic")),
+  "subclassFeature:dragon ancestor|sorcerer|phb|draconic|phb|1|phb": {
+    ...grant(language("Draconic")),
+    // PHB p102, the Draconic Ancestry table. Elemental Affinity at 6 uses the damage type of this answer.
+    saved: { id: "dragon-ancestor", label: "Choose a dragon type", alternatives: ["Black (acid)", "Blue (lightning)", "Brass (fire)", "Bronze (lightning)", "Copper (acid)",
+      "Gold (fire)", "Green (poison)", "Red (fire)", "Silver (cold)", "White (cold)"] },
+  },
+  // XPHB p148.
+  "subclassFeature:elemental affinity|sorcerer|xphb|draconic|xphb|6|xphb": {
+    picks: [pick("resistance-1", "Choose a damage type to resist", [{ resistances: ["acid", "cold", "fire", "lightning", "poison"] }])],
+  },
   "subclassFeature:wind speaker|sorcerer|phb|storm|xge|1|xge": grant(language("Primordial")),
   "subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge": grant(MEDIUM, SHIELD, MARTIAL),
   // The record's own skill pick stays with the text reader.
@@ -325,7 +354,7 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:power of shadow|sorcerer|xphb|shadow|rhw|3|rhw": senses(sense("darkvision", 120), sense("blindsight", 10)),
   "subclassFeature:eyes of the dark|sorcerer|phb|shadow|xge|1|xge": senses(sense("darkvision", 120)),
   "subclassFeature:heart of the storm|sorcerer|phb|storm|xge|6|xge": traits(resist("lightning", "thunder")),
-  "subclassFeature:wind soul|sorcerer|phb|storm|xge|18|xge": traits(immune("lightning", "thunder")),
+  "subclassFeature:wind soul|sorcerer|phb|storm|xge|18|xge": { ...traits(immune("lightning", "thunder")), speeds: { fly: 60 } },
   "subclassFeature:fire in the veins|sorcerer|phb|pyromancer (psk)|psk|6|psk": traits(resist("fire")),
   "subclassFeature:fiery soul|sorcerer|phb|pyromancer (psk)|psk|18|psk": traits(immune("fire")),
   "subclassFeature:oceanic soul|warlock|phb|fathomless|tce|6|tce": traits(resist("cold")),
@@ -340,9 +369,94 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:inured to undeath|wizard|phb|necromancy|phb|10|phb": traits(resist("necrotic")),
   "species:grimlock|dmg": traits(unaffected("blinded")),
 
-  // ─── Records a player picks: a Primal Order role and the Storm Herald's environments ──
+  // ─── Records a player picks: the Divine and Primal Order roles and the Storm Herald's environments ──
+  // Their Wisdom bonus to two Intelligence skills stays text: a character has no bonus of that kind to hold it.
+  "classFeature:thaumaturge|cleric|xphb|1|xphb": { extraCantrip: "Cleric" },
+  "classFeature:magician|druid|xphb|1|xphb": { extraCantrip: "Druid" },
   "classFeature:warden|druid|xphb|1|xphb": grant(MARTIAL, MEDIUM),
   "subclassFeature:desert|barbarian|phb|storm herald|xge|6|xge": traits(resist("fire")),
-  "subclassFeature:sea|barbarian|phb|storm herald|xge|6|xge": traits(resist("lightning")),
+  "subclassFeature:sea|barbarian|phb|storm herald|xge|6|xge": { ...traits(resist("lightning")), speeds: { swim: 30 } },
   "subclassFeature:tundra|barbarian|phb|storm herald|xge|6|xge": traits(resist("cold")),
+
+  // ─── Permanent speeds and bonuses to speed (C7e) ───────────────────────────────────────
+  // The WoW Shaman refers to the XPHB Fast Movement, its Hunter and Demon Hunter to the XPHB Roving. A bonus for a turn,
+  // a rage, a form or an armor model stays text.
+  "classFeature:fast movement|barbarian|xphb|5|xphb": faster(10, "noHeavyArmor"),
+  "classFeature:fast movement|barbarian|phb|5|phb": faster(10, "noHeavyArmor"),
+  "classFeature:roving|ranger|xphb|6|xphb": { ...faster(10, "noHeavyArmor"), ...asWalking("climb", "swim") },
+  "classFeature:deft explorer improvement|ranger|phb|6|tce": { ...faster(5), ...asWalking("climb", "swim") },
+  "subclassFeature:aura of alacrity|paladin|phb|glory|tce|7|tce": faster(10),
+  "subclassFeature:aura of alacrity|paladin|xphb|glory|xphb|7|xphb": faster(10),
+  // XGE p47: "If you have a climbing or swimming speed, this increase applies to that speed as well."
+  "subclassFeature:superior mobility|rogue|phb|scout|xge|9|xge": { speedBonus: { amount: 10, modes: ["walk", "climb", "swim"] } },
+  "subclassFeature:aquatic affinity|druid|xphb|sea|xphb|6|xphb": asWalking("swim"),
+  "subclassFeature:second-story work|rogue|xphb|thief|xphb|3|xphb": asWalking("climb"),
+  "subclassFeature:gift of the sea|warlock|phb|fathomless|tce|1|tce": { speeds: { swim: 40 } },
+  "optionalFeature:gift of the depths|xphb": asWalking("swim"),
+  "optionalFeature:gift of the depths|xge": asWalking("swim"),
+  "lineage:ixalan|goblin|psz|psx": { speeds: { climb: 25 } },
+  "feat:athlete|xphb": asWalking("climb"),
+  "feat:child of the sea|wow": asWalking("swim"),
+  "feat:boon of speed|xphb": faster(30),
+  "feat:mark of passage|efa": faster(5),
+  "feat:mobile|phb": faster(10),
+  "feat:speedy|xphb": faster(10),
+  "feat:squat nimbleness|xge": faster(5),
+  "feat:transmuted anatomy|au": faster(5),
+
+  // ─── Rules for the attacks of equipped weapons (C7d) ─────────────────────────────────────
+  // XPHB Martial Arts prints the Monk weapons and the conditions, and names Dexterous Attacks for the Dexterity: a character
+  // can hold either record alone.
+  "classFeature:martial arts|monk|xphb|1|xphb": { weaponRules: ["monk2024"], unarmedRules: ["monk2024"] },
+  "classFeature:dexterous attacks|monk|xphb|1|xphb": { weaponRules: ["monk2024"] },
+  "classFeature:martial arts|monk|phb|1|phb": { weaponRules: ["monk2014"], unarmedRules: ["monk2014"] },
+  "feat:revenant blade|erlw": { weaponRules: ["revenantBlade"] },
+  // Two printings of a style share a rule, so a character with both has it once.
+  "feat:archery|xphb": { weaponRules: ["archery"] },
+  "optionalFeature:archery|phb": { weaponRules: ["archery"] },
+  "feat:dueling|xphb": { weaponRules: ["dueling"] },
+  "optionalFeature:dueling|phb": { weaponRules: ["dueling"] },
+  "feat:thrown weapon fighting|xphb": { weaponRules: ["thrownWeapon"] },
+  "optionalFeature:thrown weapon fighting|tce": { weaponRules: ["thrownWeapon"] },
+  "subclassFeature:aura of hate|paladin|phb|oathbreaker|dmg|7|dmg": { weaponRules: ["auraOfHate"] },
+
+  // ─── Unarmed strikes and natural attacks (C7d) ───────────────────────────────────────────
+  "classFeature:martial arts die|monk|xphb|1|xphb": unarmed("monk2024"),
+  "subclassFeature:bardic damage|bard|xphb|dance|xphb|3|xphb": unarmed("bardicDamage"),
+  "feat:unarmed fighting|xphb": unarmed("unarmedFighting"),
+  "optionalFeature:unarmed fighting|tce": unarmed("unarmedFighting"),
+  "feat:tavern brawler|xphb": unarmed("tavernBrawler"),
+  "feat:tavern brawler|phb": unarmed("tavernBrawler"),
+  "feat:dragon hide|xge": unarmed("claws4"),
+  "subclassFeature:soul knife|mystic|uathemysticclass|soul knife|uathemysticclass|1|uathemysticclass": unarmed("psychicKnives"),
+  "species:aarakocra|mpmm": unarmed("talons6"),
+  "species:aarakocra|eepc": unarmed("talons4"),
+  // "deal 1d4 slashing damage": the Strength every unarmed strike adds is not named.
+  "species:aarakocra|dmg": unarmed("talons4"),
+  "species:centaur|mpmm": unarmed("hooves6"),
+  "species:centaur|ggr": unarmed("hooves4"),
+  "species:centaur|mot": unarmed("hooves4"),
+  "species:dhampir|rhw": unarmed("vampiricBiteDamage"),
+  "species:dhampir|vrgr": unarmed("vampiricBite"),
+  "species:gnoll|dmg": unarmed("bite4"),
+  "species:leonin|mot": unarmed("claws4"),
+  "species:lizardfolk|mpmm": unarmed("bite6Slashing"),
+  "species:lizardfolk|vgm": unarmed("bite6"),
+  "species:lupin|rhw": unarmed("slashing"),
+  "species:minotaur|mpmm": unarmed("horns6"),
+  "species:minotaur|ggr": unarmed("horns6"),
+  "species:minotaur|mot": unarmed("horns6"),
+  "species:minotaur (amonkhet)|psa": unarmed("horns6Bludgeoning"),
+  "species:naga|psa": unarmed("bite4", "constrict6"),
+  "species:satyr|mpmm": unarmed("ram6"),
+  "species:satyr|mot": unarmed("ram4"),
+  "species:tabaxi|mpmm": unarmed("claws6"),
+  "species:tabaxi|vgm": unarmed("claws4"),
+  // The Tauren and each of its lineages print the same horns.
+  "species:tauren|wow": unarmed("horns6"),
+  "lineage:tauren; highmountain lineage|tauren|wow|wow": unarmed("horns6"),
+  "lineage:tauren; mulgore lineage|tauren|wow|wow": unarmed("horns6"),
+  "lineage:tauren; taunka lineage|tauren|wow|wow": unarmed("horns6"),
+  "species:tortle|mpmm": unarmed("claws6"),
+  "species:tortle|ttp": unarmed("claws4"),
 };

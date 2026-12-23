@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { WIDE_CARD_MIN_SECTION_CHARS, buildEntitySections, fillsWideCard } from "./DnD5eEntityCard.utils.js";
+import { WIDE_CARD_MIN_SECTION_CHARS, buildEntitySections, entryParts, fillsWideCard } from "./DnD5eEntityCard.utils.js";
 
 const entity = (patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
   templateId: 1,
@@ -70,5 +70,21 @@ describe("buildEntitySections", () => {
       Claw: { list: "actions", index: 2 },
       "Innate Spellcasting": { list: "spellcasting", index: 0 },
     });
+  });
+});
+
+describe("entryParts", () => {
+  test("text without lists or tables stays one part, single line breaks included", () => {
+    expect(entryParts("First line.\nSecond line.")).toEqual([{ type: "text", text: "First line.\nSecond line." }]);
+  });
+
+  test("paragraphs, lists and tables are separate parts in their printed order", () => {
+    const table = "| d4 | Effect |\n| --- | --- |\n| 1 | Warped |";
+    expect(entryParts(`Roll once.\n\n${table}\n\nThen:\n\n- Wait\n- Hide`)).toEqual([
+      { type: "text", text: "Roll once." },
+      { type: "block", text: table },
+      { type: "text", text: "Then:" },
+      { type: "block", text: "- Wait\n- Hide" },
+    ]);
   });
 });

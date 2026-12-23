@@ -33,7 +33,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
-import { answeredResets, choiceEligibility, choiceDecisions, describeAnswer, heldByBuild } from "./choiceDecisions.js";
+import { answeredResets, choiceEligibility, choiceDecisions, takenVariants, describeAnswer, heldByBuild } from "./choiceDecisions.js";
 import { isExtraFeature, withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
@@ -414,6 +414,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           // The build and the saved picks, so a value the character cannot take now is not offered (09-R6).
           build={preview.build}
           eligibility={eligibility}
+          taken={takenVariants(preview.build, node, choice)}
           saved={savedPicks(decision.item, choice.key)}
           disabled={command.locked || reviewing}
           owner={node.option}

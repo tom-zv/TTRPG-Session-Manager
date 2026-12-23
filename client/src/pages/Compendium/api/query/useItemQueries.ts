@@ -53,7 +53,7 @@ export function useItemIndex(viewer: ItemViewer, filters: ItemIndexFilters, opti
   return useQuery({
     placeholderData: keepScopedPrevious(viewer),
     queryKey: ITEM_KEYS.index(viewer, filters),
-    queryFn: ({ signal }) => ItemApi.list(filters, viewer.campaignId, signal),
+    queryFn: ({ signal }) => ItemApi.rows(filters, viewer.campaignId, signal),
     staleTime: Infinity,
     enabled: canReadItems(viewer) && (options.enabled ?? true),
   });

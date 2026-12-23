@@ -5,7 +5,7 @@ import { dexterityOf, isShared } from "../Menus/sharedTurns.js";
 import { reserveNames, shownScore, turnLabel } from "../turnText.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { openingTurns } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
-import { FiArrowRight, FiFileText, FiUsers } from "react-icons/fi";
+import { FiArrowRight, FiCalendar, FiFileText, FiUsers } from "react-icons/fi";
 import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
@@ -13,6 +13,8 @@ import { CreatureReader } from "../../LiveEncounter/CreatureReader/CreatureReade
 import { EffectBoard, memberLabel } from "../Effects/useEffectPicker.js";
 import { Reserves } from "../../LiveEncounter/Console/Reserves.js";
 import { EncounterNotes } from "../../LiveEncounter/Console/EncounterNotes.js";
+import { Schedule, type ScheduleSend } from "../../LiveEncounter/Console/Schedule.js";
+import { ScheduleMark } from "../../LiveEncounter/Console/DraftMarks.js";
 import { PrepOverview } from "./PrepOverview.js";
 import { PrepEstimate } from "./PrepEstimate.js";
 import { Budget } from "./Budget.js";
@@ -30,6 +32,8 @@ import { usePartyAdditions } from "./usePartyAdditions.js";
 import { useInitiativeEntry } from "./useInitiativeEntry.js";
 import { useStartFlow } from "./useStartFlow.js";
 import styles from "./PrepWorkspace.module.css";
+
+type PrepTool = "Reserves" | "Schedule" | "Notes";
 
 interface Props {
   encounter: DnD5eEncounter;
@@ -49,6 +53,8 @@ interface Props {
   librarySlot?: (node: HTMLSpanElement | null) => void;
   /** Notices about the roster, shown under its heading. */
   banner?: ReactNode;
+  /** One change to the private reminders, as in the fight. */
+  changeSchedule: ScheduleSend;
   /** Counts the requests to open Reserves, as finding a combatant there asks for. */
   showReserves?: number;
 }
@@ -68,7 +74,7 @@ export function PrepWorkspace(props: Props) {
   const opener = useRef<HTMLElement | "details" | "open">(null);
   const [returned, setReturned] = useState(0);
   const side = useRef<HTMLElement>(null);
-  const [bar, setBar] = useState<"Reserves" | "Notes">();
+  const [bar, setBar] = useState<PrepTool>();
   const barOpener = useRef<HTMLElement | null>(null);
   const [shown, setShown] = useState(props.showReserves);
   if (shown !== props.showReserves) {
@@ -113,7 +119,7 @@ export function PrepWorkspace(props: Props) {
     setView("prep");
     setReturned(count => count + 1);
   };
-  const openTray = (tool: "Reserves" | "Notes") => {
+  const openTray = (tool: PrepTool) => {
     barOpener.current = document.activeElement as HTMLElement | null;
     setBar(tool);
   };
@@ -245,16 +251,19 @@ export function PrepWorkspace(props: Props) {
         removal={<RemoveAddedPcs review={additions.review} attribution={additions.attribution} actions={actions} disabled={disabled} />} />}
     </aside>}
     <div className={styles.foot} role="toolbar" aria-label="Preparation tools">
-      {([["Reserves", FiUsers], ["Notes", FiFileText]] as const).map(([tool, Icon]) => <button key={tool} type="button"
+      {([["Reserves", FiUsers], ["Schedule", FiCalendar], ["Notes", FiFileText]] as const).map(([tool, Icon]) => <button key={tool} type="button"
         className={styles.tool} data-tool={tool} aria-expanded={bar === tool}
         onClick={() => bar === tool ? closeTray() : openTray(tool)}>
         <Icon aria-hidden="true" /> {tool}{" "}
-        {tool === "Reserves" ? <span className={styles.count}>{reserves}</span> : unsavedNotes && <span title="Unsaved draft">•</span>}
+        {tool === "Reserves" ? <span className={styles.count}>{reserves}</span>
+          : tool === "Schedule" ? <ScheduleMark userId={userId} encounterId={encounter.id} /> : unsavedNotes && <span title="Unsaved draft">•</span>}
       </button>)}
     </div>
-    {bar && <PrepTray key={bar} title={bar === "Notes" ? "GM notes" : "Reserves"} close={closeTray} bare={bar === "Reserves"}>
+    {bar && <PrepTray key={bar} title={bar === "Notes" ? "GM notes" : bar === "Schedule" ? "Encounter schedule" : bar} close={closeTray}
+      bare={bar !== "Notes"} narrow={bar === "Schedule"}>
       {bar === "Reserves" ? <Reserves encounter={encounter} facts={prep.facts} disabled={frozen}
         apply={(version, command) => actions.roster.apply(version, command)} />
+        : bar === "Schedule" ? <Schedule encounter={encounter} userId={userId} disabled={disabled} send={props.changeSchedule} />
         : <div className={styles.notesEditor}><EncounterNotes userId={userId} campaignId={campaignId} encounterId={encounter.id} /></div>}
     </PrepTray>}
   </div>;

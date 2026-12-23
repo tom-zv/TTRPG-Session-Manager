@@ -45,8 +45,8 @@ export function pcParentGrants(option: PcCatalogOptionDetail): {
 /**
  * The lineages a species' plan reads, for their details: the one picked in `selections`, else the one its stored answer
  * names (the feature held for that answer), then the lineage answered on that lineage's feature (SCAG's Fleet of Foot
- * under Wood Elf Descent, which a feature's pick holds as its answer), and so on while the build holds that one as a
- * feature of its parent's pick too. A second feature held for the same choice is not the current one (14b-R8).
+ * under Wood Elf Descent: a feature of its own, or only the answer on a character saved before it was one), and so on
+ * while the build holds that one as a feature of its parent's pick too. A second feature held for the same choice is not the current one (14b-R8).
  */
 export function pcSpeciesLineageIds(species: PcCatalogOptionDetail, build: PcBuild, selections?: readonly PcFeatureChoice[]): number[] {
   const choice = species.choices.find(entry => entry.kind === "lineage");
@@ -103,14 +103,14 @@ export function pcLineageChain(
 
 /** The lineages the species plan reads, `known` when each one's detail is in `options` (none: no lineage). */
 export function speciesLineage(
-  species: PcCatalogOptionDetail, build: PcBuild, selections: readonly PcFeatureChoice[] | undefined, options: ReadonlyMap<number, PcCatalogOptionDetail> | undefined,
+  species: PcCatalogOptionDetail, { build, selections, options, lineages }: Pick<PcAcquireContext, "build" | "selections" | "options" | "lineages">,
 ): { details: PcCatalogOptionDetail[]; known: boolean } {
-  return pcLineageChain(species, pcSpeciesLineageIds(species, build, selections), options);
+  return pcLineageChain(species, lineages ?? pcSpeciesLineageIds(species, build, selections), options);
 }
 
 /** The species grants and choices replaced for this plan: by its lineage when known, else by the species' marks. */
-export function speciesReplaced(species: PcCatalogOptionDetail, context: Pick<PcAcquireContext, "build" | "selections" | "options">): Set<string> {
-  const lineage = speciesLineage(species, context.build, context.selections, context.options);
+export function speciesReplaced(species: PcCatalogOptionDetail, context: Pick<PcAcquireContext, "build" | "selections" | "options" | "lineages">): Set<string> {
+  const lineage = speciesLineage(species, context);
   if (lineage.known) return new Set(lineage.details.flatMap(detail => detail.metadata.replacesParentGrants ?? []));
   const origin = context.build.species?.catalogId === species.id ? context.build.species : undefined;
   return new Set((origin?.applied ?? []).flatMap(mark => replacedMark(mark)?.id ?? []));

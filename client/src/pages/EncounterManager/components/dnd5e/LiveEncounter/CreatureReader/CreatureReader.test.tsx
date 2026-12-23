@@ -40,7 +40,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function board(isGm = true, role: DnD5eEntityDetails["role"] = "creature") {
+function board(isGm = true, role: DnD5eEntityDetails["role"] = "creature", patch: Partial<DnD5eEntityDetails> = {}) {
   const snapshot = state(2, {
     id: 7, entityStates: [0, 1].map(instanceId => entity({
       instanceId, displayName: `Stranger ${instanceId}`, displayNameSource: "explicit",
@@ -56,7 +56,7 @@ function board(isGm = true, role: DnD5eEntityDetails["role"] = "creature") {
     previewHandler(() => snapshot.version),
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
     http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...encounter, id: snapshot.id }] })),
-    http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...scout, role }] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [{ ...scout, role, ...patch }] })),
     http.get(`/api/dnd5e/encounters/${snapshot.id}/history`, () => json({
       encounterId: snapshot.id, version: snapshot.version, phase: "running", runId: fightId, entries: [], nextCursor: null,
     })),
@@ -136,4 +136,18 @@ test("tactical reasoning is available only from the GM reader and stays off init
   expect(screen.getByText(/Hook pulls enemies/)).toBeVisible();
   await user.keyboard("{Escape}");
   expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the reader shows the printed AC, speed and initiative, and keeps the running HP", async () => {
+  board(true, "creature", {
+    printedDetails: { ac: "15 (17 with shield)", hp: "40", speed: "30 ft., fly 60 ft. (moth form only)", initiative: "+9", gear: "Longbow", cr: "10 (XP 2,950)" },
+  });
+  const host = await screen.findByRole("region", { name: "Combatant reader" });
+  await within(host).findByText("15 (17 with shield)");
+  expect(host).toHaveTextContent("Speed 30 ft., fly 60 ft. (moth form only)");
+  expect(host).toHaveTextContent("Initiative +9");
+  expect(host).toHaveTextContent(/HP 6 \/ \d+/);
+  expect(host).toHaveTextContent("Hit Points: 40");
+  expect(host).toHaveTextContent("Gear: Longbow");
+  expect(host).toHaveTextContent("CR 10 (XP 2,950)");
 });

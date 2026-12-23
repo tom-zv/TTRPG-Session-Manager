@@ -1,5 +1,5 @@
 import type { PcEligibilityClass, PcEligibilityPage, PcEligibilityPick, PcEligibilityRequest } from "shared/DTO/pcCatalog/eligibility.js";
-import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogEdition, PcCatalogOptionDetail, PcCatalogOptionIdentity } from "shared/DTO/pcCatalog/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { isPcOriginKind, parsePcOriginRef } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
@@ -7,7 +7,9 @@ import {
   decodePcPrerequisites, evaluatePcPrerequisites, pcPrerequisiteContext, repeatsPcFreePick,
   type PcFreePick, type PcPrerequisiteClass,
 } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
+import type { PoolConnection } from "mysql2/promise";
 import { NotFoundError } from "src/api/HttpErrors.js";
+import { editionOf } from "src/imports/5etools/convert/pcChoicePools.js";
 import { dnd5ePool, withReadSnapshot, type SqlExecutor } from "src/db.js";
 import { eligibilityCandidates, readEligibilityLinks } from "./pcCatalogModel.js";
 import { findAssignablePcOption, projectPcCatalogIdentity } from "./pcCatalogOptionModel.js";
@@ -74,6 +76,16 @@ function classOwner(classes: PcEligibilityClass[], owner: string) {
   return { classId: entry.id, optionId, matches };
 }
 
+/**
+ * Eldritch Adept (TCE p79): "If the invocation has a prerequisite of any kind, you can choose that invocation only
+ * if you're a warlock who meets the prerequisite." A Warlock keeps the ordinary level check; an unresolved class
+ * could be one. No other printed feat that hands out a class option says so.
+ */
+function warlockOnly(option: PcCatalogOptionDetail, classes: readonly PcPrerequisiteClass[]) {
+  return option.kind === "feat" && option.name === "Eldritch Adept" && option.source === "TCE"
+    && classes.every(({ identity }) => identity && identity.name.toLowerCase() !== "warlock");
+}
+
 async function resolveChoice(executor: SqlExecutor, { campaignId, classes, choice }: PcEligibilityRequest) {
   if (!choice) return;
   const { owner, optionId, key, from } = choice;
@@ -83,7 +95,7 @@ async function resolveChoice(executor: SqlExecutor, { campaignId, classes, choic
     || parsePcOriginRef(owner).kind !== (isPcOriginKind(option.kind) ? option.kind : "feature")) throw unavailable();
 
   const grants = pcProgressionGrantIds(option, definition);
-  const bound = { owner, definition, grants };
+  const bound = { owner, option, definition, grants };
   if (option.kind === "class" || option.kind === "subclass") {
     const link = classOwner(classes, owner);
     if (from || !link.matches(option)) throw unavailable();
@@ -111,6 +123,32 @@ function nestedLevel(parent: PcCatalogOptionDetail, option: PcCatalogOptionDetai
   return grant.level;
 }
 
+// The catalog stores an edition only for the core books; the importer's book list says it for the rest (TCE, XGE).
+const printedEdition = ({ edition, source }: { edition?: PcCatalogEdition; source: string }) => editionOf({ edition }, source);
+
+/**
+ * Whether a family choice leaves a row out because the award's own edition has an option of that name and family
+ * that the campaign can see. A printing is an imported option or a changed one: homebrew is neither hidden nor
+ * hides another. An award without a readable edition leaves nothing out.
+ */
+async function otherPrintings(
+  connection: PoolConnection, campaignId: number, bound: Awaited<ReturnType<typeof resolveChoice>>,
+) {
+  const definition = bound?.definition;
+  const edition = bound && printedEdition(bound.option);
+  if (!edition || !definition || "options" in definition) return undefined;
+  const own = new Map<string, string[]>();
+  const query = { kind: definition.kind, limit: PC_CATALOG_LIMITS.pageSize, offset: 0 };
+  for await (const row of eligibilityCandidates(connection, campaignId, query)) {
+    const printing = projectPcCatalogIdentity(row);
+    if (printing.origin === "homebrew" || printedEdition(printing) !== edition || !fits(definition, printing)) continue;
+    const key = printing.name.toLowerCase();
+    own.set(key, [...own.get(key) ?? [], ...printing.families ?? []]);
+  }
+  return (row: PcCatalogOptionIdentity) => row.origin !== "homebrew" && printedEdition(row) !== edition
+    && !!row.families?.some(family => own.get(row.name.toLowerCase())?.includes(family));
+}
+
 export async function eligibleOptions(request: PcEligibilityRequest): Promise<PcEligibilityPage> {
   return withReadSnapshot(dnd5ePool, async connection => {
     const { campaignId, levels, picks = [], families, sources, excludeIds, includeUnmet,
@@ -129,6 +167,9 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
     }
     const query = { ...request, limit, offset };
     if (definition?.kind === "feat" || definition?.kind === "optionalFeature") query.kind ??= definition.kind;
+    // A read by ID (a held pick, a followed link) keeps whichever printing it names.
+    const otherPrinting = request.ids ? undefined : await otherPrintings(connection, campaignId, bound);
+    const barred = !!bound && warlockOnly(bound.option, classes);
 
     const page: PcEligibilityPage = { rows: [], total: 0, limit, offset, unmetIds: [], unmetHidden: false };
     for await (const row of eligibilityCandidates(connection, campaignId, query, ids)) {
@@ -137,10 +178,12 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
         || (families?.length && !summary.families?.some(family => families.includes(family)))
         || (sources?.length && !sources.includes(row.source))
         || (bound && (!fits(bound.definition, summary)
-          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id })))) continue;
+          || repeats({ owner: bound.owner, choice: bound.definition, targetId: row.id })))
+        || otherPrinting?.(summary)) continue;
 
       const rules = decodePcPrerequisites(row.rules, new Set(row.positions));
-      const unmet = evaluatePcPrerequisites(rules, context) === "unmet";
+      const unmet = (barred && Array.isArray(row.rules) && row.rules.length > 0)
+        || evaluatePcPrerequisites(rules, context) === "unmet";
       if (unmet && !includeUnmet) {
         page.unmetHidden = true;
         continue;

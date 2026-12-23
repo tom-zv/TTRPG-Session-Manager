@@ -162,7 +162,10 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   const cast = {
     sourceId: source.id, spellId: spell.id, payment, castLevel: spell.level, attack: spell.attack, dc: spell.dc,
   };
+  // The grant's own cast. A ritual and a slot keep theirs.
+  if (payment.kind === "freeUse" || payment.kind === "atWill") cast.castLevel = Math.max(spell.level, spell.castLevel ?? 0);
   const { binding, rights } = spell;
+  const pact = binding?.kind === "pactSlot";
   if (binding && !rights) return conflict("eligibility", "The spell grant is unavailable.", "build");
   let amount = 1;
   switch (payment.kind) {
@@ -174,7 +177,9 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
         ? { change: {}, cast } : conflict("eligibility", "This source cannot cast the spell as a ritual.", "build");
     case "resource":
       if (binding?.kind !== "resource" || !rights?.poolId || rights.poolId !== payment.poolId || !isPcInteger(binding.amount, 1, 100)) {
-        return conflict("eligibility", "The resource cannot pay for this spell.", "build");
+        return conflict("eligibility", binding?.kind === "resource" && rights && !rights.poolId
+          ? "The class's own counter for this spell is missing or was made manual, so nothing can pay for it."
+          : "The resource cannot pay for this spell.", "build");
       }
       amount = binding.amount;
       break;
@@ -185,7 +190,9 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
       break;
     case "slot": {
       const pool = sheet.calculated.pools.find(entry => entry.id === payment.poolId);
-      if (spell.level === 0 || !spell.prepared || !(rights?.withSlot ?? spell.withSlot ?? source.classId !== undefined)
+      if (pact && pool?.kind !== "pact") return conflict("eligibility", "This spell takes a Pact Magic slot.", "build");
+      if (pact && !rights?.poolId) return conflict("eligibility", "The spell grant is unavailable.", "build");
+      if (spell.level === 0 || !spell.prepared || !(pact || (rights?.withSlot ?? spell.withSlot ?? source.classId !== undefined))
         || pool?.slotLevel === undefined || pool.slotLevel < spell.level) {
         return conflict("eligibility", "This spell cannot use the selected slot.", "build");
       }
@@ -194,8 +201,19 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
     }
   }
 
-  const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount, expected: command.expected });
-  return "ok" in result ? result : { ...result, cast };
+  if (!pact) {
+    const result = planPool(sheet, { kind: "spendPool", poolId: payment.poolId, amount, expected: command.expected });
+    return "ok" in result ? result : { ...result, cast };
+  }
+  // The use and the slot go together: a refusal of either leaves both.
+  let { play } = sheet;
+  for (const [poolId, missing] of [[rights!.poolId!, "This spell's use is spent until a Long Rest."], [payment.poolId, "No Pact Magic slot remains."]] as const) {
+    if (sheet.calculated.pools.find(pool => pool.id === poolId)?.current === 0) return conflict("resource", missing, "play");
+    const result = planPool({ ...sheet, play }, { kind: "spendPool", poolId, amount: 1, expected: command.expected });
+    if ("ok" in result) return result;
+    play = result.change.play ?? play;
+  }
+  return { change: { play }, cast };
 }
 
 function applyArcaneRecovery(

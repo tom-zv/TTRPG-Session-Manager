@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { Item, ItemInput, ItemListResult } from "shared/domain/dnd5e/item.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
@@ -36,7 +36,7 @@ function serveItem(start: Item) {
     return summary;
   };
   server.use(
-    http.get("/api/dnd5e/items", () => json({
+    http.get(ITEM_LISTS, () => json({
       items: [summary()], total: 1, offset: 0, limit: null,
       facets: { kinds: ["concrete"], categories: [], origins: ["homebrew"], rarities: [], sources: [] },
     } as unknown as ItemListResult)),

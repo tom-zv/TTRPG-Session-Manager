@@ -46,7 +46,7 @@ export function StatusPicker({ board, targets }: Props) {
   // clears it, so Apply needs no trip through "Use current board".
   const failedWith = useRef<readonly [unknown, unknown, string]>(undefined);
   const idsKey = ids.join(",");
-  const retryable = !!draft?.failed && !draft.unconfirmed && draft.version === targets.version && missing.length === 0;
+  const retryable = !!draft?.failed && !draft.unconfirmed && !targets.outdated && missing.length === 0;
   const { review: reviewDraft } = targets;
   useEffect(() => {
     if (!retryable) {
@@ -67,8 +67,8 @@ export function StatusPicker({ board, targets }: Props) {
   const actorScope = JSON.stringify([viewer.userId, viewer.isGm, viewer.campaignId, source,
     actor?.templateId, actor?.controllerRevision, actor?.role]);
   // Conditions and effects are only added, so another action does not touch them. Exhaustion sets a level.
-  const stale = draft.version !== targets.version;
-  // A replacement that does not name what it ends is for one exact board.
+  const stale = targets.outdated;
+  // A replacement that does not name what it ends is for the board it was made on.
   const unnamed = stale && replacing && !editor.pick?.replaces;
   const blocked = missing.length > 0 || draft.failed || unnamed;
   const review = blocked || (stale && exhaustionAsked && tab === "Conditions");

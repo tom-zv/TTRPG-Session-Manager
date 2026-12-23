@@ -1,12 +1,12 @@
-@K'thriss Drow'b|AI	6a36403c
+@K'thriss Drow'b|AI	ca57a833
 0001	S	v:name	k'thriss drow'b
 0002	S	d:cite	ai 202
 0003	S	v:size	medium
 0004	S	v:creature_type	humanoid
 0005	S	has:type_tags:1.58884926~elf	yes
 0006	S	v:alignment	chaotic neutral
-0007	L	r:item:3.e737688a:phb:2.f4315159~item studded leather	link	absent	ac-source-dropped
-0008	L	ac:2.f4315159~studded leather	14 with its qualifier	14 without its qualifier	ac-source-dropped
+0007	B	r:item:3.e737688a:phb:2.f4315159~item studded leather	link	words only	named beside the armor class, and that line holds no links
+0008	S	ac:2.f4315159~studded leather	14 with its qualifier
 0009	S	v:hp	44
 0010	S	v:hp_formula	8d8 + 8
 0011	S	v:speeds.walk	30
@@ -36,7 +36,7 @@
 0035	B	pin	as printed	with the record	not-kept-on-purpose
 0036	S	v:cr	3
 0037	S	d:xp	xp 700
-0038	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+0038	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 0039	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 0040	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 0041	S	sec:trait	yes
@@ -51,7 +51,7 @@
 0050	S	t:2.9f98b439+9.806ee861~awakened mind	yes
 0051	S	t:2.9f98b439+5.b13c26d9~awakened mind	yes
 0052	S	e:trait:2.80f497b8~fey ancestry	yes
-0053	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
+0053	B	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
 0054	B	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	the app has no link of this kind
 0055	S	t:2.80f497b8+6.1117feb1+6.f2ffc8f2~fey ancestry	yes
 0056	S	o::154a9a48+9f98b439+80f497b8~special equipment awakened	yes
@@ -112,7 +112,7 @@
 0111	S	t:1.480ec3fc+7.2c7ad45a~sickle	yes
 0112	S	o::280772fe+480ec3fc~multiattack sickle	yes
 0113	S	so:trait+action	yes
-@Tyreus, Illusionist|AitFR-FCD	c8aa50c4
+@Tyreus, Illusionist|AitFR-FCD	3f8bc408
 0114	S	v:name	tyreus illusionist
 0115	S	d:cite	aitfr fcd 11
 0116	S	v:size	medium
@@ -148,7 +148,7 @@
 0146	B	pin	as printed	with the record	not-kept-on-purpose
 0147	S	v:cr	13
 0148	S	d:xp	xp 10000
-0149	L	v:proficiency_bonus	+5	(none)	pb-not-shown
+0149	B	v:proficiency_bonus	+5	(none)	follows from the challenge rating; the card prints no separate line
 0150	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 0151	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 0152	S	sec:trait	yes
@@ -160,8 +160,8 @@
 0158	S	t:2.8a97af64+9.f48fcc56~illusory reality	yes
 0159	S	t:2.8a97af64+6.2726e6ba+6.314038cf~illusory reality	yes
 0160	S	t:2.8a97af64+9.dc92464d~illusory reality	yes
-0161	L	e:trait:13.310b790b~displacement recharges after	yes	no	name-cut-at-64
-0162	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	condition-creature-links-flattened
+0161	S	e:trait:13.310b790b~displacement recharges after	yes
+0162	B	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	stays readable words: imports keep only spell and item links
 0163	M				summary of the trait; no stored field holds it
 0164	S	t:15.e8591972~the effect ends	yes
 0165	M				summary of the order; no stored field holds it
@@ -261,16 +261,16 @@
 0259	S	t:5.1fb52a9a+9.aa873e9a~cast spell costs	yes
 0260	S	o::aecd9b55+4c715e7b+1fb52a9a~scrutinize cast cantrip	yes
 0261	S	so:trait+action+legendary	yes
-@Plant Spirit|AU	2b3c64ae
+@Plant Spirit|AU	4f2d32a2
 0262	S	v:name	plant spirit
 0263	S	d:cite	au 44
 0264	S	v:size	large
 0265	S	v:creature_type	plant
 0266	S	v:alignment	neutral
-0267	L	ac:8.b342b196~+ the spell's	11 with its qualifier	10 without its qualifier	ac-formula-default-10
+0267	S	ac:8.b342b196~+ the spell's	11 with its qualifier
 0268	S	v:hp_formula	50 + 10 for each spell level above 5
 0269	S	v:speeds.walk	40
-0270	L	v:speeds.climb	40 vine only	40	speed-condition-dropped
+0270	S	d:speed:climb	40 vine only
 0271	S	v:ability_scores.str	17
 0272	S	v:ability_scores.dex	13
 0273	S	v:ability_scores.con	14
@@ -281,7 +281,7 @@
 0278	S	def:vulnerabilities:damage_type:slashing	yes
 0279	S	has:languages:5.86c838d2~understands the languages	yes
 0280	S	v:passive_perception	11
-0281	L	t:4.6fa98165~equals your proficiency	yes	no	pb-note-dropped
+0281	S	t:4.6fa98165~equals your proficiency	yes
 0282	B	pin	as printed	with the record	not-kept-on-purpose
 0283	B	e::2.d02ba005~summonedbyspelllevel 5	yes	no	not-kept-on-purpose
 0284	M				audit cross-check, not one stored fact
@@ -301,8 +301,8 @@
 0298	S	t:5.2180e35b+9.ef7b8957~slam tree or	yes
 0299	M				paraphrase
 0300	S	e:action:4.f05e52e3~spore spray fungus	yes
-0301	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-0302	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
+0301	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+0302	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
 0303	S	t:4.f05e52e3+6.13cbc213+6.f31f7548~spore spray fungus	yes
 0304	S	t:4.f05e52e3+9.2de91153~spore spray fungus	yes
 0305	S	t:22.90d1d131~spore spray fungus	yes
@@ -319,16 +319,16 @@
 0316	S	so:trait+action+bonus action	yes
 0317	M				paraphrase; no passage of the book can be picked for it mechanically
 0318	M				paraphrase; no passage of the book can be picked for it mechanically
-@Vestige Companion|AU	ef38387a
+@Vestige Companion|AU	0c4ac161
 0319	S	v:name	vestige companion
 0320	S	d:cite	au 14
 0321	S	v:size	small
 0322	D	v:creature_type	celestial or fiend or undead	celestial fiend or undead	same three choices, joined with a comma and one "or"
 0323	S	v:alignment	neutral
-0324	L	ac:4.95081a5e~+ your charisma	13 with its qualifier	10 without its qualifier	ac-formula-default-10
-0325	L	v:hp_formula	4 + four times your warlock level d6 per warlock level	4 + four times your warlock level the vestige has a number of hit dice d6s equal to your warlock level	hp-average-1
+0324	S	ac:4.95081a5e~+ your charisma	13 with its qualifier
+0325	S	pl:hp:7.c05ae494+6.9ea44f3b~4 + four times	yes
 0326	S	v:speeds.walk	5
-0327	L	v:speeds.fly	30 hover	30	hover-dropped
+0327	S	d:speed:fly	30 hover
 0328	S	v:ability_scores.str	1
 0329	S	v:ability_scores.dex	14
 0330	S	v:ability_scores.con	10
@@ -344,7 +344,7 @@
 0340	S	has:senses:3.2fb1382d~darkvision 60 ft	yes
 0341	S	has:languages:5.68b790a0~speaks the languages	yes
 0342	S	v:passive_perception	12
-0343	L	t:4.6fa98165~equals your proficiency	yes	no	pb-note-dropped
+0343	S	t:4.6fa98165~equals your proficiency	yes
 0344	B	pin	as printed	with the record	not-kept-on-purpose
 0345	M				audit cross-check, not one stored fact
 0346	M				audit cross-check, not one stored fact
@@ -375,22 +375,22 @@
 0371	S	t:4.1baf4bd6+9.66eed516~fiendish swap fiend	yes
 0372	S	t:4.df0088f2+4.9b6db1c6~divine power 1	yes
 0373	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
-0374	L	r:condition:1.a2734825:xphb:1.a2734825~condition blinded	link	words only	condition-creature-links-flattened
-0375	L	r:condition:1.d718be73:xphb:1.d718be73~condition deafened	link	words only	condition-creature-links-flattened
-0376	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
+0374	B	r:condition:1.a2734825:xphb:1.a2734825~condition blinded	link	words only	stays readable words: imports keep only spell and item links
+0375	B	r:condition:1.d718be73:xphb:1.d718be73~condition deafened	link	words only	stays readable words: imports keep only spell and item links
+0376	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
 0377	M				number not held: a stated number can change and the row still passes
 0378	S	t:4.9b6db1c6+9.2a390cfc~healing touch celestial	yes
 0379	S	t:4.9b6db1c6+9.4966d052~healing touch celestial	yes
 0380	S	o::df0088f2~divine power 1	yes
 0381	S	so:trait+action+bonus action	yes
 0382	S	t:15.e0084c7d~1d6 + 3	yes
-@Vampirate|BAM	04787199
+@Vampirate|BAM	e21ace49
 0383	S	v:name	vampirate
 0384	S	d:cite	bam 62
 0385	S	v:size	medium
 0386	S	v:creature_type	undead
 0387	S	v:alignment	typically lawful evil
-0388	L	ac:2.f6b039e9~natural armor	14 with its qualifier	14 without its qualifier	ac-source-dropped
+0388	S	ac:2.f6b039e9~natural armor	14 with its qualifier
 0389	S	v:hp	42
 0390	S	v:hp_formula	5d8 + 20
 0391	S	v:speeds.walk	30
@@ -413,7 +413,7 @@
 0408	B	pin	as printed	with the record	not-kept-on-purpose
 0409	S	v:cr	2
 0410	S	d:xp	xp 450
-0411	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+0411	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 0412	S	sec:trait	yes
 0413	S	e:trait:1.ab2ad1c6~explode	yes
 0414	S	t:1.ab2ad1c6+6.e719c1d0+6.cccff4ac~explode	yes
@@ -446,13 +446,13 @@
 0441	S	t:2.30024029+7.3764a7fd~light crossbow	yes
 0442	S	o::3704b547+30024029~energy drain light	yes
 0443	S	so:trait+action	yes
-@Burney the Barber|BGDIA	469e259a
+@Burney the Barber|BGDIA	67a4cb25
 0444	S	v:name	burney the barber
 0445	S	d:cite	bgdia 129
 0446	S	v:size	gargantuan
 0447	S	v:creature_type	dragon
 0448	S	v:alignment	chaotic good
-0449	L	ac:2.f6b039e9~natural armor	21 with its qualifier	21 without its qualifier	ac-source-dropped
+0449	S	ac:2.f6b039e9~natural armor	21 with its qualifier
 0450	S	v:hp	350
 0451	S	v:hp_formula	20d20 + 140
 0452	S	v:speeds.walk	40
@@ -479,7 +479,7 @@
 0473	S	v:passive_perception	27
 0474	S	v:cr	21
 0475	S	d:xp	xp 33000
-0476	L	v:proficiency_bonus	+7	(none)	pb-not-shown
+0476	B	v:proficiency_bonus	+7	(none)	follows from the challenge rating; the card prints no separate line
 0477	B	e::2.a431abbd~dragonage ancient	yes	no	not-kept-on-purpose
 0478	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 0479	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
@@ -535,7 +535,7 @@
 0529	S	t:1.0f39a863+9.2a132527~tail	yes
 0530	S	t:1.0f39a863+7.36764278~tail	yes
 0531	S	e:action:2.7f7d8769~frightful presence	yes
-0532	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
+0532	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
 0533	S	t:2.7f7d8769+6.78ddbaab+6.9c0cb9f6~frightful presence	yes
 0534	S	t:2.7f7d8769+9.252d1f65~frightful presence	yes
 0535	S	t:2.7f7d8769+10.2e974a8b~frightful presence	yes
@@ -571,7 +571,7 @@
 0565	S	e:legendary:2.ae796f01~tail attack	yes
 0566	S	t:2.ae796f01+5.68d8788c~tail attack	yes
 0567	S	e:legendary:5.57f06e95~wing attack costs	yes
-0568	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+0568	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 0569	S	t:5.57f06e95+6.7ea3c663+6.951c942c~wing attack costs	yes
 0570	S	t:5.57f06e95+9.0a779027~wing attack costs	yes
 0571	S	t:5.57f06e95+10.833ddec3~wing attack costs	yes
@@ -580,13 +580,13 @@
 0574	S	t:5.57f06e95+7.fd103da5~wing attack costs	yes
 0575	S	o::00879092+ae796f01+57f06e95~detect tail attack	yes
 0576	S	so:trait+action+legendary	yes
-@Mad Maggie|BGDIA	52fee087
+@Mad Maggie|BGDIA	7d7791a5
 0577	S	v:name	mad maggie
 0578	S	d:cite	bgdia 74
 0579	S	v:size	medium
 0580	S	v:creature_type	fiend
 0581	S	v:alignment	neutral evil
-0582	L	ac:2.f6b039e9~natural armor	17 with its qualifier	17 without its qualifier	ac-source-dropped
+0582	S	ac:2.f6b039e9~natural armor	17 with its qualifier
 0583	S	v:hp	112
 0584	S	v:hp_formula	15d8 + 45
 0585	S	v:speeds.walk	30
@@ -614,7 +614,7 @@
 0607	S	v:passive_perception	16
 0608	S	v:cr	5
 0609	S	d:xp	xp 1800
-0610	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+0610	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 0611	M				paraphrase
 0612	M				paraphrase
 0613	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
@@ -697,7 +697,7 @@
 0689	B	pin	as printed	with the record	not-kept-on-purpose
 0690	S	v:cr	3
 0691	S	d:xp	xp 700
-0692	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+0692	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 0693	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 0694	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 0695	S	sec:trait	yes
@@ -726,7 +726,7 @@
 0718	S	t:2.97b718dc+7.01727596~heavy crossbow	yes
 0719	S	o::280772fe+0cc789da+97b718dc~multiattack greatclub heavy	yes
 0720	S	so:trait+action	yes
-@Boss Augustus|BMT	bff36ab9
+@Boss Augustus|BMT	4028a6d9
 0721	S	v:name	boss augustus
 0722	S	d:cite	bmt 82
 0723	S	v:size	medium
@@ -735,7 +735,7 @@
 0726	S	ac:	13
 0727	S	v:hp	150
 0728	S	v:hp_formula	20d8 + 60
-0729	L	v:speeds.walk	40 in wolf or hybrid form	40	speed-condition-dropped
+0729	S	d:speed:walk	40 in wolf or hybrid form
 0730	S	v:ability_scores.str	18
 0731	S	d:save:str	+8
 0732	S	v:ability_scores.dex	16
@@ -752,7 +752,7 @@
 0743	S	v:passive_perception	20
 0744	S	v:cr	9
 0745	S	d:xp	xp 5000
-0746	L	v:proficiency_bonus	+4	(none)	pb-not-shown
+0746	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
 0747	S	sec:trait	yes
 0748	S	e:trait:1.6c4d08d6~regeneration	yes
 0749	S	t:1.6c4d08d6+6.f0146441+6.7cf1a408~regeneration	yes
@@ -779,7 +779,7 @@
 0770	S	t:6.8c4ec590+9.ba2fe2a0~bite wolf or	yes
 0771	S	t:6.8c4ec590+10.bf3c252f~bite wolf or	yes
 0772	S	e:action:6.7d99210f~claw wolf or	yes
-0773	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+0773	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 0774	S	t:6.7d99210f+6.6ee6f632+6.7f4fd08e~claw wolf or	yes
 0775	S	t:6.7d99210f+9.73c200e8~claw wolf or	yes
 0776	S	t:6.7d99210f+9.3376d478~claw wolf or	yes
@@ -805,7 +805,7 @@
 0796	S	t:2.25a12c0b+8.021b583d~cunning action	yes
 0797	S	o::51ea99f0+25a12c0b~change shape cunning	yes
 0798	S	so:trait+action+bonus action	yes
-@Euryale|BMT	688bc669
+@Euryale|BMT	d17a4f86
 0799	S	v:name	euryale
 0800	S	d:cite	bmt 189
 0801	S	v:size	medium
@@ -813,12 +813,12 @@
 0803	S	has:type_tags:1.8ea7321f~druid	yes
 0804	S	has:type_tags:1.7921dc3c~medusa	yes
 0805	S	v:alignment	neutral good
-0806	L	ac:2.f6b039e9~natural armor	17 with its qualifier	17 without its qualifier	ac-source-dropped
+0806	S	ac:2.f6b039e9~natural armor	17 with its qualifier
 0807	S	v:hp	297
 0808	S	v:hp_formula	35d8 + 140
 0809	S	v:speeds.walk	30
 0810	M				not checkable: the one stored field already holds another statement of this record
-0811	L	v:speeds.climb	50 in serpent form	(none)	speed-missing
+0811	S	d:speed:climb	50 in serpent form
 0812	S	v:ability_scores.str	21
 0813	S	v:ability_scores.dex	16
 0814	S	d:save:dex	+9
@@ -848,7 +848,7 @@
 0838	S	v:passive_perception	21
 0839	S	v:cr	18
 0840	S	d:xp	xp 20000
-0841	L	v:proficiency_bonus	+6	(none)	pb-not-shown
+0841	B	v:proficiency_bonus	+6	(none)	follows from the challenge rating; the card prints no separate line
 0842	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 0843	S	sec:trait	yes
 0844	S	e:trait:4.2f071d4c~legendary resistance 3	yes
@@ -866,7 +866,7 @@
 0856	S	t:1.280772fe+8.fb5b55d6~multiattack	yes
 0857	S	t:1.280772fe+9.278b96fa~multiattack	yes
 0858	S	e:action:4.8d0b7461~constrict serpent form	yes
-0859	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
+0859	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
 0860	S	t:4.8d0b7461+6.29c15f54+6.34a9415d~constrict serpent form	yes
 0861	S	t:4.8d0b7461+9.9b825093~constrict serpent form	yes
 0862	S	t:4.8d0b7461+9.fcdab4fa~constrict serpent form	yes
@@ -877,7 +877,7 @@
 0867	S	t:4.8d0b7461+9.81503487~constrict serpent form	yes
 0868	S	t:4.8d0b7461+7.475f1e81~constrict serpent form	yes
 0869	S	e:action:2.c8cb99cb~snake bite	yes
-0870	L	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
+0870	B	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
 0871	S	t:2.c8cb99cb+6.29c15f54+6.0211fce2~snake bite	yes
 0872	S	t:2.c8cb99cb+9.dab6cf7e~snake bite	yes
 0873	S	t:2.c8cb99cb+9.ddb42930~snake bite	yes
@@ -917,13 +917,13 @@
 0907	S	e:bonus action:2.51ea99f0~change shape	yes
 0908	S	t:2.51ea99f0+6.a2c58eb6+6.ec852589~change shape	yes
 0909	S	e:bonus action:4.4bc7a6c7~petrifying gaze recharge	yes
-0910	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	condition-creature-links-flattened
-0911	L	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	condition-creature-links-flattened
-0912	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-0913	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-0914	L	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	condition-creature-links-flattened
+0910	B	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	stays readable words: imports keep only spell and item links
+0911	B	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	stays readable words: imports keep only spell and item links
+0912	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+0913	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+0914	B	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	stays readable words: imports keep only spell and item links
 0915	S	r:spell:2.787997f9:phb:2.787997f9~spell greater restoration	link
-0916	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	condition-creature-links-flattened
+0916	B	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	stays readable words: imports keep only spell and item links
 0917	S	t:4.4bc7a6c7+6.0560eff1+6.4509a2c4~petrifying gaze recharge	yes
 0918	S	t:4.4bc7a6c7+9.076a5658~petrifying gaze recharge	yes
 0919	S	t:4.4bc7a6c7+10.d1ce226c~petrifying gaze recharge	yes
@@ -937,14 +937,14 @@
 0927	S	e:legendary:1.184b0014~move	yes
 0928	S	t:1.184b0014+6.3be77a3e~move	yes
 0929	S	e:legendary:5.6603e390~venomous strike costs	yes
-0930	L	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
+0930	B	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
 0931	S	t:5.6603e390+6.d7ec07bb+6.e8cb3486~venomous strike costs	yes
 0932	S	t:5.6603e390+8.0c6437f5~venomous strike costs	yes
 0933	S	t:5.6603e390+7.0e9eed7f~venomous strike costs	yes
 0934	S	t:5.6603e390+5.b18c9733~venomous strike costs	yes
 0935	S	o::184b0014+6603e390~move venomous strike	yes
 0936	S	so:trait+action+bonus action+legendary	yes
-@Werevulture|BMT	d7a83c41
+@Werevulture|BMT	8276b01a
 0937	S	v:name	werevulture
 0938	S	d:cite	bmt 184
 0939	S	v:size	medium
@@ -956,7 +956,7 @@
 0945	S	v:speeds.walk	30
 0946	M				not checkable: the one stored field already holds another statement of this record
 0947	M				not checkable: the one stored field already holds another statement of this record
-0948	L	v:speeds.fly	60 in vulture or hybrid form	(none)	speed-missing
+0948	S	d:speed:fly	60 in vulture or hybrid form
 0949	S	v:ability_scores.str	16
 0950	S	v:ability_scores.dex	14
 0951	S	v:ability_scores.con	17
@@ -969,7 +969,7 @@
 0958	B	pin	as printed	with the record	not-kept-on-purpose
 0959	S	v:cr	4
 0960	S	d:xp	xp 1100
-0961	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+0961	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 0962	S	sec:trait	yes
 0963	S	e:trait:1.6c4d08d6~regeneration	yes
 0964	S	t:1.6c4d08d6+6.595a362a+6.7cf1a408~regeneration	yes
@@ -1039,7 +1039,7 @@
 1027	S	v:passive_perception	14
 1028	S	v:cr	5
 1029	S	d:xp	xp 1800
-1030	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+1030	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 1031	S	sec:action	yes
 1032	S	e:action:3.a3f01a9d~shocking grasp cantrip	yes
 1033	S	t:3.a3f01a9d+6.c15e4dba+6.c49891ef~shocking grasp cantrip	yes
@@ -1073,7 +1073,7 @@
 1061	S	sc:will::1.f87c1ac3:1.199b0936~at will mending	yes
 1062	S	r:spell:1.7f576d76:phb:3.9694dd43~spell at will prestidigitation	link
 1063	S	sc:will::1.7f576d76:1.199b0936~at will prestidigitation	yes
-1064	L	r:spell:2.9b7ee24c:phb:4.273156f5~spell at will shocking	link	absent	link-not-tagged
+1064	B	r:spell:2.9b7ee24c:phb:4.273156f5~spell at will shocking	link	absent	the book prints this spell as its own action, so the list leaves it out
 1065	D	sc:will::2.9b7ee24c:1.199b0936~at will shocking	yes	no	raw entry is {hidden: true}: the book lists it only as its own action/reaction, which is kept
 1066	S	r:spell:2.6a807845:phb:6.ada1f934~spell 3 per day	link
 1067	S	sc:daily:3e:2.6a807845:1.199b0936~3 per day	yes
@@ -1087,7 +1087,7 @@
 1075	S	sc:daily:3e:1.d179dcd3:1.199b0936~3 per day	yes
 1076	S	r:spell:2.72dba7a2:phb:6.6b51b919~spell 3 per day	link
 1077	S	sc:daily:3e:2.72dba7a2:1.199b0936~3 per day	yes
-1078	L	r:spell:1.337519b0:phb:5.34692a45~spell 3 per day	link	absent	link-not-tagged
+1078	B	r:spell:1.337519b0:phb:5.34692a45~spell 3 per day	link	absent	the book prints this spell as its own action, so the list leaves it out
 1079	D	sc:daily:3e:1.337519b0:1.199b0936~3 per day	yes	no	raw entry is {hidden: true}: the book lists it only as its own action/reaction, which is kept
 1080	S	r:spell:3.4c6e8b87:phb:7.311055a2~spell 3 per day	link
 1081	S	sc:daily:3e:3.4c6e8b87:1.199b0936~3 per day	yes
@@ -1118,19 +1118,19 @@
 1106	S	sec:reaction	yes
 1107	S	e:reaction:6.2f11d85f~shield 1st level	yes
 1108	S	r:spell:2.db934d3c:phb:2.db934d3c~spell magic missile	link
-1109	L	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	condition-creature-links-flattened
+1109	B	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	stays readable words: imports keep only spell and item links
 1110	S	t:6.2f11d85f+6.7bac3604+6.993d673e~shield 1st level	yes
 1111	S	t:6.2f11d85f+9.85cc6c7c~shield 1st level	yes
 1112	S	t:6.2f11d85f+9.e4e6963e~shield 1st level	yes
 1113	S	o::2f11d85f~shield 1st level	yes
 1114	S	so:action+reaction	yes
-@Ekengarik|CoA	44ef63f9
+@Ekengarik|CoA	1764088c
 1115	S	v:name	ekengarik
 1116	S	d:cite	coa 141
 1117	S	v:size	large
 1118	S	v:creature_type	fiend
 1119	S	v:alignment	lawful evil
-1120	L	ac:2.f6b039e9~natural armor	16 with its qualifier	16 without its qualifier	ac-source-dropped
+1120	S	ac:2.f6b039e9~natural armor	16 with its qualifier
 1121	S	v:hp	231
 1122	S	v:hp_formula	22d10 + 110
 1123	S	v:speeds.walk	30
@@ -1163,7 +1163,7 @@
 1150	S	v:passive_perception	13
 1151	S	v:cr	16
 1152	S	d:xp	xp 15000
-1153	L	v:proficiency_bonus	+5	(none)	pb-not-shown
+1153	B	v:proficiency_bonus	+5	(none)	follows from the challenge rating; the card prints no separate line
 1154	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 1155	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 1156	S	sec:trait	yes
@@ -1241,13 +1241,13 @@
 1228	S	t:4.26069416+5.60b0486f~hardened carapace recharge	yes
 1229	S	o::26069416~hardened carapace recharge	yes
 1230	S	so:trait+action+reaction	yes
-@Lesser Tyrant Shadow|CoA	6b96a28d
+@Lesser Tyrant Shadow|CoA	0034e5c9
 1231	S	v:name	lesser tyrant shadow
 1232	S	d:cite	coa 255
 1233	S	v:size	medium
 1234	S	v:creature_type	aberration
 1235	S	v:alignment	lawful evil
-1236	L	ac:2.f6b039e9~natural armor	20 with its qualifier	20 without its qualifier	ac-source-dropped
+1236	S	ac:2.f6b039e9~natural armor	20 with its qualifier
 1237	S	v:hp	114
 1238	S	v:hp_formula	12d8 + 60
 1239	S	v:speeds.walk	30
@@ -1279,7 +1279,7 @@
 1265	S	v:passive_perception	17
 1266	S	v:cr	10
 1267	S	d:xp	xp 5900
-1268	L	v:proficiency_bonus	+4	(none)	pb-not-shown
+1268	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
 1269	S	sec:trait	yes
 1270	S	e:trait:1.c23ef460~empath	yes
 1271	S	t:1.c23ef460+6.fa99bd1d+6.e769f55b~empath	yes
@@ -1304,7 +1304,7 @@
 1290	S	t:1.48250562+7.056486cb~claw	yes
 1291	S	t:1.48250562+5.844cac27~claw	yes
 1292	S	e:action:3.e413a8b9~cloak of shadows	yes
-1293	L	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	condition-creature-links-flattened
+1293	B	r:condition:1.9625c290:phb:1.9625c290~condition invisible	link	words only	stays readable words: imports keep only spell and item links
 1294	S	r:spell:1.30da2927:phb:1.30da2927~spell daylight	link
 1295	S	t:3.e413a8b9+6.a8349ea3+6.02efcbbb~cloak of shadows	yes
 1296	S	t:3.e413a8b9+9.6caae622~cloak of shadows	yes
@@ -1323,13 +1323,13 @@
 1309	S	t:2.51ea99f0+6.67e01d71+6.bdc3d616~change shape	yes
 1310	S	o::51ea99f0~change shape	yes
 1311	S	so:trait+action+bonus action	yes
-@Slayer|CoA	853ad263
+@Slayer|CoA	0b37431c
 1312	S	v:name	slayer
 1313	S	d:cite	coa 30
 1314	S	v:size	medium
 1315	S	v:creature_type	fiend
 1316	S	v:alignment	host's alignment
-1317	L	ac:2.f6b039e9~natural armor	19 with its qualifier	19 without its qualifier	ac-source-dropped
+1317	S	ac:2.f6b039e9~natural armor	19 with its qualifier
 1318	S	v:hp	136
 1319	S	v:hp_formula	16d8 + 64
 1320	S	v:speeds.walk	40
@@ -1353,7 +1353,7 @@
 1338	S	v:passive_perception	16
 1339	S	v:cr	12
 1340	S	d:xp	xp 8400
-1341	L	v:proficiency_bonus	+4	(none)	pb-not-shown
+1341	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
 1342	S	sec:trait	yes
 1343	S	e:trait:1.f6e337bc~assassinate	yes
 1344	S	t:1.f6e337bc+6.6639647a+6.c9329746~assassinate	yes
@@ -1405,7 +1405,7 @@
 1389	B	pin	as printed	with the record	not-kept-on-purpose
 1390	S	v:cr	1 2
 1391	S	d:xp	xp 100
-1392	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+1392	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 1393	M				cannot see spellcasting-under-own-heading
 1394	S	e::1.199b0936~spellcasting	yes
 1395	S	t:1.199b0936+7.f9e24af9+6.1584d972~spellcasting	yes
@@ -1449,13 +1449,13 @@
 1433	S	t:1.803cd2bb+5.bec9c2f7~dagger	yes
 1434	S	o::10f08435+803cd2bb~claws requires alter	yes
 1435	B	so:trait+action	yes	no	spellcasting-under-own-heading
-@Sangzor|CoS	ea35ae17
+@Sangzor|CoS	e973fe97
 1436	S	v:name	sangzor
 1437	S	d:cite	cos 160
 1438	S	v:size	large
 1439	S	v:creature_type	beast
 1440	S	v:alignment	chaotic evil
-1441	L	ac:2.f6b039e9~natural armor	11 with its qualifier	11 without its qualifier	ac-source-dropped
+1441	S	ac:2.f6b039e9~natural armor	11 with its qualifier
 1442	S	v:hp	33
 1443	S	v:hp_formula	3d10 + 3
 1444	S	v:speeds.walk	40
@@ -1472,19 +1472,19 @@
 1455	S	v:passive_perception	11
 1456	S	v:cr	1
 1457	S	d:xp	xp 200
-1458	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+1458	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 1459	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 1460	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 1461	S	sec:trait	yes
 1462	S	e:trait:1.c0ca2371~charge	yes
-1463	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+1463	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 1464	S	t:1.c0ca2371+6.a103b668+6.6976ebfa~charge	yes
 1465	S	t:1.c0ca2371+9.e0dd56c0~charge	yes
 1466	S	t:1.c0ca2371+9.f1c00204~charge	yes
 1467	S	t:1.c0ca2371+7.d717781d~charge	yes
 1468	S	t:1.c0ca2371+10.e50f94f7~charge	yes
 1469	S	e:trait:2.19e030b5~sure footed	yes
-1470	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+1470	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 1471	S	t:2.19e030b5+6.eceb5e23+6.0e461bee~sure footed	yes
 1472	S	o::c0ca2371+19e030b5~charge sure footed	yes
 1473	S	sec:action	yes
@@ -1497,13 +1497,13 @@
 1480	S	t:1.49ff1c63+7.152f4b1b~ram	yes
 1481	S	o::49ff1c63~ram	yes
 1482	S	so:trait+action	yes
-@Corrupted Giant Shark|CRCotN	e67599da
+@Corrupted Giant Shark|CRCotN	5cc4d59a
 1483	S	v:name	corrupted giant shark
 1484	S	d:cite	crcotn 196
 1485	S	v:size	huge
 1486	S	v:creature_type	aberration
 1487	S	v:alignment	unaligned
-1488	L	ac:2.f6b039e9~natural armor	13 with its qualifier	13 without its qualifier	ac-source-dropped
+1488	S	ac:2.f6b039e9~natural armor	13 with its qualifier
 1489	S	v:hp	126
 1490	S	v:hp_formula	11d12 + 55
 1491	S	v:speeds.walk	0
@@ -1520,7 +1520,7 @@
 1502	S	v:passive_perception	14
 1503	S	v:cr	9
 1504	S	d:xp	xp 5000
-1505	L	v:proficiency_bonus	+4	(none)	pb-not-shown
+1505	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
 1506	S	sec:trait	yes
 1507	S	e:trait:2.7cdb43f2~psychic maelstrom	yes
 1508	S	t:2.7cdb43f2+6.a2b162d5+6.8a3592ae~psychic maelstrom	yes
@@ -1538,7 +1538,7 @@
 1520	S	o::7cdb43f2+6c4d08d6+15b482de~psychic maelstrom regeneration	yes
 1521	S	sec:action	yes
 1522	S	e:action:1.b4624bcf~bite	yes
-1523	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	condition-creature-links-flattened
+1523	B	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	stays readable words: imports keep only spell and item links
 1524	S	t:1.b4624bcf+6.cb6a6655+6.1e8b0f4d~bite	yes
 1525	S	t:1.b4624bcf+9.8ac97779~bite	yes
 1526	S	t:1.b4624bcf+9.ff446119~bite	yes
@@ -1583,7 +1583,7 @@
 1564	S	v:passive_perception	10
 1565	S	v:cr	6
 1566	S	d:xp	xp 2300
-1567	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+1567	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 1568	S	sec:trait	yes
 1569	S	e:trait:1.00e7389f~swarm	yes
 1570	S	t:1.00e7389f+6.dcaf6cfb+6.f09a5ffb~swarm	yes
@@ -1608,7 +1608,7 @@
 1589	S	t:3.353dd39b+7.161f227a~swarm of bites	yes
 1590	S	t:3.353dd39b+9.e284e26f~swarm of bites	yes
 1591	S	e:action:4.33090a67~desolate drain recharge	yes
-1592	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	condition-creature-links-flattened
+1592	B	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
 1593	S	t:4.33090a67+6.d9465edf+6.dd96cc3c~desolate drain recharge	yes
 1594	S	t:4.33090a67+10.36631c05~desolate drain recharge	yes
 1595	S	t:4.33090a67+9.d7afaa1d~desolate drain recharge	yes
@@ -1619,13 +1619,13 @@
 1600	S	t:4.33090a67+9.38f5b179~desolate drain recharge	yes
 1601	S	o::353dd39b+33090a67~swarm of bites	yes
 1602	S	so:trait+action	yes
-@Merrow Extortionist|DoSI	c01f7049
+@Merrow Extortionist|DoSI	dbdf401e
 1603	S	v:name	merrow extortionist
 1604	D	v:source	dosi	dosi	DOUBT page supplied as 0
 1605	S	v:size	large
 1606	S	v:creature_type	monstrosity
 1607	S	v:alignment	typically chaotic evil
-1608	L	ac:2.f6b039e9~natural armor	13 with its qualifier	13 without its qualifier	ac-source-dropped
+1608	S	ac:2.f6b039e9~natural armor	13 with its qualifier
 1609	S	v:hp	30
 1610	S	v:hp_formula	4d10 + 8
 1611	S	v:speeds.walk	10
@@ -1642,8 +1642,8 @@
 1622	S	has:languages:1.4d5b0474~common	yes
 1623	S	v:passive_perception	10
 1624	S	v:cr	1
-1625	D	d:xp	xp 100	xp 200	DOUBT explicit 100 XP at CR 1, standard table gives 200
-1626	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+1625	D	d:xp	xp 100	xp 100	DOUBT explicit 100 XP at CR 1, standard table gives 200
+1626	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 1627	S	sec:trait	yes
 1628	S	e:trait:1.6735a00c~amphibious	yes
 1629	S	t:1.6735a00c+7.3190fa61~amphibious	yes
@@ -1661,13 +1661,13 @@
 1641	S	t:1.fd003fda+7.c21e1e84~rend	yes
 1642	S	o::280772fe+fd003fda~multiattack rend	yes
 1643	S	so:trait+action	yes
-@Runara|DoSI	6b6b8aef
+@Runara|DoSI	add83d59
 1644	S	v:name	runara
 1645	S	d:cite	dosi 40
 1646	S	v:size	huge
 1647	S	v:creature_type	dragon
 1648	S	v:alignment	lawful good
-1649	L	ac:2.f6b039e9~natural armor	19 with its qualifier	19 without its qualifier	ac-source-dropped
+1649	S	ac:2.f6b039e9~natural armor	19 with its qualifier
 1650	S	v:hp	212
 1651	S	v:hp_formula	17d12 + 102
 1652	S	v:speeds.walk	40
@@ -1694,7 +1694,7 @@
 1673	S	v:passive_perception	22
 1674	S	v:cr	13
 1675	S	d:xp	xp 10000
-1676	L	v:proficiency_bonus	+5	(none)	pb-not-shown
+1676	B	v:proficiency_bonus	+5	(none)	follows from the challenge rating; the card prints no separate line
 1677	B	e::2.df88cc61~dragonage adult	yes	no	not-kept-on-purpose
 1678	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 1679	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
@@ -1726,7 +1726,7 @@
 1705	S	t:1.48250562+9.55d1c572~claw	yes
 1706	S	t:1.48250562+7.6b688a47~claw	yes
 1707	S	e:action:2.7f7d8769~frightful presence	yes
-1708	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
+1708	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
 1709	S	t:2.7f7d8769+6.791d8975+6.9c0cb9f6~frightful presence	yes
 1710	S	t:2.7f7d8769+9.b851273f~frightful presence	yes
 1711	S	t:2.7f7d8769+10.94ab41b5~frightful presence	yes
@@ -1779,7 +1779,7 @@
 1757	S	v:passive_perception	6
 1758	S	v:cr	1 4
 1759	S	d:xp	xp 50
-1760	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+1760	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 1761	S	sec:trait	yes
 1762	S	e:trait:2.714f636a~false appearance	yes
 1763	B	r:skill:1.039c1ef9:phb:1.039c1ef9~skill investigation	link	words only	the app has no link of this kind
@@ -1799,17 +1799,17 @@
 1777	S	t:2.a0809a39+5.a4630f09~rotting touch	yes
 1778	S	o::280772fe+a0809a39~multiattack rotting touch	yes
 1779	S	so:trait+action	yes
-@Bol'bara|EGW	6a46f29e
+@Bol'bara|EGW	31f07adc
 1780	S	v:name	bol'bara
 1781	S	d:cite	egw 261
 1782	S	v:size	small
 1783	S	v:creature_type	humanoid
 1784	S	has:type_tags:1.9bbf3f8e~goblinoid	yes
 1785	S	v:alignment	chaotic good chaotic evil when fully possessed
-1786	L	r:item:2.3a9d9fb9:phb:2.3a9d9fb9~item leather armor	link	absent	ac-source-dropped
-1787	L	ac:2.3a9d9fb9~leather armor	13 with its qualifier	13 without its qualifier	ac-source-dropped
+1786	B	r:item:2.3a9d9fb9:phb:2.3a9d9fb9~item leather armor	link	words only	named beside the armor class, and that line holds no links
+1787	S	ac:2.3a9d9fb9~leather armor	13 with its qualifier
 1788	M				cannot see link-ac-source-text
-1789	L	ac:3.b6affdae~with mage armor	15 with its qualifier	13 without its qualifier	ac-alternate-dropped
+1789	S	ac:3.b6affdae~with mage armor	15 with its qualifier
 1790	S	v:hp	40
 1791	S	v:hp_formula	9d6 + 9
 1792	S	v:speeds.walk	30
@@ -1826,7 +1826,7 @@
 1803	B	pin	as printed	with the record	not-kept-on-purpose
 1804	S	v:cr	3
 1805	S	d:xp	xp 700
-1806	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+1806	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 1807	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 1808	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 1809	S	sec:trait	yes
@@ -1898,14 +1898,14 @@
 1875	S	t:6.a4e579f9+9.6a3f9926~zone of calamity	yes
 1876	S	o::40383239+a4e579f9~incorporeal dash zone	yes
 1877	S	so:trait+action+legendary	yes
-@Mossback Steward|EGW	2e992511
+@Mossback Steward|EGW	f89f9b6f
 1878	S	v:name	mossback steward
 1879	S	d:cite	egw 256
 1880	S	v:size	gargantuan
 1881	S	v:creature_type	monstrosity
 1882	S	v:alignment	unaligned
-1883	L	ac:2.f6b039e9~natural armor	17 with its qualifier	17 without its qualifier	ac-source-dropped
-1884	L	ac:4.8dd0f255~while in its	22 with its qualifier	17 without its qualifier	ac-alternate-dropped
+1883	S	ac:2.f6b039e9~natural armor	17 with its qualifier
+1884	S	ac:4.8dd0f255~while in its	22 with its qualifier
 1885	S	v:hp	227
 1886	S	v:hp_formula	13d20 + 91
 1887	S	v:speeds.walk	20
@@ -1930,22 +1930,22 @@
 1906	S	v:passive_perception	10
 1907	S	v:cr	8
 1908	S	d:xp	xp 3900
-1909	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+1909	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 1910	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 1911	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 1912	S	sec:trait	yes
 1913	S	e:trait:1.6735a00c~amphibious	yes
 1914	S	t:1.6735a00c+7.47e10099~amphibious	yes
 1915	S	e:trait:2.86457cfc~massive frame	yes
-1916	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+1916	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 1917	S	t:2.86457cfc+6.fead44d7+6.345d5c23~massive frame	yes
 1918	S	t:2.86457cfc+10.e1d66b60~massive frame	yes
 1919	S	t:2.86457cfc+9.48ee9202~massive frame	yes
 1920	S	t:2.86457cfc+10.a549ccb3~massive frame	yes
-1921	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
-1922	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
-1923	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
-1924	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
+1921	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
+1922	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
+1923	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
+1924	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
 1925	S	t:2.86457cfc+6.691e5f97+6.91517f95~massive frame	yes
 1926	S	t:2.86457cfc+9.f58e2e3f~massive frame	yes
 1927	S	o::6735a00c+86457cfc~amphibious massive frame	yes
@@ -1967,14 +1967,14 @@
 1943	S	t:1.b4624bcf+9.607cbc8c~bite	yes
 1944	S	t:1.b4624bcf+7.5883eb39~bite	yes
 1945	S	e:action:4.7d30f3cd~shell defense recharge	yes
-1946	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
-1947	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+1946	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
+1947	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 1948	S	t:4.7d30f3cd+6.f18766e3+6.da9ce5a1~shell defense recharge	yes
 1949	S	t:4.7d30f3cd+9.e6ce9317~shell defense recharge	yes
 1950	S	t:4.7d30f3cd+9.3523b65b~shell defense recharge	yes
 1951	S	o::b4624bcf+7d30f3cd~bite shell defense	yes
 1952	S	so:trait+action	yes
-@Inspired|ERLW	c58bf67e
+@Inspired|ERLW	d0212927
 1953	S	v:name	inspired
 1954	S	d:cite	erlw 294
 1955	S	v:size	medium
@@ -1983,7 +1983,7 @@
 1958	S	v:alignment	lawful evil
 1959	S	ac:	12
 1960	M				cannot see link-ac-source-text
-1961	L	ac:3.b6affdae~with mage armor	15 with its qualifier	12 without its qualifier	ac-alternate-dropped
+1961	S	ac:3.b6affdae~with mage armor	15 with its qualifier
 1962	S	v:hp	40
 1963	S	v:hp_formula	9d8
 1964	S	v:speeds.walk	30
@@ -2006,7 +2006,7 @@
 1981	S	v:passive_perception	10
 1982	S	v:cr	2
 1983	S	d:xp	xp 450
-1984	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+1984	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 1985	B	e::6.48200d69~form inspired quori	yes	no	name of an upstream version; the box itself is a trait
 1986	B	e::6.d197a75d~form inspired quori	yes	no	name of an upstream version; the box itself is a trait
 1987	B	e::6.2b94c32f~form inspired quori	yes	no	name of an upstream version; the box itself is a trait
@@ -2065,7 +2065,7 @@
 2040	S	t:3.9225bdbe+9.7fed2a89~suggestion 3 day	yes
 2041	S	t:2.c65bd6fd+1.098e0386~quori vessel	yes
 2042	S	t:2.c65bd6fd+1.098e0386+3.6d2170ab~quori vessel	yes
-2043	L	r:status:1.f7372cda:phb:1.f7372cda~status surprised	link	words only	condition-creature-links-flattened
+2043	B	r:status:1.f7372cda:phb:1.f7372cda~status surprised	link	words only	the app has no link of this kind
 2044	S	t:5.86359cfd~the inspired can't	yes
 2045	S	t:2.c65bd6fd+1.098e0386+4.59552e55~quori vessel	yes
 2046	S	r:spell:2.ef6aefe2:phb:2.ef6aefe2~spell arcane eye	link
@@ -2100,7 +2100,7 @@
 2074	B	pin	as printed	with the record	not-kept-on-purpose
 2075	S	v:cr	0
 2076	D	d:xp	xp 10	xp (none)	DOUBT CR 0 permits 0 or 10 XP, no explicit award; derived from CR; only the encounter estimate shows it
-2077	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+2077	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 2078	M				cannot see spellcasting-under-own-heading
 2079	S	e::1.199b0936~spellcasting	yes
 2080	S	t:1.199b0936+6.84330f15+6.1dad73fe~spellcasting	yes
@@ -2125,14 +2125,14 @@
 2099	S	t:1.803cd2bb+7.780704be~dagger	yes
 2100	S	o::803cd2bb~dagger	yes
 2101	B	so:trait+action	yes	no	spellcasting-under-own-heading
-@Warrior|ESK	23a84cc7
+@Warrior|ESK	72503304
 2102	S	v:name	warrior
 2103	S	d:cite	esk 63
 2104	S	v:size	medium
 2105	S	v:creature_type	humanoid
-2106	L	r:item:2.2e723dee:phb:2.2e723dee~item chain shirt	link	absent	ac-source-dropped
-2107	L	r:item:1.337519b0:phb:1.337519b0~item shield	link	absent	ac-source-dropped
-2108	L	ac:3.816e6e37~chain shirt shield	16 with its qualifier	16 without its qualifier	ac-source-dropped
+2106	B	r:item:2.2e723dee:phb:2.2e723dee~item chain shirt	link	words only	named beside the armor class, and that line holds no links
+2107	B	r:item:1.337519b0:phb:1.337519b0~item shield	link	words only	named beside the armor class, and that line holds no links
+2108	S	ac:3.816e6e37~chain shirt shield	16 with its qualifier
 2109	S	v:hp	13
 2110	S	v:hp_formula	2d8 + 4
 2111	S	v:speeds.walk	30
@@ -2188,7 +2188,7 @@
 2161	S	t:3.a566c3c9+9.2fbfb828~protection defender only	yes
 2162	S	o::a566c3c9~protection defender only	yes
 2163	S	so:trait+action+reaction	yes
-@Beast of Malar|FRAiF	f74370c0
+@Beast of Malar|FRAiF	fbc0b6e2
 2164	S	v:name	beast of malar
 2165	S	d:cite	fraif 251
 2166	S	v:size	medium
@@ -2198,9 +2198,9 @@
 2170	S	v:hp	168
 2171	S	v:hp_formula	16d8 + 96
 2172	S	v:speeds.walk	50
-2173	L	v:speeds.burrow	40 land form only	40	speed-condition-dropped
-2174	L	v:speeds.fly	60 sky form only	60	speed-condition-dropped
-2175	L	v:speeds.swim	40 sea form only	40	speed-condition-dropped
+2173	S	d:speed:burrow	40 land form only
+2174	S	d:speed:fly	60 sky form only
+2175	S	d:speed:swim	40 sea form only
 2176	S	v:ability_scores.str	21
 2177	S	d:save:str	+9
 2178	S	v:ability_scores.dex	16
@@ -2225,8 +2225,8 @@
 2197	S	v:passive_perception	20
 2198	S	v:cr	11
 2199	S	d:xp	xp 7200
-2200	L	v:proficiency_bonus	+4	(none)	pb-not-shown
-2201	L	d:initiative	+7 17	+3 13	initiative-from-dex
+2200	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
+2201	S	d:initiative	+7 17
 2202	S	sec:trait	yes
 2203	S	e:trait:4.dfb20e33~amphibious sea form	yes
 2204	S	t:4.dfb20e33+6.03488031~amphibious sea form	yes
@@ -2259,7 +2259,7 @@
 2231	S	t:1.b4624bcf+9.594aa430~bite	yes
 2232	S	t:1.b4624bcf+7.28ae018b~bite	yes
 2233	S	e:action:6.bcff43c0~claws land or	yes
-2234	L	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+2234	B	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 2235	S	t:6.bcff43c0+6.dc113850+6.a1c126b8~claws land or	yes
 2236	S	t:6.bcff43c0+8.be53dd37~claws land or	yes
 2237	S	t:6.bcff43c0+9.d2cbf6de~claws land or	yes
@@ -2274,7 +2274,7 @@
 2246	S	t:3.7f7e0ad1+7.b0e3f849~recuperative shape shift	yes
 2247	S	o::7f7e0ad1~recuperative shape shift	yes
 2248	S	so:trait+action+bonus action	yes
-@Rusted Wyrm|FRAiF	3d05864b
+@Rusted Wyrm|FRAiF	d20cf029
 2249	S	v:name	rusted wyrm
 2250	S	d:cite	fraif 273
 2251	S	v:size	gargantuan
@@ -2312,8 +2312,8 @@
 2283	S	v:passive_perception	12
 2284	S	v:cr	14
 2285	S	d:xp	xp 11500
-2286	L	v:proficiency_bonus	+5	(none)	pb-not-shown
-2287	L	d:initiative	+6 16	+1 11	initiative-from-dex
+2286	B	v:proficiency_bonus	+5	(none)	follows from the challenge rating; the card prints no separate line
+2287	S	d:initiative	+6 16
 2288	S	sec:trait	yes
 2289	S	e:trait:4.2f071d4c~legendary resistance 3	yes
 2290	S	t:4.2f071d4c+6.970dba38+6.8c11f7e2~legendary resistance 3	yes
@@ -2341,9 +2341,9 @@
 2312	S	o::280772fe+b4624bcf+b5daca90~multiattack bite steam	yes
 2313	S	sec:bonus action	yes
 2314	S	e:bonus action:2.2643c425~encasing rust	yes
-2315	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-2316	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-2317	L	r:condition:1.1f07ff1b:xphb:1.1f07ff1b~condition paralyzed	link	words only	condition-creature-links-flattened
+2315	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+2316	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+2317	B	r:condition:1.1f07ff1b:xphb:1.1f07ff1b~condition paralyzed	link	words only	stays readable words: imports keep only spell and item links
 2318	S	t:2.2643c425+6.abdb3af1+6.0837654f~encasing rust	yes
 2319	S	t:2.2643c425+9.214d706d~encasing rust	yes
 2320	S	t:2.2643c425+9.706bfd11~encasing rust	yes
@@ -2353,14 +2353,14 @@
 2324	S	t:2.2643c425+9.2ae023bb~encasing rust	yes
 2325	S	o::2643c425~encasing rust	yes
 2326	S	so:trait+action+bonus action	yes
-@Black Greatwyrm|FTD	3d80b032
+@Black Greatwyrm|FTD	01fdd411
 2327	S	v:name	black greatwyrm
 2328	S	d:cite	ftd 168
 2329	S	v:size	gargantuan
 2330	S	v:creature_type	dragon
 2331	S	has:type_tags:1.6cf96311~chromatic	yes
 2332	S	v:alignment	typically chaotic evil
-2333	L	ac:2.f6b039e9~natural armor	22 with its qualifier	22 without its qualifier	ac-source-dropped
+2333	S	ac:2.f6b039e9~natural armor	22 with its qualifier
 2334	S	v:hp	533
 2335	S	v:hp_formula	26d20 + 260
 2336	S	v:speeds.walk	60
@@ -2390,7 +2390,7 @@
 2360	S	v:passive_perception	31
 2361	S	v:cr	27
 2362	S	d:xp	xp 105000
-2363	L	v:proficiency_bonus	+8	(none)	pb-not-shown
+2363	B	v:proficiency_bonus	+8	(none)	follows from the challenge rating; the card prints no separate line
 2364	B	e::2.82b33c5d~dragonage greatwyrm	yes	no	not-kept-on-purpose
 2365	B	e::2.ebd5c1f9~dragoncastingcolor black	yes	no	not-kept-on-purpose
 2366	B	e::3.07aab3b5~group chromatic dragon	yes	no	not-kept-on-purpose
@@ -2422,9 +2422,9 @@
 2392	S	t:1.b4624bcf+7.a0fcfef4~bite	yes
 2393	S	t:1.b4624bcf+5.89132ed4~bite	yes
 2394	S	e:action:1.48250562~claw	yes
-2395	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
-2396	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-2397	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
+2395	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
+2396	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+2397	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
 2398	M				number not held: a stated number can change and the row still passes
 2399	S	t:1.48250562+9.10e7ccf3~claw	yes
 2400	S	t:1.48250562+9.e8b43a81~claw	yes
@@ -2434,7 +2434,7 @@
 2404	S	t:1.48250562+9.12454638~claw	yes
 2405	S	t:1.48250562+9.bc9ac69f~claw	yes
 2406	S	e:action:1.0f39a863~tail	yes
-2407	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+2407	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 2408	S	t:1.0f39a863+6.9f8eeb1d+6.6976ebfa~tail	yes
 2409	S	t:1.0f39a863+9.adfa42c2~tail	yes
 2410	S	t:1.0f39a863+9.8ff09a9c~tail	yes
@@ -2455,7 +2455,7 @@
 2425	S	t:1.4595b8fd+8.9486f375~attack	yes
 2426	S	t:1.4595b8fd+8.9486f375~attack	yes
 2427	S	e:legendary:5.57f06e95~wing attack costs	yes
-2428	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+2428	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 2429	S	t:5.57f06e95+6.6ca71a04+6.951c942c~wing attack costs	yes
 2430	S	t:5.57f06e95+9.9e872308~wing attack costs	yes
 2431	S	t:28.b4894413~each creature within	yes
@@ -2487,8 +2487,8 @@
 2457	S	t:2.b765a803+1.bb953498~customizing dragons	yes
 2458	M				paraphrase
 2459	S	t:2.b765a803+1.6556dc9f~customizing dragons	yes
-2460	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	condition-creature-links-flattened
-2461	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	condition-creature-links-flattened
+2460	B	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	the app has no link of this kind
+2461	B	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	the app has no link of this kind
 2462	M				paraphrase
 2463	S	t:2.b765a803+1.74f5d6ce~customizing dragons	yes
 2464	S	t:7.7666f75c~dragons as innate	yes
@@ -2500,7 +2500,7 @@
 2470	S	t:15.b67dc79a~the dragon doesn't	yes
 2471	M				paraphrase
 2472	S	t:14.359fdd51~impersonating characters or	yes
-2473	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	condition-creature-links-flattened
+2473	B	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	the app has no link of this kind
 2474	S	t:19.9696aaa2~a creature that	yes
 2475	S	t:1.8d90c9d7+8.988cae3b~mimicry	yes
 2476	M				paraphrase
@@ -2510,24 +2510,24 @@
 2480	S	t:1.00c0a96b+9.e64c9393~rejuvenation	yes
 2481	S	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes
 2482	M				paraphrase
-2483	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
-2484	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	condition-creature-links-flattened
-2485	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
-2486	L	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	variant-box-not-imported
-2487	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	condition-creature-links-flattened
+2483	B	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	the app has no link of this kind
+2484	B	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	the app has no link of this kind
+2485	B	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	the app has no link of this kind
+2486	B	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	the app has no link of this kind
+2487	B	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	the app has no link of this kind
 2488	M				paraphrase
 2489	M				paraphrase
 2490	S	t:19.2de35328~the dragon can	yes
 2491	S	t:1.dc38888c+9.64f6e152~tunneler	yes
 2492	M				no selector
 2493	M				no selector
-@Drake Companion|FTD	e6566a49
+@Drake Companion|FTD	7746ab9b
 2494	S	v:name	drake companion
 2495	S	d:cite	ftd 15
 2496	S	v:size	small
 2497	S	v:creature_type	dragon
-2498	L	ac:4.3787d592~+ pb natural	14 with its qualifier	10 without its qualifier	ac-formula-default-10
-2499	L	v:hp_formula	5 + five times your ranger level d10 per ranger level	5 + five times your ranger level the drake has a number of hit dice d10s equal to your ranger level	hp-average-1
+2498	S	ac:4.3787d592~+ pb natural	14 with its qualifier
+2499	S	pl:hp:7.8c0b15ef+6.58355e0a~5 + five times	yes
 2500	S	v:speeds.walk	40
 2501	S	v:ability_scores.str	16
 2502	S	v:ability_scores.dex	12
@@ -2562,13 +2562,13 @@
 2531	S	t:2.cfe89e6a+9.4b3d3a2c~infused strikes	yes
 2532	S	o::cfe89e6a~infused strikes	yes
 2533	S	so:trait+action+reaction	yes
-@Moonstone Dragon Wyrmling|FTD	1d65cf83
+@Moonstone Dragon Wyrmling|FTD	b6feba27
 2534	S	v:name	moonstone dragon wyrmling
 2535	S	d:cite	ftd 213
 2536	S	v:size	medium
 2537	S	v:creature_type	dragon
 2538	S	v:alignment	typically neutral
-2539	L	ac:2.f6b039e9~natural armor	17 with its qualifier	17 without its qualifier	ac-source-dropped
+2539	S	ac:2.f6b039e9~natural armor	17 with its qualifier
 2540	S	v:hp	39
 2541	S	v:hp_formula	6d8 + 12
 2542	S	v:speeds.walk	30
@@ -2592,7 +2592,7 @@
 2560	S	v:passive_perception	14
 2561	S	v:cr	2
 2562	S	d:xp	xp 450
-2563	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+2563	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 2564	B	e::2.d6a72ffa~dragonage wyrmling	yes	no	not-kept-on-purpose
 2565	S	sec:action	yes
 2566	S	e:action:1.b4624bcf~bite	yes
@@ -2609,7 +2609,7 @@
 2577	S	t:4.78df637e+9.801365b9~breath weapon recharge	yes
 2578	M				number not held: no list of 2 to shorten
 2579	M				summary of the heading; no stored field holds it
-2580	L	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
+2580	B	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	stays readable words: imports keep only spell and item links
 2581	M				number not held: a stated number can change and the row still passes
 2582	S	t:2.8b88ee56+9.1cc12627~dream breath	yes
 2583	S	t:2.8b88ee56+10.582d7382~dream breath	yes
@@ -2630,8 +2630,8 @@
 2598	S	t:2.b765a803+1.bb953498~customizing dragons	yes
 2599	M				paraphrase
 2600	S	t:2.b765a803+1.6556dc9f~customizing dragons	yes
-2601	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	condition-creature-links-flattened
-2602	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	condition-creature-links-flattened
+2601	B	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	the app has no link of this kind
+2602	B	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	the app has no link of this kind
 2603	M				paraphrase
 2604	S	t:2.b765a803+1.74f5d6ce~customizing dragons	yes
 2605	S	t:7.7666f75c~dragons as innate	yes
@@ -2643,7 +2643,7 @@
 2611	S	t:15.b67dc79a~the dragon doesn't	yes
 2612	M				paraphrase
 2613	S	t:14.359fdd51~impersonating characters or	yes
-2614	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	condition-creature-links-flattened
+2614	B	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	the app has no link of this kind
 2615	S	t:19.e47aaded~a creature that	yes
 2616	S	t:1.8d90c9d7+8.aa24b5cc~mimicry	yes
 2617	M				paraphrase
@@ -2653,27 +2653,27 @@
 2621	S	t:1.00c0a96b+9.e64c9393~rejuvenation	yes
 2622	S	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes
 2623	M				paraphrase
-2624	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	variant-box-not-imported
-2625	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	variant-box-not-imported
-2626	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	variant-box-not-imported
-2627	L	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	condition-creature-links-flattened
-2628	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	condition-creature-links-flattened
+2624	B	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	the app has no link of this kind
+2625	B	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	the app has no link of this kind
+2626	B	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	the app has no link of this kind
+2627	B	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	the app has no link of this kind
+2628	B	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	the app has no link of this kind
 2629	M				paraphrase
 2630	M				no selector
 2631	M				no selector
-@Sapphire Greatwyrm|FTD	817c1655
+@Sapphire Greatwyrm|FTD	930a19c4
 2632	S	v:name	sapphire greatwyrm
 2633	S	d:cite	ftd 201
 2634	S	v:size	gargantuan
 2635	S	v:creature_type	dragon
 2636	S	has:type_tags:1.5b0cb25c~gem	yes
 2637	S	v:alignment	typically neutral
-2638	L	ac:2.f6b039e9~natural armor	21 with its qualifier	21 without its qualifier	ac-source-dropped
+2638	S	ac:2.f6b039e9~natural armor	21 with its qualifier
 2639	S	v:hp	507
 2640	S	v:hp_formula	26d20 + 234
 2641	S	v:speeds.walk	60
 2642	S	v:speeds.burrow	60
-2643	L	v:speeds.fly	120 hover	120	hover-dropped
+2643	S	d:speed:fly	120 hover
 2644	S	v:speeds.swim	60
 2645	S	v:ability_scores.str	28
 2646	S	v:ability_scores.dex	14
@@ -2699,7 +2699,7 @@
 2666	S	v:passive_perception	25
 2667	S	v:cr	26
 2668	S	d:xp	xp 90000
-2669	L	v:proficiency_bonus	+8	(none)	pb-not-shown
+2669	B	v:proficiency_bonus	+8	(none)	follows from the challenge rating; the card prints no separate line
 2670	B	e::2.82b33c5d~dragonage greatwyrm	yes	no	not-kept-on-purpose
 2671	B	e::3.89081e7a~group gem dragon	yes	no	not-kept-on-purpose
 2672	S	sec:trait	yes
@@ -2729,9 +2729,9 @@
 2696	S	t:1.b4624bcf+7.d64dac1e~bite	yes
 2697	S	t:1.b4624bcf+5.27f2e87e~bite	yes
 2698	S	e:action:1.48250562~claw	yes
-2699	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
-2700	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-2701	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
+2699	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
+2700	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+2701	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
 2702	M				number not held: a stated number can change and the row still passes
 2703	S	t:1.48250562+9.e33225fc~claw	yes
 2704	S	t:1.48250562+9.e7b438ee~claw	yes
@@ -2741,8 +2741,8 @@
 2708	S	t:1.48250562+9.24303d78~claw	yes
 2709	S	t:1.48250562+9.1de8ffd9~claw	yes
 2710	S	e:action:4.78df637e~breath weapon recharge	yes
-2711	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
-2712	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+2711	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
+2712	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 2713	S	t:4.78df637e+6.3e76aa2b+6.4509a2c4~breath weapon recharge	yes
 2714	S	t:4.78df637e+9.66adbc2f~breath weapon recharge	yes
 2715	S	t:4.78df637e+10.9cb3f2f7~breath weapon recharge	yes
@@ -2751,14 +2751,14 @@
 2718	S	t:4.78df637e+9.faaec8f8~breath weapon recharge	yes
 2719	S	t:4.78df637e+9.19f638d8~breath weapon recharge	yes
 2720	S	t:4.78df637e+5.1fb978d5~breath weapon recharge	yes
-2721	L	e:action:12.c78c1f91~mass telekinesis gem	yes	no	name-cut-at-64
-2722	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
+2721	S	e:action:12.c78c1f91~mass telekinesis gem	yes
+2722	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
 2723	M				summary of the action; no stored field holds it
 2724	S	t:17.ea97ae3f~the greatwyrm targets	yes
 2725	S	t:21.dfd28656~no one target	yes
 2726	S	t:21.dfd28656~no one target	yes
 2727	S	t:20.deefa346~each targeted creature	yes
-2728	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
+2728	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
 2729	M				summary of the action; no stored field holds it
 2730	S	t:34.adb21f2a~at the end	yes
 2731	S	t:34.adb21f2a~at the end	yes
@@ -2811,8 +2811,8 @@
 2778	S	t:2.b765a803+1.bb953498~customizing dragons	yes
 2779	M				paraphrase
 2780	S	t:2.b765a803+1.6556dc9f~customizing dragons	yes
-2781	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	condition-creature-links-flattened
-2782	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	condition-creature-links-flattened
+2781	B	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	the app has no link of this kind
+2782	B	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	the app has no link of this kind
 2783	M				paraphrase
 2784	S	t:2.b765a803+4.1e0d802c~customizing dragons	yes
 2785	M				paraphrase
@@ -2826,7 +2826,7 @@
 2793	S	t:15.b67dc79a~the dragon doesn't	yes
 2794	M				paraphrase
 2795	S	t:14.359fdd51~impersonating characters or	yes
-2796	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	condition-creature-links-flattened
+2796	B	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	the app has no link of this kind
 2797	S	t:19.90756181~a creature that	yes
 2798	S	t:1.8d90c9d7+8.5f94bcd0~mimicry	yes
 2799	M				paraphrase
@@ -2836,18 +2836,18 @@
 2803	S	t:1.00c0a96b+9.e64c9393~rejuvenation	yes
 2804	S	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes
 2805	M				paraphrase
-2806	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
-2807	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	condition-creature-links-flattened
-2808	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
-2809	L	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	variant-box-not-imported
-2810	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	condition-creature-links-flattened
+2806	B	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	the app has no link of this kind
+2807	B	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	the app has no link of this kind
+2808	B	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	the app has no link of this kind
+2809	B	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	the app has no link of this kind
+2810	B	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	the app has no link of this kind
 2811	M				paraphrase
 2812	M				paraphrase
 2813	S	t:19.2de35328~the dragon can	yes
 2814	S	t:1.dc38888c+9.64f6e152~tunneler	yes
 2815	M				no selector
 2816	M				no selector
-@Precognitive Mage|GGR	e9f36974
+@Precognitive Mage|GGR	9433431c
 2817	S	v:name	precognitive mage
 2818	S	d:cite	ggr 228
 2819	S	v:size	medium
@@ -2856,7 +2856,7 @@
 2822	S	v:alignment	lawful neutral
 2823	S	ac:	11
 2824	M				cannot see link-ac-source-text
-2825	L	ac:3.b6affdae~with mage armor	14 with its qualifier	11 without its qualifier	ac-alternate-dropped
+2825	S	ac:3.b6affdae~with mage armor	14 with its qualifier
 2826	S	v:hp	63
 2827	S	v:hp_formula	14d8
 2828	S	v:speeds.walk	30
@@ -2875,7 +2875,7 @@
 2841	B	pin	as printed	with the record	not-kept-on-purpose
 2842	S	v:cr	3
 2843	S	d:xp	xp 700
-2844	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+2844	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 2845	M				cannot see spellcasting-under-own-heading
 2846	S	e::2.6d0108f7~innate spellcasting	yes
 2847	S	t:2.6d0108f7+6.f99e0d1a+6.dd393a91~innate spellcasting	yes
@@ -2901,7 +2901,7 @@
 2867	S	t:1.aa8fecd3+8.39a9dc24~quarterstaff	yes
 2868	S	t:1.aa8fecd3+5.b3a8f931~quarterstaff	yes
 2869	S	e:action:6.388ff6ec~glimpse the temporal	yes
-2870	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	condition-creature-links-flattened
+2870	B	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
 2871	S	t:6.388ff6ec+6.9a007f3c+6.4509a2c4~glimpse the temporal	yes
 2872	S	t:6.388ff6ec+9.4dc95a44~glimpse the temporal	yes
 2873	S	t:6.388ff6ec+9.8bbe7336~glimpse the temporal	yes
@@ -2915,16 +2915,16 @@
 2881	S	t:4.46db5b1d+6.004bfde3+6.b531c110~precognitive insight 3	yes
 2882	S	o::46db5b1d~precognitive insight 3	yes
 2883	B	so:trait+action+reaction	yes	no	spellcasting-under-own-heading
-@Bullywug Royal|GoS	ff41c43b
+@Bullywug Royal|GoS	43a8e436
 2884	S	v:name	bullywug royal
 2885	S	d:cite	gos 232
 2886	S	v:size	medium
 2887	S	v:creature_type	humanoid
 2888	S	has:type_tags:1.d9451044~bullywug	yes
 2889	S	v:alignment	neutral evil
-2890	L	r:item:2.13d6cd1e:phb:2.13d6cd1e~item hide armor	link	absent	ac-source-dropped
-2891	L	r:item:1.337519b0:phb:1.337519b0~item shield	link	absent	ac-source-dropped
-2892	L	ac:3.ef00ed67~hide armor shield	15 with its qualifier	15 without its qualifier	ac-source-dropped
+2890	B	r:item:2.13d6cd1e:phb:2.13d6cd1e~item hide armor	link	words only	named beside the armor class, and that line holds no links
+2891	B	r:item:1.337519b0:phb:1.337519b0~item shield	link	words only	named beside the armor class, and that line holds no links
+2892	S	ac:3.ef00ed67~hide armor shield	15 with its qualifier
 2893	S	v:hp	52
 2894	S	v:hp_formula	8d8 + 16
 2895	S	v:speeds.walk	20
@@ -2944,7 +2944,7 @@
 2909	S	v:passive_perception	10
 2910	S	v:cr	3
 2911	S	d:xp	xp 700
-2912	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+2912	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 2913	S	sec:trait	yes
 2914	S	e:trait:1.6735a00c~amphibious	yes
 2915	S	t:1.6735a00c+7.cf479a22~amphibious	yes
@@ -2970,7 +2970,7 @@
 2935	S	t:1.280772fe+9.67a05e6c~multiattack	yes
 2936	S	t:1.280772fe+7.b6d053d4~multiattack	yes
 2937	S	e:action:2.88cbc059~royal spear	yes
-2938	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+2938	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 2939	S	t:2.88cbc059+6.6ac419e5+6.6976ebfa~royal spear	yes
 2940	S	t:2.88cbc059+9.005fc924~royal spear	yes
 2941	S	t:2.88cbc059+10.d49a94e5~royal spear	yes
@@ -3018,7 +3018,7 @@
 2982	S	v:passive_perception	9
 2983	S	v:cr	3
 2984	S	d:xp	xp 700
-2985	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+2985	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 2986	S	sec:trait	yes
 2987	S	e:trait:2.26153c61~bottom treader	yes
 2988	S	t:2.26153c61+6.ba236f0f+6.77d8b153~bottom treader	yes
@@ -3077,10 +3077,10 @@
 3040	S	v:passive_perception	12
 3041	S	v:cr	4
 3042	S	d:xp	xp 1100
-3043	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+3043	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 3044	S	sec:action	yes
 3045	S	e:action:1.b4624bcf~bite	yes
-3046	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	condition-creature-links-flattened
+3046	B	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
 3047	B	r:table:3.2d5443d4:dmg:3.2d5443d4~table short term madness	link	words only	the app has no link of this kind
 3048	B	r:book:3.eaeb051b:dmg:3.eaeb051b~book dungeon master's guide	link	words only	the app has no link of this kind
 3049	S	t:1.b4624bcf+6.3180bb5f+6.6e44ece0~bite	yes
@@ -3120,14 +3120,14 @@
 3082	B	pin	as printed	with the record	not-kept-on-purpose
 3083	S	v:cr	3
 3084	S	d:xp	xp 700
-3085	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+3085	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 3086	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3087	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 3088	B	e::4.5457d01d~othersources tod p	yes	no	not-kept-on-purpose
 3089	S	sec:trait	yes
 3090	S	e:trait:2.40f93a76~5etools note	yes
 3091	B	r:adventure:5.3314cfd2:hotdq:5.3314cfd2~adventure hoard of the	link	words only	the app has no link of this kind
-3092	L	r:creature:3.032ee2bd:vgm:3.032ee2bd~creature martial arts adept	link	words only	condition-creature-links-flattened
+3092	B	r:creature:3.032ee2bd:vgm:3.032ee2bd~creature martial arts adept	link	words only	stays readable words: imports keep only spell and item links
 3093	B	r:book:4.258032a5:vgm:4.258032a5~book volo's guide to	link	words only	the app has no link of this kind
 3094	S	t:2.40f93a76+6.2688c759+6.ef6bb47f~5etools note	yes
 3095	S	t:2.40f93a76+9.fadcf278~5etools note	yes
@@ -3151,10 +3151,10 @@
 3113	S	t:2.c78be2ed+6.6a8002e8+6.4454c7eb~unarmed strike	yes
 3114	S	t:2.c78be2ed+10.d15bb81f~unarmed strike	yes
 3115	S	t:2.c78be2ed+9.95e62f46~unarmed strike	yes
-3116	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+3116	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 3117	S	t:2.c78be2ed+6.6a8002e8+6.6976ebfa~unarmed strike	yes
 3118	S	t:2.c78be2ed+10.fec3066c~unarmed strike	yes
-3119	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	condition-creature-links-flattened
+3119	B	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
 3120	S	t:2.c78be2ed+6.6a8002e8+6.cdf22b76~unarmed strike	yes
 3121	S	t:2.c78be2ed+10.477e5985~unarmed strike	yes
 3122	S	t:2.c78be2ed+5.012b452d~unarmed strike	yes
@@ -3174,7 +3174,7 @@
 3136	S	t:2.fa47d438+9.ef22520b~deflect missile	yes
 3137	S	o::fa47d438~deflect missile	yes
 3138	S	so:trait+action+reaction	yes
-@Prince Keleseth|ICC	07c8ac0c
+@Prince Keleseth|ICC	6010b473
 3139	S	v:name	prince keleseth
 3140	S	d:cite	icc 53
 3141	S	v:size	medium
@@ -3187,7 +3187,7 @@
 3148	S	v:hp_formula	50d8 + 250
 3149	S	v:speeds.walk	40
 3150	S	v:speeds.climb	40
-3151	L	v:speeds.fly	40 hover	40	hover-dropped
+3151	S	d:speed:fly	40 hover
 3152	S	v:ability_scores.str	22
 3153	S	d:save:str	+12
 3154	S	v:ability_scores.dex	18
@@ -3215,8 +3215,8 @@
 3176	S	v:passive_perception	25
 3177	S	v:cr	18
 3178	S	d:xp	xp 20000
-3179	L	v:proficiency_bonus	+6	(none)	pb-not-shown
-3180	L	d:initiative	+16 26	+4 14	initiative-from-dex
+3179	B	v:proficiency_bonus	+6	(none)	follows from the challenge rating; the card prints no separate line
+3180	S	d:initiative	+16 26
 3181	B	e::2.2372554e~shortname true	yes	no	not-kept-on-purpose
 3182	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3183	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
@@ -3293,7 +3293,7 @@
 3254	S	r:spell:2.aaf0c74d:xphb:5.974b03e3~spell 1 legendary action	link
 3255	M				number not held: a stated number can change and the row still passes
 3256	S	so:trait+action+bonus action+legendary	yes
-@Rotface|ICC	1181abc6
+@Rotface|ICC	7f24ca99
 3257	S	v:name	rotface
 3258	S	d:cite	icc 64
 3259	S	v:size	huge
@@ -3330,8 +3330,8 @@
 3290	S	v:passive_perception	11
 3291	S	v:cr	17
 3292	S	d:xp	xp 18000
-3293	L	v:proficiency_bonus	+6	(none)	pb-not-shown
-3294	L	d:initiative	+7 17	+1 11	initiative-from-dex
+3293	B	v:proficiency_bonus	+6	(none)	follows from the challenge rating; the card prints no separate line
+3294	S	d:initiative	+7 17
 3295	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3296	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 3297	S	sec:trait	yes
@@ -3373,8 +3373,8 @@
 3333	S	o::280772fe+48250562+aadb039e~multiattack claw slime	yes
 3334	S	sec:bonus action	yes
 3335	S	e:bonus action:4.c401cb9d~mutated infection recharge	yes
-3336	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-3337	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
+3336	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+3337	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
 3338	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
 3339	S	t:4.c401cb9d+6.31de8a95+6.735c1f89~mutated infection recharge	yes
 3340	S	t:4.c401cb9d+9.69eedf34~mutated infection recharge	yes
@@ -3383,22 +3383,22 @@
 3343	S	t:4.c401cb9d+9.303e95e8~mutated infection recharge	yes
 3344	S	t:4.c401cb9d+7.c6027114~mutated infection recharge	yes
 3345	S	t:4.c401cb9d+8.4e5fd2a1~mutated infection recharge	yes
-3346	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-3347	L	r:creature:2.0901e8a6:icc:2.0901e8a6~creature plagueworks ooze	link	words only	condition-creature-links-flattened
+3346	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+3347	B	r:creature:2.0901e8a6:icc:2.0901e8a6~creature plagueworks ooze	link	words only	stays readable words: imports keep only spell and item links
 3348	B	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link	words only	the app has no link of this kind
 3349	S	t:4.c401cb9d+6.81502c7c+6.472eddb6~mutated infection recharge	yes
 3350	S	t:4.c401cb9d+9.7a103f44~mutated infection recharge	yes
 3351	S	o::c401cb9d~mutated infection recharge	yes
 3352	S	so:trait+action+bonus action	yes
-@Lynx Creatlach|IMR	951185a2
+@Lynx Creatlach|IMR	82ad3812
 3353	S	v:name	lynx creatlach
 3354	S	d:cite	imr 54
 3355	S	v:size	medium
 3356	S	v:creature_type	undead
 3357	S	has:type_tags:1.479c4ead~tiefling	yes
 3358	S	v:alignment	lawful evil
-3359	L	r:item:2.3a9d9fb9:phb:2.3a9d9fb9~item leather armor	link	absent	ac-source-dropped
-3360	L	ac:2.3a9d9fb9~leather armor	13 with its qualifier	13 without its qualifier	ac-source-dropped
+3359	B	r:item:2.3a9d9fb9:phb:2.3a9d9fb9~item leather armor	link	words only	named beside the armor class, and that line holds no links
+3360	S	ac:2.3a9d9fb9~leather armor	13 with its qualifier
 3361	S	v:hp	136
 3362	S	v:hp_formula	16d8 + 64
 3363	S	v:speeds.walk	30
@@ -3428,7 +3428,7 @@
 3387	B	pin	as printed	with the record	not-kept-on-purpose
 3388	S	v:cr	5
 3389	S	d:xp	xp 1800
-3390	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+3390	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 3391	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3392	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 3393	S	sec:trait	yes
@@ -3492,7 +3492,7 @@
 3450	B	pin	as printed	with the record	not-kept-on-purpose
 3451	S	v:cr	1 4
 3452	S	d:xp	xp 50
-3453	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+3453	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 3454	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3455	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 3456	M				cannot see spellcasting-under-own-heading
@@ -3549,7 +3549,7 @@
 3506	B	pin	as printed	with the record	not-kept-on-purpose
 3507	S	v:cr	0
 3508	D	d:xp	xp 10	xp (none)	DOUBT CR 0 permits 0 or 10 XP, no explicit award; derived from CR; only the encounter estimate shows it
-3509	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+3509	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 3510	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3511	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 3512	S	sec:trait	yes
@@ -3557,7 +3557,7 @@
 3514	B	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	the app has no link of this kind
 3515	S	t:2.47fb9a38+6.bc1cce15+6.f2ffc8f2~sunlight sensitivity	yes
 3516	S	e:trait:2.fc21a9f9~pack tactics	yes
-3517	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	condition-creature-links-flattened
+3517	B	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	stays readable words: imports keep only spell and item links
 3518	S	t:2.fc21a9f9+6.102b4bc5+6.dcf5c939~pack tactics	yes
 3519	S	t:2.fc21a9f9+9.c9f5961c~pack tactics	yes
 3520	S	t:2.fc21a9f9+9.88aa881f~pack tactics	yes
@@ -3598,7 +3598,7 @@
 3554	B	pin	as printed	with the record	not-kept-on-purpose
 3555	S	v:cr	3
 3556	S	d:xp	xp 700
-3557	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+3557	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 3558	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3559	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 3560	S	sec:trait	yes
@@ -3623,7 +3623,7 @@
 3579	S	t:1.655b8990+5.b3a8f931~longsword	yes
 3580	S	o::280772fe+655b8990~multiattack longsword	yes
 3581	S	so:trait+action	yes
-@Charmayne Daymore|KftGV	0eb1df90
+@Charmayne Daymore|KftGV	b76de184
 3582	S	v:name	charmayne daymore
 3583	S	d:cite	kftgv 159
 3584	S	v:size	medium
@@ -3634,7 +3634,7 @@
 3589	S	v:hp	123
 3590	S	v:hp_formula	19d8 + 38
 3591	S	v:speeds.walk	30
-3592	L	v:speeds.fly	30 hover	30	hover-dropped
+3592	S	d:speed:fly	30 hover
 3593	S	v:ability_scores.str	8
 3594	S	v:ability_scores.dex	14
 3595	S	v:ability_scores.con	15
@@ -3655,7 +3655,7 @@
 3610	S	v:passive_perception	16
 3611	S	v:cr	10
 3612	S	d:xp	xp 5900
-3613	L	v:proficiency_bonus	+4	(none)	pb-not-shown
+3613	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
 3614	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3615	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 3616	S	sec:trait	yes
@@ -3760,7 +3760,7 @@
 3714	S	v:passive_perception	14
 3715	S	v:cr	5
 3716	S	d:xp	xp 1800
-3717	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+3717	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 3718	B	e::4.ac88d13b~othersources mtf p	yes	no	not-kept-on-purpose
 3719	S	sec:trait	yes
 3720	S	e:trait:1.be62a4f7~amorphous	yes
@@ -3795,7 +3795,7 @@
 3749	S	t:2.335dfdec+9.6b7c3f0e~eat memories	yes
 3750	S	t:2.335dfdec+7.ac1aec69~eat memories	yes
 3751	S	t:2.335dfdec+10.9b02fbad~eat memories	yes
-3752	L	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
+3752	B	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	stays readable words: imports keep only spell and item links
 3753	S	t:2.335dfdec+6.188400cf+6.b0fb0f09~eat memories	yes
 3754	S	t:2.335dfdec+9.d0c64089~eat memories	yes
 3755	S	t:2.335dfdec+8.4e047cd5~eat memories	yes
@@ -3832,14 +3832,14 @@
 3786	M				no passage can be tied to the statement
 3787	M				paraphrase; no passage of the book can be picked for it mechanically
 3788	M				paraphrase; no passage of the book can be picked for it mechanically
-@Molydeus|MPMM	f21ac276
+@Molydeus|MPMM	d8f340c8
 3789	S	v:name	molydeus
 3790	S	d:cite	mpmm 184
 3791	S	v:size	huge
 3792	S	v:creature_type	fiend
 3793	S	has:type_tags:1.d09af988~demon	yes
 3794	S	v:alignment	typically chaotic evil
-3795	L	ac:2.f6b039e9~natural armor	19 with its qualifier	19 without its qualifier	ac-source-dropped
+3795	S	ac:2.f6b039e9~natural armor	19 with its qualifier
 3796	S	v:hp	216
 3797	S	v:hp_formula	16d12 + 112
 3798	S	v:speeds.walk	40
@@ -3873,7 +3873,7 @@
 3826	S	v:passive_perception	31
 3827	S	v:cr	21
 3828	S	d:xp	xp 33000
-3829	L	v:proficiency_bonus	+7	(none)	pb-not-shown
+3829	B	v:proficiency_bonus	+7	(none)	follows from the challenge rating; the card prints no separate line
 3830	B	e::4.49e709c8~othersources mtf p	yes	no	not-kept-on-purpose
 3831	S	sec:trait	yes
 3832	S	e:trait:4.2f071d4c~legendary resistance 3	yes
@@ -3899,7 +3899,7 @@
 3852	S	t:2.71b4bdc4+9.589896fa~demonic weapon	yes
 3853	S	t:2.71b4bdc4+7.20b67401~demonic weapon	yes
 3854	S	e:action:1.b0424899~snakebite	yes
-3855	L	r:creature:1.0a7976b7:mm:1.0a7976b7~creature manes	link	words only	condition-creature-links-flattened
+3855	B	r:creature:1.0a7976b7:mm:1.0a7976b7~creature manes	link	words only	stays readable words: imports keep only spell and item links
 3856	S	r:spell:1.0a57c736:phb:1.0a57c736~spell wish	link
 3857	S	t:19.ca0a98ee~snakebite melee weapon	yes
 3858	S	t:19.ca0a98ee~snakebite melee weapon	yes
@@ -3947,11 +3947,11 @@
 3900	S	t:2.80469805~demon summoning	yes
 3901	S	t:13.67255f43~demon summoning you	yes
 3902	S	t:2.80469805+4.0eaaa7a4~demon summoning	yes
-3903	L	r:creature:1.c2bdcb2c:mpmm:1.efc7268d~creature babaus	link	words only	condition-creature-links-flattened
-3904	L	r:creature:1.3fe30840:mm:1.c565e849~creature chasmes	link	words only	condition-creature-links-flattened
-3905	L	r:creature:1.5f172581:mm:1.5f172581~creature marilith	link	words only	condition-creature-links-flattened
-3906	L	t:21.b950a108~as an action	yes	no	variant-box-not-imported
-3907	L	t:21.b950a108~as an action	yes	no	variant-box-not-imported
+3903	B	r:creature:1.c2bdcb2c:mpmm:1.efc7268d~creature babaus	link	words only	stays readable words: imports keep only spell and item links
+3904	B	r:creature:1.3fe30840:mm:1.c565e849~creature chasmes	link	words only	stays readable words: imports keep only spell and item links
+3905	B	r:creature:1.5f172581:mm:1.5f172581~creature marilith	link	words only	stays readable words: imports keep only spell and item links
+3906	S	t:22.616a945b~as an action	yes
+3907	S	t:22.616a945b~as an action	yes
 3908	S	t:4.0eaaa7a4+9.12a6805a~summon demon 1	yes
 3909	S	t:4.0eaaa7a4+9.184e9c02~summon demon 1	yes
 3910	S	t:4.0eaaa7a4+9.fd4d0ee5~summon demon 1	yes
@@ -3959,16 +3959,16 @@
 3912	S	t:4.0eaaa7a4+9.882496c2~summon demon 1	yes
 3913	M				no selector
 3914	M				no selector
-@Orcus|MPMM	966c0850
+@Orcus|MPMM	72b5ce8d
 3915	S	v:name	orcus
 3916	S	d:cite	mpmm 204
 3917	S	v:size	huge
 3918	S	v:creature_type	fiend
 3919	S	has:type_tags:1.d09af988~demon	yes
 3920	S	v:alignment	chaotic evil
-3921	L	ac:2.f6b039e9~natural armor	17 with its qualifier	17 without its qualifier	ac-source-dropped
+3921	S	ac:2.f6b039e9~natural armor	17 with its qualifier
 3922	M				cannot see link-ac-source-text
-3923	L	ac:5.3e99b613~with the wand	20 with its qualifier	17 without its qualifier	ac-alternate-dropped
+3923	S	ac:5.3e99b613~with the wand	20 with its qualifier
 3924	S	v:hp	405
 3925	S	v:hp_formula	30d12 + 210
 3926	S	v:speeds.walk	40
@@ -4003,7 +4003,7 @@
 3955	B	pin	as printed	with the record	not-kept-on-purpose
 3956	S	v:cr	26
 3957	S	d:xp	xp 90000
-3958	L	v:proficiency_bonus	+8	(none)	pb-not-shown
+3958	B	v:proficiency_bonus	+8	(none)	follows from the challenge rating; the card prints no separate line
 3959	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 3960	B	e::4.40e27e6f~othersources mtf p	yes	no	not-kept-on-purpose
 3961	S	sec:trait	yes
@@ -4115,15 +4115,15 @@
 4067	M				paraphrase
 4068	M				paraphrase
 4069	M				paraphrase
-4070	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
+4070	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
 4071	M				paraphrase
 4072	M				paraphrase
 4073	M				paraphrase
 4074	M				paraphrase
 4075	M				paraphrase
-4076	L	r:creature:1.b14c976e:mm:1.3891e2a7~creature skeletons	link	words only	condition-creature-links-flattened
-4077	L	r:creature:1.110302df:mm:1.73bd34c4~creature zombies	link	words only	condition-creature-links-flattened
-4078	L	r:creature:1.943a1fb6:mm:1.1c80031f~creature ghouls	link	words only	condition-creature-links-flattened
+4076	B	r:creature:1.b14c976e:mm:1.3891e2a7~creature skeletons	link	words only	stays readable words: imports keep only spell and item links
+4077	B	r:creature:1.110302df:mm:1.73bd34c4~creature zombies	link	words only	stays readable words: imports keep only spell and item links
+4078	B	r:creature:1.943a1fb6:mm:1.1c80031f~creature ghouls	link	words only	stays readable words: imports keep only spell and item links
 4079	M				paraphrase
 4080	M				paraphrase
 4081	S	sec:regional	yes
@@ -4137,18 +4137,18 @@
 4089	M				paraphrase
 4090	M				paraphrase
 4091	S	so:trait+action+legendary+lair+regional	yes
-@Sibriex|MPMM	8634268c
+@Sibriex|MPMM	c14f22fa
 4092	S	v:name	sibriex
 4093	S	d:cite	mpmm 217
 4094	S	v:size	huge
 4095	S	v:creature_type	fiend
 4096	S	has:type_tags:1.d09af988~demon	yes
 4097	S	v:alignment	typically chaotic evil
-4098	L	ac:2.f6b039e9~natural armor	19 with its qualifier	19 without its qualifier	ac-source-dropped
+4098	S	ac:2.f6b039e9~natural armor	19 with its qualifier
 4099	S	v:hp	150
 4100	S	v:hp_formula	12d12 + 72
 4101	S	v:speeds.walk	0
-4102	L	v:speeds.fly	20 hover	20	hover-dropped
+4102	S	d:speed:fly	20 hover
 4103	S	v:ability_scores.str	10
 4104	S	v:ability_scores.dex	3
 4105	S	v:ability_scores.con	23
@@ -4175,7 +4175,7 @@
 4126	S	v:passive_perception	23
 4127	S	v:cr	18
 4128	S	d:xp	xp 20000
-4129	L	v:proficiency_bonus	+6	(none)	pb-not-shown
+4129	B	v:proficiency_bonus	+6	(none)	follows from the challenge rating; the card prints no separate line
 4130	B	e::4.4ce70e81~othersources mtf p	yes	no	not-kept-on-purpose
 4131	S	sec:trait	yes
 4132	S	e:trait:1.fa8f5b65~contamination	yes
@@ -4210,13 +4210,13 @@
 4161	S	t:2.df288489+7.68761f16~squirt bile	yes
 4162	S	t:2.df288489+5.a78e4955~squirt bile	yes
 4163	S	e:action:2.33108350~warp creature	yes
-4164	L	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-4165	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	condition-creature-links-flattened
-4166	L	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-4167	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	condition-creature-links-flattened
-4168	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	condition-creature-links-flattened
-4169	L	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	condition-creature-links-flattened
-4170	L	r:creature:1.0a7976b7:mm:1.0a7976b7~creature manes	link	words only	condition-creature-links-flattened
+4164	B	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+4165	B	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	stays readable words: imports keep only spell and item links
+4166	B	r:condition:1.f5e4e608:phb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+4167	B	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	stays readable words: imports keep only spell and item links
+4168	B	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	stays readable words: imports keep only spell and item links
+4169	B	r:condition:1.4980c20d:phb:1.4980c20d~condition exhaustion	link	words only	stays readable words: imports keep only spell and item links
+4170	B	r:creature:1.0a7976b7:mm:1.0a7976b7~creature manes	link	words only	stays readable words: imports keep only spell and item links
 4171	S	r:spell:1.0a57c736:phb:1.0a57c736~spell wish	link
 4172	S	t:2.33108350+6.fc36ea96+6.5db405b3~warp creature	yes
 4173	S	t:2.33108350+9.6bcdf8ca~warp creature	yes
@@ -4268,7 +4268,7 @@
 4219	S	t:17.c13cf6ec~the target's eyes	yes
 4220	S	t:6.2fae1010+6.82706330~a pair of	yes
 4221	S	t:21.6931771d~a pair of	yes
-4222	L	r:condition:1.d718be73:phb:1.d718be73~condition deafened	link	words only	condition-creature-links-flattened
+4222	B	r:condition:1.d718be73:phb:1.d718be73~condition deafened	link	words only	stays readable words: imports keep only spell and item links
 4223	S	t:6.205da3b2+6.1b9db291~the target's ears	yes
 4224	S	t:9.8fbab31d~two of the	yes
 4225	S	t:9.8fbab31d~two of the	yes
@@ -4282,7 +4282,7 @@
 4233	S	t:6.9238d13c+6.d9f0f669~the target's legs	yes
 4234	S	t:17.35d048a5~one of the	yes
 4235	S	t:6.d47e47cb+6.3992bab2~the target grows	yes
-4236	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	condition-creature-links-flattened
+4236	B	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	the app has no link of this kind
 4237	S	t:6.2ede792a+6.b0021e52~the target's entire	yes
 4238	S	t:17.2128a4c7~the target's entire	yes
 4239	S	t:6.6d92c28a~the target swells	yes
@@ -4291,9 +4291,9 @@
 4242	S	t:6.7eccea1d+6.21f910b2~the target's ears	yes
 4243	S	t:13.594daa2d~the target's ears	yes
 4244	S	t:6.d607d11f+6.a4f757f8~the target's body	yes
-4245	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
-4246	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
-4247	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	condition-creature-links-flattened
+4245	B	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
+4246	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
+4247	B	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
 4248	S	t:6.0cf4e658+6.8924c445~the target grows	yes
 4249	M				no selector
 4250	M				no selector
@@ -4329,7 +4329,7 @@
 4279	S	v:passive_perception	10
 4280	S	v:cr	5
 4281	S	d:xp	xp 1800
-4282	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+4282	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 4283	S	sec:trait	yes
 4284	S	e:trait:2.c9c3772b~psychic messenger	yes
 4285	S	r:spell:1.53542549:phb:1.53542549~spell sending	link
@@ -4378,17 +4378,17 @@
 4328	S	t:1.980f1e86+9.55d9614e~illumination	yes
 4329	S	o::980f1e86~illumination	yes
 4330	S	so:trait+action+bonus action	yes
-@Nonaton Modron|MPP	0ea19030
+@Nonaton Modron|MPP	2c42a346
 4331	S	v:name	nonaton modron
 4332	S	d:cite	mpp 38
 4333	S	v:size	large
 4334	S	v:creature_type	construct
 4335	S	v:alignment	typically lawful neutral
-4336	L	ac:2.f6b039e9~natural armor	16 with its qualifier	16 without its qualifier	ac-source-dropped
+4336	S	ac:2.f6b039e9~natural armor	16 with its qualifier
 4337	S	v:hp	161
 4338	S	v:hp_formula	19d10 + 57
 4339	S	v:speeds.walk	30
-4340	L	v:speeds.fly	30 hover	30	hover-dropped
+4340	S	d:speed:fly	30 hover
 4341	S	v:ability_scores.str	18
 4342	S	d:save:str	+4
 4343	S	v:ability_scores.dex	13
@@ -4409,8 +4409,8 @@
 4358	S	v:passive_perception	21
 4359	S	v:cr	10
 4360	S	d:xp	xp 5900
-4361	L	v:proficiency_bonus	+4	(none)	pb-not-shown
-4362	L	d:initiative	+1 with advantage	+1 11	initiative-advantage-dropped
+4361	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
+4362	S	d:initiative	+1 with advantage
 4363	S	sec:trait	yes
 4364	S	e:trait:2.97180e16~axiomatic mind	yes
 4365	S	t:2.97180e16+6.cbb0eeb9+6.25ced14d~axiomatic mind	yes
@@ -4424,7 +4424,7 @@
 4373	S	t:1.280772fe+6.9460d01b+6.31377ba9~multiattack	yes
 4374	S	t:1.280772fe+9.b282e7aa~multiattack	yes
 4375	S	e:action:1.386f27b5~arm	yes
-4376	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
+4376	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
 4377	S	t:1.386f27b5+6.6ee6f632+6.ea98dcb9~arm	yes
 4378	S	t:1.386f27b5+9.82a74fe8~arm	yes
 4379	S	t:1.386f27b5+9.deb42ac3~arm	yes
@@ -4461,13 +4461,13 @@
 4410	S	r:spell:5.6bebb432:phb:9.96c396a7~spell 1 per day	link
 4411	S	sc:daily:1e:5.6bebb432:1.199b0936~1 per day	yes
 4412	S	so:trait+action	yes
-@Colossus of Akros|MOT	44e00458
+@Colossus of Akros|MOT	b14e916c
 4413	S	v:name	colossus of akros
 4414	S	d:cite	mot 218
 4415	S	v:size	gargantuan
 4416	S	v:creature_type	construct
 4417	S	v:alignment	unaligned
-4418	L	ac:2.f6b039e9~natural armor	21 with its qualifier	21 without its qualifier	ac-source-dropped
+4418	S	ac:2.f6b039e9~natural armor	21 with its qualifier
 4419	S	v:hp	350
 4420	S	v:hp_formula	20d20 + 140
 4421	S	v:speeds.walk	60
@@ -4501,7 +4501,7 @@
 4449	B	pin	as printed	with the record	not-kept-on-purpose
 4450	S	v:cr	23
 4451	S	d:xp	xp 50000
-4452	L	v:proficiency_bonus	+7	(none)	pb-not-shown
+4452	B	v:proficiency_bonus	+7	(none)	follows from the challenge rating; the card prints no separate line
 4453	S	sec:trait	yes
 4454	S	e:trait:2.e8d67104~crumbling destruction	yes
 4455	S	t:2.e8d67104+6.34b14ace+6.692cb155~crumbling destruction	yes
@@ -4561,14 +4561,14 @@
 4509	S	t:5.b7219a01+4.a094814f~flames of akros	yes
 4510	S	o::280772fe+9977fc5e+27535296+b7219a01~multiattack spear sword	yes
 4511	S	so:trait+action	yes
-@Satyr Thornbearer|MOT	c3790920
+@Satyr Thornbearer|MOT	8eb87412
 4512	S	v:name	satyr thornbearer
 4513	S	d:cite	mot 243
 4514	S	v:size	medium
 4515	S	v:creature_type	fey
 4516	S	v:alignment	chaotic neutral
-4517	L	r:item:2.3a9d9fb9:phb:2.3a9d9fb9~item leather armor	link	absent	ac-source-dropped
-4518	L	ac:2.3a9d9fb9~leather armor	15 with its qualifier	15 without its qualifier	ac-source-dropped
+4517	B	r:item:2.3a9d9fb9:phb:2.3a9d9fb9~item leather armor	link	words only	named beside the armor class, and that line holds no links
+4518	S	ac:2.3a9d9fb9~leather armor	15 with its qualifier
 4519	S	v:hp	38
 4520	S	v:hp_formula	7d8 + 7
 4521	S	v:speeds.walk	40
@@ -4587,7 +4587,7 @@
 4534	B	pin	as printed	with the record	not-kept-on-purpose
 4535	S	v:cr	2
 4536	S	d:xp	xp 450
-4537	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+4537	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 4538	S	sec:trait	yes
 4539	S	e:trait:2.ea021b59~magic resistance	yes
 4540	S	t:2.ea021b59+6.f27627eb+6.cf5ee638~magic resistance	yes
@@ -4623,17 +4623,17 @@
 4570	S	t:10.7d8aae80+4.a094814f~hail of arrows	yes
 4571	S	o::280772fe+49ff1c63+1bcb777b+7d8aae80~multiattack ram shortbow	yes
 4572	S	so:trait+action	yes
-@Xazax the Eyemonger|OotA	398c18b9
+@Xazax the Eyemonger|OotA	16563177
 4573	S	v:name	xazax the eyemonger
 4574	S	d:cite	oota 142
 4575	S	v:size	large
 4576	S	v:creature_type	aberration
 4577	S	v:alignment	lawful evil
-4578	L	ac:2.f6b039e9~natural armor	18 with its qualifier	18 without its qualifier	ac-source-dropped
+4578	S	ac:2.f6b039e9~natural armor	18 with its qualifier
 4579	S	v:hp	180
 4580	S	v:hp_formula	19d10 + 76
 4581	S	v:speeds.walk	0
-4582	L	v:speeds.fly	20 hover	20	hover-dropped
+4582	S	d:speed:fly	20 hover
 4583	S	v:ability_scores.str	10
 4584	S	v:ability_scores.dex	14
 4585	S	v:ability_scores.con	18
@@ -4651,7 +4651,7 @@
 4597	S	v:passive_perception	22
 4598	S	v:cr	13
 4599	S	d:xp	xp 10000
-4600	L	v:proficiency_bonus	+5	(none)	pb-not-shown
+4600	B	v:proficiency_bonus	+5	(none)	follows from the challenge rating; the card prints no separate line
 4601	M				paraphrase
 4602	M				paraphrase
 4603	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
@@ -4679,17 +4679,17 @@
 4625	S	t:2.1793f6a3+7.40404a62~eye rays	yes
 4626	M				number not held: no list of 10 to shorten
 4627	M				summary of the heading; no stored field holds it
-4628	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
+4628	B	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
 4629	S	t:3.a0a47a2f+6.63378edf+6.4f798393~1 charm ray	yes
 4630	S	t:26.5a639180~the targeted creature	yes
 4631	S	t:3.a0a47a2f+9.903633dc~1 charm ray	yes
 4632	M				summary of the heading; no stored field holds it
-4633	L	r:condition:1.1f07ff1b:phb:1.1f07ff1b~condition paralyzed	link	words only	condition-creature-links-flattened
+4633	B	r:condition:1.1f07ff1b:phb:1.1f07ff1b~condition paralyzed	link	words only	stays readable words: imports keep only spell and item links
 4634	S	t:3.5c044cc4+6.63378edf+6.6376f009~2 paralyzing ray	yes
 4635	S	t:3.5c044cc4+10.a3dca616~2 paralyzing ray	yes
 4636	S	t:3.5c044cc4+9.a7d07ed5~2 paralyzing ray	yes
 4637	S	in:1793f6a3/5b02b3cc:t:3.5b02b3cc~3 fear ray	yes
-4638	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
+4638	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
 4639	S	t:3.5b02b3cc+6.63378edf+6.6376f009~3 fear ray	yes
 4640	S	t:3.5b02b3cc+10.65cd73e6~3 fear ray	yes
 4641	S	t:3.5b02b3cc+9.4af2a223~3 fear ray	yes
@@ -4705,8 +4705,8 @@
 4651	S	t:3.c8da6b8b+9.495592d3~5 enervation ray	yes
 4652	S	t:3.c8da6b8b+4.a094814f~5 enervation ray	yes
 4653	M				summary of the heading; no stored field holds it
-4654	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-4655	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	condition-creature-links-flattened
+4654	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+4655	B	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	stays readable words: imports keep only spell and item links
 4656	S	t:3.0207973a+6.5ab1930a+6.e02469c7~6 telekinetic ray	yes
 4657	S	t:3.0207973a+10.e4bd6895~6 telekinetic ray	yes
 4658	S	t:3.0207973a+9.6f3e571e~6 telekinetic ray	yes
@@ -4715,13 +4715,13 @@
 4661	S	t:3.0207973a+9.4ad749d9~6 telekinetic ray	yes
 4662	S	t:3.0207973a+9.901c0b1f~6 telekinetic ray	yes
 4663	M				summary of the heading; no stored field holds it
-4664	L	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
+4664	B	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	stays readable words: imports keep only spell and item links
 4665	S	t:3.0327dbe1+6.63378edf+6.9ce70ddc~7 sleep ray	yes
 4666	S	t:3.0327dbe1+10.931cb6de~7 sleep ray	yes
 4667	S	t:3.0327dbe1+9.37f546c5~7 sleep ray	yes
 4668	M				summary of the heading; no stored field holds it
-4669	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-4670	L	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	condition-creature-links-flattened
+4669	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+4670	B	r:condition:1.cc8b841f:phb:1.cc8b841f~condition petrified	link	words only	stays readable words: imports keep only spell and item links
 4671	S	r:spell:2.787997f9:phb:2.787997f9~spell greater restoration	link
 4672	S	t:3.44b4aea0+6.9b1e1d17+6.324a9c01~8 petrification ray	yes
 4673	S	t:3.44b4aea0+10.de1a99dd~8 petrification ray	yes
@@ -4751,7 +4751,7 @@
 4697	S	t:2.9e6da0c2+6.0343b953~eye ray	yes
 4698	S	o::9e6da0c2~eye ray	yes
 4699	S	so:trait+action+legendary	yes
-@Harkon Lukas|RHW	10656e16
+@Harkon Lukas|RHW	51aad9f4
 4700	S	v:name	harkon lukas
 4701	S	d:cite	rhw 124
 4702	S	v:size	medium
@@ -4784,13 +4784,13 @@
 4729	S	has:senses:3.b56ce9d6~darkvision 120 ft	yes
 4730	S	has:languages:7.6ba53d1a~common can't speak	yes
 4731	S	v:passive_perception	18
-4732	L	t:1.917807f0~violin	yes	no	gear-dropped
+4732	S	t:1.917807f0~violin	yes
 4733	M				no selector
 4734	S	v:cr	14
 4735	S	d:xp	xp 11500
-4736	L	v:proficiency_bonus	+5	(none)	pb-not-shown
+4736	B	v:proficiency_bonus	+5	(none)	follows from the challenge rating; the card prints no separate line
 4737	M				paraphrase
-4738	L	d:initiative	+14 24	+4 14	initiative-from-dex
+4738	S	d:initiative	+14 24
 4739	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 4740	S	sec:trait	yes
 4741	S	e:trait:2.f6a06727~blood frenzy	yes
@@ -4831,7 +4831,7 @@
 4776	S	t:7.0306ad24+9.2284f878~bite dire wolf	yes
 4777	S	t:7.0306ad24+5.31293edc~bite dire wolf	yes
 4778	S	e:action:7.0ed9e76a~swipe dire wolf	yes
-4779	L	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+4779	B	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 4780	S	t:7.0ed9e76a+6.aeb9c0a0+6.b1b69ca9~swipe dire wolf	yes
 4781	S	t:7.0ed9e76a+8.f78644a7~swipe dire wolf	yes
 4782	S	t:7.0ed9e76a+9.700117de~swipe dire wolf	yes
@@ -4839,7 +4839,7 @@
 4784	S	t:7.0ed9e76a+9.74b19a1e~swipe dire wolf	yes
 4785	S	e:action:5.7a0a4ada~enthralling performance humanoid	yes
 4786	B	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	the app has no link of this kind
-4787	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
+4787	B	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
 4788	S	t:5.7a0a4ada+6.cbd07b30+6.a7b1908a~enthralling performance humanoid	yes
 4789	S	t:5.7a0a4ada+9.161a8cd7~enthralling performance humanoid	yes
 4790	S	t:5.7a0a4ada+9.120f5083~enthralling performance humanoid	yes
@@ -4851,7 +4851,7 @@
 4796	S	o::cfe938aa~shape shift	yes
 4797	S	sec:legendary	yes
 4798	S	e:legendary:2.c2fbc507~crushing insult	yes
-4799	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
+4799	B	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
 4800	S	t:2.c2fbc507+7.55bfd335+6.9807244d~crushing insult	yes
 4801	S	t:2.c2fbc507+9.994174d1~crushing insult	yes
 4802	S	t:2.c2fbc507+9.7ac32e4d~crushing insult	yes
@@ -4875,12 +4875,12 @@
 4820	M				paraphrase
 4821	M				paraphrase
 4822	M				paraphrase
-4823	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
-4824	L	r:variantrule:2.8d0c1671:xphb:1.00919a8d~variantrule hostile	link	words only	condition-creature-links-flattened
+4823	B	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
+4824	B	r:variantrule:2.8d0c1671:xphb:1.00919a8d~variantrule hostile	link	words only	the app has no link of this kind
 4825	M				paraphrase
 4826	M				paraphrase
 4827	M				paraphrase
-4828	L	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
+4828	B	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	stays readable words: imports keep only spell and item links
 4829	M				paraphrase
 4830	M				paraphrase
 4831	M				paraphrase
@@ -4888,14 +4888,14 @@
 4833	M				paraphrase
 4834	M				paraphrase
 4835	S	so:trait+action+bonus action+legendary+regional	yes
-@Reanimated Companion|RHW	8b05d29f
+@Reanimated Companion|RHW	d879673f
 4836	S	v:name	reanimated companion
 4837	S	d:cite	rhw 15
 4838	S	v:size	medium
 4839	S	v:creature_type	undead
 4840	S	v:alignment	neutral
-4841	L	v:ac	10 plus your intelligence modifier	10	ac-formula-flat
-4842	L	v:hp_formula	5 plus five times your artificer level d8 per artificer level	5 plus five times your artificer level the companion has a number of hit dice d8s equal to your artificer level	hp-average-1
+4841	S	d:ac	10 plus your intelligence modifier
+4842	S	pl:hp:7.fc14a7ea+6.f7e28295~5 plus five times	yes
 4843	S	v:speeds.walk	30
 4844	S	v:ability_scores.str	11
 4845	S	v:ability_scores.dex	10
@@ -4912,7 +4912,7 @@
 4856	S	has:senses:3.79d413b1~blindsight 60 ft	yes
 4857	S	has:languages:5.86c838d2~understands the languages	yes
 4858	S	v:passive_perception	10
-4859	L	t:4.6fa98165~equals your proficiency	yes	no	pb-note-dropped
+4859	S	t:4.6fa98165~equals your proficiency	yes
 4860	B	pin	as printed	with the record	not-kept-on-purpose
 4861	S	sec:trait	yes
 4862	S	e:trait:2.30748a43~death burst	yes
@@ -4973,7 +4973,7 @@
 4916	S	v:passive_perception	11
 4917	S	v:cr	11
 4918	S	d:xp	xp 7200
-4919	L	v:proficiency_bonus	+4	(none)	pb-not-shown
+4919	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
 4920	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 4921	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 4922	B	e::4.c0634606~othersources tod p	yes	no	not-kept-on-purpose
@@ -5030,8 +5030,8 @@
 4973	S	t:5.2fa4c53e+7.8a68edb2~fiery teleport costs	yes
 4974	S	t:5.2fa4c53e+5.eefbb489~fiery teleport costs	yes
 4975	S	e:legendary:5.22ef56d8~hellish chains costs	yes
-4976	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-4977	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
+4976	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+4977	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
 4978	S	t:5.22ef56d8+6.c8af7461+6.6376f009~hellish chains costs	yes
 4979	S	t:5.22ef56d8+8.c1645259~hellish chains costs	yes
 4980	S	t:5.22ef56d8+9.7465246d~hellish chains costs	yes
@@ -5065,7 +5065,7 @@
 5007	B	pin	as printed	with the record	not-kept-on-purpose
 5008	S	v:cr	1 8
 5009	S	d:xp	xp 25
-5010	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+5010	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 5011	S	sec:trait	yes
 5012	S	e:trait:2.5c48724d~dive attack	yes
 5013	S	t:2.5c48724d+6.e16f71d4+6.1f80ff53~dive attack	yes
@@ -5110,14 +5110,14 @@
 5052	S	t:3.3b2c235b+9.9c86e88c~summon air elemental	yes
 5053	S	o::e3a22597+ea4e77d4+3b2c235b~talon javelin summon	yes
 5054	S	so:trait+action	yes
-@Vaal|SKT	0285b3db
+@Vaal|SKT	ac96b81e
 5055	S	v:name	vaal
 5056	S	d:cite	skt 207
 5057	S	v:size	huge
 5058	S	v:creature_type	giant
 5059	M				summary of the alignment; no stored field holds it
 5060	M				summary of the alignment; no stored field holds it
-5061	L	ac:2.f6b039e9~natural armor	14 with its qualifier	14 without its qualifier	ac-source-dropped
+5061	S	ac:2.f6b039e9~natural armor	14 with its qualifier
 5062	S	v:hp	200
 5063	S	v:hp_formula	16d12 + 96
 5064	S	v:speeds.walk	40
@@ -5138,7 +5138,7 @@
 5079	B	pin	as printed	with the record	not-kept-on-purpose
 5080	S	v:cr	9
 5081	S	d:xp	xp 5000
-5082	L	v:proficiency_bonus	+4	(none)	pb-not-shown
+5082	B	v:proficiency_bonus	+4	(none)	follows from the challenge rating; the card prints no separate line
 5083	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 5084	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 5085	S	sec:trait	yes
@@ -5187,16 +5187,16 @@
 5128	S	t:1.3a1b4ab4+7.213ea976~rock	yes
 5129	S	o::280772fe+4915ddb3+3a1b4ab4~multiattack morningstar rock	yes
 5130	S	so:trait+action	yes
-@Dancing Item|TCE	b1ce6584
+@Dancing Item|TCE	82323468
 5131	S	v:name	dancing item
 5132	S	d:cite	tce 29
-5133	L	v:size	large or smaller	large	first-size-only
+5133	S	d:size	large or smaller
 5134	S	v:creature_type	construct
 5135	S	v:alignment	unaligned
-5136	L	ac:2.f6b039e9~natural armor	16 with its qualifier	16 without its qualifier	ac-source-dropped
+5136	S	ac:2.f6b039e9~natural armor	16 with its qualifier
 5137	S	v:hp_formula	10 + five times your bard level
 5138	S	v:speeds.walk	30
-5139	L	v:speeds.fly	30 hover	30	hover-dropped
+5139	S	d:speed:fly	30 hover
 5140	S	v:ability_scores.str	18
 5141	S	v:ability_scores.dex	14
 5142	S	v:ability_scores.con	16
@@ -5217,7 +5217,7 @@
 5157	S	e:trait:2.b61e292f~immutable form	yes
 5158	S	t:2.b61e292f+6.f0dd0ed5+6.d11dbd80~immutable form	yes
 5159	S	e:trait:2.fd1bfc69~irrepressible dance	yes
-5160	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	condition-creature-links-flattened
+5160	B	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	stays readable words: imports keep only spell and item links
 5161	S	t:2.fd1bfc69+6.9670c472+6.807cf3e0~irrepressible dance	yes
 5162	S	t:2.fd1bfc69+9.2100ed56~irrepressible dance	yes
 5163	S	t:2.fd1bfc69+9.e02745c4~irrepressible dance	yes
@@ -5260,18 +5260,18 @@
 5199	S	v:passive_perception	6
 5200	S	v:cr	2
 5201	S	d:xp	xp 450
-5202	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+5202	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 5203	B	e::3.46896a2d~group animated objects	yes	no	not-kept-on-purpose
 5204	S	sec:trait	yes
 5205	S	e:trait:2.bcd0d8f1~antimagic susceptibility	yes
-5206	L	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	condition-creature-links-flattened
+5206	B	r:condition:1.65a493eb:phb:1.65a493eb~condition incapacitated	link	words only	stays readable words: imports keep only spell and item links
 5207	S	r:spell:2.7433bad0:phb:2.7433bad0~spell antimagic field	link
 5208	S	r:spell:2.bb879cd7:phb:2.bb879cd7~spell dispel magic	link
-5209	L	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
+5209	B	r:condition:1.8f5e5a4c:phb:1.8f5e5a4c~condition unconscious	link	words only	stays readable words: imports keep only spell and item links
 5210	S	t:2.bcd0d8f1+6.98e9dfae+6.ec763022~antimagic susceptibility	yes
 5211	S	t:2.bcd0d8f1+5.e321a9d5~antimagic susceptibility	yes
 5212	S	e:trait:2.35b29a23~damage transfer	yes
-5213	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
+5213	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
 5214	S	t:2.35b29a23+6.987e9c1f+6.a60df984~damage transfer	yes
 5215	S	t:2.35b29a23+9.9e464036~damage transfer	yes
 5216	S	t:2.35b29a23+4.8931f807~damage transfer	yes
@@ -5280,9 +5280,9 @@
 5219	S	o::bcd0d8f1+35b29a23+714f636a~antimagic susceptibility damage	yes
 5220	S	sec:action	yes
 5221	S	e:action:1.281e693d~smother	yes
-5222	L	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	condition-creature-links-flattened
-5223	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
-5224	L	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	condition-creature-links-flattened
+5222	B	r:condition:1.d7f6d900:phb:1.d7f6d900~condition grappled	link	words only	stays readable words: imports keep only spell and item links
+5223	B	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	stays readable words: imports keep only spell and item links
+5224	B	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	stays readable words: imports keep only spell and item links
 5225	S	t:1.281e693d+6.3180bb5f+6.5a31c0fb~smother	yes
 5226	S	t:1.281e693d+9.7a179e2f~smother	yes
 5227	S	t:1.281e693d+9.5a9c91e5~smother	yes
@@ -5313,17 +5313,17 @@
 5251	S	v:passive_perception	10
 5252	S	v:cr	0
 5253	D	d:xp	xp 10	xp (none)	DOUBT CR 0 permits 0 or 10 XP, no explicit award; derived from CR; only the encounter estimate shows it
-5254	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+5254	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 5255	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 5256	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
-@Vecna the Archlich|VD	d1ba7363
+@Vecna the Archlich|VD	c67527fd
 5257	S	v:name	vecna the archlich
 5258	S	v:source	vd
 5259	S	v:size	medium
 5260	S	v:creature_type	undead
 5261	S	has:type_tags:1.fc030f0a~wizard	yes
 5262	S	v:alignment	lawful evil
-5263	L	ac:2.f6b039e9~natural armor	18 with its qualifier	18 without its qualifier	ac-source-dropped
+5263	S	ac:2.f6b039e9~natural armor	18 with its qualifier
 5264	S	v:hp	272
 5265	S	v:hp_formula	32d8 + 128
 5266	S	v:speeds.walk	30
@@ -5361,7 +5361,7 @@
 5298	S	v:passive_perception	25
 5299	S	v:cr	26
 5300	S	d:xp	xp 90000
-5301	L	v:proficiency_bonus	+8	(none)	pb-not-shown
+5301	B	v:proficiency_bonus	+8	(none)	follows from the challenge rating; the card prints no separate line
 5302	B	e::2.e926ac29~shortname vecna	yes	no	not-kept-on-purpose
 5303	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 5304	S	sec:trait	yes
@@ -5395,9 +5395,9 @@
 5332	S	t:1.24bf4126+7.2bc5e10e~afterthought	yes
 5333	S	t:1.24bf4126+10.e0e08720~afterthought	yes
 5334	S	e:action:6.74a1e109~flight of the	yes
-5335	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
-5336	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
-5337	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
+5335	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
+5336	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
+5337	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
 5338	S	t:6.74a1e109+6.d20de59c+6.6376f009~flight of the	yes
 5339	S	t:6.74a1e109+9.507896ef~flight of the	yes
 5340	S	t:6.74a1e109+10.aa0ae279~flight of the	yes
@@ -5406,8 +5406,8 @@
 5343	S	t:6.74a1e109+9.329618a2~flight of the	yes
 5344	S	t:6.74a1e109+9.2c497ac4~flight of the	yes
 5345	S	e:action:2.a7ae7f89~rotten fate	yes
-5346	L	r:creature:1.110302df:mm:1.110302df~creature zombie	link	words only	condition-creature-links-flattened
-5347	L	r:creature:1.110302df:mm:1.110302df~creature zombie	link	words only	condition-creature-links-flattened
+5346	B	r:creature:1.110302df:mm:1.110302df~creature zombie	link	words only	stays readable words: imports keep only spell and item links
+5347	B	r:creature:1.110302df:mm:1.110302df~creature zombie	link	words only	stays readable words: imports keep only spell and item links
 5348	S	t:2.a7ae7f89+6.3d3e7056+6.c855f548~rotten fate	yes
 5349	S	t:2.a7ae7f89+9.7f3c63b6~rotten fate	yes
 5350	S	t:2.a7ae7f89+9.aa5cf58f~rotten fate	yes
@@ -5499,7 +5499,7 @@
 5435	B	pin	as printed	with the record	not-kept-on-purpose
 5436	S	v:cr	1 8
 5437	S	d:xp	xp 25
-5438	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+5438	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 5439	S	sec:trait	yes
 5440	S	e:trait:2.9a2587be~secret expertise	yes
 5441	B	r:skill:1.a14c78be:phb:1.a14c78be~skill acrobatics	link	words only	the app has no link of this kind
@@ -5549,7 +5549,7 @@
 5485	S	r:spell:1.7f576d76:phb:3.9694dd43~spell at will prestidigitation	link
 5486	S	sc:will::1.7f576d76:1.199b0936~at will prestidigitation	yes
 5487	S	so:trait+action	yes
-@Melannor Fellbranch|WDH	89a7bf57
+@Melannor Fellbranch|WDH	c3cc0b93
 5488	S	v:name	melannor fellbranch
 5489	S	d:cite	wdh 36
 5490	S	v:size	medium
@@ -5558,7 +5558,7 @@
 5493	S	v:alignment	chaotic good
 5494	S	ac:	11
 5495	M				cannot see link-ac-source-text
-5496	L	ac:2.bb2689e0~with barkskin	16 with its qualifier	11 without its qualifier	ac-alternate-dropped
+5496	S	ac:2.bb2689e0~with barkskin	16 with its qualifier
 5497	S	v:hp	27
 5498	S	v:hp_formula	5d8 + 5
 5499	S	v:speeds.walk	30
@@ -5578,12 +5578,12 @@
 5513	B	pin	as printed	with the record	not-kept-on-purpose
 5514	S	v:cr	2
 5515	S	d:xp	xp 450
-5516	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+5516	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 5517	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 5518	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 5519	S	sec:trait	yes
 5520	S	e:trait:2.80f497b8~fey ancestry	yes
-5521	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
+5521	B	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
 5522	S	t:2.80f497b8+6.bcf98042+6.84dfccd8~fey ancestry	yes
 5523	S	o::80f497b8~fey ancestry	yes
 5524	S	e::1.199b0936~spellcasting	yes
@@ -5650,7 +5650,7 @@
 5584	B	pin	as printed	with the record	not-kept-on-purpose
 5585	S	v:cr	3
 5586	S	d:xp	xp 700
-5587	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+5587	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 5588	B	e::2.8711e0a2~shortname adept	yes	no	not-kept-on-purpose
 5589	B	e::3.e215c1e6~alias havia quickknife	yes	no	search alias; not part of the printed stat block
 5590	B	e::3.ef32a801~alias mookie plush	yes	no	search alias; not part of the printed stat block
@@ -5663,7 +5663,7 @@
 5597	S	e:trait:2.5ed3881a~halfling nimbleness	yes
 5598	S	t:2.5ed3881a+6.70bf5619+6.6f622113~halfling nimbleness	yes
 5599	S	e:trait:1.ac0cfc01~brave	yes
-5600	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
+5600	B	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
 5601	S	t:1.ac0cfc01+10.472709e9~brave	yes
 5602	S	o::b6838924+154a9a48+5ed3881a+ac0cfc01~unarmored defense special	yes
 5603	S	sec:action	yes
@@ -5683,10 +5683,10 @@
 5617	S	t:2.c78be2ed+6.6a8002e8+6.4454c7eb~unarmed strike	yes
 5618	S	t:2.c78be2ed+10.d15bb81f~unarmed strike	yes
 5619	S	t:2.c78be2ed+9.95e62f46~unarmed strike	yes
-5620	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+5620	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 5621	S	t:2.c78be2ed+6.6a8002e8+6.6976ebfa~unarmed strike	yes
 5622	S	t:2.c78be2ed+10.fec3066c~unarmed strike	yes
-5623	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	condition-creature-links-flattened
+5623	B	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
 5624	S	t:2.c78be2ed+6.6a8002e8+6.cdf22b76~unarmed strike	yes
 5625	S	t:2.c78be2ed+10.477e5985~unarmed strike	yes
 5626	S	t:2.c78be2ed+5.012b452d~unarmed strike	yes
@@ -5706,13 +5706,13 @@
 5640	S	t:2.fa47d438+9.ef22520b~deflect missile	yes
 5641	S	o::fa47d438~deflect missile	yes
 5642	S	so:trait+action+reaction	yes
-@Undead Bulette|WDMM	2aee4fdf
+@Undead Bulette|WDMM	0b34a7c6
 5643	S	v:name	undead bulette
 5644	S	d:cite	wdmm 90
 5645	S	v:size	large
 5646	S	v:creature_type	undead
 5647	S	v:alignment	unaligned
-5648	L	ac:2.f6b039e9~natural armor	17 with its qualifier	17 without its qualifier	ac-source-dropped
+5648	S	ac:2.f6b039e9~natural armor	17 with its qualifier
 5649	S	v:hp	125
 5650	S	v:hp_formula	9d10 + 45
 5651	S	v:speeds.walk	40
@@ -5734,7 +5734,7 @@
 5667	S	v:passive_perception	16
 5668	S	v:cr	5
 5669	S	d:xp	xp 1800
-5670	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+5670	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 5671	S	sec:trait	yes
 5672	S	e:trait:2.1af21aad~standing leap	yes
 5673	S	t:2.1af21aad+6.b5b57a10+6.5d4b78c6~standing leap	yes
@@ -5750,9 +5750,9 @@
 5683	S	t:1.b4624bcf+9.c96a7b62~bite	yes
 5684	S	t:1.b4624bcf+7.936188f9~bite	yes
 5685	S	e:action:2.908cdc4a~deadly leap	yes
-5686	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
-5687	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
-5688	L	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+5686	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
+5687	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
+5688	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 5689	S	t:2.908cdc4a+6.bbda5fcf+6.d535c3fc~deadly leap	yes
 5690	S	t:2.908cdc4a+9.cf170e7c~deadly leap	yes
 5691	S	t:2.908cdc4a+9.e04eac2e~deadly leap	yes
@@ -5765,7 +5765,7 @@
 5698	S	t:2.908cdc4a+9.d60fbfb1~deadly leap	yes
 5699	S	o::b4624bcf+908cdc4a~bite deadly leap	yes
 5700	S	so:trait+action	yes
-@Aku'mai|WoW	aaa2e098
+@Aku'mai|WoW	b6cce2ef
 5701	S	v:name	aku'mai
 5702	S	d:cite	wow 177
 5703	S	v:size	huge
@@ -5805,9 +5805,9 @@
 5737	S	v:passive_perception	13
 5738	S	v:cr	8
 5739	S	d:xp	xp 3900
-5740	L	v:proficiency_bonus	+3	(none)	pb-not-shown
+5740	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
 5741	M				paraphrase
-5742	L	d:initiative	+6 16	+3 13	initiative-from-dex
+5742	S	d:initiative	+6 16
 5743	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 5744	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
 5745	S	sec:trait	yes
@@ -5865,7 +5865,7 @@
 5797	S	t:1.b4624bcf+5.dac1a5bb~bite	yes
 5798	S	t:1.b4624bcf+5.dac1a5bb~bite	yes
 5799	S	e:legendary:2.85fdafa3~quake cavern	yes
-5800	L	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+5800	B	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 5801	S	t:2.85fdafa3+6.84ccfd1f+6.c49891ef~quake cavern	yes
 5802	S	t:2.85fdafa3+9.de0af9b3~quake cavern	yes
 5803	S	t:2.85fdafa3+9.a158b92a~quake cavern	yes
@@ -5880,7 +5880,7 @@
 5812	M				number not held: a stated number can change and the row still passes
 5813	M				number not held: a stated number can change and the row still passes
 5814	S	e:mythic:2.9232c0fd~void body	yes
-5815	L	r:condition:1.4980c20d:xphb:1.4980c20d~condition exhaustion	link	words only	condition-creature-links-flattened
+5815	B	r:condition:1.4980c20d:xphb:1.4980c20d~condition exhaustion	link	words only	stays readable words: imports keep only spell and item links
 5816	S	t:2.9232c0fd+6.a6dd88f0+6.2e65b792~void body	yes
 5817	S	t:2.9232c0fd+9.88c3e626~void body	yes
 5818	S	t:2.9232c0fd+9.fbd7a6c7~void body	yes
@@ -5889,7 +5889,7 @@
 5821	S	t:2.9232c0fd+7.6512353b~void body	yes
 5822	S	t:2.9232c0fd+7.19ec791f~void body	yes
 5823	S	e:mythic:3.fe5cfd12~song of ny'alotha	yes
-5824	L	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
+5824	B	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	stays readable words: imports keep only spell and item links
 5825	S	t:3.fe5cfd12+6.47068950+6.c49891ef~song of ny'alotha	yes
 5826	S	t:3.fe5cfd12+9.c1ae906a~song of ny'alotha	yes
 5827	S	t:3.fe5cfd12+9.52565deb~song of ny'alotha	yes
@@ -5901,14 +5901,14 @@
 5833	S	so:trait+action+legendary+mythic	yes
 5834	M				paraphrase; no passage of the book can be picked for it mechanically
 5835	M				paraphrase
-@Bear Form|WoW	b2958814
+@Bear Form|WoW	375b24ec
 5836	S	v:name	bear form
 5837	S	d:cite	wow 24
 5838	S	v:size	large
-5839	L	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	words only	condition-creature-links-flattened
-5840	L	v:creature_type	your creature type and alignment don't change requires circle forms	special	form-statblock-special
-5841	L	ac:4.808014a1~+ your wisdom	15 with its qualifier	10 with its qualifier	ac-formula-default-10
-5842	L	v:hp_formula	temporary 3 times your druid level	3 times your druid level	form-statblock-special
+5839	B	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	words only	stays readable words: imports keep only spell and item links
+5840	B	v:creature_type	your creature type and alignment don't change requires circle forms	special	the rule is in the Form Rules trait; the type line keeps a stored type
+5841	S	ac:4.808014a1~+ your wisdom	15 with its qualifier
+5842	S	t:3.1c1ca3a0+5.01a32915~temporary hit points 3	yes
 5843	S	v:speeds.walk	30
 5844	S	t:11.1d4466d0~your strength and	yes
 5845	S	t:11.1d4466d0~your strength and	yes
@@ -5918,7 +5918,7 @@
 5849	S	t:8.fd9a5eb6~your constitution intelligence	yes
 5850	S	has:senses:3.2fb1382d~darkvision 60 ft	yes
 5851	S	has:languages:4.30ece72d~your languages don't	yes
-5852	L	t:5.8bb6e622~your proficiency bonus	yes	no	pb-note-dropped
+5852	S	t:5.8bb6e622~your proficiency bonus	yes
 5853	S	sec:action	yes
 5854	S	e:action:1.280772fe~multiattack	yes
 5855	S	t:1.280772fe+5.5910cb97~multiattack	yes
@@ -5951,14 +5951,14 @@
 5882	S	t:1.77bdc182+8.91519a87~growl	yes
 5883	S	o::77bdc182~growl	yes
 5884	S	so:action+bonus action+reaction	yes
-@Cat Form|WoW	5cd55d4f
+@Cat Form|WoW	e2a81e1e
 5885	S	v:name	cat form
 5886	S	d:cite	wow 24
 5887	S	v:size	medium
-5888	L	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	words only	condition-creature-links-flattened
-5889	L	v:creature_type	your creature type and alignment don't change requires circle forms	special	form-statblock-special
-5890	L	ac:4.808014a1~+ your wisdom	13 with its qualifier	10 with its qualifier	ac-formula-default-10
-5891	L	v:hp_formula	temporary 3 times your druid level	3 times your druid level	form-statblock-special
+5888	B	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	words only	stays readable words: imports keep only spell and item links
+5889	B	v:creature_type	your creature type and alignment don't change requires circle forms	special	the rule is in the Form Rules trait; the type line keeps a stored type
+5890	S	ac:4.808014a1~+ your wisdom	13 with its qualifier
+5891	S	t:3.1c1ca3a0+5.01a32915~temporary hit points 3	yes
 5892	S	v:speeds.walk	40
 5893	S	t:11.1d4466d0~your strength and	yes
 5894	S	t:11.1d4466d0~your strength and	yes
@@ -5966,18 +5966,18 @@
 5896	S	t:8.fd9a5eb6~your constitution intelligence	yes
 5897	S	t:8.fd9a5eb6~your constitution intelligence	yes
 5898	S	t:8.fd9a5eb6~your constitution intelligence	yes
-5899	L	r:skill:1.3752237c:xphb:1.3752237c~skill stealth	link	words only	raw-tag-in-field
+5899	B	r:skill:1.3752237c:xphb:1.3752237c~skill stealth	link	words only	the app has no link of this kind
 5900	M				paraphrase
 5901	S	has:senses:3.2fb1382d~darkvision 60 ft	yes
 5902	S	has:languages:4.30ece72d~your languages don't	yes
-5903	L	t:5.8bb6e622~your proficiency bonus	yes	no	pb-note-dropped
+5903	S	t:5.8bb6e622~your proficiency bonus	yes
 5904	S	sec:action	yes
 5905	S	e:action:1.280772fe~multiattack	yes
 5906	S	t:1.280772fe+8.0cbd075e~multiattack	yes
 5907	S	t:1.280772fe+8.0cbd075e~multiattack	yes
 5908	S	e:action:1.5aab3b2f~pounce	yes
 5909	B	r:variantrule:1.08986d6a:xphb:1.08986d6a~variantrule advantage	link	words only	the app has no link of this kind
-5910	L	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+5910	B	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 5911	S	t:1.5aab3b2f+6.23cc105b+6.f76dc2aa~pounce	yes
 5912	S	t:1.5aab3b2f+9.00a3ff99~pounce	yes
 5913	S	t:1.5aab3b2f+9.a536adc2~pounce	yes
@@ -6014,7 +6014,7 @@
 5944	S	t:1.92c6f843+9.256ff2eb~prowl	yes
 5945	S	o::280772fe+5aab3b2f+3a78fb00+92c6f843~multiattack pounce primal	yes
 5946	S	so:action	yes
-@Arch-hag|XMM	91385cf8
+@Arch-hag|XMM	675ff5b2
 5947	S	v:name	arch hag
 5948	S	d:cite	xmm 21
 5949	S	v:size	large
@@ -6052,9 +6052,9 @@
 5981	S	v:passive_perception	21
 5982	S	v:cr	21
 5983	S	d:xp	xp 33000
-5984	L	v:proficiency_bonus	+7	(none)	pb-not-shown
+5984	B	v:proficiency_bonus	+7	(none)	follows from the challenge rating; the card prints no separate line
 5985	M				paraphrase
-5986	L	d:initiative	+16 26	+2 12	initiative-from-dex
+5986	S	d:initiative	+16 26
 5987	S	sec:trait	yes
 5988	S	e:trait:9.08d07dde~legendary resistance 4	yes
 5989	S	t:9.08d07dde+6.7e27b5f7+6.8c11f7e2~legendary resistance 4	yes
@@ -6104,7 +6104,7 @@
 6033	S	t:1.280772fe+11.78305699~multiattack	yes
 6034	S	t:1.280772fe+9.1ab08f36~multiattack	yes
 6035	S	e:action:2.a6e9cb70~spectral claw	yes
-6036	L	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	condition-creature-links-flattened
+6036	B	r:condition:1.6dd99a25:xphb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
 6037	S	t:2.a6e9cb70+6.15095c28+6.b1b69ca9~spectral claw	yes
 6038	S	t:2.a6e9cb70+8.18b5bf98~spectral claw	yes
 6039	S	t:2.a6e9cb70+9.54bc77c0~spectral claw	yes
@@ -6171,19 +6171,19 @@
 6100	M				paraphrase
 6101	M				the list is in the section's text; no selector ties its length to one section
 6102	M				paraphrase
-6103	L	r:action:1.9524fd78:xphb:1.9524fd78~action influence	link	words only	condition-creature-links-flattened
+6103	B	r:action:1.9524fd78:xphb:1.9524fd78~action influence	link	words only	the app has no link of this kind
 6104	M				paraphrase
 6105	M				paraphrase
 6106	M				paraphrase
 6107	M				paraphrase
 6108	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
 6109	S	r:spell:1.5c65742b:xphb:1.5c65742b~spell confusion	link
-6110	L	r:status:1.46543136:xphb:1.46543136~status concentration	link	words only	condition-creature-links-flattened
+6110	B	r:status:1.46543136:xphb:1.46543136~status concentration	link	words only	the app has no link of this kind
 6111	M				paraphrase
 6112	M				paraphrase
 6113	M				paraphrase
 6114	M				paraphrase
-6115	L	so:trait+action+bonus action+reaction+legendary+regional	yes	no	legendary-group-not-imported
+6115	B	so:trait+action+bonus action+reaction+legendary+regional	yes	no	the reaction is a spellcasting block, which the reader puts under Reactions
 6116	M				no passage can be tied to the statement
 6117	M				paraphrase; no passage of the book can be picked for it mechanically
 6118	M				paraphrase; no passage of the book can be picked for it mechanically
@@ -6219,7 +6219,7 @@
 6147	S	v:passive_perception	11
 6148	S	v:cr	1 8
 6149	S	d:xp	xp 25
-6150	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+6150	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 6151	S	d:initiative	+2 12
 6152	S	sec:trait	yes
 6153	S	e:trait:1.00f324fb~flyby	yes
@@ -6268,7 +6268,7 @@
 6195	S	v:passive_perception	10
 6196	S	v:cr	0
 6197	M				summary of the cr; no stored field holds it
-6198	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+6198	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 6199	S	d:initiative	+2 12
 6200	S	sec:trait	yes
 6201	S	e:trait:2.22e1c793~telepathic bond	yes
@@ -6277,10 +6277,10 @@
 6204	S	o::22e1c793~telepathic bond	yes
 6205	S	sec:action	yes
 6206	S	e:action:1.b4624bcf~bite	yes
-6207	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-6208	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-6209	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-6210	L	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
+6207	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+6208	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+6209	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+6210	B	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	stays readable words: imports keep only spell and item links
 6211	S	t:1.b4624bcf+6.f01ceac3+6.15af0415~bite	yes
 6212	S	t:1.b4624bcf+8.ea9ac256~bite	yes
 6213	S	t:1.b4624bcf+9.dc5488ab~bite	yes
@@ -6293,7 +6293,7 @@
 6220	S	so:trait+action	yes
 6221	M				paraphrase; no passage of the book can be picked for it mechanically
 6222	S	t:17.4a478aca~while poisoned the	yes
-@Hydra|XMM	b30cc83a
+@Hydra|XMM	5dc4c2ec
 6223	S	v:name	hydra
 6224	S	d:cite	xmm 175
 6225	S	v:size	huge
@@ -6331,8 +6331,8 @@
 6257	S	v:passive_perception	16
 6258	S	v:cr	8
 6259	S	d:xp	xp 3900
-6260	L	v:proficiency_bonus	+3	(none)	pb-not-shown
-6261	L	d:initiative	+4 14	+1 11	initiative-from-dex
+6260	B	v:proficiency_bonus	+3	(none)	follows from the challenge rating; the card prints no separate line
+6261	S	d:initiative	+4 14
 6262	S	sec:trait	yes
 6263	S	e:trait:2.d6f866ea~hold breath	yes
 6264	S	t:2.d6f866ea+9.64083aa1~hold breath	yes
@@ -6404,7 +6404,7 @@
 6329	S	v:passive_perception	12
 6330	S	v:cr	1 4
 6331	S	d:xp	xp 50
-6332	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+6332	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 6333	S	d:initiative	+3 13
 6334	S	sec:trait	yes
 6335	S	e:trait:1.8d90c9d7~mimicry	yes
@@ -6463,7 +6463,7 @@
 6387	S	v:passive_perception	12
 6388	S	v:cr	0
 6389	M				summary of the cr; no stored field holds it
-6390	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+6390	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 6391	S	d:initiative	+0 10
 6392	B	e::2.436a37f6~familiar true	yes	no	not-kept-on-purpose
 6393	B	e::4.294ce61e~othersources xphb p	yes	no	not-kept-on-purpose
@@ -6480,7 +6480,7 @@
 6404	S	t:1.b4624bcf+6.fc7002ec~bite	yes
 6405	S	o::b4624bcf~bite	yes
 6406	S	so:trait+action	yes
-@Swarm of Insects|XMM	041ea6de
+@Swarm of Insects|XMM	a808d98a
 6407	S	v:name	swarm of insects
 6408	S	d:cite	xmm 370
 6409	S	v:size	medium
@@ -6526,7 +6526,7 @@
 6449	S	v:passive_perception	8
 6450	S	v:cr	1 2
 6451	S	d:xp	xp 100
-6452	L	v:proficiency_bonus	+2	(none)	pb-not-shown
+6452	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
 6453	S	d:initiative	+1 11
 6454	S	sec:trait	yes
 6455	S	e:trait:2.5b2db055~spider climb	yes
@@ -6551,10 +6551,10 @@
 6474	S	so:trait+action	yes
 6475	M				paraphrase; no passage of the book can be picked for it mechanically
 6476	S	t:18.d84dfc06~6 2d4 +	yes
-@Vampire Familiar|XMM	014a55c7
+@Vampire Familiar|XMM	81c7a310
 6477	S	v:name	vampire familiar
 6478	S	d:cite	xmm 314
-6479	D	v:size	medium or small	small	UPSTREAM DIFFERS Small or Medium
+6479	S	d:size	medium or small
 6480	S	v:creature_type	humanoid
 6481	S	v:alignment	neutral evil
 6482	S	ac:	15
@@ -6589,8 +6589,8 @@
 6511	M				no selector
 6512	S	v:cr	3
 6513	S	d:xp	xp 700
-6514	L	v:proficiency_bonus	+2	(none)	pb-not-shown
-6515	L	d:initiative	+5 15	+3 13	initiative-from-dex
+6514	B	v:proficiency_bonus	+2	(none)	follows from the challenge rating; the card prints no separate line
+6515	S	d:initiative	+5 15
 6516	S	sec:trait	yes
 6517	S	e:trait:2.10f01dbe~vampiric connection	yes
 6518	S	t:2.10f01dbe+6.5fc7b639+6.eee31a72~vampiric connection	yes
@@ -6602,9 +6602,9 @@
 6524	S	e:action:2.5557ede8~umbral dagger	yes
 6525	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
 6526	B	r:variantrule:1.bc9cb896:xphb:1.bc9cb896~variantrule stable	link	words only	the app has no link of this kind
-6527	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-6528	L	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	condition-creature-links-flattened
-6529	L	r:condition:1.1f07ff1b:xphb:1.1f07ff1b~condition paralyzed	link	words only	condition-creature-links-flattened
+6527	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+6528	B	r:condition:1.f5e4e608:xphb:1.f5e4e608~condition poisoned	link	words only	stays readable words: imports keep only spell and item links
+6529	B	r:condition:1.1f07ff1b:xphb:1.1f07ff1b~condition paralyzed	link	words only	stays readable words: imports keep only spell and item links
 6530	S	t:2.5557ede8+6.a58565c0+6.0837654f~umbral dagger	yes
 6531	S	t:2.5557ede8+8.ad9aa20c~umbral dagger	yes
 6532	S	t:2.5557ede8+10.f8ccc6e6~umbral dagger	yes

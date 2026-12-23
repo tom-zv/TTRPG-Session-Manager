@@ -1,7 +1,7 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { isPcOriginKind, pcAcquireOwner, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginKind, pcAcquireOwner, pcOriginAt, pcPickAncestors } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
@@ -194,10 +194,11 @@ const CLASS_KINDS = new Set(["class", "subclass", "classFeature", "subclassFeatu
 const isLinked = (choice: PcCatalogChoice): choice is Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }> =>
   choice.kind === "lineage" || choice.kind === "variant" || choice.kind === "catalog";
 
-/** The held features that answer a lineage, variant or catalog choice: its targets. */
-function linkedPicks(build: PcBuild, choice: Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>): PcFeature[] {
+/** The held features that answer an owner's lineage, variant or catalog choice: its targets, but not one picked for another choice. */
+function linkedPicks(build: PcBuild, choice: Extract<PcCatalogChoice, { kind: "lineage" | "variant" | "catalog" }>, owner: string | undefined): PcFeature[] {
   const ids = new Set(choice.options.map(target => target.id));
-  return build.features.filter(feature => feature.source.catalogId !== undefined && ids.has(feature.source.catalogId));
+  return build.features.filter(({ source, from }) => source.catalogId !== undefined && ids.has(source.catalogId)
+    && (!from || (from.ref === owner && from.choice === choice.key)));
 }
 
 /** The class, subclass, species or background of the build that links an option, if it holds one. */
@@ -279,7 +280,7 @@ function recordOf(option: PcCatalogOptionDetail, choice: PcCatalogChoice, build:
     case "lineage":
     case "variant":
     case "catalog":
-      return counted(linkedPicks(build, choice).map(feature => feature.name), choice.count);
+      return counted(linkedPicks(build, choice, owner).map(feature => feature.name), choice.count);
     case "optionalFeature":
       return counted(build.features.filter(feature => owner && feature.from?.ref === owner && feature.from.choice === choice.key)
         .map(feature => feature.name), choice.count);
@@ -358,6 +359,9 @@ const givenReferences = (option: PcCatalogOptionDetail) =>
 export function isOriginFeature(build: PcBuild, feature: PcFeature, options: ReadonlyMap<number, PcCatalogOptionDetail>): boolean {
   if (feature.classId !== undefined) return false;
   if (feature.id === build.background?.custom?.feat) return true;
+  // A pick made in another feature stands where that one does: a background's Magic Initiate keeps its Cleric at Origin.
+  const root = feature.from?.ref.startsWith("feature:") ? pcPickAncestors(build, feature).at(-1) : undefined;
+  if (root && !root.from?.ref.startsWith("feature:")) return isOriginFeature(build, root, options);
   if (feature.from) return feature.from.ref === "species" || feature.from.ref === "background";
   // One picked outside a list names the decision it answers, whatever level the character had then.
   if (isOutsideFeature(feature)) return feature.id.startsWith(outsideFeatureId("origin:"));

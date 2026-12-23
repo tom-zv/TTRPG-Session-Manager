@@ -54,7 +54,18 @@ const kobold = template(16, "Kobold", {
   skills: { athletics: "+2" },
 });
 const hydra = template(17, "Hydra", { speeds: { walk: 30, burrow: 10, climb: 10, fly: 10, swim: 10, hover: 10 } });
-const CATALOG = [goblin, mara, bram, owlbear, kobold, hydra];
+const spirit = template(18, "Beast Spirit", {
+  ac: 11, hp: 1, speeds: { walk: 30, climb: 30, fly: 60 }, size: "small",
+  printedDetails: {
+    ac: "11 + the level of the spell", hp: "20 (Air only) or 30 (Land only)", speed: "30 ft., climb 30 ft. (Land only)",
+    size: "Small or Tiny", initiative: "+6", abilities: "see Form Rules", gear: "Longbow, Shortswords (2)", proficiencyBonus: "equals your bonus",
+  },
+  traits: [
+    { name: "Warp", description: "Roll once.\n\n| d4 | Effect |\n| --- | --- |\n| 1 | Extra eye |\n\n- Hides\n- Waits" },
+    { name: "Plain", description: "Nothing\nhappens." },
+  ],
+});
+const CATALOG = [goblin, mara, bram, owlbear, kobold, hydra, spirit];
 
 const gm = testUser({ id: 1, username: "gm", isGm: true });
 type Put = { id: number; data: UpdateEntityRequest; body: Record<string, unknown> };
@@ -122,6 +133,45 @@ describe("sheet edit mode", () => {
     expect(sheet.getByText("CR").nextElementSibling).toHaveTextContent("1/4");
     expect(sheet.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
     expect(sheet.queryByRole("button", { name: /^\+ / })).not.toBeInTheDocument();
+  });
+
+  test("printed lines stand in place of the numbers, and an entry's table and list are laid out under its text", async () => {
+    serveCatalog();
+    renderSheet(spirit.templateId);
+    const sheet = within(await screen.findByRole("article", { name: "Beast Spirit" }));
+    const value = (label: string) => sheet.getByText(label).nextElementSibling;
+
+    expect(value("AC")?.textContent).toBe("11 + the level of the spell");
+    expect(value("HP")?.textContent).toBe("20 (Air only) or 30 (Land only)");
+    expect(value("Speed")?.textContent).toBe("30 ft., climb 30 ft. (Land only)");
+    expect(value("Initiative")?.textContent).toBe("+6");
+    expect(value("Gear")?.textContent).toBe("Longbow, Shortswords (2)");
+    expect(value("Proficiency Bonus")?.textContent).toBe("equals your bonus");
+    expect(sheet.getByText("Small or Tiny Creature, neutral")).toBeVisible();
+    // A rule in place of the scores hides the grid of tens it would contradict.
+    expect(value("Abilities")?.textContent).toBe("see Form Rules");
+    expect(sheet.queryByRole("table", { name: "Physical abilities" })).not.toBeInTheDocument();
+
+    expect(sheet.getByRole("cell", { name: "Extra eye" })).toBeVisible();
+    expect(sheet.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Hides", "Waits"]);
+    expect(sheet.getByText("Roll once.").closest("p")).toHaveTextContent("Warp. Roll once.");
+    expect(sheet.getByText("Plain.").closest("p")?.textContent).toBe("Plain. Nothing\nhappens.");
+  });
+
+  test("a saved AC takes its printed line with it and leaves the others", async () => {
+    const user = userEvent.setup();
+    const puts = serveCatalog();
+    renderSheet(spirit.templateId);
+    const scope = await startEditing(user, "Beast Spirit");
+
+    await user.click(within(scope()).getByRole("button", { name: "Edit Armor Class, 11 + the level of the spell" }));
+    await user.keyboard("{Control>}a{/Control}15{Enter}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].data).toMatchObject({ ac: 15, hp: 1 });
+    expect(puts[0].data.printedDetails).toEqual({ ...spirit.printedDetails, ac: undefined });
+    expect(validateDnD5eEntityWrite(puts[0].data, "update").ok).toBe(true);
   });
 
   test("changing AC and saving sends a PUT with the new AC and no settings", async () => {

@@ -199,6 +199,32 @@
   background: #192431;
 }
 
+/* The reminder tools take the narrower popup of 06-reminders, with their own scrolling between head and buttons. */
+[data-tools] .body:is([data-tab="Schedule"], [data-tab="Pending"], [data-tab="Review"]) {
+  width: min(578px, calc(100% - 24px));
+  max-height: min(560px, 66dvh);
+  overflow: hidden;
+  padding: 0;
+  background: #202c3b;
+  border: 1px solid #53677f;
+  border-bottom: 0;
+  border-radius: 11px 11px 0 0;
+  box-shadow: 0 -11px 38px #030a1570;
+}
+
+[data-tools] .body[data-tab="Schedule"]:has([data-wide]) {
+  width: min(610px, calc(100% - 18px));
+}
+
+/* A draft kept in a tool that is closed. */
+.draft {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f2cf90;
+}
+
 /* A buried row's initiative tab hangs 2rem left of the row; keep it inside the tray. */
 [data-tools] .body[data-tab="Grave"] > :not(h2) {
   margin-left: 16px;
@@ -216,7 +242,8 @@
 /* The GM bar follows the study: the latest activity at the start, the tools together in the middle, Undo and Focus at the end. */
 [data-tools] .bar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  /* The end keeps its buttons whole. The latest activity gives way first. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   gap: 14px;
   overflow: visible;
 }

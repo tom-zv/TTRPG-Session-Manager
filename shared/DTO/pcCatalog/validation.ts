@@ -1,7 +1,9 @@
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
-import { pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { PC_ARMOR_FORMULAS, pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_UNARMED_RULES } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
+import { PC_WEAPON_RULES } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
 import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
@@ -96,7 +98,8 @@ const spellMode = oneOf("innate", "known", "prepared", "expanded");
 const spellGrant = object<PcCatalogSpellGrant>({
   terms: optional(checkPcSpellTerms),
   groupId: ruleId, levelBasis: optional(oneOf("classLevel", "characterLevel", "slotLevel")), withSlot: optional(flag),
-  daily: optional(object({ uses: count, per: oneOf("group", "spell"), recovery: oneOf("long") })),
+  castLevel: optional(integer(1, 9)),
+  daily: optional(object({ uses: count, per: oneOf("group", "spell"), recovery: oneOf("short", "long") })),
 });
 const suggestion = {
   name: label, source, label: optional(label), level: optional(integer(0, 20)), quantity: optional(integer(1, 999)),
@@ -141,6 +144,7 @@ const metadata = object<PcCatalogMetadata>({
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
   hitPointBonus: optional(object({ by: oneOf("level", "class", "flat"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
   armorBonus: optional(object({ when: oneOf("always", "body", "heavy"), amount: integer(1, PC_VITAL_BONUS_MAX) })),
+  mediumArmorDexterity: optional(integer(3, 10)),
   armorFormulas: optional(list(object({
     id: ruleId, label, base: integer(0, PC_LIMITS.combatBonus), abilities: list(ability, 0, 2),
     maximumAbilityBonus: optional(integer(0, PC_LIMITS.combatBonus)),
@@ -158,6 +162,14 @@ const metadata = object<PcCatalogMetadata>({
   walkingSpeeds: optional(list(object({
     mode: oneOf("climb", "swim", "fly", "burrow"), restriction: optional(oneOf("noHeavyArmor", "noMediumOrHeavyArmor")),
   }), 1, 4)),
+  speedRestrictions: optional(list(object({
+    mode: oneOf("climb", "swim", "fly", "burrow"), restriction: oneOf("noHeavyArmor", "noMediumOrHeavyArmor"),
+  }), 1, 4)),
+  speedBonus: optional(object({
+    amount: integer(1, 999), modes: list(oneOf("walk", "climb", "swim"), 1, 3), when: optional(oneOf("noHeavyArmor")),
+  })),
+  weaponRules: optional(list(oneOf(...PC_WEAPON_RULES), 1)),
+  unarmedRules: optional(list(oneOf(...PC_UNARMED_RULES), 1)),
   unarmoredMovementByLevel: optional(byLevel(distance)),
   initiative: optional(oneOf("proficiency", "plusFive")),
   jackOfAllTrades: optional(oneOf("skills", "skillsAndInitiative")),
@@ -360,8 +372,10 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
   for (const [index, group] of (metadata.spellGroups ?? []).entries()) {
     if (group.abilityChoiceKey) {
       const pick = choices.find(choice => choice.key === group.abilityChoiceKey);
-      if (group.ability || pick?.kind !== "ability" || pick.context !== "spellcasting" || pick.count !== 1 || !sameBranch(group.branch, pick.branch)) {
-        return issue(`metadata.spellGroups.${index}.abilityChoiceKey`, "Use one casting ability choice from this branch or a fixed ability.");
+      const casts = pick?.kind === "ability" && pick.count === 1
+        && (pick.context === "spellcasting" ? sameBranch(group.branch, pick.branch) : !pick.branch);
+      if (group.ability || !casts) {
+        return issue(`metadata.spellGroups.${index}.abilityChoiceKey`, "Use one casting ability choice from this branch, the option's own ability increase or a fixed ability.");
       }
     }
     groups.set(group.id, group);
@@ -378,15 +392,18 @@ function checkSpells(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     const { groupId, daily, terms, withSlot, levelBasis } = spellGrant;
     const group = groups.get(groupId);
     if (!group || (branch && !sameBranch(group.branch, branch))) return issue(path, "Use a spell group from this branch.");
-    if (!mode || (mode === "expanded" && (daily || withSlot !== undefined))) return issue(path, "Supply a mode. List expansions cannot grant casts.");
-    if (levelBasis && !level) return issue(path, "A level basis requires a level gate.");
+    if (!mode || (mode === "expanded" && (daily || withSlot !== undefined || spellGrant.castLevel !== undefined))) return issue(path, "Supply a mode. List expansions cannot grant casts.");
+    if (levelBasis && !level && !(levelBasis === "classLevel" && terms?.kind === "resource")) return issue(path, "A level basis requires a level gate.");
     if (levelBasis === "slotLevel" && (mode === "expanded" || (level && level > 9))) {
       return issue(path, "Only grants can require a spell slot of rank 1 to 9.");
     }
     if (terms) {
-      if (daily || withSlot === undefined || (mode !== "innate" && mode !== "prepared")) {
+      // A slot spent beside the use needs the use. Every other payment stands alone.
+      if (terms.kind === "pactSlot" ? daily?.per !== "spell" : daily) return issue(path, "Use a daily allowance per spell with a Pact Magic slot, and with no other payment.");
+      if (withSlot === undefined || (mode !== "innate" && mode !== "prepared")) {
         return issue(path, "Use explicit slot permission and one payment on an innate or prepared grant.");
       }
+      if (terms.kind === "atWill") return;
       if (terms.kind !== "limited") {
         if (withSlot || mode !== "innate") return issue(path, "This payment requires an innate grant without slots.");
       } else {
@@ -428,11 +445,20 @@ function checkRules({ kind, metadata = {}, choices = [] }: PcCatalogOptionInput)
   }
   for (const [index, entry] of (metadata.armorFormulas ?? []).entries()) {
     const known = pcArmorFormula(entry.id);
+    // The MPMM Tortle was stored as unable to wear armor before its definition was corrected.
+    const armor = entry.id === PC_ARMOR_FORMULAS.tortle.id && entry.armor === "cannotWear" ? "any" : entry.armor;
     if (!known || entry.label !== known.label || entry.base !== known.base || entry.abilities.join() !== known.abilities.join()
-      || entry.maximumAbilityBonus !== known.maximumAbilityBonus || entry.armor !== known.armor || entry.shield !== known.shield) {
+      || entry.maximumAbilityBonus !== known.maximumAbilityBonus || armor !== known.armor || entry.shield !== known.shield) {
       return issue(`metadata.armorFormulas.${index}`, "Use the definition of a known armor formula.");
     }
   }
+  const restricted = metadata.speedRestrictions?.map(entry => entry.mode) ?? [];
+  if (!unique(restricted) || restricted.some(mode => metadata.speeds?.[mode] === undefined)) {
+    return issue("metadata.speedRestrictions", "Restrict a speed the option gives, once.");
+  }
+  if (!unique(metadata.speedBonus?.modes ?? [])) return issue("metadata.speedBonus.modes", "Name each speed once.");
+  if (!unique(metadata.weaponRules ?? [])) return issue("metadata.weaponRules", "Name each weapon rule once.");
+  if (!unique(metadata.unarmedRules ?? [])) return issue("metadata.unarmedRules", "Name each unarmed rule once.");
   const modes = metadata.walkingSpeeds?.map(entry => entry.mode) ?? [];
   if (!unique(modes) || modes.some(mode => metadata.speeds?.[mode] !== undefined)) {
     return issue("metadata.walkingSpeeds", "Give a speed one fixed or walking-relative value.");

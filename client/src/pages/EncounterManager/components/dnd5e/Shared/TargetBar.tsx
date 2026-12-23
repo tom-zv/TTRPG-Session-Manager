@@ -175,7 +175,7 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
   const hp = action === "damage" || action === "heal" || action === "setTempHp";
   const parsed = hp ? parseAmount(input, action === "setTempHp") : null;
   const invalidAmount = hp && parsed === null;
-  const stale = action !== "damage" && action !== "heal" && draft.version !== targets.version;
+  const stale = action !== "damage" && action !== "heal" && targets.outdated;
   const review = stale || draft.failed || missing.length > 0;
   const limit = action === "hide" || action === "reveal" ? 100 : 500;
   const recipients = members.filter(member => ids.includes(member.instanceId));

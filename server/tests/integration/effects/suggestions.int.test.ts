@@ -28,19 +28,19 @@ async function setup() {
   const controllers = (userIds: number[]) => send("put", `/entities/${pc}/controllers`, { userIds }).expect(200);
   await controllers([player.user.id]);
   const sheet = `/entities/${pc}/pc-sheet`;
-  const create = async (preset: EffectPreset) =>
-    (await send("post", "/effects" + scope, preset, player.token).expect(201)).body as LibraryEffect;
+  const create = async (preset: EffectPreset, token = player.token) =>
+    (await send("post", "/effects" + scope, preset, token).expect(201)).body as LibraryEffect;
   const suggest = async (id = pc, token = player.token) =>
     (await send("get", `/effects/suggestions/${id}${scope}`, undefined, token).expect(200)).body as EffectSuggestion[];
   const read = async () => (await send("get", sheet + scope, undefined, player.token).expect(200)).body as PcSheet;
   const store = (build: PcBuild, revision: number) =>
     withTransaction(dnd5ePool, db => storePcBuild(db, pc, build, revision));
   const hide = (id: number, hidden: boolean) => send("put", `/pc-options/${id}/visibility`, { hidden }).expect(200);
-  const createSpell = async (name: string, level = 1) => (await send("post", "/spells", {
-    name, source: "HB", level, school: "abjuration", ritual: false, concentration: true,
+  const createSpell = async (name: string, level = 1, source = "HB", hidden = false) => (await send("post", "/spells", {
+    name, source, level, school: "abjuration", ritual: false, concentration: true,
     castingTime: "1 action", castingUnit: "action", range: "Self", components: { v: true, s: true, m: false },
     materialConsumed: false, duration: "1 minute", description: "A bright mark.", classes: ["Wizard"],
-    damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden: false },
+    damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
   }).expect(201)).body.spell as { id: number };
   return { ...table, scope, pc, sheet, create, suggest, controllers, read, store, hide, createSpell };
 }
@@ -204,6 +204,49 @@ test("a hidden grant cannot suggest a visible nested pick, and an unequipped cop
   await send("put", `/pc-options/${parent.id}/visibility`, { hidden: true }).expect(200);
   expect((await read()).build.features[0].choices[0].selections[0].catalogId).toBe(feat.id);
   expect(await suggest()).toMatchObject([{ effect: wand }]);
+  await equip(false);
+  expect(await suggest()).toEqual([]);
+});
+
+test("a spell an item knows only by name is suggested with the item's DC, and its spent use stays spent", async () => {
+  const { send, scope, sheet, pc, player, gm, read, create, suggest, createItem, createSpell } = await setup();
+  const cost = { kind: "perRest", uses: 1, rest: "long" };
+  // The spells do not exist yet, so the item keeps their names, as an imported item does.
+  const staff = await createItem("Staff", { details: { effects: [
+    { kind: "spell", name: "Rune Hold", source: "HB", saveDc: 12, cost },
+    { kind: "spell", name: "Gleam", saveDc: 12, cost },
+  ] } });
+  const equip = (equipped: boolean) => send("put", `/entities/${pc}/inventory${scope}`, {
+    items: [{ itemId: staff.id, name: "Staff", quantity: 1, equipped }],
+  }, player.token).expect(200);
+  await equip(true);
+  const { calculated, revisions } = await read();
+  const poolId = calculated.itemSpells[0].spells[0].poolId;
+  await send("post", sheet + "/commands" + scope, { kind: "spendPool", poolId, amount: 1, expected: revisions }, player.token).expect(200);
+
+  const presetFor = async (spell: { id: number }, token?: string) =>
+    create({ ...ward, sources: [{ candidateId: localEffectCandidate("spell", spell.id) }] }, token);
+  await presetFor(await createSpell("Rune Hold", 2, "OTHER"));
+  expect(await suggest()).toEqual([]);
+  const hold = await createSpell("Rune Hold", 2);
+  // A homebrew namesake would come first, but this one is hidden.
+  const hiddenGleam = await createSpell("Gleam", 1, "homebrew", true);
+  const gleam = await createSpell("Gleam");
+  const expected = [
+    { effect: await presetFor(hold), snapshot: { saves: [{ dc: 12 }] } },
+    { effect: await presetFor(gleam), snapshot: { saves: [{ dc: 12 }] } },
+  ];
+  expect(await suggest()).toMatchObject(expected);
+  // A GM can read the hidden namesake, but the item casts the spell its owner sees.
+  await presetFor(hiddenGleam, gm.token);
+  const gmPreset = await presetFor(gleam, gm.token);
+  expect(await suggest(pc, gm.token)).toMatchObject([{ effect: gmPreset, snapshot: { saves: [{ dc: 12 }] } }]);
+  const after = (await read()).calculated;
+  expect(after.itemSpells).toEqual(calculated.itemSpells);
+  expect(after.pools.find(pool => pool.id === poolId)).toMatchObject({ spent: 1, current: 0 });
+
+  await send("put", `/spells/${hold.id}/visibility${scope}`, { scope: "campaign", hidden: true }).expect(200);
+  expect(await suggest()).toMatchObject(expected.slice(1));
   await equip(false);
   expect(await suggest()).toEqual([]);
 });

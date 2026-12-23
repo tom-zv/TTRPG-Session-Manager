@@ -21,6 +21,7 @@ export function dnd5eEntityToWriteDb(entity: UpdateEntityRequest): DnD5eEntityUp
     ac: entity.ac,
     hp: entity.hp,
     hp_formula: entity.hpFormula,
+    printed_details: entity.printedDetails && Object.keys(entity.printedDetails).length === 0 ? null : entity.printedDetails,
     speeds: entity.speeds,
     size: entity.size,
     alignment: entity.alignment,
@@ -60,6 +61,8 @@ export function dnd5eEntityWriteDbToOfficial(db: DnD5eEntityWriteDB): UpdateEnti
     ac: db.ac,
     hp: db.hp,
     hpFormula: db.hp_formula ?? null,
+    // Only where the book says more than the numbers, so other creatures keep the version they have.
+    ...(db.printed_details ? { printedDetails: db.printed_details } : {}),
     speeds: db.speeds,
     size: db.size,
     alignment: db.alignment,
@@ -110,6 +113,7 @@ export function dnd5eEntityDbToDomain(db: DnD5eEntityDB): DnD5eEntityDetails {
     ac: db.ac,
     hp: db.hp,
     hpFormula: db.hp_formula,
+    ...(db.printed_details && db.role !== "pc" ? { printedDetails: db.printed_details } : {}),
     speeds: db.speeds,
     size: db.size,
     alignment: db.alignment,
@@ -143,12 +147,15 @@ export function dnd5eEntitySummaryDbToDomain(db: DnD5eEntitySummaryDB, viewer?: 
     templateId: db.id,
     name: db.name,
     hp: db.hp,
+    ...(db.hp_by_rule ? { hpByRule: true } : {}),
     role: db.role,
     cr: db.cr ?? undefined,
     creatureType: db.creature_type ?? undefined,
     size: db.size,
     featuredNpc: Boolean(db.featured_npc),
-    ...provenanceDbToDomain(db),
+    source: db.source,
+    imported: Boolean(db.imported),
+    locallyEdited: Boolean(db.locally_edited),
   };
 }
 
@@ -166,7 +173,7 @@ export function dnd5eEntityDbToReference(db: DnD5eEntityDB): DnD5eEntityDetails 
   return reference;
 }
 
-function provenanceDbToDomain(db: DnD5eEntityDB | DnD5eEntitySummaryDB): Pick<DnD5eEntityDetails, "source" | "page" | "imported" | "locallyEdited" | "origin"> {
+function provenanceDbToDomain(db: DnD5eEntityDB): Pick<DnD5eEntityDetails, "source" | "page" | "imported" | "locallyEdited" | "origin"> {
   return {
     source: db.source,
     ...(db.page != null ? { page: db.page } : {}),

@@ -84,6 +84,7 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
       const copy = { ...spell };
       delete copy.freeUsePoolId;
       delete copy.withSlot;
+      delete copy.castLevel;
       delete copy.ability;
       delete copy.binding;
       const refreshed = grantedSpell(copy, offer, source, entry);

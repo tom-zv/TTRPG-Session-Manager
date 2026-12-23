@@ -4,10 +4,10 @@ import type {
   PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
-  isPcOriginKind, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
+  isPcOriginKind, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickAncestors, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
 } from "./pcAcquire/origins.js";
 import {
-  PC_AWARD_MARK, isPcPriorMarkOf, pcClaimedTraining, pcLineOwnership, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
+  PC_AWARD_MARK, isPcPriorMarkOf, pcPickedSpeedMark, pcClaimedTraining, pcLineOwnership, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
 } from "./pcAcquire/marks.js";
 import { releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
 import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
@@ -89,6 +89,8 @@ interface Draft {
   goneOptions: GoneOption[];
   /** Options that went, whose speeds are settled once the build is. */
   goneDetails: PcCatalogOptionDetail[];
+  /** Of those, the ones a feature's pick held, with its marks: only a speed the pick gave is its to take. */
+  gonePicks: Map<PcCatalogOptionDetail, readonly string[]>;
   /** The answer the change sets: the new option is not a remaining answer, its acquire runs after the plan. */
   replaced?: Extract<PcChange, { kind: "subclass" | "species" | "background" }>;
   retakenBackground?: PcBuildOrigin;
@@ -142,7 +144,7 @@ export function resolveChangePlan(
   const { build } = input;
   const draft: Draft = {
     input, options, total: pcTotalLevel(build), classes: build.classes, build, scores: { ...input.entity.abilityScores }, hp: input.entity.hp,
-    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(),
+    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], gonePicks: new Map(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(),
   };
   switch (change.kind) {
     case "subclass": {
@@ -550,8 +552,20 @@ function atClassLevel(build: PcBuild, classId: PcClassId, level: number) {
   return build.levels?.filter(record => record.classId === classId)[level - 1]?.level;
 }
 
+/**
+ * The feature that says where this one stands: itself when it has a class, a level or an award of its own, else the nearest
+ * one it was picked in. A feat's or optional feature's pick can have none (the Cleric of a Magic Initiate taken at 4).
+ */
+function placedWith(build: PcBuild, feature: PcFeature): PcFeature {
+  const placed = ({ classId, acquiredAtLevel, id, from }: PcFeature) => classId !== undefined || acquiredAtLevel !== undefined
+    || isOutsideFeature({ id }) || (from !== undefined && !from.ref.startsWith("feature:"));
+  return placed(feature) ? feature : pcPickAncestors(build, feature).find(placed) ?? feature;
+}
+
 /** Where a retained award belongs now. Its acquisition stamp stays intact for history and independent entries. */
 export function pcFeatureAwardLevel(build: PcBuild, feature: PcFeature, options: ReadonlyMap<number, PcCatalogOptionDetail>): number | undefined {
+  const placed = placedWith(build, feature);
+  if (placed !== feature) return pcFeatureAwardLevel(build, placed, options);
   if (isOutsideFeature(feature)) {
     const note = build.customNotes?.find(row => row.kind === "outsideList" && outsideFeatureId(row.decision) === feature.id);
     const level = note && /^level:(\d+):/.exec(note.decision)?.[1];
@@ -589,6 +603,8 @@ export function pcFeatureDecisionLevel(
     return entry && option && CLASS_KINDS.has(option.kind) ? atClassLevel(build, entry.id, lineLevel)
       : build.levels?.find(record => record.level === lineLevel)?.level;
   }
+  const placed = placedWith(build, feature);
+  if (placed !== feature) return pcFeatureDecisionLevel(build, placed, options);
   if (build.levels?.some(record => record.level === feature.acquiredAtLevel)) return feature.acquiredAtLevel;
   if (!entry) return undefined;
   const progression = [entry.origin, entry.subclass].flatMap(origin =>
@@ -630,8 +646,9 @@ function resultingDecision(draft: Draft, after: PcBuild, decision: string): stri
   // An origin grant's choices stay at Origin even when the choice itself has a level.
   const owners = before.features.filter(feature => {
     if (feature.source.catalogId !== id) return false;
-    if (at === undefined) return feature.classId === undefined && (feature.acquiredAtLevel === undefined
-      || feature.from?.ref === "species" || feature.from?.ref === "background" || feature.id === before.background?.custom?.feat);
+    const placed = placedWith(before, feature);
+    if (at === undefined) return placed.classId === undefined && (placed.acquiredAtLevel === undefined
+      || placed.from?.ref === "species" || placed.from?.ref === "background" || placed.id === before.background?.custom?.feat);
     return pcFeatureDecisionLevel(before, feature, draft.options, choice?.level) === at;
   });
   if (!owners.length) return fallback;
@@ -911,6 +928,7 @@ function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   subtractMarks(draft, feature.source, option, contextOf(draft, feature.classId, feature.id), { name: feature.name, answers: feature.choices });
   if (!option) return;
   draft.goneDetails.push(option);
+  if (feature.from?.ref.startsWith("feature:")) draft.gonePicks.set(option, feature.source.applied ?? []);
   if (depth < DEPTH) dropCopies(draft, option, grantedCopies(draft, option, feature.classId), feature.classId, depth + 1);
 }
 
@@ -1467,6 +1485,8 @@ function settledMovement(draft: Draft, build: PcBuild, settled: PcAcquireEntity,
   for (const option of draft.goneDetails) {
     for (const [mode, distance] of Object.entries(option.metadata.speeds ?? {})) {
       const current = speeds[mode];
+      const given = draft.gonePicks.get(option);
+      if (given && !given.includes(pcPickedSpeedMark(mode, distance))) continue;
       if (current === undefined || seen.has(`speed:${mode}`)) continue;
       seen.add(`speed:${mode}`);
       const goes = current === distance && remaining && !remaining.has(mode.toLowerCase()) && mode !== "walk";

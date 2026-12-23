@@ -42,7 +42,7 @@ const noAdditions: Parameters<typeof PrepWorkspace>[0]["additions"] = { attribut
 
 function render(encounter: DnD5eEncounter, extra: Partial<Parameters<typeof PrepWorkspace>[0]> = {}) {
   return renderWithProviders(<PrepWorkspace encounter={encounter} name="Ford" actions={actions()} userId={1} campaignId={1}
-    editable addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false}
+    editable addingParty={false} additions={noAdditions} playersSee={null} changeSchedule={async () => "accepted"} unanswered={() => false}
     addCombatants={() => undefined} {...extra} />, { user: testUser({ id: 1, isGm: true }) });
 }
 
@@ -340,7 +340,7 @@ test("Manage members previews the resulting turns, moves two scouts to a blank t
 
   const after = board([scout(1, 14), scout(2), scout(3)], shared({ name: "Scout", memberIds: [0], score: 14 }, { name: "Scout C", memberIds: [1, 2] }));
   rerender(<PrepWorkspace encounter={after} name="Ford" actions={sent} userId={1} campaignId={1} editable addingParty={false}
-    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />);
+    additions={noAdditions} playersSee={null} changeSchedule={async () => "accepted"} unanswered={() => false} addCombatants={() => undefined} />);
   expect(screen.queryByRole("group", { name: "Shared turn · Scout" })).toBeNull();
   expect(memberRow(0).parentElement).toHaveTextContent(/14.*Scout/);
 });
@@ -377,7 +377,7 @@ test("a companion with 16 joining a blank party PC explains the cleared roll, an
 
   const joined = board([mira, { ...hound, score: undefined }], shared({ name: "Group 1", memberIds: [0, 1], rollerId: 1 }));
   rerender(<PrepWorkspace encounter={joined} name="Ford" actions={sent} userId={1} campaignId={1} editable addingParty={false}
-    additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />);
+    additions={noAdditions} playersSee={null} changeSchedule={async () => "accepted"} unanswered={() => false} addCombatants={() => undefined} />);
   const party = within(screen.getByRole("region", { name: "Party" }));
   expect(party.getByText("Hound")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Enemies" })).toBeNull();
@@ -518,7 +518,7 @@ test("a member who arrived during the review is named too when a later refresh f
   const at = (version: number, copies: number) => ({ ...board([1, 2, 3, 4].slice(0, copies).map(copy => scout(copy, 9)),
     shared({ name: "Patrol", memberIds: [0, 1, 2, 3].slice(0, copies), score: 9 })), version });
   const host = (encounter: DnD5eEncounter) => <PrepWorkspace encounter={encounter} name="Ford" actions={sent} userId={1} campaignId={1} editable
-    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
+    addingParty={false} additions={noAdditions} playersSee={null} changeSchedule={async () => "accepted"} unanswered={() => false} addCombatants={() => undefined} />;
   const { rerender } = render(at(1, 3), { actions: sent });
   const review = await manage(user, "Patrol");
   await user.click(review.getByRole("button", { name: /^Scout #1/ }));
@@ -541,7 +541,7 @@ test("a reserve who joins the review later is reported by the placement they joi
   const at = (version: number, joined: boolean) => ({ ...board([scout(1, 9), scout(2, 9), { ...scout(3, 9), reserve: !joined }],
     shared({ name: "Watch", memberIds: joined ? [0, 1, 2] : [0, 1], score: 9 })), version });
   const host = (encounter: DnD5eEncounter) => <PrepWorkspace encounter={encounter} name="Ford" actions={sent} userId={1} campaignId={1} editable
-    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
+    addingParty={false} additions={noAdditions} playersSee={null} changeSchedule={async () => "accepted"} unanswered={() => false} addCombatants={() => undefined} />;
   const { rerender } = render(at(1, false), { actions: sent });
   await screen.findAllByText("CR 1/2");
   const review = await manage(user, "Watch");
@@ -567,7 +567,7 @@ test("a review outlives an emptied roster with its text and version, and names w
   sent.roster.apply = apply;
   const encounter = board([scout(1), scout(2)]);
   const host = (at: DnD5eEncounter) => <PrepWorkspace encounter={at} name="Ford" actions={sent} userId={1} campaignId={1} editable
-    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
+    addingParty={false} additions={noAdditions} playersSee={null} changeSchedule={async () => "accepted"} unanswered={() => false} addCombatants={() => undefined} />;
   const { rerender } = render(encounter, { actions: sent });
   const review = await pickRows(user, 0, 1);
   await user.type(review.getByLabelText(/^Group name/), "Night watch");
@@ -594,7 +594,7 @@ test("a review opened on an older board is refused with its entries kept, and go
   sent.roster.apply = apply;
   const encounter = board([scout(1), scout(2)]);
   const host = (at: DnD5eEncounter) => <PrepWorkspace encounter={at} name="Ford" actions={sent} userId={1} campaignId={1} editable
-    addingParty={false} additions={noAdditions} playersSee={null} unanswered={() => false} addCombatants={() => undefined} />;
+    addingParty={false} additions={noAdditions} playersSee={null} changeSchedule={async () => "accepted"} unanswered={() => false} addCombatants={() => undefined} />;
   const { rerender } = render(encounter, { actions: sent });
   for (const id of [0, 1]) {
     memberRow(id).focus();

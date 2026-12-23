@@ -23,6 +23,11 @@ const AASIMAR_LIGHT = spellAbility("cha");
 /** PSK p21: Common and Elvish, and "one extra language of your choosing". */
 const VAHADAR_LANGUAGES = fields({ languageProficiencies: [{ common: true, elvish: true, anyStandard: 1 }] });
 
+/** BGG p18, the Rune Spells table, in the PHB printings the field names. */
+const RUNE_SPELLS = ["fog cloud", "inflict wounds", "chromatic orb", "disguise self", "burning hands", "speak with animals", "armor of agathys",
+  "goodberry", "longstrider", "command", "entangle", "sanctuary", "thunderwave"];
+const RUNE = { choose: { from: RUNE_SPELLS, count: 1 } };
+
 export const FIELD_CORRECTIONS: Readonly<Record<string, Correction>> = {
   "species:aasimar|mpmm": AASIMAR_LIGHT,
   "lineage:aasimar; necrotic shroud|aasimar|mpmm|mpmm": AASIMAR_LIGHT,
@@ -59,6 +64,12 @@ export const FIELD_CORRECTIONS: Readonly<Record<string, Correction>> = {
   "subclass:psi warrior|fighter|xphb|xphb": spellAbility("int"),
   "subclass:psi warrior|fighter|phb|tce": spellAbility("int"),
   "subclass:psi warrior|fighter|xphb|tce": spellAbility("int"),
+
+  // BGG p18: Comprehend Languages, and "a number of runes equal to half your proficiency bonus (rounded down)": one, two at
+  // 9 and three at 17. The field grants all thirteen, and leaves out the ability the text lets the player choose.
+  "feat:rune shaper|bgg": fields({ additionalSpells: [{ ability: { choose: ["int", "wis", "cha"] }, innate: {
+    _: { daily: { "1e": ["comprehend languages", RUNE] } }, 9: { daily: { "1e": [RUNE] } }, 17: { daily: { "1e": [RUNE] } },
+  } }] }),
 
   // WBtW p9: "One of your choice of Elvish, Gnomish, Goblin, or Sylvan". The field adds a second, standard one.
   "background:feylost|wbtw": fields({ languageProficiencies: [{ choose: { from: ["elvish", "gnomish", "goblin", "sylvan"] } }] }),

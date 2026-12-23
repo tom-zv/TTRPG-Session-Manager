@@ -81,7 +81,7 @@ export const spellcastingFields = ({ key, id, place }: { key: number; id: string
     label: `Name of ${place}`,
     read: draft => draft.spellcasting?.find(block => entryKey(block) === key)?.name,
     parse: (text, draft, modes) => {
-      const problem = textProblem(text, ENTITY_LIMITS.entryName, true);
+      const problem = textProblem(text, ENTITY_LIMITS.spellName, true);
       if (problem) return fail(`Name: ${problem}`);
       return writeBlock(draft, modes, key, block => ({ block: { ...block, name: text.trim() } }));
     },
@@ -291,7 +291,7 @@ const writeSpells = (draft: EntityDraft, modes: EntityDraftModes, key: number, a
 
 /** A spell picked from the index (with its source) or typed (a name the index does not know). */
 export const addSpell = (draft: EntityDraft, modes: EntityDraftModes, key: number, at: ListAt, spell: SpellEntry): EntityParse => {
-  const nameProblem = textProblem(spell.name, ENTITY_LIMITS.entryName, true);
+  const nameProblem = textProblem(spell.name, ENTITY_LIMITS.spellName, true);
   if (nameProblem) return fail(`Spell name: ${nameProblem}`);
   const sourceProblem = spell.source === undefined ? undefined : textProblem(spell.source, ENTITY_LIMITS.spellSource);
   if (sourceProblem) return fail(`Spell source: ${sourceProblem}`);

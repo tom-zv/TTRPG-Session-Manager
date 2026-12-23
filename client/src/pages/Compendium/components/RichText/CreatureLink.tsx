@@ -3,7 +3,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import DnD5eEntityApi from "src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js";
 import {
-  ABILITY_KEYS, ABILITY_LABELS, calcMod, formatCreatureSummary, formatHp, formatSignedNumber, formatSpeeds, titleCase,
+  ABILITY_KEYS, ABILITY_LABELS, calcMod, formatAc, formatCr, formatCreatureSummary, formatHp, formatSignedNumber, formatSpeedLine, titleCase,
 } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
 import { capitalize } from "src/utils/text.js";
 import { entityTemplateQuery } from "src/pages/EncounterManager/services/dnd5e/entityTemplateLoader.js";
@@ -64,10 +64,10 @@ const CreaturePreview: React.FC<{ query: CreatureQuery; creature: DnD5eEntitySum
     >
       {entity && (
         <>
-          <p className={styles.facts}><strong>AC</strong> {entity.ac} · <strong>HP</strong> {formatHp(entity)}{entity.cr && <> · <strong>CR</strong> {entity.cr}</>}</p>
-          <p className={styles.facts}><strong>Speed</strong> {formatSpeeds(entity.speeds)}</p>
+          <p className={styles.facts}><strong>AC</strong> {formatAc(entity)} · <strong>HP</strong> {formatHp(entity)}{entity.cr && <> · <strong>CR</strong> {formatCr(entity)}</>}</p>
+          <p className={styles.facts}><strong>Speed</strong> {formatSpeedLine(entity)}</p>
           <p className={styles.facts}>
-            {ABILITY_KEYS.map(ability => `${ABILITY_LABELS[ability]} ${formatSignedNumber(calcMod(entity.abilityScores[ability]))}`).join(" · ")}
+            {entity.printedDetails?.abilities ? <><strong>Abilities</strong> {entity.printedDetails.abilities}</> : ABILITY_KEYS.map(ability => `${ABILITY_LABELS[ability]} ${formatSignedNumber(calcMod(entity.abilityScores[ability]))}`).join(" · ")}
           </p>
         </>
       )}

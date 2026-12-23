@@ -7,8 +7,8 @@ const METADATA_KEYS = [
   "hitDie", "savingThrows", "startingProficiencies", "multiclassProficiencies", "proficiencies", "abilityIncreases",
   "subclassEntryLevel", "sizes", "speeds", "senses", "spellSuggestions", "spellLists", "equipmentSuggestions", "spellcastingAbility",
   "spellcasting", "resources", "primaryAbilities", "groups", "replacesParentGrants", "defenses", "senseEffects",
-  "walkingSpeeds", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "attunementLimit", "arcaneRecovery",
-  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "sizeByLevel", "featureDice", "owes", "grantedPackages",
+  "walkingSpeeds", "speedRestrictions", "speedBonus", "weaponRules", "unarmedRules", "unarmoredMovementByLevel", "initiative", "jackOfAllTrades", "attunementLimit", "arcaneRecovery",
+  "consumes", "spellGroups", "hitPointBonus", "armorFormulas", "armorBonus", "mediumArmorDexterity", "sizeByLevel", "featureDice", "owes", "grantedPackages",
   "multiclassRequirements", "requiredSpecies",
 ] as const satisfies readonly (keyof PcCatalogMetadata)[];
 // Fails to compile when the contract gains a metadata field this editor does not carry.
@@ -76,15 +76,17 @@ export const isFilledRow = (row: PcCatalogSectionInput | PcCatalogEquipmentSugge
 
 const filled = <Row extends PcCatalogSectionInput | PcCatalogEquipmentSuggestion>(rows: Row[]): Row[] => rows.filter(isFilledRow);
 
-/** The write body. Blank rows and absent fields stay out of it. */
+/** The write body. Blank rows and absent fields stay out of it, and so does the armor rule of a speed that was cleared. */
 export function draftToInput({ extraMetadata, ...draft }: OptionDraft): PcCatalogOptionInput {
-  const { sections, prerequisites, spellSuggestions, equipmentSuggestions } = draft;
+  const { sections, prerequisites, spellSuggestions, equipmentSuggestions, speeds, speedRestrictions } = draft;
+  const restricted = speedRestrictions?.filter(({ mode }) => speeds?.[mode] !== undefined);
   const fields = {
     ...draft,
     sections: filled(sections),
     prerequisites: prerequisites?.some(isFilledRow) ? filled(prerequisites) : undefined,
     spellSuggestions: spellSuggestions && filled(spellSuggestions),
     equipmentSuggestions: equipmentSuggestions && filled(equipmentSuggestions),
+    speedRestrictions: restricted?.length ? restricted : undefined,
   };
   const metadata: Record<string, unknown> = { ...extraMetadata };
   const input: Record<string, unknown> = {};

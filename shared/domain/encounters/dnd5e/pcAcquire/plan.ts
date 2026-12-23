@@ -10,7 +10,7 @@ import {
 } from "../pcTraining.js";
 import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
-  pcGrantClassId, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
+  pcFitsFamily, pcGrantClassId, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
 import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
@@ -140,7 +140,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       present, level,
     });
   };
-  /** A class feature's pick of another one the choice lists and shows. Its level is the choice's, else the parent's own. */
+  /** A feature's pick of another one the choice lists and shows, or takes by family. Its level is the choice's, else the parent's own. */
   const addFeaturePick = (choice: PcCatalogChoice, target: { id: number; name: string; kind: PcCatalogKind; hidden?: boolean }) => {
     if (target.hidden || target.id === option.id || !pcPickIsFeature(option.kind, target.kind)) return;
     addFeature(target, choice.level ?? held?.level ?? option.level, choice.key);
@@ -523,6 +523,11 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
           if (isPcOriginKind(option.kind)) {
             addFeature({ id: pick.catalogId, name: pick.label, kind: target?.kind ?? (choice.kind === "feat" ? "feat" : "optionalFeature") }, choice.level, choice.key);
           } else if (target) addFeaturePick(choice, target);
+          else if (choice.kind === "feat" || choice.kind === "optionalFeature") {
+            // A family choice lists nothing: the pick's own detail, read as a player, proves that it can be seen and still fits.
+            const picked = context.options?.get(pick.catalogId);
+            if (picked && pcFitsFamily(choice, picked)) addFeaturePick(choice, { ...picked, hidden: picked.placement?.hidden === true });
+          }
         });
     }
     const count = choice.kind === "weightedAbility" ? 1 : choice.count;

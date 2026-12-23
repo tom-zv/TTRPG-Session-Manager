@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcSpellKey, pcSpellMark } from "../pcSpellGrants.js";
-import { pcDefaultPackage, pcSiblingNamedSpells, pcGivenCopy } from "./casting.js";
+import { castingAbility, PC_INITIATE_ABILITY, pcDefaultPackage, pcSiblingNamedSpells, pcGivenCopy } from "./casting.js";
 import { pcAcquireChoices } from "./choices.js";
 import { pcReconcileSpellGrants } from "./grants.js";
 import { classOf, entity, ID, option, withClass } from "./fixtures.testSupport.js";
+import { resolveAcquirePlan } from "./plan.js";
 import { refreshPcOrigin } from "./refresh.js";
 import { pcWithoutDisplacedBranches } from "./replacements.js";
 
@@ -143,5 +144,47 @@ describe("a grant with a substitute: \"if you already know it, a different cantr
     const refreshed = refreshPcOrigin(build, owner, illusion)!;
     expect(refreshed.spellSources[0].spells.map(held => held.id)).toEqual(["a"]);
     expect(refreshed.classes[0].subclass?.applied).toEqual(build.classes[0].subclass?.applied);
+  });
+});
+
+describe("the ability a feat's spells use (C5-2)", () => {
+  const values = [{ value: "int", label: "Intelligence" }, { value: "wis", label: "Wisdom" }, { value: "cha", label: "Charisma" }];
+  const chosen = (key: string, value: string) => ({ key, selections: [{ key: value, label: value }] });
+  const magic = (abilityChoiceKey: string): PcCatalogMetadata => ({
+    spellGroups: [{ id: "spells-1", label: "Spells", abilityChoiceKey }],
+    spellSuggestions: [{ name: "mage hand", source: "XPHB", mode: "known", spellGrant: { groupId: "spells-1" } }],
+  });
+  const raised = option(960, "feat", "Telekinetic", {
+    metadata: magic("ability-1"), choices: [{ kind: "ability", key: "ability-1", label: "Ability score increase", count: 1, values, amount: 1, ceiling: 20 }],
+  });
+
+  test("the feat's own increase names it, also at 20 where it is worth no point", () => {
+    expect(castingAbility(raised, [], undefined)).toBeUndefined();
+    expect(castingAbility(raised, [chosen("ability-1", "wis")], undefined)).toBe("wis");
+    // An old answer to a question the feat no longer asks decides nothing.
+    expect(castingAbility(raised, [chosen("spellcasting-ability", "cha")], undefined)).toBeUndefined();
+    const context = { build: withClass(), entity: { ...entity, abilityScores: { ...entity.abilityScores, wis: 20 } }, characterLevel: 1, selections: [chosen("ability-1", "wis")] };
+    const spell = resolveAcquirePlan(raised, context).lines.find(line => line.apply?.kind === "spell");
+    expect(spell?.apply).toMatchObject({ kind: "spell", spell: { ability: "wis" } });
+  });
+
+  test("a feat that follows another offers only the ability that one casts with", () => {
+    const question = { kind: "ability" as const, key: PC_INITIATE_ABILITY, label: "Ability", count: 1, values, context: "spellcasting" as const };
+    const initiate = option(961, "feat", "Initiate of High Sorcery", {
+      metadata: magic("casting"), choices: [{ ...question, key: "casting" }],
+    });
+    const other = option(962, "feat", "Fey Touched", { metadata: { spellGroups: [{ id: "a", label: "A", ability: "cha" }] } });
+    const robes = option(963, "feat", "Adept of the Red Robes", {
+      metadata: magic(PC_INITIATE_ABILITY), choices: [question], references: [{ relation: "mention", option: initiate }],
+    });
+    const held = (detail: PcCatalogOptionDetail, choices: PcFeature["choices"]): PcFeature =>
+      ({ id: `feature-${detail.id}` as PcFeature["id"], name: detail.name, category: "feat", source: { name: detail.name, catalogId: detail.id }, choices, paragraphs: [] });
+    const offered = (features: PcFeature[]) => {
+      const [choice] = pcAcquireChoices(robes, { build: withClass(undefined, { features }), characterLevel: 1, options: new Map([initiate, other].map(row => [row.id, row])) });
+      return choice.kind === "ability" ? choice.values.map(({ value }) => value) : undefined;
+    };
+    expect(offered([held(initiate, [chosen("casting", "wis")]), held(other, [])])).toEqual(["wis"]);
+    // Nothing to follow yet: every ability stays open.
+    expect(offered([held(initiate, []), held(other, [])])).toEqual(["int", "wis", "cha"]);
   });
 });

@@ -81,8 +81,8 @@ test("six outgoing saves use one reviewed turn, with two successes overriding al
   expect(checks).toHaveLength(6);
   expect(checks[0]).toHaveTextContent("+5");
   expect(checks[1]).toHaveTextContent("-1");
-  for (const i of [1, 4]) await user.click(within(checks[i]).getByRole("button", { name: "Succeed" }));
-  await user.click(button("Resolve and advance"));
+  for (const i of [1, 4]) await user.click(within(checks[i]).getByRole("button", { name: "Pass" }));
+  await user.click(button("Advance to Scout 1"));
   const due = pendingForTurn(board);
   expect(requests()).toMatchObject([{ baseVersion: 3, requestedEvents: [{ type: "advanceTurn", values: {
     pendingIds: due.map(p => String(p.id)), defer: false,
@@ -90,20 +90,19 @@ test("six outgoing saves use one reviewed turn, with two successes overriding al
   } }] }]);
 });
 
-test("a competing save retires only its pick and requires review before advancing on the new version", async () => {
+test("a competing save retires only its pick, says so and leaves the rest for the new version", async () => {
   const { board, user, requests, queryClient } = await openBoard("start");
   await user.click(button(/Next Turn/));
-  await user.click(button("All succeed"));
+  await user.click(button("All pass"));
   const [first, ...remaining] = board.effects!.pending;
   const updated = { ...board, version: 4 };
   projectBoard(updated, resolveSaves(board.effects!, [{ pendingId: first.id, revision: 1, outcome: "success" }])!.state);
   act(() => { queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: updated }); });
-  expect(await screen.findByRole("alert")).toHaveTextContent(/1 resolved/);
-  expect(button("Resolve and advance")).toBeDisabled();
-  expect(screen.getAllByRole("button", { name: "Succeed", pressed: true })).toHaveLength(5);
-  await user.click(button("Review changes"));
-  await user.click(screen.getAllByRole("button", { name: "Succeed" })[0]);
-  await user.click(button("Resolve, defer rest and advance"));
+  expect(await screen.findByText("A save was settled or changed.")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Pass", pressed: true })).toHaveLength(5);
+  await user.click(screen.getAllByRole("button", { name: "Pass" })[0]);
+  expect(screen.getByText("1 save to Pending")).toBeVisible();
+  await user.click(button("Advance to Scout 1"));
   expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{ values: {
     pendingIds: remaining.map(p => String(p.id)), defer: true,
     resolutions: remaining.slice(1).map(p => ({ pendingId: p.id, revision: 1, outcome: "success" })),
@@ -208,7 +207,7 @@ test("grouped expiry after a turn excludes the target whose successful save ende
   expect(await screen.findByText(/Expired · Binding #1 ×5/, { selector: "span" })).toBeInTheDocument();
   await userEvent.setup().click(button(/Reminders/));
   expect(screen.getByText(/Expired · Binding #1 ×5/)).toHaveTextContent("Scout 1, Scout 2, Scout 3, Scout 4, Scout 5");
-  expect(screen.queryByRole("button", { name: /pending/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /\d pending/ })).toBeNull();
 });
 
 test("a refused batch rejoins once without resubmitting and preserves unchanged picks for explicit review", async () => {
@@ -292,28 +291,26 @@ test.each(["Pending", "Next Turn"])("%s hides the draft during template loading 
   await user.click(button("All fail"));
 
   await removeUnrelatedActor(session);
-  const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(6);
-  const submit = button(advance ? "Resolve and advance" : "Resolve selected");
-  expect(submit).toBeDisabled();
-  await user.click(button("Review changes"));
-  await user.click(submit);
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(6));
+  // The dialog asks for another look first. The turn review says what changed, and here nothing in it did.
+  expect(button(advance ? "Advance to Scout 1" : "Resolve selected").hasAttribute("disabled")).toBe(!advance);
+  if (!advance) await user.click(button("Review changes"));
+  await user.click(button(advance ? "Advance to Scout 1" : "Resolve selected"));
   expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{
     type: advance ? "advanceTurn" : "effect",
     values: { resolutions: board.effects!.pending.map(p => ({ pendingId: p.id, revision: 1, outcome: "failure" })) },
   }] }]);
 });
 
-test("a controller change during loading retires the turn draft even if the GM still sees every check", async () => {
+test("a controller change during loading retires that creature's pick even if the GM still sees every check", async () => {
   const session = await openBoard("start");
   await session.user.click(button(/Next Turn/));
   await session.user.click(button("All fail"));
   session.entities[0].controllerRevision++;
   await removeUnrelatedActor(session);
-  expect(await screen.findByRole("button", { name: "6 pending" })).toBeVisible();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  await session.user.click(button(/Next Turn/));
-  expect(screen.getByRole("dialog")).toHaveTextContent("0 of 6 selected");
+  expect(await screen.findByText("The saves changed. Check them again.")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(5);
+  expect(screen.getByText("1 save to Pending")).toBeVisible();
   expect(session.requests()).toHaveLength(0);
 });
 

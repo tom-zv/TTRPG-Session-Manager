@@ -31,6 +31,12 @@ describe("rules printed around a creature's entries", () => {
     expect(beast.actions?.map(action => action.action_type)).toEqual(["action", "lair", "regional"]);
   });
 
+  test("a printed people stands before its kind in the type line, upstream's own sorting does not", () => {
+    const people = (tags: unknown[]) => convert({ type: { type: "humanoid", tags } } as Partial<FiveEToolsMonster>).type_tags;
+    expect(people([{ tag: "genasi", prefix: "Water" }])).toEqual(["Water genasi"]);
+    expect(people(["ranger", { tag: "elf", prefix: "Drow", prefixHidden: true }])).toEqual(["ranger", "elf"]);
+  });
+
   test("a lair count is a header line and leaves the count outside the lair at three", () => {
     const legendary = [{ name: "Pounce", entries: ["It pounces."] }];
     const dragon = convert({ legendary, legendaryActionsLair: 4 });

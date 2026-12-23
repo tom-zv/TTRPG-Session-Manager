@@ -126,10 +126,12 @@ function FreeCastInline({ spell }: { spell: PcSpellView }) {
   if (!poolId || spell.binding?.kind === "resource") return null;
   const pool = sheet.calculated.pools.find(entry => entry.id === poolId);
   const available = (pool?.current ?? 0) > 0;
+  // This use takes a slot with it, so it is no free cast.
+  const paid = spell.binding?.kind === "pactSlot";
   return (
     <span className={styles.freeCast} data-available={available || undefined}>
-      <span className={styles.freeLabel} aria-hidden="true">Free</span>
-      <PipCounter label={`${spell.name} free casts`} hideLabel {...poolCounter(poolId)} />
+      <span className={styles.freeLabel} aria-hidden="true">{paid ? "Use" : "Free"}</span>
+      <PipCounter label={`${spell.name} ${paid ? "uses" : "free casts"}`} hideLabel {...poolCounter(poolId)} />
     </span>
   );
 }

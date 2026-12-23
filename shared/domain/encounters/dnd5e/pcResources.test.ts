@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type {
-  PcBuild, PcCastingPayment, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
+  PcBuild, PcCastingPayment, PcClass, PcConditionId, PcFeature, PcInventoryRow, PcItemRules, PcManualPoolId, PcPoolId, PcSheet, PcSheetCommand, PcSheetCommandKind,
   PcRecoveryRule, PcSpellId, PcSpellSourceId,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -870,6 +870,98 @@ describe("casting a granted spell", () => {
       expect(cast(sheet, { kind: "atWill" })).toMatchObject(key === "chain" ? unchanged : { ok: false });
       expect(cast(sheet, { kind: "slot", poolId: "slot:2" }).ok).toBe(false);
     }
+  });
+
+  test("an at will grant is cast again and again, and takes a slot only where its record prints one", () => {
+    const shadows = pcCastingFixture("shadows");
+    const rote = pcCastingFixture("rote");
+    for (const sheet of [shadows, rote]) {
+      const unchanged = { ok: true, change: {}, revisions: sheet.revisions };
+      for (let casts = 0; casts < 3; casts += 1) expect(cast(sheet, { kind: "atWill" })).toMatchObject(unchanged);
+    }
+    shadows.build.classes.push(wizard);
+    expect(cast(shadows, { kind: "slot", poolId: "slot:1" })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+    expect(commit(rote, cast(rote, { kind: "slot", poolId: "slot:2" })).play.spent).toEqual({ "slot:2": 1 });
+    // The binding alone is no right: the owner's mark must still name the spell.
+    shadows.build.features[0].source.applied = [];
+    expect(cast(shadows, { kind: "atWill" })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  });
+
+  test("a Pact Magic slot and the use are spent together, at the slot's level, or neither is", () => {
+    const sheet = pcCastingFixture("fates");
+    sheet.build.classes.push(wizard);
+    const use = sheet.build.pools[0].id;
+    const slot = "pact:caster" as PcPoolId;
+    const refused = (from: PcSheet, payment: PcCastingPayment, reason: string, message = "") => {
+      expect(cast(from, payment)).toMatchObject({ ok: false, issue: { reason, message: expect.stringContaining(message) } });
+    };
+    const pact = { kind: "slot", poolId: slot } as const;
+
+    const result = cast(sheet, pact);
+    expect(result).toMatchObject({ ok: true, cast: { castLevel: 2 } });
+    const once = commit(sheet, result);
+    expect(once.play.spent).toEqual({ [use]: 1, [slot]: 1 });
+    refused(once, pact, "resource", "use is spent");
+    const short = rest(once, "short");
+    expect(short.play.spent).toEqual({ [use]: 1 });
+    refused(short, pact, "resource", "use is spent");
+    expect(cast(rest(once, "long"), pact).ok).toBe(true);
+
+    const noSlot = commit(sheet, { ok: true, change: { play: { ...sheet.play, spent: { [slot]: 2 } } }, revisions: sheet.revisions });
+    refused(noSlot, pact, "resource", "No Pact Magic slot");
+    // Neither half pays alone, and a multiclass character's ordinary slots do not count.
+    refused(sheet, { kind: "freeUse", poolId: use }, "eligibility");
+    refused(sheet, { kind: "slot", poolId: "slot:2" }, "eligibility", "Pact Magic");
+    refused(sheet, { kind: "atWill" }, "eligibility");
+    // Without the owner's mark, or on another pool, the binding is no right.
+    const [spell] = sheet.build.spellSources[0].spells;
+    const other = "spell-use-other" as PcManualPoolId;
+    sheet.build.pools.push({ ...sheet.build.pools[0], id: other });
+    spell.binding = { kind: "pactSlot", poolId: other };
+    refused(sheet, pact, "eligibility");
+    spell.binding = { kind: "pactSlot", poolId: use };
+    sheet.build.features[0].source.applied = [];
+    refused(sheet, pact, "eligibility");
+    expect(sheet.play.spent).toEqual({});
+  });
+
+  test("the Ki an older option costs is the Focus Points of a 2024 Monk, never the reverse or a manual counter", () => {
+    const sheet = pcCastingFixture("monk");
+    const [pool] = sheet.build.pools;
+    const [spell] = sheet.build.spellSources[0].spells;
+    const binding = { kind: "resource", resourceKey: "ki-points", amount: 2, classId: sheet.build.classes[0].id } as const;
+    const pay = () => cast(sheet, { kind: "resource", poolId: pool.id });
+    spell.binding = binding;
+    for (const resourceKey of ["focus-points", "ki-points"]) {
+      pool.resourceKey = resourceKey;
+      expect(commit(sheet, pay()).play.spent).toEqual({ [pool.id]: 2 });
+    }
+    spell.binding = { ...binding, resourceKey: "focus-points" };
+    expect(pay().ok).toBe(false);
+    spell.binding = binding;
+    delete pool.scaling;
+    expect(pay()).toMatchObject({ ok: false, issue: { reason: "eligibility", message: expect.stringMatching(/made manual/) } });
+  });
+
+  test("a grant's own cast is made at its printed level, a slot at the slot's and a ritual at the spell's", () => {
+    const sheet = pcCastingFixture("gnome");
+    const [spell] = sheet.build.spellSources[0].spells;
+    const free = { kind: "freeUse", poolId: sheet.build.pools[0].id } as const;
+    const level = (payment: PcCastingPayment) => {
+      const result = cast(sheet, payment);
+      return result.ok && result.cast?.castLevel;
+    };
+    spell.castLevel = 2;
+    expect([free, { kind: "ritual" } as const, { kind: "slot", poolId: "slot:1" } as const].map(level)).toEqual([2, 1, 1]);
+    // Never below the spell itself, and without a printed level its own.
+    for (const printed of [1, undefined]) {
+      spell.castLevel = printed;
+      spell.level = 2;
+      expect(level(free)).toBe(2);
+    }
+    const shadows = pcCastingFixture("shadows");
+    shadows.build.spellSources[0].spells[0].castLevel = 3;
+    expect(cast(shadows, { kind: "atWill" })).toMatchObject({ ok: true, cast: { castLevel: 3 } });
   });
 
   test("a ritual-only binding closes the ordinary cantrip fallback", () => {

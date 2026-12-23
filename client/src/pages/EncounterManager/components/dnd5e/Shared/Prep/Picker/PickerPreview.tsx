@@ -53,7 +53,7 @@ const Heading = ({ template, detail }: { template: EncounterPrepTemplate; detail
 function CreaturePreview({ template, source, settled }: { template: EncounterPrepTemplate; source: string; settled: boolean }) {
   const { data, isError, refetch } = useDnD5eEntity(template.templateId, settled);
   const [retrying, setRetrying] = useState(false);
-  if (data) return <TemplateReader entity={data} source={source} rating={rating(template)} />;
+  if (data) return <TemplateReader entity={data} source={source} rating={data.printedDetails?.cr ? `CR ${data.printedDetails.cr}` : rating(template)} />;
   return <>
     <Heading template={template} detail={`${source} · ${kindText(template)} · ${rating(template)}`} />
     {isError && settled ? <p role="alert">The stat block could not be loaded. You can still pick it.{" "}

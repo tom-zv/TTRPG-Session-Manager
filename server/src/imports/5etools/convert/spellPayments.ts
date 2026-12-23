@@ -3,10 +3,20 @@ import type { PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import { isRecord } from "./primitives.js";
 
 export interface SpellPayment {
-  terms: PcSpellTerms;
+  /** Absent for a listed spell the record gives no cast of its own (it takes away the free use upstream states), or with `shortRest`. */
+  terms?: PcSpellTerms;
   withSlot: boolean;
   prepared?: true;
+  /** The listed spells a bare list's payment is for. The others stay ordinary. */
+  only?: string[];
+  /** Upstream's daily uses, which the record also gives back on a Short Rest. Keeps the daily grant, so a held row keeps its pool. */
+  shortRest?: true;
+  /** The listed spells the record casts at will, beside the payment of the others. */
+  atWill?: string[];
 }
+
+/** Cast as often as the player likes, spending nothing. */
+export const AT_WILL: SpellPayment = { terms: { kind: "atWill" }, withSlot: false };
 
 export interface SpellPaymentRule extends SpellPayment {
   /** The name of the package it belongs to. Absent for a record's only, unnamed one. */
@@ -15,11 +25,13 @@ export interface SpellPaymentRule extends SpellPayment {
   ability?: string | { choose: string[] };
   resourceName?: string;
   /** Absent when the level is a bare list of spells. */
-  bucket?: "daily" | "resource" | "ritual" | "rest";
+  bucket?: "daily" | "resource" | "ritual" | "rest" | "will";
   quantity?: string;
   spells: (string | { choose: string })[];
-  mode?: "prepared";
+  mode?: "prepared" | "known";
   mergePrepared?: string;
+  /** The record gives none of these as a lasting grant. */
+  omit?: true;
 }
 
 const once = { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "short", per: "spell" } as const;
@@ -43,12 +55,18 @@ const consult: SpellPaymentRule = { level: "10", spells: ["augury", "clairvoyanc
 // XGE p. 14 and XPHB p. 65. The slot the 2024 text names restores the use and is not a cast; its prepared Command is a sibling.
 const mantle = (spell: string): SpellPaymentRule => ({ level: "6", spells: [spell], terms: onceLong, withSlot: false });
 const ritual = { bucket: "ritual", terms: { kind: "ritual" }, withSlot: false } as const;
-/** AU p. 33: the school's chosen spell of level 7 or lower, once per Long Rest or with slots. */
-const signatureArcanum = Object.entries({
+const SCHOOLS = {
   Abjuration: "A", Conjuration: "C", Divination: "D", Enchantment: "E", Evocation: "V", Illusion: "I", Necromancy: "N", Transmutation: "T",
-}).map(([name, code]): SpellPaymentRule => ({
+};
+/** AU p. 33: the school's chosen spell of level 7 or lower, once per Long Rest or with slots. */
+const signatureArcanum = Object.entries(SCHOOLS).map(([name, code]): SpellPaymentRule => ({
   package: name, level: "_", mode: "prepared", bucket: "daily", quantity: "1", spells: [{ choose: `level=1;2;3;4;5;6;7|school=${code}` }],
   terms: onceLong, withSlot: true,
+}));
+/** AU p. 33: Rote Casting casts the school's level 1 spell without a slot and with no limit, and slots pay too. */
+const roteCasting = Object.entries(SCHOOLS).map(([name, code]): SpellPaymentRule => ({
+  package: name, level: "_", mode: "prepared", bucket: "will", spells: [{ choose: `level=1|school=${code}` }],
+  terms: { kind: "atWill" }, withSlot: true,
 }));
 /** EFA p. 45: the one spell, whichever package names it, once per Short or Long Rest or with slots. Upstream has it as daily. */
 const aberrantMagic = Object.entries({
@@ -60,8 +78,142 @@ const aberrantMagic = Object.entries({
 }).map(([name, spell]): SpellPaymentRule => ({
   package: name, level: "_", mode: "prepared", ability: anyMental, bucket: "daily", quantity: "1", spells: [spell], terms: once, withSlot: true,
 }));
+/** Once per Long Rest for each listed spell. A bare prepared list, so a class's prepared spell also takes slots. */
+const freeCast = (level: string, ...spells: string[]): SpellPaymentRule => ({
+  level, mode: "prepared", spells, terms: onceLong, withSlot: true,
+});
+/** A lineage's or species' spells, one use each per Long Rest. Upstream states no allowance at all. */
+const lineageCast = (
+  level: string, mode: "innate" | "known", ability: SpellPaymentRule["ability"], spells: string[], withSlot = false, only?: string[],
+): SpellPaymentRule => ({
+  level, ...(mode === "known" ? { mode } : {}), ability, spells, terms: onceLong, withSlot, ...(only ? { only } : {}),
+});
+/** The 2024 and WoW Paladin share Paladin's Smite and Faithful Steed (XPHB pp. 110-111). */
+const paladin = [freeCast("2", "divine smite|xphb"), freeCast("5", "find steed|xphb")];
+/** XPHB p. 155: Contact Patron casts the prepared Contact Other Plane once without a slot. */
+const contactPatron = [freeCast("9", "contact other plane|xphb")];
+/** Star Map: TCE p. 38 counts Proficiency Bonus, XPHB p. 88 the Wisdom modifier. */
+const starMap = (level: string, spell: string, capacity: Extract<PcSpellTerms, { kind: "limited" }>["capacity"]): SpellPaymentRule => ({
+  level, mode: "prepared", spells: [spell], terms: { ...onceLong, capacity }, withSlot: true,
+});
+const wisdomMap = starMap("3", "guiding bolt|xphb", { kind: "ability", ability: "wis" });
+const proficiencyMap = starMap("2", "guiding bolt", { kind: "proficiency" });
+/** Upstream has a use per day where the record prints none: the spell stays listed, without a free cast. */
+const noCast = (level: string, mode: "prepared" | undefined, quantity: string, spell: string, ability?: "wis"): SpellPaymentRule => ({
+  level, ...(mode ? { mode } : {}), ...(ability ? { ability } : {}), bucket: "daily", quantity, spells: [spell], withSlot: false,
+});
+/**
+ * PHB pp. 110-111: "once using a warlock spell slot. You can't do so again until you finish a long rest." Upstream has only
+ * the use, which keeps its daily grant and so its pool.
+ */
+const pactCast = (spell: string): SpellPaymentRule[] => [
+  { level: "_", bucket: "daily", quantity: "1e", spells: [spell], terms: { kind: "pactSlot" }, withSlot: false },
+];
+/** PHB pp. 80-81: a spell's basic Ki cost. More Ki for a higher level is entered by hand. */
+const kiCast = (level: string, amount: number, ...spells: string[]): SpellPaymentRule[] => [{
+  level, ability: "wis", bucket: "resource", quantity: String(amount), resourceName: "Ki", spells,
+  terms: { kind: "resource", resourceKey: "ki-points", amount }, withSlot: false,
+}];
+/** PHB p. 80: Shadow Arts, which its own feature record prints and the subclass lists. */
+const shadowArts = kiCast("3", 2, "darkness", "darkvision", "pass without trace", "silence");
+/** PHB p. 79: Tranquility is an effect at the end of a Long Rest, not a cast. */
+const tranquility = [noCast("11", undefined, "1", "sanctuary", "wis")];
+
 const rules = new Map<string, SpellPaymentRule[]>([
-  ["feat:boon of magic school mastery|au", signatureArcanum],
+  ["subclass:shadow|monk|phb|phb", shadowArts],
+  ["subclass:shadow|monk|xphb|phb", shadowArts],
+  ["optionalFeature:breath of winter|phb", kiCast("_", 6, "cone of cold")],
+  ["optionalFeature:clench of the north wind|phb", kiCast("_", 3, "hold person")],
+  ["optionalFeature:eternal mountain defense|phb", kiCast("_", 5, "stoneskin")],
+  ["optionalFeature:fist of four thunders|phb", kiCast("_", 2, "thunderwave")],
+  ["optionalFeature:flames of the phoenix|phb", kiCast("_", 4, "fireball")],
+  ["optionalFeature:gong of the summit|phb", kiCast("_", 3, "shatter")],
+  ["optionalFeature:mist stance|phb", kiCast("_", 4, "gaseous form")],
+  ["optionalFeature:ride the wind|phb", kiCast("_", 4, "fly")],
+  ["optionalFeature:river of hungry flame|phb", kiCast("_", 5, "wall of fire")],
+  ["optionalFeature:rush of the gale spirits|phb", kiCast("_", 2, "gust of wind")],
+  ["optionalFeature:sweeping cinder strike|phb", kiCast("_", 2, "burning hands")],
+  ["optionalFeature:wave of rolling earth|phb", kiCast("_", 6, "wall of stone")],
+  ["optionalFeature:bewitching whispers|phb", pactCast("compulsion")],
+  ["optionalFeature:dreadful word|phb", pactCast("confusion")],
+  ["optionalFeature:minions of chaos|phb", pactCast("conjure elemental")],
+  ["optionalFeature:mire the mind|phb", pactCast("slow")],
+  ["optionalFeature:sculptor of flesh|phb", pactCast("polymorph")],
+  ["optionalFeature:sign of ill omen|phb", pactCast("bestow curse")],
+  ["optionalFeature:thief of five fates|phb", pactCast("bane")],
+  ["class:paladin|xphb", paladin],
+  ["class:paladin|wow", paladin],
+  ["class:warlock|xphb", contactPatron],
+  ["class:warlock|wow", contactPatron],
+  ["subclass:stars|druid|phb|tce", [proficiencyMap]],
+  ["subclass:stars|druid|xphb|tce", [proficiencyMap]],
+  ["subclass:stars|druid|xphb|xphb", [wisdomMap]],
+  ["subclass:stars|druid|wow|wow", [wisdomMap]],
+  // EFA p. 21: Faerie Fire without a slot, Intelligence modifier times.
+  ["subclass:cartographer|artificer|efa|efa", [{
+    level: "3", mode: "prepared", spells: ["faerie fire|xphb", "guiding bolt|xphb", "healing word|xphb"], only: ["faerie fire|xphb"],
+    terms: { ...onceLong, capacity: { kind: "ability", ability: "int" } }, withSlot: true,
+  }]],
+  // XPHB p. 175: each of the two once without a slot.
+  ["subclass:illusionist|wizard|xphb|xphb", [freeCast("6", "summon beast|xphb", "summon fey|xphb")]],
+  // FRHoF p. 17: the once per Long Rest changes a casting, which the feature's own counter holds.
+  ["subclass:moon|bard|xphb|frhof", [noCast("6", "prepared", "1e", "moonbeam|xphb")]],
+  ["subclass:open hand|monk|phb|phb", tranquility],
+  ["subclass:open hand|monk|xphb|phb", tranquility],
+  ["feat:boon of revelry|frhof", [freeCast("_", "otto's irresistible dance|xphb")]],
+  ["feat:treacherous allure|abh", [freeCast("_", "charm person|xphb")]],
+  // ABH: Spider Climb and the chosen spell, each once.
+  ["feat:vampire touched|abh", [{
+    level: "_", mode: "prepared", spells: ["spider climb|xphb", { choose: "level=1|school=E;I" }], terms: onceLong, withSlot: true,
+  }]],
+  // MPMM pp. 5 and 15.
+  ["species:aarakocra|mpmm", [lineageCast("3", "innate", anyMental, ["gust of wind"], true)]],
+  ["species:firbolg|mpmm", [lineageCast("1", "innate", anyMental, ["detect magic", "disguise self"], true)]],
+  // DMG p. 282: 1/day each, and Nondetection at will.
+  ["species:gnome (deep)|dmg", [{
+    ...lineageCast("1", "known", "int", ["nondetection", "blindness/deafness", "blur", "disguise self"],
+      false, ["blindness/deafness", "blur", "disguise self"]),
+    atWill: ["nondetection"],
+  }]],
+  // VRGR p. 18: each once, or with slots.
+  ["species:hexblood|vrgr", [lineageCast("1", "known", anyMental, ["disguise self", "hex"], true)]],
+  // EEPC p. 9 and ERLW pp. 39-51: once with the trait for each spell, no slots.
+  ["lineage:air|genasi|eepc|eepc", [lineageCast("1", "known", "con", ["levitate"])]],
+  ["lineage:earth|genasi|eepc|eepc", [lineageCast("1", "known", "con", ["pass without trace"])]],
+  ["lineage:mark of warding|dwarf|phb|erlw", [lineageCast("1", "known", "int", ["alarm", "mage armor"])]],
+  ["lineage:variant; mark of detection|half-elf|phb|erlw", [
+    lineageCast("1", "innate", "wis", ["detect magic", "detect poison and disease"]),
+  ]],
+  ["lineage:variant; mark of finding|half-orc|phb|erlw", [lineageCast("1", "innate", "wis", ["hunter's mark"])]],
+  ["lineage:variant; mark of finding|human|phb|erlw", [lineageCast("1", "innate", "wis", ["hunter's mark"])]],
+  ["lineage:mark of healing|halfling|phb|erlw", [lineageCast("1", "innate", "wis", ["cure wounds"])]],
+  ["lineage:mark of hospitality|halfling|phb|erlw", [lineageCast("1", "known", "cha",
+    ["prestidigitation#c", "purify food and drink", "unseen servant"], false, ["purify food and drink", "unseen servant"])]],
+  ["lineage:mark of making|human|phb|erlw", [lineageCast("1", "known", "int", ["mending#c", "magic weapon"], false, ["magic weapon"])]],
+  // ERLW pp. 42 and 47, DMG p. 286: each once per Short or Long Rest, no slots.
+  ["lineage:mark of handling|human|phb|erlw", [{
+    level: "1", mode: "known", ability: "wis", bucket: "rest", quantity: "1", spells: ["animal friendship", "speak with animals"],
+    terms: once, withSlot: false,
+  }]],
+  ["lineage:mark of scribing|gnome|phb|erlw", [{
+    level: "1", ability: "int", bucket: "rest", quantity: "1", spells: ["comprehend languages"], terms: once, withSlot: false,
+  }]],
+  ["lineage:eladrin|elf|phb|dmg", [{
+    level: "1", mode: "known", ability: "cha", bucket: "rest", quantity: "1", spells: ["misty step"], terms: once, withSlot: false,
+  }]],
+  // MTF p. 22: Tenser's Floating Disk comes back on a Short Rest too. Arcane Lock at 5 does not.
+  ["lineage:mammon|tiefling|phb|mtf", [{
+    level: "3", ability: "cha", bucket: "daily", quantity: "1", spells: ["tenser's floating disk"], shortRest: true, withSlot: false,
+  }]],
+  ["lineage:mark of passage|human|phb|erlw", [lineageCast("1", "known", "dex", ["misty step"])]],
+  ["lineage:mark of sentinel|human|phb|erlw", [lineageCast("1", "known", "wis", ["shield"])]],
+  ["feat:boon of magic school mastery|au", [...roteCasting, ...signatureArcanum]],
+  // PHB p. 110: at will. The Long Rest it names is per target creature, which stays text.
+  ["optionalFeature:chains of carceri|phb", [{
+    level: "_", bucket: "daily", quantity: "1e", spells: ["hold monster"], terms: { kind: "atWill" }, withSlot: false,
+  }]],
+  // XPHB p. 173: See Invisibility is one of the options chosen on each use of the feature, not a spell the Diviner always has.
+  ["subclass:diviner|wizard|xphb|xphb", [{ level: "10", spells: ["see invisibility|xphb"], omit: true, withSlot: false }]],
   ["feat:boon of siberys|efa", aberrantMagic],
   ["subclass:spiritual guardian|barbarian|xphb|wow", [guardian]],
   ["subclass:spiritual guardian|shaman|wow|wow", [guardian]],
@@ -94,6 +246,17 @@ const rules = new Map<string, SpellPaymentRule[]>([
   ["subclass:phantom|rogue|xphb|rhw", [{
     level: "9", ability: "dex", bucket: "rest", quantity: "1", spells: ["speak with dead|xphb"], terms: once, withSlot: false,
   }]],
+  // VGM p. 107: "once you cast either spell" means that spell, as the MPMM reprint prints. No slots.
+  ["species:firbolg|vgm", [{
+    level: "1", mode: "known", ability: "wis", bucket: "rest", quantity: "1", spells: ["detect magic", "disguise self"],
+    terms: once, withSlot: false,
+  }]],
+  // ERLW p. 52: the mark's chosen spell once per Short or Long Rest, no slots.
+  ["feat:aberrant dragonmark|erlw", [{
+    level: "_", ability: "con", bucket: "rest", quantity: "1", spells: [{ choose: "level=1|class=Sorcerer" }], terms: once, withSlot: false,
+  }]],
+  ["feat:servo crafting|psk", [{ ...ritual, level: "_", spells: ["find familiar"] }]],
+  ["optionalFeature:pact of the chain|phb", [{ ...ritual, level: "_", ability: "cha", spells: ["find familiar"] }]],
   ["feat:aberrant dragonmark|efa", [{
     level: "_", mode: "prepared", ability: "con", bucket: "rest", quantity: "1",
     spells: [{ choose: "level=1|class=Sorcerer" }], terms: once, withSlot: true,
@@ -121,6 +284,158 @@ const rules = new Map<string, SpellPaymentRule[]>([
     ...ritual, level: "_", ability: "cha", spells: ["find familiar|xphb"], terms: { kind: "chain" },
   }]],
 ]);
+
+/** A spell the record prints and upstream's list leaves out. Without `terms` it is only known. */
+export interface PrintedSpell {
+  spell: string;
+  level?: number;
+  terms?: PcSpellTerms;
+  withSlot?: boolean;
+  /** The casting ability of a record whose class casts no spells. */
+  ability?: "wis";
+}
+
+export interface SpellAddition extends PrintedSpell {
+  /** The name of the package it belongs to. Absent for a record's only, unnamed one. */
+  package?: string;
+  /** A listed spell the record must still hold at this place, so a change of the pinned data drops the addition. */
+  anchor: { mode: "known" | "prepared"; level: string; spell: string };
+}
+
+/** A feature's free cast that comes later than the list naming its spell: its own grant, at the feature's level. */
+const later = (anchor: SpellAddition["anchor"], level: number, packageName?: string): SpellAddition => ({
+  ...(packageName ? { package: packageName } : {}), anchor, spell: anchor.spell, level, terms: onceLong, withSlot: false,
+});
+/** XPHB p. 148: Dragon Companion at 18. The class's own prepared row takes the slots. */
+const dragon = { mode: "prepared", level: "9", spell: "summon dragon|xphb" } as const;
+/** TCE p. 14: Restorative Reagents casts a spell the Alchemist list lacks, Intelligence modifier times. */
+const reagents: SpellAddition = {
+  anchor: { mode: "prepared", level: "9", spell: "gaseous form" }, spell: "lesser restoration", level: 9,
+  terms: { ...onceLong, capacity: { kind: "ability", ability: "int" } }, withSlot: false,
+};
+/**
+ * TCE p. 58: Fey Reinforcements at 11 teaches Summon Fey, which the list leaves out, and casts it once without a slot.
+ * XPHB reprints the spell, and its class takes the reprint: a selection that keeps only that one has no TCE spell to open.
+ */
+const feyReinforcements = (source: "tce" | "xphb"): SpellAddition => ({
+  anchor: { mode: "known", level: "9", spell: "dispel magic" }, spell: `summon fey|${source}`, level: 11, terms: onceLong, withSlot: true,
+});
+const additions = new Map<string, SpellAddition[]>([
+  // XPHB p. 125: Fey Reinforcements at 11.
+  ["subclass:fey wanderer|ranger|xphb|xphb", [later({ mode: "known", level: "9", spell: "summon fey|xphb" }, 11)]],
+  ["subclass:fey wanderer|ranger|phb|tce", [feyReinforcements("tce")]],
+  ["subclass:fey wanderer|ranger|xphb|tce", [feyReinforcements("xphb")]],
+  ["subclass:draconic|sorcerer|xphb|xphb", [later(dragon, 18)]],
+  ["subclass:draconic|evoker|wow|wow", ["Augmentation", "Devastation", "Preservation"].map(name => later(dragon, 18, name))],
+  ["subclass:alchemist|artificer|tce|tce", [reagents]],
+  ["subclass:alchemist|artificer|efa|tce", [reagents]],
+  // EFA p. 39: Magical Detection names Detect Poison and Disease, which upstream's list leaves out.
+  ["feat:mark of detection|efa", [{
+    anchor: { mode: "prepared", level: "_", spell: "detect magic|xphb" }, spell: "detect poison and disease|xphb",
+    terms: onceLong, withSlot: true,
+  }]],
+  // ERLW pp. 50-51: one more spell of the mark's trait from 3, with the trait only.
+  ["lineage:mark of warding|dwarf|phb|erlw", [{
+    anchor: { mode: "known", level: "1", spell: "mage armor" }, spell: "arcane lock", level: 3, terms: onceLong, withSlot: false,
+  }]],
+  ["lineage:variant; mark of storm|half-elf|phb|erlw", [{
+    anchor: { mode: "known", level: "1", spell: "gust|xge#c" }, spell: "gust of wind", level: 3, terms: onceLong, withSlot: false,
+  }]],
+]);
+
+/** Features upstream gives no spell list at all. They get a package of their own, and only while that stays so. */
+const printedSpells = new Map<string, PrintedSpell[]>([
+  // TCE p. 56: learned as Ranger spells, so slots pay too, and each once without one.
+  ["classFeature:primal awareness|ranger|phb|3|tce", ([
+    [3, "speak with animals"], [5, "beast sense"], [9, "speak with plants"], [13, "locate creature"], [17, "commune with nature"],
+  ] as const).map(([level, spell]) => ({ spell, level, terms: onceLong, withSlot: true }))],
+  // EFA p. 21: without preparing it, so no slot casts it. That the caster holds a map stays text.
+  ["subclassFeature:superior atlas|artificer|efa|cartographer|efa|15|efa", [
+    { spell: "find the path|xphb", level: 15, terms: onceLong, withSlot: false },
+  ]],
+  // RHW p. 16: the subclass's own prepared row takes the slots from 17.
+  ["subclassFeature:refined reanimation|artificer|efa|reanimator|rhw|15|rhw", [
+    { spell: "raise dead|xphb", level: 15, terms: onceLong, withSlot: false },
+  ]],
+  // TCE p. 14: each once, without preparing it.
+  ["subclassFeature:chemical mastery|artificer|tce|alchemist|tce|15|tce", ["greater restoration", "heal"].map(spell =>
+    ({ spell, level: 15, terms: onceLong, withSlot: false }))],
+  // PHB p. 69.
+  ["subclassFeature:thousand forms|druid|phb|moon|phb|14|phb", [{ spell: "alter self", level: 14, ...AT_WILL }]],
+  // PHB p. 76: 8 Ki, beside the 4 the feature itself costs.
+  ["classFeature:empty body|monk|phb|18|phb", [{
+    spell: "astral projection", level: 18, ability: "wis", terms: { kind: "resource", resourceKey: "ki-points", amount: 8 }, withSlot: false,
+  }]],
+  // RHW p. 17: a cantrip the Bard knows.
+  ["subclassFeature:channeler|bard|xphb|spirits|rhw|3|rhw", [{ spell: "guidance|xphb", level: 3 }]],
+]);
+
+export function ownPrintedSpells(key: string): PrintedSpell[] {
+  return printedSpells.get(key) ?? [];
+}
+
+export function reviewedAdditions(key: string, group: Record<string, unknown>): SpellAddition[] {
+  return additions.get(key)?.filter(({ package: name, anchor }) => {
+    const levels = group[anchor.mode];
+    return group.name === name && isRecord(levels) && JSON.stringify(levels[anchor.level] ?? null).includes(JSON.stringify(anchor.spell));
+  }) ?? [];
+}
+
+/** The sentence most records print under a spell they also give a free use of. */
+const SLOT_SENTENCE = /\bYou can also cast (?:it|the spells?|these(?: spells)?|this spell|those spells|either of those spells) using (?:any )?spell slots you have\b/;
+
+/**
+ * Reviewed records that allow slots in other words, or print them for a prepared spell without a free use:
+ * the sentence above cannot find these, and their prepared grants would otherwise take no slot.
+ */
+const SLOT_RECORDS = new Set([
+  // TCE: "If you have spell slots of 2nd level or higher, you can cast this spell with them."
+  "feat:telepathic|tce",
+  // FRHoF: always prepared, cast with any slots you have.
+  "feat:emerald enclave fledgling|frhof",
+  // XPHB: the chosen rituals are always prepared and can be cast with any slots you have.
+  "feat:ritual caster|xphb",
+  // XPHB: the book's spells are prepared Warlock spells.
+  "optionalFeature:pact of the tome|xphb",
+  // WoW: Runic Smite and Faithful Steed keep the spell prepared and give one cast without a slot.
+  "class:death knight|wow",
+  // RHW: Spiritual Manifestation keeps Spirit Guardians prepared and gives one cast without a slot.
+  "subclass:spirits|bard|xphb|rhw",
+  // TCE: Grasping Tentacles teaches the Warlock spell and also gives one cast without a slot.
+  "subclass:fathomless|warlock|phb|tce",
+  "subclass:fathomless|warlock|xphb|tce",
+  // XPHB: Telekinetic Master keeps Telekinesis prepared. The 2014 text only gives the feature's own cast.
+  "subclass:psi warrior|fighter|xphb|xphb",
+  // AU: "You can also cast these prepared spells using any spell slots you have", after Rote Casting and Signature Arcanum.
+  "feat:boon of magic school mastery|au",
+  // AU: each Adept feat keeps its table's spells prepared once the character has slots of that level. No sentence
+  // names the slots, but a prepared spell is cast with them, and this feat source has no class to say so.
+  ...["abjuration", "conjuration", "divination", "enchantment", "evocation", "illusion", "necromancy", "transmutation"]
+    .map(school => `feat:${school} adept|au`),
+]);
+
+/** Whether a record's free-use spells, and its reviewed prepared spells, may also take slots. */
+export function spellSlots(key: string, entries: unknown): { daily: boolean; prepared: boolean } {
+  const reviewed = SLOT_RECORDS.has(key);
+  const text = JSON.stringify(entries ?? []).replace(/\{@\w+ ([^|{}]*)[^{}]*\}/g, "$1");
+  return { daily: reviewed || SLOT_SENTENCE.test(text), prepared: reviewed };
+}
+
+/**
+ * Whether the record's own sentence casts a listed spell as often as the player likes: "at will", "an unlimited number of
+ * times", or without a spell slot in a record that names no use, rest or other end to it (the 2024 invocations).
+ */
+export function castsAtWill(entries: unknown, spell: string): boolean {
+  const text = JSON.stringify(entries ?? []);
+  const name = `{@spell ${spell.split(/[|#]/)[0]}`.toLowerCase();
+  const limited = /\b(?:once|twice|finish|number of times|until you)\b/i.test(text);
+  return text.split(/(?<=[.!?])\s+/).some(sentence => {
+    const at = sentence.toLowerCase().indexOf(name);
+    if (at < 0 || !/[|}]/.test(sentence[at + name.length] ?? "")) return false;
+    return /\bat will\b|\ban unlimited number of times\b/i.test(sentence)
+      || (!limited && /\bwithout (?:expending|using) a spell slot\b/i.test(sentence));
+  });
+}
 
 /** Match a complete payment bucket of a single unbranched package, or of the named one. Leave siblings to the ordinary walker. */
 export function reviewedPayments(key: string, group: Record<string, unknown>): SpellPaymentRule[] {

@@ -2,6 +2,7 @@ import type {
   Item,
   ItemDetails,
   ItemInput,
+  ItemRow,
   ItemSummary,
   StoredItemDetails,
 } from "shared/domain/dnd5e/item.js";
@@ -67,6 +68,11 @@ export function itemDbToSummary(row: ItemSummaryDB, viewer: ItemViewer): ItemSum
     ...summaryFields(row),
     ...(viewer.isGm ? { gm: gmVisibility(row) } : {}),
   };
+}
+
+export function itemDbToRow(row: ItemSummaryDB, viewer: ItemViewer): ItemRow {
+  const { id, kind, origin, name, source, category, rarity, family, base, gm } = itemDbToSummary(row, viewer);
+  return { id, kind, origin, name, source, category, rarity, family, base, gm };
 }
 
 export function itemDbToDomain(row: ItemDB, viewer: ItemViewer): Item {

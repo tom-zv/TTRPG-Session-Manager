@@ -1,3 +1,6 @@
+import {
+  dueReminders, passedReminders, pendingReminders, scheduleClock, scheduleOf, type ReminderPlan, type ScheduleCommand,
+} from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
@@ -7,7 +10,7 @@ import { afterDamage, finishBoundary, pendingForTurn, resolveSaves, triggerBound
 import { advanceTurn, currentSlot, turnToken } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { withExtraTurn } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { normalizeDnD5eEncounterState as normalize } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -1707,4 +1710,131 @@ test("A reaction mark is an ordinary correction: it never blocks an earlier hit,
   expect(context.state.entityStates[1].reactionUsed).toBe(false);
   const later = record({ type: "setReactionUsed", values: { targetId: 1, used: true } });
   expect(previewReversal(context, "undo", turn.operationId)).toEqual({ ok: false, reason: "dependency", blockerId: later.operationId });
+});
+
+describe("a correction never leaves a reminder behind", () => {
+  /** Turns at 22, 17 and 12 in round 1. The player runs the first. */
+  function fight() {
+    const base = table();
+    const { context } = base;
+    context.state = normalize({ ...encounterState([22, 17, 12].map((initiative, id) => encounterEntity(id, { initiative }))), phase: "setup", currentRound: 0 });
+    DnD5eEventProcessor.applyEvent(context.state, { type: "startCombat", values: { blanksLast: true } });
+    /** As the server commits it, with what it passed. */
+    const turn = () => {
+      const after = advanceTurn(rosterState(context.state), "run", turnToken(rosterState(context.state), "run")!)!.state;
+      const passed = passedReminders(scheduleOf(context.state), scheduleClock(context.state), scheduleClock(after));
+      return base.record(next, ...(passed.length ? [{ type: "remindersDue" as const, values: { due: dueReminders(after, passed) } }] : []));
+    };
+    const send = (values: ScheduleCommand) => base.record({ type: "schedule", values });
+    const undo = (action: ActionRecord) => { base.commit(base.preview("undo", action)); };
+    const redo = (action: ActionRecord) => { base.commit(base.preview("redo", action)); };
+    const refused = (kind: ActionReversal["kind"], action: ActionRecord) => {
+      const board = structuredClone(context.state);
+      expect(previewReversal(context, kind, action.operationId)).toEqual({ ok: false, reason: "reminder" });
+      expect(context.state).toEqual(board);
+    };
+    const waiting = () => pendingReminders(scheduleOf(context.state)).map(({ round, count }) => [round, count]);
+    return { ...base, turn, send, undo, redo, refused, waiting };
+  }
+
+  describe.each([["one time", false], ["every round", true]])("%s", (_, repeat) => {
+    const plan = (count: number, round = 1): ReminderPlan => ({ text: "Gate", round, repeat, count, side: "end" });
+    const create = (count: number, round?: number): ScheduleCommand => ({ type: "create", id: 1, plan: plan(count, round) });
+    const edit = (count: number, round = 1, revision = 1): ScheduleCommand => ({ type: "edit", id: 1, revision, plan: plan(count, round) });
+
+    test("written where an undone turn had passed, it keeps that turn from coming back", () => {
+      const { turn, send, undo, redo, refused, waiting } = fight();
+      const passed = turn();
+      undo(passed);
+      const written = send(create(20));
+      refused("redo", passed);
+      // Without it the turn is free to come back, and then the reminder is not.
+      undo(written);
+      redo(passed);
+      refused("redo", written);
+      undo(passed);
+      redo(written);
+      turn();
+      expect(waiting()).toEqual([[1, 20]]);
+    });
+
+    test("moved to such a place, it does the same", () => {
+      const { turn, send, undo, redo, refused, waiting } = fight();
+      send(create(14));
+      const passed = turn();
+      undo(passed);
+      const moved = send(edit(20));
+      refused("redo", passed);
+      undo(moved);
+      redo(passed);
+      expect(waiting()).toEqual([]);
+    });
+
+    test.each<[string, ScheduleCommand]>([["moved away", edit(20, 2)], ["stopped", { type: "stop", id: 1, revision: 1 }]])(
+      "%s, it returns until its time has gone by", (_, command) => {
+        const { turn, send, undo, redo, refused, waiting } = fight();
+        send(create(20));
+        const away = send(command);
+        undo(away);
+        redo(away);
+        const passed = turn();
+        refused("undo", away);
+        undo(passed);
+        undo(away);
+        turn();
+        expect(waiting()).toEqual([[1, 20]]);
+      });
+
+    test("an edit made after it came up returns with that turn and not without it", () => {
+      const { context, turn, send, undo, refused } = fight();
+      send(create(14));
+      turn();
+      const passed = turn();
+      const moved = send(edit(20, 2));
+      undo(passed);
+      const again = turn();
+      refused("undo", moved);
+      undo(again);
+      undo(moved);
+      expect(scheduleOf(context.state)).toMatchObject({ reminders: [{ count: 14, round: 1 }], due: [] });
+    });
+
+    test("a rewind and its Redo carry it, unless another was written in between", () => {
+      const { turn, send, preview, commit, context, redo, refused, undo } = fight();
+      const written = send(create(20));
+      turn();
+      turn();
+      const before = scheduleOf(context.state);
+      commit(preview("rewind", written));
+      redo(written);
+      expect(scheduleOf(context.state)).toMatchObject({ reminders: before.reminders, due: before.due });
+      commit(preview("rewind", written));
+      const other = send({ type: "create", id: 2, plan: plan(18) });
+      refused("redo", written);
+      undo(other);
+      redo(written);
+    });
+
+    test("reminders elsewhere and what already came up leave a player's own Undo and Redo alone", () => {
+      const { context, turn, send, undo, redo, waiting } = fight();
+      const gm = context.viewer;
+      send(create(20));
+      context.viewer = player;
+      const passed = turn();
+      const asGm = (values: ScheduleCommand) => { context.viewer = gm; send(values); context.viewer = player; };
+      asGm(edit(20, 2));
+      asGm({ type: "create", id: 2, plan: plan(5) });
+      undo(passed);
+      asGm({ type: "create", id: 3, plan: plan(6) });
+      redo(passed);
+      asGm({ type: "stop", id: 1, revision: 2 });
+      asGm({ type: "done", dueId: pendingReminders(scheduleOf(context.state))[0].id });
+      undo(passed);
+      redo(passed);
+      expect(waiting()).toEqual([]);
+      undo(passed);
+      asGm({ type: "create", id: 4, plan: plan(20) });
+      expect(previewReversal(context, "redo", passed.operationId)).toEqual({ ok: false, reason: "reminder" });
+    });
+  });
 });

@@ -4,6 +4,7 @@ import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js"
 import { heldConcentration, type HeldConcentration } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { ApplicationSource } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { boardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
@@ -57,7 +58,7 @@ export function warnings(members: DnD5eEntity[], conditions: string[], gm: boole
 const isMasked = (member: DnD5eEntity | undefined, gm: boolean) => !gm && !!member?.identity?.disguised;
 
 /** What replacing a source's concentration would end, for the GM's choice to show and name. A player's
- * choice names nothing and holds for one exact board version, so it cannot tell them about a creature they do not see. */
+ * choice names nothing and holds for the board it was made on, so it cannot tell them about a creature they do not see. */
 export function replacedHold({ effects, viewer, members }: Board, source: ApplicationSource, except?: number) {
   if (!effects || !viewer.isGm) return undefined;
   const held = heldConcentration(effects, source, except);
@@ -83,7 +84,7 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
   const playerTargets = useCombatTargets({
     scope: controller.boardScope, active: controller.sheetRoute.boardActive,
     members: player ? orderedEntities.filter(canAdjustHpOf) : undefined,
-    phase: encounter?.phase, version: encounter?.version ?? 0, actions, actionSource, heading: headingRef, lastSendUnconfirmed, lastSendUnsent,
+    phase: encounter?.phase, seen: boardSeen(encounter), actions, actionSource, heading: headingRef, lastSendUnconfirmed, lastSendUnsent,
     syncs: controller.syncs, recheck: controller.refreshBoard, readFailed: controller.readFailed, showActivity: controller.showActivity,
   });
   // A player who loses control of the combatant they acted as keeps no draft that could come back.
@@ -156,7 +157,7 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
         else if (isGm) targets.begin(action, row);
         else {
           const chosen = targets.members.filter(member => row === undefined ? targets.selected.includes(member.instanceId) : member.instanceId === row);
-          targets.begin(action, row, "", targets.version, undefined,
+          targets.begin(action, row, "", targets.seen, undefined,
             startingSource(action, chosen, id => chosen.some(member => member.instanceId === id && controlsEntity(controller.viewer, member)), controller.actionSource));
         }
       },

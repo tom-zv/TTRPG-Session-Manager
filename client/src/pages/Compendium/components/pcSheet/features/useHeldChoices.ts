@@ -11,7 +11,7 @@ import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
-import { acquireItemId, NO_ANSWERS, type AcquireAnswers, type AcquireItem, type AcquireNode } from "./acquireDraft.js";
+import { acquireItemId, isCastingAbilityChoice, NO_ANSWERS, type AcquireAnswers, type AcquireItem, type AcquireNode } from "./acquireDraft.js";
 import { choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import { useAcquirePreview } from "./useAcquirePreview.js";
 
@@ -120,9 +120,11 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
       const result = choicesFromDrafts(definitions, drafts, feature.choices, canAuthor);
       const kept = option ? withoutLeftBehind(option, result.choices) : result.choices;
       // The answers travel in the saved feature; a request is sent only for what the change grants (a note or a bare answer is none).
-      // A pick that is a feature of its own brings that feature's requests along.
-      const requests = preview.requests.filter((request, at) => request.keys.length > 0
-        && (request.featureId === feature.id || (node && preview.requestNodes[at]?.startsWith(`${node.id}>`))));
+      // A pick that is a feature of its own brings that feature's requests along, and so does one that follows this answer.
+      // A casting ability answered alone adds nothing, but its spell source takes it from the request.
+      const casts = (request: PcAcquireRequest, at: number) => preview.nodes.find(entry => entry.id === preview.requestNodes[at])?.reached
+        .some(choice => isCastingAbilityChoice(choice) && request.selections?.some(answer => answer.key === choice.key));
+      const requests = preview.requests.filter((request, at) => request.keys.length > 0 || casts(request, at));
       // A changed ability award is confirmed whole: the server releases the old award before it judges the new one, so a point
       // that stays on the same ability (+2 DEX to +1 DEX and +1 CON) is sent again (12-R7).
       const award = option ? awardKeys(feature, option, kept) : [];

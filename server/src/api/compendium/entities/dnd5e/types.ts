@@ -4,6 +4,7 @@ import type { CompendiumGmState } from "shared/domain/compendiumScope.js";
 
 import { CoreEntityDB, CoreEntitySummaryDB } from "../types.js";
 import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
+import type { PrintedDetails } from "shared/domain/encounters/dnd5e/printedDetails.js";
 import type {
   DnD5eEntitySize,
   SpellcastingDisplay,
@@ -69,6 +70,7 @@ export interface DnD5eEntityDB extends CoreEntityDB {
   ac: number;
   hp: number;
   hp_formula?: string;
+  printed_details?: PrintedDetails;
   speeds: { [key: string]: number };
   size: DnD5eEntitySize;
   alignment: string;
@@ -108,7 +110,7 @@ export interface DnD5eEntityDB extends CoreEntityDB {
 export type ProvenanceColumn = "source" | "page" | "imported" | "locally_edited" | "import_revision" | "deleted_at" | "derived_from_id";
 
 type NullableWriteColumn =
-  | "image_url" | "creature_type" | "type_tags" | "cr" | "hp_formula" | "speeds" | "saves" | "skills"
+  | "image_url" | "creature_type" | "type_tags" | "cr" | "hp_formula" | "printed_details" | "speeds" | "saves" | "skills"
   | "passive_perception" | "languages" | "legendary_header";
 
 type WritableColumns = Omit<DnD5eEntityDB, "catalog" | "class_build" | "import_key" | "id" | "created_at" | "controller_user_ids" | "controller_revision" | ProvenanceColumn> & { source?: string };
@@ -122,6 +124,7 @@ export interface DnD5eEntitySummaryDB extends CoreEntitySummaryDB {
   role: 'pc' | 'npc' | 'creature';
   cr?: string | null;
   hp: number;
+  hp_by_rule?: number | boolean | null;
   creature_type?: string | null;
   size: DnD5eEntitySize;
   featured_npc?: number | boolean;

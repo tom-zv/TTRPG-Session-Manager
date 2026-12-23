@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { itemSpellSources, itemSpeeds, projectItemEffects } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
-import { reviewedPassives, reviewedSpells } from "./item-effect-exceptions.js";
+import { reviewedPassives, reviewedSpells, wornSpeeds } from "./item-effect-exceptions.js";
 import { describe, expect, test } from "vitest";
 import { buildItemImportPlan, type ItemImportPlan, type ItemImportRecord } from "./item-converter.js";
 import { fixtureRecords, itemSources } from "../../../../tests/fixtures/5eToolsItems.js";
@@ -343,7 +343,7 @@ describe("printed limits on standing item effects", () => {
   test("each reviewed exception names an included record of the pinned edition", () => {
     const ledger = readFileSync(new URL("../fidelity/data/records.item.tsv", import.meta.url), "utf8");
     const kept = new Set(ledger.split("\n").filter(line => line.split("\t").length === 2).map(line => line.split("\t")[0]));
-    expect([...reviewedPassives.keys(), ...reviewedSpells.keys()].filter(key => !kept.has(key))).toEqual([]);
+    expect([...reviewedPassives.keys(), ...reviewedSpells.keys(), ...wornSpeeds].filter(key => !kept.has(key))).toEqual([]);
   });
 
   const plan = buildItemImportPlan(itemSources({
@@ -420,6 +420,28 @@ describe("printed limits on standing item effects", () => {
       expect(itemSpeeds(modifiers, { walk: 30, swim: 20 }).swim).toBe(equipped ? 40 : 20);
       expect(itemSpeeds(modifiers, { walk: 30, swim: 50 }).swim).toBe(50);
     }
+  });
+
+  test("a speed the book gives while worn or held comes with attunement, one that needs an action stays text", () => {
+    const speeds = buildItemImportPlan(itemSources({
+      items: [
+        { name: "Boots of Striding and Springing", source: "XDMG", rarity: "uncommon", reqAttune: true, modifySpeed: { static: { walk: 30 } } },
+        { name: "Winged Boots", source: "XDMG", rarity: "uncommon", reqAttune: true, modifySpeed: { static: { fly: 30 } } },
+      ],
+      variants: [{ name: "Ascendant Wave-Swept Weapon", type: "GV|AU", requires: [{ weapon: true }], inherits: {
+        namePrefix: "Ascendant Wave-Swept ", source: "AU", rarity: "very rare", reqAttune: true, modifySpeed: { static: { fly: 30, swim: 30 } },
+      } }],
+    }));
+    const worn = (key: string, attuned: boolean) => {
+      const item = find(speeds, key);
+      const { modifiers } = projectItemEffects([{ rowId: "row", name: item.name, quantity: 1, equipped: false, copy: { attuned: attuned || undefined },
+        rules: { effects: item.details.effects, requiresAttunement: true } }]);
+      return itemSpeeds(modifiers, { walk: 25 });
+    };
+    expect(worn("named:boots of striding and springing|xdmg", true)).toEqual({ walk: 30 });
+    expect(worn("named:boots of striding and springing|xdmg", false)).toEqual({ walk: 25 });
+    expect(worn("specific:ascendant wave-swept weapon|au>longsword|xphb", true)).toEqual({ walk: 25, fly: 30, swim: 30 });
+    expect(find(speeds, "named:winged boots|xdmg").details.effects).toBeUndefined();
   });
 });
 

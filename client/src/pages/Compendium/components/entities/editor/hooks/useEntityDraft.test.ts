@@ -6,6 +6,20 @@ import { getAddableSections } from "../model/sectionCatalog.js";
 import { createEntityDraftState, entityDraftReducer, getEntityDraftWrite } from "./useEntityDraft.js";
 
 describe("entity draft", () => {
+  it("drops a printed line when its number changes, keeps the others, and Undo restores it", () => {
+    const printedDetails = { ac: "11 (16 with barkskin)", hp: "40", gear: "Longbow" };
+    const loaded = createEntityDraftState({ target: 7, entity: { ...createDefaultEntity(), ac: 11, hp: 1, printedDetails } });
+
+    const renamed = entityDraftReducer(loaded, { type: "commit", patch: { name: "Warden" } });
+    expect(getEntityDraftWrite(renamed).printedDetails).toEqual(printedDetails);
+
+    const armoured = entityDraftReducer(renamed, { type: "commit", patch: { ac: 14 } });
+    expect(getEntityDraftWrite(armoured).printedDetails).toEqual({ hp: "40", gear: "Longbow" });
+
+    const undone = entityDraftReducer(armoured, { type: "undo" });
+    expect(getEntityDraftWrite(undone)).toMatchObject({ ac: 11, printedDetails });
+  });
+
   it("writes a loaded stat block back without changing its values", () => {
     const score = fc.integer({ min: 1, max: 30 });
     const modifier = fc.integer({ min: -5, max: 15 });

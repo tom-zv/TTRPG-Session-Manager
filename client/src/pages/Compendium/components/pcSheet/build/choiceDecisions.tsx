@@ -1,6 +1,6 @@
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import { pcAcquireOwner } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcOriginKind, pcAcquireOwner } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { PC_AWARD_MARK } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { eligibilityDraft } from "../catalogAdapter.js";
 import type { PcAbility, PcBuild, PcOriginRef } from "shared/DTO/pcSheets/types.js";
@@ -169,13 +169,28 @@ export function answeredResets(decisions: readonly OpenDecision[], reopened: Rea
   }));
 }
 
-/** Resolve the same local copy as previewAcquire, including a nested feature's actual award. */
-export function choiceEligibility(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice) {
-  if (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog") return;
+/** The local copy a node asks for, as previewAcquire resolves it. */
+function nodeOwner(build: PcBuild, node: AcquireNode) {
   const [root, localId, featureId] = node.id.split(">")[0].split("@");
   const classId = build.classes.find(entry => entry.id === localId)?.id;
   const feature = !node.depth ? build.features.find(entry => entry.id === (featureId ?? localId)) : undefined;
-  const owner = pcAcquireOwner(node.option, { build, classId, featureId: feature?.id });
+  return { root, classId, owner: pcAcquireOwner(node.option, { build, classId, featureId: feature?.id ?? node.ownerId }) };
+}
+
+/**
+ * The variants of a held feature's choice that the character has from elsewhere: a second Magic Initiate's Cleric. They are
+ * marked and can still be taken (D2).
+ */
+export function takenVariants(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice): ReadonlySet<number> | undefined {
+  if (choice.kind !== "variant" || isPcOriginKind(node.option.kind)) return undefined;
+  const { owner } = nodeOwner(build, node);
+  return new Set(build.features.flatMap(({ from, source }) => source.catalogId === undefined || (from?.ref === owner && from?.choice === choice.key) ? [] : [source.catalogId]));
+}
+
+/** Resolve the same local copy as previewAcquire, including a nested feature's actual award. */
+export function choiceEligibility(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice) {
+  if (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog") return;
+  const { root, classId, owner } = nodeOwner(build, node);
   if (!owner) return eligibilityDraft(build);
   const held = build.features.find(entry => owner === `feature:${entry.id}`);
   const parent = classId && build.classes.find(entry => entry.id === classId);
@@ -228,6 +243,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             held={has.held}
             build={preview.build}
             eligibility={eligibility}
+            taken={takenVariants(preview.build, node, choice)}
             // The kept pick waits for its trigger (policy 1): no replacement while it is gone.
             disabled={disabled || node.review.includes(choice.key)}
             owner={node.option}

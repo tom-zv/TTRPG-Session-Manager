@@ -15,6 +15,8 @@ export function explainRefusal(refusal: HistoryRefusal, entries: HistoryEntry[])
     case "handoff": return "Cannot cross a character sheet handoff.";
     case "boundary": return "Cannot reverse this change.";
     case "stale": case "mismatch": return "The board changed. Review the latest activity.";
+    // Only the GM is told. A player reads the text below.
+    case "reminder": return "A reminder’s time has passed since. Set it again in Schedule, or press Next Turn.";
     default: return "Correction unavailable.";
   }
 }

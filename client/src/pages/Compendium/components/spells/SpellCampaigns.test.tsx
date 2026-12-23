@@ -9,7 +9,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import type { User } from "src/api/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { persistentContext } from "../pcSheet/testSupport/fixtures.js";
 import { server } from "src/test/msw/server.js";
@@ -182,7 +182,7 @@ function serveSpells(spells: Spell[], options: { hiddenIn?: Record<number, numbe
       return new Response(null, { status: 204 });
     }),
     // The other tabs stay mounted; they are covered in their own tests.
-    http.get("/api/dnd5e/items", () =>
+    http.get(ITEM_LISTS, () =>
       json({ items: [], total: 0, offset: 0, limit: null, facets: { kinds: [], categories: [], origins: [], rarities: [], sources: [] } })),
     http.post("/api/dnd5e/items/resolve", () => json({ results: [] })),
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),

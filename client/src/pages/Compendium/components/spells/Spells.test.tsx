@@ -7,7 +7,7 @@ import type { ItemRef, ItemSummary } from "shared/domain/dnd5e/item.js";
 import type { Spell, SpellInput } from "shared/domain/dnd5e/spell.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
@@ -142,7 +142,7 @@ function serveSpells(spells: Spell[], options: { rejectPut?: WriteIssue[]; caste
     }),
     // The other tabs stay mounted; they are covered in their own tests.
     http.get("/api/dnd5e/entities/summary", () => json({ entities: [] })),
-    http.get("/api/dnd5e/items", () =>
+    http.get(ITEM_LISTS, () =>
       json({ items: [], total: 0, offset: 0, limit: 50, facets: { kinds: [], categories: [], origins: [], rarities: [], sources: [] } })),
   );
   return library;
@@ -584,7 +584,7 @@ describe("The { reference menu in a spell's higher levels", () => {
   // The item catalog search and item link resolution, with one item.
   const serveBag = () =>
     server.use(
-      http.get("/api/dnd5e/items", ({ request }) => {
+      http.get(ITEM_LISTS, ({ request }) => {
         const q = new URL(request.url).searchParams.get("q")?.toLowerCase() ?? "";
         const items = q && bagOfHolding.name.toLowerCase().includes(q) ? [bagOfHolding] : [];
         return json({ items, total: items.length, offset: 0, limit: 20, facets: { kinds: [], categories: [], origins: [], rarities: [], sources: [] } });

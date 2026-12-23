@@ -373,19 +373,61 @@ describe("catalog vitals on the calculated sheet", () => {
     }
   });
 
-  test("Tortle MPMM falls back to worn armor while the original shell ignores its base and magic", () => {
+  test("both Tortle shells ignore the base and magic of worn armor and add a shield", () => {
     const shell = (id: PcArmorId) => select(id, {
       ...build, classes: [], species: { name: "Tortle", applied: [`effect.armor=${id}`] },
     });
     expect(calculate(shell(tortle.id), shield).ac.total).toBe(19);
     for (const weight of ["light", "medium", "heavy"]) {
-      expect(calculate(shell(tortle.id), armor(weight), shield).ac).toMatchObject({ total: 20, formulas: [{ eligible: false }] });
+      expect(calculate(shell(tortle.id), armor(weight), shield).ac).toMatchObject({ total: 19, formulas: [{ eligible: true }] });
     }
     const plate = armor("heavy");
     plate.rules?.effects?.push({ kind: "armorClass", mode: "bonus", value: 1 });
     const original = calculate(shell(tortleTtp.id), plate, shield);
     expect(original.ac).toMatchObject({ total: 19, formulas: [{ eligible: true, total: 19 }] });
     expect(original.itemModifiers.map(item => item.overruled)).toEqual([true, true, undefined]);
+  });
+
+  // PHB p168, XPHB p205: "you can add 3, rather than 2, to your AC if you have a Dexterity of 16 or higher".
+  test("Medium Armor Master adds up to 3 Dexterity in medium armor only", () => {
+    const breastplate: PcInventoryRow = { rowId: "b", name: "Breastplate", quantity: 1, equipped: true,
+      rules: { category: "medium armor", effects: [{ kind: "armorClass", mode: "base", value: 14, dexCap: 2 }] } };
+    const leather: PcInventoryRow = { ...breastplate, rules: { category: "light armor", effects: [{ kind: "armorClass", mode: "base", value: 11 }] } };
+    const master = { ...build, features: [{ id: "mam" as PcFeature["id"], category: "feat" as const, name: "Medium Armor Master", choices: [], paragraphs: [],
+      source: { name: "Medium Armor Master", applied: ["effect.mediumArmorDexterity=3"] } }] };
+    const ac = (of: PcBuild, dex: number, ...items: PcInventoryRow[]) =>
+      calculatePcSheet({ ...character, abilityScores: { ...character.abilityScores, dex } }, of, initialPcPlayState(), items).ac.total;
+    expect([14, 15, 16, 18].map(dex => ac(master, dex, breastplate))).toEqual([16, 16, 17, 17]);
+    expect([14, 15, 16, 18].map(dex => ac({ ...build, features: [] }, dex, breastplate))).toEqual([16, 16, 16, 16]);
+    expect([ac(master, 18, leather), ac(master, 18, armor("heavy")), ac(master, 18)]).toEqual([15, 18, 14]);
+  });
+
+  // SRD 5.2.1 p92: a Shield gives its Armor Class only to a character trained with it. The 2014 rules have no such condition.
+  describe("a shield without training", () => {
+    const from = (source: string): PcInventoryRow => ({ ...shield, item: { name: "Shield", source } });
+    const wearer = (book: string | undefined, training: string[], patch: Partial<PcBuild> = {}): PcBuild => ({
+      ...build, features: [], classes: [{ ...pcClass("Rogue", 1), origin: { name: "Rogue", ...(book ? { book } : {}) } }],
+      training: { ...build.training, armor: training }, ...patch,
+    });
+
+    test.each([
+      ["a 2024 class", "XPHB", ["Light"], "PHB", 12], ["a 2024 class with training", "XPHB", ["Light", "Shields"], "XPHB", 14],
+      ["a 2014 class", "PHB", ["Light"], "XPHB", 14], ["a homebrew class and a 2024 shield", "Homebrew", ["Light"], "XPHB", 12],
+      ["a class without a book and a 2014 shield", undefined, ["Light"], "PHB", 14], ["a class without a book and a 2024 shield", undefined, ["Light"], "XPHB", 12],
+      ["no training recorded", "XPHB", [], "XPHB", 14], ["typed training with all armor", "XPHB", ["All armor"], "XPHB", 14],
+    ])("%s", (_, book, training, source, total) => {
+      expect(calculate(wearer(book, training), from(source)).ac.total).toBe(total);
+    });
+
+    test("it is marked as unused, still stops the Monk's formula, and a manual Armor Class wins", () => {
+      const untrained = wearer("XPHB", ["Light"], { species: { name: "Trained", applied: ["effect.armor=formula:monk", "effect.armor=formula:barbarian"] }, armor: { options: [], manual: null, selectedId: monk.id } });
+      const held = calculate(untrained, from("XPHB"));
+      expect(held.ac.formulas.find(entry => entry.id === monk.id)).toMatchObject({ eligible: false, total: 12 });
+      expect(held.ac.total).toBe(12);
+      expect(held.itemModifiers).toMatchObject([{ rowId: shield.rowId, overruled: true }]);
+      expect(calculate({ ...untrained, armor: { ...untrained.armor, manual: 19 } }, from("XPHB")).ac.total).toBe(19);
+      expect(calculate(select(barbarian.id, untrained), from("XPHB")).ac.total).toBe(15);
+    });
   });
 
   test("Defense needs body armor and Soul of the Forge needs heavy armor, while unconditional AC follows the base", () => {
@@ -599,6 +641,138 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
       const both = build([owner("wings", ["effect.walking=fly"])], { species: restricted });
       expect(speeds(both, "heavy armor")).toEqual({ walk: 30, fly: 30 });
       expect(calculate(build([], { species: owlin([]) })).speeds).toEqual({ walk: 30 });
+    });
+  });
+
+  // EEPC p5, PSA p15, PSX p16-17, PSZ p10, SCAG p118: a flying or climbing speed of a fixed distance that armor takes away.
+  describe("a fixed speed its owner's armor rule bars", () => {
+    const worn = (category: string, equipped = true): PcInventoryRow => ({ rowId: category, name: category, quantity: 1, equipped, rules: { category, effects: [] } });
+    const speeds = (applied: string[], own: Record<string, number>, items: PcInventoryRow[] = [], features: PcFeature[] = []) =>
+      calculate(build(features, { species: { name: "Winged", catalogId: 30, choices: [], applied } }), items, { ...entity, speeds: own }).speeds;
+    const aarakocra = ["effect.fixedSpeed=fly:50/noMediumOrHeavyArmor"], own = { walk: 25, fly: 50 };
+
+    test.each([
+      ["nothing", [], true], ["light armor", [worn("light armor")], true], ["a shield", [worn("shield")], true],
+      ["medium armor", [worn("medium armor")], false], ["heavy armor", [worn("heavy armor")], false], ["heavy armor carried", [worn("heavy armor", false)], true],
+    ])("an Aarakocra with %s worn", (_, items, flies) => {
+      expect(speeds(aarakocra, own, items)).toEqual({ walk: 25, ...(flies ? { fly: 50 } : {}) });
+    });
+
+    test("a Winged Tiefling and a Kor lose theirs in heavy armor only", () => {
+      const winged = ["effect.fixedSpeed=fly:30/noHeavyArmor"], kor = ["effect.fixedSpeed=climb:30/noHeavyArmor"];
+      expect(speeds(winged, { walk: 30, fly: 30 }, [worn("medium armor")])).toEqual({ walk: 30, fly: 30 });
+      expect(speeds(winged, { walk: 30, fly: 30 }, [worn("heavy armor")])).toEqual({ walk: 30 });
+      expect(speeds(kor, { walk: 30, climb: 30 }, [worn("medium armor")])).toEqual({ walk: 30, climb: 30 });
+      expect(speeds(kor, { walk: 30, climb: 30 }, [worn("heavy armor")])).toEqual({ walk: 30 });
+    });
+
+    test("another typed distance, an item and a second owner without the rule keep theirs", () => {
+      const plate = worn("heavy armor");
+      expect(speeds(aarakocra, { walk: 25, fly: 40 }, [plate])).toEqual({ walk: 25, fly: 40 });
+      expect(speeds([], own, [plate])).toEqual(own);
+      const wings: PcInventoryRow = { rowId: "wings", name: "Wings", quantity: 1, equipped: true, rules: { category: "wondrous item", effects: [{ kind: "speed", mode: "fly", value: 60 }] } };
+      expect(speeds(aarakocra, own, [plate, wings])).toEqual({ walk: 25, fly: 60 });
+      expect(speeds(aarakocra, own, [plate], [owner("second", ["effect.fixedSpeed=fly:50"])])).toEqual(own);
+      expect(speeds(aarakocra, own, [plate], [owner("second", ["effect.walking=fly"])])).toEqual({ walk: 25, fly: 25 });
+    });
+
+    test("a malformed rule hides nothing", () => {
+      for (const value of ["", "fly", "fly:50/noShoes", "walk:25/noHeavyArmor", "fly:x/noHeavyArmor"]) {
+        expect(speeds([`effect.fixedSpeed=${value}`], own, [worn("heavy armor")])).toEqual(own);
+      }
+    });
+  });
+
+  // XPHB p52, p102, p208 and PHB p20, p46, p76, p168: every one of these adds to the speed the character has.
+  describe("a bonus to speed from an accepted owner", () => {
+    const table = [0, 10, 10, 10, 10, 15];
+    const levels = (name: string, level: number, unarmored = false): PcClass =>
+      ({ id: name as PcClass["id"], origin: { name }, level, hitDie: 10, ...(unarmored ? { rules: { unarmoredMovementByLevel: table } } : {}) });
+    const grant = (id: number, ...applied: string[]): PcFeature => ({ ...owner(`grant-${id}`, applied), source: { name: `Grant ${id}`, catalogId: id, applied } });
+    const worn = (category: string, equipped = true): PcInventoryRow =>
+      ({ rowId: category, name: category, quantity: 1, equipped, rules: { category, effects: [] } });
+    const fast = grant(20, "effect.speedBonus=10:walk/noHeavyArmor"), speedy = grant(21, "effect.speedBonus=10:walk");
+    const speeds = (of: PcBuild, items: PcInventoryRow[] = [], own: Record<string, number> = { walk: 30 }) => calculate(of, items, { ...entity, speeds: own }).speeds;
+    const tharn = build([fast, speedy], { classes: [levels("Barbarian", 5), levels("Monk", 2, true)] });
+
+    test.each([
+      ["nothing", [], 60], ["a shield", [worn("shield")], 50], ["light armor", [worn("light armor")], 50],
+      ["medium armor", [worn("medium armor")], 50], ["heavy armor", [worn("heavy armor")], 40], ["heavy armor carried", [worn("heavy armor", false)], 60],
+    ])("Fast Movement, Unarmored Movement and Speedy add up with %s worn", (_, items, walk) => {
+      expect(speeds(tharn, items)).toEqual({ walk });
+    });
+
+    test("it applies to a typed walking speed, one catalog feature counts once and its last owner takes it away", () => {
+      expect(speeds(build([speedy]), [], { walk: 25 })).toEqual({ walk: 35 });
+      const copy = { ...speedy, id: "copy" as PcFeature["id"] };
+      expect(speeds(build([speedy, copy]))).toEqual({ walk: 40 });
+      expect(speeds(build([copy, grant(22, "effect.speedBonus=10:walk")]))).toEqual({ walk: 50 });
+      expect(speeds(build([]))).toEqual({ walk: 30 });
+      // As a player reads two copies of a hidden feature: no catalog link, one shared group.
+      const hidden = (id: string) => owner(id, ["effect.speedBonus=10:walk", "effect.vitalGroup=1"]);
+      expect(speeds(build([hidden("a"), hidden("b")]))).toEqual({ walk: 40 });
+    });
+
+    test("a speed equal to the walking speed follows it, and no bonus gives a speed the character does not have", () => {
+      const roving = grant(23, "effect.walking=climb", "effect.walking=swim", "effect.speedBonus=10:walk/noHeavyArmor");
+      expect(speeds(build([roving]))).toEqual({ walk: 40, climb: 40, swim: 40 });
+      expect(speeds(build([roving]), [worn("heavy armor")])).toEqual({ walk: 30, climb: 30, swim: 30 });
+      expect(speeds(build([speedy]), [], { fly: 50 })).toEqual({ fly: 50 });
+      expect(speeds(build([speedy]), [], { walk: 0 })).toEqual({ walk: 0 });
+    });
+
+    // XGE p47: "If you have a climbing or swimming speed, this increase applies to that speed as well."
+    test("Superior Mobility also raises a climbing or swimming speed the character has, once", () => {
+      const scout = grant(24, "effect.speedBonus=10:walk+climb+swim");
+      expect(speeds(build([scout]))).toEqual({ walk: 40 });
+      expect(speeds(build([scout]), [], { walk: 30, climb: 20, fly: 30 })).toEqual({ walk: 40, climb: 30, fly: 30 });
+      expect(speeds(build([scout, grant(25, "effect.walking=climb")]))).toEqual({ walk: 40, climb: 40 });
+      const ring: PcInventoryRow = { rowId: "ring", name: "Ring", quantity: 1, equipped: true, rules: { category: "ring", effects: [{ kind: "speed", mode: "swim", value: 40 }] } };
+      expect(speeds(build([scout]), [ring])).toEqual({ walk: 40, swim: 50 });
+    });
+
+    // PHB p144 and SRD 5.2.1 p92: the armor's Strength minimum, else 10 feet slower. PHB p20 and PSK p19 except their dwarves.
+    describe("heavy armor above the wearer's Strength", () => {
+      const heavy = (strength?: number, equipped = true): PcInventoryRow =>
+        ({ rowId: "armor", name: "Armor", quantity: 1, equipped, rules: { category: "heavy armor", effects: [], ...(strength ? { strength } : {}) } });
+      const at = (str: number, of: PcBuild, items: PcInventoryRow[], own: Record<string, number> = { walk: 30 }) =>
+        calculate(of, items, { ...entity, abilityScores: { ...entity.abilityScores, str }, speeds: own }).speeds;
+
+      test.each([
+        ["Chain Mail at 13", 13, heavy(13), 40], ["Plate at 13", 13, heavy(15), 30], ["Plate at 15", 15, heavy(15), 40],
+        ["Plate carried at 13", 13, heavy(15, false), 60], ["armor with no minimum", 3, heavy(), 40],
+      ])("%s", (_, str, armor, walk) => {
+        expect(at(str, tharn, [armor])).toEqual({ walk });
+      });
+
+      test("speeds equal to walking follow, a fixed one does not, and the walk stops at 0", () => {
+        const climber = build([owner("climb", ["effect.walking=climb"])]);
+        expect(at(10, climber, [heavy(15)], { walk: 30, fly: 50 })).toEqual({ walk: 20, climb: 20, fly: 50 });
+        expect(at(10, climber, [heavy(15)], { walk: 5 })).toEqual({ walk: 0 });
+      });
+
+      test("Strength from an item counts, and Boots of Striding and Springing prevent the loss while they work", () => {
+        const gear = (name: string, effects: ItemEffect[], equipped = true): PcInventoryRow =>
+          ({ rowId: name, name, quantity: 1, equipped, rules: { category: "wondrous item", effects } });
+        const belt = gear("Belt", [{ kind: "abilityScore", ability: "str", mode: "set", value: 21 }]);
+        expect(at(10, build([]), [heavy(15), belt])).toEqual({ walk: 30 });
+        const boots = (equipped: boolean) => gear("Boots of Striding and Springing", [{ kind: "speed", mode: "walk", value: 30 }], equipped);
+        expect(at(10, build([speedy]), [heavy(15), boots(true)])).toEqual({ walk: 40 });
+        expect(at(10, build([speedy]), [heavy(15), boots(false)])).toEqual({ walk: 30 });
+      });
+
+      test.each([
+        ["Dwarf", "PHB", 25], ["Dwarf (Kaladesh)", "PSK", 25], ["Hill Dwarf", undefined, 25],
+        ["Dwarf", "XPHB", 15], ["Dwarf", "WoW", 15], ["Human", "PHB", 15], ["Human", undefined, 15],
+      ])("a saved %s from %s", (name, book, walk) => {
+        expect(at(10, build([], { species: { name, ...(book ? { book } : {}) } }), [heavy(15)], { walk: 25 })).toEqual({ walk });
+      });
+    });
+
+    test("a malformed bonus grants nothing", () => {
+      for (const value of ["", "0:walk", "10", "10:run", "10:walk/noShoes", "-5:walk", "1000:walk"]) {
+        expect(speeds(build([grant(26, `effect.speedBonus=${value}`)]))).toEqual({ walk: 30 });
+      }
     });
   });
 

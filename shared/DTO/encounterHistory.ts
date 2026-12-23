@@ -18,7 +18,7 @@ export interface HistoryPreview {
 
 export type HistoryRefusal = {
   ok: false;
-  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "unavailable";
+  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder" | "unavailable";
   blockerId?: string;
 };
 

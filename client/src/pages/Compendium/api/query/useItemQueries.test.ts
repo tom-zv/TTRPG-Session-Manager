@@ -3,7 +3,7 @@ import { http } from "msw";
 import { expect, test } from "vitest";
 import type { ItemInput } from "shared/domain/dnd5e/item.js";
 import { defaultPlacement } from "shared/domain/compendiumScope.js";
-import { apiError, json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { INVENTORY_KEYS } from "./inventoryKeys.js";
@@ -53,7 +53,7 @@ test.each(["before reply", "during cancellation"])("closing %s leaves another it
   const latest = { ...input, id: 1, name: "Updated Kit" };
   server.use(
     http.get("/api/dnd5e/items/1", () => json({ item: saved ? latest : { ...input, id: 1 } })),
-    http.get("/api/dnd5e/items", async ({ request }) => {
+    http.get(ITEM_LISTS, async ({ request }) => {
       if (!saved) {
         reading = true;
         await new Promise<void>(resolve => request.signal.addEventListener("abort", () => { open = false; resolve(); }));

@@ -264,6 +264,9 @@ export interface PcSpellSource {
 export type PcSpellBinding =
   | (Extract<PcSpellTerms, { kind: "resource" }> & { classId: PcClassId })
   | (Extract<PcSpellTerms, { kind: "limited" }> & { poolId: PcPoolId; withSlot: boolean })
+  | (Extract<PcSpellTerms, { kind: "atWill" }> & { withSlot: boolean })
+  /** `poolId` is the grant's own use, spent together with the Pact Magic slot the cast names. */
+  | (Extract<PcSpellTerms, { kind: "pactSlot" }> & { poolId: PcPoolId })
   | Extract<PcSpellTerms, { kind: "ritual" | "chain" }>;
 
 export interface PcSpell extends SpellEntry {
@@ -275,6 +278,8 @@ export interface PcSpell extends SpellEntry {
   ritual?: boolean;
   withSlot?: boolean;
   atWill?: boolean;
+  /** Set by its grant: the level a free use or an at will cast is made at. */
+  castLevel?: number;
   freeUsePoolId?: PcPoolId;
   ability?: PcAbility;
   attackOverride?: number;
@@ -298,6 +303,7 @@ export interface PcArmorFormula {
   base: number;
   abilities: PcAbility[];
   maximumAbilityBonus?: number;
+  /** Whether worn armor ends it (`none`) or is ignored (`any`). `cannotWear` is only in older catalog rows. */
   armor: "none" | "cannotWear" | "any";
   shield: "allowed" | "forbidden";
 }
@@ -595,6 +601,7 @@ export interface PcCalculatedSheet {
     total: number; unarmored: number; manual?: number; selectedId?: PcArmorId; options: (PcArmorOption & { total: number })[];
     formulas: PcCalculatedArmorFormula[];
   };
+  /** The build's attacks, then the unarmed strikes and natural attacks of held features (`unarmed:<id>`), which are never saved. */
   attacks: PcCalculatedAttack[];
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
   suggestedAttacks: (PcCalculatedAttack & { rowId: PcInventoryRowId })[];
@@ -712,6 +719,7 @@ export interface PcSheet {
   refreshIssues?: PcFieldIssue[];
 }
 
+export type PcSpeedBonus = NonNullable<PcCatalogMetadata["speedBonus"]>;
 export type PcWalkingSpeed = NonNullable<PcCatalogMetadata["walkingSpeeds"]>[number];
 
 /** The entity fields an acquired option can change. */

@@ -8,7 +8,7 @@ import type { DnD5eInventoryReplacement } from "shared/domain/encounters/dnd5e/i
 import type { PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
-import { json } from "src/test/msw/handlers.js";
+import { ITEM_LISTS, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { InventoryConflictError } from "../../../api/inventoryApi.js";
 import { attunementFullNeris, GEAR_IDS, gearHeavyNeris, readOnlyContext, reprojectSheet } from "../testSupport/fixtures.js";
@@ -495,7 +495,7 @@ describe("Inventory rows", () => {
       origin: "imported",
     };
     server.use(
-      http.get("/api/dnd5e/items", () => {
+      http.get(ITEM_LISTS, () => {
         const result: ItemListResult = {
           items: [catalogSword],
           total: 1,

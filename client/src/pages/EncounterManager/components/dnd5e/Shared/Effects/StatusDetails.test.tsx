@@ -467,7 +467,7 @@ test("a form open on an effect is closed, with nothing of the creature left, whe
     const members = snapshot.entityStates.filter(m => !m.inReserve && !(hide && m.instanceId === 4))
       .map(m => m.instanceId === 4 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 4" } : m);
     return { viewer: { isGm: false, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
-      open: vi.fn(), targets: { members, version: 3, phase: "running", draft: undefined,
+      open: vi.fn(), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
         actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
   };
   const member = snapshot.entityStates.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
@@ -501,7 +501,7 @@ function draftBoard(snapshot: ReturnType<typeof fight>, hidden: number[], gm = f
   const members = snapshot.entityStates.filter(m => !m.inReserve && !hidden.includes(m.instanceId))
     .map(m => m.instanceId === 8 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 8" } : m);
   return { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
-    open: vi.fn(), targets: { members, version: 3, phase: "running", draft: undefined,
+    open: vi.fn(), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
       actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
 }
 const SELECTED = /Warlock Vex|Lookout 8|Unavailable|Replace concentration|\b8\b/;
@@ -615,6 +615,21 @@ test("a change to the edited effect is announced with its current values and kee
   } }] });
 });
 
+test.each([true, false])("a private schedule edit leaves open effect details alone, and what they send names the board as it is (GM %s)", async gm => {
+  const snapshot = fight();
+  apply(snapshot, flash);
+  const { user } = await board(snapshot, gm);
+  await user.click(button(gm ? /^Copy 7 · Lookout 7/ : /^Inspect Scout 2 ·/));
+  if (gm) await user.click(button(/^Conditions of Lookout 7 ·/));
+  await user.click(screen.getAllByRole("button", { name: "Edit target" })[0]);
+  await user.type(screen.getByLabelText("Reference"), "corrected");
+  operate(4, { type: "schedule", values: { type: "create", id: 1, plan: { text: "ZZ gate", round: 2, repeat: false, count: 20, side: "end" } } });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(screen.queryByText(/Board changed/)).toBeNull();
+  await user.click(button("Save tracking"));
+  expect(request()).toMatchObject({ baseVersion: 4, requestedEvents: [{ values: { type: "recipient", overrides: { reference: "corrected" } } }] });
+});
+
 test("an effect that ended while it was being edited is named", async () => {
   const snapshot = fight();
   apply(snapshot, flash);
@@ -653,7 +668,7 @@ describe.each([
     const member = members.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
     const viewer = { isGm: gm, userId: 2, campaignId: 1 };
     const board = { viewer, effects: snapshot.effects, members, selected: undefined, open: vi.fn(),
-      targets: { members, version: 3, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+      targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
     return { snapshot, members, member, viewer, board };
   };
   const text = () => document.body.innerHTML;
@@ -720,7 +735,7 @@ describe("a publicly renamed source's preset name", () => {
     const members = publicSnake(snapshot.entityStates.filter(m => !m.inReserve));
     const member = members.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
     const board = { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined, open: vi.fn(),
-      targets: { members, version: 3, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+      targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
     return { board, member, members, snapshot };
   };
 
