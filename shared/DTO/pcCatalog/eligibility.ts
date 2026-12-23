@@ -23,6 +23,12 @@ export interface PcEligibilityPick extends PcEligibilityChoice {
   targetId: number;
 }
 
+export interface PcEligibilityHeld {
+  id: number;
+  /** As the sheet names it: judged by this where the campaign no longer shows the option. */
+  name: string;
+}
+
 export interface PcEligibilityRequest extends PcCatalogQuery {
   campaignId: number;
   classes: PcEligibilityClass[];
@@ -33,6 +39,8 @@ export interface PcEligibilityRequest extends PcCatalogQuery {
   };
   /** Current answers including pending selections, after releases. */
   picks?: PcEligibilityPick[];
+  /** The features the character holds from the catalog, without the answer being chosen: what `takenIds` is judged by. */
+  held?: PcEligibilityHeld[];
   /** Intersect an explicit list in printed order. An empty list matches nothing. */
   ids?: number[];
   excludeIds?: number[];
@@ -45,6 +53,8 @@ export interface PcEligibilityRequest extends PcCatalogQuery {
 export interface PcEligibilityPage extends PcCatalogPage {
   unmetIds: number[];
   unmetHidden: boolean;
+  /** Rows the character has already ("Already taken", D2): marked, and still selectable. Absent when none is. */
+  takenIds?: number[];
 }
 
 type Body = Omit<PcEligibilityRequest, "campaignId">;
@@ -80,6 +90,7 @@ const shape: { [K in keyof Body]-?: Check } = {
   levels: optional(list(object({ level, classId: localId }), PC_LIMITS.level)),
   choice: optional(object({ ...choice, from: optional(object({ owner, key: optional(key) })) })),
   picks: optional(list(object({ ...choice, targetId: id }), PC_LIMITS.entries)),
+  held: optional(list(object({ id, name: text(limits.name) }), PC_LIMITS.entries)),
   ids: optional(list(id, PC_LIMITS.entries)),
   excludeIds: optional(list(id, PC_LIMITS.entries)),
   families: optional(list(text(limits.name), limits.entries)),

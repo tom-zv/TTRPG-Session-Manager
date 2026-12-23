@@ -415,4 +415,59 @@ describe("a Diviner's Savant picks (09)", () => {
     // The ordinary picks go into the book in the save; the free one comes from its line.
     expect(save.build.spellSources[0].spells.map(spell => spell.spellId)).toEqual([903, 906, 901, 902, 913, 909]);
   });
+
+  // XPHB p. 167: the book spells Mastery and Signature Spells take include those the same level writes in the book.
+  describe("a pick from the spellbook at the stop that writes the spell", () => {
+    const mastery = base({ id: 980, kind: "classFeature", name: "Spell Mastery", level: 18, metadata: { spellGroups: [{ id: "spells-1", label: "Spells" }] },
+      choices: [{ kind: "spell", key: "spell-mastery-1", label: "Mastered level 1 spell", level: 18, count: 1, filter: { levels: [1], inSpellbook: true, castingUnit: "action" },
+        mode: "prepared", spellGrant: { groupId: "spells-1", levelBasis: "classLevel", terms: { kind: "atWill" }, withSlot: true } }] });
+    const signature = base({ id: 981, kind: "classFeature", name: "Signature Spells", level: 20, metadata: { spellGroups: [{ id: "spells-1", label: "Spells" }] },
+      choices: [{ kind: "spell", key: "signature-spells", label: "Signature Spells picks", level: 20, count: 2, filter: { levels: [3], inSpellbook: true },
+        mode: "prepared", spellGrant: { groupId: "spells-1", levelBasis: "classLevel", terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "short", per: "spell" }, withSlot: true } }] });
+    const rules = { ...casting, allowLowerBookLevels: true, bookByLevel: [6, ...Array<number>(19).fill(2)], countByLevel: Array<number>(20).fill(5) };
+    const caster = (from: PcCatalogOptionDetail): PcCatalogOptionDetail => ({ ...from, metadata: { ...from.metadata, spellcasting: rules },
+      references: [mastery, signature].map(option => ({ relation: "progression", option, level: option.level! })) });
+
+    async function atStop(user: User, cls: PcCatalogOptionDetail, level: number) {
+      const sheet = jonas(level - 1, [], [cls, null]);
+      const ready = reprojectSheet(sheet, { build: { ...sheet.build, classes: sheet.build.classes.map(entry => ({ ...entry, rules: { spellcasting: rules } })) } });
+      const catalog = createFakeCatalog({ options: [cls, mastery, signature], spells: SPELLS, spellLists: { [cls.id]: LIST } });
+      const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
+        { sheet: withGrantedLevel(ready, level), run: (_command, current) => ({ kind: "ok", sheet: current }) });
+      await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+      const stop = within(await screen.findByRole("form", { name: `Level ${level}` }));
+      const pick = async (row: string | RegExp, group: RegExp, names: string[]) => {
+        await user.click(await stop.findByRole("button", { name: row }));
+        for (const name of names) await user.click(await within(await stop.findByRole("group", { name: group })).findByRole("checkbox", { name }));
+      };
+      return { recorder, stop, pick };
+    }
+
+    test.each([
+      ["Wizard 18", wizard, 18, ["Comprehend Languages", "Shield"], /^Mastered level 1 spell/, ["Comprehend Languages"], [901, 911]],
+      ["Mage 18", mage, 18, ["Comprehend Languages", "Shield"], /^Mastered level 1 spell/, ["Comprehend Languages"], [901, 911]],
+      ["Wizard 20", wizard, 20, ["Fireball", "Tongues"], /^Signature Spells picks/, ["Fireball", "Tongues"], [909, 913]],
+    ])("%s confirms, writing the spell in the book and answering the choice", async (_, cls, level, written, row, picked, ids) => {
+      const user = userEvent.setup();
+      const { recorder, stop, pick } = await atStop(user, caster(cls), level);
+      await pick("Spells", /^Add to spellbook/, written);
+      await pick(row, row, picked);
+      await user.click(stop.getByRole("button", { name: `Confirm Level ${level}` }));
+      await waitFor(() => expect(recorder.saves).toHaveLength(1));
+      const [{ build, acquire }] = recorder.saves;
+      expect(build.levels?.at(-1)?.spells).toEqual(ids);
+      expect(build.spellSources[0].spells.map(spell => [spell.spellId, spell.inSpellbook])).toEqual([903, 906, ...ids].map(id => [id, true]));
+      expect(acquire?.flatMap(request => request.selections ?? []).flatMap(answer => answer.selections.map(selection => selection.label))).toEqual(picked);
+    });
+
+    test("a spell already in the book is not offered to it again once mastered", async () => {
+      const user = userEvent.setup();
+      const { stop, pick } = await atStop(user, caster(wizard), 18);
+      await pick(/^Mastered level 1 spell/, /^Mastered level 1 spell/, ["Magic Missile"]);
+      await user.click(stop.getByRole("button", { name: "Spells" }));
+      const ordinary = within(stop.getByRole("group", { name: /^Add to spellbook/ }));
+      await ordinary.findByRole("checkbox", { name: "Shield" });
+      expect(ordinary.queryByRole("checkbox", { name: "Magic Missile" })).toBeNull();
+    });
+  });
 });

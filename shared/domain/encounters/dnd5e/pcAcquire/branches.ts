@@ -1,7 +1,7 @@
-import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcFeatureChoice, PcOriginCustom, PcOriginRef, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { pcLegacyChoiceCategory, type PcTrainingCategory, pcTypedTraining } from "../pcTraining.js";
-import { type PcAcquireContext, storedAnswers } from "./origins.js";
+import { isClassFeatureKind, type PcAcquireContext, storedAnswers } from "./origins.js";
 
 // ─── Exclusive packages (14b) ─────────────────────────────────────────────────
 // A group of alternatives (`metadata.groups`: Haunted One's Survivor or a Dark Gift, House Agent's thirteen houses) is
@@ -10,6 +10,9 @@ import { type PcAcquireContext, storedAnswers } from "./origins.js";
 // one visible target (Rewarded's PHB Lucky) comes with its alternative and is not asked again. An alternative whose
 // linked pick has no visible target (the PHB feat not imported, or hidden from players) is not offered: when none is,
 // the question stays open with nothing to pick, for the player to set aside.
+// A group with a `printed` alternative (a class feature or its optional replacement) asks only while a replacement can
+// be taken: else the printed one is held without a question. While the saved answer is another one, the question stays.
+// A target that a campaign hides is left out of its alternative.
 
 export const isCastingAbilityChoice = (choice: PcCatalogChoice) => choice.kind === "ability" && choice.context === "spellcasting";
 
@@ -92,8 +95,9 @@ function branchMembers(option: PcCatalogOptionDetail, groupId: string, alternati
   const { metadata } = option;
   const fixed = [
     ...metadata.proficiencies ?? [], ...metadata.abilityIncreases ?? [], ...metadata.defenses ?? [], ...metadata.spellGroups ?? [],
-    ...metadata.walkingSpeeds ?? [], ...metadata.senseEffects ?? [], ...metadata.armorBonus ? [metadata.armorBonus] : [], ...metadata.resources ?? [],
-    ...[...Object.values(metadata.speedBranches ?? {}), ...Object.values(metadata.unarmedBranches ?? {})].map(branch => ({ branch })),
+    ...metadata.walkingSpeeds ?? [], ...metadata.senseEffects ?? [], ...metadata.armorBonus ? [metadata.armorBonus] : [], ...metadata.attackBonus ? [metadata.attackBonus] : [], ...metadata.resources ?? [],
+    ...metadata.saveSwaps ?? [],
+    ...[...Object.values(metadata.speedBranches ?? {}), ...Object.values(metadata.unarmedBranches ?? {}), ...metadata.speedBonus?.branches ?? []].map(branch => ({ branch })),
   ].filter(of).length;
   return { choices: option.choices.filter(of), fixed };
 }
@@ -103,8 +107,11 @@ function branchMembers(option: PcCatalogOptionDetail, groupId: string, alternati
  * each of its linked picks has enough visible targets.
  */
 function branchAvailable(option: PcCatalogOptionDetail, groupId: string, alternativeId: string): boolean {
-  const { choices, fixed } = branchMembers(option, groupId, alternativeId);
-  const textOnly = option.metadata.groups?.find(group => group.id === groupId)?.alternatives.find(entry => entry.id === alternativeId)?.textOnly;
+  const { choices: held, fixed } = branchMembers(option, groupId, alternativeId);
+  const group = option.metadata.groups?.find(entry => entry.id === groupId);
+  // A later improvement of a feature that is hidden does not take the feature away.
+  const choices = group?.printed === undefined ? held : held.filter(choice => choice.level === group.level);
+  const textOnly = group?.alternatives.find(entry => entry.id === alternativeId)?.textOnly;
   return (choices.length > 0 || fixed > 0 || textOnly === true) && choices.every(choice => !isLinkedChoice(choice) || visibleTargets(choice).length >= choice.count);
 }
 
@@ -123,22 +130,78 @@ export function pcUnavailableFeat(option: PcCatalogOptionDetail | undefined, { c
   return option?.unavailableFeat && !held && custom?.feat === undefined ? noneAvailable("Choose a feat") : undefined;
 }
 
-/** The questions an option's groups ask, one per group, offering the alternatives that can be taken. */
-export function pcBranchChoices(option: PcCatalogOptionDetail): PcCatalogChoice[] {
-  return (option.metadata.groups ?? []).map(group => {
+/**
+ * The questions an option's groups ask, one per group, offering the alternatives that can be taken. `answers`: the owner's,
+ * so a saved replacement that cannot be taken now can still be given up for the printed side.
+ */
+export function pcBranchChoices(option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[] = []): PcCatalogChoice[] {
+  const replaced = (group: Group) => answers.some(answer => answer.key === `${PC_BRANCH_CHOICE}${group.id}`
+    && answer.selections[0] !== undefined && answer.selections[0].key !== group.printed);
+  const selected = pcSelectedBranches(option, answers);
+  return (option.metadata.groups ?? []).filter(group => !turnedOff(group, selected) && (!printedAlone(option, group) || replaced(group))).map(group => {
     const values = group.alternatives.filter(alternative => branchAvailable(option, group.id, alternative.id)).map(alternative => {
       // A feat package is named by its feat, as the player sees it; a house or a family pick by its own label.
       const { choices, fixed } = branchMembers(option, group.id, alternative.id);
-      const named = fixed === 0 && choices.length > 0 && choices.every(autoPicked)
+      // Two or more picks are a package with its own name (an armor model's parts).
+      const named = group.printed === undefined && fixed === 0 && choices.length === 1 && choices.every(choice => autoPicked(choice) && choice.count === 1)
         ? choices.flatMap(choice => visibleTargets(choice as LinkedChoice).map(target => target.name)).join(" and ") : undefined;
-      return { value: alternative.id, label: named || alternative.label };
+      return { value: alternative.id, label: named || alternative.label, ...(alternative.level !== undefined ? { level: alternative.level } : {}) };
     });
     return {
       kind: "proficiency" as const, key: `${PC_BRANCH_CHOICE}${group.id}`, count: 1, values, ...(group.level !== undefined ? { level: group.level } : {}),
-      label: values.length > 0 ? group.label : noneAvailable(group.label),
+      ...(group.allowances ? { allowances: group.allowances } : {}),
+      // The printed feature's own questions often share its name: this one says it is between the feature and its replacement.
+      label: values.length > 0 ? group.printed === undefined ? group.label : `${group.label} or its replacement` : noneAvailable(group.label),
     };
   });
 }
+
+type Group = NonNullable<PcCatalogOptionDetail["metadata"]["groups"]>[number];
+
+/** Whether another group's answer turns this question off (`unless`): it is not asked and selects nothing. */
+const turnedOff = ({ unless }: Group, selected: ReadonlyMap<string, string>) =>
+  unless !== undefined && selected.get(unless.groupId) === unless.alternativeId;
+
+/** Kinds whose questions a class feature's owner answers by class level, not character level. */
+export const PC_CLASS_OPTION_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];
+
+/**
+ * The owner's answers whose question is still asked, the same array when all are: without a group's answer that another
+ * answer turns off (`unless`) and, for a class's or its feature's option at a `classLevel` it was lowered to, one asked
+ * above that level. The answers that complete a dropped or replaced one go too. A save drops them, and what they gave goes with them.
+ */
+export function pcAskedAnswers(option: PcCatalogOptionDetail, answers: PcFeatureChoice[], classLevel?: number): PcFeatureChoice[] {
+  const selected = pcSelectedBranches(option, answers);
+  const above = classLevel !== undefined && PC_CLASS_OPTION_KINDS.includes(option.kind) ? classLevel : Infinity;
+  const off = new Set((option.metadata.groups ?? []).filter(group => turnedOff(group, selected) || (group.level ?? 0) > above).map(group => group.id));
+  const gone = new Set([...[...off].map(id => `${PC_BRANCH_CHOICE}${id}`), ...option.choices.flatMap(({ key, kind, branch }) => {
+    if (!branch) return [];
+    // The text that completed an alternative says nothing once the answer is another one.
+    const answer = selected.get(branch.groupId);
+    return off.has(branch.groupId) || (kind === "manual" && answer !== undefined && answer !== branch.alternativeId) ? key : [];
+  })]);
+  return answers.some(answer => gone.has(answer.key)) ? answers.filter(answer => !gone.has(answer.key)) : answers;
+}
+
+/** Whether the group's printed alternative has no replacement to be asked about: none can be taken here. */
+const printedAlone = (option: PcCatalogOptionDetail, group: Group) => group.printed !== undefined
+  && !group.alternatives.some(alternative => alternative.id !== group.printed && branchAvailable(option, group.id, alternative.id));
+
+/** Whether the choice belongs to a printed-or-replacement group: its picks come with the alternative and are never asked. */
+export const isPcPrintedPairChoice = (option: PcCatalogOptionDetail, choice: Branched) =>
+  option.metadata.groups?.some(group => group.printed !== undefined && group.id === choice.branch?.groupId) ?? false;
+
+/** Whether the key is the question of a printed feature or its replacement. */
+export const isPcPrintedPairQuestion = (option: PcCatalogOptionDetail, key: string) =>
+  option.metadata.groups?.some(group => group.printed !== undefined && key === `${PC_BRANCH_CHOICE}${group.id}`) ?? false;
+
+/**
+ * Whether a copy the character holds from before the choice can be its pick: a printed pair's, and a class feature's pick
+ * of other class features from a list (an armor model).
+ */
+export const pcAdoptsHeld = (option: PcCatalogOptionDetail, choice: PcCatalogChoice): choice is LinkedChoice => isLinkedChoice(choice)
+  && (isPcPrintedPairChoice(option, choice)
+    || (choice.kind === "catalog" && isClassFeatureKind(option.kind) && choice.options.every(target => isClassFeatureKind(target.kind))));
 
 /**
  * Whether a background's custom parts stand in for everything each alternative of a group holds (14b-R6): Another feat
@@ -168,10 +231,10 @@ export function pcChoiceReplacedByCustom(option: PcCatalogOptionDetail, choice: 
 /** Whether a grant or choice of the option is held by its answers: unbranched, or in its group's selected alternative (14b-R5). */
 export const pcInSelectedBranch = (option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]) => inSelected(pcSelectedBranches(option, answers));
 
-/** A choice of the option by key: its own, or the question one of its groups asks. */
-export function pcChoiceDefinition(option: PcCatalogOptionDetail, key: string): PcCatalogChoice | undefined {
+/** A choice of the option by key: its own, or the question one of its groups asks (`pcBranchChoices`). */
+export function pcChoiceDefinition(option: PcCatalogOptionDetail, key: string, answers?: readonly PcFeatureChoice[]): PcCatalogChoice | undefined {
   return option.choices.find(choice => choice.key === key)
-    ?? (isPcBranchChoice(key) ? pcBranchChoices(option).find(choice => choice.key === key) : undefined);
+    ?? (isPcBranchChoice(key) ? pcBranchChoices(option, answers).find(choice => choice.key === key) : undefined);
 }
 
 /**
@@ -184,17 +247,63 @@ export function pcSelectedBranches(option: PcCatalogOptionDetail, selections: re
     const key = `${PC_BRANCH_CHOICE}${group.id}`;
     const picked = (selections.find(answer => answer.key === key) ?? stored.find(answer => answer.key === key))?.selections[0]?.key;
     if (picked !== undefined && group.alternatives.some(alternative => alternative.id === picked)) selected.set(group.id, picked);
+    else if (printedAlone(option, group)) selected.set(group.id, group.printed!);
   }
+  for (const group of option.metadata.groups ?? []) if (turnedOff(group, selected)) selected.delete(group.id);
   return selected;
 }
 
-/** The alternatives a group's question leaves out: those the groups it shares its list with (`except`) hold. */
+/** The alternatives of a group that the player completes with typed text (an open row of a printed table). */
+const typedAlternatives = (option: PcCatalogOptionDetail, groupId: string) =>
+  new Set(option.choices.flatMap(({ kind, branch }) => kind === "manual" && branch?.groupId === groupId ? branch.alternativeId : []));
+
+/**
+ * The alternatives a group's question leaves out: those the groups it shares its list with (`except`, `list`) hold. Of a
+ * `list`, one completed with typed text can be held by several.
+ */
 export function pcHeldElsewhere(option: PcCatalogOptionDetail, groupId: string, selected: ReadonlyMap<string, string>): Set<string> {
   const groups = option.metadata.groups ?? [];
-  const except = groups.find(group => group.id === groupId)?.except;
-  return new Set(groups.filter(group => group.id !== groupId && (group.id === except || group.except === groupId))
-    .flatMap(group => selected.get(group.id) ?? []));
+  const { except, list } = groups.find(group => group.id === groupId) ?? {};
+  const shared = list === undefined ? undefined : typedAlternatives(option, groupId);
+  return new Set(groups.filter(group => group.id !== groupId && (group.id === except || group.except === groupId || (shared && group.list === list)))
+    .flatMap(group => selected.get(group.id) ?? []).filter(id => !shared?.has(id)));
 }
+
+const typedName = (answer: PcFeatureChoice | undefined) =>
+  answer?.selections.map(({ label }) => label.trim().replace(/\s+/g, " ").toLowerCase()).join("\n") || undefined;
+
+/** The typed answers of one `list` that name what another of the option's typed answers names, by key. */
+export function pcRepeatedNames(option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]): Set<string> {
+  const selected = pcSelectedBranches(option, answers);
+  const held = (option.metadata.groups ?? []).flatMap(({ id, list }) => list === undefined ? [] : option.choices.flatMap(choice => {
+    const name = choice.kind === "manual" && choice.branch?.groupId === id && inSelected(selected)(choice)
+      ? typedName(answers.find(answer => answer.key === choice.key)) : undefined;
+    return name ? [{ key: choice.key, name: `${list} ${name}` }] : [];
+  }));
+  return new Set(held.filter(entry => held.some(other => other !== entry && other.name === entry.name)).map(entry => entry.key));
+}
+
+/**
+ * What the answers of the character's other options hold of the list this question chooses from (`list`, `distinct`): the
+ * alternatives by ID, or for the text that completes one, the names typed there in lower case. Undefined: it shares none.
+ */
+export function pcListedElsewhere(option: PcCatalogOptionDetail, choice: PcCatalogChoice, others: readonly PcFeatureChoice[]): Set<string> | undefined {
+  const question = isPcBranchChoice(choice.key);
+  if (!question && choice.kind !== "manual") return undefined;
+  const groupId = question ? choice.key.slice(PC_BRANCH_CHOICE.length) : choice.branch?.groupId;
+  const group = option.metadata.groups?.find(entry => entry.id === groupId);
+  if (!group || (!group.distinct && group.list === undefined)) return undefined;
+  const same = ({ key }: PcFeatureChoice) => key === choice.key
+    || (group.list !== undefined && key.startsWith(`${question ? PC_BRANCH_CHOICE : ""}${group.list}-`));
+  const held = others.filter(same);
+  if (!question) return new Set(held.flatMap(answer => typedName(answer) ?? []));
+  const completed = new Set(option.choices.flatMap(({ branch }) => branch && branch.groupId === groupId ? [branch.alternativeId] : []));
+  return new Set(held.flatMap(({ selections }) => selections.map(pick => pick.key)).filter(id => !completed.has(id)));
+}
+
+/** Whether a typed answer names one of these (`pcListedElsewhere`). */
+export const pcNamesListed = (text: string, names: ReadonlySet<number | string>) =>
+  names.has(typedName({ key: "", selections: [{ key: "", label: text }] }) ?? "");
 
 /** The uses the option's owner holds from an alternative its answers do not select. One the player made manual is their own. */
 export function pcDisplacedPools(build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>): PcPoolDefinition[] {

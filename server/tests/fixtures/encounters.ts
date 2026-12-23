@@ -1,6 +1,6 @@
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import type { BurialFacts, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -95,6 +95,11 @@ export function encounterRequest(
 
 export function damage(targetId: number, amount: number): DnD5eEncounterEvent {
   return { type: "damage", values: { targetId, amount } };
+}
+
+/** A burial as the server records it. `round` is left out for one made outside a running fight. */
+export function buried(targetId: number, version: number, burial: Partial<BurialFacts> = {}): DnD5eEncounterEvent {
+  return { type: "moveToGrave", values: { targetId, burial: { version, round: 1, automatic: true, ...burial } } };
 }
 
 export function addEntity(templateId: number): DnD5eEncounterEvent {

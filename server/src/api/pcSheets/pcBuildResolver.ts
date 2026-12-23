@@ -3,7 +3,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { ValidationError } from "src/api/HttpErrors.js";
 import type {
   PcAbility, PcAcquireEntity, PcAcquireLine, PcAcquireRequest, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeatureChoice,
-  PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellSource,
+  PcFeatureChoiceSelection, PcFeature, PcFieldIssue, PcOrigin, PcOriginRef, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSource,
 } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -24,14 +24,16 @@ import {
 import { pcSettledOriginTexts, pcWithoutLostOriginTexts, type PcTextOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import {
-  pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcHeldElsewhere, pcReplacedByCustom, pcSelectedBranches,
+  pcAdoptsHeld, pcCustomPartIssue, isPcBranchChoice, pcChoiceDefinition, pcHeldElsewhere, pcReplacedByCustom, pcSelectedBranches, pcAskedAnswers, pcRepeatedNames,
 } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
-import { pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
+import { pcFollowedPackages, pcFollowedPicks } from "shared/domain/encounters/dnd5e/pcAcquire/follows.js";
 import { PC_SPECIES_SPELLS, pcLineageChain, pcParentGrants, pcResourceGrant, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import {
   pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcHeldFeatSources, PC_INITIATE_ABILITY, pcSameListPicks, pcChoiceBranch,
+  pcBookPickRows, pcSpellbookClass, pcSpellbookIds, pcSpellPickOwnerIds,
 } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcIgnoredIncreases, pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
+import { pcReplacesClassFeature } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
 import { pcProgressionGrantIds, pcWithoutLostPicks } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcDefenseValue, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import {
@@ -86,8 +88,35 @@ function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"]
   if (filter.sources?.length && !filter.sources.some(source => lower(source) === lower(spell.source))) return false;
   if (filter.damageTypes?.length && !filter.damageTypes.some(type => tagged("damage").has(lower(type)))) return false;
   if (filter.ritual && !spell.ritual) return false;
+  if (filter.castingUnit && spell.casting_unit !== filter.castingUnit) return false;
   if (filter.names?.length && !filter.names.some(name => lower(name) === lower(spell.name))) return false;
   return true;
+}
+
+/**
+ * Why a new answer to a group's question, or the text that completes one, cannot be taken: the question or the alternative
+ * opens at a later level, or another question with the same list has that answer or names the same thing.
+ */
+function groupAnswerIssue(
+  option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], stored: readonly PcFeatureChoice[], total: number, classLevel: number | undefined,
+): { at: number; field: string; message: string } | undefined {
+  if (!option.metadata.groups?.length) return undefined;
+  const selected = pcSelectedBranches(option, answers, stored);
+  const repeated = pcRepeatedNames(option, [...answers, ...stored.filter(old => !answers.some(answer => answer.key === old.key))]);
+  for (const [at, answer] of answers.entries()) {
+    const picked = answer.selections[0];
+    if (!picked) continue;
+    const held = stored.find(old => old.key === answer.key)?.selections[0];
+    if (repeated.has(answer.key) && held?.label !== picked.label) return { at, field: "selections.0.label", message: "Another choice of this option already names this." };
+    const group = option.metadata.groups.find(candidate => answer.key === `branch.${candidate.id}`);
+    if (!group || held?.key === picked.key) continue;
+    const reached = CLASS_OPTION_KINDS.includes(option.kind) ? classLevel ?? total : total;
+    if (group.level !== undefined && group.level > reached) return { at, field: "key", message: `The character answers this at level ${group.level}.` };
+    const opens = group.alternatives.find(alternative => alternative.id === picked.key)?.level;
+    if (opens !== undefined && opens > (classLevel ?? total)) return { at, field: "selections.0.key", message: `The character can choose this from level ${opens}.` };
+    if (pcHeldElsewhere(option, group.id, selected).has(picked.key)) return { at, field: "selections.0.key", message: "Another choice of this option already has this answer." };
+  }
+  return undefined;
 }
 
 const textParagraphs = (value: string): string[] => value.split(/\n\s*\n/).map(text => text.trim()).filter(text => text.length > 0);
@@ -355,7 +384,7 @@ export class BuildResolver {
   private readonly appliedTraining = new Set<string>();
   private readonly acquired = new Set<PcOriginRef>();
   /** The `known` picks judged new or changed in this save: their spell must outlive its reconciliation. */
-  private readonly knownPicks: { owner: number; key: string; spellId: number; path: string }[] = [];
+  private readonly knownPicks: { owner: number; key: string; spellId: number; book?: PcClassId; path: string }[] = [];
   private readonly expandedPicks: { classId: PcClassId; level: number; picks: { spellId: number; path: string }[] }[] = [];
   /** One distribution per answer across all requests in this save, even when an earlier request created the feat. */
   private readonly awarded = new Map<PcOriginRef, Map<string, PcFeatureChoice>>();
@@ -418,6 +447,39 @@ export class BuildResolver {
     const selected = pcSelectedBranches(full, selections, ownerFeature(state.build, owner)?.choices ?? pcOriginAt(state.build, owner)?.choices ?? []);
     const options = await this.pickDetails(state.build, pcDisplacedFeatures(state.build, owner, full, selected, selections, retarget, accepted));
     return pcWithoutDisplacedBranches(state, owner, full, selected, { answers: selections, options, decrease, full: retarget, accepted });
+  }
+
+  /**
+   * `state` without the stored answers to questions no longer asked (`pcAskedAnswers`), and what they gave: one another
+   * answer turns off, and a class feature's one above the level its class was lowered to from `before`.
+   */
+  async askedAnswers(before: PcBuild | null, state: { build: PcBuild; entity: PcAcquireEntity }): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const lowered = new Map(state.build.classes.flatMap(entry => {
+      const held = before?.classes.find(candidate => candidate.id === entry.id);
+      return held && held.level > entry.level ? [[entry.id, entry.level] as const] : [];
+    }));
+    let changed = false;
+    const asked = async <T extends { choices?: PcFeatureChoice[] }>(owner: T, catalogId: number | undefined, level?: number): Promise<T> => {
+      if (catalogId === undefined || !owner.choices?.some(answer => isPcBranchChoice(answer.key))) return owner;
+      const option = await this.ownedDetail(catalogId);
+      const choices = option ? pcAskedAnswers(option, owner.choices, level) : owner.choices;
+      if (choices === owner.choices) return owner;
+      changed = true;
+      return { ...owner, choices };
+    };
+    const build: PcBuild = { ...state.build, classes: [], features: [] };
+    for (const entry of state.build.classes) {
+      build.classes.push({
+        ...entry, origin: await asked(entry.origin, entry.origin.catalogId),
+        ...(entry.subclass ? { subclass: await asked(entry.subclass, entry.subclass.catalogId) } : {}),
+      });
+    }
+    for (const feature of state.build.features) {
+      build.features.push(await asked(feature, feature.source.catalogId, feature.classId && lowered.get(feature.classId)));
+    }
+    if (build.species) build.species = await asked(build.species, build.species.catalogId);
+    if (build.background) build.background = await asked(build.background, build.background.catalogId);
+    return changed ? pcReconcileTraits(state.build, { build, entity: state.entity }) : state;
   }
 
   /** `state` without the speeds of the picked features `before` held and it does not: dropped with the build itself, no acquisition releases them. */
@@ -698,25 +760,29 @@ export class BuildResolver {
 
   /**
    * The filter parts read from the character rather than the spell: `known` takes a spell the build holds on any
-   * source, `ownList` one on the casting list of one of its classes.
+   * source, `ownList` one on the casting list of one of its classes, `inSpellbook` one in the book of `caster`, the class
+   * the choice follows.
    */
   private async fitsCharacter(
-    filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], found: SpellWithTags, build: PcBuild,
+    filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"], found: SpellWithTags, build: PcBuild, caster: PcClass | undefined,
   ): Promise<boolean> {
     if (filter.known && !build.spellSources.some(source => source.spells.some(spell => spell.spellId === found.spell.id))) return false;
+    if (filter.inSpellbook && !pcSpellbookIds(build, caster).has(found.spell.id)) return false;
     if (!filter.ownList) return true;
     const lists = await fetchListOptionIds(this.connection, { isGm: false, campaignId: this.viewer.campaignId }, { spellId: found.spell.id });
     return pcCastingListIds(build).some(id => lists.includes(id));
   }
 
   /**
-   * Refuses a new or changed `known` pick whose spell the finished `build` no longer holds: it was judged against the
+   * Refuses a new or changed `known` or `inSpellbook` pick whose spell the finished `build` no longer holds there: it was judged against the
    * submitted build, and the save's own reconciliation can remove that copy. An answer the save dropped is not judged.
    */
   refuseLostKnownPicks(build: PcBuild): void {
     const held = new Set(build.spellSources.flatMap(source => source.spells.map(spell => spell.spellId)));
     const owners = pcTrainingOwners(build);
-    const lost = this.knownPicks.find(pick => !held.has(pick.spellId) && owners.some(({ origin, selections }) =>
+    const holds = ({ spellId, book }: { spellId: number; book?: PcClassId }) => book === undefined ? held.has(spellId)
+      : pcSpellbookIds(build, build.classes.find(entry => entry.id === book)).has(spellId);
+    const lost = this.knownPicks.find(pick => !holds(pick) && owners.some(({ origin, selections }) =>
       origin.catalogId === pick.owner && selections.some(answer =>
         answer.key === pick.key && answer.selections.some(selection => selection.spellId === pick.spellId))));
     if (lost) throw buildIssue(lost.path, "The spell is not available.");
@@ -726,10 +792,11 @@ export class BuildResolver {
    * One new or changed answer against the option's current choice definition. `owner`: the option the choice is
    * on, whose outright grants its progression picks cannot take again (`pcProgressionGrantIds`). `build`: the character
    * a new pick is judged against (`fitsCharacter`). A refresh gives none, so a saved pick is not judged on it again.
+   * `classId`: the class the option's owner follows, where the save names it.
    */
   private async choice(
     definition: PcCatalogChoice, choice: PcFeatureChoice, stored: PcFeatureChoice | undefined, at: string, owner: PcCatalogOptionDetail,
-    entry?: PcClass, build?: PcBuild,
+    entry?: PcClass, build?: PcBuild, classId?: PcClassId,
   ): Promise<PcFeatureChoice> {
     const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
     // A selection the character already holds keeps its acquired snapshot.
@@ -790,7 +857,8 @@ export class BuildResolver {
           }
           const found = selection.spellId === undefined || selection.catalogId !== undefined || selection.weight !== undefined ? null
             : await fetchSpellById(this.connection, selection.spellId, { isGm: false, campaignId: this.viewer.campaignId });
-          if (!found || !spellFits(definition.filter, found) || (build && !await this.fitsCharacter(definition.filter, found, build))) {
+          const caster = build && pcSpellbookClass(build, owner, classId);
+          if (!found || !spellFits(definition.filter, found) || (build && !await this.fitsCharacter(definition.filter, found, build, caster))) {
             throw issue(`selections.${s}.spellId`, "The spell is not available.");
           }
           if (isPcBookChoice(definition)) {
@@ -804,8 +872,9 @@ export class BuildResolver {
           if (pcSiblingNamedSpells(owner, definition).has(found.spell.name.toLowerCase())) {
             throw issue(`selections.${s}.spellId`, `${owner.name} grants ${found.spell.name} in its other package: choose a different spell.`);
           }
-          if (build && definition.filter.known) {
-            this.knownPicks.push({ owner: owner.id, key: choice.key, spellId: found.spell.id, path: `${at}.selections.${s}.spellId` });
+          if (build && (definition.filter.known || definition.filter.inSpellbook)) {
+            const book = definition.filter.inSpellbook && caster?.id;
+            this.knownPicks.push({ owner: owner.id, key: choice.key, spellId: found.spell.id, ...(book ? { book } : {}), path: `${at}.selections.${s}.spellId` });
           }
           selections.push({ key: "", label: found.spell.name, paragraphs: textParagraphs(found.spell.description), spellId: found.spell.id });
         }
@@ -846,7 +915,7 @@ export class BuildResolver {
   }
 
   private async choices(
-    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string, build: PcBuild, entry?: PcClass,
+    detail: PcCatalogOptionDetail, choices: PcFeatureChoice[], stored: PcFeatureChoice[], path: string, build: PcBuild, entry?: PcClass, classId = entry?.id,
   ): Promise<PcFeatureChoice[]> {
     const resolved: PcFeatureChoice[] = [];
     for (const [index, choice] of choices.entries()) {
@@ -858,11 +927,12 @@ export class BuildResolver {
         resolved.push(previous);
         continue;
       }
-      const definition = pcChoiceDefinition(detail, choice.key);
+      // With the answers this request gives: one of them can turn a question back on (`unless`).
+      const definition = pcChoiceDefinition(detail, choice.key, [...choices, ...stored]);
       if (!definition) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const keys = choice.selections.map(selection => selection.key);
       if (new Set(keys).size !== keys.length) throw buildIssue(`${at}.selections`, "A selection is repeated.");
-      resolved.push(await this.choice(definition, choice, previous, at, detail, entry, build));
+      resolved.push(await this.choice(definition, choice, previous, at, detail, entry, build, classId));
     }
     return resolved;
   }
@@ -896,7 +966,10 @@ export class BuildResolver {
     }
     // A new reference, or new choices on an existing one, needs the option to be assignable now.
     const detail = await this.require(catalogId, `${path}.source.catalogId`);
-    const resolved = await this.choices(detail, choices, sameSource ? previous.choices : [], `${path}.choices`, build);
+    const held = sameSource ? previous.choices : [];
+    const resolved = await this.choices(detail, choices, held, `${path}.choices`, build, undefined, feature.classId);
+    const refused = groupAnswerIssue(detail, resolved, held, Math.max(1, pcTotalLevel(build)), build.classes.find(entry => entry.id === feature.classId)?.level);
+    if (refused) throw buildIssue(`${path}.choices.${refused.at}.${refused.field}`, refused.message);
     return sameSource
       ? { ...withFeatureText(feature, previous), source: previous.source, choices: resolved }
       : {
@@ -1045,12 +1118,20 @@ export class BuildResolver {
     }
   }
 
+  /** The rows these builds hold from picks of a spellbook (Spell Mastery): never a second copy of a spell written in it. */
+  private async bookPickRows(builds: PcBuild[]): Promise<Set<PcSpellId>> {
+    const ids = [...new Set(builds.flatMap(pcSpellPickOwnerIds))];
+    const options = new Map(await Promise.all(ids.map(async id => [id, await this.ownedDetail(id)] as const)));
+    return new Set(builds.flatMap(build => [...pcBookPickRows(build, id => options.get(id))]));
+  }
+
   /** Resolve new class picks at the class level reached by that record, independently of feature copies. */
   async levelSpells(input: PcBuild, entity: PcAcquireEntity): Promise<PcBuild> {
     let build = input;
     const previous = this.stored;
     const known = new Set(previous?.spellSources.flatMap(source => source.spells.map(spell => spell.id)));
     const viewer = { isGm: false, campaignId: this.viewer.campaignId };
+    let fromBook: Set<PcSpellId> | undefined;
     for (const entry of input.classes) {
       const { spellcasting, subclassSpellcasting } = entry.rules ?? {};
       const [listId] = pcCastingListIds({ classes: [entry] });
@@ -1093,10 +1174,12 @@ export class BuildResolver {
         const modifiers = Object.fromEntries(Object.entries(entity.abilityScores).map(([key, score]) => [key, Math.floor((score - 10) / 2)])) as Record<PcAbility, number>;
         let ordinary = casting.book?.additions ?? (casting.preparedLimit(modifiers) ?? 0)
           - taken.filter(spell => place(spell) === "spell" && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length;
+        const pickRows = fromBook ??= await this.bookPickRows([input, ...previous ? [previous] : []]);
+        const copies = (spells: PcSpell[], spellId: number) => spells.filter(spell => spell.spellId === spellId && !pickRows.has(spell.id));
         for (const [at, spellId] of record.spells.entries()) {
           const invalid = () => buildIssue(`${path}.${at}`, "This spell is not available for this class level.");
-          const [pick, ...duplicates] = source.spells.filter(spell => spell.spellId === spellId);
-          if (!pick || duplicates.length || known.has(pick.id) || heldSpells.some(spell => spell.spellId === spellId)
+          const [pick, ...duplicates] = copies(source.spells, spellId);
+          if (!pick || duplicates.length || known.has(pick.id) || copies(heldSpells, spellId).length
             || pcTrainingOwners(input).some(owner => pcSpellMarks(owner.origin).some(mark => mark.id === pick.id))) throw invalid();
           const found = await this.spell(spellId);
           if (!found || found.spell.level !== pick.level) throw invalid();
@@ -1256,11 +1339,19 @@ export class BuildResolver {
       throw issue("classLevel", "The character has not reached this class level.");
     }
     const owner = pcAcquireOwner(option, { build, classId, featureId });
+    // The subclass can take a class feature's place (WoW p. 35). A player who cannot see it still sends what the class
+    // prints: that is left out, and nothing is said of the subclass.
+    const subclass = entry?.subclass?.catalogId === undefined ? null : await this.ownedDetail(entry.subclass.catalogId);
+    if (!owner && option.kind === "classFeature" && pcReplacesClassFeature(subclass ?? undefined, option)) return state;
     if (!owner && isPcOriginKind(option.kind)) {
       throw issue(option.kind === "class" || option.kind === "subclass" ? "classId" : "optionId", `The character does not have this ${option.kind}.`);
     }
     if (!owner && featureId !== undefined) throw issue("featureId", "The character does not have this feature.");
     const options = new Map<number, PcCatalogOptionDetail>();
+    if (option.kind === "class" && subclass) options.set(subclass.id, subclass);
+    const replacedKeys = new Set((option.kind === "class" ? option.references : [])
+      .filter(({ option: target, level }) => pcReplacesClassFeature(subclass ?? undefined, { ...target, level: level ?? target.level }))
+      .map(reference => `${option.id}:feature:${reference.option.id}`));
     // A species' increases give way to its background's by the real entries, a hidden one included. A client that could
     // not read them sends the increases it was offered: they are left out, and the rest is saved.
     const ignored = await this.ignoredIncreases(option, build, owner, options);
@@ -1277,7 +1368,7 @@ export class BuildResolver {
       const feature = build.features.find(candidate => `feature:${candidate.id}` === owner);
       const stored = feature?.choices ?? (isPcBuildOriginRef(owner) ? pcOriginAt(build, owner)?.choices : undefined) ?? [];
       // A stored pick sent back in the redacted form this viewer reads keeps its stored link.
-      selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections", build, entry);
+      selections = await this.choices(option, this.restoreChoices(request.selections, stored), stored, path ? `${path}.selections` : "selections", build, entry, feature?.classId ?? classId);
       // An answer belongs to the package its group selects, as merged with the stored answers: a pick of another is refused (14b).
       const selected = pcSelectedBranches(option, selections, stored);
       const stray = selections.findIndex(answer => {
@@ -1291,14 +1382,8 @@ export class BuildResolver {
       }
       // A question asked at a later level is not answered yet, and two questions with one list never take the same answer.
       const total = Math.max(1, build.classes.reduce((sum, candidate) => sum + candidate.level, 0));
-      for (const [at, answer] of selections.entries()) {
-        const group = option.metadata.groups?.find(candidate => answer.key === `branch.${candidate.id}`);
-        const picked = answer.selections[0]?.key;
-        if (!group || picked === undefined || stored.some(old => old.key === answer.key && old.selections[0]?.key === picked)) continue;
-        const reached = CLASS_OPTION_KINDS.includes(option.kind) ? request.classLevel ?? entry?.level ?? total : total;
-        if (group.level !== undefined && group.level > reached) throw issue(`selections.${at}.key`, `The character answers this at level ${group.level}.`);
-        if (pcHeldElsewhere(option, group.id, selected).has(picked)) throw issue(`selections.${at}.selections.0.key`, "Another choice of this option already has this answer.");
-      }
+      const refused = groupAnswerIssue(option, selections, stored, total, request.classLevel ?? entry?.level);
+      if (refused) throw issue(`selections.${refused.at}.${refused.field}`, refused.message);
       // Two requests of one save may not select different alternatives of a group (14b-R4); the same one again is fine.
       for (const [groupId, alternativeId] of selected) {
         const answered = selections.some(answer => answer.key === `branch.${groupId}`);
@@ -1312,8 +1397,11 @@ export class BuildResolver {
         const answered = new Map([...feature.choices, ...selections].map(choice => [choice.key, choice]));
         selections = [...answered.values()];
         build = { ...build, features: build.features.map(candidate => candidate === feature ? { ...feature, choices: [...answered.values()] } : candidate) };
-        // A class feature's pick answered anew gives up the feature held for the old one, as an origin's does below.
-        if (owner && build.features.some(entry => entry.from?.ref === owner)) {
+        // A class feature's pick answered anew gives up the feature held for the old one, as an origin's does below, and a
+        // package answered anew the counters of the one it leaves (the armor model's). A copy held from before the
+        // question is taken as its pick.
+        if (owner && (option.metadata.groups || option.choices.some(choice => pcAdoptsHeld(option, choice))
+          || build.features.some(entry => entry.from?.ref === owner))) {
           ({ build, entity } = await this.withoutDisplaced({ build, entity }, owner, option, selections, decrease, { retarget: false }));
         }
       } else if (isPcBuildOriginRef(owner)) {
@@ -1352,12 +1440,14 @@ export class BuildResolver {
     const packages = pcGrantedPackages(option, reading);
     const abilities = pcInitiateAbilities(option, reading);
     const followed = pcFollowedPicks(option, build, ownerFeature(build, owner)?.classId ?? classId);
+    const packaged = pcFollowedPackages(option, build, ownerFeature(build, owner)?.classId ?? classId);
     const closed = answers.findIndex(answer => {
       const target = followed.get(answer.key);
       const picked = answer.selections[0]?.catalogId;
       if (target && picked !== undefined) return picked !== target.id && !taken.some(old => old.key === answer.key && old.selections[0]?.catalogId === picked);
       const given = answer.selections[0]?.key ?? "";
-      const refused = isPcBranchChoice(answer.key) ? packages && !packages.includes(given)
+      const alternative = packaged.get(answer.key);
+      const refused = isPcBranchChoice(answer.key) ? (packages && !packages.includes(given)) || (alternative && alternative.key !== given)
         : answer.key === PC_INITIATE_ABILITY && abilities && !abilities.has(given);
       return refused && !taken.some(old => old.key === answer.key && old.selections[0]?.key === given);
     });
@@ -1422,6 +1512,7 @@ export class BuildResolver {
     for (const [index, key] of keys.entries()) {
       const line = lines.find(candidate => candidate.key === key);
       if (!line && ignored && key.startsWith(`${option.id}:abilityIncrease:`)) continue;
+      if (!line && replacedKeys.has(key)) continue;
       if (!line) throw issue(`keys.${index}`, "The option does not grant this.");
       if (!line.apply && !line.alreadyPresent) {
         throw issue(`keys.${index}`, line.unticked === "class" ? "Choose the class this belongs to." : "Answer the choice first.");
@@ -1442,7 +1533,7 @@ export class BuildResolver {
       if (feature?.classId && classId && feature.classId !== classId) throw issue("classId", "Choose the feature's owning class.");
       const caster = build.classes.find(candidate => candidate.id === (feature?.classId ?? classId));
       const casterId = caster?.origin.catalogId;
-      const lenders = option.kind === "subclass" && casterId !== undefined ? await this.lenders(casterId) : [];
+      const lenders = (option.kind === "subclass" || option.kind === "classFeature") && casterId !== undefined ? await this.lenders(casterId) : [];
       if (CLASS_OPTION_KINDS.includes(option.kind) && option.parent && caster
         && !(casterId !== undefined && pcTakesSubclass(casterId, lenders, option.parent.id)) && option.parent.id !== caster.subclass?.catalogId) {
         throw issue("classId", "This spell grant belongs to another class.");
@@ -1466,7 +1557,7 @@ export class BuildResolver {
         const { spell } = apply;
         const found = await this.grantSpell(option, spell);
         const choice = option.choices.find(choice => choice.key === spell.choice);
-        if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || !await this.fitsCharacter(choice.filter, found, context.build)
+        if (!found || (choice?.kind === "spell" && (!spellFits(choice.filter, found) || !await this.fitsCharacter(choice.filter, found, context.build, pcSpellbookClass(context.build, option, ownerFeature(context.build, owner)?.classId ?? classId))
           || pcSiblingNamedSpells(option, choice).has(found.spell.name.toLowerCase())))) {
           throw issue(at, "The spell is not available.");
         }
@@ -2080,6 +2171,9 @@ export class BuildResolver {
       const choice = option?.choices.find(entry => entry.key === from.choice);
       const branch = choice?.branch;
       if (!choice || !branch || !("options" in choice) || answers.some(answer => answer.key === choice.key)) continue;
+      // A later improvement of a printed feature or its replacement goes with its level, and the answer stays.
+      const group = option?.metadata.groups?.find(entry => entry.id === branch.groupId);
+      if (group?.printed !== undefined && choice.level !== group.level) continue;
       const was = pcOriginAt(stored, from.ref) as PcBuildOrigin | undefined;
       if (was?.custom && pcReplacedByCustom(choice, was.custom)) continue;
       const key = `branch.${branch.groupId}`;

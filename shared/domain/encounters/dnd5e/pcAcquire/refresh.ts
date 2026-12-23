@@ -9,6 +9,7 @@ import {
   pcTrainingOwners, pcWithoutPickLink, replaceWhere,
   updateOwnerOrigin,
 } from "./origins.js";
+import { pcValueFollowsClass } from "../pcFeatureValueMarks.js";
 import { pcWithBranchEffects, pcWithOptionMarks } from "./marks.js";
 import {
   joinSharedPools, keepConsumedPools, linkCosts, lostBuiltInPools, pcCostPools, pcWithFeatureMarks, refreshedSharedPool, releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks, withoutRetiredPools,
@@ -17,6 +18,7 @@ import {
 import { resolveAcquirePlan } from "./plan.js";
 import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, pcGivenBranch, pcGivenCopy, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
+import { pcGoingClassFeatures } from "./classReplacements.js";
 import { pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
 
 // ─── Refreshing and removing ──────────────────────────────────────────────────
@@ -151,13 +153,16 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
         const refreshed = { ...entry, origin: refreshedBuildOrigin(option, entry.origin, choices), hitDie: metadata.hitDie?.faces ?? entry.hitDie };
         return !metadata.spellcasting && castsBySubclassName(entry) ? refreshed : withRules(refreshed, "spellcasting", metadata.spellcasting, metadata);
       }));
-    case "subclass":
-      return withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
+    case "subclass": {
+      const updated = withClasses(replaceWhere(build.classes, entry => entry.id === id, entry => {
         // Checked under the old name, which can be what makes an older build cast.
         const keepsTables = !entry.rules && (!metadata.spellcasting || isCaster(withoutSubclass(entry)));
         const subclass = entry.subclass && refreshedBuildOrigin(option, entry.subclass, choices);
         return keepsTables ? { ...entry, subclass } : withRules({ ...entry, subclass }, "subclassSpellcasting", metadata.spellcasting);
       }));
+      // A class feature this update says the subclass replaces goes, with its line in the preview.
+      return withoutReplacedClassFeatures(updated, id as PcClassId, option);
+    }
     case "species":
     case "background": {
       const held = build[kind];
@@ -168,9 +173,11 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
       return { ...next, features, [kind]: refreshedBuildOrigin(option, held, choices) };
     }
     default: {
-      // A feature refreshed to maximum HP, attacks per action or spell slot prices by class level follows the one class
-      // holding its parent, as a direct add does.
-      const follows = classId === undefined && (metadata.hitPointBonus?.by === "class" || metadata.attacksByLevel?.length || metadata.slotConversion) ? owningClass(option, { build })?.id : undefined;
+      // A feature refreshed to maximum HP, dice or values, attacks per action or spell slot prices by class level follows
+      // the one class holding its parent, as a direct add does.
+      const byClass = metadata.hitPointBonus?.by === "class" || metadata.attacksByLevel?.length || metadata.slotConversion
+        || metadata.featureDice?.length || metadata.featureValues?.some(pcValueFollowsClass);
+      const follows = classId === undefined && byClass ? owningClass(option, { build })?.id : undefined;
       return linkCosts(build, { ...next, features: replaceWhere(next.features, feature => feature.id === id,
         feature => ({ ...refreshedFeature(feature, option, choices ?? feature.choices), ...(follows !== undefined ? { classId: follows } : {}) })) });
     }
@@ -244,6 +251,36 @@ export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, en
     }),
   };
   return withoutPoolLinks(settled, new Set([...removed, ...(classGone ? lostBuiltInPools(previous, next) : [])]));
+}
+
+/** `build` without the class features `subclass` takes the place of (`pcGoingClassFeatures`), and their display settings. */
+export function withoutReplacedClassFeatures(build: PcBuild, classId: PcClassId, subclass: PcCatalogOptionDetail): PcBuild {
+  const going = pcGoingClassFeatures(build, classId, subclass);
+  const removed = new Set<string>(going.flatMap(({ id }) => [id, ...pcPickedFrom(build, id).gone.map(feature => feature.id)]));
+  return relinkFeaturePreferences(going.reduce((next, feature) => withoutFeature(next, feature.id), build), removed);
+}
+
+/** Apply moves in one pass over the original keys. A stale destination never wins over a moved preference. */
+export function relinkFeaturePreferences(build: PcBuild, removed: ReadonlySet<string>, moves: ReadonlyMap<PcFeatureId, PcFeatureId> = new Map()): PcBuild {
+  if (!removed.size && !moves.size) return build;
+  const destinations = new Set<string>(moves.values());
+  const rename = (key: string) => moves.get(key as PcFeatureId) ?? (removed.has(key) || destinations.has(key) ? undefined : key);
+  const next = { ...build };
+  if (build.playChoices) {
+    next.playChoices = Object.fromEntries(Object.entries(build.playChoices).map(([module, choices]) => [
+      module, Object.fromEntries(Object.entries(choices).flatMap(([key, value]) => {
+        const id = rename(key);
+        return id === undefined ? [] : [[id, value]];
+      })),
+    ]));
+  }
+  if (build.featurePlacements) {
+    next.featurePlacements = build.featurePlacements.flatMap(row => {
+      const key = rename(row.key);
+      return key === undefined ? [] : [{ ...row, key }];
+    });
+  }
+  return next;
 }
 
 /**

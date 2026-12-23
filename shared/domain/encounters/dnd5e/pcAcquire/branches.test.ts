@@ -208,6 +208,46 @@ describe("exclusive packages (14b)", () => {
     expect(pcDisplacedFeatures(build, "background", rewarded(skilled), new Map([["feats", "feats-1"]]), [], false, accepted).map(feature => feature.id)).toEqual(["held"]);
   });
 
+  test("a choice of two keeps the hidden pick its saved answer names when the other line is accepted (C6b1-R5)", () => {
+    const from = { ref: "background" as const, choice: "feats-1" };
+    const held = (id: string, target: ReturnType<typeof feat>): PcFeature => ({ id: id as PcFeatureId, name: target.name, category: "feat", paragraphs: [], source: { name: target.name, catalogId: target.id }, choices: [], from });
+    const answer: PcFeatureChoice = { key: "feats-1", selections: [lucky, skilled].map(target => ({ key: `option:${target.id}`, label: target.name, catalogId: target.id })) };
+    const two = option(200, "background", "Rewarded", { metadata: { groups: [feats] },
+      choices: [{ kind: "catalog", key: "feats-1", label: "Feat", count: 2, options: [skilled, initiate], branch: branch(1) }] });
+    const build: PcBuild = { ...start(two, [pick("branch.feats", "feats-1"), answer]), features: [held("lucky", lucky), held("skilled", skilled)] };
+    const selected = new Map([["feats", "feats-1"]]);
+    const gone = (accepted: number[]) => pcDisplacedFeatures(build, "background", two, selected, [], false, new Map([["feats-1", new Set(accepted)]])).map(feature => feature.id);
+    expect(gone([skilled.id])).toEqual([]);
+    // A third pick does not fit beside the two named: the copy it takes the place of goes.
+    expect(gone([initiate.id])).toEqual(["lucky", "skilled"]);
+    expect(gone([skilled.id, initiate.id])).toEqual(["lucky"]);
+  });
+
+  // A class feature and its optional replacement: the printed one needs no question while no replacement can be taken.
+  test("a printed alternative is held without a question until a replacement can be taken, and keeps a later improvement the other pair shares", () => {
+    const [foe, enemy, explorer, deft, both] = [1, 2, 3, 4, 5].map(n => ({ id: 900 + n, kind: "classFeature" as const, name: `Feature ${n}`, source: "PHB", origin: "imported" as const }));
+    const pair = (groupId: string) => ({ id: groupId, label: groupId, printed: "printed", level: 1, alternatives: [{ id: "printed", label: "Printed" }, { id: "other", label: "Other" }] });
+    const side = (groupId: string, alternativeId: string, level: number, target: typeof foe): PcCatalogChoice =>
+      ({ kind: "catalog", key: `${groupId}-${alternativeId}-${level}`, label: target.name, count: 1, level, options: [target], branch: { groupId, alternativeId } });
+    const ranger = (replacement: typeof foe & { hidden?: true }) => option(700, "class", "Ranger", {
+      metadata: { groups: [pair("enemy"), pair("land")] },
+      choices: [side("enemy", "printed", 1, enemy), side("enemy", "printed", 6, both), side("enemy", "other", 1, replacement),
+        side("land", "printed", 1, explorer), side("land", "printed", 6, both), side("land", "other", 1, deft)],
+    });
+    const build: PcBuild = { ...initialPcBuild(entity), startingClassId: "r" as never, classes: [{ id: "r" as never, origin: { name: "Ranger", catalogId: 700, choices: [] }, level: 6, hitDie: 10 }] };
+    const lines = (detail: PcCatalogOptionDetail, selections: PcFeatureChoice[] = []) => resolveAcquirePlan(detail, { build, entity, classId: "r" as never, characterLevel: 6, selections })
+      .lines.flatMap(line => line.apply?.kind === "feature" && !line.alreadyPresent ? [line.apply.optionId] : []);
+    const questions = (detail: PcCatalogOptionDetail) => pcAcquireChoices(detail, { build, classId: "r" as never, characterLevel: 6 }).map(choice => choice.key);
+
+    const hidden = ranger({ ...foe, hidden: true });
+    expect(questions(hidden)).toEqual(["branch.land"]);
+    expect(lines(hidden)).toEqual([enemy.id, both.id]);
+    expect(questions(ranger(foe))).toEqual(["branch.enemy", "branch.land"]);
+    expect(lines(ranger(foe))).toEqual([]);
+    expect(lines(ranger(foe), [pick("branch.enemy", "printed"), pick("branch.land", "printed")])).toEqual([enemy.id, both.id, explorer.id]);
+    expect(lines(ranger(foe), [pick("branch.enemy", "other"), pick("branch.land", "other")])).toEqual([foe.id, deft.id]);
+  });
+
   test("Other proficiencies leaves the house question asked, and the drafted house sets the quota (14b-R5)", () => {
     const question = pcBranchChoices(houseAgent)[0];
     expect(pcChoiceReplacedByCustom(houseAgent, question, { tools: [] })).toBe(false);

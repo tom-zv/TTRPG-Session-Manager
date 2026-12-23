@@ -1,0 +1,335 @@
+/* The Grave tool follows 04-grave: one flat line per member, and the return opening under its own row. */
+.grave {
+  --muted: #adbed3;
+  --edge: #374658;
+
+  color: #edf4ff;
+  background: #192431;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+
+.grave header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 62px;
+  padding: 13px 16px;
+}
+
+.grave header > svg {
+  width: 20px;
+  height: 20px;
+  color: #c3d1e2;
+}
+
+.grave h2 {
+  margin: 0;
+  color: inherit;
+  font: 600 var(--fs-num)/1.2 var(--enc-serif);
+}
+
+.count {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.grave button {
+  min-height: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.grave button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.grave .close {
+  margin-inline-start: auto;
+  padding: 7px 8px;
+  color: var(--muted);
+  font-size: var(--fs-num);
+}
+
+.grave section {
+  border-top: 1px solid var(--edge);
+}
+
+.grave section[data-open] {
+  background: #223247;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: #e8ad98;
+}
+
+.mark > [data-creature-mark] {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.mark :is(svg, img) {
+  width: 20px;
+  height: 20px;
+}
+
+.grave .name {
+  flex: 1;
+  display: grid;
+  justify-content: stretch;
+  justify-items: start;
+  min-width: 0;
+  padding: 3px;
+  color: inherit;
+  text-align: start;
+}
+
+.name strong {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-lead);
+  font-weight: 600;
+}
+
+.name small {
+  color: var(--muted);
+  font-size: var(--fs-note);
+  font-weight: 500;
+}
+
+.name:hover strong {
+  text-decoration: underline;
+}
+
+.name[aria-pressed="true"] strong {
+  color: #a6caff;
+}
+
+.hp {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.hp span {
+  color: var(--muted);
+}
+
+.grave .restore {
+  flex: none;
+  padding: 7px 11px;
+  border-color: #465c76;
+  color: #a6caff;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.grave .restore:hover {
+  background: #2c405a;
+}
+
+.grave .restore[aria-expanded="true"] {
+  border-color: #6789af;
+  background: #344c6b;
+  color: #e4eeff;
+}
+
+.grave .quiet {
+  flex: none;
+  padding: 7px 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.grave :is(.quiet, .close):hover {
+  background: #2c3e57;
+  color: #edf4ff;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 5px 12px;
+  justify-items: start;
+  padding: 0 16px 12px 51px;
+}
+
+.details > :is(p, form) {
+  grid-column: 1 / -1;
+}
+
+.details p {
+  margin: 0;
+  color: #cedcee;
+  font-size: var(--fs-sm);
+}
+
+/* When a combatant with two turns acts again, from study 06-second-initiative. */
+.details p strong {
+  display: block;
+  color: #a6cdff;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.details form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+}
+
+.details input {
+  width: 66px;
+  height: 36px;
+  min-height: 0;
+  padding: 7px;
+  border: 1px solid #7188a1;
+  border-radius: 5px;
+  background: #121d2b;
+  color: inherit;
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.details input[aria-invalid="true"] {
+  border-color: #f6b593;
+}
+
+.details input:focus-visible {
+  outline: 2px solid #97bfff;
+  outline-offset: 2px;
+}
+
+.presets {
+  display: flex;
+  gap: 3px;
+}
+
+.presets button {
+  padding: 5px 9px;
+  background: #172638;
+  color: #a6caff;
+  font-size: var(--fs-sm);
+}
+
+.presets button:hover {
+  background: #2c405a;
+}
+
+.presets button[aria-pressed="true"] {
+  background: #395779;
+  color: #fff;
+}
+
+.grave .primary {
+  margin-inline-start: auto;
+  padding: 7px 11px;
+  border-color: #5787d9;
+  background: #366ac1;
+  color: #fff;
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+.grave .primary:hover:enabled {
+  background: #4179d6;
+}
+
+.details small {
+  color: var(--muted);
+  font-size: var(--fs-note);
+}
+
+.details small[data-warning],
+.details .problem {
+  color: #f4c987;
+}
+
+.grave .link,
+.problem button {
+  padding: 4px 0;
+  color: #a6caff;
+  font-size: var(--fs-sm);
+}
+
+.problem button {
+  display: inline;
+  padding-inline: 4px;
+  text-decoration: underline;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.links:empty {
+  display: none;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--edge);
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--edge);
+  background: #151f2b;
+  color: var(--muted);
+  font-size: var(--fs-note);
+}
+
+.positive {
+  color: #a0e1ca;
+}
+
+/* The question before a move that changes more than the place. */
+.review {
+  display: grid;
+  gap: var(--spacing-sm);
+  width: min(30rem, 80vw);
+}
+
+.review :is(p, ul) {
+  margin: 0;
+}
+
+.review ul {
+  display: grid;
+  gap: var(--spacing-xs);
+  padding-inline-start: 1.2em;
+}
+
+.review p button {
+  display: inline;
+  min-height: 0;
+  padding: 0 4px;
+  color: var(--accent-text);
+  text-decoration: underline;
+}

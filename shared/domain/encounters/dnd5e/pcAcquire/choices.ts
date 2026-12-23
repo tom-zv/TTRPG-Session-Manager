@@ -4,13 +4,13 @@ import { PC_SKILL_ABILITIES } from "../pcSheet.js";
 import { pcHoldsExpertise, pcHoldsTraining, pcSaveOf, pcSkillOf, pcTrainingIdentity, pcTypedTraining } from "../pcTraining.js";
 import {
   backgroundCustomOf, CLASS_KINDS, isPcBuildOriginRef, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner, pcBuildOrigins,
-  pcOriginAt, selectionsOf,
+  pcOriginAt, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { autoPicked, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcBranchChoices, pcHeldElsewhere, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
+import { autoPicked, isPcPrintedPairChoice, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcBranchChoices, pcHeldElsewhere, pcChoiceReplacedByCustom, selectedBranches } from "./branches.js";
 import { PC_SPECIES_SPELLS, speciesLineage, speciesReplaced } from "./lineage.js";
 import { pcIgnoredIncreases } from "./originPackage.js";
 import { dragonmarkAbility, PC_INITIATE_ABILITY, PC_INVOCATION_ABILITY, pcDefaultPackage, pcFollowedAbilities, pcGivenCopy, pcInitiatePackages, spellOffered } from "./casting.js";
-import { pcFollowedPicks } from "./follows.js";
+import { pcFollowedPackages, pcFollowedPicks } from "./follows.js";
 import { hasGrantMark, PC_AWARD_MARK } from "./marks.js";
 
 // ─── Asked choices ────────────────────────────────────────────────────────────
@@ -116,7 +116,7 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   // A group's question comes first; then only the selected alternative's choices, less the picks it makes itself (14b).
   const selected = selectedBranches(option, context);
   const replaced = option.kind === "species" ? speciesReplaced(option, context) : undefined;
-  const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !replaced?.has(choice.key) && !(entry && choice.key === PC_INVOCATION_ABILITY)
+  const own = option.choices.filter(choice => inSelected(selected)(choice) && !autoPicked(choice) && !isPcPrintedPairChoice(option, choice) && !replaced?.has(choice.key) && !(entry && choice.key === PC_INVOCATION_ABILITY)
     && !(replaced?.has(PC_SPECIES_SPELLS) && (choice.kind === "spell" || isCastingAbilityChoice(choice))));
   // A character granted the named spell before the grant had packages, and holding it from nothing else, was granted
   // rightly: the question stays closed.
@@ -124,7 +124,7 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const fitting = pcGivenCopy(option, context.build, holder).length > 0 ? pcDefaultPackage(option, context.build, holder) : undefined;
   const settled = fitting && !fitting.substitute && !selected.has(fitting.groupId) ? fitting.key : undefined;
   // A catalog imported before expanded spell lists were dropped still holds them as typed "Choose spells".
-  const reached = [...pcBranchChoices(option), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
+  const reached = [...pcBranchChoices(option, [...context.selections ?? [], ...storedAnswers(option, context)]), ...own].filter(choice => !(choice.kind === "manual" && choice.key.includes("-expanded-"))
     && choice.key !== settled
     && !(custom && pcChoiceReplacedByCustom(option, choice, custom))
     && (choice.kind === "spell" ? spellOffered(option, choice, selected, context, limit) : choice.level === undefined || choice.level <= limit)
@@ -135,11 +135,15 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
   const ignored = pcIgnoredIncreases(option, context.build, context.options, marks);
   const packages = pcGrantedPackages(option, context);
   const followed = pcFollowedPicks(option, context.build, ownerFeature(context.build, owner)?.classId ?? context.classId);
+  const packaged = pcFollowedPackages(option, context.build, ownerFeature(context.build, owner)?.classId ?? context.classId);
   const settling = option.kind === "species" && awaitsLineage(option, context);
   return reached.filter(choice => !ignored?.choice(choice) && !(settling && "context" in choice && choice.context === "lineage")).map(choice => {
     if (choice.kind === "proficiency" && isPcBranchChoice(choice.key)) {
       const elsewhere = pcHeldElsewhere(option, choice.key.slice(PC_BRANCH_CHOICE.length), selected);
-      if (elsewhere.size > 0) choice = { ...choice, values: choice.values.filter(({ value }) => !elsewhere.has(value)) };
+      const held = selected.get(choice.key.slice(PC_BRANCH_CHOICE.length));
+      const reachedLevel = classLevel ?? context.characterLevel;
+      const offered = choice.values.filter(({ value, level }) => !elsewhere.has(value) && (level === undefined || level <= reachedLevel || value === held));
+      if (offered.length < choice.values.length) choice = { ...choice, values: offered };
     }
     if (packages && choice.kind === "proficiency" && isPcBranchChoice(choice.key)) {
       const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.key;
@@ -149,6 +153,11 @@ export function pcAcquireChoices(option: PcCatalogOptionDetail, context: PcAcqui
     if (target && "options" in choice) {
       const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.catalogId;
       return { ...choice, options: choice.options.filter(({ id }) => id === target.id || id === held) };
+    }
+    const alternative = packaged.get(choice.key);
+    if (alternative && choice.kind === "proficiency") {
+      const held = ownerFeature(context.build, owner)?.choices.find(answer => answer.key === choice.key)?.selections[0]?.key;
+      return { ...choice, values: choice.values.filter(({ value }) => value === alternative.key || value === held) };
     }
     if (choice.kind !== "ability") return choice;
     if (choice.key === PC_INITIATE_ABILITY) {

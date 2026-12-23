@@ -3,7 +3,7 @@ import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClassId, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { NERIS_IDS as N, emptyCaster, nerisVoss, reprojectSheet } from "../../testSupport/fixtures.js";
 import { renderSheet } from "../../testSupport/renderSheet.js";
@@ -12,7 +12,7 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { PcCatalogAdapterContext, type PcCatalogAdapter } from "../../catalogAdapter.js";
 import { catalogOption, createFakeCatalog, spellSummary } from "../../testSupport/catalogFixtures.js";
 import { ChoiceFields, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "../ChoiceFields.js";
-import { ChoiceChooser, type ChoiceChooserProps } from "./ChoiceChooser.js";
+import { ChoiceChooser, StopSpellPicksContext, type ChoiceChooserProps } from "./ChoiceChooser.js";
 
 beforeEach(installLayoutApis);
 
@@ -624,6 +624,41 @@ describe("assignment options", () => {
     return () => choicesFromDrafts([definition], latest).choices;
   };
 
+  test("a held option is read with the words and can still be chosen", async () => {
+    const user = userEvent.setup();
+    const saved = renderPicker(invocation, () => ({ status: "ready", retry: () => {},
+      data: { rows: [step, cloak], total: 2, limit: 100, offset: 0, unmetIds: [], unmetHidden: false, takenIds: [step.id] } }));
+    expect(screen.getByRole("checkbox", { name: step.name })).toHaveAccessibleDescription(/Already taken/);
+    expect(screen.getByRole("checkbox", { name: cloak.name })).not.toHaveAccessibleDescription(/Already taken/);
+    await user.click(screen.getByRole("checkbox", { name: step.name }));
+    expect(saved()[0].selections[0].catalogId).toBe(step.id);
+  });
+
+  test("the exchange line shows, and an optional rule's line only to a holder of its feature", () => {
+    const definition: PcCatalogChoice = { ...invocation, allowances: [{ text: "Printed swap." }, { text: "Optional swap.", feature: "Versatility" }] };
+    const holding = { ...emptyCaster.build, features: [{ id: "v", name: "Versatility", source: { name: "Versatility" }, category: "class", choices: [] }] } as unknown as PcBuild;
+    const { unmount } = renderWithProviders(<Harness definition={definition} build={emptyCaster.build} report={() => {}} />);
+    expect(screen.getByText("Printed swap.")).toBeVisible();
+    unmount();
+    renderWithProviders(<Harness definition={definition} build={holding} report={() => {}} />);
+    expect(screen.getByText("Printed swap. Optional swap.")).toBeVisible();
+  });
+
+  test("a list question names the level that opens a row, marks one taken elsewhere, and says so of a typed name", async () => {
+    const user = userEvent.setup();
+    const plans: PcCatalogChoice = { kind: "proficiency", key: "branch.plan-1", label: "Plan 1", count: 1,
+      values: Array.from({ length: 30 }, (_, index) => ({ value: `v${index}`, label: `Value ${index}`, level: index < 15 ? 2 : 6 })) };
+    const { unmount } = renderWithProviders(<Harness definition={plans} taken={new Set(["v20"])} report={() => {}} />);
+    await user.type(screen.getByRole("searchbox", { name: "Filter options by name" }), "value 20");
+    await user.click(screen.getByRole("button", { name: "Value 20 · Level 6+ · Already taken" }));
+    expect(screen.getByRole("button", { name: /^Value 20/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 1 chosen: Value 20");
+    unmount();
+    renderWithProviders(<Harness definition={{ kind: "manual", key: "plan-1-open", label: "The item", text: "Name the item." }} taken={new Set(["cast-off armor"])} report={() => {}} />);
+    await user.type(screen.getByRole("textbox", { name: "Name the item." }), "Cast-Off  Armor");
+    expect(screen.getByRole("status")).toHaveTextContent("Already taken");
+  });
+
   test("only typed search reveals unmet options, and a chosen one stays tagged and removable after clearing", async () => {
     const user = userEvent.setup();
     const saved = renderPicker(invocation, request => {
@@ -755,6 +790,53 @@ describe("a spell choice's filters", () => {
     expect(screen.getByRole("group", { name: /range of 10\+ feet/ })).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Eldritch Blast" }));
     expect(saved().choices[0].selections).toMatchObject([{ spellId: 201 }]);
+  });
+
+  // Spell Mastery (XPHB p. 167), on a Wizard who is also a Cleric.
+  describe("a choice from the spellbook", () => {
+    const WIZARD = "wizard" as PcClassId;
+    const level1 = (id: number, name: string, castingUnit: "action" | "reaction" = "action") => spellSummary(id, name, 1, ["Wizard"], { castingUnit });
+    const catalog = { spells: [level1(301, "Magic Missile"), level1(302, "Shield", "reaction"), level1(303, "Sleep"), level1(304, "Bless"), level1(305, "Thunderwave"), spellSummary(306, "Web", 2, ["Wizard"])] };
+    const mastery: PcCatalogChoice = { kind: "spell", key: "spell-mastery-1", label: "Mastery", count: 1, filter: { levels: [1], inSpellbook: true, castingUnit: "action" } };
+    const owner = catalogOption({ id: 50, kind: "classFeature", name: "Spell Mastery", source: "XPHB", origin: "imported", revision: 1,
+      parent: { id: 31, kind: "class", name: "Wizard", source: "XPHB", origin: "imported" } });
+    const book = (...ids: number[]) => ({
+      classes: [{ id: WIZARD, origin: { name: "Wizard", catalogId: 31 } }, { id: "cleric", origin: { name: "Cleric", catalogId: 32 } }], features: [],
+      spellSources: [
+        { id: "a", classId: WIZARD, origin: { name: "Wizard" }, spells: [...ids.map(spellId => ({ spellId, inSpellbook: true })), { spellId: 303 }] },
+        { id: "b", classId: "cleric", origin: { name: "Cleric" }, spells: [{ spellId: 304 }] },
+      ],
+    }) as unknown as PcBuild;
+
+    test("offers only fitting spells written in that class's book, though the character holds them", async () => {
+      const user = userEvent.setup();
+      // 399 is in the book but hidden from this reader, so the catalog does not send it.
+      const { saved } = renderChooser(mastery, { build: book(301, 302, 306, 399), heldSpells: [301, 302, 303, 304], owner, catalog });
+      expect(await offered()).toEqual(["Magic Missile"]);
+      await user.click(screen.getByRole("checkbox", { name: "Magic Missile" }));
+      expect(saved().choices[0].selections).toMatchObject([{ spellId: 301 }]);
+    });
+
+    test.each([["the Wizard", WIZARD, ["Magic Missile", "Thunderwave"]], ["another class", "cleric" as PcClassId, ["Magic Missile"]]])(
+      "takes the spells this level writes in the book of %s only where it is the choice's own", async (_, bookOf, expected) => {
+        const fake = createFakeCatalog(catalog);
+        renderWithProviders(
+          <PcCatalogAdapterContext.Provider value={fake.adapter}>
+            <StopSpellPicksContext.Provider value={{ ordinary: [305], free: [], bookOf }}>
+              <Harness definition={mastery} report={() => {}} build={book(301)} owner={owner} />
+            </StopSpellPicksContext.Provider>
+          </PcCatalogAdapterContext.Provider>,
+          { user: testUser() },
+        );
+        expect(await offered()).toEqual(expected);
+      });
+
+    test("says the book has nothing that fits, and stays open", async () => {
+      const { saved } = renderChooser(mastery, { build: book(302), owner, catalog });
+      expect(await screen.findByText("No spell in the spellbook fits yet.")).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(saved().choices).toEqual([]);
+    });
   });
 
   test("ownList offers the spells on the casting list of any of the character's classes", async () => {

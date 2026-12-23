@@ -879,6 +879,29 @@ describe("Casting from a protected grant", () => {
     expect(unavailable({ ["pact:caster" as PcPoolId]: 2 })).toBe("No slot left");
   });
 
+  test("a mastered 2014 spell says it needs preparing, and is cast at will once its book entry is prepared", async () => {
+    const user = userEvent.setup();
+    const fixture = pcCastingFixture("mastery");
+    const [source] = fixture.build.spellSources;
+    const entry = { id: "entry" as PcSpellId, name: "Shield", level: 1, spellId: 41, availability: "preparable" as const, inSpellbook: true };
+    const sheet = reprojectSheet(fixture, { build: { ...fixture.build, spellSources: [{ ...source, spells: [{ ...source.spells[0], spellId: 41 }, entry] }] } });
+    const { unmount } = renderSpells(sheet);
+    expect(screen.getByText("At will while prepared")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cast Shield" })).toBeNull();
+    unmount();
+
+    const ready = reprojectSheet(sheet, { play: { ...sheet.play, preparedSpellIds: [entry.id] } });
+    const { recorder } = renderSpells(ready);
+    expect(screen.queryByText("At will while prepared")).toBeNull();
+    for (const button of screen.getAllByRole("button", { name: "Cast Shield" })) {
+      await user.click(button);
+      const [first] = castChoices(screen.getByRole("dialog"));
+      if (/at will/i.test(first.textContent)) await user.click(first);
+      else await user.keyboard("{Escape}");
+    }
+    expect(recorder.runs).toEqual([expect.objectContaining({ kind: "cast", spellId: source.spells[0].id, payment: { kind: "atWill" } })]);
+  });
+
   test("a counter the player made manual pays for no granted spell, and the row says so", () => {
     const sheet = pcCastingFixture("monk");
     const manual = { ...sheet.build.pools[0], capacity: 3 };

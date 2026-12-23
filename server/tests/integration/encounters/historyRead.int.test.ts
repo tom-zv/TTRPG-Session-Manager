@@ -329,6 +329,16 @@ test("A hidden source cannot leak through paging or the blocker of a player's ow
   expect((await page(player.token)).runId).not.toBe(first.runId);
 });
 
+test("A temporary HP correction reads as one to the GM only, and as an HP change to a player who sees exact HP", async () => {
+  const { gm, player, act, page } = await setup();
+  await act(visibility("exact"), start);
+  await act({ type: "setTempHp", values: { targetId: 0, tempHp: 4 } });
+  await act({ type: "setTempHp", values: { targetId: 0, tempHp: 10, correction: true } });
+  const labels = async (token: string) => (await page(token)).entries.slice(0, 2).map(entry => entry.summary);
+  expect(await labels(gm.token)).toEqual(["Temporary HP corrected to 10", "Temporary HP 4"]);
+  expect(await labels(player.token)).toEqual(["HP updated", "Temporary HP 4"]);
+});
+
 test("A mixed action keeps the strictest visibility after removal and never publishes private board data", async () => {
   const { id, gm, player, act, page } = await setup();
   const state = (await snapshots.getSnapshot(id))!;

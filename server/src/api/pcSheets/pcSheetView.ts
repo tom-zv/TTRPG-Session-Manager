@@ -6,7 +6,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
-import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isPcOriginText, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -14,7 +14,8 @@ import { pcAsideOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
-import { readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { pcReplacedReferences } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
+import { readPcCatalogOption, readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
@@ -171,6 +172,27 @@ async function catalogStates(connection: PoolConnection, build: PcBuild | null, 
   }));
 }
 
+/**
+ * What a subclass the viewer cannot see leaves out of its class (`leftOutClassFeatures`): feature options the viewer can
+ * see on the class, never the subclass or its name. The save leaves the same ones out (`pcBuildResolver.acquire`).
+ */
+async function leftOutClassFeatures(
+  connection: PoolConnection, build: PcBuild | null, scope: LinkScope, viewer: PcSheetViewer,
+): Promise<PcSheet["leftOutClassFeatures"]> {
+  const read = (optionId: number, includeHidden: boolean) =>
+    readPcCatalogOption({ campaignId: viewer.campaignId, optionId, includeHidden }, connection);
+  const found: NonNullable<PcSheet["leftOutClassFeatures"]> = {};
+  for (const { id, origin, subclass } of build?.classes ?? []) {
+    if (origin.catalogId === undefined || subclass?.catalogId === undefined || scope.options.has(subclass.catalogId)) continue;
+    const hidden = await read(subclass.catalogId, true);
+    if (!hidden?.metadata.replacesClassFeatures) continue;
+    const klass = await read(origin.catalogId, viewer.isGm);
+    const ids = klass ? pcReplacedReferences(klass, hidden) : [];
+    if (ids.length) found[id] = ids;
+  }
+  return Object.keys(found).length ? found : undefined;
+}
+
 export function redactSelection(selection: PcFeatureChoiceSelection, scope: LinkScope): PcFeatureChoiceSelection {
   const redacted = { ...selection };
   if (redacted.catalogId !== undefined && !scope.options.has(redacted.catalogId)) delete redacted.catalogId;
@@ -265,17 +287,19 @@ export async function project(
     const resolve = pcSpellRights(row.build);
     const rights = new Map(row.build.spellSources.flatMap(source => source.spells.flatMap(spell =>
       spell.binding ? [[spell.id, resolve(source, spell, spell.binding)] as const] : [])));
-    sheet.calculated.spells = sheet.calculated.spells.map(spell => {
+    sheet.calculated.spells = pcFollowPreparation(sheet.calculated.spells.map(spell => {
       const granted = rights.get(spell.id);
-      // Bound awards are always prepared (or learned cantrips) while eligible.
+      // Bound awards are always prepared (or learned cantrips) while eligible, but those that follow the spell's own preparation.
       return granted ? { ...spell, eligible: true, prepared: true, rights: granted } : spell;
-    });
+    }), row.build);
   }
   const states = await catalogStates(connection, row.build, scope);
+  const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
   return {
     ...sheet,
     ...(scope.options.size ? { featureCatalog: Object.fromEntries(scope.options) } : {}),
     ...(states ? { catalogStates: states } : {}),
+    ...(leftOut ? { leftOutClassFeatures: leftOut } : {}),
   };
 }
 

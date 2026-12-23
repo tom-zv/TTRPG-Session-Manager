@@ -108,26 +108,9 @@
   min-height: 0;
 }
 
-.selection:not([hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--spacing-xs);
-  gap: var(--spacing-xs);
-  font-size: var(--fs-sm);
-  max-height: 25dvh;
-  overflow: auto;
-}
-
 .rows [data-entity-instance-id]:has(> [role="checkbox"]) {
   user-select: none;
   -webkit-touch-callout: none;
-}
-
-.rows [data-checked] {
-  border-color: var(--selected-border);
-  background: var(--selected-bg);
 }
 
 /* The shared Dialog owns the backdrop, Escape, focus trap and return to the row. */
@@ -284,7 +267,6 @@
 }
 
 .drawer button,
-.selection button,
 .strip button {
   min-height: var(--control-h-lg);
 }
@@ -357,6 +339,11 @@ nav:has(+ .workspace) > div {
 
 .drawer :global(.dialog-header) h2 {
   font: 600 19px var(--enc-serif);
+}
+
+/* 07-player-board #actions: an open action is named in place of its combatant. */
+.drawer:has([data-titled]) :global(.dialog-header) h2 {
+  font: 600 20px var(--enc-serif);
 }
 
 .drawer:global(.dialog-container) {

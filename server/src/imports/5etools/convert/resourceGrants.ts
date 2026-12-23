@@ -1,4 +1,4 @@
-import type { PcCatalogDice, PcCatalogMetadata, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogDice, PcCatalogMetadata, PcCatalogPoolRule, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_ARMOR_FORMULAS } from "shared/domain/encounters/dnd5e/pcVitals.js";
@@ -320,13 +320,32 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   // XPHB and TCE: one shared rescue per Long Rest, whoever is saved.
   "optionalFeature:gift of the protectors|xphb": [use("gift-of-the-protectors", "Gift of the Protectors")],
   "optionalFeature:gift of the protectors|tce": [use("gift-of-the-protectors", "Gift of the Protectors")],
+  // AU p. 32: the pool rule gives it the raised score's modifier.
+  "feat:spell subterfuge|au": [use("spell-subterfuge", "Spell Subterfuge", { kind: "formula", by: "proficiency", factor: 0 })],
+  // XGE p. 42.
+  "subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge": [use("ethereal-step", "Ethereal Step", once, shortOrLong)],
+  // WoW p. 85: no rest gives the use back by itself.
+  "feat:arathi heritage|wow": [use("lethargy-resilience", "Lethargy Resilience (back after 1d4 Long Rests)", once,
+    [{ on: "manual", kind: "manual", description: "Restore it by hand after 1d4 Long Rests." }])],
+  // BGG p. 19: a Strike taken on its own keeps the parent feat's counter. A sheet that took it through the parent has that one.
+  ...Object.fromEntries(["cloud", "fire", "frost", "hill", "stone", "storm"].map(giant =>
+    [`feat:strike of the giants; ${giant}|bgg`, [use("strike-of-the-giants", "Strike of the Giants", proficiency)]])),
   // XPHB: Quick Ritual, one Ritual spell at its normal casting time.
   "feat:ritual caster|xphb": [use("quick-ritual", "Quick Ritual")],
+};
+
+// EFA pp. 43-44 and AU p. 32: what a later feat changes on a counter. The counter stays the earlier feat's.
+const POOL_RULES: Readonly<Record<string, PcCatalogPoolRule[]>> = {
+  "feat:greater aberrant mark|efa": [{ resourceKey: "aberrant-fortitude", shortRest: true }],
+  "feat:greater mark of healing|efa": [{ spell: "Cure Wounds", of: { name: "Mark of Healing", book: "EFA" }, uses: "proficiency" }],
+  // The modifier of the score this feat raised, whichever it is now.
+  "feat:spell subterfuge|au": [{ resourceKey: "spell-subterfuge", uses: { abilityOf: "ability-1" } }],
 };
 
 /** Only the reviewed printing owns a counter. Repeated lineage text and later upgrades grant nothing. */
 export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries: unknown, unsupported: (message: string) => void): void {
   if (Object.hasOwn(REVIEWED_USES, key)) metadata.resources = REVIEWED_USES[key].map(entry => ({ ...entry, recovery: entry.recovery.map(rule => ({ ...rule })) }));
+  if (Object.hasOwn(POOL_RULES, key)) metadata.poolRules = structuredClone(POOL_RULES[key]);
   switch (key) {
     case "class:wizard|phb":
     case "class:wizard|xphb":
@@ -358,6 +377,11 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       break;
     case "classFeature:flexible casting|sorcerer|phb|2|phb":
       metadata.slotConversion = { resourceKey: "sorcery-points", slot: "create", costs: slotCosts([2], [3], [5], [6], [7]) };
+      break;
+    // UA Mystic p. 8, Arcane Dabbler: a slot for 2, 3, 5, 6 or 7 psi points, under the psi limit (5 at Mystic 5, 6 at 7,
+    // 7 at 9, from the class table), until it is used or a Long Rest ends.
+    case "subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass":
+      metadata.slotConversion = { resourceKey: "psi-points", slot: "create", costs: slotCosts([2], [3], [5], [6, 7], [7, 9]) };
       break;
     // AU p. 12: Focus brings back an expended slot, never an extra one. When it may stays in the text.
     case "subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au":
@@ -418,7 +442,8 @@ export function resourceGrants(key: string, metadata: PcCatalogMetadata, entries
       break;
     // WoW p. 44: Wisdom modifier plus half the Monk level in dice, in a beverage brewed anew on each rest.
     case "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow":
-      metadata.resources = [{
+      // One beverage a rest, whichever of the three it is.
+      metadata.resources = [use("mystic-brew", "Mystic Brew", once, shortOrLong), {
         ...counter("refreshing-dip", "Refreshing Dip Dice", { kind: "formula", by: "classLevel", factor: 0.5, ability: "wis" }),
         recovery: shortOrLong,
       }];
@@ -500,6 +525,7 @@ export const FEATURE_DICE_COLUMNS: Readonly<Record<string, { owner: string; colu
   "classFeature:uncanny metabolism|monk|xphb|2|xphb": { owner: "class:monk|xphb", column: "Martial Arts" },
   // class/class-rogue.json Rogue|XPHB, column Sneak Attack: 1d6 at 1, one more d6 every odd level to 10d6 at 19.
   "classFeature:sneak attack|rogue|xphb|1|xphb": { owner: "class:rogue|xphb", column: "Sneak Attack" },
+  "classFeature:sneak attack|rogue|phb|1|phb": { owner: "class:rogue|phb", column: "Sneak Attack" },
 };
 
 /**

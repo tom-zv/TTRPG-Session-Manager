@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { useEscapeWithin } from "src/pages/EncounterManager/hooks/useEscapeWithin.js";
 import styles from "./DnD5eEntityRow.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 type InlineConfirmProps = {
   /** Short question shown before the buttons, e.g. "Remove?". */
@@ -26,6 +27,7 @@ export const InlineConfirm: React.FC<InlineConfirmProps> = ({
   onCancel,
   className,
 }) => {
+  const held = useBoardHeld();
   const groupRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEscapeWithin(groupRef, onCancel);
@@ -45,6 +47,7 @@ export const InlineConfirm: React.FC<InlineConfirmProps> = ({
       <button
         type="button"
         className={`${styles.confirmButton} ${styles.confirmYes}`}
+        disabled={held}
         onClick={(event) => {
           event.stopPropagation();
           onConfirm();

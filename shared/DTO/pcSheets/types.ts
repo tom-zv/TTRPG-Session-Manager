@@ -159,14 +159,21 @@ export interface PcItemSpellSource {
   spells: PcItemSpell[];
 }
 
+export interface PcGrantedBonus {
+  source: string;
+  amount: number;
+}
+
 export interface PcCalculatedModifier {
   ability: PcAbility;
   abilityModifier: number;
   rank: PcRank;
   proficiency: number;
   adjustment: number;
-  /** A fixed bonus an accepted owner grants, such as the 2014 Alert's +5 to initiative (08). Included in `derived`. */
+  /** What accepted owners add, such as the 2014 Alert's +5 to initiative or an aura's bonus. Included in `derived`. */
   granted?: number;
+  /** The parts of `granted` that name their owner. */
+  grantedBy?: PcGrantedBonus[];
   /** Included in `derived`. */
   items?: PcItemBonus[];
   conditional: PcConditionalBonus[];
@@ -621,7 +628,7 @@ export interface PcCalculatedSheet {
   /** Attacks one Attack action gives with any weapon, 1 without a feature that says more. */
   attacksPerAction: number;
   /** Only with a feature that gives the pact weapon its own number. `attackId`: the marked attack, while it can be made. */
-  pactWeapon?: { attacks: number; attackId?: PcAttackId };
+  pactWeapon?: { attacks?: number; attackId?: PcAttackId };
   itemModifiers: PcItemModifier[];
   itemSpells: PcItemSpellSource[];
   /** The stat block's speeds and defenses with those of items. The stat block itself never holds item effects on them. */
@@ -734,6 +741,11 @@ export interface PcSheet {
    * is hidden or outside the campaign reads as `current` where the viewer cannot see it.
    */
   catalogStates?: Partial<Record<PcOriginRef, PcCatalogState>>;
+  /**
+   * Per class, the feature options it does not give while a subclass the viewer cannot see is held (that subclass's
+   * `replacesClassFeatures`). Computed on each read, only of options the viewer can see.
+   */
+  leftOutClassFeatures?: Partial<Record<PcClassId, PcCatalogOptionId[]>>;
   /** Only in the answer to `refreshOrigin`: the choices that no longer fit and were dropped, and what a lineage took from its species. */
   refreshIssues?: PcFieldIssue[];
 }

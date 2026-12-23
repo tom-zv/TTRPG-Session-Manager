@@ -94,7 +94,18 @@ async function runningAmbush() {
   expect(await join(observerSocket, ambush)).toMatchObject({ success: true });
   // Instance IDs follow the order of addition.
   const ids = { bram: 0, cora: 1, goblin: 2, lurker: 3 };
-  return { agent, gm, player, other, campaign, ambush, goblin, server, gmSocket, playerSocket, observerSocket, ids };
+  /** The GM ends the turn that is on, with the controllers its members have now. */
+  const endTurn = async () => {
+    const board = await stored(ambush);
+    const templates = currentSlot(rosterState(board))!.memberIds.map(id => board.entityStates.find(member => member.instanceId === id)!.templateId);
+    const batch = (await asToken(agent.post("/api/dnd5e/entities/batch"), gm.token).send({ entityIds: templates }).expect(200)).body as { entities: DnD5eEntityDetails[] };
+    const controllers = templates.map(id => {
+      const details = batch.entities.find(entity => entity.templateId === id)!;
+      return { controllerUserIds: [...details.controllerUserIds ?? []].sort((a, b) => a - b), controllerRevision: details.controllerRevision ?? 0 };
+    });
+    return send(gmSocket, ambush, turnRequest(board, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, controllers), board.version);
+  };
+  return { agent, gm, player, other, campaign, ambush, goblin, server, gmSocket, playerSocket, observerSocket, ids, endTurn };
 }
 
 test("a player damages and heals other visible targets, runs only their own character, and is refused everything else", async () => {
@@ -283,12 +294,12 @@ test("one Add party request adds a large current party and respects campaign and
 test("buried targets and a player with only buried or hidden combatants must wait for the GM to restore a combatant", async () => {
   const { ambush, gmSocket, playerSocket, ids } = await runningAmbush();
   const amount = { amount: 1 };
-  expect(await send(gmSocket, ambush, { type: "moveToGrave", values: { targetId: ids.goblin } })).toEqual({ success: true });
+  expect(await send(gmSocket, ambush, { type: "moveToGrave", values: { targetId: ids.goblin } }, (await stored(ambush)).version)).toEqual({ success: true });
   for (const type of ["damage", "heal"] as const) {
     expect(await send(playerSocket, ambush, { type, values: { ...amount, targetId: ids.goblin } }))
       .toEqual({ success: false, error: `Not authorized to perform event: ${type}` });
   }
-  expect(await send(gmSocket, ambush, { type: "moveToGrave", values: { targetId: ids.bram } })).toEqual({ success: true });
+  expect(await send(gmSocket, ambush, { type: "moveToGrave", values: { targetId: ids.bram } }, (await stored(ambush)).version)).toEqual({ success: true });
   const before = await stored(ambush);
   for (const event of [
     { type: "damage", values: { ...amount, targetId: ids.cora } },
@@ -301,7 +312,7 @@ test("buried targets and a player with only buried or hidden combatants must wai
     expect(await send(playerSocket, ambush, event)).toEqual({ success: false, error: `Not authorized to perform event: ${event.type}` });
   }
   expect(await stored(ambush)).toEqual(before);
-  expect(await send(gmSocket, ambush, { type: "restoreFromGrave", values: { targetId: ids.bram, hp: 10 } })).toEqual({ success: true });
+  expect(await send(gmSocket, ambush, { type: "restoreFromGrave", values: { targetId: ids.bram, hp: 10 } }, before.version)).toEqual({ success: true });
   expect(await send(playerSocket, ambush, { type: "damage", values: { ...amount, targetId: ids.cora } })).toEqual({ success: true });
 });
 
@@ -509,7 +520,7 @@ test("A player settles a save on their own character and removes an effect from 
 });
 
 test("a manual reaction mark follows the board's authority, persists for a joiner, and only a member's own turn start refreshes it", async () => {
-  const { agent, gm, ambush, gmSocket, playerSocket, observerSocket, server, ids } = await runningAmbush();
+  const { gm, ambush, gmSocket, playerSocket, observerSocket, server, ids, endTurn } = await runningAmbush();
   const mark = (targetId: number, used = true): DnD5eEncounterEvent => ({ type: "setReactionUsed", values: { targetId, used } });
   // A mark names the board version its sender saw. Anything older is refused.
   const markNow = async (socket: Socket, target: number, used = true) =>
@@ -550,16 +561,6 @@ test("a manual reaction mark follows the board's authority, persists for a joine
   expect((await joined()).entityStates.map(member => member.reactionUsed)).toEqual([true, true, true, true]);
 
   // Ending a turn refreshes only the members whose turn begins: Cora, then the goblin, then the lurker, then Bram.
-  const endTurn = async () => {
-    const board = await stored(ambush);
-    const templates = currentSlot(rosterState(board))!.memberIds.map(id => board.entityStates.find(member => member.instanceId === id)!.templateId);
-    const batch = (await asToken(agent.post("/api/dnd5e/entities/batch"), gm.token).send({ entityIds: templates }).expect(200)).body as { entities: DnD5eEntityDetails[] };
-    const controllers = templates.map(id => {
-      const details = batch.entities.find(entity => entity.templateId === id)!;
-      return { controllerUserIds: [...details.controllerUserIds ?? []].sort((a, b) => a - b), controllerRevision: details.controllerRevision ?? 0 };
-    });
-    return send(gmSocket, ambush, turnRequest(board, (await actionModel.currentRun(ambush, dnd5ePool))!.runId, controllers), board.version);
-  };
   for (const expected of [[true, false, true, true], [true, false, false, true], [true, false, false, false], [false, false, false, false]]) {
     expect(await endTurn()).toEqual({ success: true });
     expect(await flags()).toEqual(expected);
@@ -589,4 +590,32 @@ test("a manual reaction mark follows the board's authority, persists for a joine
       .toMatchObject({ success: false });
   }
   expect(await stored(ambush)).toEqual(final);
+});
+
+test("1556 · a heal stops at the maximum, a hit lands off the player's turn, and a refused batch changes nothing", async () => {
+  const { ambush, gmSocket, playerSocket, ids, endTurn } = await runningAmbush();
+  const source = { kind: "combatant", instanceId: ids.bram } as const;
+  const batch = (events: DnD5eEncounterEvent[], baseVersion: number) =>
+    emitWithAck(playerSocket, "encounter:request", { encounterId: ambush, requestId: randomUUID(), requestedEvents: events, baseVersion }) as Promise<Ack>;
+  const acting = async () => currentSlot(rosterState(await stored(ambush)))!.memberIds;
+  expect(await acting()).toEqual([ids.bram]);
+  expect(await endTurn()).toEqual({ success: true });
+  expect(await acting()).toEqual([ids.cora]);
+
+  const version = async () => (await stored(ambush)).version;
+  const each = (type: "damage" | "heal", amount: number, ...targets: number[]) =>
+    targets.map((targetId): DnD5eEncounterEvent => ({ type, values: { targetId, amount, source } }));
+  expect(await batch(each("damage", 6, ids.cora, ids.goblin), await version())).toEqual({ success: true });
+  expect(await hpOf(ambush)).toEqual([20, 14, 14, 20]);
+  expect(await batch(each("heal", 50, ids.bram, ids.cora), await version())).toEqual({ success: true });
+  expect(await hpOf(ambush)).toEqual([20, 20, 14, 20]);
+
+  // One target hidden after the player chose them takes the whole submission down with it.
+  const opened = await version();
+  expect(await send(gmSocket, ambush, { type: "setHidden", values: { targetId: ids.goblin, hidden: true } })).toEqual({ success: true });
+  const before = await stored(ambush);
+  const refusal = await batch(each("damage", 3, ids.cora, ids.goblin), opened);
+  expect(refusal.success).toBe(false);
+  expect(refusal.error).not.toMatch(/Goblin/);
+  expect(await stored(ambush)).toEqual(before);
 });

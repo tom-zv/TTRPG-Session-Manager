@@ -12,6 +12,7 @@ import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import type { PcPrerequisiteBranch, PcPrerequisiteClause } from "shared/domain/encounters/dnd5e/pcPrerequisites.js";
 import { PC_COIN_VALUES, PC_SAVE_DC_ABILITY } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { PC_NAMED_FORM_SEPARATOR } from "shared/domain/encounters/dnd5e/pcRepeats.js";
 import { PC_INITIATE_ABILITY, PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { PC_SPECIES_SPELLS, pcResourceGrant } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { ABILITY_NAMES, SIZE_NAMES } from "./constants.js";
@@ -25,15 +26,19 @@ import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntry, renderEntryBl
 import { otherLanguage, parseWeaponFilter, resolvedItemFiles, weaponPools, weaponsMatching, type WeaponPools } from "./trainingGrants.js";
 import { pcFixedIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
-import { attacksByLevel, FEATURE_BENEFITS, type FeaturePick, type FixedTraining, type PickPool, type SavedQuestion } from "./featureBenefits.js";
+import { attacksByLevel, FEATURE_BENEFITS, PACKAGE_RESISTANCES, type FeaturePick, type FixedTraining, type PickPool, type SavedQuestion } from "./featureBenefits.js";
 import {
   applyClassRecovery, consumption, diceColumn, FEATURE_DICE_COLUMNS, resourceGrants, reviewedCost, vitalGrants, withPrintedClassPool,
 } from "./resourceGrants.js";
+import { ROLL_BONUSES } from "./rollBonuses.js";
+import { featureValueGrants } from "./featureValues.js";
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
+import { armorModels, optionalReplacements, subclassReplacements, worldSkipped, type PairLookup } from "./classPairs.js";
 import { printedUses } from "./printedUses.js";
 import { rageDamageEntries } from "./rageDamage.js";
-import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, spellSlots, writesInBook } from "./spellPayments.js";
+import { AT_WILL, castsAtWill, ownPrintedSpells, reviewedAdditions, reviewedPayments, reviewedSpellbookPicks, spellSlots, writesInBook } from "./spellPayments.js";
 import { bonusDisciplines, PSIONIC_FAMILIES, psionicOption, psionicProgressions } from "./psionics.js";
+import { applyChoiceRules } from "./choiceRules.js";
 import { SPELL_CHANGES } from "./spellChanges.js";
 import { invocationCondition, reviewedSpellFilter, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
@@ -156,7 +161,7 @@ const integer = (value: unknown, min = 1, max = 255): number | undefined =>
 const compact = (value: string): string => value.trim().replace(/\s+/g, " ").toLowerCase();
 const keyOf = (kind: PcCatalogKind, ...parts: Array<string | number>): string =>
   `${kind}:${parts.map(part => compact(String(part)).replace(/%/g, "%25").replace(/\|/g, "%7C")).join("|")}`;
-const displayName = (value: string): string => value.replace(/;\s*/g, " – ");
+const displayName = (value: string): string => value.replace(/;\s*/g, PC_NAMED_FORM_SEPARATOR);
 /** The words a title leaves in lower case ("Strike of the Giants"), which `titleCase` capitalises. */
 const SMALL_WORDS = /(?<= )(?:A|An|And|For|In|Of|On|Or|The|To)(?= )/g;
 const titleLabel = (value: string): string => titleCase(value).replace(/(['’])S\b/g, "$1s");
@@ -1075,6 +1080,11 @@ const TOOL_POOLS = { anyArtisansTool: "artisan's tools", anyGamingSet: "gaming s
 function pickValues(pool: PickPool, context: NormalizeContext): PcCatalogValue[] {
   if (pool === "anySkill") return skills.map(skill => typedSkill(skill));
   if (typeof pool === "object") {
+    if ("weapons" in pool) {
+      const listed = (poolFor("weapon", "any", context) ?? []).filter(value => pool.weapons.includes(value.label));
+      if (listed.length !== pool.weapons.length) context.unsupported("The one-handed melee weapons of this edition are not all listed.");
+      return listed;
+    }
     if ("languages" in pool) return pool.languages.map(label => ({ category: "language", value: `language:${pcTrainingKey(label)}`, label }));
     if ("resistances" in pool) return pool.resistances.map(type => ({ category: "resistances", value: `resistances:${type}`, label: titleCase(type) }));
     return "skills" in pool ? pool.skills.map(skill => typedSkill(skill))
@@ -1127,7 +1137,7 @@ function featureBenefits(context: NormalizeContext): void {
       .map(value => ({ ...value, eligibility: "untrained" as const }));
     if (values.length) choices.push({ kind: "proficiency", key, label, count: 1, substituteFor: grantId, values });
   }
-  for (const question of benefit.saved ?? []) savedQuestion(question, benefit.fixed ?? [], context);
+  for (const question of benefit.saved ?? []) savedQuestion(question, benefit.fixed ?? [], context, benefit.uses ?? []);
   for (const pick of benefit.picks ?? []) {
     const choice = reviewedPick(pick, own, context);
     if (!choice) continue;
@@ -1142,6 +1152,7 @@ function featureBenefits(context: NormalizeContext): void {
   }
   if (benefit.uses) (metadata.resources ??= []).push(...benefit.uses.map(entry => ({ ...entry })));
   if (benefit.armorBonus) metadata.armorBonus = { ...benefit.armorBonus };
+  if (benefit.attackBonus) metadata.attackBonus = { ...benefit.attackBonus };
   if (benefit.unarmedBranches) metadata.unarmedBranches = { ...benefit.unarmedBranches };
   for (const key of benefit.expertisePicks ?? []) {
     const choice = choices.find(entry => entry.key === key);
@@ -1174,24 +1185,50 @@ function featureBenefits(context: NormalizeContext): void {
 }
 
 /** A question the text asks, as a group whose answer gives what the sheet can calculate (`SavedQuestion`). */
-function savedQuestion({ id: groupId, label, distinct, level, except, alternatives }: SavedQuestion, fixed: readonly FixedTraining[], context: NormalizeContext): void {
+function savedQuestion(
+  { id: groupId, label, distinct, level, except, unless, list, alternatives }: SavedQuestion, fixed: readonly FixedTraining[], context: NormalizeContext,
+  uses: readonly PcCatalogResource[],
+): void {
   const { metadata, choices } = context.row.content;
   const listed = alternatives.map(entry => typeof entry === "string" ? { label: entry } : entry)
     .map(entry => ({ ...entry, id: entry.id ?? pcTrainingKey(entry.label) }));
-  (metadata.groups ??= []).push({ id: groupId, label, ...(distinct ? { distinct } : {}), ...(level ? { level } : {}), ...(except ? { except } : {}), alternatives: listed.map(({ id, label: name, conditionNote: _note, ...gives }) => ({
-    id, label: name, ...(fixed.length || Object.keys(gives).length ? {} : { textOnly: true as const }),
+  (metadata.groups ??= []).push({ id: groupId, label, ...(distinct ? { distinct } : {}), ...(level ? { level } : {}), ...(except ? { except } : {}), ...(unless ? { unless } : {}), ...(list ? { list } : {}), alternatives: listed.map(({ id, label: name, conditionNote: _note, level: opens, ...gives }) => ({
+    id, label: name, ...(fixed.length || Object.keys(gives).length || uses.some(({ branch }) => branch?.groupId === groupId && branch.alternativeId === id)
+      ? {} : { textOnly: true as const }), ...(opens ? { level: opens } : {}),
   })) });
-  for (const { id, label: name, resistance, conditionNote, sense, walking, typed, picks } of listed) {
+  for (const { id, label: name, resistance, conditionNote, sense, walking, casting, typed, typedLabel, picks, save, saveSwap, speed } of listed) {
     const branch = { groupId, alternativeId: id };
+    if (casting) {
+      // A spell package of this answer that only widens the class's own list (TCE's Spellcaster Sidekick has none).
+      const spellGroup = `${groupId}-${id}`;
+      (metadata.spellGroups ??= []).push({ id: spellGroup, label: name, branch });
+      (metadata.spellLists ??= []).push({ groupId: spellGroup, classes: [...casting.classes] });
+      if (metadata.spellcasting) (metadata.spellcasting.abilityBranches ??= []).push({ ability: casting.ability, branch });
+      else context.unsupported("A role's casting ability needs a class that casts.");
+    }
     for (const { kind, value, label: training } of fixed) (metadata.proficiencies ??= []).push({ kind, value, label: training, branch });
-    if (resistance) (metadata.defenses ??= []).push({ category: "resistances", value: resistance, branch, ...(conditionNote ? { conditionNote } : {}) });
-    if (sense) (metadata.senseEffects ??= []).push({ ...sense, grantId: `${sense.sense}-${sense.mode}`, branch });
+    for (const value of [resistance ?? []].flat()) {
+      (metadata.defenses ??= []).push({ category: "resistances", value, branch, ...(conditionNote ? { conditionNote } : {}) });
+    }
+    if (save) (metadata.proficiencies ??= []).push({ kind: "save", value: save, label: ABILITY_NAMES[save], branch });
+    if (saveSwap) (metadata.saveSwaps ??= []).push({ ...saveSwap, branch });
+    if (speed) {
+      // One bonus, held by whichever alternative names it.
+      (metadata.speedBonus ??= { amount: speed, modes: ["walk"], branches: [] }).branches!.push(branch);
+    }
+    if (sense) {
+      // Grant IDs are distinct within an option: a sense two questions offer names its question the second time.
+      const plain = `${sense.sense}-${sense.mode}`;
+      const taken = metadata.senseEffects?.some(entry => entry.grantId === plain && entry.branch?.groupId !== groupId);
+      const repeated = metadata.senseEffects?.some(entry => entry.grantId === plain && entry.branch?.groupId === groupId);
+      (metadata.senseEffects ??= []).push({ ...sense, grantId: taken || repeated ? `${plain}-${branch.groupId}-${branch.alternativeId}` : plain, branch });
+    }
     if (walking) (metadata.walkingSpeeds ??= []).push({ mode: walking, branch });
     for (const pick of picks ?? []) {
       const choice = reviewedPick(pick, new Set(), context);
       if (choice) choices.push({ ...choice, branch });
     }
-    if (typed) choices.push({ kind: "manual", key: `${groupId}-${branch.alternativeId}`, label: name, text: typed, branch });
+    if (typed) choices.push({ kind: "manual", key: `${groupId}-${branch.alternativeId}`, label: typedLabel ?? name, text: typed, branch });
   }
 }
 
@@ -1289,6 +1326,16 @@ function normalizeDefenses(raw: UpstreamRecord, { row, unsupported }: NormalizeC
   if (defenses.length) metadata.defenses = defenses;
 }
 
+/** `PACKAGE_RESISTANCES`, each on the answer of the package the record was converted to. */
+function applyPackageResistances({ key, content: { metadata } }: PcCatalogImportRow): void {
+  if (!Object.hasOwn(PACKAGE_RESISTANCES, key)) return;
+  const { level, byPackage } = PACKAGE_RESISTANCES[key];
+  for (const { branch, id } of metadata.spellGroups ?? []) {
+    const value = branch && byPackage[id.replace("spells-named-", "")];
+    if (value) (metadata.defenses ??= []).push({ category: "resistances", value, level, branch, grantId: `resistances-${value}` });
+  }
+}
+
 /**
  * Reviewed rules a sheet calculates (08), by catalog key. Initiative: proficiency from XPHB Alert and Harengon (both
  * printings), +5 from the 2014 Alert. Jack of All Trades: skills only in XPHB, skills and initiative in the 2014 printing.
@@ -1356,6 +1403,8 @@ function bonusSpeedTable(raw: UpstreamRecord): number[] | undefined {
 function calculatedEffects({ row, unsupported }: NormalizeContext, raw: UpstreamRecord): void {
   const { metadata } = row.content;
   Object.assign(metadata, CALCULATED_EFFECTS[row.key]);
+  const rollBonuses = ROLL_BONUSES[row.key];
+  if (rollBonuses) metadata.rollBonuses = structuredClone([...rollBonuses]);
   const increases = FEATURE_INCREASES[row.key];
   if (increases) metadata.abilityIncreases = increases.abilities.map(ability => ({ ability, amount: increases.amount, ceiling: increases.ceiling }));
   if (row.kind !== "class" || !UNARMORED_MOVEMENT_CLASSES.has(row.key)) return;
@@ -1471,6 +1520,14 @@ const INCREASED_ABILITY = /\bspellcasting ability\b[^.]*\bis the ability increas
 const FOLLOWED_ANSWERS: ReadonlyArray<{ answer: string; followers: readonly string[] }> = [{
   answer: "Storm Aura|Barbarian|PHB|Storm Herald|XGE|3|XGE",
   followers: ["Storm Soul|Barbarian|PHB|Storm Herald|XGE|6|XGE", "Raging Storm|Barbarian|PHB|Storm Herald|XGE|14|XGE"],
+}, {
+  // Perfected Armor follows the model answered at Armor Model, in each edition.
+  answer: "Armor Model|Artificer|EFA|Armorer|EFA|3|EFA", followers: ["Perfected Armor|Artificer|EFA|Armorer|EFA|15|EFA"],
+}, {
+  answer: "Armor Model|Artificer|TCE|Armorer|TCE|3|TCE", followers: ["Perfected Armor|Artificer|TCE|Armorer|TCE|15|TCE"],
+}, {
+  // Lunar Empowerment's benefit is the one of the phase answered at Lunar Embodiment.
+  answer: "Lunar Embodiment|Sorcerer|PHB|Lunar|DSotDQ|1|DSotDQ", followers: ["Lunar Empowerment|Sorcerer|PHB|Lunar|DSotDQ|14|DSotDQ"],
 }];
 
 /** TCE p79: "Your spellcasting ability for the invocation is Intelligence, Wisdom, or Charisma". One the class gives never asks. */
@@ -1546,7 +1603,8 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   const { row, unsupported } = context;
   const listed = records(raw.additionalSpells);
   const own = listed.length ? [] : ownPrintedSpells(row.key);
-  const groups: UpstreamRecord[] = own.length ? [{ ability: own[0].ability }] : listed;
+  const picks = listed.length ? [] : reviewedSpellbookPicks(row.key);
+  const groups: UpstreamRecord[] = own.length || picks.length ? [{ ability: own[0]?.ability }] : listed;
   if (INVOCATIONS_WITH_DC.has(row.key)) row.content.choices.push({ ...INVOCATION_ABILITY });
   if (!groups.length) return;
   const packages = spellPackages(raw, groups, context);
@@ -1650,6 +1708,9 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
       if (added) suggestions.push({ ...added, group: groupName, level, mode: terms ? "innate" : "known", spellGrant });
     }
   });
+  for (const { terms, withSlot, ...pick } of picks) {
+    row.content.choices.push({ kind: "spell", ...pick, spellGrant: { groupId: packages[0].id, terms, withSlot, levelBasis: basis } });
+  }
   if (suggestions.length) row.content.metadata.spellSuggestions = uniqueBy(suggestions, value => JSON.stringify(value));
   if (row.kind === "subclass" && raw.className === "Wizard" && (raw.source === "PHB" || raw.source === "XPHB")) substituteCantrip(row.content, "minor illusion");
 }
@@ -2492,6 +2553,11 @@ function repeatedGrants(ownerKey: string, entries: unknown[], index: Map<string,
   return skipped;
 }
 
+const pairLookup = (index: ReadonlyMap<string, InputRow>, kept?: ReadonlyMap<string, unknown>): PairLookup => key => {
+  const input = !kept || kept.has(key) ? index.get(key) : undefined;
+  return input && { name: input.identity.name, source: input.identity.source, raw: input.normalized };
+};
+
 function normalizeRow(
   input: InputRow, index: Map<string, InputRow>, variants: InputRow[], plan: PcCatalogImportPlan, pools: TrainingPools,
   optionLists?: Map<string, FeatureList[]>, awards: CatalogAwards = NO_AWARDS,
@@ -2551,8 +2617,12 @@ function normalizeRow(
   if (progressionKind) {
     const entries = asArray(raw[`${progressionKind}s`]);
     const repeated = repeatedGrants(row.key, entries, index, context.unsupported);
+    const replaced = row.kind !== "class" ? new Set<number>() : worldSkipped(row.source, entries.map(entry => {
+      const uid = isRecord(entry) ? entry.classFeature : entry;
+      return typeof uid === "string" ? decodeUid("classFeature", uid)?.key : undefined;
+    }), pairLookup(index));
     for (const [position, entry] of entries.entries()) {
-      if (repeated.has(position)) continue;
+      if (repeated.has(position) || replaced.has(position)) continue;
       const uid = isRecord(entry) ? entry[progressionKind] : entry;
       context.reference("progression", progressionKind, uid, { progression: true, grantsSubclass: isRecord(entry) && entry.gainSubclassFeature === true });
     }
@@ -2630,6 +2700,7 @@ function normalizeRow(
   CURATED_TRAINING[row.key]?.(context);
   featureBenefits(context);
   resourceGrants(row.key, metadata, raw.entries, context.unsupported);
+  featureValueGrants(row.key, metadata);
   printedUses({ key: row.key, kind: row.kind, name: row.name, entries: raw.entries }, metadata);
   const diceSource = FEATURE_DICE_COLUMNS[row.key];
   const diceConflict = awards.diceConflicts.get(row.key);
@@ -3216,6 +3287,15 @@ export function buildPcCatalogImportPlan(inputs: PcCatalogInputs, filter: Source
   // A list the progression answers is no longer an unsupported entry.
   const mixed = new Set(plan.rows.filter(row => row.content.choices.some(choice => choice.kind === "manual" && choice.key.startsWith("options-"))).map(row => row.key));
   plan.unsupported = plan.unsupported.filter(issue => issue.message !== MIXED_OPTIONS || mixed.has(issue.label) || !optionLists.has(issue.label));
+
+  // Both read only planned records: a variant this selection leaves out leaves the printed feature alone.
+  const printed = pairLookup(index, planned);
+  optionalReplacements(plan.rows, printed);
+  armorModels(plan.rows, printed, uid => decodeUid("subclassFeature", uid)?.key);
+  subclassReplacements(plan.rows, planned.keys(), printed);
+  // Last, so the choices a progression adds are there to be marked.
+  plan.rows.forEach(applyPackageResistances);
+  plan.rows.forEach(applyChoiceRules);
 
   const classResources = plan.rows.flatMap(row => row.kind === "class" ? row.content.metadata.resources ?? [] : []);
   // A kept subclass printing on another class reuses features written for a class this selection leaves out. Their Channel

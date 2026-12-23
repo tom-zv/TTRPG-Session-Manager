@@ -9,7 +9,7 @@ import { turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { SqlExecutor } from "src/db.js";
 import { resolveEncounterSettings } from "shared/domain/encounters/dnd5e/settings.js";
 import {
-  addEntity, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity, turnRequest,
+  addEntity, buried, combatProfile, damage, encounterEntity, encounterRequest, encounterState, encounterUser, removeEntity, turnRequest,
 } from "../../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
 import { EncounterAuthorizationError } from "../EncounterAuthorizationError.js";
@@ -146,6 +146,33 @@ test("Fractional and out-of-range HP amounts are refused with no snapshot or log
   }
 });
 
+test("A Move or Restore in a running fight applies only on the board it was judged on, and never without naming one", async () => {
+  const restore = (hp: number): DnD5eEncounterEvent => ({ type: "restoreFromGrave", values: { targetId: 1, hp } });
+  for (const event of [bury(0), restore(2)]) {
+    const board = encounterState([encounterEntity(0), encounterEntity(1, { inGrave: true, currentHp: 0 })], { version: 5 });
+    const engine = new RecordingEncounterEngine(board);
+    const before = engine.snapshot();
+    for (const options of [{}, { baseVersion: 4 }]) {
+      await expect(engine.dispatch(encounterRequest([event], options), gm)).rejects.toThrow("The encounter changed");
+      expectNoWrites(engine, before);
+    }
+    await engine.dispatch(encounterRequest([event], { baseVersion: 5 }), gm);
+    expect(engine.snapshot().version).toBe(6);
+  }
+});
+
+test("A Restore above the maximum is refused in every phase and the maximum stays", async () => {
+  for (const phase of ["setup", "running"] as const) {
+    const engine = new RecordingEncounterEngine(encounterState([encounterEntity(0, { inGrave: true, currentHp: 0 }), encounterEntity(1)], { phase }));
+    const before = engine.snapshot();
+    const restore = (hp: number) => encounterRequest([{ type: "restoreFromGrave", values: { targetId: 0, hp } }], { baseVersion: 0 });
+    await expect(engine.dispatch(restore(11), gm)).rejects.toThrow("Maximum 10 HP. Change maximum HP separately.");
+    expectNoWrites(engine, before);
+    await engine.dispatch(restore(10), gm);
+    expect(engine.snapshot().entityStates[0]).toMatchObject({ currentHp: 10, maxHp: 10, inGrave: false });
+  }
+});
+
 test("Adding an entity replaces client name and HP with the template values while retaining its hidden flag and leaving the request unchanged.", async () => {
   const draft = structuredClone(encounterState([]));
   const profile = combatProfile(100, { name: "Goblin", hp: 7 });
@@ -209,7 +236,7 @@ test("A positive-to-zero HP change automatically buries eligible creatures and N
 
       const operation = await engine.dispatch(encounterRequest([event]), gm);
 
-      expect(operation.appliedEvents).toEqual([event, bury(0)]);
+      expect(operation.appliedEvents).toEqual([event, buried(0, 1)]);
       expect(engine.snapshot()).toMatchObject({ initiativeOrder: [], entityStates: [{ currentHp: 0, inGrave: true }] });
       expect(engine.snapshots).toEqual([engine.snapshot()]);
     }
@@ -280,8 +307,8 @@ test("New requests consult current NPC settings and controllers across copies an
     expect(engine.snapshot()).toEqual(before);
     const operation = await engine.dispatch(hit, otherPlayer);
     expect(operation.appliedEvents).toEqual(engine === first
-      ? [damage(0, 10), damage(1, 11), bury(1)]
-      : [damage(0, 10), bury(0), damage(1, 11), bury(1)]);
+      ? [damage(0, 10), damage(1, 11), buried(1, 2)]
+      : [damage(0, 10), buried(0, 2), damage(1, 11), buried(1, 2)]);
     expect(engine.snapshot().entityStates).toMatchObject([
       { currentHp: 0, inGrave: engine === second },
       { currentHp: 0, inGrave: true },
@@ -296,11 +323,11 @@ test("Replaying authoritative template-rewritten and generated burial events rep
 
   const added = await engine.dispatch(encounterRequest([addEntity(100)]), gm);
   const hit = damage(0, 7);
-  const buried = await engine.dispatch(encounterRequest([hit]), gm);
+  const burial = await engine.dispatch(encounterRequest([hit]), gm);
   expect(added.appliedEvents).toEqual([{ type: "addEntity", values: { templateId: 100, name: "Goblin", hp: 7 } }]);
-  expect(buried.appliedEvents).toEqual([hit, bury(0)]);
+  expect(burial.appliedEvents).toEqual([hit, buried(0, 2)]);
 
-  for (const operation of [added, buried]) {
+  for (const operation of [added, burial]) {
     for (const event of operation.appliedEvents) DnD5eEventProcessor.applyEvent(replay, event);
     replay.version = operation.version;
   }
@@ -497,7 +524,7 @@ test("Only a GM can change membership, phase, settings, graves, hidden state or 
     { event: endCombat, applied: { type: "endCombat", values: { identities } }, expected: { phase: "ended", finalIdentities: identities } },
     { event: reset, expected: { phase: "setup" } },
     { event: enableAuto, expected: { settings: auto } },
-    { event: bury(0), expected: { entityStates: [{ inGrave: true }] } },
+    { event: bury(0), applied: buried(0, 1, { automatic: false }), expected: { entityStates: [{ inGrave: true }] } },
     {
       event: { type: "restoreFromGrave", values: { targetId: 0, hp: 2 } },
       initial: encounterState([encounterEntity(0, { inGrave: true, currentHp: 0 })]),
@@ -510,7 +537,7 @@ test("Only a GM can change membership, phase, settings, graves, hidden state or 
     const engine = new RecordingEncounterEngine(initial, async (ids) =>
       ids.map((id) => combatProfile(id, { controllerUserIds: [player.id] })));
     const before = engine.snapshot();
-    const request = encounterRequest([event]);
+    const request = encounterRequest([event], { baseVersion: 0 });
 
     await expect(engine.dispatch(request, player)).rejects.toThrow(EncounterAuthorizationError);
     expectNoWrites(engine, before);
@@ -620,7 +647,7 @@ test("Auto-burial within a batch blocks later player events against the new grav
     const heal: DnD5eEncounterEvent = { type: "heal", values: { targetId: secondTarget, amount: 2 } };
     await expect(engine.dispatch(encounterRequest([hit, heal]), player)).rejects.toThrow(EncounterAuthorizationError);
     expectNoWrites(engine, before);
-    expect((await engine.dispatch(encounterRequest([hit]), player)).appliedEvents).toEqual([hit, bury(0)]);
+    expect((await engine.dispatch(encounterRequest([hit]), player)).appliedEvents).toEqual([hit, buried(0, 1)]);
   }
 });
 
@@ -650,6 +677,18 @@ test("Temporary HP assignment is allowed for the GM or target controller and rej
     { type: "setTempHp", values: { targetId: 0, tempHp: 4 } }, encounterEntity(0),
   );
   for (const target of targets) expect(target.tempHp).toBe(4);
+});
+
+test("A temporary HP correction is the GM's: the same player who may set the balance is refused, with nothing changed.", async () => {
+  const loadProfiles = async (ids: number[]) => ids.map((id) => combatProfile(id, { role: "pc", controllerUserIds: [player.id] }));
+  const engine = new RecordingEncounterEngine(encounterState(), loadProfiles);
+  const before = engine.snapshot();
+  const correct = encounterRequest([{ type: "setTempHp", values: { targetId: 0, tempHp: 4, correction: true } }]);
+  await expect(engine.dispatch(correct, player)).rejects.toThrow("Not authorized");
+  expect(engine.snapshot()).toEqual(before);
+  await engine.dispatch(encounterRequest([{ type: "setTempHp", values: { targetId: 0, tempHp: 4 } }]), player);
+  await engine.dispatch(encounterRequest([{ type: "setTempHp", values: { targetId: 0, tempHp: 9, correction: true } }]), gm);
+  expect(engine.snapshot().entityStates[0].tempHp).toBe(9);
 });
 
 test("Initiative assignment is allowed for the GM or target controller and rejected for other players.", async () => {
@@ -825,12 +864,22 @@ test("No request from before the current Start reaches expansion, whatever its t
 });
 
 test("A stale change made within the current fight, or without a recorded Start, is still accepted", async () => {
-  const value = { type: "setCurrentHp", values: { targetId: 0, hp: 3 } } satisfies DnD5eEncounterEvent;
-  for (const event of [damage(1, 2), value, bless]) {
+  for (const event of [damage(1, 2), bless]) {
     expect(await restartedFight().executor.applyRequest(encounterRequest([event], { baseVersion: 5 }), player)).toHaveLength(1);
     // Older clients sent no version, and an older fight can begin recording after its Start.
     expect(await restartedFight().executor.applyRequest(encounterRequest([event]), player)).toHaveLength(1);
     expect(await restartedFight("damage").executor.applyRequest(encounterRequest([event], { baseVersion: 4 }), player)).toHaveLength(1);
+  }
+});
+
+test("A stale exact HP is refused in a running fight for the GM and the player, and an unversioned one from an older client still applies", async () => {
+  const value = { type: "setCurrentHp", values: { targetId: 0, hp: 3 } } satisfies DnD5eEncounterEvent;
+  for (const user of [gm, player]) for (const events of [[value], [damage(1, 2), value]]) {
+    const { draft, executor } = restartedFight();
+    const before = structuredClone(draft);
+    await expect(executor.applyRequest(encounterRequest(events, { baseVersion: draft.version - 1 }), user)).rejects.toThrow("The encounter changed");
+    expect(draft).toEqual(before);
+    expect(await executor.applyRequest(encounterRequest(events), user)).toHaveLength(events.length);
   }
 });
 

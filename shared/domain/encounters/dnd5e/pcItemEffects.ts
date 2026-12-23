@@ -5,7 +5,8 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { pcMartialArtsDie, type PcUnarmedRules } from "./pcUnarmedRules.js";
-import { isFirearm, pcWeaponUse, type PcWeaponRule } from "./pcWeaponRules.js";
+import { canBePactWeapon, isPcAttackAtHand } from "./pcAttackCount.js";
+import { isFirearm, pcPactWeaponAttack, pcWeaponUse, type PcWeaponRule } from "./pcWeaponRules.js";
 
 // What carried items do on a player character's sheet. Only `calculatePcSheet` applies it, from the
 // `rules` the server adds to a row (see DnD5eInventoryItemRules): a hidden or deleted item has none.
@@ -236,6 +237,27 @@ export function suggestedAttacks(
       ...(properties.length ? { properties } : {}),
       ...(use.notes.length ? { notes: use.notes.join(". ") } : {}),
     }];
+  });
+}
+
+/**
+ * The build's attacks with the pact weapon's rules on the marked one, while its item is equipped. No mark: unchanged.
+ */
+export function withPactWeapon(
+  build: PcBuild, rows: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[], abilities: Record<PcAbility, number>,
+  rules: ReadonlySet<PcWeaponRule> = new Set(), ownShield = false,
+): PcAttack[] {
+  return build.attacks.map(attack => {
+    if (attack.id !== build.pactWeaponId || !canBePactWeapon(attack) || !isPcAttackAtHand(attack.id, rows)) return attack;
+    const worn = pcWornArmor(rows);
+    const row = rows.find(entry => `item:${entry.rowId}` === attack.id && entry.rules?.weapon);
+    const usual: readonly PcAbility[] = row
+      ? pcWeaponUse(row, rows, rules, worn.armor.size === 0 && !worn.shield && !ownShield, abilities.cha).abilities : ["str", "dex"];
+    // An item whose rules cannot be read now (hidden or deleted) left its bonus in the attack stored from it.
+    const unread = attack.id.startsWith("item:") && !rows.find(entry => `item:${entry.rowId}` === attack.id)?.rules;
+    const bonused = unread ? attack.roll.kind === "attack" && (attack.roll.adjustment ?? 0) > 0
+      : ofKind(modifiers, "attack").some(({ rowId, effect }) => rowId === row?.rowId && (effect.attackBonus || effect.damageBonus));
+    return pcPactWeaponAttack(attack, rules, usual, abilities, bonused);
   });
 }
 

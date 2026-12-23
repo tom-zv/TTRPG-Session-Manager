@@ -80,7 +80,7 @@ test("Socket batches record ordered running steps and attribute an actor added i
   expect(await send(request([...steps, await reviewed(encounterId, "endCombat"), damage(0, 1)])))
     .toMatchObject({ success: false, error: expect.stringMatching(/separately/) });
   expect([await stored(), await logs(), await history()]).toEqual(before);
-  const batch = request(steps);
+  const batch = request(steps, board.version + 1);
   expect(await send(batch)).toEqual({ success: true });
   expect(await send(batch)).toEqual({ success: true });
   expect(await send(request([await reviewed(encounterId, "endCombat")]))).toEqual({ success: true });
@@ -105,6 +105,20 @@ test("Socket batches record ordered running steps and attribute an actor added i
   expect(await send(request([await reviewed(encounterId, "resetEncounter")]))).toEqual({ success: true });
   expect(await stored()).toMatchObject({ phase: "setup", version: 5 });
   expect(await logs()).toEqual([]);
+});
+
+test("1587 · a balance corrected upward changes HP and history but adds no combat event, while an uncredited grant still does", async () => {
+  const { createCombatant, request, send, stored, logs, history } = await setup();
+  const temp = (tempHp: number, more = {}): DnD5eEncounterEvent => ({ type: "setTempHp", values: { targetId: 0, tempHp, ...more } });
+  expect(await send(request([await createCombatant("Aria", "pc"), start, temp(4, { source: { kind: "environment" } })]))).toEqual({ success: true });
+  const granted = await logs();
+  expect(granted).toMatchObject([{ event_type: "temp_hp", effective_amount: 4 }]);
+  expect(await send(request([temp(10, { correction: true })]))).toEqual({ success: true });
+  expect((await stored())!.entityStates[0].tempHp).toBe(10);
+  expect(await logs()).toEqual(granted);
+  expect((await history()).at(-1)!.appliedEvents).toEqual([temp(10, { correction: true })]);
+  expect(await send(request([temp(12, { source: { kind: "unknown" } })]))).toEqual({ success: true });
+  expect(await logs()).toMatchObject([granted[0], { event_type: "temp_hp", source_kind: "unknown", raw_amount: 12, effective_amount: 2 }]);
 });
 
 test("A failed socket write rolls back the log and snapshot for both recording and reset", async () => {

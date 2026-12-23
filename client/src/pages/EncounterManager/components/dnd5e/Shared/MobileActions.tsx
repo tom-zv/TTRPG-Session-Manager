@@ -3,9 +3,11 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { LiveEncounterController } from "../LiveEncounter/useLiveEncounterController.js";
 import styles from "../LiveEncounter/MobilePlayerEncounterView.module.css";
-import { EffectBoard, type useEffectPicker, memberLabel } from "./Effects/useEffectPicker.js";
+import { type Board, EffectBoard, memberLabel } from "./Effects/useEffectPicker.js";
 import { StatusPicker } from "./Effects/StatusPicker.js";
 import { DnD5eEntityCard } from "./DnD5eEntityCard/DnD5eEntityCard.js";
+import { BoardHoldNotice } from "./BoardHold.js";
+import { HeldDraft, PlayerBar } from "./PlayerActions/PlayerDraftParts.js";
 
 function pressRow(target: EventTarget) {
   if (!(target instanceof Element) || target.closest("button, input, select, textarea, a, [role=checkbox]")) return;
@@ -13,6 +15,7 @@ function pressRow(target: EventTarget) {
   if (row?.querySelector(':scope > [role="checkbox"]') && target.closest('[role="button"]') === row) return row;
 }
 
+// Holding a row chooses it, unless the finger moves or the list scrolls under it.
 // Delegate to the rows so nested HP editors, badges and the grave retain their own gestures.
 function useRowPress(toggle?: (id: number) => void) {
   const timer = useRef<number | undefined>(undefined);
@@ -39,6 +42,7 @@ function useRowPress(toggle?: (id: number) => void) {
     onPointerUp: cancel,
     onPointerCancel: cancel,
     onPointerLeave: cancel,
+    onScrollCapture: cancel,
     onClickCapture(event: React.MouseEvent) {
       if (held.current && event.detail && held.current === pressRow(event.target)) {
         event.preventDefault();
@@ -76,43 +80,39 @@ export function useDrawerViewport(open: boolean) {
   return style;
 }
 
-type Board = ReturnType<typeof useEffectPicker>;
-
-export function MobileActions({ board, controller, rows, children }: {
+export function MobileActions({ board, controller, rows, trigger, onResume, children }: {
   board: Board;
   controller: LiveEncounterController;
   rows: RefObject<HTMLDivElement | null>;
+  /** Where the keyboard goes back to when a drawer closes. */
+  trigger: RefObject<HTMLElement | null>;
+  onResume: (ids: number[]) => void;
   children: ReactNode;
 }) {
   const { targets } = board;
-  const trigger = useRef<HTMLElement | null>(null);
-  const picking = targets?.draft?.action === "effect";
+  const { draft } = targets ?? {};
+  const picking = draft?.action === "effect";
   const viewport = useDrawerViewport(picking);
   const [recipient] = targets?.ids ?? [];
-  const member = picking && targets.ids.length === 1 ? targets.members.find(m => m.instanceId === recipient) : undefined;
-  const press = useRowPress(targets && !picking ? targets.toggle : undefined);
+  const member = picking && targets?.ids.length === 1 ? targets.members.find(m => m.instanceId === recipient) : undefined;
+  const press = useRowPress(targets && !draft ? targets.press : undefined);
+  const remember = (event: React.FocusEvent) => { if (!draft && event.target instanceof HTMLElement) trigger.current = event.target; };
   return <EffectBoard value={board}>
-    <div ref={rows} className={styles.rows} {...press}
-      onFocusCapture={event => { if (!picking) trigger.current = event.target; }}>
+    <div ref={rows} className={styles.rows} {...press} onFocusCapture={remember}>
       {children}
     </div>
     {targets && picking && (
       <Dialog isOpen title={member ? memberLabel(member, false) : "Conditions and effects"}
-        className={styles.drawer} style={viewport} onClose={targets.cancel} returnFocusRef={trigger}>
-        <StatusPicker board={board} targets={targets} />
+        className={styles.drawer} style={viewport} onClose={board.leave} returnFocusRef={trigger}>
+        <BoardHoldNotice />
+        <StatusPicker key={draft.opening} board={board} targets={targets} />
+        <HeldDraft board={board} />
         {member && <MobileCard controller={controller} member={member} />}
       </Dialog>
     )}
-    {targets && targets.selected.length > 0 &&
-      <div className={styles.selection} role="group" aria-label="Board selection" hidden={picking}
-        onFocusCapture={event => { trigger.current = event.target; }}>
-        <strong>{targets.selected.length} selected</strong>
-        <button className="btn btn-primary" type="button" onClick={() => board.open()}
-          onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}>
-          Conditions &amp; effects
-        </button>
-        <button className="btn btn-secondary" type="button" onClick={targets.cancel}>Clear</button>
-      </div>}
+    <div onFocusCapture={remember}>
+      <PlayerBar board={board} onResume={onResume} onClear={() => controller.headingRef.current?.focus()} />
+    </div>
   </EffectBoard>;
 }
 

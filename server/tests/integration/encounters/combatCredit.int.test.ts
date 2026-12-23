@@ -65,7 +65,8 @@ async function fight({ apart = false } = {}) {
     await gm.send({ type: "history", values: correction.preview });
   };
   const hp = async () => (await snapshots.getSnapshot(id))!.entityStates.map(row => row.currentHp);
-  return { id, host, player, campaign, gm, send, path, roster, raiders, captain, goblin, stats, campaignStats, activity, credit, corrected, dealt, reverse, hp };
+  const asPlayer = async () => scriptedEncounterClient(await server.connect("/encounter", player.token), id, "Player");
+  return { id, host, player, asPlayer, campaign, gm, send, path, roster, raiders, captain, goblin, stats, campaignStats, activity, credit, corrected, dealt, reverse, hp };
 }
 
 test("Correcting one recipient of a shared hit moves only that credit, through Undo and Redo and back to the original", async () => {
@@ -322,4 +323,32 @@ test("On a record from before templates were kept, a correction claims no role o
   expect((await t.stats()).events[1]).toMatchObject({ targetRole: "pc", sourceKind: "group", sourceRole: "creature" });
   await t.gm.send(await reviewed(t.gm.state.id, "endCombat"));
   await unsupported(1);
+});
+
+test("1557 · A player's shared hit is credited only as they chose, themselves included, in Activity and statistics for both sides", async () => {
+  const t = await fight();
+  const share = async (source: number | null) => {
+    const facts = (await t.send("get", `${t.path}/damage-preview?campaignId=${t.campaign.id}&sourceId=${source ?? "none"}&targetIds=${MIRA},${CAPTAIN}`,
+      undefined, t.player.token).expect(200)).body as DamagePreview;
+    await (await t.asPlayer()).send({ type: "reviewDamage", values: {
+      encounterId: facts.encounterId, runId: facts.runId, source: facts.source, actionSource: source === null ? { kind: "unknown" } : member(source),
+      mode: "rolled", expression: "6", portions: [{ amount: 6 }],
+      recipients: facts.recipients.map(row => ({ ...row, share: "full", ...(row.facts.status === "settled" && { settledAmount: 6 }) })),
+    } as unknown as DamageRequest });
+  };
+  await share(null);
+  expect(await t.hp()).toEqual([18, 27, 12, 20, 20, 20]);
+  await share(MIRA);
+  expect(await t.hp()).toEqual([12, 27, 6, 20, 20, 20]);
+  for (const token of [t.host.token, t.player.token]) {
+    expect((await t.activity(token)).entries.slice(0, 2).map(entry => entry.results.map(({ event }) => [event?.targetInstanceId, event?.sourceInstanceId ?? null])))
+      .toEqual([[[MIRA, MIRA], [CAPTAIN, MIRA]], [[MIRA, null], [CAPTAIN, null]]]);
+  }
+  await t.gm.send(await reviewed(t.id, "endCombat"));
+  for (const token of [t.host.token, t.player.token]) {
+    const { events, combatants } = await t.stats(token);
+    expect(events.map(event => [event.targetInstanceId, event.effectiveAmount, event.sourceKind, event.sourceInstanceId]))
+      .toEqual([[MIRA, 6, "unknown", null], [CAPTAIN, 6, "unknown", null], [MIRA, 6, "combatant", MIRA], [CAPTAIN, 6, "combatant", MIRA]]);
+    expect(combatants.filter(row => row.damageDealt).map(row => [row.name, row.damageDealt])).toEqual([["Mira", 12]]);
+  }
 });

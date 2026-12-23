@@ -139,9 +139,19 @@ describe("Add party in GM prep", () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       await user.click(addPartyButton());
       expect(addPartyButton()).toBeDisabled();
+      // A browser drops focus to the page when the pressed button is disabled; jsdom leaves it there.
+      act(() => {
+        const elsewhere = document.body.appendChild(document.createElement("button"));
+        elsewhere.focus();
+        elsewhere.remove();
+      });
+      expect(document.body).toHaveFocus();
       await act(async () => socket.ack("encounter:request", { success: false, error: "Too many requests, slow down" }));
-      expect(await encounterPage().findByText(/Action failed/)).toBeInTheDocument();
+      // 4D-G2: said once, at the roster, and the next try is under the GM's hand.
+      expect(await encounterPage().findByText(/Party addition failed: Too many requests, slow down\./)).toBeInTheDocument();
+      expect(screen.queryByText(/Action failed/)).toBeNull();
       expect(addPartyButton()).toBeEnabled();
+      expect(addPartyButton()).toHaveFocus();
     }
     await user.click(addPartyButton());
     await act(async () => {
@@ -335,6 +345,19 @@ describe("Remove added PCs", () => {
     expect(requests().slice(1).flatMap(request => request.requestedEvents)).toEqual([{ type: "removeEntity", values: { instanceId: 2 } }]);
   });
 
+  test("removing the last added copy hands focus to Add party", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(addPartyButton());
+    await operation(4, [...addedAs(aria, 2), ...addedAs(cora, 3)], requests()[0].requestId);
+    await act(async () => socket().ack("encounter:request", { success: true }));
+    await user.click(await screen.findByRole("button", { name: "Remove added PCs" }));
+    await user.click(dialogFor("Remove added PCs").getByRole("button", { name: /Remove 2 selected/ }));
+    await operation(5, [2, 3].map(instanceId => ({ type: "removeEntity" as const, values: { instanceId } })));
+    expect(screen.queryByRole("button", { name: "Remove added PCs" })).toBeNull();
+    await waitFor(() => expect(addPartyButton()).toHaveFocus());
+  });
+
   test("another GM's earlier addition of Aria is never credited to this request, which only added Cora", async () => {
     const user = userEvent.setup();
     await open();
@@ -351,13 +374,46 @@ describe("Remove added PCs", () => {
     expect(requests().slice(1).flatMap(request => request.requestedEvents)).toEqual([{ type: "removeEntity", values: { instanceId: 3 } }]);
   });
 
+  test("a refusal already standing when Add party is pressed stays on the page", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+    await user.type(await screen.findByLabelText("Initiative for Goblin"), "12{Enter}");
+    await act(async () => socket().ack("encounter:request", { success: false, error: "Initiative is closed" }));
+    expect(await screen.findByText("Action failed: Initiative is closed")).toBeInTheDocument();
+    await user.click(addPartyButton());
+    expect(screen.getByText("Action failed: Initiative is closed")).toBeInTheDocument();
+  });
+
+  test("a later refusal is shown beside the failed Add party, which keeps its own reason", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(addPartyButton());
+    await act(async () => socket().ack("encounter:request", { success: false, error: "Too many requests" }));
+    expect(await encounterPage().findByText(/Party addition failed: Too many requests\./)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+    await user.type(await screen.findByLabelText("Initiative for Goblin"), "12{Enter}");
+    await act(async () => socket().ack("encounter:request", { success: false, error: "Initiative is closed" }));
+    expect(await screen.findByText("Action failed: Initiative is closed")).toBeInTheDocument();
+    expect(encounterPage().getByText(/Party addition failed: Too many requests\./)).toBeInTheDocument();
+  });
+
+  test("an Add party without an answer says that the outcome is unknown", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(addPartyButton());
+    await act(async () => socket().ack("encounter:request", { success: false, error: "No answer", unconfirmed: true }));
+    expect(await encounterPage().findByText(/it is unknown whether the party was added/)).toBeInTheDocument();
+    expect(screen.queryByText(/The server did not answer/)).toBeNull();
+  });
+
   test("a refused request takes no credit for what another GM added meanwhile", async () => {
     const user = userEvent.setup();
     await open();
     await user.click(addPartyButton());
     await operation(4, addedAs(aria, 2), "another-request");
     await act(async () => socket().ack("encounter:request", { success: false, error: "Combat state changed" }));
-    expect(await encounterPage().findByText(/Action failed/)).toBeInTheDocument();
+    expect(await encounterPage().findByText(/Party addition failed/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove added PCs" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove PCs…" })).toBeNull();
   });

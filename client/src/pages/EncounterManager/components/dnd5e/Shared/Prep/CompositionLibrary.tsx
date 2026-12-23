@@ -442,11 +442,17 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
 
   // What the open Edit, Duplicate or Save view holds that nothing has saved.
   const unsaved = useRef(false);
-  const [asking, setAsking] = useState(false);
+  // Where the GM was going when asked about the draft.
+  const [asking, setAsking] = useState<"close" | "list">();
+  const drafted = () => unsaved.current && !written && !found;
   function leave() {
     if (locked && !create) return;
-    if (unsaved.current && !written && !found) setAsking(true);
+    if (drafted()) setAsking("close");
     else close();
+  }
+  function back() {
+    if (drafted()) setAsking("list");
+    else show("use");
   }
 
   // The control that had focus can leave with its pane.
@@ -462,7 +468,7 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
   // A creation that is out can be left: its receipt stays with the list.
   return <Dialog isOpen title="Encounter library" className={styles.dialog} onClose={leave}>
     <div ref={root} className={styles.library} {...once}>
-      {view !== "use" && view !== "added" && <div className={styles.row}><Button data-pane-focus disabled={locked} onClick={() => show("use")}>Back to library</Button></div>}
+      {view !== "use" && view !== "added" && <div className={styles.row}><Button data-pane-focus disabled={locked} onClick={back}>Back to library</Button></div>}
       {notice && <p role="status">{notice}</p>}
       {!(view === "save" || (view === "use" && chosen)) && said}
       {view === "save" && board ? <SavePane {...{ campaignId, userId, save, unsaved }} outcome={<>{said}{outcome}</>} encounter={board.encounter} disabled={held || !!found} />
@@ -519,8 +525,12 @@ export function CompositionLibrary({ campaignId, userId, close, board, create }:
               <Button size="sm" variant="danger-ghost" disabled={locked || board?.disabled} onClick={() => setDeleting(chosen)}>Delete</Button>
             </>} />}
         </div>}
-      <ConfirmDialog isOpen={asking} title="Discard unsaved changes?" danger message="Your changes to this library entry will be lost."
-        confirmLabel="Discard changes" cancelLabel="Keep editing" onCancel={() => setAsking(false)} onConfirm={close} />
+      <ConfirmDialog isOpen={!!asking} title="Discard unsaved changes?" danger message="Your changes to this library entry will be lost."
+        confirmLabel="Discard changes" cancelLabel="Keep editing" onCancel={() => setAsking(undefined)} onConfirm={() => {
+          if (asking === "close") return close();
+          setAsking(undefined);
+          show("use");
+        }} />
       {deleting && !board?.disabled && <ConfirmDialog isOpen title="Delete library entry?" message={deleting.name} danger confirmLabel="Delete"
         onCancel={() => setDeleting(undefined)} onConfirm={() => {
           setDeleting(undefined);

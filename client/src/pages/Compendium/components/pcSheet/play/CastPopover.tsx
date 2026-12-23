@@ -31,6 +31,7 @@ export function castPoolId(spell: PcSpellView) {
 
 export function castUnavailable(sheet: PcSheet, spell: PcSpellView) {
   if (!spell.binding) return "No slot left";
+  if (spell.binding.kind === "atWill" && spell.binding.whilePrepared && spell.eligible && !spell.prepared) return "At will while prepared";
   const pool = sheet.calculated.pools.find(entry => entry.id === castPoolId(spell));
   // The use is still there, so the Pact Magic slot it also takes is what is missing.
   if (spell.binding.kind === "pactSlot" && spell.eligible && pool && pool.current > 0) return "No slot left";

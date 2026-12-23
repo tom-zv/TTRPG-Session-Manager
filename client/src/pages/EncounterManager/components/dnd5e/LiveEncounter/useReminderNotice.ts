@@ -10,6 +10,8 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 /** Reminders that came up with a turn that has begun. */
 export interface ReminderNotice {
   key: string;
+  /** The board it came up on, which can be shown later. */
+  version: number;
   /** `own` is this GM's reviewed advance, `ended` someone else's. `away` came up while this board was not connected. */
   how: "started" | "own" | "ended" | "other" | "away";
   outgoing?: TurnSlot;
@@ -40,7 +42,7 @@ export function useReminderNotice(scope: string | undefined) {
     if (!show && !started && !turned) return;
     const outgoing = turned && before ? currentSlot(rosterState(before)) : undefined;
     const how = !operation ? "away" : started ? "started" : own.current === operation.operationId ? "own" : turned ? "ended" : "other";
-    setShown(show ? { scope, notice: { key: operation?.operationId ?? `v${state.version}`, how, outgoing, due } } : undefined);
+    setShown(show ? { scope, notice: { version: state.version, key: operation?.operationId ?? `v${state.version}`, how, outgoing, due } } : undefined);
   }, [scope]);
   const notice = shown?.scope === scope ? shown?.notice : undefined;
   const dismiss = useCallback(() => setShown(undefined), []);

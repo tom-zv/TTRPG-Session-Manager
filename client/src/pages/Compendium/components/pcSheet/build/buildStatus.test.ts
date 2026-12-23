@@ -83,6 +83,15 @@ const records = (levels: number[]) => levels.map(level => ({ level, classId: run
 const open = (subject: PcBuild) => openDecisions(subject, runeguardTamsin.entity, catalog);
 const where = (found: ReturnType<typeof open>) => found.decisions.map(decision => [decision.stop, decision.key]);
 
+test("a class feature a hidden subclass leaves out is no open decision", () => {
+  // The viewer's own sheet: the subclass keeps its name and loses its link, and the read names what it leaves out.
+  const hidden: PcBuild = { ...build, classes: [{ ...build.classes[0], subclass: { name: "Stonebound" } }], features: [] };
+  const offered = (leftOut?: Parameters<typeof openDecisions>[3]) => openDecisions(hidden, runeguardTamsin.entity, catalog, leftOut)
+    .decisions.map(decision => decision.label);
+  expect(offered()).toContain("Rune Ward");
+  expect(offered({ [runeguardClass]: [RUNE_IDS.runeWard] })).not.toContain("Rune Ward");
+});
+
 describe("open decisions and the stop each belongs to", () => {
   test("with records, a skipped level-1 skill choice is open on Level 1 and a skipped subclass on Level 3", () => {
     const found = open({ ...build, levels: records([1, 2, 3]) });

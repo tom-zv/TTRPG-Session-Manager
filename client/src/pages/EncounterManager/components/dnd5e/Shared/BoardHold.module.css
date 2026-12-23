@@ -1,0 +1,19 @@
+/* The same amber line as a reconnect: the board under it is the last confirmed one. */
+.notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: 6px 12px;
+  background: #372f25;
+  color: #f0d4a5;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.notice button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}

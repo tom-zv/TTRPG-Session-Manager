@@ -1,4 +1,4 @@
-import type { PcAbility, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 
 // What held features change about the attack of an equipped weapon. An option names its rule by ID and the rule lives here,
 // as with PC_ARMOR_FORMULAS: a mark holds only the ID, so it reads the same where the option is hidden, and two printings
@@ -20,6 +20,13 @@ export const PC_WEAPON_RULES = [
   "thrownWeapon",
   /** Aura of Hate (DMG p97): Charisma, at least 1, on melee weapon damage. Only the Paladin's own. */
   "auraOfHate",
+  // The three below apply to the marked pact weapon alone (`pcPactWeaponAttack`), never to a suggested attack.
+  /** Pact of the Blade (XPHB p156): proficiency, and Charisma in place of the usual ability. */
+  "pactBlade",
+  /** Pact of the Blade (PHB p107): proficiency. */
+  "pactBlade2014",
+  /** Improved Pact Weapon (XGE p57): +1 to attack and damage, unless the weapon has a bonus of its own. */
+  "improvedPactWeapon",
 ] as const;
 export type PcWeaponRule = typeof PC_WEAPON_RULES[number];
 export const isPcWeaponRule = (id: string): id is PcWeaponRule => PC_WEAPON_RULES.some(rule => rule === id);
@@ -71,6 +78,40 @@ const isDueling = (row: PcInventoryRow, rows: readonly PcInventoryRow[]): boolea
 function averageRoll(dice: string | undefined): number {
   const match = /^(\d+)(?:d(\d+))?$/.exec(dice?.replaceAll(" ", "") ?? "");
   return match ? Number(match[1]) * (match[2] ? (Number(match[2]) + 1) / 2 : 1) : Infinity;
+}
+
+/** Whether a held rule makes a weapon the pact weapon, so the sheet offers the mark. */
+export const hasPcPactRule = (rules: ReadonlySet<PcWeaponRule>): boolean =>
+  rules.has("pactBlade") || rules.has("pactBlade2014") || rules.has("improvedPactWeapon");
+
+/**
+ * The marked pact weapon's attack as the sheet calculates it. The stored attack is never changed. `usual`: the abilities
+ * the weapon may use without the pact (`pcWeaponUse`), or Strength and Dexterity for an attack of no item. A stored ability
+ * outside them is the player's own and stays, as a typed total does: except Strength or Dexterity, which the sheet stores
+ * itself and which may not be usual just now (a Monk in armor). `bonused`: the item adds to these rolls itself.
+ */
+export function pcPactWeaponAttack(
+  attack: PcAttack, rules: ReadonlySet<PcWeaponRule>, usual: readonly PcAbility[], abilities: Record<PcAbility, number>, bonused: boolean,
+): PcAttack {
+  const { roll } = attack;
+  if (!hasPcPactRule(rules) || roll.kind !== "attack") return attack;
+  const stored = roll.ability;
+  const offered = rules.has("pactBlade") ? [...usual, "cha" as const] : [];
+  const ability = offered.length > 0 && (offered.includes(stored) || stored === "str" || stored === "dex")
+    ? offered.reduce((best, candidate) => abilities[candidate] > abilities[best] ? candidate : best, stored) : stored;
+  const extra = rules.has("improvedPactWeapon") && !bonused ? 1 : 0;
+  return {
+    ...attack,
+    roll: {
+      ...roll, ability, proficient: roll.proficient || rules.has("pactBlade") || rules.has("pactBlade2014"),
+      ...(extra ? { adjustment: (roll.adjustment ?? 0) + extra } : {}),
+    },
+    // The weapon's own damage comes first: another part of the attack keeps its bonus.
+    damage: attack.damage.map((part, index) => {
+      const own = part.ability === stored ? { ...part, ability } : part;
+      return index === 0 && extra && own.expression === undefined ? { ...own, flat: (own.flat ?? 0) + extra } : own;
+    }),
+  };
 }
 
 export interface PcWeaponUse {

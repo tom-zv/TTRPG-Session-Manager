@@ -1,6 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EffectBoard } from "./Effects/useEffectPicker.js";
 import styles from "./useBoardDraft.module.css";
+import { useBoardHeld } from "./BoardHold.js";
 
 /** Why a draft ended: its request got no answer, what it was made from changed, or the board may have
  * changed out of sight. */
@@ -31,6 +32,8 @@ interface Rules<B, C> {
  */
 export function useBoardDraft<B extends { version: number; templates?: unknown }, C>({ board, offline, outcome, holds, moved, startOver, done, apply }: Rules<B, C>) {
   const live = useContext(EffectBoard);
+  // The board shown is one step behind the one being read. The draft stays as it is, and nothing is decided about it.
+  const paused = useBoardHeld();
   const [failed, setFailed] = useState(false);
   // The request that is out. Without an answer it may be saved, so the board is read again before anything else.
   const [out, setOut] = useState<{ commands: C[]; reads: number; unanswered?: true }>();
@@ -49,7 +52,7 @@ export function useBoardDraft<B extends { version: number; templates?: unknown }
   const returned = away && !offline && !out;
   if (returned && same) setAway(undefined);
   const landed = !!out && holds(board, out.commands);
-  const reread = !offline && out?.unanswered && live && live.reads.count > out.reads;
+  const reread = !offline && !paused && out?.unanswered && live && live.reads.count > out.reads;
   // The one way back from doubt: this draft ends, and the next one starts from the board shown.
   // While a request waits for its answer, a board that moved on says nothing about that request yet.
   const expired = !landed && !!(out ? reread : moved || returned && !same);
@@ -66,7 +69,7 @@ export function useBoardDraft<B extends { version: number; templates?: unknown }
   }, []);
 
   async function send(commands: C[] | null) {
-    if (!commands || offline || out || changed || expired) return;
+    if (!commands || offline || paused || out || changed || expired) return;
     const request = { commands, reads: live?.reads.count ?? 0 };
     setOut(request);
     setFailed(false);
@@ -86,7 +89,9 @@ export function useBoardDraft<B extends { version: number; templates?: unknown }
     /** The board whose outcome the GM has seen. */
     seen,
     /** Nothing can be sent now. */
-    held: offline || !!out || changed,
+    held: offline || paused || !!out || changed,
+    /** The board waits for a newer one. */
+    paused,
     /** A request is out, with or without an answer. */
     out: !!out,
     unanswered: !!out?.unanswered && !landed,

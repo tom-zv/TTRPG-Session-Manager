@@ -44,3 +44,141 @@ test("a draft holds through private versions and is sent for the newest, and any
   await act(() => result.current.submit(send));
   expect(sent).toEqual([7, 7]);
 });
+
+test("a second draft waits unchanged while the board is read again after a lost reply, slowly or without success", async () => {
+  const heading = { current: null };
+  const gm = { options: [{ key: "unknown", label: "Unattributed", source: { kind: "unknown" } }], runId: "run", turnName: "Seren" } as never;
+  let finish!: () => void;
+  const recheck = () => new Promise<void>(resolve => { finish = resolve; });
+  const { result, rerender } = renderHook(props => useCombatTargets({
+    gm, scope: "board", phase: "running", members, seen: { version: 5, play: 5 }, actionSource: { kind: "unknown" }, heading,
+    lastSendUnconfirmed: () => true, recheck, ...props,
+  }), { initialProps: { syncs: 1, readFailed: false } });
+  act(() => result.current.begin("damage", 0, "16"));
+  act(() => result.current.dismiss());
+  act(() => result.current.begin("setTempHp", 0));
+  act(() => result.current.enter("5"));
+  act(() => result.current.decide([0], { use: true }));
+  let sends = 0;
+  await act(() => result.current.submit(async () => { sends++; return false; }));
+  const waiting = { action: "damage", input: "16", ids: [0] };
+  const unknown = { input: "5", failed: true, unconfirmed: true, choices: { 0: { use: true } } };
+  expect(result.current.draft).toMatchObject(unknown);
+  expect(result.current.held).toMatchObject(waiting);
+  // Reading: nothing may be decided yet, and an exchange loses neither side.
+  expect(result.current.checked).toBe(false);
+  act(() => result.current.review());
+  act(() => result.current.swap());
+  expect(result.current.draft).toMatchObject(waiting);
+  expect(result.current.held).toMatchObject(unknown);
+  act(() => result.current.swap());
+  await act(async () => finish());
+  rerender({ syncs: 1, readFailed: true });
+  act(() => result.current.review());
+  expect(result.current.draft).toMatchObject(unknown);
+  expect(result.current.held).toMatchObject(waiting);
+  // A read that worked releases the review. Sending is still another decision.
+  rerender({ syncs: 2, readFailed: false });
+  expect(result.current.checked).toBe(true);
+  act(() => result.current.review());
+  expect(result.current.draft).toMatchObject({ input: "5", failed: false, unconfirmed: false });
+  expect(result.current.held).toMatchObject(waiting);
+  expect(sends).toBe(1);
+});
+
+test.each(["phase", "scope"])("a new %s ends both drafts, also when it moves the balance a choice was made on", part => {
+  const heading = { current: null };
+  const gm = { options: [], runId: "run", turnName: "Seren" } as never;
+  const at = (tempHp: number) => [{ ...entity({ instanceId: 0, templateId: 1 }), tempHp }] as never;
+  const { result, rerender } = renderHook(props => useCombatTargets({
+    gm, seen: { version: 5, play: 5 }, actionSource: { kind: "unknown" }, heading, ...props,
+  }), { initialProps: { scope: "board", phase: "running" as "running" | "setup", members: at(6) } });
+  for (const amount of ["5", "4"]) {
+    act(() => result.current.begin("setTempHp", 0));
+    act(() => result.current.enter(amount));
+    act(() => result.current.decide([0], { use: true }));
+    if (amount === "5") act(() => result.current.dismiss());
+  }
+  expect([result.current.held?.input, result.current.draft?.input]).toEqual(["5", "4"]);
+  rerender({ scope: part === "scope" ? "other" : "board", phase: part === "phase" ? "setup" : "running", members: at(0) });
+  expect([result.current.held, result.current.draft]).toEqual([undefined, undefined]);
+});
+
+/** Three members, any of whom can be off the board, which a GM or a player reads. */
+function trio(gm = true) {
+  const all = [0, 1, 2].map(instanceId => entity({ instanceId, templateId: 1, maxHp: 10, currentHp: 5 }));
+  const view = renderHook(({ away }: { away: number[] }) => useCombatTargets({
+    ...(gm ? { gm: { campaignId: 1, encounterId: 1, runId: "r", options: [], sidePanelElement: null, turnName: "", advancing: false, partyRevision: 0, retryRun: () => {} } }
+      : { player: { turnName: "" } }),
+    scope: "board", phase: "running", members: all.filter(member => !away.includes(member.instanceId)) as never,
+    seen: { version: 5 + away.length, play: 5 }, actionSource: { kind: "unknown" }, heading: { current: null },
+  }), { initialProps: { away: [] as number[] } });
+  return { ...view, target: () => view.result.current };
+}
+const pick = (target: () => ReturnType<typeof useCombatTargets>, ids: number[], action: "damage" | "heal" = "heal") => {
+  act(() => target().begin(action, ids[0], "3"));
+  act(() => target().replace(ids));
+};
+
+test("who was buried while a draft waited stays out after a return, until the GM reviews it", async () => {
+  const { target, rerender } = trio();
+  pick(target, [0, 1]);
+  act(() => target().decide([1], { use: false }));
+  act(() => target().dismiss(undefined, true));
+  expect(target().held?.ids).toEqual([0, 1]);
+  rerender({ away: [1] });
+  rerender({ away: [] });
+  expect(target().held).toMatchObject({ ids: [0], left: [1] });
+  act(() => target().resume());
+  expect(target()).toMatchObject({ ids: [0], missing: [1] });
+  expect(target().departed.map(member => member.instanceId)).toEqual([1]);
+  let sent = 0;
+  const send = async () => { sent++; return true; };
+  await act(() => target().submit(send));
+  expect(sent).toBe(0);
+  // Another edit is no review.
+  act(() => target().edit({ input: "4" }));
+  await act(() => target().submit(send));
+  expect(sent).toBe(0);
+  act(() => target().review());
+  expect(target()).toMatchObject({ ids: [0], missing: [] });
+  // Chosen again it comes back without what was decided for it before.
+  act(() => target().toggle(1));
+  expect(target().draft?.choices?.[1]).toBeUndefined();
+  await act(() => target().submit(send));
+  expect(sent).toBe(1);
+});
+
+test("a swap carries the mark of each draft, and an open one is marked like a held one", () => {
+  const { target, rerender } = trio();
+  pick(target, [0, 1]);
+  act(() => target().dismiss(undefined, true));
+  pick(target, [1, 2], "damage");
+  rerender({ away: [1] });
+  rerender({ away: [] });
+  expect(target()).toMatchObject({ ids: [2], missing: [1] });
+  act(() => target().swap());
+  expect(target()).toMatchObject({ ids: [0], missing: [1] });
+  act(() => target().review());
+  act(() => target().swap());
+  expect(target()).toMatchObject({ ids: [2], missing: [1] });
+});
+
+test.each(["open", "set aside"])("a player's draft that is %s forgets at once who left, and a return is not chosen while their place stands", how => {
+  const { target, rerender } = trio(false);
+  pick(target, [0, 1]);
+  act(() => target().decide([1], { use: false }));
+  const value = () => how === "open" ? target().draft! : target().held!;
+  if (how === "set aside") act(() => { target().dismiss(undefined, true); });
+  rerender({ away: [1] });
+  expect(value()).toMatchObject({ ids: [0], left: [1], choices: {} });
+  for (const entries of [value().people, value().hp, value().typed]) expect([...entries!.keys()]).not.toContain(1);
+  expect(target().departed).toEqual([]);
+  rerender({ away: [] });
+  if (how === "set aside") act(() => target().resume());
+  act(() => target().toggle(1));
+  expect(target()).toMatchObject({ ids: [0], missing: [1] });
+  act(() => target().removeLost(0));
+  act(() => target().toggle(1));
+  expect(target()).toMatchObject({ ids: [0, 1], missing: [] });
+});

@@ -504,8 +504,7 @@ describe("player actions and history", () => {
     }
   });
 
-  test("P18-R5 · a player cannot set a draft aside: Escape after choosing a source leaves no held draft to resume", async () => {
-    // TargetBar's "Set aside" renders only in the GM side panel (targets.gm), and the player's Escape discards.
+  test("1558 · Escape sets a player's hit aside with its source, and Resume brings both back", async () => {
     installMatchMedia(1440);
     const user = userEvent.setup();
     server.use(...previews());
@@ -519,8 +518,11 @@ describe("player actions and history", () => {
     await user.click(amount);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(encounterPage().queryByLabelText("Amount agreed at the table")).toBeNull());
+    await user.click(encounterPage().getByRole("button", { name: "Resume Damage · Captain Vex" }));
+    expect(encounterPage().getByLabelText("Amount agreed at the table")).toHaveValue("12");
+    expect(encounterPage().getByRole("button", { name: "From Bram" })).toBeVisible();
     expect(encounterPage().queryByRole("button", { name: /^Resume/ })).toBeNull();
-    expect(encounterPage().queryByText(/On hold/)).toBeNull();
+    expect(requests()).toEqual([]);
   });
 
   test("a player damages a concealed target by the amount agreed at the table, and only that amount is confirmed", async () => {

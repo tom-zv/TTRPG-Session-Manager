@@ -23,17 +23,19 @@ export function explainRefusal(refusal: HistoryRefusal, entries: HistoryEntry[])
 
 export type Review = { entry: HistoryEntry; rewind: boolean };
 
-export function Activity({ entries, review, isGm, busy }: {
+export function Activity({ entries, review, isGm, busy, found }: {
   entries: HistoryEntry[];
   review?: (choice: Review) => void;
   isGm: boolean;
   busy: boolean;
+  /** The version of the action the GM was brought here to see. */
+  found?: number;
 }) {
   if (!entries.length) return <p>No activity yet</p>;
   return entries.map((entry, index) => (
     <Fragment key={entry.operationId}>
       {entries[index - 1]?.round !== entry.round && <h3 className={styles.round}>Round {entry.round}</h3>}
-      <div className={styles.entry}>
+      <div className={styles.entry} {...(entry.version === found && { "data-found": true, tabIndex: -1 })}>
         <span>{describeEntry(entry)}</span>
         <small>{entry.source === "gm" ? "GM" : entry.source}</small>
         {review && entry.correction && (

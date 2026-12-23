@@ -1,12 +1,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   changeSchedule, dueReminders, passedReminders, recordDue, scheduleClock, scheduleOf, type DueReminder, type ReminderPlan, type ScheduleCommand,
 } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePlacement } from "shared/domain/encounters/dnd5e/combat/reserves.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { replayTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -153,6 +154,8 @@ test("a refused advance keeps every choice, and one whose answer was lost is not
   socket().autoAck("encounter:request", () => ({ success: false, error: "The board changed" }));
   await user.click(button("Advance to Iris"));
   expect(await screen.findByText(/^Not advanced\. Your choices are still here/)).toBeVisible();
+  // The review's own message is the only one.
+  expect(screen.queryByText(/^Action failed/)).toBeNull();
   expect(screen.getAllByRole("button", { name: "Done", pressed: true })).toHaveLength(1);
   expect(requests()).toHaveLength(1);
 
@@ -195,6 +198,32 @@ test("after a player ends their turn only the GM hears of the reminder, and Done
   // The turn was one version on, so this is the next.
   emit([]);
   expect(screen.queryByText("Iris ended their turn · Rook is acting")).toBeNull();
+});
+
+test("while disconnected the notice's Review opens Pending with its reminder, and Pending stays open", async () => {
+  const board = reminders(fight({ acting: 1 }), plan({ count: 15, repeat: true }));
+  const { due } = advanced(board);
+  const { user, turn } = await open(board);
+  turn(due);
+  await screen.findByText("Iris ended their turn · Rook is acting");
+  act(() => { socket().serverDisconnect(); });
+  await user.click(button("Review"));
+  const pending = () => within(screen.getByRole("region", { name: "Pending" }));
+  // No save waits here, so none is promised back.
+  expect(pending().getByText("The board cannot be changed right now.")).toBeVisible();
+  expect(pending().getByRole("button", { name: `Done · ${TEXT}` })).toBeDisabled();
+  expect(screen.queryByRole("region", { name: "Activity" })).toBeNull();
+});
+
+test("disconnected Pending says that the saves it cannot list are not gone", async () => {
+  const board = reminders(fight({ save: true }), plan());
+  board.effects!.pending = [{ ...pendingForTurn(rosterState(board))[0], status: "deferred" }];
+  const { user } = await open(board);
+  await user.click(button("1 pending"));
+  const pending = () => within(screen.getByRole("region", { name: "Pending" }));
+  expect(pending().queryByText(/Saves show again/)).toBeNull();
+  act(() => { socket().serverDisconnect(); });
+  expect(pending().getByText("The board cannot be changed right now. Saves show again once connected.")).toBeVisible();
 });
 
 test.each([["desktop", 1440], ["phone", 390]])("a player's open save review stays as it is through the GM's reminder work, and nothing of it shows (%s)", async (_, width) => {
@@ -267,4 +296,35 @@ test("a reminder opens those of its reserves that still wait and comes back to t
   expect(button("Review Moss · 1 waiting →")).toHaveFocus();
   expect(screen.getAllByRole("button", { name: "Done", pressed: true })).toHaveLength(1);
   expect(requests()).toHaveLength(0);
+});
+
+describe("the page line beside a refused advance", () => {
+  const refuse = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.keyboard("t");
+    await user.click(screen.getAllByRole("button", { name: "Done" })[1]);
+    socket().autoAck("encounter:request", () => ({ success: false, error: "The board changed" }));
+    await user.click(button("Advance to Iris"));
+    await screen.findByText(/^Not advanced\. Your choices are still here/);
+  };
+  const two = () => reminders(fight(), plan(), plan({ text: "Signal", count: 19 }));
+
+  test("another refusal is shown while the refused review stands", async () => {
+    const board = two();
+    board.entityStates[3].inGrave = true;
+    const { user } = await open(board);
+    await refuse(user);
+    await user.click(button(/in the grave$/));
+    socket().autoAck("encounter:request", () => ({ success: false, error: "End its linked effects first" }));
+    await user.click(button(/^Remove Scout/));
+    await user.click(button(/Permanently remove Scout/));
+    expect(await screen.findByText("Action failed: End its linked effects first")).toBeVisible();
+  });
+
+  test.each([["answering", "Done"], ["leaving with Back", "Back"]])("the advance's own message does not come back on %s", async (_, name) => {
+    const { user } = await open(two());
+    await refuse(user);
+    await user.click(screen.getAllByRole("button", { name })[0]);
+    expect(screen.queryByText(/^Not advanced/)).toBeNull();
+    expect(screen.queryByText(/The board changed/)).toBeNull();
+  });
 });

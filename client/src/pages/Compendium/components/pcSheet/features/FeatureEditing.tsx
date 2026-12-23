@@ -7,6 +7,7 @@ import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { useConstitutionVitals } from "../build/useConstitutionVitals.js";
 import { VitalsPreview } from "../build/VitalsPreview.js";
+import { RemovesNote } from "../build/choiceDecisions.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
@@ -101,6 +102,7 @@ function ChoicesEditor({ feature, option, onClose, emptyNote }: { feature: PcFea
       }}
     >
       <ChoiceFields definitions={held.definitions} value={held.drafts} onChange={held.setDrafts} errors={errors} owner={option} feature={feature} node={held.node} review={held.node?.review} />
+      <RemovesNote names={held.node?.removes} />
       {hitPoints && <VitalsPreview sheet={sheet} vitals={hitPoints.vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />}
       {refusal.message && <p role="alert">{refusal.message}</p>}
       {unavailable && <p className={styles.error} role="alert">No longer available. A chosen option was hidden or removed; nothing was saved.</p>}
@@ -143,7 +145,9 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
   const [draft, setDraft] = useState<ResourceDraft>(() => draftFromConfig(opening));
   const [error, setError] = useState<string>();
   const sharedWith = pool ? poolSharers(sheet.build, pool.id, feature.id) : [];
-  const detailedRecovery = pool && (pool.recovery.length > 1 || pool.recovery.some(rule => "amount" in rule || rule.fromLevel !== undefined));
+  // What a later option adds to the recovery counts while the uses follow their rule: a counter made manual keeps its own.
+  const recovery = (draft?.scaled && sheet.calculated.pools.find(entry => entry.id === pool?.id)?.recovery) || pool?.recovery;
+  const detailedRecovery = recovery && (recovery.length > 1 || recovery.some(rule => "amount" in rule || rule.fromLevel !== undefined));
   return (
     <form
       noValidate
@@ -162,7 +166,7 @@ function PoolForm({ feature, pool, onClose }: { feature: PcFeature; pool: PcPool
       }}
     >
       {detailedRecovery && (
-        <p className={styles.muted}>Recovers: {recoveryLabel(pool.recovery)}. Kept unless you change when it recovers.</p>
+        <p className={styles.muted}>Recovers: {recoveryLabel(recovery)}. Kept unless you change when it recovers.</p>
       )}
       {sharedWith.length > 0 && (
         <p className={styles.muted}>Shared with {sharedWith.join(", ")}: changes apply to all of them, and it stays theirs if you stop tracking it here.</p>

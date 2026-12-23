@@ -48,19 +48,21 @@ interface EffectOwner {
   classGranted: boolean;
   /** The feature's own level, a class level for a class's feature. */
   level?: number;
+  /** The owner's answers to its option's choices. */
+  choices?: PcOrigin["choices"];
 }
 
 /** Keep the class link alongside each mark, including features granted by a subclass. */
 export function pcEffectOwners(build: PcBuild): EffectOwner[] {
   const owners: EffectOwner[] = [];
   for (const { id, origin, subclass } of build.classes) {
-    owners.push({ origin, classId: id, classGranted: true });
-    if (subclass) owners.push({ origin: subclass, classId: id, classGranted: true });
+    owners.push({ origin, classId: id, classGranted: true, choices: origin.choices });
+    if (subclass) owners.push({ origin: subclass, classId: id, classGranted: true, choices: subclass.choices });
   }
-  if (build.species) owners.push({ origin: build.species, classGranted: false });
-  if (build.background) owners.push({ origin: build.background, classGranted: false });
-  for (const { source, category, classId, level } of build.features) {
-    owners.push({ origin: source, classId, classGranted: category === "class" || category === "subclass", level });
+  if (build.species) owners.push({ origin: build.species, classGranted: false, choices: build.species.choices });
+  if (build.background) owners.push({ origin: build.background, classGranted: false, choices: build.background.choices });
+  for (const { source, category, classId, level, choices } of build.features) {
+    owners.push({ origin: source, classId, classGranted: category === "class" || category === "subclass", level, choices });
   }
   return owners;
 }

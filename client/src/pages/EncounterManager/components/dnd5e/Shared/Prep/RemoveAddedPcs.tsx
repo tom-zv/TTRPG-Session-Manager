@@ -4,6 +4,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import type { AddedPc } from "./partyAdditions.js";
 import styles from "./PrepWorkspace.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 interface Props {
   review: AddedPc[];
@@ -18,6 +19,7 @@ interface Props {
  * An edited copy needs its own yes, and without a record every PC is the GM's explicit choice.
  */
 export function RemoveAddedPcs({ review, attribution, actions, disabled }: Props) {
+  const held = useBoardHeld();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<number[]>();
   if (!attribution || !review.length) return null;
@@ -29,7 +31,7 @@ export function RemoveAddedPcs({ review, attribution, actions, disabled }: Props
   const dependents = (pc: AddedPc) => pc.dependents.filter(other => !chosen.includes(other.instanceId));
   const close = () => { setOpen(false); setPicked(undefined); };
   return <>
-    <Button size="sm" disabled={disabled} onClick={() => setOpen(true)}>{exact ? "Remove added PCs" : "Remove PCs…"}</Button>
+    <Button size="sm" disabled={disabled || held} onClick={() => setOpen(true)}>{exact ? "Remove added PCs" : "Remove PCs…"}</Button>
     {open && <Dialog isOpen title={exact ? "Remove added PCs" : "Choose PCs to remove"} onClose={close}>
       <div className={styles.removal}>
         <p>{exact
@@ -45,7 +47,7 @@ export function RemoveAddedPcs({ review, attribution, actions, disabled }: Props
         {!needsReview && <small>None of them has been edited.</small>}
         <div className={styles.row}>
           <Button onClick={close}>Cancel</Button>
-          <Button variant="danger" disabled={!chosen.length} onClick={() => {
+          <Button variant="danger" disabled={held || !chosen.length} onClick={() => {
             for (const id of chosen) actions.global.removeEntity(id);
             close();
           }}>Remove {chosen.length || ""} selected</Button>

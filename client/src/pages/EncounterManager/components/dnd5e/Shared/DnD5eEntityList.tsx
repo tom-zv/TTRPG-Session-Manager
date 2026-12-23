@@ -8,6 +8,7 @@ import { currentSlot, isExtraTurn, slotEntered, turnSlots } from "shared/domain/
 import { LinkedTurn } from "./LinkedTurn.js";
 import { ScoreButton } from "./ScoreEditor.js";
 import { shownScore } from "./turnText.js";
+import { useGraveMove } from "./graveMove.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import { DnD5eEntityRow } from "./DnD5eEntityRow/DnD5eEntityRow.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
@@ -109,6 +110,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
     rowsRef.current = node;
     playerRows?.(node);
   }, [playerRows]);
+  const moveToGrave = useGraveMove();
   const [slotsPerRow, setSlotsPerRow] = useState(4);
   const hasRows = orderedEntities.length > 0 || !!bottomAdornment;
   useEffect(() => {
@@ -208,7 +210,6 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
               <DnD5eEntityRow
                 key={entity.instanceId}
                 targets={targets}
-                tempEditor={targets}
                 entity={entity}
                 isActive={playerActiveIds ? !second && playerActiveIds.includes(entity.instanceId) : active}
                 roster={roster}
@@ -237,7 +238,7 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
               ? <GroupRow key={`group:${slot.group.id}`} group={slot.group} members={slot.members}
                   targets={targets} active={active} selectedId={selectedEntityId}
                   onSelect={onSelectEntity} renderRow={renderRow} score={scoreOf(`group:${slot.group.id}`)}
-                  onMoveToGrave={gmView && canMutate && mode === "live" && !readOnly ? id => actions.combat.moveToGrave(id) : undefined}
+                  onMoveToGrave={gmView && canMutate && mode === "live" && !readOnly ? moveToGrave : undefined}
                   onMarkReaction={gmView && mode === "live" && !readOnly ? (id, used) => actions.combat.setReactionUsed(id, used) : undefined}
                   hpControls={gmView && canMutate && mode === "live" && !readOnly}
                   menus={gmView && canMutate && roster ? { actions, roster } : undefined} />

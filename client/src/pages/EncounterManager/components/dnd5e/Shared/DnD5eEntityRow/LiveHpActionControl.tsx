@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { parseAmount } from "../amount.js";
 import { AmountField } from "../AmountField.js";
 import styles from "./LiveHpActionControl.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 type LiveHpActionControlProps = {
   entityName: string;
@@ -15,8 +16,10 @@ export const LiveHpActionControl: React.FC<LiveHpActionControlProps> = props => 
   const { entityName, disabled } = props;
   const [input, setInput] = useState(props.onTarget ? "" : "5");
   const [pending, setPending] = useState(false);
+  // With the board's targets these only open the reviewed editor, which waits by itself.
+  const held = useBoardHeld() && !props.onTarget;
   const amount = parseAmount(input);
-  const isActionDisabled = disabled || pending || (amount === null && (!props.onTarget || !!input));
+  const isActionDisabled = disabled || held || pending || (amount === null && (!props.onTarget || !!input));
 
   async function apply(action: "damage" | "heal") {
     if (isActionDisabled) return;

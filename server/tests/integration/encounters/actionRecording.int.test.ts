@@ -9,7 +9,7 @@ import combatEventsModel from "src/api/encounters/stats/combatEventsModel.js";
 import { readPcSheetRow } from "src/api/pcSheets/pcSheetModel.js";
 import { dnd5ePool } from "src/db.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
-import { addEntity, damage, encounterRequest, encounterState, encounterEntity, removeEntity, turnRequest } from "../../fixtures/encounters.js";
+import { addEntity, buried, damage, encounterRequest, encounterState, encounterEntity, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 
@@ -114,7 +114,7 @@ test("A hit, its automatic burial and its combat credit survive reload under one
   expect(await actionModel.currentRun(id, dnd5ePool)).toBeNull();
   await apply(id, start);
   const hit = await apply(id, damage(0, 14));
-  expect(hit.appliedEvents).toEqual([damage(0, 14), { type: "moveToGrave", values: { targetId: 0 } }]);
+  expect(hit.appliedEvents).toEqual([damage(0, 14), buried(0, hit.version)]);
   expect(await history(id)).toMatchObject([{ kind: "startCombat" }, {
     ...hit, kind: "damage", source: "gm", actorUserId: gm.user.id, round: 1, turnIndex: 0,
     changes: [

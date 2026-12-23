@@ -11,7 +11,7 @@ import { refreshPcOrigin } from "./pcAcquire/refresh.js";
 import { pcAdjustedMaximum } from "./pcVitals.js";
 import { restRecovery } from "./pcRecoveryOffers.js";
 import { PC_CREATED_SLOT_LIMIT, pcSlotConversion, pcSlotPoolId } from "./pcSlotConversion.js";
-import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
+import { calculatePcSheet, hasPcConditionExpired, isPcInteger, pcConditionExpiry, pcFollowPreparation, pcPoolSpent, pcPoolUsed, pcRestingPools, PC_COIN_VALUES, PC_LIMITS } from "./pcSheet.js";
 
 type Domain = keyof PcRevisions;
 type ExpectedDomains = readonly Domain[];
@@ -220,6 +220,9 @@ function planSpell(sheet: PcSheet, command: SpellCommand): Plan {
   let amount = 1;
   switch (payment.kind) {
     case "atWill":
+      if (binding?.kind === "atWill" && binding.whilePrepared && !spell.prepared) {
+        return conflict("eligibility", "Prepare this spell first. It is cast at will only while prepared.", "play");
+      }
       return (rights?.atWill ?? (spell.atWill || (spell.level === 0 && !spell.freeUsePoolId?.startsWith(PC_SPELL_POOL))))
         ? { change: {}, cast } : conflict("eligibility", "This spell cannot be cast at will.", "build");
     case "ritual":
@@ -659,13 +662,13 @@ export function previewPcSheetCommand(sheet: PcSheet, command: PcSheetCommand): 
 /** Play and inventory predictions retain grant decisions, never projected prices or balances. */
 export function calculatePcSheetPreview(sheet: PcSheet) {
   const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
-  retainGrantDecisions(calculated.spells, sheet.calculated.spells);
+  retainGrantDecisions(calculated.spells, sheet.calculated.spells, sheet.build);
   return calculated;
 }
 
 type SpellViews = PcSheet["calculated"]["spells"];
 
-function retainGrantDecisions(spells: SpellViews, projected: SpellViews) {
+function retainGrantDecisions(spells: SpellViews, projected: SpellViews, build: PcBuild) {
   for (const spell of spells) {
     if (!spell.binding) continue;
     const row = projected.find(entry => entry.sourceId === spell.sourceId && entry.id === spell.id);
@@ -673,6 +676,7 @@ function retainGrantDecisions(spells: SpellViews, projected: SpellViews) {
     spell.eligible = !!spell.rights && !!row?.eligible;
     spell.prepared = spell.eligible && !!row?.prepared;
   }
+  pcFollowPreparation(spells, build);
 }
 
 function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcCommandOptions, projected?: SpellViews): PcCommandResult {
@@ -688,7 +692,7 @@ function checkedCommand(sheet: PcSheet, command: PcSheetCommand, options: PcComm
 
   // Derive the authoritative counters from build and play. A caller-supplied view cannot refill a pool.
   const calculated = calculatePcSheet(sheet.entity, sheet.build, sheet.play, sheet.inventory.items);
-  if (projected) retainGrantDecisions(calculated.spells, projected);
+  if (projected) retainGrantDecisions(calculated.spells, projected, sheet.build);
   const result = planCommand({ ...sheet, calculated }, command, options);
   if ("ok" in result) return result;
   const { change } = result;

@@ -256,6 +256,18 @@ test("a refreshed list updates the entry and keeps what was typed, through a fai
   expect((await screen.findAllByText(/no longer offers this entry/))[0]).toBeVisible();
   await user.click(button("Use updated details"));
   expect(button("Add 12 to roster")).toBeDisabled();
+  // P26-R12: the review names the problem that is gone, not only that details changed.
+  offered = [captain, { ...scout, hp: 12 }];
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: PREP_KEYS.all }); });
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Scout: .*Can be added again/);
+  await user.click(button("Use updated details"));
+  const footer = (text: RegExp) => screen.queryByText(text, { selector: "[role=status]" });
+  expect(footer(/Add when ready/)).toBeInTheDocument();
+  // P26-C11-3: a later read that fails wins over the earlier "Add when ready".
+  offered = undefined;
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: PREP_KEYS.all }); });
+  await waitFor(() => expect(footer(/could not be read again/)).toBeInTheDocument());
+  expect(footer(/Add when ready/)).not.toBeInTheDocument();
 });
 
 test("an initial failure shows only the error and a way to try again", async () => {

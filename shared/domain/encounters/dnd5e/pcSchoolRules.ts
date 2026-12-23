@@ -16,10 +16,10 @@ const RULES = [
 
 export type PcSchoolRule = typeof RULES[number];
 
-/** The rule of an imported PHB subclass of the PHB class, unchanged. A homebrew or edited one has none. */
+/** The rule of an imported PHB subclass, of either printing of its class, unchanged. A homebrew or edited one has none. */
 export function pcSchoolRule(option: Pick<PcCatalogOptionSummary, "kind" | "name" | "source" | "origin" | "parent">): PcSchoolRule | undefined {
   const { kind, name, source, origin, parent } = option;
-  if (kind !== "subclass" || origin !== "imported" || source !== "PHB" || parent?.source !== "PHB") return undefined;
+  if (kind !== "subclass" || origin !== "imported" || source !== "PHB" || (parent?.source !== "PHB" && parent?.source !== "XPHB")) return undefined;
   return RULES.find(rule => rule.subclass === name && rule.parent === parent.name);
 }
 

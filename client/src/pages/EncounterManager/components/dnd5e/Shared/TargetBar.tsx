@@ -1,22 +1,18 @@
 import { createPortal } from "react-dom";
-import { useReviewedHit } from "./useReviewedHit.js";
-import type { DamageEdits } from "./damageDraft.js";
-import { DamageFields } from "./DamageFields.js";
-import { useState, useContext, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useContext, useLayoutEffect, useRef } from "react";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
-import { AmountField } from "./AmountField.js";
-import { parseAmount } from "./amount.js";
 import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
-import { DraftRecovery, NOT_SENT_NOTICE } from "./DraftRecovery.js";
+import { departedNotice, DraftRecovery, NOT_SENT_NOTICE } from "./DraftRecovery.js";
+import { HpEditor, preventRepeatedEnter, targetCount, targetName, type HpAction } from "./HpEditor.js";
+import { MemberShortcuts, memberSets } from "./MemberShortcuts.js";
 import { EffectBoard } from "./Effects/useEffectPicker.js";
+import { HeldDraft } from "./PlayerActions/PlayerDraftParts.js";
 import { StatusPicker } from "./Effects/StatusPicker.js";
 import { ActionMenu, type ActionMenuItem } from "src/pages/Compendium/components/ActionMenu/ActionMenu.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import styles from "./TargetBar.module.css";
-
-const label = (member: DnD5eEntity) => member.privateLabel || member.displayName || member.name;
 
 export function TargetToggle({ targets, member, tile }: { targets: CombatTargets; member: DnD5eEntity; tile?: boolean }) {
   const board = useContext(EffectBoard);
@@ -24,7 +20,7 @@ export function TargetToggle({ targets, member, tile }: { targets: CombatTargets
   return (
     <button type="button" className={styles.toggle} role="checkbox" aria-checked={checked}
       data-visible={!!targets.draft || targets.selected.length > 0 || undefined}
-      aria-label={`${targets.draft ? "Target" : "Select"}${tile ? " tile" : ""} ${board && !board.viewer.isGm ? member.displayName || member.name : label(member)}`}
+      aria-label={`${targets.draft ? "Target" : "Select"}${tile ? " tile" : ""} ${board && !board.viewer.isGm ? member.displayName || member.name : targetName(member)}`}
       disabled={targets.draft?.pending}
       onClick={event => targets.toggle(member.instanceId, event.shiftKey)}>
       {checked ? "✓" : "○"}
@@ -32,34 +28,26 @@ export function TargetToggle({ targets, member, tile }: { targets: CombatTargets
   );
 }
 
-function Shortcuts({ targets }: { targets: CombatTargets }) {
-  const { ids, members } = targets;
-  const anchor = members.find(member => member.instanceId === ids.at(-1));
-  const sets = [
-    { name: "Party + allies", members: members.filter(m => m.affiliation === "party" || m.affiliation === "ally") },
-    { name: "Enemies", members: members.filter(m => m.affiliation === "enemy") },
-    { name: "Same creature", members: members.filter(m => m === anchor ||
-      // For a player a disguised copy matches only itself, from either side.
-      (m.templateId === anchor?.templateId && !m.identity?.disguised && !anchor.identity?.disguised)) },
-
-  ];
-  return (
-    <select aria-label="Selection shortcuts" value="" disabled={targets.draft?.pending}
-      onChange={event => targets.replace(sets[Number(event.target.value)].members.map(m => m.instanceId))}>
-      <option value="" disabled>Select…</option>
-      {sets.map((set, i) => <option key={set.name} value={i} disabled={!set.members.length}>{set.name}</option>)}
-    </select>
-  );
-}
-
 const titles = {
   damage: "Damage", heal: "Heal", setTempHp: "Temp HP", group: "Create group",
   split: "Split out", hide: "Hide", reveal: "Reveal",
 };
+const draftTitles = { ...titles, correctTempHp: "Temp HP correction", setCurrentHp: "Correction", effect: "Effect" };
 
-function preventRepeatedEnter(event: KeyboardEvent) {
-  if (event.key === "Enter" && event.repeat) event.preventDefault();
+/** What a draft is, inside a line of text: "temp HP correction". */
+export function draftKind(draft: CombatTargets["draft"]) {
+  const title = draft && draftTitles[draft.action];
+  return title && title[0].toLowerCase() + title.slice(1);
 }
+
+/** "Damage · 3 targets", or the one it is for. Whoever left the board no longer counts. */
+function draftName({ action, ids }: NonNullable<CombatTargets["draft"]>, members: DnD5eEntity[]) {
+  const left = members.filter(member => ids.includes(member.instanceId));
+  return `${draftTitles[action]} · ${left.length === 1 ? targetName(left[0]) : targetCount(left.length)}`;
+}
+
+const isHpAction = (action: string): action is HpAction =>
+  ["damage", "heal", "setTempHp", "correctTempHp", "setCurrentHp"].includes(action);
 
 export function TargetBar({ targets, running }: { targets: CombatTargets; running: boolean }) {
   const { selected, draft } = targets;
@@ -82,7 +70,7 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
         event.stopPropagation();
         targets.nominate(Number(row.dataset.rosterMember));
       } else if (draft?.source && !editor.current?.contains(event.target) &&
-        !event.target.closest('[data-roster-member], [data-turn-group], [data-encounter-lifecycle], [role="dialog"], dialog')) {
+        !event.target.closest('[data-roster-member], [data-turn-group], [data-encounter-lifecycle], [data-board-hold], [role="dialog"], dialog')) {
         event.preventDefault();
         event.stopPropagation();
         dismiss();
@@ -91,31 +79,46 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
     document.addEventListener("click", capture, true);
     return () => document.removeEventListener("click", capture, true);
   });
-  const form = board && draft?.action === "effect" ? <StatusPicker key={targets.scope} board={board} targets={targets} />
-    : draft && draft.action !== "effect" && draft.action !== "setCurrentHp" && gm ? <TargetEditor targets={targets} action={draft.action} /> : null;
+  const restore = (effect: NonNullable<typeof held>["effect"]) => { if (effect) board?.setEditor(effect); };
+  const setAside = !held && draft?.source && <button type="button" className={styles.aside} disabled={draft.pending}
+    onClick={() => targets.dismiss(effect, true)}>Set aside</button>;
+  const form = board && draft?.action === "effect" ? <StatusPicker key={draft.opening} board={board} targets={targets} />
+    : !draft || !gm || draft.action === "effect" ? null
+    : isHpAction(draft.action) ? <HpEditor key={draft.opening} targets={targets} action={draft.action} aside={setAside} />
+    : <RosterEditor targets={targets} action={draft.action} />;
   const overlay = <div className={styles.overlay} ref={editor} onKeyDown={event => {
+    preventRepeatedEnter(event);
     if (event.key === "Escape") {
       event.stopPropagation();
       if (!event.repeat) dismiss();
     }
   }}>
     {form}
-    {draft?.blocked && <p role="alert">Finish or cancel this action before setting another aside.</p>}
-    {held ? <span>On hold · {held.action} · {held.ids.length} targets</span>
-      : <button type="button" disabled={draft?.pending} onClick={() => targets.dismiss(effect, true)}>Set aside</button>}
+    {draft?.action === "effect" && setAside}
+    {held && draft && <div className={styles.handoff}>
+      {draft.blocked && <p role="alert" className={styles.parkNote}>Both drafts have changes. Switch between them, or finish or cancel one to return to the board.</p>}
+      <span>Set aside</span><strong>{draftName(held, targets.members)}</strong>
+      <button type="button" disabled={draft.pending} onClick={event => {
+        if (event.detail > 1) return;
+        restore(held.effect);
+        targets.swap(effect);
+      }}>Switch drafts</button>
+    </div>}
   </div>;
+  // A player's selection and the action set aside are in the bar at the edge of the board, their HP forms in the side pane.
+  if (board && !gm) return draft?.action === "effect" ? <div onKeyDown={preventRepeatedEnter}>{form}<HeldDraft board={board} /></div> : null;
   return (
     <>
       {nomination && <button type="button" onClick={() => targets.nominate(undefined)}>Next source · {nomination.label} ×</button>}
-      {held && !draft && <button type="button" onClick={() => {
-        if (held.effect) board?.setEditor(held.effect);
+      {held && !draft && <button type="button" ref={targets.resumeButton} className={styles.resume} onKeyDown={preventRepeatedEnter} onClick={event => {
+        if (event.detail > 1) return;
+        restore(held.effect);
         targets.resume();
-      }}>Resume {held.action} · {held.ids.length} targets</button>}
+      }}>Resume {draftName(held, targets.members)}{held.left?.length ? " · Review targets" : ""}</button>}
       {!selected.length && !draft && gm && running && <div className={styles.hint}>Ctrl / ⌘ or Space to select · Shift for range · Alt-click next source · D Damage · H Heal · E Effect</div>}
       {draft && gm && running && <div className={styles.reserved} aria-hidden="true" />}
       {selected.length > 0 && <div className={styles.bar} hidden={!!draft} role="group" aria-label="Board selection" onKeyDown={preventRepeatedEnter}>
-        {gm ? <SelectionMenu targets={targets} running={running} />
-          : <><strong>{selected.length} selected</strong><Shortcuts targets={targets} /></>}
+        <SelectionMenu targets={targets} running={running} />
         {gm && running && (["damage", "heal"] as const).map(action =>
           <button type="button" key={action} onClick={() => targets.begin(action)} aria-keyshortcuts={action === "damage" ? "d" : "h"}>
             <span aria-hidden="true">{action === "damage" ? "− " : "+ "}</span>
@@ -134,15 +137,9 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
 
 /** "3 selected ▾": the count opens everything else the selection can do, so the bar itself stays Damage, Heal, Effect and Clear. */
 function SelectionMenu({ targets, running }: { targets: CombatTargets; running: boolean }) {
-  const { ids, members } = targets;
-  const anchor = members.find(member => member.instanceId === ids.at(-1));
+  const { ids } = targets;
   const pick = (found: DnD5eEntity[]) => () => targets.replace(found.map(member => member.instanceId));
-  const sets = [
-    { name: "Party + allies", members: members.filter(m => m.affiliation === "party" || m.affiliation === "ally") },
-    { name: "Enemies", members: members.filter(m => m.affiliation === "enemy") },
-    { name: "Same creature", members: members.filter(m => m === anchor ||
-      (m.templateId === anchor?.templateId && !m.identity?.disguised && !anchor.identity?.disguised)) },
-  ];
+  const sets = memberSets(targets);
   const items: ActionMenuItem[] = [
     ...sets.map((set, index) => ({ label: `Select ${set.name.toLowerCase()}`, sectionLabel: index === 0 ? "Select" : undefined,
       disabled: !set.members.length, onSelect: pick(set.members) })),
@@ -156,8 +153,9 @@ function SelectionMenu({ targets, running }: { targets: CombatTargets; running: 
   );
 }
 
-function TargetEditor({ targets, action }: { targets: CombatTargets; action: keyof typeof titles }) {
-  const { ids, missing, draft, members, actions, actionSource } = targets;
+/** Group, split, hide and reveal: one gesture on the roster, reviewed on the board it was opened on. */
+function RosterEditor({ targets, action }: { targets: CombatTargets; action: "group" | "split" | "hide" | "reveal" }) {
+  const { ids, missing, draft, members, actions } = targets;
   const field = useRef<HTMLInputElement>(null);
   const apply = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -165,36 +163,22 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
     element?.focus();
     field.current?.select();
   }, []);
-
-  const { gm, sourceOption } = targets;
-  const [search, setSearch] = useState<string>();
-  const { preview, hit, changed, facts } = useReviewedHit(targets);
-  const [before, setBefore] = useState<DamageEdits>();
   if (!draft || !actions) return null;
   const { input, roller } = draft;
-  const hp = action === "damage" || action === "heal" || action === "setTempHp";
-  const parsed = hp ? parseAmount(input, action === "setTempHp") : null;
-  const invalidAmount = hp && parsed === null;
-  const stale = action !== "damage" && action !== "heal" && targets.outdated;
+  const stale = targets.outdated;
   const review = stale || draft.failed || missing.length > 0;
   const limit = action === "hide" || action === "reveal" ? 100 : 500;
   const recipients = members.filter(member => ids.includes(member.instanceId));
   const rollerId = roller !== undefined && ids.includes(roller) ? roller : ids[0];
-  const invalid = !!before || changed.length > 0 || (action === "damage" && !hit?.request)
-    || (hp && !!gm && (!sourceOption || gm.advancing || search !== undefined))
-    || review || invalidAmount || !ids.length || ids.length > limit || draft.pending
+  const invalid = targets.paused || review || !ids.length || ids.length > limit || draft.pending
     || (action === "group" && (!input.trim() || ids.length < 2));
 
   return (
-    <form className={hp ? styles.hp : `${styles.bar} ${styles.draft}`} aria-label="Action targets" onKeyDown={preventRepeatedEnter} onSubmit={event => {
+    <form className={`${styles.bar} ${styles.draft}`} aria-label="Action targets" onKeyDown={preventRepeatedEnter} onSubmit={event => {
       event.preventDefault();
       if (invalid) return;
-      const amount = parsed ?? 0;
       void targets.submit((memberIds, expectedVersion) => {
         switch (action) {
-          case "damage": return hit?.request ? actions.hp.reviewDamage(hit.request, targets.version) : Promise.resolve(false);
-          case "heal": return actions.hp.applyBatch(memberIds, { type: action, actionSource, amount });
-          case "setTempHp": return actions.hp.applyBatch(memberIds, { type: action, actionSource, tempHp: amount, expectedVersion });
           case "group": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds, name: input.trim(), rollerId }]);
           case "split": return actions.applyRosterBatch(expectedVersion, [{ type: action, memberIds }]);
           case "hide":
@@ -203,85 +187,41 @@ function TargetEditor({ targets, action }: { targets: CombatTargets; action: key
         }
       });
     }}>
-      <strong aria-live="polite">{titles[action]} <span>· {ids.length} targets</span></strong>
-      {hp && gm && !before && <>
-        <button type="button" className={styles.source} disabled={draft.pending} onClick={() => setSearch("")}>
-          Source <span>· {sourceOption?.label ?? "Unavailable"}</span>
-        </button>
-        {!sourceOption && <span role="alert">Source unavailable. Choose another source.</span>}
-        {actionSource.kind === "unknown" && <span>Choose an attacker or leave unattributed.</span>}
-        {draft.turn !== undefined && draft.turn !== targets.turn && <span>Turn changed · {gm.turnName}. Keeping {sourceOption?.label}.</span>}
-        {search !== undefined && <div className={styles.lookup} onKeyDown={event => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            setSearch(undefined);
-            field.current?.focus();
-          }
-        }}>
-          <input aria-label="Search sources" placeholder="Find source…" autoFocus value={search} onChange={event => setSearch(event.target.value)} />
-          <div className={styles.options}>
-            {gm.options.filter(option => option.label.toLowerCase().includes(search.toLowerCase())).map(option =>
-              <button type="button" key={option.key} onClick={() => {
-                targets.edit({ source: option.source, guard: undefined, damage: { ...draft.damage, answers: {} } });
-                setSearch(undefined);
-                field.current?.focus();
-              }}>{option.label}</button>)}
-          </div>
-        </div>}
-      </>}
-      {hp && !before && <AmountField aria-label="Target amount" ref={field} amount={parsed}
-        placeholder="Amount" value={input} onChange={event => targets.edit({ input: event.target.value, damage: { ...draft.damage, answers: {} } })}
-        disabled={draft.pending} />}
-      {!!changed.length && <div role="alert">
-        Defenses changed · {recipients.filter(m => changed.includes(m.instanceId)).map(label).join(", ")}
-        <button type="button" onClick={() => targets.rememberFacts(facts)}>Use updated defenses</button>
-      </div>}
-      {hit && <DamageFields targets={targets} hit={hit} before={before} setBefore={setBefore} />}
-      {action === "damage" && sourceOption && !hit && !review && !!ids.length && <span role="status">
-        {(gm?.runId === undefined || preview.status === "failed" && preview.reason === "run") &&
-          <button type="button" onClick={gm?.retryRun}>Refresh combat</button>}
-        {preview.status === "failed" ? preview.error.message : "Checking defenses…"}
-        {(preview.status === "ready" || preview.status === "failed" && !["access", "session", "run"].includes(preview.reason)) &&
-          <button type="button" onClick={preview.refresh}>Refresh defenses</button>}
-      </span>}
+      <strong aria-live="polite">{titles[action]} <span>· {targetCount(recipients.length)}</span></strong>
       {action === "group" && <>
         <input aria-label="Group name" ref={field} placeholder="Group name" value={input} maxLength={PC_LIMITS.label}
           onChange={event => targets.edit({ input: event.target.value })} disabled={draft.pending} />
         <select aria-label="Initiative roller" value={rollerId ?? ""} disabled={draft.pending}
           onChange={event => targets.edit({ roller: Number(event.target.value) })}>
-          {recipients.map(member => <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
+          {recipients.map(member => <option key={member.instanceId} value={member.instanceId}>{targetName(member)}</option>)}
         </select>
       </>}
-      {(!before || !hit) && <>
-        <div className={styles.actions}>
-          <Shortcuts targets={targets} />
-          <select aria-label="Add recipient" value="" disabled={draft.pending}
-            onChange={event => targets.toggle(Number(event.target.value))}>
-            <option value="" disabled>Add target…</option>
-            {members.filter(m => !ids.includes(m.instanceId)).map(member =>
-              <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
-          </select>
-          <button type="submit" ref={apply} disabled={invalid} className={styles.apply}>
-            {draft.turn !== undefined && draft.turn !== targets.turn && sourceOption && hp ? `Apply as ${sourceOption.label}` : "Apply"}
-          </button>
-          <button type="button" disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
-        </div>
-        {ids.length > limit && <span role="alert">Choose at most {limit} targets.</span>}
-        {action === "group" && ids.length < 2 && <span role="alert">Choose at least two members.</span>}
-        {review && !draft.pending && <>
-          <span role="alert">{draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE : missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}.`
-            : stale ? "Board changed. Review targets before applying."
-            : "Action failed. Review before retrying."}</span>
-          {draft.unconfirmed ? <DraftRecovery targets={targets} />
-            : <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
-        </>}
-        <div className={styles.recipients}>
-          {recipients.map(member => <button key={member.instanceId} type="button" disabled={draft.pending}
-            aria-label={`Remove ${label(member)} from targets`} onClick={() => targets.toggle(member.instanceId)}>
-            {label(member)}{action === "setTempHp" && ` (+${member.tempHp})`} ×
-          </button>)}
-        </div>
+      <div className={styles.actions}>
+        <MemberShortcuts targets={targets} />
+        <select aria-label="Add recipient" value="" disabled={draft.pending}
+          onChange={event => targets.toggle(Number(event.target.value))}>
+          <option value="" disabled>Add target…</option>
+          {members.filter(m => !ids.includes(m.instanceId)).map(member =>
+            <option key={member.instanceId} value={member.instanceId}>{targetName(member)}</option>)}
+        </select>
+        <button type="submit" ref={apply} disabled={invalid} className={styles.apply}>Apply</button>
+        <button type="button" disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
+      </div>
+      {ids.length > limit && <span role="alert">Choose at most {limit} targets.</span>}
+      {action === "group" && ids.length < 2 && <span role="alert">Choose at least two members.</span>}
+      {review && !draft.pending && <>
+        <span role="alert">{draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE : missing.length ? departedNotice(targets, targetName)
+          : stale ? "Board changed. Review targets before applying."
+          : "Action failed. Review before retrying."}</span>
+        {draft.unconfirmed ? <DraftRecovery targets={targets} />
+          : <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
       </>}
+      <div className={styles.recipients}>
+        {recipients.map(member => <button key={member.instanceId} type="button" disabled={draft.pending}
+          aria-label={`Remove ${targetName(member)} from targets`} onClick={() => targets.toggle(member.instanceId)}>
+          {targetName(member)} ×
+        </button>)}
+      </div>
     </form>
   );
 }

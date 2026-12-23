@@ -22,6 +22,7 @@ import type { useInitiativeEntry } from "./useInitiativeEntry.js";
 import { usePrepSelection } from "./PrepRosterSelection.js";
 import styles from "./PrepWorkspace.module.css";
 import roster from "./PrepRoster.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 export type Facts = ReadonlyMap<number, Pick<EncounterPrepTemplate, "cr" | "pcLevel" | "role" | "dexterity">>;
 const SIDES: { side: Affiliation; title: string }[] = [
@@ -234,12 +235,13 @@ function Score({ label, value, instanceId, fieldId, entry, disabled, next, roll,
   /** This is the combatant's second turn. */
   extra?: true;
 }) {
+  const held = useBoardHeld();
   if (!entry) return <span className={styles.quiet} aria-label={`Initiative ${value ?? "blank"}`}>{value ?? "—"}</span>;
   const name = label.replace(/^Initiative for /, "");
   return <>
     <ScoreInput label={label} extra={extra} fieldId={fieldId ?? `member:${instanceId}`} value={value} disabled={disabled} next={next}
       save={score => entry.save(instanceId, score, extra)} report={entry.report} />
-    {roll !== undefined && <button type="button" className={styles.reroll} disabled={disabled || entry.busy}
+    {roll !== undefined && <button type="button" className={styles.reroll} disabled={disabled || held || entry.busy}
       aria-label={`${entered ? "Reroll" : "Roll"} initiative for ${name}`} title={`${entered ? "Reroll" : "Roll"} ${name} with its Dexterity`}
       onClick={() => void entry.reroll(roll, extra)}><GiDiceTwentyFacesTwenty aria-hidden="true" /></button>}
   </>;

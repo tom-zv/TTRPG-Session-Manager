@@ -541,6 +541,54 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     expect(calculate(build([phb, alert])).initiative).toMatchObject({ rank: "proficient", granted: 5, total: 9 });
   });
 
+  const aura = (id: string, catalogId: number) => owner(id, ["effect.bonus=aura:cha.1:saves"], { source: { name: id, catalogId, applied: ["effect.bonus=aura:cha.1:saves"] } });
+  const bonus = (id: string, mark: string) => owner(id, [`effect.bonus=${mark}`]);
+  const charming = { ...entity, abilityScores: { ...entity.abilityScores, cha: 16 } };
+
+  test("one printed bonus counts once across two printings, different ones add up, and the player's own values stay theirs", () => {
+    const two = calculate(build([aura("2014", 3), aura("2024", 4)]), [], charming).saves.wis;
+    expect(two).toMatchObject({ granted: 3, grantedBy: [{ source: "2014", amount: 3 }] });
+    const other = calculate(build([aura("2024", 4), bonus("Might", "might:flat.2:save.wis")]), [], charming).saves;
+    expect(other.wis).toMatchObject({ granted: 5 });
+    expect(other.str).toMatchObject({ granted: 3 });
+    const typed = build([aura("2024", 4)], { saves: { wis: { adjustment: 1 }, str: { totalOverride: 9 } } });
+    const { saves } = calculate(typed, [], charming);
+    expect(saves.wis).toMatchObject({ adjustment: 1, granted: 3, total: two.derived + 1 });
+    expect(saves.str).toMatchObject({ granted: 3, total: 9 });
+    expect(calculate(build([])).saves.wis.granted).toBeUndefined();
+  });
+
+  test("two kinds of half proficiency take the larger, and a bonus of the whole proficiency leaves no half", () => {
+    const level = (of: number) => [{ ...pcClass("Fighter", of), id: "fighter" as never }];
+    const jack = owner("jack", ["effect.jack=skillsAndInitiative"]);
+    const athlete = bonus("athlete", "athlete:halfUp:check.dex");
+    // Level 7: proficiency +3, so Jack gives 1 and the athlete 2.
+    const both = calculate(build([jack, athlete], { classes: level(7) }));
+    expect([both.skills.stealth.proficiency, both.initiative.proficiency, both.skills.arcana.proficiency]).toEqual([2, 2, 1]);
+    const skilled = calculate(build([athlete], { classes: level(7), skills: { stealth: { rank: "proficient" } } }));
+    expect(skilled.skills.stealth).toMatchObject({ rank: "proficient", proficiency: 3 });
+    const watched = calculate(build([jack, athlete, bonus("sentinel", "sentinel:proficiency:initiative")], { classes: level(7) }));
+    expect(watched.initiative).toMatchObject({ rank: "none", proficiency: 0, granted: 3 });
+  });
+
+  test("the whole proficiency bonus counts once on one number, whoever gives it, and other bonuses still add up", () => {
+    const classes = [{ ...pcClass("Paladin", 7), id: "paladin" as never }];
+    const sentinel = bonus("sentinel", "sentinel:proficiency:initiative");
+    const initiative = (features: Parameters<typeof build>[0], more: Parameters<typeof build>[1] = {}) => {
+      const { total, abilityModifier } = calculate(build(features, { classes, ...more })).initiative;
+      return Number(total) - abilityModifier;
+    };
+    expect(initiative([sentinel])).toBe(3);
+    expect(initiative([sentinel, owner("alert", ["effect.initiative=proficiency"])])).toBe(3);
+    expect(initiative([sentinel, bonus("other", "other:proficiency:initiative")])).toBe(3);
+    expect(initiative([sentinel], { initiative: { rank: "proficient" } })).toBe(3);
+    expect(initiative([sentinel, owner("alert", ["effect.initiative=plusFive"])])).toBe(8);
+    expect(initiative([sentinel, bonus("quick", "quick:flat.2:initiative")])).toBe(5);
+    const skill = bonus("study", "study:proficiency:skill.stealth");
+    const stealth = (rank: "none" | "expertise") => calculate(build([skill], { classes, skills: { stealth: { rank } } })).skills.stealth;
+    expect([stealth("none").granted, stealth("expertise").granted, stealth("expertise").proficiency]).toEqual([3, undefined, 6]);
+  });
+
   test("Jack of All Trades: XPHB on untrained skills only, 2014 also on initiative, trained skills keep their rank", () => {
     const skills = { arcana: { rank: "proficient" as const } };
     const xphb = calculate(build([owner("jack", ["effect.jack=skills"], { category: "class" })], { skills }));

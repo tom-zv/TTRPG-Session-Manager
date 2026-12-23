@@ -5,7 +5,7 @@ import { dexterityOf, isShared } from "../Menus/sharedTurns.js";
 import { reserveNames, shownScore, turnLabel } from "../turnText.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { openingTurns } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
-import { FiArrowRight, FiCalendar, FiFileText, FiUsers } from "react-icons/fi";
+import { FiArrowRight, FiUserPlus } from "react-icons/fi";
 import { GiDiceTwentyFacesTwenty } from "react-icons/gi";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
@@ -28,10 +28,12 @@ import { StartingHp } from "./StartingHp.js";
 import { StartPanel } from "./StartPanel.js";
 import { RemoveAddedPcs } from "./RemoveAddedPcs.js";
 import { usePrepFacts } from "./prepFacts.js";
+import { NotesIcon, ScheduleIcon } from "../toolIcons.js";
 import { usePartyAdditions } from "./usePartyAdditions.js";
 import { useInitiativeEntry } from "./useInitiativeEntry.js";
 import { useStartFlow } from "./useStartFlow.js";
 import styles from "./PrepWorkspace.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 type PrepTool = "Reserves" | "Schedule" | "Notes";
 
@@ -153,6 +155,7 @@ export function PrepWorkspace(props: Props) {
     const group = board.roster.groups.find(item => item.memberIds.includes(member.instanceId));
     return !(group?.memberIds ?? [member.instanceId]).some(id => encounter.entities.find(other => other.instanceId === id)?.role === "pc");
   });
+  const held = useBoardHeld();
   const disabled = !editable || addingParty;
   // Scores and starting HP stand still while Start reads them and waits for the board.
   const frozen = disabled || flow.locked;
@@ -197,7 +200,7 @@ export function PrepWorkspace(props: Props) {
       {hpMember ? <PrepPanel title="Starting HP" back={{ label: underneath, go: close }}>
         <div className={styles.hpEditor} inert={disabled}>
           <h3>{memberLabel(hpMember, true)}</h3>
-          <EntityHpStats entity={hpMember} mode="edit" canMutate canControl onMaxHpChange={hp => actions.hp.setHp(hpMember.instanceId, hp)}
+          <EntityHpStats entity={hpMember} mode="edit" canMutate onMaxHpChange={hp => actions.hp.setHp(hpMember.instanceId, hp)}
             onCurrentHpChange={hp => actions.hp.setCurrentHp(hpMember.instanceId, hp)}
             // A player character's temporary HP stays on its sheet.
             onPrepTempHpChange={hpMember.role === "pc" ? undefined : tempHp => actions.hp.setPrepTempHp(hpMember.instanceId, tempHp)} />
@@ -221,7 +224,7 @@ export function PrepWorkspace(props: Props) {
             <h3>Round 1 order</h3>
             <small>{turns.length} {turns.length === 1 ? "turn" : "turns"}</small>
             {entry.busy && <small role="status">Saving…</small>}
-            <button type="button" className={styles.roll} disabled={frozen || !canRoll || entry.busy || unsaved.size > 0} onClick={() => void entry.rollMissing()}
+            <button type="button" className={styles.roll} disabled={frozen || held || !canRoll || entry.busy || unsaved.size > 0} onClick={() => void entry.rollMissing()}
               title="Rolls each blank NPC turn once, including reserves. PC turns are never rolled."><GiDiceTwentyFacesTwenty aria-hidden="true" /> Roll missing NPCs</button>
           </div>
           {entry.failure && <p role="alert">{entry.failure === "unanswered" ? NO_ANSWER_NOTICE
@@ -251,7 +254,7 @@ export function PrepWorkspace(props: Props) {
         removal={<RemoveAddedPcs review={additions.review} attribution={additions.attribution} actions={actions} disabled={disabled} />} />}
     </aside>}
     <div className={styles.foot} role="toolbar" aria-label="Preparation tools">
-      {([["Reserves", FiUsers], ["Schedule", FiCalendar], ["Notes", FiFileText]] as const).map(([tool, Icon]) => <button key={tool} type="button"
+      {([["Reserves", FiUserPlus], ["Schedule", ScheduleIcon], ["Notes", NotesIcon]] as const).map(([tool, Icon]) => <button key={tool} type="button"
         className={styles.tool} data-tool={tool} aria-expanded={bar === tool}
         onClick={() => bar === tool ? closeTray() : openTray(tool)}>
         <Icon aria-hidden="true" /> {tool}{" "}
@@ -263,7 +266,7 @@ export function PrepWorkspace(props: Props) {
       bare={bar !== "Notes"} narrow={bar === "Schedule"}>
       {bar === "Reserves" ? <Reserves encounter={encounter} facts={prep.facts} disabled={frozen}
         apply={(version, command) => actions.roster.apply(version, command)} />
-        : bar === "Schedule" ? <Schedule encounter={encounter} userId={userId} disabled={disabled} send={props.changeSchedule} />
+        : bar === "Schedule" ? <Schedule encounter={encounter} userId={userId} disabled={disabled || held} send={props.changeSchedule} />
         : <div className={styles.notesEditor}><EncounterNotes userId={userId} campaignId={campaignId} encounterId={encounter.id} /></div>}
     </PrepTray>}
   </div>;

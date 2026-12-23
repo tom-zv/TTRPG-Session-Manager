@@ -6,6 +6,7 @@ import { Button } from "src/components/Button/Button.js";
 import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/query/keys.js";
 import { renameEncounter } from "src/pages/EncounterManager/api/dnd5e/encounters/startApi.js";
 import styles from "./PrepWorkspace.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 interface Props {
   campaignId: number;
@@ -19,9 +20,10 @@ interface Props {
 export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed }: Props) {
   const [renaming, setRenaming] = useState<{ text: string; status?: "saving" | "failed" }>();
   const client = useQueryClient();
+  const held = useBoardHeld();
   const trimmed = renaming?.text.trim() ?? "";
   async function save() {
-    if (!renaming || !trimmed || renaming.status === "saving") return;
+    if (!renaming || held || !trimmed || renaming.status === "saving") return;
     setRenaming({ ...renaming, status: "saving" });
     try {
       await renameEncounter(encounterId, trimmed);
@@ -42,7 +44,7 @@ export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed 
     <input aria-label="Encounter name" value={renaming.text} maxLength={128} autoFocus
       onChange={event => setRenaming({ text: event.target.value })}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setRenaming(undefined); } }} />
-    <Button size="sm" variant="primary" type="submit" disabled={!trimmed || renaming.status === "saving"}>Save name</Button>
+    <Button size="sm" variant="primary" type="submit" disabled={held || !trimmed || renaming.status === "saving"}>Save name</Button>
     <Button size="sm" onClick={() => setRenaming(undefined)}>Cancel</Button>
     {renaming.status === "failed" && <span role="alert">Could not rename. The old name is kept.</span>}
   </form>;

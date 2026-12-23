@@ -130,7 +130,7 @@ test("A failure after an earlier event changed the draft commits none of the req
     const engine = new RecordingEncounterEngine(encounterState(undefined, { phase }));
     const before = engine.snapshot();
     const firstEvent = damage(0, 3);
-    const failing = encounterRequest([firstEvent, lateEvent]);
+    const failing = encounterRequest([firstEvent, lateEvent], { baseVersion: 0 });
 
     await expect(engine.dispatch(failing, gm)).rejects.toThrow(error);
     expect(engine.snapshot()).toEqual(before);
@@ -165,7 +165,7 @@ test("HP, turn, grave and visibility changes leave membership untouched, as does
   await engine.dispatch(encounterRequest([damage(0, 3)]), gm);
   await engine.dispatch(encounterRequest([turnRequest(engine.snapshot())], { baseVersion: engine.snapshot().version }), gm);
   expect(engine.snapshot().currentTurn).toBe(1);
-  await engine.dispatch(encounterRequest([bury(0)]), gm);
+  await engine.dispatch(encounterRequest([bury(0)], { baseVersion: engine.snapshot().version }), gm);
   await engine.dispatch(encounterRequest([setHidden(0, true)]), gm);
   await engine.dispatch(encounterRequest([removeEntity(1), addEntity(101)]), gm);
 
@@ -283,7 +283,7 @@ test("Cleanup persists the current state and complete membership without advanci
   const engine = new RecordingEncounterEngine(encounterState([
     encounterEntity(0), encounterEntity(1, { templateId: 100 }), encounterEntity(2),
   ], { version: 7 }));
-  await engine.dispatch(encounterRequest([damage(0, 3), bury(1)]), gm);
+  await engine.dispatch(encounterRequest([damage(0, 3), bury(1)], { baseVersion: 7 }), gm);
   const current = engine.snapshot();
 
   await engine.cleanup();

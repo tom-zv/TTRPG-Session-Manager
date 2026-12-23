@@ -1,7 +1,7 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireEntity, PcAcquireLine, PcBuild, PcClass, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireEntity, PcAcquireLine, PcBuild, PcClass, PcFeatureChoice, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSpell, PcSpellId, PcSpellSourceId, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcSpellMark } from "../pcSpellGrants.js";
-import { pcEffectMark, pcRestingPools, pcWalkingMark } from "../pcSheet.js";
+import { pcEffectMark, pcOptionResource, pcRestingPools, pcWalkingMark } from "../pcSheet.js";
 import { pcHeldIdentity } from "../pcTraining.js";
 import {
   CLASS_KINDS, followsOneClass, isPcBuildOriginRef, pcHoldsClassSpells, isPcOriginKind, ownerFeature, owningClass, PC_KIND_CATEGORY, type PcAcquireContext, pcAcquireOwner,
@@ -19,6 +19,7 @@ import { joinSharedPools, linkCosts, pcManualClassPool, pcWithFeatureMarks, with
 import { pcResourceGrant, pcSpeciesLineageIds, speciesLineage } from "./lineage.js";
 import { pcDisplacedBranchKeys, pcWithLineageReplacement } from "./replacements.js";
 import { pcReconcileSpellGrants } from "./grants.js";
+import { withoutReplacedClassFeatures } from "./refresh.js";
 
 // ─── Applying lines ───────────────────────────────────────────────────────────
 
@@ -36,6 +37,14 @@ export interface PcAcquireData {
    * replaces as zero points (14b-R7). Without it, every lineage answer applies and a species is judged new.
    */
   stored?: PcBuild | null;
+}
+
+/** The build without this mark, wherever it is held. */
+function pcWithoutMark(build: PcBuild, mark: string): PcBuild {
+  const refs: PcOriginRef[] = ["species", "background", ...build.classes.flatMap(entry => [`class:${entry.id}`, `subclass:${entry.id}`] as PcOriginRef[]),
+    ...build.features.map(feature => `feature:${feature.id}` as PcOriginRef)];
+  return refs.reduce((held, ref) => pcOriginAt(held, ref)?.applied?.includes(mark)
+    ? updateOwnerOrigin(held, ref, origin => ({ ...origin, applied: origin.applied?.filter(entry => entry !== mark) })) : held, build);
 }
 
 /**
@@ -239,8 +248,9 @@ export function applyAcquireLines(
         // Reuse the manual pool's id so every feature and spell still points to the restored counter, and the ID of one the
         // lineage set aside, for its spent uses.
         const manual = pcManualClassPool(build, option, resource);
-        const rested = option.kind === "species" ? pcRestingPools(build).find(entry => entry.grantId === pcResourceGrant(resource.key)) : undefined;
-        if (rested) build = updateOwnerOrigin(build, "species", origin => ({ ...origin, applied: origin.applied?.filter(mark => mark !== rested.mark) }));
+        const grantId = option.kind === "species" ? pcResourceGrant(resource.key) : pcOptionResource(option.id, resource.key);
+        const rested = pcRestingPools(build).find(entry => entry.grantId === grantId && !build.pools.some(pool => pool.id === entry.poolId));
+        if (rested) build = pcWithoutMark(build, rested.mark);
         const id = manual?.id ?? rested?.poolId as PcManualPoolId | undefined ?? data.newId("pool") as PcManualPoolId;
         const restored: PcPoolDefinition = {
           id, label: resource.label, capacity: 0, scaling: { ...resource.capacity, ...(classId ? { classId } : {}) },
@@ -310,6 +320,11 @@ export function applyAcquireLines(
   }
   if (owner && (option.metadata.spellGroups?.length || option.choices.some(isPcBookChoice))) {
     build = pcReconcileSpellGrants(context.build, build, { ref: owner, option });
+  }
+  // A subclass linked by this save takes the place of class features the class gave before it. One held already keeps
+  // what it has: only an update from the Compendium takes it, with its line in the review.
+  if (option.kind === "subclass" && classId && data.stored && pcOriginAt(data.stored, `subclass:${classId}`)?.catalogId !== option.id) {
+    build = withoutReplacedClassFeatures(build, classId, option);
   }
   return pcReconcileTraits(context.build, { build: linkCosts(context.build, joinSharedPools(withoutLostPoolLinks(context.build, build))), entity });
 }

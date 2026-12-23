@@ -5,12 +5,17 @@ export const graveHandlers = {
   moveToGrave(state, entity, event) {
     if (entity.inGrave || entity.inReserve) return;
     replayRosterChange(state, { type: "bury", instanceId: entity.instanceId, ...(event.values.shown && { shown: true }) });
+    const buried = state.entityStates.find(member => member.instanceId === entity.instanceId)!;
+    if (event.values.burial) buried.burial = { ...event.values.burial };
+    else delete buried.burial;
   },
   restoreFromGrave(state, entity, event) {
     if (!entity.inGrave) return;
     replayRosterChange(state, { type: "restore", instanceId: entity.instanceId, positions: event.values.positions });
     const restored = state.entityStates.find(member => member.instanceId === entity.instanceId)!;
+    delete restored.burial;
     restored.currentHp = event.values.hp;
+    // The server refuses more than the maximum. Only older records still raise it here.
     restored.maxHp = Math.max(restored.maxHp, restored.currentHp);
     if (restored.currentHp > 0) {
       restored.deathSaveSuccesses = 0;

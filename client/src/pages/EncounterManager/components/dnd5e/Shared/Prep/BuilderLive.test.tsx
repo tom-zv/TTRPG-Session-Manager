@@ -343,8 +343,7 @@ test("P26-R6: during an inserted turn the roll’s cutoff is the count the round
   expect(picker().getByText(/Totals above 10 wait until round 4/)).toBeVisible();
 });
 
-test("P26-R7: Find in Grave unfolds the section and puts focus on the row, with nothing restored", async () => {
-  localStorage.setItem("grave-collapsed:7", "1");
+test("P26-R7: Find in Grave opens the Grave and puts focus on the member, with nothing restored", async () => {
   const start = reserveFight();
   start.entityStates.find(row => row.instanceId === rook)!.inReserve = false;
   start.entityStates.find(row => row.instanceId === rook)!.inGrave = true;
@@ -352,7 +351,7 @@ test("P26-R7: Find in Grave unfolds the section and puts focus on the row, with 
   await user.click(button(/^Pick one Scout/));
   await user.click(button(/^In grave · Rook/));
   await user.click(button("Find in Grave"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Rook, in the grave" })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Inspect Rook" })).toHaveFocus());
   expect(sent()).toEqual([]);
   await user.click(screen.getByRole("button", { name: /Add combatants/ }));
   expect(button("Roll & add 1 to combat")).toBeEnabled();

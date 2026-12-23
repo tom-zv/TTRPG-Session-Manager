@@ -7,6 +7,7 @@ import { ReminderPanel, ReminderRow } from "./ReminderParts.js";
 import { groupChecks, type SaveRow } from "./SaveGrid.js";
 import { reminderKey, timeText } from "./scheduleText.js";
 import styles from "./Schedule.module.css";
+import { useBoardHeld } from "../../Shared/BoardHold.js";
 
 const SAVE_CHOICES = [["success", "Pass"], ["failure", "Fail"], ["dismiss", "Dismiss"], ["later", "Later"]] as const;
 const isSettled = (choice: ReviewChoice | undefined) => choice !== undefined && choice !== "later";
@@ -16,6 +17,7 @@ const counted = (count: number, what: string) => `${count} ${what}${count === 1 
  * passes, in play order. Leaving it changes nothing. */
 export function TurnReview({ review, next }: { review: TurnReviewView; next: string }) {
   const { saves, reminders, choices, busy, board } = review;
+  const held = useBoardHeld();
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // Coming back from its reserves, the focus is already on the link.
@@ -30,7 +32,7 @@ export function TurnReview({ review, next }: { review: TurnReviewView; next: str
   const total = saves.length + reminders.length;
   const summary = [saves.length > 0 && later > 0 && counted(later, "save"),
     waiting > 0 && (saves.length ? counted(waiting, "reminder") : String(waiting))].filter(Boolean).join(" + ");
-  const blocked = busy || tooMany;
+  const blocked = busy || held || tooMany;
   return <ReminderPanel title={`Before advancing${!saves.length && total > 1 ? ` · ${total}` : ""}`} rows={total > 2 ? "close" : undefined} foot={<>
     <button ref={back} type="button" className={`${styles.link} ${styles.spacer}`} onClick={review.close}>Back</button>
     {alone ? <>

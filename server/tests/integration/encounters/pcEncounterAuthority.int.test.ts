@@ -482,6 +482,24 @@ test("only a saved HP change updates a template, after the operation and indepen
   expect((await f.read()).vitals).toMatchObject({ currentHp: 20, maxHp: 30 });
 });
 
+test("A buried PC whose maximum another client lowered returns only within it, and the sheet keeps the lower maximum", async () => {
+  const f = await fixture();
+  const board = await f.board("Cave");
+  await board.apply(addEntity(f.entityId), start, damage(0, 20));
+  const act = async (event: DnD5eEncounterEvent) =>
+    board.send({ ...board.request([event]), baseVersion: (await board.stored()).version });
+  const restore = (value: number): DnD5eEncounterEvent => ({ type: "restoreFromGrave", values: { targetId: 0, hp: value } });
+  expect(await act({ type: "moveToGrave", values: { targetId: 0 } })).toEqual({ success: true });
+  // Only the live board may change the maximum of a bound character.
+  await board.apply({ type: "setHp", values: { targetId: 0, hp: 12 } });
+  const lowered = [await board.stored(), await f.read()];
+  expect(await act(restore(20))).toEqual({ success: false, error: "Maximum 12 HP. Change maximum HP separately." });
+  expect([await board.stored(), await f.read()]).toEqual(lowered);
+  expect(await act(restore(12))).toEqual({ success: true });
+  await board.apply(await reviewed(board.id, "endCombat"));
+  expect((await f.read()).vitals).toMatchObject({ currentHp: 12, maxHp: 12 });
+});
+
 test("replacement, removal, deletion and archive finalize only the bound instance and reset discards live vitals", async () => {
   const f = await fixture();
   await f.command({ kind: "setConditions", conditions: [poison], expected: (await f.read()).revisions }).expect(200);

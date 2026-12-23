@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcInventoryRow, PcSheet, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcFeatureId, PcInventoryRow, PcSheet, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
@@ -967,6 +967,76 @@ describe("cleanup from earlier steps", () => {
     expect(await stop.findByRole("button", { name: "Level 1 · Runeguard · Skill proficiencies (2)" })).toBeVisible();
   });
 
+  test("the answer the class's casting follows can be changed on its finished level", async () => {
+    const user = userEvent.setup();
+    const branch = (alternativeId: string) => ({ groupId: "role", alternativeId });
+    const spellcasting = {
+      progression: "half" as const, preparation: "known" as const,
+      abilityBranches: [{ ability: "int" as const, branch: branch("mage") }, { ability: "wis" as const, branch: branch("healer") }],
+    };
+    const metadata = {
+      ...runeguard.metadata, spellcasting,
+      groups: [{ id: "role", label: "Choose a role", alternatives: [{ id: "mage", label: "Mage", textOnly: true as const }, { id: "healer", label: "Healer", textOnly: true as const }] }],
+    };
+    const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
+    const base = ready();
+    const stored = [{ key: "branch.role", selections: [{ key: "mage", label: "Mage" }] }];
+    const { recorder } = renderBuild({ sheet: reprojectSheet(base, { build: {
+      ...base.build, levels,
+      classes: base.build.classes.map(entry => ({ ...entry, rules: { ...entry.rules, spellcasting }, origin: { ...entry.origin, choices: stored } })),
+    } }) }, [{ ...runeguard, metadata }, runeSight, runeWard, runicSurge]);
+    await openStop(user);
+    await user.click(within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: /^Level 1\b/ }));
+    const stop = within(await screen.findByRole("form", { name: /Level 1/ }));
+    await user.click(await stop.findByRole("button", { name: /Choose a role/ }));
+    await user.click(stop.getByRole("button", { name: "Healer", pressed: false }));
+    await user.click(stop.getByRole("button", { name: /^(Confirm|Save)/ }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toMatchObject([{ optionId: RUNE_IDS.runeguard, selections: [{ key: "branch.role", selections: [{ key: "healer" }] }] }]);
+  });
+
+  test("an answered printed feature or its replacement is changed in place, says what it removes, and names no hidden side", async () => {
+    const user = userEvent.setup();
+    const side = (alternativeId: string, option: typeof runeSight) => ({ key: `replaces-sight-${alternativeId}`, label: option.name, kind: "catalog" as const,
+      count: 1, level: 1, options: [{ id: option.id, kind: option.kind, name: option.name, source: option.source, origin: option.origin }],
+      branch: { groupId: "replaces-sight", alternativeId } });
+    const metadata = { ...runeguard.metadata, groups: [{ id: "replaces-sight", label: "Rune Sight", printed: "printed", level: 1,
+      alternatives: [{ id: "printed", label: "Rune Sight" }, { id: "replacement", label: "Rune Ward" }] }] };
+    const paired = { ...runeguard, metadata, references: runeguard.references.filter(({ option }) => option.id !== runeSight.id && option.id !== runeWard.id),
+      choices: [...runeguard.choices, side("printed", runeSight), side("replacement", runeWard)] };
+    const levels = [record(1, { method: "max", value: 12 }), record(2, { method: "average", value: 7 }), record(3, { method: "average", value: 7 })];
+    const base = ready();
+    const held = (answer: string, option: typeof runeSight) => reprojectSheet(base, { build: { ...base.build, levels,
+      classes: base.build.classes.map(entry => ({ ...entry, origin: { ...entry.origin, choices: [{ key: "branch.replaces-sight", selections: [{ key: answer, label: option.name }] }] } })),
+      features: [...base.build.features, { id: "sight" as PcFeatureId, name: option.name, category: "class", source: { name: option.name, catalogId: option.id },
+        classId: base.build.classes[0].id, level: 1, from: { ref: `class:${base.build.classes[0].id}`, choice: `replaces-sight-${answer}` }, choices: [], paragraphs: [] }],
+    } });
+    const open = async () => {
+      await openStop(user);
+      await user.click(within(screen.getByRole("navigation", { name: "Build track" })).getByRole("button", { name: /^Level 1\b/ }));
+      const stop = within(await screen.findByRole("form", { name: /Level 1/ }));
+      await user.click(await stop.findByRole("button", { name: /Rune Sight or its replacement/ }));
+      return stop;
+    };
+
+    const { recorder, unmount } = renderBuild({ sheet: held("printed", runeSight) }, [paired, runeSight, runeWard, runicSurge]);
+    const stop = await open();
+    await user.click(stop.getByRole("button", { name: "Rune Ward", pressed: false }));
+    expect(await stop.findByText("Saving removes: Rune Sight.")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: /^(Confirm|Save)/ }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].acquire).toMatchObject([{ optionId: paired.id, selections: [{ key: "branch.replaces-sight", selections: [{ key: "replacement" }] }] }]);
+    unmount();
+
+    // The saved replacement is hidden from the player: its target is not sent, and the printed side is all there is to take.
+    renderBuild({ sheet: held("replacement", runeWard) }, [{ ...paired, choices: [...runeguard.choices, side("printed", runeSight), { ...side("replacement", runeWard), options: [] }] }, runeSight, runicSurge]);
+    const hidden = await open();
+    expect(hidden.getByRole("button", { name: "Rune Sight", pressed: false })).toBeVisible();
+    expect(hidden.queryByRole("button", { name: "Rune Ward" })).toBeNull();
+    expect(hidden.getByRole("button", { name: /Rune Sight or its replacement/ })).toHaveTextContent("Its replacement");
+    expect(hidden.queryByText(/Rune Ward/)).toBeNull();
+  });
+
   test("the earlier group includes unfinished Origin languages and scores, outside the level footer", async () => {
     const user = userEvent.setup();
     const sheet = ready();
@@ -1622,4 +1692,27 @@ describe("changing saved Custom Lineage answers", () => {
       expect(save.acquire).toEqual([{ optionId: custom.id, selections: [answer(featKey, option)], keys: [`800:feature:choice.${featKey}.${option.id}`] }]);
     }
   });
+});
+
+test("a subclass chosen on the finished stop names the class feature it takes the place of", async () => {
+  const user = userEvent.setup();
+  const skin: PcCatalogOptionDetail = { ...runeWard, id: 9701, kind: "subclassFeature", name: "Stone Skin", level: 3 };
+  const replacing: PcCatalogOptionDetail = {
+    ...stonebound, metadata: { replacesClassFeatures: [{ name: runeWard.name, source: runeWard.source, level: 3 }] },
+    references: [{ relation: "progression", option: skin, level: 3 }],
+  };
+  // The class gave Rune Ward, as its award mark says.
+  const features = runeguardTamsin.build.features.map(entry => entry.id === RUNE_IDS.wardFeature
+    ? { ...entry, classId: RUNE_IDS.classId, source: { ...entry.source, applied: [`award.class:${RUNE_IDS.classId}`] } } : entry);
+  const sheet = own(reprojectSheet(runeguardTamsin, { build: { ...runeguardTamsin.build, features } }));
+  renderBuild({ sheet }, [...withSubclass(3).filter(option => option.id !== stonebound.id), replacing, skin]);
+  await user.click(screen.getByRole("button", { name: "Build" }));
+  const track = within(await screen.findByRole("navigation", { name: "Build track" }));
+  await user.click(track.getByRole("button", { name: "Level 3" }));
+  const stop = within(await screen.findByRole("form", { name: "Finished Level 3" }));
+  await user.click(await stop.findByRole("button", { name: "Choose…" }));
+  const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
+  await user.click(await picker.findByRole("option", { name: /^Stonebound\b/ }));
+  await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+  expect(await stop.findByText("Saving removes: Rune Ward.")).toBeVisible();
 });

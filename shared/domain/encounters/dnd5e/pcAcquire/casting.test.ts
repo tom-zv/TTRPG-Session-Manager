@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcSpell, PcSpellId, PcSpellSource, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { pcSpellKey, pcSpellMark } from "../pcSpellGrants.js";
-import { castingAbility, PC_INITIATE_ABILITY, pcDefaultPackage, pcSiblingNamedSpells, pcGivenCopy } from "./casting.js";
+import { castingAbility, PC_INITIATE_ABILITY, pcDefaultPackage, pcSiblingNamedSpells, pcSpellbookClass, pcSpellbookIds, pcGivenCopy } from "./casting.js";
 import { pcAcquireChoices } from "./choices.js";
 import { pcReconcileSpellGrants } from "./grants.js";
 import { acquire, classOf, entity, ID, option, withClass } from "./fixtures.testSupport.js";
@@ -276,5 +276,28 @@ describe("a spell a record writes in the spellbook (C9-1)", () => {
     const two = wizard();
     const saved = added(holding({ ...two, classes: [...two.classes, { ...two.classes[0], id: "second" as PcClassId }] }));
     expect(saved.features[0]).not.toHaveProperty("classId");
+  });
+});
+
+// XPHB p. 167 and PHB p. 112: Spell Mastery and Signature Spells name spells in the Wizard's own spellbook.
+describe("the spellbook a choice reads (C9-2)", () => {
+  const entry = (id: string, catalogId: number): PcClass => classOf({ id: id as PcClassId, origin: { name: id, catalogId, choices: [] }, level: 18 });
+  const spell = (spellId: number, patch: Partial<PcSpell> = {}): PcSpell =>
+    ({ id: `spell-${spellId}` as PcSpellId, name: `Spell ${spellId}`, level: 1, spellId, availability: "preparable", ...patch });
+  const source = (classId: string, spells: PcSpell[]): PcSpellSource => ({ id: `${classId}-source` as PcSpellSourceId, classId: classId as PcClassId, origin: { name: classId }, spells });
+  const build: PcBuild = { ...withClass(entry("wizard", 1)), classes: [entry("wizard", 1), entry("cleric", 2)],
+    spellSources: [source("wizard", [spell(10, { inSpellbook: true }), spell(11)]), source("cleric", [spell(20), spell(21, { inSpellbook: true })])] };
+  const mastery = { id: 50, parent: { id: 1 } };
+  const book = (from: PcBuild, option: Parameters<typeof pcSpellbookClass>[1], classId?: PcClassId) => [...pcSpellbookIds(from, pcSpellbookClass(from, option, classId))];
+
+  test("holds the class's own book entries only, never its other spells or another class's", () => {
+    expect(book(build, mastery)).toEqual([10]);
+    expect(book(build, mastery, "cleric" as PcClassId)).toEqual([21]);
+  });
+
+  test("is the held feature's class where the option's parent is no class of the build", () => {
+    const feature: PcFeature = { id: "held" as PcFeatureId, name: "Spell Mastery", category: "class", classId: "wizard" as PcClassId, source: { name: "Spell Mastery", catalogId: 50 }, choices: [], paragraphs: [] };
+    expect(book({ ...build, features: [feature] }, { id: 50, parent: { id: 9 } })).toEqual([10]);
+    expect(book(build, { id: 50, parent: { id: 9 } })).toEqual([]);
   });
 });

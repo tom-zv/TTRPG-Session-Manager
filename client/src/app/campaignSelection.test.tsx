@@ -130,6 +130,7 @@ describe("campaign selection", () => {
     await waitFor(() => expect(currentUrl()).toBe(`/encounter-manager/${brine.id}`));
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
     expect(switcher()).toHaveAccessibleName("Campaign Brine");
+    expect((await encounterPage()).getByRole("group", { name: "Encounters in Brine" })).toBeInTheDocument();
     expect(summaryRequests).toEqual([brine.id]);
   });
 
@@ -312,6 +313,7 @@ describe("campaign-scoped prep", () => {
     await waitFor(() => expect(queryClient.getQueryState(ENCOUNTER_KEYS.campaignSummaries(gm.id, ashes.id))?.fetchStatus).toBe("idle"));
     expect((await encounterPage()).queryByText("Ambush at the ford")).not.toBeInTheDocument();
     expect(switcher()).toHaveAccessibleName("Campaign Brine");
+    expect((await encounterPage()).getByRole("group", { name: "Encounters in Brine" })).toBeInTheDocument();
   });
 
   test("while the next campaign's list loads, the previous campaign's list is not shown for it", async () => {
@@ -334,6 +336,7 @@ describe("campaign-scoped prep", () => {
 
     releaseBrine();
     expect(await page.findByText("Wreck of the Gull")).toBeInTheDocument();
+    expect(page.getByRole("group", { name: "Encounters in Brine" })).toBeInTheDocument();
   });
 
   test("a late creation receipt stays with the original campaign without redirecting", async () => {

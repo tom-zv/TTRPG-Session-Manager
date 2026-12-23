@@ -226,6 +226,8 @@
 }
 
 .panel .copy .link {
+  /* Room for the focus ring, which would otherwise cross the reminder's text. */
+  margin-top: 4px;
   padding: 4px 0;
   font-size: var(--fs-sm);
   text-align: left;

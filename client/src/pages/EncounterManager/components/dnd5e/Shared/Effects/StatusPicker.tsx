@@ -14,7 +14,9 @@ import { useEffectWrite } from "src/pages/Compendium/api/query/useEffectQueries.
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
-import { DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
+import { targetCount } from "../HpEditor.js";
+import { departedNotice, DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
+import { LostTargets } from "../PlayerActions/PlayerDraftParts.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { CustomizeEffects } from "./CustomizeEffects.js";
 import { StatusBadges, titleCase } from "./StatusBadges.js";
@@ -71,8 +73,10 @@ export function StatusPicker({ board, targets }: Props) {
   // A replacement that does not name what it ends is for the board it was made on.
   const unnamed = stale && replacing && !editor.pick?.replaces;
   const blocked = missing.length > 0 || draft.failed || unnamed;
+  // A player takes the empty places off one by one, and reads nothing about who had them.
+  const slots = !viewer.isGm && missing.length > 0;
   const review = blocked || (stale && exhaustionAsked && tab === "Conditions");
-  const disabled = !!blocked || lost || ids.length === 0 || ids.length > 500 || !!draft.pending;
+  const disabled = targets.paused || !!blocked || lost || ids.length === 0 || ids.length > 500 || !!draft.pending;
   const label = (m: DnD5eEntity) => memberLabel(m, viewer.isGm);
   const level = (recipients[0]?.exhaustion ?? 0) + 1;
   function exhaust() {
@@ -92,7 +96,7 @@ export function StatusPicker({ board, targets }: Props) {
       {(["Conditions", "Effects"] as const).map((name, i) =>
         <button key={name} type="button" ref={i ? undefined : first} aria-pressed={tab === name}
           onClick={() => setEditor({ ...editor, tab: name, quickName: undefined })}>{name}</button>)}
-      <strong aria-live="polite">{viewer.isGm ? ids.length : recipients.length} targets</strong>
+      <strong aria-live="polite">{targetCount(recipients.length)}</strong>
       <select aria-label="Effect source" value={lost ? LOST_SOURCE : source} onChange={event => {
         const next = event.target.value;
         setEditor({ ...editor, source: next === "manual" || next === "environment" ? next : Number(next),
@@ -115,22 +119,23 @@ export function StatusPicker({ board, targets }: Props) {
         aria-label={`Remove ${label(m)} from targets`}>{label(m)} ×</button>)}
     </div>
     {lost && <p role="alert">Choose an available source.</p>}
+    {editor.again && !editor.pick && <p role="alert">The chosen effect could not be kept. Choose it again.</p>}
     {ids.length > 500 && <p role="alert">Choose at most 500 targets.</p>}
-    {review && !draft.pending && <div role="alert">
+    {slots && <LostTargets targets={targets} />}
+    {(slots ? draft.failed : review) && !draft.pending && <div role="alert">
       {draft.failed && !draft.unconfirmed && editor.quickName && <span>{editor.quickName} was not applied. </span>}
-      {missing.length ? !viewer.isGm ? "Some targets are no longer available."
-        : `No longer eligible: ${missing.map(id => "#" + id).join(", ")}`
+      {missing.length && !slots ? departedNotice(targets, label)
         : draft.unconfirmed ? NO_ANSWER_NOTICE
         : draft.unsent ? NOT_SENT_NOTICE
         : draft.failed ? "Action failed. Review before retrying."
         : unnamed ? "Board changed. Review before applying." : "Board changed. Review before setting exhaustion."}
-      {draft.unconfirmed && !missing.length ? <DraftRecovery targets={targets} /> : <button type="button" onClick={() => {
+      {draft.unconfirmed && (slots || !missing.length) ? <DraftRecovery targets={targets} /> : <button type="button" onClick={() => {
         if (editor.pick?.concentration === "replace") {
           setEditor({ ...editor, pick: { ...editor.pick, concentration: undefined } });
         }
         setExhaustionAsked(false);
         targets.review();
-      }}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
+      }}>{missing.length && !slots ? "Remove unavailable" : "Use current board"}</button>}
     </div>}
     {tab === "Conditions" ? <><div className={styles.grid}>
       {STANDARD_CONDITIONS.map(code => {

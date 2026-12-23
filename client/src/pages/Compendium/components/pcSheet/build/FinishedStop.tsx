@@ -33,7 +33,7 @@ import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useCommand } from "../useCommand.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, type StopDecision } from "./BuildShell.js";
 import { ChangePreview, type ChangeTarget } from "./ChangePreview.js";
-import { answeredResets, choiceEligibility, nodeClassId, choiceDecisions, takenAnswers, describeAnswer, heldByBuild } from "./choiceDecisions.js";
+import { answeredResets, choiceEligibility, nodeClassId, choiceDecisions, takenAnswers, describeAnswer, heldByBuild, RemovesNote } from "./choiceDecisions.js";
 import { isExtraFeature, withStandardAnswers } from "./marks.js";
 import { StopSummary, summaryGroups } from "./StopSummary.js";
 import {
@@ -197,7 +197,12 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const editable = answeredHere.flatMap(answer => {
     const { optionId, choice } = answer;
     // A weapon mastery award is changed in place like a linked pick (design §5): the rebuild path, no rest dialog.
-    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !isPcMasteryChoice(choice))) return [];
+    // So is the answer the class's casting follows (a Spellcaster Sidekick's role): the book picks it once, and a
+    // wrong pick is put right here without losing the spells. A printed feature or its replacement is one saved answer
+    // the player can change, too.
+    const casts = choice && isPcBranchChoice(choice.key) && entry?.rules?.spellcasting?.abilityBranches
+      ?.some(({ branch }) => `${PC_BRANCH_CHOICE}${branch.groupId}` === choice.key);
+    if (!entry || !optionId || !choice || (choice.kind !== "feat" && choice.kind !== "optionalFeature" && choice.kind !== "catalog" && !casts && !answer.pair && !isPcMasteryChoice(choice))) return [];
     const item = { optionId, classId: entry.id };
     const stored = originOf(previous, item)?.choices?.find(row => row.key === choice.key);
     return stored ? [{ ...answer, kind: "answered" as const, item, choice, stored }] : [];
@@ -402,7 +407,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       typed = choice.kind === "manual" ? undefined : typedFor(decision.item, choice.key);
       if (answered && typed) retyped.push({ item: decision.item, key: choice.key });
       const has = heldByBuild(preview.build, draft?.picks ?? []);
-      workspace = (
+      workspace = (<>
         <ChoiceChooser
           definition={choice}
           draft={draft ?? { picks: [] }}
@@ -420,7 +425,8 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
           owner={node.option}
           classId={nodeClassId(preview.build, node)}
         />
-      );
+        {draft?.dirty && <RemovesNote names={node.removes} />}
+      </>);
     } else if (view?.state === "add") {
       answered = view.ticked;
       workspace = (
@@ -492,6 +498,11 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       ),
     });
   }
+  // What a subclass chosen here takes from its class is said under the rows, whichever row is in focus.
+  const chosenRoots = subclassesOpen.flatMap(open => {
+    const optionId = subclasses[open.key]?.catalogId;
+    return optionId === undefined ? [] : [acquireItemId({ optionId, classId: open.classId })];
+  });
   for (const open of subclassesOpen) {
     const owner = previous.classes.find(candidate => candidate.id === open.classId);
     const subclass = subclasses[open.key];
@@ -735,6 +746,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       after={(
         <>
           {changed && !preview.loading && !vitalsLoading && <VitalsPreview sheet={sheet} vitals={vitals} answers={answers} onAnswers={setAnswers} disabled={command.locked} />}
+          <RemovesNote names={preview.nodes.filter(node => chosenRoots.includes(node.id)).flatMap(node => node.removes)} />
           {!hole && addMenu}
           {drifted.map(({ ref, origin, state }) => (
             <p key={ref} className={styles.notice} role="status">

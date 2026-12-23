@@ -69,10 +69,12 @@ async function table({ start = true } = {}) {
   ))[0];
   const roster = (command: RosterRequest): DnD5eEncounterEvent =>
     ({ type: "roster", values: { expectedVersion: gm.state.version, command } });
-  const refuse = async (client: typeof gm, ...requestedEvents: unknown[]) => {
-    const ack = await emitWithAck(client.socket, "encounter:request", { encounterId: id, requestId: crypto.randomUUID(), requestedEvents });
+  const refuseAt = async (client: typeof gm, baseVersion: number | undefined, ...requestedEvents: unknown[]) => {
+    const ack = await emitWithAck(client.socket, "encounter:request", { encounterId: id, requestId: crypto.randomUUID(), requestedEvents, ...(baseVersion !== undefined && { baseVersion }) });
     expect(ack).toMatchObject({ success: false });
+    return (ack as { error: string }).error;
   };
+  const refuse = (client: typeof gm, ...requestedEvents: unknown[]) => refuseAt(client, undefined, ...requestedEvents);
   const path = `/api/dnd5e/encounters/${id}`;
   const stats = async () => (await asToken(http.get(path + "/stats"), host.token).expect(200)).body as EncounterCombatStats;
   async function correct(version: number) {
@@ -81,7 +83,7 @@ async function table({ start = true } = {}) {
     if (!correction?.ok) throw new Error(`Correction refused: ${correction?.reason}`);
     await gm.send({ type: "history", values: correction.preview });
   }
-  return { gm, member, player, archer, scout, advance, roster, refuse, stored, journal, membership, correct, stats, host, template, foreignPc };
+  return { gm, member, player, archer, scout, advance, roster, refuse, refuseAt, stored, journal, membership, correct, stats, host, template, foreignPc };
 }
 
 test("Two players with different totals join only on a chosen one, over the socket and in either direction", async () => {
@@ -161,7 +163,7 @@ test("Twelve reserves deploy as one inserted turn, survive two automatic burials
 });
 
 test("A roller cannot write another member's initiative or act with only a reserve or hidden controller", async () => {
-  const { gm, member, archer, advance, roster, refuse, stored, stats } = await table();
+  const { gm, member, archer, advance, roster, refuse, refuseAt, stored, stats } = await table();
   await gm.send([roster({ type: "add", templateId: archer }), roster({ type: "add", templateId: archer }),
     roster({ type: "edit", instanceId: 1, affiliation: "party" })]);
   // Both have acted, so they may still come to share a turn in play.
@@ -179,7 +181,7 @@ test("A roller cannot write another member's initiative or act with only a reser
   await refuse(member, damage(1, 1));
   await refuse(member, roll);
   await refuse(gm, damage(0, 10));
-  await refuse(gm, { type: "moveToGrave", values: { targetId: 0 } });
+  expect(await refuseAt(gm, gm.state.version, { type: "moveToGrave", values: { targetId: 0 } })).toMatch(/Deploy this member/);
   expect(await stored()).toEqual(parked);
   await gm.send({ type: "damage", values: { targetId: 1, source: { kind: "combatant", instanceId: 0 }, amount: 2 } });
   expect((await stats()).events).toMatchObject([{ sourceKind: "unknown" }]);
@@ -534,7 +536,7 @@ test("Tied arrivals are placed before their turns are decided, as the preview sh
 });
 
 test("A Restore reviewed on an older board is refused without a write, and one on the current board is recorded plainly", async () => {
-  const { gm, refuse, roster, stored, journal, archer } = await table();
+  const { gm, refuse, refuseAt, roster, stored, journal, archer } = await table();
   await gm.send(addEntity(archer));
   await gm.send(roster({ type: "initiative", instanceId: 1, initiative: 4 }));
   await gm.send({ type: "moveToGrave", values: { targetId: 1 } });
@@ -543,11 +545,114 @@ test("A Restore reviewed on an older board is refused without a write, and one o
   await gm.send(roster({ type: "initiative", instanceId: 0, initiative: 3 }));
   const before = await stored();
   await refuse(gm, restore(reviewed));
-  await refuse(gm, { type: "restoreFromGrave", values: { targetId: 1, hp: 6, positions: ["actor:0", "actor:1"] } });
+  await refuseAt(gm, gm.state.version, { type: "restoreFromGrave", values: { targetId: 1, hp: 6, positions: ["actor:0", "actor:1"] } });
   expect(await stored()).toEqual(before);
   await gm.send(restore(gm.state.version));
   expect((await stored()).entityStates[1]).toMatchObject({ inGrave: false, currentHp: 6 });
   expect((await journal()).at(-1)!.appliedEvents[0]).toEqual({ type: "restoreFromGrave", values: { targetId: 1, hp: 6 } });
+});
+
+test("A Move judged before the turn advanced, HP came back or death saves began is refused without a write, and one that names no board too", async () => {
+  const { gm, foreignPc, archer, advance, refuseAt, stored } = await table();
+  const { templateId, enroll } = await foreignPc();
+  await enroll();
+  await gm.send([addEntity(archer), addEntity(templateId)]);
+  await gm.send({ type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "manual" } } } });
+  await gm.send([damage(1, 10), damage(2, 10), { type: "setDeathSaves", values: { targetId: 2, successes: 0, failures: 3 } }]);
+  const move = (targetId: number): DnD5eEncounterEvent => ({ type: "moveToGrave", values: { targetId } });
+  const since: [number, () => Promise<void>][] = [
+    [1, advance],
+    [1, () => gm.send({ type: "heal", values: { targetId: 1, amount: 4 } })],
+    // Dead was one press. Taking a failure back makes it a character that is still rolling.
+    [2, () => gm.send({ type: "setDeathSaves", values: { targetId: 2, successes: 0, failures: 2 } })],
+  ];
+  for (const [targetId, happens] of since) {
+    const judged = gm.state.version;
+    await happens();
+    const before = await stored();
+    expect(await refuseAt(gm, judged, move(targetId))).toMatch(/The encounter changed/);
+    expect(await refuseAt(gm, undefined, move(targetId))).toMatch(/The encounter changed/);
+    expect(await stored()).toEqual(before);
+  }
+  // A reminder is the GM's own note, so it takes back no judgment.
+  const judged = gm.state.version;
+  await gm.send({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Rain", round: 5, repeat: false, count: null, side: "start" } } });
+  await gm.send(move(1), judged);
+  expect((await stored()).entityStates[1]).toMatchObject({ inGrave: true, burial: { version: judged + 2, round: 1, automatic: false } });
+});
+
+test("1615 · 0 and the maximum are the bounds of a Restore, and one above it changes neither HP nor maximum, also after a reload", async () => {
+  const { gm, member, archer, refuseAt, stored } = await table();
+  await gm.send(addEntity(archer));
+  const restore = (hp: number): DnD5eEncounterEvent => ({ type: "restoreFromGrave", values: { targetId: 1, hp } });
+  for (const hp of [0, 10]) {
+    await gm.send({ type: "moveToGrave", values: { targetId: 1 } });
+    const before = await stored();
+    expect(await refuseAt(gm, gm.state.version, restore(11))).toBe("Maximum 10 HP. Change maximum HP separately.");
+    expect(await stored()).toEqual(before);
+    await gm.send(restore(hp));
+    expect((await stored()).entityStates[1]).toMatchObject({ currentHp: hp, maxHp: 10, inGrave: false });
+  }
+  // Another client lowers the maximum while the form is open.
+  await gm.send({ type: "moveToGrave", values: { targetId: 1 } });
+  const judged = gm.state.version;
+  await gm.send({ type: "setHp", values: { targetId: 1, hp: 6 } });
+  const lowered = await stored();
+  expect(await refuseAt(gm, judged, restore(10))).toMatch(/The encounter changed/);
+  expect(await refuseAt(gm, gm.state.version, restore(10))).toMatch(/^Maximum 6 HP/);
+  expect(await stored()).toEqual(lowered);
+  await gm.send(restore(6));
+  await member.waitForVersion(gm.state.version);
+  member.socket.disconnect();
+  await member.reconnect();
+  expect(member.state).toEqual(await stored());
+  expect(member.state.entityStates[1]).toMatchObject({ currentHp: 6, maxHp: 6 });
+});
+
+test("1545 · Deployed at 17, buried before 12 and restored at 8, both scores stay, no turn is replayed and a running clock is counted once a round", async () => {
+  const { gm, member, archer, advance, roster, stored } = await table({ start: false });
+  // Elara 17 and Orin 8. The captain waits in reserve with 22 and a second turn at 12.
+  await gm.send(addEntity(archer));
+  await gm.send(roster({ type: "add", templateId: archer, inReserve: true }));
+  await gm.send([[0, 17], [1, 8], [2, 22]].map(([instanceId, initiative]) => roster({ type: "initiative", instanceId, initiative })));
+  await gm.send(roster({ type: "addTurn", instanceId: 2, initiative: 12 }));
+  await gm.send({ type: "startCombat", values: {} });
+  const status = () => (["actor:2", "extra:2"] as const).map(id => turnStatus(rosterState(gm.state), id));
+  const mark = () => gm.state.effects?.applications[0];
+
+  await gm.send(roster({ type: "deploy", memberIds: [2], hidden: false, timing: "normal" }));
+  expect(currentSlot(rosterState(gm.state))?.id).toBe("actor:0");
+  expect(rosterState(gm.state).roster.schedule.actNext).toEqual([]);
+  expect(status()).toEqual(["spent", "waiting"]);
+  await gm.send({ type: "effect", values: { type: "apply", source: 2, targets: [{ instanceId: 1 }],
+    preset: { name: "Frost Mark", duration: { kind: "rounds", count: 2, anchor: "source", boundary: "end" } } } });
+  const clock = mark()!.clock;
+
+  await gm.send({ type: "moveToGrave", values: { targetId: 2 } });
+  expect(currentSlot(rosterState(gm.state))?.id).toBe("actor:0");
+  expect(mark()?.clock).toEqual(clock);
+  await advance();
+  expect(currentSlot(rosterState(gm.state))?.id).toBe("actor:1");
+  await gm.send({ type: "restoreFromGrave", values: { targetId: 2, hp: 5 } });
+  // 12 has passed too, so the return gives neither turn back.
+  expect(currentSlot(rosterState(gm.state))?.id).toBe("actor:1");
+  expect(status()).toEqual(["spent", "spent"]);
+  expect(rosterState(gm.state).roster.schedule.actNext).toEqual([]);
+  expect(gm.state.entityStates[2]).toMatchObject({ initiative: 22, currentHp: 5, inGrave: false });
+  expect(rosterState(gm.state).roster.extraTurns).toEqual([expect.objectContaining({ instanceId: 2, initiative: 12 })]);
+  expect(mark()?.clock).toEqual(clock);
+
+  const taken: unknown[] = [];
+  while (gm.state.currentRound < 4) {
+    await advance();
+    taken.push([gm.state.currentRound, currentSlot(rosterState(gm.state))!.id, mark()?.clock?.remaining ?? null]);
+  }
+  expect(taken).toEqual([
+    [2, "actor:2", 2], [2, "actor:0", 1], [2, "extra:2", 1], [2, "actor:1", 1],
+    [3, "actor:2", 1], [3, "actor:0", null], [3, "extra:2", null], [3, "actor:1", null], [4, "actor:2", null],
+  ]);
+  await member.waitForVersion(gm.state.version);
+  expect(member.state).toEqual(await stored());
 });
 
 test("The last member of a group leaves it and gains a second turn in one operation, keeping its score and place", async () => {
@@ -569,7 +674,7 @@ test("The last member of a group leaves it and gains a second turn in one operat
 });
 
 test("A turn placed by hand ahead of the acting one keeps that place through the grave and the reserve", async () => {
-  const { gm, member, archer, roster, refuse, stored, journal } = await table({ start: false });
+  const { gm, member, archer, roster, refuse, refuseAt, stored, journal } = await table({ start: false });
   await gm.send([addEntity(archer), addEntity(archer)]);
   await gm.send([0, 1, 2].map(instanceId => roster({ type: "initiative", instanceId, initiative: 14 })));
   await gm.send(roster({ type: "order", positions: ["actor:0", "actor:1", "actor:2"] }));
@@ -588,13 +693,14 @@ test("A turn placed by hand ahead of the acting one keeps that place through the
     const left = (await journal()).at(-1)!.appliedEvents.at(-1);
     await gm.send(back());
     expect([places(gm.state), rosterState(gm.state).roster.schedule.remaining]).toEqual([order, remaining]);
-    expect(left).toEqual({ type: "moveToGrave", values: { targetId: 1, shown: true } });
+    expect(left).toMatchObject({ type: "moveToGrave", values: { targetId: 1, shown: true } });
   }
   await asOlderServer(() => gm.send(roster({ type: "park", memberIds: [1] })));
   await gm.send(roster({ type: "deploy", memberIds: [1], hidden: false, timing: "normal" }));
   expect([places(gm.state), rosterState(gm.state).roster.schedule.remaining]).toEqual([order, remaining]);
   // Only the server decides that a place is worth recording.
-  await refuse(gm, { type: "moveToGrave", values: { targetId: 1, shown: true } });
+  await refuseAt(gm, gm.state.version, { type: "moveToGrave", values: { targetId: 1, shown: true } });
+  await refuseAt(gm, gm.state.version, { type: "moveToGrave", values: { targetId: 1, burial: { version: 1, automatic: true } } });
   await refuse(gm, { type: "roster", values: { expectedVersion: gm.state.version, command: { type: "park", memberIds: [1], shown: true } } });
   await member.waitForVersion(gm.state.version);
   expect(member.state).toEqual(gm.state);

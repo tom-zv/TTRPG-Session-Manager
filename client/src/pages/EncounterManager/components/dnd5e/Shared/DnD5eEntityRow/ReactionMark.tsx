@@ -1,5 +1,6 @@
 import { useState } from "react";
 import styles from "./ReactionMark.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 type Props = {
   used: boolean;
@@ -21,6 +22,7 @@ type Props = {
  */
 export function ReactionMark({ used, onMark, recovery, locked = false }: Props) {
   const [pending, setPending] = useState(false);
+  const held = useBoardHeld();
   const glyph = (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className={styles.glyph}>
       <circle cx="12" cy="12" r="7" className={used ? styles.spent : styles.ready} />
@@ -32,7 +34,7 @@ export function ReactionMark({ used, onMark, recovery, locked = false }: Props) 
     return <span role="img" aria-label={`Reaction ${state}`} className={styles.indicator} data-reaction={state}>{glyph}</span>;
   }
   const mark = (
-    <button type="button" className={styles.mark} data-reaction={state} aria-pressed={used} disabled={pending || locked}
+    <button type="button" className={styles.mark} data-reaction={state} aria-pressed={used} disabled={pending || locked || held}
       aria-label={`Reaction ${state}. ${used ? "Mark ready" : "Mark used"}`}
       onClick={event => {
         event.stopPropagation();

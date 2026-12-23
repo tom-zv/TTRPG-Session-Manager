@@ -131,14 +131,14 @@ test("three clients replay burial/restoration, dedupe delivery and reconnect fro
     });
     return { queue, snapshot: () => snapshot, notifications: () => notifications };
   });
-  const operation = await engine.dispatch(request([bury(0), bury(1)]), gm);
+  const operation = await engine.dispatch({ ...request([bury(0), bury(1)]), baseVersion: 0 }, gm);
   clients.forEach((client) => { client.queue.receive(operation); client.queue.receive(operation); });
   clients.forEach((client) => {
     assert.deepEqual(client.snapshot(), engine.snapshot());
     assert.equal(client.notifications(), 1);
     assert.deepEqual(client.snapshot().initiativeOrder, []);
   });
-  const restored = await engine.dispatch(request([{ type: "restoreFromGrave", values: { targetId: 1, hp: 2 } }]), gm);
+  const restored = await engine.dispatch({ ...request([{ type: "restoreFromGrave", values: { targetId: 1, hp: 2 } }]), baseVersion: 1 }, gm);
   clients.forEach((client) => client.queue.receive(restored));
   const reconnect = new RecordingEncounterEngine(engine.snapshots.at(-1)!);
   clients.forEach((client) => { assert.deepEqual(client.snapshot(), reconnect.snapshot()); client.queue.dispose(); });

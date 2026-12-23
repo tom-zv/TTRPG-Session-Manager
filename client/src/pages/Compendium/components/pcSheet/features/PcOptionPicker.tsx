@@ -11,6 +11,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter, type PcEligibilityDraft } from "../catalogAdapter.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { OptionPicker } from "./OptionAuthoringForm.js";
+import { TAKEN_WORDS } from "./choosers/fits.js";
 import { OptionPreview, PARENT_FILTER_KINDS, type PcOptionFilter } from "./OptionLibrary.js";
 import { formatOptionMeta, sanitizeQueryForKind, visibleFiltersForKind } from "./optionKindConfig.js";
 import fields from "./FeaturesTab.module.css";
@@ -516,6 +517,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
                 >
                   <span className={styles.resultName}>{row.name}</span>{" "}
                   <span className={styles.resultMeta}>{[formatOptionMeta(row, activeKind), row.placement?.hidden ? "Hidden from players" : ""].filter(Boolean).join(" · ")}</span>
+                  {assigning && eligible?.data?.takenIds?.includes(row.id) && <>{" "}<span className={styles.resultMeta}>{TAKEN_WORDS}</span></>}
                   {assigning && eligible?.data?.unmetIds.includes(row.id) && <span>Prerequisite not met</span>}
                   {unmetBy(judged.options.get(row.id)) && <span className={styles.unmet}>{unmetBy(judged.options.get(row.id))}</span>}
                 </li>
@@ -593,6 +595,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
             {assigning && check?.status === "ready" && !available && (
               <div role="alert">This option is not available. <Button size="sm" onClick={retry}>Refresh options</Button></div>
             )}
+            {assigning && shown && check?.data?.takenIds?.includes(shown.id) && <p>{TAKEN_WORDS}</p>}
             {assigning && shown && check?.data?.unmetIds.includes(shown.id) && <p>Prerequisite not met</p>}
             {unmetBy(shown) && <p className={styles.unmet}>{unmetBy(shown)}</p>}
             {shown ? (

@@ -857,7 +857,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           presentation="modal"
           title={`Pick outside this list: ${outsidePick.label}`}
           filter={{ kind: "feat" }}
-          assignment={eligibilityDraft(preview.build)}
+          assignment={eligibilityDraft(preview.build, undefined, [outsideFeatureId(outsidePick.decision)])}
           onClose={() => setOutsidePick(null)}
           onPick={option => {
             const { decision, label, node, key } = outsidePick;

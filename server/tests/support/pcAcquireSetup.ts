@@ -1,6 +1,6 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
-import type { SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
+import type { SpellCastingUnit, SpellCreateRequest, Spell } from 'shared/domain/dnd5e/spell.js';
 import type { PcCatalogCreateInput, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { isPcOriginText } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -45,8 +45,8 @@ export async function setup() {
   const hide = (optionId: number, hidden = true) => asToken(http.put(`${options}/${optionId}/visibility`), gm.token).send({ hidden }).expect(200);
   const remove = (optionId: number) => asToken(http.delete(`${options}/${optionId}?cascade=1`), gm.token);
   const onList = (id: number, optionId: number) => asToken(http.put(`/api/dnd5e/spells/${id}/lists`), gm.token).send({ optionIds: [optionId] }).expect(200);
-  const createSpell = async (name: string, hidden = false, level = 1, ritual = false, source = 'IRONVALE', classes = ['Wizard']) => ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
-    name, source, level, school: 'evocation', ritual, concentration: false, castingTime: '1 action', castingUnit: 'action',
+  const createSpell = async (name: string, hidden = false, level = 1, ritual = false, source = 'IRONVALE', classes = ['Wizard'], castingUnit: SpellCastingUnit = 'action') => ((await asToken(http.post('/api/dnd5e/spells'), gm.token).send({
+    name, source, level, school: 'evocation', ritual, concentration: false, castingTime: `1 ${castingUnit}`, castingUnit,
     range: 'Self', components: { v: true, s: false, m: false }, materialConsumed: false, duration: 'Instantaneous', description: `${name} rules.`,
     classes, damageTypes: [], saves: [], conditions: [], aliases: [], placement: { campaignIds: null, hidden },
   } satisfies SpellCreateRequest).expect(201)).body as { spell: Spell }).spell.id;

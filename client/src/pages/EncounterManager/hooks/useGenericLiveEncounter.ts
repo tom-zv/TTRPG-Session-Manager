@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type InfiniteData, QueryClient, useQueryClient } from "@tanstack/react-query";
 import {
   EncounterSocketService,
@@ -29,6 +29,21 @@ const ACCESS_REFUSAL = /not found|not authori[sz]ed|not authenticated|membership
 /** What a control beside its own field says when its request got no answer. */
 export const NO_ANSWER_NOTICE = "No answer. It may have applied. Check the board before repeating it.";
 export const UNCONFIRMED_ACTION = "The server did not answer. The action may have applied. Check the board before repeating it.";
+
+/**
+ * Why the board on screen is not the newest one: details of the newer one are loading, or could not be read. It is not
+ * a lost connection. Views, drafts and rights stay as they are, and nothing can be sent.
+ */
+export interface BoardHold {
+  failed: boolean;
+  /** Reads the missing details again, and sends nothing. */
+  retry: () => void;
+  /** Gives the old board up, for what only its reader can tell, such as another run. */
+  drop: () => void;
+}
+
+/** The `commandError` of a request that stayed here because the board on screen is not the newest one. */
+export const HELD_BOARD = "The board is updating. Nothing was sent.";
 
 export interface LiveEncounterConfig<
   T extends SystemType,
@@ -70,9 +85,17 @@ export interface LiveEncounterConfig<
     stats?: (encounterId: number) => readonly unknown[];
     history?: (userId: number, campaignId: number, encounterId: number) => readonly unknown[];
   };
-  /** Both roles can supply metadata. Only the GM may see private labels. */
-  useComposedEncounter: (encounterId: number, campaignId: number, isGm: boolean, details?: EncounterDetailsbySystem<T>) => {
+  /**
+   * Both roles can supply metadata. Only the GM may see private labels. `refused`: the server refused the last join,
+   * so no earlier board may be held.
+   */
+  useComposedEncounter: (encounterId: number, campaignId: number, isGm: boolean, details: EncounterDetailsbySystem<T> | undefined,
+    refused: boolean) => {
     encounter: TEncounter | null;
+    /** `encounter` is the last complete board, while the details of the newest one are missing. Nothing is sent from it. */
+    hold?: BoardHold;
+    /** The details could not be read. Reads only them again. */
+    retryDetails?: () => void;
     isLoading: boolean;
   };
   createActions: (
@@ -136,7 +159,20 @@ export function useGenericLiveEncounter<
   const ownOperationRef = useRef(onOwnOperation);
   useEffect(() => { ownOperationRef.current = onOwnOperation; }, [onOwnOperation]);
 
-  const { encounter, isLoading } = useComposedEncounter(encounterId, campaignId, isGm, details);
+  // The server refused a join for access. That is not a dropped connection, and not yet proof that the
+  // campaign was lost either: the board is hidden while the selection and membership are read again.
+  const [accessRefused, setAccessRefused] = useState(false);
+  // The visit the cached state was joined for. After a change of user or campaign the old state is still cached for
+  // one more render, and with every detail cached too it would be composed for the new one.
+  const visit = JSON.stringify([encounterId, campaignId, isGm, userId]);
+  const [joinedVisit, setJoinedVisit] = useState<string>();
+  const foreign = joinedVisit !== undefined && joinedVisit !== visit;
+  const composed = useComposedEncounter(encounterId, campaignId, isGm, details, accessRefused || foreign);
+  const { hold, retryDetails } = composed;
+  const encounter = foreign ? null : composed.encounter;
+  const isLoading = foreign || composed.isLoading;
+  const holding = useRef(false);
+  useLayoutEffect(() => { holding.current = !!hold; }, [hold]);
   // Connection problems (join failed, sync failed) stay until the session recovers.
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
   // A rejected action says nothing about the connection, so it is reported separately and fades.
@@ -152,10 +188,7 @@ export function useGenericLiveEncounter<
   // The last read of the board after a failed send did not finish, so no state came back from it.
   const [readFailed, setReadFailed] = useState(false);
   const [isLifecycleReady, setIsLifecycleReady] = useState(false);
-  // The server refused a join for access. That is not a dropped connection, and not yet proof that the
-  // campaign was lost either: the board is hidden while the selection and membership are read again.
   const syncCount = useRef(0);
-  const [accessRefused, setAccessRefused] = useState(false);
   // Automatic reconnection gave up; only the Reconnect button gets the session back.
   const [reconnectGaveUp, setReconnectGaveUp] = useState(false);
   // The encounter was deleted while this session was open.
@@ -183,6 +216,12 @@ export function useGenericLiveEncounter<
         unsentRef.current = true;
         setLifecycleError(error);
         throw new Error(error);
+      }
+      // Every control waits for the newer board by itself. This is the last stop for whatever does not.
+      if (holding.current) {
+        unsentRef.current = true;
+        setCommandError(HELD_BOARD);
+        throw new Error(HELD_BOARD);
       }
 
       const requestId =
@@ -401,6 +440,7 @@ export function useGenericLiveEncounter<
       queryClient.setQueryData<{ encounterState: TState }>(stateKey, { encounterState });
       // Admission is proven by the state itself, never by the join answering before its templates and state arrive.
       setAccessRefused(false);
+      setJoinedVisit(JSON.stringify([encounterId, campaignId, isGm, userId]));
       syncCount.current += 1;
       setSyncs(count => count + 1);
       onLiveChange?.(encounterState);
@@ -625,6 +665,8 @@ export function useGenericLiveEncounter<
 
   return {
     encounter,
+    hold,
+    retryDetails,
     isLoading,
     isLifecycleReady,
     lifecycleError,

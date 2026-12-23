@@ -230,6 +230,13 @@ test(`all boards converge after 240 GM and player actions in concurrent batches 
     await gm.send(turn());
   }
 
+  // Several exact HP edits meet other actions here. Each is asked to read again, and lands in the end.
+  let readAgain = 0;
+  async function move(client: Client, event: DnD5eEncounterEvent) {
+    if (event.type === "setCurrentHp") readAgain += await client.sendExactHp(event);
+    else await client.send(event);
+  }
+
   // Move only the wall clock between bursts to respect the 20 requests/user/second limit.
   // Socket deadlines and the operation queue's gap timer run in real time.
   const now = vi.spyOn(Date, "now");
@@ -245,14 +252,15 @@ test(`all boards converge after 240 GM and player actions in concurrent batches 
         { type: "setCurrentHp", values: { targetId, hp: roll(90) } },
         removeEntity(targetId),
       ];
-      for (const [i, move] of moves.entries()) {
+      for (const [i, event] of moves.entries()) {
         const step = round * moves.length + i;
-        await Promise.all([move ? gm.send(move) : advance(), ...players.map((player, id) => player.send(playerMove(id, step)))]);
+        await Promise.all([event ? move(gm, event) : advance(), ...players.map((player, id) => move(player, playerMove(id, step)))]);
       }
     }
   } finally {
     now.mockRestore();
   }
 
+  expect(readAgain, "exact HP edits asked to read the board again").toBeGreaterThan(0);
   await converged(241);
 }, 20_000);

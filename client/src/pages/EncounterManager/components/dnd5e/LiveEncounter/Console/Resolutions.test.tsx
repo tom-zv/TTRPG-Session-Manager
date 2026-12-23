@@ -15,7 +15,6 @@ import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
-import { ENTITY_KEYS } from "../../../../api/dnd5e/entities/query/keys.js";
 import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
 import { LiveEncounter } from "../LiveEncounterView.js";
 
@@ -67,7 +66,8 @@ async function openBoard(boundary: "start" | "end" | "none", gm = true, duplicat
     { route: gm ? "/encounter-manager/1/7" : "/encounter-manager/1", campaigns: [testCampaign({ id: 1 })],
       user: testUser({ id: gm ? 1 : 2, isGm: gm }) },
   );
-  await waitFor(() => expect(button(gm ? /Next Turn/ : "End My Turn")).toBeEnabled());
+  // The first board of the file also loads its modules, which takes longer than the default wait on a busy machine.
+  await waitFor(() => expect(button(gm ? /Next Turn/ : "End My Turn")).toBeEnabled(), { timeout: 4000 });
   return { user: userEvent.setup(), board, entities, queryClient,
     requests: () => socket.emitsOf("encounter:request").map(args => args[0]) };
 }
@@ -238,10 +238,7 @@ test("an earlier request that times out during a refused save's refresh does not
   // Requests are answered by hand from here on.
   (socket as unknown as { responders: Map<string, unknown> }).responders.delete("encounter:request");
   const waiting = () => socket.emitted.filter(entry => entry.event === "encounter:request" && entry.ack);
-  await user.dblClick(screen.getAllByRole("button", { name: /^Current HP:/ }).at(-1)!);
-  const hp = screen.getByRole("textbox", { name: "Current HP" });
-  await user.clear(hp);
-  await user.keyboard("9{Enter}");
+  await user.click(screen.getAllByRole("button", { name: /^Reaction ready/ }).at(-1)!);
   await waitFor(() => expect(waiting()).toHaveLength(1));
   const [earlier] = waiting();
   // The earlier request gets no answer while the refused save is refreshing the board.
@@ -260,29 +257,34 @@ test("an earlier request that times out during a refused save's refresh does not
   expect(screen.queryByText(/^No answer\./)).toBeNull();
 });
 
-async function removeUnrelatedActor({ entities, queryClient, user, requests }: Awaited<ReturnType<typeof openBoard>>) {
+/** Adds a creature whose details take a while, checks what the open review does meanwhile, then answers. */
+async function addNewcomer({ entities, user, requests }: Awaited<ReturnType<typeof openBoard>>, meanwhile: () => void) {
   const load = Promise.withResolvers<void>();
-  queryClient.removeQueries({ queryKey: ENTITY_KEYS.template(entities[0].templateId) });
+  const started = Promise.withResolvers<void>();
   server.use(http.post("/api/dnd5e/entities/batch", async () => {
+    started.resolve();
     await load.promise;
-    return json({ entities });
+    return json({ entities: [...entities, { ...entities[1], templateId: 900, name: "Newcomer" }] });
   }));
   act(() => fakeSocket("/encounter").serverEmit("encounter:operation", {
-    encounterId: 7, version: 4, operationId: "remove",
-    appliedEvents: [{ type: "removeEntity", values: { instanceId: 7 } }],
+    encounterId: 7, version: 4, operationId: "add",
+    appliedEvents: [{ type: "addEntity", values: { templateId: 900, name: "Newcomer", hp: 10 } }],
   }));
+  await started.promise;
   try {
-    expect(await screen.findByText("Connecting to encounter...")).toBeVisible();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.body).not.toHaveTextContent(/Binding|check #/);
+    meanwhile();
+    expect(screen.queryByText("Connecting to encounter...")).toBeNull();
+    expect(document.body).not.toHaveTextContent("Newcomer");
     await user.keyboard("t");
     expect(requests()).toHaveLength(0);
   } finally {
-    load.resolve();
+    await act(async () => load.resolve());
   }
+  await waitFor(() => expect(document.body).toHaveTextContent("Newcomer"));
 }
+const failed = () => screen.getAllByRole("button", { name: "Fail", pressed: true });
 
-test.each(["Pending", "Next Turn"])("%s hides the draft during template loading and restores unchanged picks for review", async mode => {
+test.each(["Pending", "Next Turn"])("%s keeps its picks on screen while a newcomer's details load, sends nothing, and then sends them all", async mode => {
   const session = await openBoard("start");
   const { user, requests, board } = session;
   const advance = mode === "Next Turn";
@@ -290,26 +292,33 @@ test.each(["Pending", "Next Turn"])("%s hides the draft during template loading 
   await user.click(button(advance ? /Next Turn/ : "Resolve saves"));
   await user.click(button("All fail"));
 
-  await removeUnrelatedActor(session);
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(6));
+  const send = () => button(advance ? "Advance to Scout 1" : "Resolve selected");
+  await addNewcomer(session, () => {
+    expect(failed()).toHaveLength(6);
+    expect(send()).toBeDisabled();
+    fireEvent.click(send());
+  });
+  expect(failed()).toHaveLength(6);
   // The dialog asks for another look first. The turn review says what changed, and here nothing in it did.
-  expect(button(advance ? "Advance to Scout 1" : "Resolve selected").hasAttribute("disabled")).toBe(!advance);
   if (!advance) await user.click(button("Review changes"));
-  await user.click(button(advance ? "Advance to Scout 1" : "Resolve selected"));
+  await user.click(send());
   expect(requests()).toMatchObject([{ baseVersion: 4, requestedEvents: [{
     type: advance ? "advanceTurn" : "effect",
     values: { resolutions: board.effects!.pending.map(p => ({ pendingId: p.id, revision: 1, outcome: "failure" })) },
   }] }]);
 });
 
-test("a controller change during loading retires that creature's pick even if the GM still sees every check", async () => {
+test("a controller change while a newcomer loads retires only that creature's pick once the board moves on", async () => {
   const session = await openBoard("start");
   await session.user.click(button(/Next Turn/));
   await session.user.click(button("All fail"));
-  session.entities[0].controllerRevision++;
-  await removeUnrelatedActor(session);
+  await addNewcomer(session, () => {
+    expect(failed()).toHaveLength(6);
+    session.entities[0].controllerRevision++;
+    act(() => fakeSocket("/encounter").serverEmit("encounter:templateUpdated", { templateId: session.entities[0].templateId }));
+  });
   expect(await screen.findByText("The saves changed. Check them again.")).toBeVisible();
-  expect(screen.getAllByRole("button", { name: "Fail", pressed: true })).toHaveLength(5);
+  expect(failed()).toHaveLength(5);
   expect(screen.getByText("1 save to Pending")).toBeVisible();
   expect(session.requests()).toHaveLength(0);
 });

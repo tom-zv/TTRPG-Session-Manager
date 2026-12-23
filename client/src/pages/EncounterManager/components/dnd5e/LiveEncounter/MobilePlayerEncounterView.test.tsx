@@ -148,10 +148,10 @@ test("the drawer stays on the inspected combatant through a turn advance and red
   await waitFor(() => expect(screen.queryByText(turnLabel("Current turn", "Hidden combatant"))).toBeNull());
   expect(drawer).toBeInTheDocument();
   operate(43, { type: "setHidden", values: { targetId: 4, hidden: true } });
-  await screen.findByText(/Some targets are no longer available/);
+  await screen.findByText("Unavailable target");
   expect(drawer).not.toHaveTextContent(/Goblin|#4/);
   expect(screen.getByRole("button", { name: "Prone" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Remove unavailable" }));
+  await user.click(screen.getByRole("button", { name: "Remove unavailable target" }));
   expect(drawer).toHaveTextContent("0 targets");
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();

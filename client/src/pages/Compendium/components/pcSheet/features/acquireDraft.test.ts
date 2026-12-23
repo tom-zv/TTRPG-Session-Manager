@@ -877,6 +877,28 @@ test("a nested granted pool previews the applied count through its owning class"
   expect(nested?.lines.find(view => view.line.apply?.kind === "pool")?.detail).toBe("2 uses · Fighter level table");
 });
 
+test("a counter that follows the raised ability shows no number before the answer, then the uses the save gives", () => {
+  const veil: PcCatalogOptionDetail = { id: 1975, kind: "feat", name: "Veil", source: "HB", origin: "homebrew", sections: [], references: [],
+    choices: [{ kind: "ability", key: "ability-1", label: "Ability", count: 1, amount: 1, values: ["int", "wis"].map(value => ({ value, label: value })) }],
+    metadata: { resources: [{ key: "veil", label: "Veil", capacity: { kind: "formula", by: "proficiency", factor: 0 }, recovery: [{ on: "long", kind: "all" }] }],
+      poolRules: [{ resourceKey: "veil", uses: { abilityOf: "ability-1" } }] } };
+  const entity = { ...emptyCaster.entity, abilityScores: { ...emptyCaster.entity.abilityScores, int: 15 } };
+  const taken = (picks: { key: string; label: string }[]) => {
+    // As the add form asks: the feature is in the build, its answers only in the draft.
+    const featureId = "feature-veil" as PcFeatureId;
+    const added: PcBuild = { ...emptyCaster.build, features: [{ id: featureId, name: veil.name, source: { name: veil.name, catalogId: veil.id }, category: "feat", choices: [], paragraphs: [] }] };
+    const item = { optionId: veil.id, featureId, answered: true };
+    const result = previewAcquire({ build: added, entity, stored: emptyCaster.build }, [item],
+      { ticks: {}, choices: { [acquireItemId(item)]: { "ability-1": { picks, dirty: true } } } }, { options: new Map([[veil.id, veil]]), failed: new Set() });
+    return { result, detail: result.nodes[0].lines.find(view => view.line.apply?.kind === "pool")?.detail };
+  };
+  expect(taken([]).detail).toBeUndefined();
+  const { result, detail } = taken([{ key: "int", label: "Intelligence" }]);
+  expect(detail).toBe("3 uses · INT modifier");
+  const saved = reprojectSheet({ ...emptyCaster, entity: { ...entity, ...result.entity } }, { build: result.build });
+  expect(saved.calculated.pools.find(pool => pool.label === "Veil")?.capacity).toBe(3);
+});
+
 // 09-R3: a feat's weapon mastery award held in part is asked again with its held pick, held or edited (Features → Edit
 // choices), and the next pick sends the whole answer.
 test.each([false, true])("a feat's partial mastery award keeps its held pick as its draft (editing %s)", editing => {

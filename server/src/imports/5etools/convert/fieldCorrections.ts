@@ -29,6 +29,10 @@ const RUNE_SPELLS = ["fog cloud", "inflict wounds", "chromatic orb", "disguise s
 const RUNE = { choose: { from: RUNE_SPELLS, count: 1 } };
 
 export const FIELD_CORRECTIONS: Readonly<Record<string, Correction>> = {
+  // UA Mystic p8, Arcane Dabbler: "you learn three wizard spells of your choice and always have them prepared. The
+  // spells must be of 1st through 3rd level." The record holds it as text only, and names no casting ability.
+  "subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass":
+    fields({ additionalSpells: [{ prepared: { _: [{ choose: "level=1;2;3|class=Wizard", count: 3 }] } }] }),
   "species:aasimar|mpmm": AASIMAR_LIGHT,
   "lineage:aasimar; necrotic shroud|aasimar|mpmm|mpmm": AASIMAR_LIGHT,
   "lineage:aasimar; radiant consumption|aasimar|mpmm|mpmm": AASIMAR_LIGHT,

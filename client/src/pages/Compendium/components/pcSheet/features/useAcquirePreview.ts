@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import type { PcAcquireRequest, PcBuild, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { ChoiceDrafts } from "./choosers/draft.js";
+import { PcSheetAdapterContext } from "../adapter.js";
 import type { PcCatalogAdapter, PcCatalogDetails } from "../catalogAdapter.js";
 import { previewAcquire, type AcquireAnswers, type AcquireItem, type AcquirePreview } from "./acquireDraft.js";
 
@@ -11,6 +12,8 @@ export type AcquirePreviewBase = {
   spells?: readonly string[];
   /** False where nothing draws a package question: a grant with a substitute is then left unanswered. */
   defaults?: boolean;
+  /** `PcSheet.leftOutClassFeatures`; the hook takes the open sheet's. */
+  leftOut?: PcSheet["leftOutClassFeatures"];
 };
 
 /**
@@ -21,7 +24,8 @@ export function useAcquirePreview(
   catalog: PcCatalogAdapter | null, unstableBase: AcquirePreviewBase, unstableItems: readonly AcquireItem[], answers: AcquireAnswers,
   { takeIncreases = false }: { takeIncreases?: boolean } = {},
 ): { preview: AcquirePreview; refresh: () => void } {
-  const base = useStable(unstableBase);
+  const leftOut = useContext(PcSheetAdapterContext)?.sheet.leftOutClassFeatures;
+  const base = useStable(leftOut ? { ...unstableBase, leftOut } : unstableBase);
   const items = useStable(unstableItems);
   const [found, setFound] = useState<readonly number[]>([]);
   const ids = useMemo(() => [...new Set([...items.map(item => item.optionId), ...found])].sort((a, b) => a - b), [items, found]);

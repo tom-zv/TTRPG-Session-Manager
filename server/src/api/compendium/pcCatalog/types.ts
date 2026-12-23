@@ -1,5 +1,5 @@
 import type { RowDataPacket } from "mysql2/promise";
-import type { PcCatalogKind, PcCatalogQuery, PcCatalogRelationKind } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogKind, PcCatalogOrigin, PcCatalogQuery, PcCatalogRelationKind } from "shared/DTO/pcCatalog/types.js";
 import type { PcCatalogIdentityRow, PcCatalogOfficial, PcCatalogPlacementRow } from "./pcCatalogOptionModel.js";
 import type { PcCatalogContent } from "src/imports/5etools/convert/pc-catalog-converter.js";
 
@@ -7,11 +7,14 @@ export interface PcEligibilityRow extends RowDataPacket, PcCatalogIdentityRow {
   parent: PcCatalogIdentityRow | null;
   rules: unknown;
   positions: number[] | null;
+  repeatable: boolean | null;
 }
 
 export interface PcEligibilityLinkRow extends RowDataPacket {
   id: number;
   kind: PcCatalogKind;
+  name: string;
+  origin: PcCatalogOrigin;
   import_key: string | null;
   official_name: string | null;
   parent_id: number | null;

@@ -81,7 +81,7 @@ describe("option draft", () => {
         initiative: "proficiency", jackOfAllTrades: "skills", attunementLimit: 4, arcaneRecovery: true,
         mediumArmorDexterity: 3, speeds: { swim: 30 }, speedRestrictions: [{ mode: "swim", restriction: "noHeavyArmor" }],
         speedBonus: { amount: 10, modes: ["walk", "climb"], when: "noHeavyArmor" }, weaponRules: ["monk2024"], unarmedRules: ["monk2024"],
-        attacksByLevel: [1, 1, 1, 1, 2], pactWeaponAttacks: 2, unarmoredMovementByLevel: [0, 10], consumes: [{ resourceKey: "rune-power", amount: 2 }],
+        featureValues: [{ kind: "dc", label: "Breath Weapon", abilities: ["con"] }], attacksByLevel: [1, 1, 1, 1, 2], pactWeaponAttacks: 2, unarmoredMovementByLevel: [0, 10], consumes: [{ resourceKey: "rune-power", amount: 2 }],
         spellcasting: { ...original.metadata.spellcasting!, bookByLevel: [6, 2], allowLowerBookLevels: true, fixedUnlocks: [{ level: 11, spellLevel: 6, count: 1 }] },
         equipmentSuggestions: [
           { name: "Book", source: "TST", displayName: "Book of Prayers", group: "A", pack: 0 },

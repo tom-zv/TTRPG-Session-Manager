@@ -82,6 +82,10 @@ const DIE_BY_LEVEL = {
 const dieAt = (rule: keyof typeof DIE_BY_LEVEL, rules: PcUnarmedRules): number | undefined =>
   DIE_BY_LEVEL[rule].find(([level]) => (rules.get(rule) ?? 0) >= level)?.[1];
 
+/** A Monk rule's Martial Arts die at a level of its class. */
+export const pcMartialArtsDieAt = (rule: "monk2024" | "monk2014", level: number): number | undefined =>
+  DIE_BY_LEVEL[rule].find(([from]) => level >= from)?.[1];
+
 /** Whether a rule's die grows with the class that gives it. */
 export const pcUnarmedDieFollowsClass = (rule: PcUnarmedRule): boolean => Object.hasOwn(DIE_BY_LEVEL, rule);
 

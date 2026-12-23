@@ -12,14 +12,16 @@ import {
 } from "./pcAcquire/marks.js";
 import { releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
 import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
+import { pcReplacedClassFeatures } from "./pcAcquire/classReplacements.js";
 import { pcAnsweredIncreases } from "./pcAcquire/scores.js";
 import { pcSupersededIncreases } from "./pcAcquire/savedIncreases.js";
 import {
   branchOfSpeed, pcAcceptedTraits, pcAcquireEntity, pcHasDefense, pcReconcileTraits, pcTraitLabel, sensePattern,
 } from "./pcAcquire/traits.js";
 import { resolveAcquirePlan } from "./pcAcquire/plan.js";
-import { PC_BRANCH_CHOICE, pcBranchChoices, pcDisplacedPools, pcSelectedBranches } from "./pcAcquire/branches.js";
-import { detachRemovedClasses, withoutFeature } from "./pcAcquire/refresh.js";
+import { pcTraitsThroughLevel } from "./pcAcquire/traits.js";
+import { PC_BRANCH_CHOICE, pcAskedAnswers, pcBranchChoices, pcDisplacedPools, pcSelectedBranches } from "./pcAcquire/branches.js";
+import { detachRemovedClasses, relinkFeaturePreferences, withoutFeature } from "./pcAcquire/refresh.js";
 import { pcOtherGrants, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
@@ -156,6 +158,9 @@ export function resolveChangePlan(
       if (!entry.subclass && !change.to) return refused(input);
       if (entry.subclass) dropSubclass(draft, entry);
       draft.classes = draft.classes.map(candidate => candidate.id === entry.id ? { ...withoutSubclass(candidate), ...(change.to ? { subclass: pcNewBuildOrigin(change.to) } : {}) } : candidate);
+      // Class features the new subclass takes the place of go with the change.
+      const next = change.to?.catalogId === undefined ? undefined : options.get(change.to.catalogId);
+      for (const feature of pcReplacedClassFeatures(build, entry.id, next)) dropOrHold(draft, feature);
       break;
     }
     case "species":
@@ -373,6 +378,12 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
       dropOrHold(draft, feature);
     }
   }
+  // A feature that stays gives up the answers asked above its class's new level (C6c-4 R2).
+  if (level > 0) draft.build = { ...draft.build, features: draft.build.features.map(feature => {
+    const held = feature.classId === classId && feature.source.catalogId !== undefined ? draft.options.get(feature.source.catalogId) : undefined;
+    const choices = held ? pcAskedAnswers(held, feature.choices, level) : feature.choices;
+    return choices === feature.choices ? feature : { ...feature, choices };
+  }) };
   // Undo can take a granting feature while its origin stays (Readiness at 4 of a subclass entered at 3, 08-R8).
   holdHiddenNestedAwards(draft, classId);
   if (level <= 0) {
@@ -384,14 +395,14 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
 
   let lowered: PcClass = { ...entry, level };
   const left = subtractMarks(draft, entry.origin, option, contextOf(draft, classId), { aboveLevel: level });
-  lowered.origin = answersThroughLevel(left ? withApplied(entry.origin, left) : entry.origin, option, level);
+  lowered.origin = answersThroughLevel(pcTraitsThroughLevel(left ? withApplied(entry.origin, left) : entry.origin, option, level), option, level);
   const arrives = subclassLevel(option);
   if (entry.subclass && arrives !== undefined && level < arrives) {
     dropSubclass(draft, entry);
     lowered = withoutSubclass(lowered);
   } else if (entry.subclass) {
     const kept = subtractMarks(draft, entry.subclass, subclass, contextOf(draft, classId), { aboveLevel: level });
-    lowered.subclass = answersThroughLevel(kept ? withApplied(entry.subclass, kept) : entry.subclass, subclass, level);
+    lowered.subclass = answersThroughLevel(pcTraitsThroughLevel(kept ? withApplied(entry.subclass, kept) : entry.subclass, subclass, level), subclass, level);
   }
   draft.classes = draft.classes.map(candidate => candidate.id === classId ? lowered : candidate);
 
@@ -720,29 +731,6 @@ function settleNotes(draft: Draft): Map<PcFeatureId, PcFeatureId> {
   draft.build = { ...draft.build, customNotes };
   if (!customNotes.length) delete draft.build.customNotes;
   return moves;
-}
-
-/** Apply moves in one pass over the original keys. A stale destination never wins over a moved preference. */
-export function relinkFeaturePreferences(build: PcBuild, removed: ReadonlySet<string>, moves: ReadonlyMap<PcFeatureId, PcFeatureId> = new Map()): PcBuild {
-  if (!removed.size && !moves.size) return build;
-  const destinations = new Set<string>(moves.values());
-  const rename = (key: string) => moves.get(key as PcFeatureId) ?? (removed.has(key) || destinations.has(key) ? undefined : key);
-  const next = { ...build };
-  if (build.playChoices) {
-    next.playChoices = Object.fromEntries(Object.entries(build.playChoices).map(([module, choices]) => [
-      module, Object.fromEntries(Object.entries(choices).flatMap(([key, value]) => {
-        const id = rename(key);
-        return id === undefined ? [] : [[id, value]];
-      })),
-    ]));
-  }
-  if (build.featurePlacements) {
-    next.featurePlacements = build.featurePlacements.flatMap(row => {
-      const key = rename(row.key);
-      return key === undefined ? [] : [{ ...row, key }];
-    });
-  }
-  return next;
 }
 
 /** Rename simultaneously, after previewing removals under the original ids. Never overwrite a held copy. */

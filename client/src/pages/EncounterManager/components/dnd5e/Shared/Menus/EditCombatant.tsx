@@ -172,10 +172,13 @@ export function EditPage({ entity, roster, actions, openedVersion, done, back, o
         </select>
       </div>
 
-      <SendFailure send={send} onLatest={onLatest} />
-      <div className={styles.actions}>
-        <button type="submit" className={styles.primary} disabled={invalid || !changed || refused || send.busy || !send.ready}>Save</button>
-        <button type="button" onClick={done}>Cancel</button>
+      {/* The refusal stays beside Save: its way out is in view however far the form has scrolled. */}
+      <div className={styles.foot}>
+        <SendFailure send={send} onLatest={onLatest} />
+        <div className={styles.actions}>
+          <button type="submit" className={styles.primary} disabled={invalid || !changed || refused || send.busy || !send.ready}>Save</button>
+          <button type="button" onClick={done}>Cancel</button>
+        </div>
       </div>
     </form>
     {roster && <>

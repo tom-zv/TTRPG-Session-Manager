@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { FiArrowRight, FiEyeOff, FiUsers } from "react-icons/fi";
+import { FiArrowRight, FiEyeOff, FiUserPlus } from "react-icons/fi";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { useEncounterNotes } from "src/pages/EncounterManager/api/dnd5e/encounters/libraryApi.js";
 import { creatureNames, groupedNames } from "./groupedNames.js";
@@ -32,7 +32,7 @@ export function PrepOverview({ encounter, userId, campaignId, estimate, removal,
         <div><strong>Hidden at the start</strong><p>{listed(hidden)}</p></div>
       </div>}
       {reserves.length > 0 && <div className={styles.brief}>
-        <FiUsers aria-hidden="true" />
+        <FiUserPlus aria-hidden="true" />
         <div><strong>In reserve</strong><p>{listed(reserves)}</p></div>
       </div>}
     </div>}

@@ -4,6 +4,7 @@ import type { ScoreStatus } from "./ScoreInput.js";
 import type { UnsavedField } from "./useInitiativeEntry.js";
 import type { useStartFlow } from "./useStartFlow.js";
 import styles from "./PrepWorkspace.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 interface Props {
   flow: ReturnType<typeof useStartFlow>;
@@ -23,11 +24,12 @@ interface Props {
 /** Start, the boards it connects and everything that can stand between the GM and round 1. */
 export function StartPanel({ flow, playersSee, thisName, encounterId, blanks, openingTurns, busy, unsaved, editScores }: Props) {
   const { state } = flow;
+  const paused = useBoardHeld();
   const same = playersSee?.id === encounterId;
   const locked = state.kind === "sending" || state.kind === "reconciling" || state.kind === "started";
   const empty = openingTurns === 0;
   // Nothing may Start, with or without blanks, on a score that is still being saved or was not taken.
-  const held = busy || unsaved.size > 0;
+  const held = busy || paused || unsaved.size > 0;
   const reasons: Record<ScoreStatus, string> = {
     invalid: "is not a number", edited: "is not saved yet", pending: "is being saved", refused: "was not taken by the board",
   };

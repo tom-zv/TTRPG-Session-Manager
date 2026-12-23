@@ -80,6 +80,22 @@ export async function scriptedEncounterClient(socket: Socket, encounterId: numbe
       const ack = await emitWithAck(socket, "encounter:request", request);
       expect(ack, `${name} sent ${JSON.stringify(request)}`).toEqual({ success: true });
     },
+    /**
+     * An exact HP belongs to the board it was read on. Refused for exactly that, the client waits for the newer
+     * board, reads it and sends again. Any other refusal fails. Returns how often it was asked to read again.
+     */
+    async sendExactHp(event: Extract<DnD5eEncounterEvent, { type: "setCurrentHp" }>) {
+      for (let refused = 0; ; refused++) {
+        const baseVersion = state.version;
+        const request = encounterRequest([event], { encounterId, baseVersion });
+        const ack = await emitWithAck(socket, "encounter:request", request) as { success: boolean };
+        if (ack.success) return refused;
+        expect(ack, `${name} sent ${JSON.stringify(request)}`)
+          .toEqual({ success: false, error: "The encounter changed. Review the targets and try again." });
+        expect(refused, `${name} kept being refused`).toBeLessThan(10);
+        await vi.waitFor(() => expect(state.version).toBeGreaterThan(baseVersion), { timeout: 3000 });
+      }
+    },
     async waitForVersion(version: number) {
       await vi.waitFor(() => {
         if (error) throw error;

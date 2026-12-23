@@ -15,7 +15,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { isPcBuildOriginRef, parsePcOriginRef, pcOriginAt } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
-import { pcAcquireEntity as acquireEntity, pcReconcileTraits } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
+import { pcAcquireEntity as acquireEntity, pcReconcileTraits, pcTraitsThroughLevel } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease, pcTypedScores } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcReleaseAbilityAnswers, type PcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
@@ -135,12 +135,15 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     const lowered = owedLowered(sent, owed, previous?.originScores?.base);
     let resolved = detachRemovedClasses(stored, await resolver.build(requested, previous, sent), currentDomain);
     // Held answers are server-owned. A lower class must not regain its old higher-level picks. A class the campaign hides
-    // now still loses the mastery picks of its lost levels, by its held detail (06-R5).
+    // now still loses the mastery picks of its lost levels, by its held detail (06-R5), and the defenses it prints above them.
     for (const entry of resolved.classes) {
       const held = previous?.classes.find(candidate => candidate.id === entry.id);
       if (!held || held.level <= entry.level) continue;
-      const retained = async (origin: PcBuildOrigin) => origin.catalogId === undefined ? origin
-        : answersThroughLevel(origin, await resolver.option(origin.catalogId) ?? await resolver.masteryAwards(origin.catalogId), entry.level);
+      const retained = async (origin: PcBuildOrigin) => {
+        if (origin.catalogId === undefined) return origin;
+        const option = await resolver.option(origin.catalogId) ?? await resolver.masteryAwards(origin.catalogId);
+        return answersThroughLevel(pcTraitsThroughLevel(origin, option, entry.level), option, entry.level);
+      };
       entry.origin = await retained(entry.origin);
       if (entry.subclass) entry.subclass = await retained(entry.subclass);
     }
@@ -184,6 +187,8 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
       state = await resolver.acquire(state, request, `acquire.${index}`, moved?.level, decrease);
       picks.see(state.build);
     }
+    // After the acquisitions, which merge the stored answers with theirs.
+    state = await resolver.askedAnswers(previous, state);
     // A lineage taken or gone gives back or restores the species grants it replaces (14b); an unchanged one keeps them (R9).
     const replaced = await resolver.lineageReplacement(state, previous);
     // An acquisition that replaced a held owner's answers releases what the replaced picks gave (02-R5).

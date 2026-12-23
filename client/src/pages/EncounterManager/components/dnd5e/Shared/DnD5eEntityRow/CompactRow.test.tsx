@@ -48,7 +48,7 @@ function mountRow(entity: DnD5eEntity, hpDisplay: "exact" | "status" | "hidden" 
   return { user: userEvent.setup(), transmit, select, pin };
 }
 
-test("keyboard inspection and pinning stay separate from inline edits", async () => {
+test("keyboard inspection and pinning stay separate from HP edits", async () => {
   const displayName = "Bram of the Northern Isles and the Long Winter";
   const { user, select, pin, transmit } = mountRow({ ...bram, displayName });
   expect(screen.getByTitle(displayName)).toHaveTextContent(displayName);
@@ -56,7 +56,6 @@ test("keyboard inspection and pinning stay separate from inline edits", async ()
   await user.keyboard("{Enter} ");
   expect(select.mock.calls).toEqual([[bram.instanceId], [bram.instanceId]]);
   select.mockClear();
-  await user.click(screen.getByLabelText(/^Current HP/));
   await user.click(screen.getByLabelText("HP amount"));
   await user.keyboard("{Enter}");
   expect(transmit).toHaveBeenCalledWith(expect.objectContaining({ type: "damage" }));

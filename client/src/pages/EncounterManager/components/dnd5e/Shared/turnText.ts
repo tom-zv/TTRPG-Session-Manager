@@ -1,7 +1,7 @@
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { RosterState, SlotId, TurnGroup, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { sharedTurn } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
-import { extraSlotId, isExtraTurn, slotEntered } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import { extraSlotId, isExtraTurn, slotEntered, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import { firstTurn, type TurnStart } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
 import { reserveEntries, type ReserveEntry } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 import { memberLabel } from "./Effects/useEffectPicker.js";
@@ -35,6 +35,14 @@ export function copyTag(member: DnD5eEntity, entities: readonly DnD5eEntity[]) {
   return new RegExp(`(^|\\D)${member.copyNumber}$`).test(memberLabel(member, true)) ? undefined : `Copy ${member.copyNumber}`;
 }
 
+/** One combatant by the name the GM reads, told from another copy of the same name. */
+export function combatantName({ entities }: { entities: readonly DnD5eEntity[] }, instanceId: number) {
+  const member = entities.find(entry => entry.instanceId === instanceId);
+  if (!member) return "A combatant";
+  const copy = copyTag(member, entities);
+  return `${memberLabel(member, true)}${copy ? ` ${copy.toLowerCase()}` : ""}`;
+}
+
 /** The count of a turn, in words where it has none. */
 export const countOf = (board: RosterState, slot: TurnSlot) => slotEntered(board, slot) ? shownScore(slot.initiative) : "no score";
 
@@ -60,6 +68,19 @@ export function secondTurnReturn(before: RosterState, after: RosterState | null,
       : ahead === 1 ? `Only ${countOf(after, first.slot)} is still ahead. The other turn is not replayed.`
         : "Both turns have passed. Neither is replayed.",
   };
+}
+
+/** Where a combatant comes back into the order and when it first acts there, from the board that return would leave. */
+export function returnText(before: RosterState, after: RosterState | null, instanceId: number) {
+  const two = secondTurnReturn(before, after, instanceId);
+  if (two) return { ...two, why: `${two.why} Both scores are kept.`, both: true };
+  const slot = after && turnSlots(after).find(turn => turn.memberIds.includes(instanceId));
+  const start = slot && firstTurn(before, after, [slot.id]);
+  if (!start) return null;
+  const group = sharedTurn(after.roster.groups, slot.id);
+  const count = slotEntered(after, slot) ? `at initiative ${shownScore(slot.initiative)}` : "after every score";
+  return { first: `${group ? `Rejoins ${group.name}` : "Returns"} ${count}.`,
+    why: start.when === "now" ? "The turn starts now." : start.when === "thisRound" ? "Acts this round." : "Acts next round." };
 }
 
 export function startText(board: RosterState, { slot, when }: TurnStart, what = "First turn") {

@@ -328,7 +328,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
     case "endCombat":
     case "resetEncounter": return Object.keys(e).length === 2 && (Object.keys(values).length === 0 ||
       (Object.keys(values).length === 1 && typeof values.review === "string" && /^[a-f0-9]{64}$/.test(values.review)));
-    case "moveToGrave": return id(values.targetId) && values.shown === undefined;
+    case "moveToGrave": return id(values.targetId) && values.shown === undefined && values.burial === undefined;
     // The server alone resolves the place it returns to.
     case "restoreFromGrave": return id(values.targetId) && hpAmount(values.hp) && values.positions === undefined &&
       (values.expectedVersion === undefined || id(values.expectedVersion));
@@ -338,10 +338,11 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       try { validateEncounterSettingsPatch(values.patch); return true; }
       catch { return false; }
     case "damage":
-    case "heal": return id(values.targetId) && validSource(values) && hpAmount(values.amount);
+    case "heal": return id(values.targetId) && validSource(values) && hpAmount(values.amount) && values.correction === undefined;
     case "setHp":
-    case "setCurrentHp": return id(values.targetId) && hpAmount(values.hp);
-    case "setTempHp": return id(values.targetId) && validSource(values) && hpAmount(values.tempHp);
+    case "setCurrentHp": return id(values.targetId) && hpAmount(values.hp) && values.correction === undefined;
+    case "setTempHp": return id(values.targetId) && validSource(values) && hpAmount(values.tempHp) &&
+      (values.correction === undefined || values.correction === true);
     case "setInitiative": return id(values.targetId) && finite(values.initiative);
     default: return false;
   }

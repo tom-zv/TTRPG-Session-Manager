@@ -3,6 +3,7 @@ import DnD5eEncounterApi from '../dnd5eEncounterApi.js';
 import { ENCOUNTER_KEYS } from './keys.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { followLostCampaign } from 'src/api/query/useCampaignQueries.js';
+import { cachedEntityTemplates } from '../../../../services/dnd5e/entityTemplateCache.js';
 import { loadEntityTemplates } from '../../../../services/dnd5e/entityTemplateLoader.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { DnD5eEncounterState } from 'shared/domain/encounters/dnd5e/encounter.js';
@@ -51,7 +52,10 @@ export function useDnD5eEncounterDetails(campaignId: number, encounterId: number
   });
 }
 
-/** Reuse cached templates; batch missing or explicitly invalidated details. */
+/**
+ * Reuse cached templates; batch missing or explicitly invalidated details. A set that is cached whole is there on the
+ * first render.
+ */
 export function useEncounterEntityTemplates(
   encounterId: number,
   entityIds: number[],
@@ -64,7 +68,10 @@ export function useEncounterEntityTemplates(
     queryKey: [...ENCOUNTER_KEYS.entityTemplates(encounterId), normalizedEntityIds],
     queryFn: ({ signal }) => loadEntityTemplates(queryClient, normalizedEntityIds, signal),
     enabled: options?.enabled ?? (!!encounterId && normalizedEntityIds.length > 0),
+    initialData: () => cachedEntityTemplates(queryClient, normalizedEntityIds),
     staleTime: Infinity,
+    // Nobody is told about an edit to a creature that is on no board, so a map that is off screen may not come back.
+    gcTime: 0,
   });
 }
 

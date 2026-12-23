@@ -381,8 +381,15 @@ test("a reviewed hit replays as the same events, board and statistics as the amo
   const before = (await snapshots.getSnapshot(t.id))!;
   const source = { kind: "combatant", instanceId: MIRA } as const;
   const amounts = [[SCOUT, 40], [GUARD, 40], [MIRA, 3]] as const;
+  // A burial names its own operation, which is another one each time.
+  const plain = (event: DnD5eEncounterEvent) => event.type === "moveToGrave" && event.values.burial
+    ? { ...event, values: { ...event.values, burial: { ...event.values.burial, version: 0 } } } : event;
+  const saved = async () => {
+    const board = (await snapshots.getSnapshot(t.id))!;
+    return { ...board, entityStates: board.entityStates.map(row => row.burial ? { ...row, burial: { ...row.burial, version: 0 } } : row) };
+  };
   const outcome = async () => ({
-    events: t.broadcasts.at(-1)!.appliedEvents, board: (await snapshots.getSnapshot(t.id))!,
+    events: t.broadcasts.at(-1)!.appliedEvents.map(plain), board: await saved(),
     stats: (await t.stats()).events.map(({ targetName, sourceName, rawAmount, effectiveAmount, causedKill }) =>
       ({ targetName, sourceName, rawAmount, effectiveAmount, causedKill })),
   });
@@ -400,7 +407,7 @@ test("a reviewed hit replays as the same events, board and statistics as the amo
   expect(reviewed.events).toEqual(direct.events);
   expect(reviewed.stats).toEqual(direct.stats);
   expect(reviewed.board).toEqual({ ...direct.board, version: reviewed.board.version, turnGeneration: reviewed.board.turnGeneration });
-  expect(t.gm.state).toEqual(reviewed.board);
+  expect(t.gm.state).toEqual(await snapshots.getSnapshot(t.id));
   const actions = await t.journal();
   expect(actions[2]).not.toHaveProperty("reviewedDamage");
   expect(actions.at(-1)).toHaveProperty("reviewedDamage");

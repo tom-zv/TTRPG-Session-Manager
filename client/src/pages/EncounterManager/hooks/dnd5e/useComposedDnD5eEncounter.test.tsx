@@ -1,4 +1,6 @@
-import { waitFor } from "@testing-library/react";
+import { notifyManager } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { act, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { expect, test } from "vitest";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
@@ -7,11 +9,12 @@ import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/nor
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, testUser } from "src/test/render.js";
 import { saveRows } from "../../components/dnd5e/LiveEncounter/Console/Pending.js";
 import { shownEffectName } from "../../components/dnd5e/Shared/Effects/useEffectPicker.js";
+import { ENTITY_KEYS } from "../../api/dnd5e/entities/query/keys.js";
 import { ENCOUNTER_KEYS } from "../../api/dnd5e/encounters/query/keys.js";
 import { useComposedDnD5eEncounter } from "./useComposedDnD5eEncounter.js";
 
@@ -128,4 +131,80 @@ test("a copy override is independent of template art and cannot point to an uplo
     entity({ instanceId, templateId: 7, displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised: true, icon } })) });
   expect(encounter.entities.map(copy => copy.iconKey)).toEqual(["GiChest", undefined]);
   expect(JSON.stringify(encounter.entities)).not.toMatch(/Mimic|Controller|Glue/);
+});
+
+/** A board that is held: complete with the mimic, then joined by a creature whose details wait for `answer`. */
+async function heldBoard(isGm = false) {
+  const load = Promise.withResolvers<boolean>();
+  const wraith = { ...mimic, templateId: 9, name: "Wraith" };
+  let reads = 0;
+  const served = { mimic };
+  server.use(http.post("/api/dnd5e/entities/batch", async ({ request }) => {
+    const { entityIds } = await request.json() as { entityIds: number[] };
+    reads++;
+    if (entityIds.includes(9) && !await load.promise) return apiError(500, "Down");
+    return json({ entities: [served.mimic, wraith].filter(template => entityIds.includes(template.templateId)) });
+  }));
+  type Visit = { id: number; campaignId: number; isGm: boolean; refused: boolean };
+  const visit: Visit = { id: 12, campaignId: 1, isGm, refused: false };
+  const { result, queryClient, rerender } = renderHookWithProviders(
+    ({ id, campaignId, isGm: gm, refused }: Visit) => useComposedDnD5eEncounter(id, campaignId, gm,
+      useMemo(() => ({ ...details, id, campaignId }) as Parameters<typeof useComposedDnD5eEncounter>[3], [id, campaignId]), refused),
+    { user: testUser({ id: 2, isGm }), initialProps: visit },
+  );
+  const members = (...templateIds: number[]) => templateIds.map((templateId, instanceId) => entity({ instanceId, templateId }));
+  // The cache tells its readers a tick later.
+  const write = (id: number, ...templateIds: number[]) => act(async () => {
+    queryClient.setQueryData(ENCOUNTER_KEYS.state(id), { encounterState: state(3, { version: templateIds.length, entityStates: members(...templateIds) }) });
+    await new Promise(resolve => { notifyManager.schedule(() => resolve(undefined)); });
+  });
+  await write(12, 7);
+  await waitFor(() => expect(result.current.encounter?.entities).toHaveLength(1));
+  await write(12, 7, 9);
+  expect(result.current).toMatchObject({ isLoading: false, hold: { failed: false }, encounter: { version: 1, entities: [{ name: "Mimic" }] } });
+  return { result, queryClient, write, visit, rerender, served, reads: () => reads, answer: (found: boolean) => act(async () => load.resolve(found)) };
+}
+
+test("a board with a newcomer keeps the older version whole until the details are in, then moves in one step", async () => {
+  const { result, answer, reads, write } = await heldBoard();
+  await answer(true);
+  await waitFor(() => expect(result.current.hold).toBeUndefined());
+  expect(result.current.encounter).toMatchObject({ version: 2, entities: [{ name: "Mimic" }, { name: "Wraith" }] });
+  // Every set of creatures whose details were read is complete at once, whichever leave or return.
+  const before = reads();
+  for (const members of [[7], [9], [7, 9, 9], []]) {
+    await write(12, ...members);
+    expect(result.current).toMatchObject({ hold: undefined, isLoading: false, encounter: { version: members.length } });
+  }
+  expect(reads()).toBe(before);
+});
+
+test.each([
+  ["another encounter", { id: 13 }], ["another campaign", { campaignId: 2 }], ["another role", { isGm: true }], ["a refused join", { refused: true }],
+])("a held board is not shown to %s, nor again on the way back", async (_, change) => {
+  const { result, visit, rerender, write } = await heldBoard();
+  if ("id" in change) await write(13, 7, 9);
+  rerender({ ...visit, ...change });
+  expect(result.current).toMatchObject({ encounter: null, hold: undefined });
+  rerender(visit);
+  expect(result.current).toMatchObject({ encounter: null, hold: undefined });
+});
+
+test("a creature that returns after a Compendium edit nobody was told about is read again", async () => {
+  const { result, queryClient, write, answer, reads, served } = await heldBoard();
+  await answer(true);
+  await waitFor(() => expect(result.current.hold).toBeUndefined());
+  // Details without a reader leave the cache in time. The board's own maps are then all that holds them.
+  const forget = () => queryClient.removeQueries({ queryKey: [...ENTITY_KEYS.all, "template"] });
+  forget();
+  const before = reads();
+  await write(12, 9);
+  expect(result.current).toMatchObject({ hold: undefined, encounter: { entities: [{ name: "Wraith" }] } });
+  expect(reads()).toBe(before);
+  forget();
+  served.mimic = { ...mimic, name: "Tame Mimic", controllerUserIds: [2] };
+  await write(12, 9, 7, 7);
+  expect(result.current.hold).toBeDefined();
+  await waitFor(() => expect(result.current.encounter?.entities.map(row => row.name)).toEqual(["Wraith", "Tame Mimic", "Tame Mimic"]));
+  expect(reads()).toBeGreaterThan(before);
 });

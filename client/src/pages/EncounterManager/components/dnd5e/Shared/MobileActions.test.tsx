@@ -89,6 +89,10 @@ test("holding a row selects it once, suppresses the following click and leaves o
   vi.useRealTimers();
   expect(select("Archer")).toBeChecked();
   expect(screen.queryByRole("dialog")).toBeNull();
+  // Selecting goes on with ordinary taps until Done. After that a tap opens the row again.
+  await user.click(select("Seren"));
+  expect(screen.getByRole("group", { name: "Board selection" })).toHaveTextContent("2 selected");
+  await user.click(button("Done selecting, 2 selected"));
   await user.click(target);
   expect(within(screen.getByRole("dialog", { name: "Archer" })).getByRole("group", { name: "Actions for Archer" })).toBeVisible();
   await user.keyboard("{Escape}");
@@ -98,12 +102,24 @@ test("holding a row selects it once, suppresses the following click and leaves o
   expect(select("Archer")).not.toBeChecked();
 });
 
+test.each(["the list scrolls", "the finger moves"])("a hold chooses nobody once %s", async how => {
+  await board();
+  const target = screen.getByRole("heading", { name: "Archer" });
+  vi.useFakeTimers();
+  fireEvent.pointerDown(target, { pointerType: "touch", button: 0, isPrimary: true, clientX: 5, clientY: 5 });
+  if (how === "the list scrolls") fireEvent.scroll(target.parentElement!);
+  else fireEvent.pointerMove(target, { pointerType: "touch", isPrimary: true, clientX: 5, clientY: 25 });
+  act(() => vi.advanceTimersByTime(600));
+  vi.useRealTimers();
+  expect(select("Archer")).not.toBeChecked();
+});
+
 test("changing recipients preserves the actor, selection and focus without showing concealed stats or granting a mixed turn", async () => {
   const user = await board();
   expect(screen.getByText(turnLabel("You're next", "Archer"))).toBeVisible();
   await user.click(select("Seren"));
   await user.click(select("Archer"));
-  const launch = button("Conditions & effects");
+  const launch = button("Effect");
   await user.click(launch);
   expect(screen.getByRole("dialog")).toHaveTextContent("2 targets");
   await user.click(button("Remove Seren from targets"));
@@ -170,4 +186,50 @@ test("a failed personal save preserves the draft until the source loses control"
   act(() => socket().serverEmit("encounter:templateUpdated", { templateId: pc.templateId }));
   await waitFor(() => expect(screen.queryByLabelText("Pin")).toBeNull());
   expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent(/available source/);
+});
+
+/** Sends an effect from the picker, gets no answer, loses the connection for a moment and reviews what is left. */
+async function loseEffect(from: "Suggested" | "Library") {
+  const user = await board();
+  await user.click(screen.getByRole("heading", { name: "Archer" }));
+  await user.click(button("Effect"));
+  await user.click(button("Effects"));
+  await screen.findByText("Suggested");
+  await user.click(screen.getAllByRole("button", { name: "Breeze" })[from === "Suggested" ? 0 : 1]);
+  let answer!: (error: Error) => void;
+  vi.spyOn(socket(), "timeout").mockReturnValueOnce({ emit: (event, ...args) => {
+    answer = args.pop() as typeof answer;
+    return socket().emit(event, ...args);
+  } });
+  await user.click(button("Apply"));
+  const [[first]] = socket().emitsOf("encounter:request");
+  await act(async () => answer(new Error("operation has timed out")));
+  await screen.findByRole("button", { name: "Review again" });
+  act(() => socket().serverDisconnect());
+  act(() => socket().serverConnect());
+  await waitFor(() => expect(screen.queryByText(/^Reconnecting/)).toBeNull());
+  await user.click(await screen.findByRole("button", { name: "Review again" }));
+  return { user, first: first as { requestedEvents: object[] } };
+}
+const sentAgain = async (first: { requestedEvents: object[] }) => {
+  await waitFor(() => expect(socket().emitsOf("encounter:request")).toHaveLength(2));
+  expect(socket().emitsOf("encounter:request")[1][0]).toMatchObject({ requestedEvents: first.requestedEvents });
+};
+
+test("an effect from the library without an answer is still chosen after a drop", async () => {
+  const { user, first } = await loseEffect("Library");
+  expect(screen.queryByText(/could not be kept/)).toBeNull();
+  await user.click(button("Apply"));
+  await sentAgain(first);
+});
+
+test("an effect the character's sheet suggested has to be chosen again after a drop, and the player is told", async () => {
+  const { user, first } = await loseEffect("Suggested");
+  expect(screen.getByText("The chosen effect could not be kept. Choose it again.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  await screen.findByText("Suggested");
+  await user.click(screen.getAllByRole("button", { name: "Breeze" })[0]);
+  expect(screen.queryByText(/could not be kept/)).toBeNull();
+  await user.click(button("Apply"));
+  await sentAgain(first);
 });

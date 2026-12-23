@@ -169,6 +169,14 @@
   list-style: none;
 }
 
+/* Scrolls by itself, so several long questions on one page stay near each other. As .pickList, unless its host scrolls. */
+.longChips {
+  max-height: var(--pick-list-height, min(20rem, 50dvh));
+  padding: var(--spacing-xs);
+  overflow-y: var(--pick-list-overflow, auto);
+  overscroll-behavior: contain;
+}
+
 .chipItem {
   display: inline-flex;
   align-items: center;
@@ -214,6 +222,7 @@
 }
 
 .chipHint {
+  white-space: nowrap;
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }

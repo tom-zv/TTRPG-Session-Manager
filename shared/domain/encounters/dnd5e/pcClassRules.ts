@@ -1,4 +1,4 @@
-import type { PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogSpellcasting, PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcClass, PcPoolDefinition, PcPoolSharer, PcRulesClass } from "shared/DTO/pcSheets/types.js";
 
 export const PC_HIT_DICE: readonly PcClass["hitDie"][] = [4, 6, 8, 10, 12, 20];
@@ -144,7 +144,7 @@ function rulesCasting(rules: PcCatalogSpellcastingRules, entry: PcClass): PcClas
   const unlocks = rules.fixedUnlocks?.filter(row => row.level <= level);
   const slotLevel = pact ? (pact.slots > 0 ? pact.slotLevel : 0) : highestSlot(ownSlots);
   return {
-    ability: rules.ability, contribution, ownCasterLevel, ownSlots, pact, cantripLimit,
+    ability: rules.ability ?? branchedAbility(rules, entry), contribution, ownCasterLevel, ownSlots, pact, cantripLimit,
     book: additions === undefined ? undefined : {
       additions, allowLowerLevels: rules.allowLowerBookLevels === true,
       total: Array.from({ length: level }, (_, index) => atLevel(rules.bookByLevel, index + 1) ?? 0)
@@ -165,6 +165,13 @@ function rulesCasting(rules: PcCatalogSpellcastingRules, entry: PcClass): PcClas
       return entry.preparedByLevel?.[level - 1];
     },
   };
+}
+
+/** The ability of the alternative the class's or subclass's answers select. */
+function branchedAbility(rules: PcCatalogSpellcasting, { origin, subclass }: PcClass): PcAbility | undefined {
+  const answers = [...origin.choices ?? [], ...subclass?.choices ?? []];
+  return rules.abilityBranches?.find(({ branch }) =>
+    answers.find(({ key }) => key === `branch.${branch.groupId}`)?.selections[0]?.key === branch.alternativeId)?.ability;
 }
 
 /**

@@ -115,11 +115,12 @@ export function useSpellChanges(entry: PcClass | undefined): string | undefined 
 
 /**
  * The owning class after levelling, against its source and preparations before this stop. What the stop already
- * grants (`preview`) takes no ordinary pick, and `option`'s open awards keep their places.
+ * grants (`preview`) takes no ordinary pick, and `option`'s open awards keep their places. `fromBook`: the rows that picks
+ * from the spellbook added (`pcBookPickRows`), which leave their spell open to be written in the book.
  */
 export function classSpellAsk(
   entry: PcClass, preview: PcBuild, before: PcBuild, modifiers: Record<PcAbility, number>, prepared: readonly PcSpellId[],
-  option?: { choices: PcCatalogChoice[] },
+  option?: { choices: PcCatalogChoice[] }, fromBook: ReadonlySet<PcSpellId> = new Set(),
 ): ClassSpellAsk | undefined {
   const list = classSpellList(preview, entry);
   if (!list) return undefined;
@@ -143,11 +144,12 @@ export function classSpellAsk(
       - granted.filter(spell => place(spell) === "spell" && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length);
   const fixed = casting.fixed?.unlocks.filter(row => row.level === entry.level);
   if (!cantrips && !spells && !book?.prepare && !casting.fixed?.additions) return undefined;
+  const ids = (rows: PcSpell[]) => rows.flatMap(spell => spell.spellId === undefined || fromBook.has(spell.id) ? [] : [spell.spellId]);
   return {
     classId: entry.id, className: entry.origin.name, ...list, cantrips, spells, book, fixed,
     maxLevel: casting.maxSpellLevel, knows: casting.knowsSpells === true,
-    held: [before, preview].flatMap(build => build.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId ?? []))),
-    classHeld: [...held, ...granted].flatMap(spell => spell.spellId ?? []),
+    held: [before, preview].flatMap(build => build.spellSources.flatMap(source => ids(source.spells))),
+    classHeld: ids([...held, ...granted]),
   };
 }
 
@@ -223,8 +225,10 @@ export async function prepareClassSpells(adapter: PcSheetAdapter, saved: PcSheet
   let sheet = saved;
   let refused: string | undefined;
   for (const spellId of spellIds) {
-    const source = sheet.build.spellSources.find(entry => entry.classId === classId && !entry.featureId && entry.spells.some(spell => spell.spellId === spellId));
-    const spell = source?.spells.find(entry => entry.spellId === spellId);
+    // A granted row beside the book entry (Spell Mastery) is never the one prepared.
+    const own = (spell: PcSpell) => spell.spellId === spellId && !spell.binding;
+    const source = sheet.build.spellSources.find(entry => entry.classId === classId && !entry.featureId && entry.spells.some(own));
+    const spell = source?.spells.find(own);
     if (!source || !spell) return "The new spells were not found on the saved sheet.";
     if (sheet.play.preparedSpellIds.includes(spell.id)) continue;
     const command: PcSheetCommand = {
@@ -268,7 +272,7 @@ export function useUnprepared(entityId: number): Unprepared | undefined {
 export function unpreparedText(sheet: { build: PcBuild; play: PcSheet["play"] }, left: Unprepared | undefined): string | undefined {
   if (!left) return undefined;
   const names = sheet.build.spellSources.filter(source => source.classId === left.classId && !source.featureId).flatMap(source => source.spells
-    .filter(spell => spell.spellId !== undefined && left.spellIds.includes(spell.spellId) && !sheet.play.preparedSpellIds.includes(spell.id))
+    .filter(spell => !spell.binding && spell.spellId !== undefined && left.spellIds.includes(spell.spellId) && !sheet.play.preparedSpellIds.includes(spell.id))
     .map(spell => spell.name));
   if (names.length === 0) return undefined;
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

@@ -1,8 +1,9 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogOptionIdentity, PcCatalogSection } from "shared/DTO/pcCatalog/types.js";
 import { parseRichTextBlocks } from "../../../dnd5e/richText.js";
-import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcOrigin, PcOriginCustom, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { pcUnarmedDieFollowsClass } from "../pcUnarmedRules.js";
+import { pcValueFollowsClass } from "../pcFeatureValueMarks.js";
 
 // ─── Origins ──────────────────────────────────────────────────────────────────
 
@@ -149,6 +150,8 @@ export interface PcAcquireContext {
    * drafted. Defaults to the ones the build holds (`pcSpeciesLineageIds`).
    */
   lineages?: readonly number[];
+  /** The sheet read's `leftOutClassFeatures`. */
+  leftOut?: PcSheet["leftOutClassFeatures"];
 }
 
 export const CLASS_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];
@@ -158,8 +161,13 @@ const ORIGIN_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species", 
 export const isPcOriginKind = (kind: PcCatalogKind) => ORIGIN_KINDS.includes(kind);
 
 export const CLASS_FEATURE_KINDS: readonly PcCatalogKind[] = ["classFeature", "subclassFeature"];
-const isClassFeatureKind = (kind: PcCatalogKind) => CLASS_FEATURE_KINDS.includes(kind);
+export const isClassFeatureKind = (kind: PcCatalogKind) => CLASS_FEATURE_KINDS.includes(kind);
 const isFeatKind = (kind: PcCatalogKind) => kind === "feat" || kind === "optionalFeature";
+
+/** A copy of the option linked to no pick, of this class or of none: one held from before a choice asked for it. */
+export const pcHeldCopy = (features: readonly PcFeature[], catalogId: number, classId: PcClassId | undefined) => features.find(feature =>
+  feature.from === undefined && feature.source.catalogId === catalogId
+  && (classId === undefined || feature.classId === undefined || feature.classId === classId));
 
 /**
  * Whether a pick of `owner`'s choice becomes a feature of its own. A class, subclass, species or background keeps no pick
@@ -267,7 +275,7 @@ export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
 export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
-  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
+  || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
   || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false);
 
 /** A class option that grants or asks for spells: what it grants waits on the level of the class that owns it. */

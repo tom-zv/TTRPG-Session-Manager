@@ -1,27 +1,19 @@
-import React, { useCallback, useId, useState } from "react";
+import React, { useId, useState } from "react";
 import { FiChevronDown } from "react-icons/fi";
-import { GiTombstone } from "react-icons/gi";
+import { GraveIcon } from "../toolIcons.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
-import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { GraveEntityRow } from "../DnD5eEntityRow/GraveEntityRow.js";
 import styles from "./GraveSection.module.css";
 
 type GraveSectionProps = {
-  /** The running fight, for the GM to see when a combatant with two turns would act again. */
-  encounter?: DnD5eEncounter;
   encounterId: number;
   entities: DnD5eEntity[];
-  actions: DnD5eEncounterActions;
-  canMutate: boolean;
   hpDisplayFor: (entity: DnD5eEntity) => HpDisplay;
   selectedEntityId?: number;
   isPinned?: boolean;
   onTogglePin?: () => void;
   onSelectEntity?: (entityId: number) => void;
-  /** Counts the times the GM was sent to a row here, after `unfoldGrave`. */
-  located?: number;
 };
 
 const collapsedKey = (encounterId: number) => `grave-collapsed:${encounterId}`;
@@ -43,33 +35,21 @@ function writeCollapsed(encounterId: number, collapsed: boolean): void {
   }
 }
 
-/** Unfolds the section before the GM is sent to a row of it. It may not be drawn yet. */
-export const unfoldGrave = (encounterId: number) => writeCollapsed(encounterId, false);
-
 /**
- * Entities out of initiative, rendered after the initiative rows in the same list.
+ * A player's Grave: entities out of initiative, rendered after the initiative rows in the same list. The GM's is `GraveTool`.
  * Hidden while empty. Collapsed state is remembered per viewer and encounter.
  */
 export const GraveSection: React.FC<GraveSectionProps> = ({
-  encounter,
   encounterId,
   entities,
-  actions,
-  canMutate,
   hpDisplayFor,
   selectedEntityId,
   isPinned,
   onTogglePin,
   onSelectEntity,
-  located,
 }) => {
   const bodyId = useId();
   const [collapsed, setCollapsed] = useState(() => readCollapsed(encounterId));
-  const [shown, setShown] = useState(located);
-  if (shown !== located) {
-    setShown(located);
-    setCollapsed(false);
-  }
   // Bumped whenever an entity is buried, to replay the header's pulse.
   const [pulse, setPulse] = useState(0);
   const [previousCount, setPreviousCount] = useState(entities.length);
@@ -85,13 +65,6 @@ export const GraveSection: React.FC<GraveSectionProps> = ({
     });
   };
 
-  const handleRestore = useCallback((entityId: number, hp: number, expectedVersion?: number) =>
-    actions.combat.restoreFromGrave(entityId, hp, expectedVersion), [actions.combat]);
-
-  const handleRemove = useCallback((entityId: number) => {
-    actions.global.removeEntity(entityId);
-  }, [actions.global]);
-
   if (entities.length === 0) return null;
 
   return (
@@ -104,7 +77,7 @@ export const GraveSection: React.FC<GraveSectionProps> = ({
         aria-controls={bodyId}
       >
         <span key={`icon-${pulse}`} className={`${styles.icon}${pulse ? ` ${styles.pulse}` : ""}`} aria-hidden="true">
-          <GiTombstone />
+          <GraveIcon />
         </span>
         <span className={styles.title}>Grave</span>
         <span key={`count-${pulse}`} className={`${styles.count}${pulse ? ` ${styles.pulse}` : ""}`}>
@@ -122,15 +95,11 @@ export const GraveSection: React.FC<GraveSectionProps> = ({
               <GraveEntityRow
                 key={entity.instanceId}
                 entity={entity}
-                encounter={encounter}
-                canMutate={canMutate}
                 hpDisplay={hpDisplayFor(entity)}
                 isSelected={isSelected}
                 isPinned={isSelected ? isPinned : undefined}
                 onTogglePin={isSelected ? onTogglePin : undefined}
                 onSelect={onSelectEntity}
-                onRestore={handleRestore}
-                onRemove={handleRemove}
               />
             );
           })}

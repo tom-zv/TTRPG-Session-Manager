@@ -69,6 +69,12 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
   { type: "setHp", valid: event("setHp", { targetId: 1, hp: 30 }), invalid: [["Infinity", event("setHp", { targetId: 1, hp: Infinity })]] },
   { type: "setCurrentHp", valid: event("setCurrentHp", { targetId: 1, hp: 0 }), invalid: [["a negative value", event("setCurrentHp", { targetId: 1, hp: -1 })]] },
   { type: "setTempHp", valid: event("setTempHp", { targetId: 1, tempHp: 5 }), invalid: [["a missing value", event("setTempHp", { targetId: 1 })]] },
+  { type: "setTempHp", valid: event("setTempHp", { targetId: 1, tempHp: 5, correction: true }), invalid: [
+    ["a correction that is false", event("setTempHp", { targetId: 1, tempHp: 5, correction: false })],
+    ["a correction as text", event("setTempHp", { targetId: 1, tempHp: 5, correction: "yes" })],
+    ["a correction on a heal", event("heal", { targetId: 1, amount: 5, correction: true })],
+    ["a correction on an exact HP", event("setCurrentHp", { targetId: 1, hp: 5, correction: true })],
+  ] },
   { type: "setInitiative", valid: event("setInitiative", { targetId: 1, initiative: -2.5 }), invalid: [
     ["NaN", event("setInitiative", { targetId: 1, initiative: Number.NaN })],
     ["a string", event("setInitiative", { targetId: 1, initiative: "12" })],
@@ -76,6 +82,7 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
   { type: "moveToGrave", valid: event("moveToGrave", { targetId: 1 }), invalid: [
     ["a missing target", event("moveToGrave", {})],
     ["a mark only the server makes", event("moveToGrave", { targetId: 1, shown: true })],
+    ["burial facts only the server knows", event("moveToGrave", { targetId: 1, burial: { version: 1, round: 1, automatic: true } })],
   ] },
   { type: "restoreFromGrave", valid: event("restoreFromGrave", { targetId: 1, hp: 4 }), invalid: [
     ["a negative HP", event("restoreFromGrave", { targetId: 1, hp: -4 })],

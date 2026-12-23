@@ -26,6 +26,17 @@ describe("PC catalog class rules", () => {
     expect(validatePcCatalogOption(option({ armorBonus: { when: "shield", amount: 1 } }))).toMatchObject({ ok: false });
   });
 
+  test("a casting ability and an attack bonus of one answer name a declared alternative", () => {
+    const groups = [{ id: "role", label: "Role", alternatives: [{ id: "mage", label: "Mage" }, { id: "healer", label: "Healer" }] }];
+    const body = (alternativeId: string) => {
+      const branch = { groupId: "role", alternativeId };
+      return [option({ groups, spellcasting: { progression: "half", preparation: "known", abilityBranches: [{ ability: "int", branch }] } }),
+        option({ groups, attackBonus: { amount: 2, branch } })];
+    };
+    for (const declared of body("mage")) expect(validatePcCatalogOption(declared)).toEqual({ ok: true, value: declared });
+    for (const unknown of body("bard")) expect(validatePcCatalogOption(unknown)).toMatchObject({ ok: false });
+  });
+
   test("species size changes start at level one and have unambiguous thresholds", () => {
     const small = { size: "small", level: 1 }, medium = { size: "medium", level: 5 };
     const species = (sizeByLevel: object[]) => ({ ...option({ sizeByLevel }), kind: "species" });
@@ -238,6 +249,8 @@ describe("catalog effect limits and packages", () => {
       resources: [{ ...uses, branch: of("b") }],
     }))).toMatchObject({ ok: true });
     expect(validatePcCatalogOption(option({ groups: [forms, { ...forms, id: "later", level: 5, except: forms.id }] }))).toMatchObject({ ok: true });
+    const listed = { ...forms, list: "plan", allowances: [{ text: "You can replace it." }], alternatives: forms.alternatives.map(entry => ({ ...entry, textOnly: true, level: 6 })) };
+    expect(validatePcCatalogOption(option({ groups: ["plan-1", "plan-2"].map(id => ({ ...listed, id })) }))).toMatchObject({ ok: true });
   });
 
   test.each([
@@ -264,6 +277,9 @@ describe("catalog effect limits and packages", () => {
     ["uses of an alternative nobody declares", { groups: [forms], resources: [{ ...uses, branch: of("c") }] }],
     ["a group sharing the list of one nobody declares", { groups: [{ ...forms, except: "earlier" }] }],
     ["a group sharing its own list", { groups: [{ ...forms, except: forms.id }] }],
+    ["a group not named after its list", { groups: [{ ...forms, list: "plan" }] }],
+    ["a group turned off by its own answer", { groups: [{ ...forms, unless: { groupId: forms.id, alternativeId: forms.alternatives[0]!.id } }] }],
+    ["a group turned off by an answer nobody declares", { groups: [forms, { ...forms, id: "later", unless: { groupId: forms.id, alternativeId: "nothing" } }] }],
     ["a branched unarmed rule it does not give", { groups: [forms], unarmedBranches: { bite6: of("a") } }],
     ["one relative speed from an alternative and always", { groups: [forms], walkingSpeeds: [{ mode: "climb" }, { mode: "climb", branch: of("a") }] }],
     ["an armor rule on a speed it does not give", { speeds: { walk: 30 }, speedRestrictions: [{ mode: "fly", restriction: "noHeavyArmor" }] }],
@@ -273,6 +289,9 @@ describe("catalog effect limits and packages", () => {
     ["an unarmed rule nobody knows", { unarmedRules: ["kick"] }],
     ["an unarmed rule named twice", { unarmedRules: ["bite6", "bite6"] }],
     ["an overlong movement table", { unarmoredMovementByLevel: Array<number>(21).fill(10) }],
+    ["a flat bonus without its number", { rollBonuses: [{ id: "might", value: "flat", to: ["saves"] }] }],
+    ["a bonus id its mark could not carry", { rollBonuses: [{ id: "a:b", value: "cha", to: ["saves"] }] }],
+    ["a bonus to no known number", { rollBonuses: [{ id: "might", value: "cha", to: ["save.luck"] }] }],
     ["a spell with an equipment pack", { spellSuggestions: [{ name: "Light", source: "TST", pack: 0 }] }],
     ["a duplicated grant ID", { defenses: ["fire", "cold"].map(value => ({ category: "resistances", value, grantId: "element" })) }],
     ["a named save grant on a nonexistent ability", { proficiencies: [{ kind: "save", value: "luck", label: "Luck", grantId: "lucky" }] }],

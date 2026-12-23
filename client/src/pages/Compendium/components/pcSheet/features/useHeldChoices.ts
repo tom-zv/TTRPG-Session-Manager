@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAcquireRequest, PcBuild, PcFeature, PcFeatureChoice } from "shared/DTO/pcSheets/types.js";
 import { isPcOriginKind } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { pcAdoptsHeld, pcAskedAnswers, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcChoiceBranch } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcExpertiseOffers, pcExpertiseSkills } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcAbilityAward } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
@@ -122,10 +122,16 @@ export function useHeldChoices(feature: PcFeature, option: PcCatalogOptionDetail
       const kept = option ? withoutLeftBehind(option, result.choices) : result.choices;
       // The answers travel in the saved feature; a request is sent only for what the change grants (a note or a bare answer is none).
       // A pick that is a feature of its own brings that feature's requests along, and so does one that follows this answer.
-      // A casting ability answered alone adds nothing, but its spell source takes it from the request.
+      // A casting ability answered alone adds nothing, but its spell source takes it from the request. A pick of a copy
+      // held from before adds nothing either: the request links it.
       const casts = (request: PcAcquireRequest, at: number) => preview.nodes.find(entry => entry.id === preview.requestNodes[at])?.reached
         .some(choice => isCastingAbilityChoice(choice) && request.selections?.some(answer => answer.key === choice.key));
-      const requests = preview.requests.filter((request, at) => request.keys.length > 0 || casts(request, at)
+      const adopts = (request: PcAcquireRequest, at: number) => {
+        const owner = preview.nodes.find(entry => entry.id === preview.requestNodes[at])?.option;
+        return owner?.choices.some(choice => pcAdoptsHeld(owner, choice)
+          && request.selections?.some(answer => answer.key === choice.key || (choice.branch && answer.key === `branch.${choice.branch.groupId}`)));
+      };
+      const requests = preview.requests.filter((request, at) => request.keys.length > 0 || casts(request, at) || adopts(request, at)
         // So does an effect of an answer that no line names.
         || (option?.id === request.optionId && request.selections !== undefined && pcHasBranchEffects(option)));
       // A changed ability award is confirmed whole: the server releases the old award before it judges the new one, so a point
@@ -156,8 +162,9 @@ function awardKeys(feature: PcFeature, option: PcCatalogOptionDetail, answers: r
 /** The answers of an alternative the answers do not select are dropped: only the active package's full answer is kept. */
 function withoutLeftBehind(option: PcCatalogOptionDetail, answers: PcFeatureChoice[]): PcFeatureChoice[] {
   if (!option.metadata.groups?.length) return answers;
-  const selected = pcSelectedBranches(option, answers);
-  return answers.filter(answer => {
+  const asked = pcAskedAnswers(option, answers);
+  const selected = pcSelectedBranches(option, asked);
+  return asked.filter(answer => {
     const definition = option.choices.find(choice => choice.key === answer.key);
     const branch = definition && pcChoiceBranch(option, definition);
     return !branch || selected.get(branch.groupId) === branch.alternativeId;

@@ -131,6 +131,7 @@ export const globalHandler = {
           isConcentrating: false,
           conditions: [],
         };
+        delete reset.burial;
         delete reset.pcCarryRevision;
         delete reset.exhaustion;
         return reset;

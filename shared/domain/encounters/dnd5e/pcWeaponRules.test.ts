@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ItemEffect } from "shared/domain/dnd5e/item.js";
-import type { PcAbility, PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAttack, PcBuild, PcFeature, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "./pcSheet.js";
 import type { PcWeaponRule } from "./pcWeaponRules.js";
@@ -27,12 +27,14 @@ const feature = (rules: PcWeaponRule[], id = rules.join()): PcFeature => ({
   source: { name: id, applied: rules.map(rule => `effect.weapon=${rule}`) },
 });
 
+const entityOf = (scores: Partial<Record<PcAbility, number>>): DnD5eEntityDetails => ({
+  templateId: 1, name: "Kiri", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 9, ac: 10, speeds: { walk: 30 },
+  abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10, ...scores }, source: "homebrew", imported: false, locallyEdited: false,
+});
+
 /** Each equipped weapon's attack on a level 1 character (Proficiency Bonus 2), as `name +5 1d6+3`. */
 function attacks(scores: Partial<Record<PcAbility, number>>, rules: PcWeaponRule[] | PcFeature[], rows: PcInventoryRow[], change: Partial<PcBuild> = {}, options: { notes?: true } = {}): string[] {
-  const entity: DnD5eEntityDetails = {
-    templateId: 1, name: "Kiri", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 9, ac: 10, speeds: { walk: 30 },
-    abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10, ...scores }, source: "homebrew", imported: false, locallyEdited: false,
-  };
+  const entity = entityOf(scores);
   const features = rules.map(rule => typeof rule === "string" ? feature([rule]) : rule);
   const build: PcBuild = { ...initialPcBuild(entity), features, ...change };
   return calculatePcSheet(entity, build, initialPcPlayState(), rows).suggestedAttacks.map(({ name, rollValue, damageValues, notes }) =>
@@ -152,4 +154,68 @@ test("training with firearms covers what a record loads with bullets or energy c
 
 test("a rule the sheet does not know counts for nothing", () => {
   expect(attacks({ str: 8, dex: 16 }, ["toString" as PcWeaponRule, "" as PcWeaponRule], [spear])).toEqual(["Spear +1 1d6-1"]);
+});
+
+// Pact of the Blade (XPHB p156, PHB p107) and Improved Pact Weapon (XGE p57), on the marked attack only.
+describe("the marked pact weapon", () => {
+  const sol = { str: 8, dex: 14, cha: 18 };
+  /** An attack as added from the sheet's suggestion, before any mark. */
+  const added = (row: PcInventoryRow, ability: PcAbility = "str"): PcAttack => ({
+    id: `item:${row.rowId}` as PcAttack["id"], name: row.name, timing: "action",
+    roll: { kind: "attack", ability, proficient: false }, damage: [{ type: "slashing", dice: { count: 1, sides: 8 }, ability }],
+  });
+  const marked = (row: PcInventoryRow) => ({ attacks: [added(row)], pactWeaponId: `item:${row.rowId}` as PcAttack["id"], training: { ...initialPcBuild(entityOf(sol)).training, weapons: ["Daggers"] } });
+
+  /** Each stored attack as `+4 1d8+2` on a level 1 character, and whether the sheet offers the mark. */
+  const sheetOf = (rules: PcWeaponRule[], rows: PcInventoryRow[], change: Partial<PcBuild>, scores: Partial<Record<PcAbility, number>> = sol) => {
+    const entity = entityOf(scores);
+    const build: PcBuild = { ...initialPcBuild(entity), features: rules.map(rule => feature([rule])), ...change };
+    const calculated = calculatePcSheet(entity, build, initialPcPlayState(), rows);
+    expect(build.attacks).toEqual(change.attacks);
+    return {
+      offered: calculated.pactWeapon !== undefined,
+      attacks: calculated.attacks.map(({ rollValue, damageValues }) => `${Number(rollValue) < 0 ? "" : "+"}${rollValue} ${damageValues[0].expression}`),
+    };
+  };
+  const plusOne = weapon("Longsword", "martial", ["Versatile"], { effects: [{ kind: "attack", attackBonus: 1, damageBonus: 1 }] });
+
+  test("2024: proficient, and Charisma where it is higher than the weapon's own ability", () => {
+    expect(sheetOf(["pactBlade"], [longsword], marked(longsword))).toEqual({ offered: true, attacks: ["+6 1d8+4"] });
+    expect(sheetOf(["pactBlade"], [longsword], marked(longsword), { str: 18, cha: 8 }).attacks).toEqual(["+6 1d8+4"]);
+  });
+
+  test("2014: proficient, without Charisma", () => {
+    expect(sheetOf(["pactBlade2014"], [longsword], marked(longsword)).attacks).toEqual(["+1 1d8-1"]);
+  });
+
+  test("Improved Pact Weapon adds 1, never on top of the weapon's own bonus", () => {
+    expect(sheetOf(["pactBlade2014", "improvedPactWeapon"], [longsword], marked(longsword)).attacks).toEqual(["+2 1d8"]);
+    expect(sheetOf(["pactBlade", "improvedPactWeapon"], [plusOne], marked(plusOne)).attacks).toEqual(["+6 1d8+4"]);
+  });
+
+  test("an item whose rules cannot be read keeps the bonus stored from it, without Improved Pact Weapon's", () => {
+    const stored = added(plusOne);
+    const attacks: PcAttack[] = [{ ...stored, roll: { ...stored.roll, adjustment: 1 } as PcAttack["roll"], damage: [{ ...stored.damage[0]!, flat: 1 }] }];
+    expect(sheetOf(["pactBlade2014", "improvedPactWeapon"], [{ ...plusOne, rules: undefined }], { ...marked(plusOne), attacks }).attacks).toEqual(["+2 1d8"]);
+  });
+
+  test("no mark, an unequipped weapon or no feature leaves the stored attack's own numbers", () => {
+    const plain = ["-1 1d8-1"];
+    expect(sheetOf(["pactBlade"], [longsword], { ...marked(longsword), pactWeaponId: undefined }).attacks).toEqual(plain);
+    expect(sheetOf(["pactBlade"], [{ ...longsword, equipped: false }], marked(longsword)).attacks).toEqual(plain);
+    expect(sheetOf([], [longsword], marked(longsword))).toEqual({ offered: false, attacks: plain });
+  });
+
+  test("a finesse or Monk ability competes once, and the player's own ability and total win", () => {
+    const rapier = weapon("Rapier", "martial", ["Finesse"]);
+    expect(sheetOf(["pactBlade", "monk2024"], [rapier], marked(rapier), { str: 10, dex: 18, cha: 16 }).attacks).toEqual(["+6 1d8+4"]);
+    const own = (roll: Partial<Extract<PcAttack["roll"], { kind: "attack" }>>, ability: PcAbility = "str") => {
+      const attack = added(longsword, ability);
+      return { ...marked(longsword), attacks: [{ ...attack, roll: { ...attack.roll, ...roll } as PcAttack["roll"] }] };
+    };
+    expect(sheetOf(["pactBlade"], [longsword], own({}, "int")).attacks).toEqual(["+2 1d8"]);
+    // A stored Strength or Dexterity is the sheet's own, though this weapon cannot use it now.
+    expect(sheetOf(["pactBlade"], [longsword], own({}, "dex")).attacks).toEqual(["+6 1d8+4"]);
+    expect(sheetOf(["pactBlade"], [longsword], own({ override: 9 })).attacks).toEqual(["+9 1d8+4"]);
+  });
 });

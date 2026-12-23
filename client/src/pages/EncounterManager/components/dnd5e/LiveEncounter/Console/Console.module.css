@@ -71,6 +71,11 @@
   color: var(--text-secondary);
 }
 
+/* The source stays one word, however narrow the row. */
+.entry > span + small {
+  overflow-wrap: normal;
+}
+
 /* The bottom tools: icon, name and count, grouped on one quiet bar attached to the roster frame. */
 .console[data-tools] {
   position: relative;
@@ -192,8 +197,8 @@
   color: var(--text-primary);
 }
 
-/* Reserves fills the tray edge to edge and needs room for its editor. */
-[data-tools] .body[data-tab="Reserves"] {
+/* Reserves and the Grave fill the tray edge to edge and need room for their editor. */
+[data-tools] .body:is([data-tab="Reserves"], [data-tab="Grave"]) {
   max-height: min(560px, 66dvh);
   padding: 0;
   background: #192431;
@@ -216,6 +221,11 @@
   width: min(610px, calc(100% - 18px));
 }
 
+/* The editor drafts named in the bar. */
+.draftName + .draftName {
+  margin-inline-start: 8px;
+}
+
 /* A draft kept in a tool that is closed. */
 .draft {
   flex: none;
@@ -225,9 +235,23 @@
   background: #f2cf90;
 }
 
-/* A buried row's initiative tab hangs 2rem left of the row; keep it inside the tray. */
-[data-tools] .body[data-tab="Grave"] > :not(h2) {
-  margin-left: 16px;
+/* The way back from an action the Grave led to. */
+.finding {
+  position: sticky;
+  top: 50px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: var(--spacing-xs) 0;
+  background: #202c3a;
+}
+
+[data-tools] .body .entry[data-found] {
+  outline: 2px solid #88b6ff;
+  outline-offset: -2px;
+  background: #334864;
 }
 
 [data-tools] .body .entry {
@@ -243,9 +267,12 @@
 [data-tools] .bar {
   display: grid;
   /* The end keeps its buttons whole. The latest activity gives way first. */
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  /* The tools take the tray's width where the sides leave room for it. */
+  grid-template-columns: minmax(0, 1fr) minmax(max-content, min(718px, 100% - 460px)) minmax(max-content, 1fr);
   gap: 14px;
   overflow: visible;
+  container-type: inline-size;
+  line-height: 1.32;
 }
 
 [data-tools] .barStart,
@@ -259,6 +286,27 @@
 
 [data-tools] .barEnd {
   justify-content: flex-end;
+}
+
+[data-tools] .toolGroup {
+  justify-content: center;
+  gap: 11px;
+  height: 41px;
+  padding: 0 9px;
+}
+
+/* A narrow pane takes the space between the tools back first. */
+@container (max-width: 1000px) {
+  [data-tools] .toolGroup {
+    gap: 2px;
+    padding: 0;
+  }
+}
+
+/* An open tool raises the panel behind the tools. */
+[data-tools] .bar:has([aria-expanded="true"]) .toolGroup {
+  background: #202c3a;
+  box-shadow: 0 0 0 1px #516177;
 }
 
 [data-tools] .barStart button {
@@ -285,6 +333,12 @@
 /* The study sets the tools in the regular weight, Undo in the accent and Focus as a bordered control. */
 [data-tools] .bar button {
   font-weight: var(--fw-regular);
+  line-height: inherit;
+}
+
+/* Pending's label and mark turn gold with work waiting. The open tool keeps its blue. */
+[data-tools] .bar button[data-warn]:not([aria-expanded="true"]) {
+  color: var(--enc-gold);
 }
 
 /* Undo and Redo are the end buttons without a pressed state. */

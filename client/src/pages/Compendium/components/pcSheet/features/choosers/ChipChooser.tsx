@@ -79,7 +79,8 @@ type ChipChooserProps = {
 
 /**
  * A short list of values as chips that wrap: pressed to choose, "2 of 3 chosen", the rest off once
- * the count is reached (with one to choose, pressing another switches). Long lists get a filter box.
+ * the count is reached (with one to choose, pressing another switches). Long lists get a filter box, scroll by themselves and name
+ * what is chosen above them.
  */
 export function ChipChooser({ label, count, picks, chips, onChange, disabled = false, noun = "values" }: ChipChooserProps): ReactNode {
   const filterId = useId();
@@ -87,8 +88,9 @@ export function ChipChooser({ label, count, picks, chips, onChange, disabled = f
   const needle = text.trim().toLowerCase();
   const shown = needle ? chips.filter(chip => chip.pick.label.toLowerCase().includes(needle)) : chips;
   const full = picks.length >= count;
+  const long = chips.length > LONG_LIST;
   const list = (renderItem?: ItemTokenRenderer) => (
-    <ul className={styles.chips} aria-label={label}>
+    <ul className={long ? `${styles.chips} ${styles.longChips}` : styles.chips} aria-label={label}>
       {shown.map(chip => {
         const chosen = picks.some(pick => pick.key === chip.pick.key);
         const held = chosen ? undefined : chip.held;
@@ -113,8 +115,8 @@ export function ChipChooser({ label, count, picks, chips, onChange, disabled = f
   );
   return (
     <div className={styles.chipChooser}>
-      <span className={styles.pickCount} role="status">{picks.length} of {count} chosen</span>
-      {chips.length > LONG_LIST && (
+      <span className={styles.pickCount} role="status">{picks.length} of {count} chosen{long && picks.length > 0 && `: ${picks.map(pick => pick.label).join(", ")}`}</span>
+      {long && (
         <div className={styles.field}>
           <label htmlFor={filterId}>Filter {noun} by name</label>
           <input id={filterId} type="search" value={text} onChange={event => setText(event.target.value)} />

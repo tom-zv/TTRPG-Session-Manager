@@ -1,6 +1,7 @@
-import type { PcCatalogDefense, PcCatalogEdition, PcCatalogMetadata, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogBranch, PcCatalogDefense, PcCatalogEdition, PcCatalogMetadata, PcCatalogProficiency } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { ARMOR_PLAN, ITEM_PLANS, REPLICATED_ITEM } from "./itemPlans.js";
 
 // ─── Benefits upstream states only in a feature's rules text, by catalog key (15) ─────
 // Each entry is one reviewed record of the pinned data (discovery, Additional keyed cases): its class, subclass,
@@ -17,7 +18,7 @@ export type FixedTraining = Pick<PcCatalogProficiency, "kind" | "value" | "label
 /** Where a pick takes its values: a list of the option's edition, any skill, or a printed list. */
 export type PickPool =
   | "anyArtisansTool" | "anyGamingSet" | "anyTool" | "anyWeapon" | "anyLanguage" | "anySkill"
-  | { skills: readonly string[] } | { saves: readonly PcAbility[] } | { languages: readonly string[] } | { resistances: readonly string[] };
+  | { weapons: readonly string[] } | { skills: readonly string[] } | { saves: readonly PcAbility[] } | { languages: readonly string[] } | { resistances: readonly string[] };
 
 export interface FeaturePick {
   key: string;
@@ -38,16 +39,28 @@ export interface SavedAlternative {
   /** The label's key, unless the label is a sentence. */
   id?: string;
   label: string;
-  /** One damage type, with a note when it holds only in part. */
-  resistance?: string;
+  /** Damage types, with a note when they hold only in part. */
+  resistance?: string | readonly string[];
   conditionNote?: string;
+  /** Proficiency in this saving throw. */
+  save?: PcAbility;
+  /** Proficiency in `to` instead of the one in `from`, while the answer is held. */
+  saveSwap?: { from: PcAbility; to: PcAbility };
+  /** Feet added to the walking speed. */
+  speed?: number;
   sense?: Omit<NonNullable<PcCatalogMetadata["senseEffects"]>[number], "grantId" | "branch">;
   walking?: "climb" | "swim";
+  /** The class's casting ability with this answer, and the class lists its spell picks then come from. */
+  casting?: { ability: PcAbility; classes: readonly string[] };
   /** What the player types to complete the answer. */
   typed?: string;
+  /** The name of that typed question, where several questions offer the same answer. */
+  typedLabel?: string;
+  /** The level that opens the answer: the class's, for an option that follows one. */
+  level?: number;
   /** Picks asked with this answer alone. */
   picks?: readonly FeaturePick[];
-  /** The benefit gives this answer something the record holds beside its questions (`armorBonus`, `uses`, `unarmedBranches`). */
+  /** The benefit gives this answer something the record holds beside its questions (`armorBonus`, `attackBonus`, `uses`, `unarmedBranches`). */
   effect?: true;
 }
 
@@ -61,6 +74,10 @@ export interface SavedQuestion {
   level?: number;
   /** The other question whose answer this one leaves out. */
   except?: string;
+  /** Another question's answer while which this one is not asked. */
+  unless?: PcCatalogBranch;
+  /** Questions here and on other options with IDs `<list>-…` that choose from one list, each entry once. */
+  list?: string;
   alternatives: ReadonlyArray<string | SavedAlternative>;
 }
 
@@ -95,6 +112,7 @@ export interface FeatureBenefit {
   /** The ability the player sets for the save DC of a trait that casts nothing. The sheet shows the DC with the record's own spells. */
   saveAbility?: { label: string; from: readonly PcAbility[] };
   armorBonus?: NonNullable<PcCatalogMetadata["armorBonus"]>;
+  attackBonus?: NonNullable<PcCatalogMetadata["attackBonus"]>;
   /** Limited uses the text gives with one answer. */
   uses?: ReadonlyArray<NonNullable<PcCatalogMetadata["resources"]>[number]>;
   /** Attacks per Attack action from each of these class levels on, a total and never an addition. */
@@ -151,6 +169,9 @@ const SIMPLE = fixed("weapon", "Simple");
 /** FRHoF Bladesinger: the 2024 martial melee weapons without the Two-Handed or Heavy property (items-base.json). */
 const BLADESINGER_WEAPONS = ["Battleaxe", "Flail", "Longsword", "Morningstar", "Rapier", "Scimitar", "Shortsword", "Trident", "War Pick", "Warhammer", "Whip"]
   .map(label => fixed("weapon", label, "XPHB"));
+/** TCE p. 76: the 2014 melee weapons without the two-handed property (items-base.json). */
+const ONE_HANDED_MELEE = ["Battleaxe", "Club", "Dagger", "Flail", "Handaxe", "Javelin", "Lance", "Light Hammer", "Longsword", "Mace", "Morningstar",
+  "Quarterstaff", "Rapier", "Scimitar", "Shortsword", "Sickle", "Spear", "Trident", "War Pick", "Warhammer", "Whip"];
 /** XPHB level-1 skill lists (class/class-cleric.json and class-monk.json, startingProficiencies). */
 const CLERIC_SKILLS = ["history", "insight", "medicine", "persuasion", "religion"];
 const MONK_SKILLS = ["acrobatics", "athletics", "history", "insight", "religion", "stealth"];
@@ -164,6 +185,10 @@ const skillOrLanguage = (...skills: string[]): FeatureBenefit => ({ picks: [pick
 /** FTD p13, p15: "Draconic or one other language of your choice", for PHB classes. */
 const DRACONIC_OR_ANOTHER: FeatureBenefit = { picks: [{ ...ONE_LANGUAGE, edition: "2014" }] };
 const SIDEKICK = "classFeature:bonus proficiencies";
+const role = (label: string, ability: PcAbility, ...classes: string[]): SavedAlternative => ({
+  id: label.toLowerCase(), label: `${label} (${classes.join(" and ")} spells)`, casting: { ability, classes },
+});
+const SCHOOLS = ["Abjuration", "Conjuration", "Divination", "Enchantment", "Evocation", "Illusion", "Necromancy", "Transmutation"];
 /**
  * WoW p18 sends Deft Explorer to the language tables of WoW chapter 2, which the pinned data does not hold. These are
  * the other languages its WoW records name (class-demonhunter.json, bestiary-wow.json), beside the 2024 list.
@@ -191,9 +216,12 @@ export const attacksByLevel = (from: NonNullable<FeatureBenefit["attacks"]>): nu
   Array.from({ length: from[from.length - 1][0] }, (_, index) => from.reduce((count, [level, next]) => level <= index + 1 ? next : count, 1));
 const asWalking = (...walking: ("climb" | "swim")[]): FeatureBenefit => ({ walking });
 const ask = (id: string, label: string, alternatives: SavedQuestion["alternatives"]): FeatureBenefit => ({ saved: [{ id, label, alternatives }] });
-const resisting = (types: readonly string[], conditionNote: string): SavedAlternative[] =>
-  types.map(type => ({ label: type.charAt(0).toUpperCase() + type.slice(1), resistance: type, conditionNote }));
+const resisting = (types: readonly string[], conditionNote?: string): SavedAlternative[] =>
+  types.map(type => ({ label: type.charAt(0).toUpperCase() + type.slice(1), resistance: type, ...(conditionNote ? { conditionNote } : {}) }));
 const ELEMENTS = ["acid", "cold", "fire", "lightning", "thunder"];
+/** "One damage type": every one, Force last so a list can leave it out. */
+const DAMAGE_TYPES = [...ELEMENTS, "bludgeoning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "force"];
+const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 /** Both printings of the feat, taken once per damage type. */
 const ELEMENTAL_ADEPT: FeatureBenefit = { saved: [{ id: "elemental-adept", label: "Choose a damage type", distinct: true,
   alternatives: ["Acid", "Cold", "Fire", "Lightning", "Thunder"] }] };
@@ -252,7 +280,75 @@ const AURA = "In your Aura of Protection, inactive while Incapacitated";
 /** "Poison and disease": the damage type, the condition and disease. */
 const POISON_AND_DISEASE = traits(immune("poison"), unaffected("poisoned", "disease"));
 
+// Lunar Sorcery's level 6 Waxing and Waning changes it sooner.
+const LUNAR_PHASE = `Choose your lunar phase (${LONG_REST}, or from level 6 also as a Bonus Action for 1 Sorcery Point)`;
+const SHORT_OR_LONG_REST = "can change after a Short or Long Rest";
+const resistanceChoice = (types: readonly string[], conditionNote?: string) =>
+  ask("damage-resistance", `Choose a damage type to resist (${SHORT_OR_LONG_REST})`, resisting(types, conditionNote));
+const NOT_CARRIED: SavedAlternative = { label: "Not carried" };
+/** PHB p119: one benefit of the stone, while it is carried. */
+const PHB_STONE: SavedQuestion = { id: "stone-benefit", label: "Choose your stone's benefit (can change when you cast a transmutation spell of level 1 or higher)", alternatives: [
+  { id: "darkvision", label: "Darkvision 60 ft.", sense: { sense: "darkvision", mode: "absolute", distance: 60 } },
+  { id: "speed", label: "Speed +10 ft. (while unencumbered)", speed: 10 },
+  { id: "constitution", label: "Constitution saving throws", save: "con" },
+  ...ELEMENTS.map(type => ({ label: `${capitalized(type)} resistance`, id: type, resistance: type })),
+  NOT_CARRIED,
+] };
+/** AU p19-20: the benefits beside the Constitution saving throws every carrier has. */
+const AU_BENEFITS: SavedAlternative[] = [
+  { id: "darkvision", label: "Darkvision 60 ft., or 60 ft. more", sense: { sense: "darkvision", mode: "add", distance: 60 } },
+  { id: "speed", label: "Speed +10 ft.", speed: 10 },
+  ...[...ELEMENTS.slice(0, 4), "poison", "thunder"].map(type => ({ id: type, label: `${capitalized(type)} resistance`, resistance: type })),
+];
+const TREMORSENSE: Omit<NonNullable<PcCatalogMetadata["senseEffects"]>[number], "grantId" | "branch"> = { sense: "tremorsense", mode: "absolute", distance: 30 };
+const AU_STONE: SavedQuestion[] = [
+  { id: "stone-benefit", label: "Choose your stone's benefit (can change when you cast a Transmutation spell with a spell slot)", alternatives: [
+    ...AU_BENEFITS.map(benefit => ({ ...benefit, save: "con" as const })),
+    { id: "constitution", label: "Constitution saving throws only", save: "con" },
+    NOT_CARRIED,
+  ] },
+  // Potent Stone at 10: a second benefit with two new options. Only Resistance twice, of two types (`except`).
+  { id: "stone-second-benefit", label: "Potent Stone: choose a second benefit", level: 10, except: "stone-benefit", unless: { groupId: "stone-benefit", alternativeId: "not-carried" }, alternatives: [
+    ...AU_BENEFITS,
+    "Mighty Build",
+    { label: "Tremorsense 30 ft.", id: "tremorsense", sense: TREMORSENSE },
+    { id: "mighty-build-tremorsense", label: "Mighty Build and Tremorsense 30 ft.", sense: TREMORSENSE },
+    { id: "none", label: "No second benefit" },
+  ] },
+];
+
+/**
+ * A resistance a later feature prints for the answer a subclass's spell package holds: XPHB p. 85 (Nature's Ward, by
+ * land) and TCE p. 73 (Elemental Gift, by genie kind). It sits on the subclass, whose one saved answer it follows.
+ */
+export const PACKAGE_RESISTANCES: Readonly<Record<string, { level: number; byPackage: Readonly<Record<string, string>> }>> = {
+  ...Object.fromEntries(["subclass:land|druid|xphb|xphb", "subclass:land|druid|wow|wow"].map(key => [key, {
+    level: 10, byPackage: { "arid-land": "fire", "polar-land": "cold", "temperate-land": "lightning", "tropical-land": "poison" },
+  }])),
+  ...Object.fromEntries(["subclass:genie|warlock|phb|tce", "subclass:genie|warlock|xphb|tce"].map(key => [key, {
+    level: 6, byPackage: { dao: "bludgeoning", djinni: "thunder", efreeti: "fire", marid: "cold" },
+  }])),
+};
+
 export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
+  // ─── Chosen benefits (C6c-4) ───────────────────────────────────────────────
+  // DSotDQ p34: the phase gives nothing the sheet calculates here; Lunar Empowerment at 14 follows this answer.
+  "subclassFeature:lunar embodiment|sorcerer|phb|lunar|dsotdq|1|dsotdq": ask("lunar-phase", LUNAR_PHASE, ["Full Moon", "New Moon", "Crescent Moon"]),
+  // DSotDQ p35: Full Moon's light and advantage and New Moon's Stealth advantage stay text.
+  "subclassFeature:lunar empowerment|sorcerer|phb|lunar|dsotdq|14|dsotdq": ask("lunar-phase", LUNAR_PHASE,
+    ["Full Moon", "New Moon", { label: "Crescent Moon", resistance: ["necrotic", "radiant"] }]),
+  // XPHB p162: any type but Force.
+  "subclassFeature:fiendish resilience|warlock|xphb|fiend|xphb|10|xphb": resistanceChoice(DAMAGE_TYPES.slice(0, -1).sort()),
+  // PHB p109: magical and silvered weapons ignore it.
+  "subclassFeature:fiendish resilience|warlock|phb|fiend|phb|10|phb": resistanceChoice([...DAMAGE_TYPES].sort(), "Not against magical or silvered weapons"),
+  // UA p1 (psionics), Strength of Mind.
+  "classFeature:strength of mind|mystic|uathemysticclass|4|uathemysticclass": ask("strength-of-mind", `Choose a saving throw instead of Wisdom (${SHORT_OR_LONG_REST})`, [
+    ...(["str", "dex", "con", "cha"] as const).map(to => ({ label: ALL_SAVES.find(([ability]) => ability === to)![1], saveSwap: { from: "wis" as const, to } })),
+    { id: "none", label: "No swap" },
+  ]),
+  "subclassFeature:transmuter's stone|wizard|phb|transmutation|phb|6|phb": { saved: [PHB_STONE] },
+  "subclassFeature:transmuter's stone|wizard|xphb|transmuter|au|3|au": { saved: AU_STONE },
+
   // Artificer subclass training at 3. EFA and RHW name XPHB tools, TCE names PHB ones; heavy armor is 02's (CURATED_TRAINING).
   "subclassFeature:tools of the trade|artificer|efa|alchemist|efa|3|efa": artisanTools(tool("Alchemist's Supplies", "XPHB"), tool("Herbalism Kit", "XPHB")),
   "subclassFeature:tools of the trade|artificer|efa|armorer|efa|3|efa": artisanTools(tool("Smith's Tools", "XPHB")),
@@ -397,6 +493,15 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
     fixed: [LIGHT, MEDIUM, HEAVY, SHIELD, SIMPLE, MARTIAL],
     picks: [savePick(["str", "dex", "con"]), skillPick(["acrobatics", "animal handling", "athletics", "intimidation", "nature", "perception", "survival"], 2)],
   },
+  // TCE p144: the role is asked on the class, whose casting ability and spell lists follow it.
+  "class:spellcaster sidekick|tce": ask("sidekick-role", "Choose the Spellcaster's role", [
+    role("Mage", "int", "Wizard"), role("Healer", "wis", "Cleric", "Druid"), role("Prodigy", "cha", "Bard", "Warlock"),
+  ]),
+  "classFeature:empowered spells|spellcaster sidekick|tce|14|tce": ask("empowered-school", "Choose one school of magic", SCHOOLS),
+  "classFeature:martial role|warrior sidekick|tce|1|tce": {
+    ...ask("martial-role", "Choose the warrior's martial role", [{ label: "Attacker", effect: true }, "Defender"]),
+    attackBonus: { amount: 2, branch: { groupId: "martial-role", alternativeId: "attacker" } },
+  },
   "classFeature:sharp mind|expert sidekick|tce|18|tce": { picks: [savePick(["int", "wis", "cha"], true)] },
 
   "subclassFeature:dragon ancestor|sorcerer|phb|draconic|phb|1|phb": {
@@ -413,8 +518,9 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge": grant(MEDIUM, SHIELD, MARTIAL),
   // The record's own skill pick stays with the text reader.
   "subclassFeature:training in war and song|wizard|xphb|bladesinger|frhof|3|frhof": { fixed: BLADESINGER_WEAPONS },
-  // TCE's one-handed melee weapon of choice stays text: no list holds it.
-  "subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce": grant(LIGHT, skill("Performance")),
+  "subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce": {
+    fixed: [LIGHT, skill("Performance")], picks: [pick("weapon-1", "Choose a one-handed melee weapon", [{ weapons: ONE_HANDED_MELEE }])],
+  },
 
   // ─── Choices the book states only in its text (a branch answer, a pick or a saved name) ─────
   "subclassFeature:divine fury|barbarian|phb|zealot|xge|3|xge": ask("divine-fury", "Choose the damage type of your divine fury", ["Necrotic", "Radiant"]),
@@ -451,7 +557,14 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
   "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
   // Each benefit holds only near the beast, so it stays text.
-  "classFeature:pet specialization|ranger|xphb|6|wow": ask("pet-specialization", "Choose your beast's specialization (changes with the beast)", ["Cunning", "Ferocity", "Tenacity"]),
+  // WoW p. 35: the beast casts its specialization's spell once per Long Rest.
+  "classFeature:pet specialization|ranger|xphb|6|wow": {
+    ...ask("pet-specialization", "Choose your beast's specialization (changes with the beast)", ["Cunning", "Ferocity", "Tenacity"]),
+    uses: ([["cunning", "Freedom of Movement"], ["ferocity", "Haste"], ["tenacity", "Stoneskin"]] as const).map(([alternativeId, spell]) => ({
+      key: `beast-${alternativeId}`, label: `Beast's ${spell}`, capacity: { kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
+      branch: { groupId: "pet-specialization", alternativeId },
+    })),
+  },
   "feat:elemental adept|xphb": ELEMENTAL_ADEPT,
   "feat:elemental adept|phb": ELEMENTAL_ADEPT,
   "classFeature:favored enemy|ranger|phb|1|phb": { saved: [FAVORED_ENEMY], picks: [ENEMY_LANGUAGE] },
@@ -569,6 +682,11 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "feat:thrown weapon fighting|xphb": { weaponRules: ["thrownWeapon"] },
   "optionalFeature:thrown weapon fighting|tce": { weaponRules: ["thrownWeapon"] },
   "subclassFeature:aura of hate|paladin|phb|oathbreaker|dmg|7|dmg": { weaponRules: ["auraOfHate"] },
+  // The marked pact weapon. XPHB p156: the necrotic, psychic or radiant damage type stays text. PHB p107 gives no Charisma.
+  "optionalFeature:pact of the blade|xphb": { weaponRules: ["pactBlade"] },
+  "optionalFeature:pact of the blade|phb": { weaponRules: ["pactBlade2014"] },
+  // XGE p57: the spellcasting focus and the bow and crossbow forms stay text.
+  "optionalFeature:improved pact weapon|xge": { weaponRules: ["improvedPactWeapon"] },
 
   // ─── Unarmed strikes and natural attacks (C7d) ───────────────────────────────────────────
   "classFeature:martial arts die|monk|xphb|1|xphb": unarmed("monk2024"),
@@ -649,6 +767,10 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   // TCE p146: both records print the same text.
   "classFeature:extra attack|warrior sidekick|tce|6|tce": attacks([6, 2], [15, 3]),
   "classFeature:extra attack improvement|warrior sidekick|tce|15|tce": attacks([15, 3]),
+  // The plans and items an Artificer learns to make (C6c-5). EFA p8 and p16, TCE p22-23.
+  "classFeature:replicate magic item|artificer|efa|2|efa": { saved: ITEM_PLANS },
+  "subclassFeature:improved armorer|artificer|efa|armorer|efa|9|efa": { saved: [ARMOR_PLAN] },
+  "optionalFeature:replicate magic item|tce": { saved: [REPLICATED_ITEM] },
   "subclassFeature:extra attack|artificer|efa|armorer|efa|5|efa": attacks([5, 2]),
   "subclassFeature:extra attack|artificer|efa|battle smith|efa|5|efa": attacks([5, 2]),
   "subclassFeature:extra attack|artificer|tce|armorer|tce|5|tce": attacks([5, 2]),

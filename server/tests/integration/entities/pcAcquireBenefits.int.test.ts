@@ -1576,3 +1576,69 @@ describe('speed and Armor Class follow held features and worn gear through the i
     expect(played(await wear('shield'))).toEqual(['Unarmed Strike +3 1 bludgeoning']);
   });
 });
+
+describe('bonuses to saves follow the held feature through acquire, Update, the ability score and Undo', () => {
+  const RECORDS: PinnedRecords = { classFile: {
+    class: [{ name: 'Paladin', source: 'XPHB', hd: { number: 1, faces: 10 }, proficiency: ['wis', 'cha'], startingProficiencies: {}, classFeatures: ['Aura of Protection|Paladin|XPHB|6'] }],
+    classFeature: [{ name: 'Aura of Protection', source: 'XPHB', className: 'Paladin', classSource: 'XPHB', level: 6,
+      entries: ['You and your allies in the aura gain a bonus to saving throws equal to your Charisma modifier (minimum bonus of +1).'] }],
+  } };
+  const KEY = 'classFeature:aura of protection|paladin|xphb|6|xphb';
+
+  test('a character who took the feature before the import gets it by Update; it follows Charisma, reaches the stat block and goes with the level', async () => {
+    const made = await pinnedWorld(RECORDS, { [KEY]: { metadata: {} } });
+    const paladin = await made.option('class', 'Paladin');
+    const first = await made.read();
+    await made.save({ expectedRevision: first.revisions.build, build: first.build, entity: { abilityScores: { ...first.entity.abilityScores, cha: 16 } } }).expect(200);
+    const sheet = await made.read();
+    const build: PcBuild = { ...sheet.build, startingClassId: ID, classes: [{ id: ID, origin: pcBuildOrigin(paladin), level: 6, hitDie: 10 }],
+      levels: Array.from({ length: 6 }, (_, index) => ({ level: index + 1, classId: ID, spells: [] })) };
+    const keys = resolveAcquirePlan(paladin, { build, entity: sheet.entity, classId: ID, characterLevel: 6 }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await made.save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: paladin.id, classId: ID, classLevel: 6, keys }] }).expect(200);
+
+    const granted = (of: PcSheet) => Object.values(of.calculated.saves).map(save => save.granted ?? 0);
+    const before = await made.read();
+    expect(granted(before)).toEqual([0, 0, 0, 0, 0, 0]);
+    await made.load(RECORDS);
+    const aura = before.build.features.find(feature => feature.name === 'Aura of Protection')!;
+    await made.command({ kind: 'refreshOrigin', originRef: `feature:${aura.id}`, expected: { build: before.revisions.build } }).expect(200);
+    const held = await made.read();
+    expect(granted(held)).toEqual([3, 3, 3, 3, 3, 3]);
+    // Brann: Str 8, so the stat block reads -1 + 3; Wisdom save 3 + 3 + 3.
+    expect(held.entity.saves).toMatchObject({ str: '+2', wis: '+9' });
+    expect(held.build.saves.str?.adjustment).toBeUndefined();
+    expect(held.build.saves.str?.totalOverride ?? null).toBeNull();
+
+    await made.save({ expectedRevision: held.revisions.build, build: held.build, entity: { abilityScores: { ...held.entity.abilityScores, cha: 8 } } }).expect(200);
+    const lower = await made.read();
+    expect(granted(lower)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(lower.entity.saves).toMatchObject({ str: '+0', wis: '+7' });
+
+    const catalog = new Map([[paladin.id, await made.option('class', 'Paladin')]]);
+    const undone = await made.undo(6, [...catalog.values()]);
+    expect(granted(undone)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(undone.entity.saves?.str).toBeUndefined();
+  });
+
+  test('a bonus on the skill its owner picked follows the answer the save stored, and a changed answer moves it', async () => {
+    const { create, read, save, owner } = await setup();
+    const skills = ['deception', 'persuasion'].map(value => ({ value, label: value }));
+    const talk = await create({
+      kind: 'feat', name: 'Silver Tongue', description: 'Talk.', choices: [{ kind: 'skill', key: 'skill-1', label: 'Skill', count: 1, values: skills }],
+      metadata: { rollBonuses: [{ id: 'silver-tongue', value: 'int', minimum: 1, to: ['picked.skill-1'] }] },
+    });
+    const bonuses = (of: PcSheet) => [of.calculated.skills.deception.granted, of.calculated.skills.persuasion.granted];
+    const take = async (value: string) => {
+      const sheet = await read();
+      const selections = [{ key: 'skill-1', selections: [{ key: value, label: value }] }];
+      const keys = resolveAcquirePlan(talk, { build: sheet.build, selections, characterLevel: 1 }).lines
+        .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+      await save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [{ optionId: talk.id, selections, keys }] }, owner.token).expect(200);
+      return read();
+    };
+    // Brann: Intelligence 10, so the printed minimum.
+    expect(bonuses(await take('persuasion'))).toEqual([undefined, 1]);
+    expect(bonuses(await take('deception'))).toEqual([1, undefined]);
+  });
+});

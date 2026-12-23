@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogSpellFilter, PcSpellTerms } from "shared/DTO/pcCatalog/types.js";
 import { isRecord } from "./primitives.js";
 
 export interface SpellPayment {
@@ -27,7 +27,7 @@ export interface SpellPaymentRule extends SpellPayment {
   /** Absent when the level is a bare list of spells. */
   bucket?: "daily" | "resource" | "ritual" | "rest" | "will";
   quantity?: string;
-  spells: (string | { choose: string })[];
+  spells: (string | { choose: string; count?: number })[];
   mode?: "prepared" | "known";
   mergePrepared?: string;
   /** The record gives none of these as a lasting grant. */
@@ -256,6 +256,10 @@ const rules = new Map<string, SpellPaymentRule[]>([
     level: "_", ability: "con", bucket: "rest", quantity: "1", spells: [{ choose: "level=1|class=Sorcerer" }], terms: once, withSlot: false,
   }]],
   ["feat:servo crafting|psk", [{ ...ritual, level: "_", spells: ["find familiar"] }]],
+  // PHB p. 110: two rituals of level 1 from any class's list, cast as rituals only.
+  ["optionalFeature:book of ancient secrets|phb", [{
+    ...ritual, level: "_", ability: "cha", spells: [{ choose: "Components & Miscellaneous=ritual|level=1", count: 2 }],
+  }]],
   ["optionalFeature:pact of the chain|phb", [{ ...ritual, level: "_", ability: "cha", spells: ["find familiar"] }]],
   ["feat:aberrant dragonmark|efa", [{
     level: "_", mode: "prepared", ability: "con", bucket: "rest", quantity: "1",
@@ -350,6 +354,10 @@ const additions = new Map<string, SpellAddition[]>([
   }]],
 ]);
 
+const mistyWanderer = (spell: string): PrintedSpell => ({
+  spell, level: 15, terms: { ...onceLong, capacity: { kind: "ability", ability: "wis" } }, withSlot: false,
+});
+
 /** Features upstream gives no spell list at all. They get a package of their own, and only while that stays so. */
 const printedSpells = new Map<string, PrintedSpell[]>([
   // TCE p. 56: learned as Ranger spells, so slots pay too, and each once without one.
@@ -373,6 +381,15 @@ const printedSpells = new Map<string, PrintedSpell[]>([
   ["classFeature:empty body|monk|phb|18|phb", [{
     spell: "astral projection", level: 18, ability: "wis", terms: { kind: "resource", resourceKey: "ki-points", amount: 8 }, withSlot: false,
   }]],
+  // XGE p. 22: one use per Long Rest among the three, cast after a Short Rest (the timing stays text). No slot or material.
+  ["subclassFeature:walker in dreams|druid|phb|dreams|xge|14|xge", ["dream", "scrying", "teleportation circle"].map(spell => ({
+    spell, level: 14, terms: { ...onceLong, per: "group", bucketId: "walker-in-dreams" }, withSlot: false,
+  }))],
+  // TCE p. 58 and XPHB p. 125: Misty Step without a slot, Wisdom modifier times. The subclass's own row takes the slots.
+  ["subclassFeature:misty wanderer|ranger|phb|fey wanderer|tce|15|tce", [mistyWanderer("misty step")]],
+  ["subclassFeature:misty wanderer|ranger|xphb|fey wanderer|xphb|15|xphb", [mistyWanderer("misty step|xphb")]],
+  // AU p. 9: one free Dispel Magic per Short or Long Rest. Spending Channel Divinity to restore it is by hand.
+  ["subclassFeature:dispelling recovery|cleric|xphb|arcana|au|6|au", [{ spell: "dispel magic|xphb", level: 6, terms: once, withSlot: false }]],
   // RHW p. 17: a cantrip the Bard knows.
   ["subclassFeature:channeler|bard|xphb|spirits|rhw|3|rhw", [{ spell: "guidance|xphb", level: 3 }]],
   // PHB pp. 118-119: added to the spellbook. The Shapechanger also casts it on itself once without a slot.
@@ -381,6 +398,39 @@ const printedSpells = new Map<string, PrintedSpell[]>([
     { spell: "polymorph", level: 10, book: true }, { spell: "polymorph", level: 10, terms: once, withSlot: false },
   ]],
 ]);
+
+/** Spells the player picks from their own spellbook, on a feature upstream gives no spell list. */
+export interface SpellbookPick {
+  key: string;
+  label: string;
+  count: number;
+  level: number;
+  filter: PcCatalogSpellFilter;
+  mode: "innate" | "prepared";
+  terms: PcSpellTerms;
+  withSlot: boolean;
+}
+
+const masteryPick = (level: 1 | 2, pick: Pick<SpellbookPick, "mode" | "terms" | "withSlot">, castingUnit?: "action"): SpellbookPick => ({
+  key: `spell-mastery-${level}`, label: `Spell Mastery: a level ${level} ${castingUnit ? "action " : ""}spell in your spellbook`, count: 1, level: 18,
+  filter: { levels: [level], inSpellbook: true, ...(castingUnit ? { castingUnit } : {}) }, ...pick,
+});
+const signatureSpells: SpellbookPick = {
+  key: "signature-spells", label: "Signature Spells: level 3 spells in your spellbook", count: 2, level: 20,
+  filter: { levels: [3], inSpellbook: true }, mode: "prepared", terms: once, withSlot: true,
+};
+const spellbookPicks = new Map<string, SpellbookPick[]>([
+  // XPHB p. 167: casting time of an action, always prepared, at will at the spell's own level. The WoW Mage uses these records.
+  ["classFeature:spell mastery|wizard|xphb|18|xphb", ([1, 2] as const).map(level =>
+    masteryPick(level, { mode: "prepared", terms: { kind: "atWill" }, withSlot: true }, "action"))],
+  ["classFeature:signature spells|wizard|xphb|20|xphb", [signatureSpells]],
+  // PHB p. 112: any casting time, "when you have them prepared". The book's own prepared entry takes the slots.
+  ["classFeature:spell mastery|wizard|phb|18|phb", ([1, 2] as const).map(level =>
+    masteryPick(level, { mode: "innate", terms: { kind: "atWill", whilePrepared: true }, withSlot: false }))],
+  ["classFeature:signature spells|wizard|phb|20|phb", [signatureSpells]],
+]);
+
+export const reviewedSpellbookPicks = (key: string): SpellbookPick[] => spellbookPicks.get(key) ?? [];
 
 /** Spells upstream lists as known where the record only writes them in the spellbook (AU p. 17). */
 const BOOK_SPELLS = new Map([["subclass:necromancer|wizard|xphb|au", ["find familiar|xphb"]]]);
@@ -406,6 +456,8 @@ const SLOT_SENTENCE = /\bYou can also cast (?:it|the spells?|these(?: spells)?|t
  * the sentence above cannot find these, and their prepared grants would otherwise take no slot.
  */
 const SLOT_RECORDS = new Set([
+  // UA Mystic p8: the chosen spells are cast with slots its psi points create.
+  "subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass",
   // TCE: "If you have spell slots of 2nd level or higher, you can cast this spell with them."
   "feat:telepathic|tce",
   // FRHoF: always prepared, cast with any slots you have.

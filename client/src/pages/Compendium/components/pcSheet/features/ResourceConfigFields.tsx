@@ -11,8 +11,8 @@ export type ResourceDraft = { capacity: string; recovery: ResourceConfig["recove
 export const draftFromConfig = (config: ResourceConfig | undefined): ResourceDraft =>
   config ? { capacity: String(config.capacity), recovery: config.recovery, ...(config.scaled ? { scaled: true as const } : {}) } : null;
 
-/** A scaled pool's rule and its maximum now, shown read-only (design §5 `scaling`). */
-export type ResourceScaling = { text: string; capacity: number; unlimited?: true };
+/** A scaled pool's rule and its maximum now, shown read-only (design §5 `scaling`). `waiting`: it has no number yet. */
+export type ResourceScaling = { text: string; capacity: number; unlimited?: true; waiting?: true };
 
 /** The config, `undefined` for no uses, or an error message for an invalid capacity. */
 export function resourceFromDraft(draft: ResourceDraft): ResourceConfig | undefined | { error: string } {
@@ -62,7 +62,7 @@ export function ResourceConfigFields({ value, onChange, error, disabled, scaling
           {value.scaled && scaling ? (
             <div className={styles.field}>
               <span>Uses</span>
-              <span>{scaling.unlimited ? UNLIMITED_USES : scaling.capacity} · {scaling.text}</span>
+              <span>{!scaling.waiting && `${scaling.unlimited ? UNLIMITED_USES : scaling.capacity} · `}{scaling.text}</span>
               <Button size="sm" variant="ghost" onClick={() => onChange({ capacity: String(Math.max(1, scaling.capacity)), recovery: value.recovery })}>
                 Make manual
               </Button>

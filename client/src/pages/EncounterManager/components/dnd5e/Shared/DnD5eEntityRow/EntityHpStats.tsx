@@ -7,22 +7,21 @@ import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
 import amountStyles from "./LiveHpActionControl.module.css";
 import styles from "./DnD5eEntityRow.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 type EntityHpStatsProps = {
   entity: DnD5eEntity;
   mode: "edit" | "live";
   /** May change maximum HP while preparing (GM). */
   canMutate: boolean;
-  /** May change current HP during play (GM, or the player the entity is assigned to). */
-  canControl: boolean;
   /** How much of the HP this viewer is shown. AC follows it: shown only with exact numbers. */
   hpDisplay?: HpDisplay;
   onMaxHpChange: (value: number) => void;
   onCurrentHpChange: (value: number) => void;
-  tempEditScope?: string;
-  onTempHpChange?: (value: number, input: string) => void | Promise<boolean>;
-  /** Opens a player's reviewed editor for the temporary HP balance. */
+  /** Opens the reviewed editor for the temporary HP balance. */
   onOpenTemp?: () => void;
+  /** Opens the GM's reviewed correction of current HP. */
+  onOpenHp?: () => void;
   /** Preparing: the GM sets an NPC's opening temporary HP. Setup records nothing for it. */
   onPrepTempHpChange?: (value: number) => void;
   /** The GM roster: the temporary HP sits beside the HP numbers, and a 0 HP state reads as a word after them. */
@@ -33,16 +32,15 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
   entity,
   mode,
   canMutate,
-  canControl,
   hpDisplay = "exact",
   onMaxHpChange,
   onCurrentHpChange,
-  tempEditScope,
-  onTempHpChange,
   onOpenTemp,
+  onOpenHp,
   onPrepTempHpChange,
   inline,
 }) => {
+  const held = useBoardHeld();
   if (hpDisplay === "hidden") return null;
 
   if (hpDisplay === "status") {
@@ -57,17 +55,14 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
     );
   }
 
-  const editTempHp = canControl ? onTempHpChange : undefined;
   const word = inline?.vital ? <span className={styles.vitalWord} data-vital={inline.vital.toLowerCase()}>{inline.vital}</span> : null;
-  const tempItem = mode === "live" && (editTempHp || entity.tempHp > 0) && (
+  const tempItem = mode === "live" && ((canMutate && onOpenTemp) || entity.tempHp > 0) && (
     <div className={`${styles.statItem} ${styles.statItemTempHp}`} data-empty={entity.tempHp > 0 ? undefined : true}>
       <span className={styles.statLabel}>Temp</span>
       <FiShield className={styles.tempShield} aria-hidden="true" />
-      {editTempHp ? (
-        <TempHpField key={tempEditScope} value={entity.tempHp} onChange={editTempHp} />
-      ) : onOpenTemp ? (
+      {onOpenTemp ? (
         <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
-          aria-label={`Temporary HP: ${entity.tempHp}. Edit`} onClick={onOpenTemp}>{entity.tempHp}</button>
+          aria-label={`Temporary HP: ${entity.tempHp}${canMutate ? "" : ". Edit"}`} onKeyDown={ignoreRepeat} onClick={onOpenTemp}>{entity.tempHp}</button>
       ) : <span className={styles.statValue}>{entity.tempHp}</span>}
     </div>
   );
@@ -93,6 +88,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
               wholeNumber
               value={entity.currentHp}
               onChange={onCurrentHpChange}
+              paused={held}
               min={0}
               max={Math.floor(entity.maxHp)}
               className={`${styles.statValue} ${styles.hpCurrent}`}
@@ -107,6 +103,7 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
               wholeNumber
               value={entity.maxHp}
               onChange={onMaxHpChange}
+              paused={held}
               min={1}
               max={9999}
               className={`${styles.statValue} ${styles.hpMax}`}
@@ -115,29 +112,11 @@ export const EntityHpStats: React.FC<EntityHpStatsProps> = ({
               compact
             />
           </div>
-        ) : canControl ? (
-          <div className={styles.hpLiveDisplay}>
-            <EditableField
-              aria-label="Current HP"
-              type="number"
-              wholeNumber
-              value={entity.currentHp}
-              onChange={onCurrentHpChange}
-              min={0}
-              max={canMutate ? 9999 : Math.floor(entity.maxHp)}
-              className={`${styles.statValue} ${styles.hpCurrent}`}
-              displayClassName={styles.inlineNumberDisplay}
-              inputClassName={styles.inlineNumberInput}
-              compact
-            />
-            <span className={styles.hpSeparator}>/ </span>
-            <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
-            {word}
-            {inline && tempItem}
-          </div>
         ) : (
           <div className={styles.hpLiveDisplay}>
-            <span className={`${styles.statValue} ${styles.hpCurrent}`}>{entity.currentHp}</span>
+            {onOpenHp ? <button type="button" className={`${styles.statValue} ${styles.hpCurrent} ${styles.inlineNumberDisplay}`}
+              aria-label={`Current HP: ${entity.currentHp}`} title="Correct HP" onKeyDown={ignoreRepeat} onClick={onOpenHp}>{entity.currentHp}</button>
+              : <span className={`${styles.statValue} ${styles.hpCurrent}`}>{entity.currentHp}</span>}
             <span className={styles.hpSeparator}>/ </span>
             <span className={`${styles.statValue} ${styles.hpMax}`}>{entity.maxHp}</span>
             {word}
@@ -173,45 +152,42 @@ const hpLevel = (entity: DnD5eEntity) => {
   return ratio <= 0.25 ? "low" : ratio <= 0.5 ? "warn" : "ok";
 };
 
-function TempHpField({ value, onChange }: { value: number; onChange: NonNullable<EntityHpStatsProps["onTempHpChange"]> }) {
-  const [edit, setEdit] = useState<{ input: string; changed: boolean; status?: "pending" | "refused" }>();
+/** A key still held from the last action opens nothing. */
+function ignoreRepeat(event: React.KeyboardEvent) {
+  if (event.key === "Enter" && event.repeat) event.preventDefault();
+}
+
+/** Preparing: a quick edit of the opening balance. */
+function TempHpField({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const held = useBoardHeld();
+  const [edit, setEdit] = useState<{ input: string; changed: boolean }>();
   if (!edit) {
     return (
       <button type="button" className={`${styles.statValue} ${styles.inlineNumberDisplay} ${amountStyles.tempButton}`}
         aria-label={`Temporary HP: ${value}`} onClick={() => setEdit({ input: String(value), changed: false })}
-        onKeyDown={event => {
-          if (event.key === "Enter" && event.repeat) event.preventDefault();
-        }}>
+        onKeyDown={ignoreRepeat}>
         {value}
       </button>
     );
   }
 
-  const { input, changed, status } = edit;
+  const { input, changed } = edit;
   const amount = parseAmount(input, true);
   function commit() {
-    if (status === "pending") return;
-    const reply = amount !== null && (changed || amount !== value) ? onChange(amount, input) : undefined;
-    // GM edits transfer to the versioned target draft. Players wait for their own request.
-    if (!reply) {
-      setEdit(undefined);
-      return;
-    }
-    setEdit({ input, changed, status: "pending" });
-    void reply.then(accepted => setEdit(accepted ? undefined : { input, changed, status: "refused" }));
+    if (held) return;
+    if (amount !== null && (changed || amount !== value)) onChange(amount);
+    setEdit(undefined);
   }
 
   return (
     <AmountField inline aria-label="Temporary HP" className={styles.inlineNumberInput}
       value={input} amount={amount} ref={focusAmount}
       onChange={event => setEdit({ input: event.target.value, changed: true })}
-      readOnly={status === "pending"}
-      onBlur={status ? undefined : commit}
+      onBlur={commit}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
         event.preventDefault();
         event.stopPropagation();
-        if (status === "pending") return;
         if (event.key === "Escape") setEdit(undefined);
         else if (!event.repeat && amount !== null) commit();
       }} />

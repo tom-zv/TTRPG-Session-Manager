@@ -78,9 +78,9 @@ export function normalizePcBuildOverrides(
 const statText = (modifier: PcCalculatedModifier): string => modifier.overrideText
   ?? (typeof modifier.total === "number" ? (modifier.total >= 0 ? `+${modifier.total}` : String(modifier.total)) : modifier.total);
 
-// The stat block lists trained, adjusted, overridden or item-improved totals, as hand-written stat blocks do.
+// The stat block lists trained, adjusted, overridden, item-improved or granted totals, as hand-written stat blocks do.
 const notable = (modifier: PcCalculatedModifier) => modifier.rank === "proficient" || modifier.rank === "expertise"
-  || modifier.override !== undefined || modifier.adjustment !== 0 || modifier.items !== undefined;
+  || modifier.override !== undefined || modifier.adjustment !== 0 || modifier.items !== undefined || modifier.grantedBy !== undefined;
 
 function statTotals<K extends string>(totals: Record<K, PcCalculatedModifier>, keys: readonly K[], custom: Record<string, string>) {
   return { ...Object.fromEntries(keys.filter(key => notable(totals[key])).map(key => [key, statText(totals[key])])), ...custom };

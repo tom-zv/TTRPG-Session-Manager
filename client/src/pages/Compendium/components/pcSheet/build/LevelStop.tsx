@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcBookChoice } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { usePcSheetAdapter } from "../adapter.js";
@@ -42,12 +43,14 @@ function useStopSpellPicks(state: LevelUpState, build: PcBuild): StopSpellPicks 
     const option = subclassId === undefined ? undefined : options?.get(subclassId);
     const drafts = subclassItem === undefined ? {} : state.answers.choices[subclassItem] ?? {};
     const picks = classId === undefined ? undefined : state.spells?.[classId];
+    const entry = build.classes.find(candidate => candidate.id === classId);
     return {
+      ...(entry && classCasting(entry).book ? { bookOf: entry.id } : {}),
       ordinary: picks ? classSpellAdditions(picks).flatMap(pick => pick.spellId ?? []) : [],
       free: Object.entries(drafts).flatMap(([key, draft]) => isPcBookChoice(option?.choices.find(choice => choice.key === key))
         ? draft.picks.flatMap(pick => pick.spellId ?? []) : []),
     };
-  }, [state.spells, state.answers.choices, options, classId, subclassId, subclassItem]);
+  }, [state.spells, state.answers.choices, options, build.classes, classId, subclassId, subclassItem]);
 }
 
 /**

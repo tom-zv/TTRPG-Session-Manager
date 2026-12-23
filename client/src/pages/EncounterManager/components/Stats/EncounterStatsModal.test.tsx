@@ -143,8 +143,12 @@ function lastCommand() {
 const damage = (name: string) => screen.getByRole("button", { name: `Deal damage to ${name}` });
 const actingAs = (name: RegExp) => screen.findByRole("button", { name });
 
+/** The editor's own button names the change it makes. */
+const submit = () => within(screen.getByRole("form")).getAllByRole("button")
+  .find(button => button.getAttribute("type") === "submit")!;
+
 async function applyAction(user: ReturnType<typeof userEvent.setup>) {
-  const apply = screen.getByRole("button", { name: "Apply" });
+  const apply = submit();
   await waitFor(() => expect(apply).toBeEnabled());
   await user.click(apply);
 }
@@ -220,30 +224,28 @@ test("HP controls reject fractions before sending and accept whole damage, heali
   broadcast(1, { type: "startCombat", values: {} });
   await actingAs(/Acting as: Aria/);
   // The row has no amount field: − and + open the reviewed editor, which refuses a fraction and takes a whole amount.
-  const apply = () => screen.getByRole("button", { name: "Apply" });
   await user.click(damage("Goblin"));
   await user.keyboard("2.5");
-  expect(apply()).toBeDisabled();
+  expect(submit()).toBeDisabled();
   await user.clear(screen.getByLabelText("Target amount"));
   await user.keyboard("3");
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ type: "reviewDamage", values: { portions: [{ amount: 3 }] } });
   await user.click(screen.getByRole("button", { name: "Heal Goblin" }));
   await user.keyboard("2.5");
-  expect(apply()).toBeDisabled();
+  expect(submit()).toBeDisabled();
   await user.clear(screen.getByLabelText("Target amount"));
   await user.keyboard("3");
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ type: "heal", values: { amount: 3 } });
 
   await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
-  const temp = screen.getByRole("textbox", { name: "Temporary HP" });
-  fireEvent.change(temp, { target: { value: "2.5" } });
-  fireEvent.keyDown(temp, { key: "Enter" });
-  expect(temp).toBeInvalid();
+  await user.keyboard("2.5{Enter}");
+  expect(submit()).toBeDisabled();
   expect(lastCommand()).toMatchObject({ type: "heal" });
-  fireEvent.change(temp, { target: { value: "3" } });
-  fireEvent.keyDown(temp, { key: "Enter" });
+  await user.clear(screen.getByLabelText("Target amount"));
+  await user.keyboard("3");
+  await applyAction(user);
   expect(lastCommand()).toEqual({ type: "setTempHp", values: { targetId: 0, tempHp: 3, source: { kind: "combatant", instanceId: 0 } } });
 });
 
@@ -335,7 +337,7 @@ test("a single-PC player attributes their self-damage even on another turn and g
   await user.click(screen.getByRole("button", { name: "Damage" }));
   await user.keyboard("5");
   await user.click(screen.getByRole("button", { name: "Add source" }));
-  await user.click(screen.getByRole("option", { name: "Aria" }));
+  await user.click(screen.getByRole("option", { name: "Aria Self-inflicted" }));
   expect(screen.getByRole("button", { name: "Self-inflicted" })).toBeVisible();
   await applyAction(user);
   expect(lastCommand()).toMatchObject({ type: "reviewDamage", values: { actionSource: { kind: "combatant", instanceId: 0 }, source: { instanceId: 0 } } });

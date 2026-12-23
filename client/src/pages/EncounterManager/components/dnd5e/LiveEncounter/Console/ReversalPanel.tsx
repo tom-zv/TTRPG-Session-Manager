@@ -5,6 +5,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import { getRewindPreview } from "../../../../api/dnd5e/encounters/historyApi.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { describeEntry, explainRefusal, type Review } from "./Activity.js";
+import { useBoardHeld } from "../../Shared/BoardHold.js";
 
 type Props = {
   review: Review;
@@ -24,6 +25,7 @@ export function ReversalPanel({ review, entries, encounterId, runId, version, bu
   const { entry, rewind } = review;
   const cancel = useRef<HTMLButtonElement>(null);
   const [suffix, setSuffix] = useState<RewindPreview>();
+  const held = useBoardHeld();
   const [sending, setSending] = useState(false);
   const [rejected, setRejected] = useState<"refused" | "unanswered">();
   const anchor = entry.operationId;
@@ -66,7 +68,7 @@ export function ReversalPanel({ review, entries, encounterId, runId, version, bu
   }, [warning, sending]);
 
   async function submit() {
-    if (sending || warning || busy || !preview) return;
+    if (sending || held || warning || busy || !preview) return;
     setSending(true);
     if (await confirm(preview)) {
       close();
@@ -94,7 +96,7 @@ export function ReversalPanel({ review, entries, encounterId, runId, version, bu
       )}
       <div className="dialog-buttons">
         <Button ref={cancel} disabled={sending} onClick={close}>{warning ? "Close review" : "Cancel"}</Button>
-        {!warning && preview && <Button variant={rewind ? "danger" : "primary"} disabled={busy || sending}
+        {!warning && preview && <Button variant={rewind ? "danger" : "primary"} disabled={busy || sending || held}
           onClick={submit}>Confirm {label.toLowerCase()}</Button>}
       </div>
     </Dialog>

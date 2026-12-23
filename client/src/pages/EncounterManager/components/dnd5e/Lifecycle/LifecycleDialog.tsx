@@ -7,6 +7,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import DnD5eEncounterApi from "../../../api/dnd5e/encounters/dnd5eEncounterApi.js";
 import { EncounterApiError } from "../../../api/encounterApi.js";
 import styles from "./LifecycleDialog.module.css";
+import { useBoardHeld } from "../Shared/BoardHold.js";
 
 const labels = { endCombat: "End combat", resetEncounter: "Reset to setup", deleteEncounter: "Delete encounter" };
 
@@ -61,6 +62,7 @@ interface Props {
 /** One mounted question per board visit and action. Only a fresh server read can enable another attempt. */
 export function LifecycleDialog({ action, phase, runId, campaignId, encounterId, name, close, commit, checking }: Props) {
   const { sessionToken } = useAuth();
+  const held = useBoardHeld();
   const [session] = useState(sessionToken);
   const cancel = useRef<HTMLButtonElement>(null);
   const [facts, setFacts] = useState<LifecycleReview>();
@@ -87,7 +89,7 @@ export function LifecycleDialog({ action, phase, runId, campaignId, encounterId,
   }, [previous]);
 
   async function confirm() {
-    if (!facts || sending || session !== sessionToken) return;
+    if (!facts || held || sending || session !== sessionToken) return;
     setSending(true);
     let outcome;
     try {
@@ -121,7 +123,7 @@ export function LifecycleDialog({ action, phase, runId, campaignId, encounterId,
     <div className="dialog-buttons">
       <Button ref={cancel} disabled={sending} onClick={close}>Cancel</Button>
       {failure ? <Button onClick={() => { setFailure(undefined); setAttempt(n => n + 1); }}>Check again</Button>
-        : <Button variant="danger" disabled={!facts || replaced || checking || sending || session !== sessionToken} loading={sending}
+        : <Button variant="danger" disabled={!facts || replaced || checking || held || sending || session !== sessionToken} loading={sending}
             onClick={() => void confirm()}>{label}</Button>}
     </div>
   </Dialog>;

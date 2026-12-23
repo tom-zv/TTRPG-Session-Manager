@@ -9,6 +9,7 @@ import type { Facts } from "./PrepRoster.js";
 import type { useInitiativeEntry } from "./useInitiativeEntry.js";
 import { shownScore, turnLabel, turnParts } from "../turnText.js";
 import styles from "./RoundOrder.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 interface Props {
   encounter: DnD5eEncounter;
@@ -43,7 +44,8 @@ export function RoundOrder({ encounter, facts, entry, disabled }: Props) {
     // A press on a grip is that grip's own choice to open or close.
     if (!(target instanceof Element && target.closest("[data-grip]"))) setOpen(undefined);
   });
-  const locked = disabled || entry.busy;
+  const held = useBoardHeld();
+  const locked = disabled || held || entry.busy;
   const move = (id: SlotId, delta: number) => {
     if (locked || !delta) return;
     setOpen(undefined);

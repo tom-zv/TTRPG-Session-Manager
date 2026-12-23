@@ -10,6 +10,7 @@ import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { DnD5eEntityList } from "./DnD5eEntityList.js";
 import { EffectBoard, type Board } from "./Effects/useEffectPicker.js";
 import { StatusBadges } from "./Effects/StatusBadges.js";
+import { GraveMove } from "./graveMove.js";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { projectBoard } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
@@ -27,11 +28,12 @@ function list(entities: DnD5eEntity[], extra: Partial<React.ComponentProps<typeo
   installLayoutApis();
   const transmit = vi.fn(async () => {});
   const select = vi.fn();
-  const view = render(<DnD5eEntityList entities={entities} initiativeOrder={entities.map(e => e.instanceId)} rosterVersion={1}
+  const bury = vi.fn();
+  const view = render(<GraveMove value={bury}><DnD5eEntityList entities={entities} initiativeOrder={entities.map(e => e.instanceId)} rosterVersion={1}
     groups={groupIds.length ? [{ id: 1, name: "Watch", memberIds: groupIds, rollerId: groupIds[0], initiative: 20, initiativeEntered: true }] : []}
     mode="live" actions={DnD5eEncounterActions.create(new QueryClient(), 1, transmit)} actionSource={{ kind: "unknown" }}
-    onSelectEntity={select} {...extra} />);
-  return { user: userEvent.setup(), transmit, select, ...view };
+    onSelectEntity={select} {...extra} /></GraveMove>);
+  return { user: userEvent.setup(), transmit, select, bury, ...view };
 }
 
 const guards = (n: number) => Array.from({ length: n }, (_, i) => member(i + 1));
@@ -74,7 +76,7 @@ test("the current turn, inspection and selection show together on one row", () =
 
 test("Down and Dead offer the Grave in its reserved space, Dying keeps its saves and the damage press stays put", async () => {
   const dying = member(3, { role: "pc", currentHp: 0, settings: { combat: { deathSaves: true } } } as Partial<DnD5eEntity>);
-  const { user, transmit } = list([member(1), member(2, { currentHp: 0 }), dying]);
+  const { user, transmit, bury } = list([member(1), member(2, { currentHp: 0 }), dying]);
   expect(document.querySelectorAll("[data-grave-slot]")).toHaveLength(3);
   expect(screen.getAllByRole("button", { name: /to the grave$/ })).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Move Guard 2 to the grave" })).toBeInTheDocument();
@@ -86,7 +88,7 @@ test("Down and Dead offer the Grave in its reserved space, Dying keeps its saves
   expect(screen.getAllByRole("button", { name: /^Deal damage to/ })[0].getAttribute("aria-label")).toBe(label);
   expect(transmit).toHaveBeenCalledWith(expect.objectContaining({ type: "damage" }));
   await user.click(screen.getByRole("button", { name: "Move Guard 2 to the grave" }));
-  expect(transmit).toHaveBeenCalledWith({ type: "moveToGrave", values: { targetId: 2 } });
+  expect(bury.mock.calls).toEqual([[2]]);
 });
 
 test("a click on empty row space or the name inspects and never opens Conditions", async () => {
@@ -200,14 +202,15 @@ function drive(entities: DnD5eEntity[], extra: Record<string, unknown> = {}, gro
   const targets = { ids: [], selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin, mark, reread,
     version: 4, seen: { version: 4, play: 4 }, scope: "s", ...extra } as unknown as CombatTargets;
   const transmit = vi.fn(async () => {});
+  const bury = vi.fn();
   installLayoutApis();
-  const ui = (list: DnD5eEntity[], more: Partial<React.ComponentProps<typeof DnD5eEntityList>> = {}) => <DnD5eEntityList entities={list}
+  const ui = (list: DnD5eEntity[], more: Partial<React.ComponentProps<typeof DnD5eEntityList>> = {}) => <GraveMove value={bury}><DnD5eEntityList entities={list}
     initiativeOrder={list.map(e => e.instanceId)} rosterVersion={1} targets={targets} canMutate mode="live"
     groups={[{ id: 1, name: "Watch", memberIds: groupIds, rollerId: groupIds[0], initiative: 20, initiativeEntered: true }]}
     actions={DnD5eEncounterActions.create(new QueryClient(), 1, transmit)} actionSource={{ kind: "unknown" }}
-    onSelectEntity={vi.fn()} {...props} {...more} />;
+    onSelectEntity={vi.fn()} {...props} {...more} /></GraveMove>;
   const view = render(ui(entities));
-  return { user: userEvent.setup(), targets, begin, mark, reread, transmit, ui, ...view };
+  return { user: userEvent.setup(), targets, begin, mark, reread, transmit, bury, ui, ...view };
 }
 
 test("a tile's HP is the Damage action; the touch Heal keeps its place and address through zero, a Dead member and healing", async () => {
@@ -239,7 +242,7 @@ test("a tile's HP is the Damage action; the touch Heal keeps its place and addre
 
 test("an open draft makes a tile's own controls inert; ending it gives the same tile back, for exactly that copy", async () => {
   const entities = guards(5).map(e => e.instanceId === 3 ? { ...e, currentHp: 0 } : e);
-  const { user, transmit, ui, rerender, targets } = drive(entities, { draft: { action: "damage", ids: [4], pending: false } });
+  const { user, transmit, bury, ui, rerender, targets } = drive(entities, { draft: { action: "damage", ids: [4], pending: false } });
   const grave = () => screen.getByRole("button", { name: "Move Guard 3 to the grave", hidden: true });
   const own = () => [grave(), screen.getByRole("button", { name: "Heal copy 3 · Guard 3", hidden: true })];
   for (const control of own()) expect(control.closest("[inert]")).not.toBeNull();
@@ -255,7 +258,7 @@ test("an open draft makes a tile's own controls inert; ending it gives the same 
   rerender(ui(entities, { targets: { ...targets, draft: undefined } as unknown as CombatTargets }));
   for (const control of own()) expect(control.closest("[inert]")).toBeNull();
   await user.click(grave());
-  expect(transmit.mock.calls).toEqual([[{ type: "moveToGrave", values: { targetId: 3 } }]]);
+  expect(bury.mock.calls).toEqual([[3]]);
 });
 
 test("a mixed group opens in named rows and can still switch to tiles that name each creature", () => {

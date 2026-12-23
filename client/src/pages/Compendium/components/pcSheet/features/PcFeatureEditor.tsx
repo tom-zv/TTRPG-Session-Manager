@@ -13,6 +13,7 @@ import {
   type BuildSave, type ResourceConfig,
 } from "./buildChanges.js";
 import { usePickRefusal } from "./useAcquirePreview.js";
+import { RemovesNote } from "../build/choiceDecisions.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import { useHeldChoices } from "./useHeldChoices.js";
 import { useHeldVitals } from "./useHeldVitals.js";
@@ -250,6 +251,7 @@ export function PcFeatureEditor({ feature, definitions, owner, renderFeedback, r
                 <Button size="sm" onClick={() => setChoosing(true)}>Edit choices</Button>
               </div>
             )}
+            {choosing && <RemovesNote names={held.node?.removes} />}
             {choosing && hitPoints && (
               <VitalsPreview sheet={sheet} vitals={hitPoints.vitals} answers={NO_ANSWERS} onAnswers={() => {}} disabled={save.command.locked} />
             )}

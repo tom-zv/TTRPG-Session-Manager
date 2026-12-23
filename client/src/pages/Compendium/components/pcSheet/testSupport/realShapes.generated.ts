@@ -338,6 +338,68 @@ export const REAL_OPTIONS: PcRealOption[] = [
       }
      ]
     }
+   ],
+   "featureDice": [
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 6
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 8
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 10
+    },
+    {
+     "count": 1,
+     "faces": 12
+    }
    ]
   },
   "choices": [],
@@ -905,7 +967,16 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "text": "Some features that use Focus Points require your target to make a saving throw. The save DC equals 8 plus your Wisdom modifier and Proficiency Bonus."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "featureValues": [
+    {
+     "kind": "dc",
+     "abilities": [
+      "wis"
+     ]
+    }
+   ]
+  },
   "choices": [],
   "references": [
    {
@@ -2207,7 +2278,9 @@ export const REAL_OPTIONS: PcRealOption[] = [
     "text": "You can take this feat more than once."
    }
   ],
-  "metadata": {},
+  "metadata": {
+   "repeatable": true
+  },
   "choices": [
    {
     "key": "skill-tool-language-1",
@@ -2356,6 +2429,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "category": "resistances"
     }
    ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
+    }
+   ],
    "replacesParentGrants": [
     "resist-1"
    ]
@@ -2419,6 +2528,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "value": "lightning",
      "grantId": "resistances-lightning",
      "category": "resistances"
+    }
+   ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
     }
    ],
    "replacesParentGrants": [
@@ -2486,6 +2631,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "category": "resistances"
     }
    ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
+    }
+   ],
    "replacesParentGrants": [
     "resist-1"
    ]
@@ -2549,6 +2730,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "value": "lightning",
      "grantId": "resistances-lightning",
      "category": "resistances"
+    }
+   ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
     }
    ],
    "replacesParentGrants": [
@@ -2616,6 +2833,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "category": "resistances"
     }
    ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
+    }
+   ],
    "replacesParentGrants": [
     "resist-1"
    ]
@@ -2679,6 +2932,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "value": "fire",
      "grantId": "resistances-fire",
      "category": "resistances"
+    }
+   ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
     }
    ],
    "replacesParentGrants": [
@@ -2746,6 +3035,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "category": "resistances"
     }
    ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
+    }
+   ],
    "replacesParentGrants": [
     "resist-1"
    ]
@@ -2809,6 +3134,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "value": "fire",
      "grantId": "resistances-fire",
      "category": "resistances"
+    }
+   ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
     }
    ],
    "replacesParentGrants": [
@@ -2876,6 +3237,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "category": "resistances"
     }
    ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
+    }
+   ],
    "replacesParentGrants": [
     "resist-1"
    ]
@@ -2939,6 +3336,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "value": "cold",
      "grantId": "resistances-cold",
      "category": "resistances"
+    }
+   ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
+     ]
     }
    ],
    "replacesParentGrants": [
@@ -3448,6 +3881,42 @@ export const REAL_OPTIONS: PcRealOption[] = [
        "on": "long",
        "kind": "all"
       }
+     ]
+    }
+   ],
+   "featureValues": [
+    {
+     "by": "characterLevel",
+     "kind": "dice",
+     "label": "Breath Weapon",
+     "steps": [
+      {
+       "count": 1,
+       "faces": 10,
+       "level": 1
+      },
+      {
+       "count": 2,
+       "faces": 10,
+       "level": 5
+      },
+      {
+       "count": 3,
+       "faces": 10,
+       "level": 11
+      },
+      {
+       "count": 4,
+       "faces": 10,
+       "level": 17
+      }
+     ]
+    },
+    {
+     "kind": "dc",
+     "label": "Breath Weapon",
+     "abilities": [
+      "con"
      ]
     }
    ]
@@ -5180,6 +5649,7 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "name": "Bardic Inspiration",
       "page": 59,
       "applied": [
+       "effect.dice=1d6,1d6,1d6,1d6,1d8,1d8,1d8,1d8,1d8,1d10,1d10,1d10,1d10,1d10,1d12",
        "award.class:class-1"
       ],
       "catalogId": 9004,
@@ -5872,6 +6342,8 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "applied": [
      "speed.walk.30",
      "trait.{\"kind\":\"sense\",\"sense\":\"darkvision\",\"distance\":60}",
+     "effect.value={\"by\":\"characterLevel\",\"kind\":\"dice\",\"label\":\"Breath Weapon\",\"steps\":[{\"count\":1,\"faces\":10,\"level\":1},{\"count\":2,\"faces\":10,\"level\":5},{\"count\":3,\"faces\":10,\"level\":11},{\"count\":4,\"faces\":10,\"level\":17}]}",
+     "effect.value={\"kind\":\"dc\",\"label\":\"Breath Weapon\",\"abilities\":[\"con\"]}",
      "replaced.resist-1"
     ],
     "choices": [
@@ -5908,6 +6380,10 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Dragonborn (Red)",
       "page": 187,
+      "applied": [
+       "effect.value={\"by\":\"characterLevel\",\"kind\":\"dice\",\"label\":\"Breath Weapon\",\"steps\":[{\"count\":1,\"faces\":10,\"level\":1},{\"count\":2,\"faces\":10,\"level\":5},{\"count\":3,\"faces\":10,\"level\":11},{\"count\":4,\"faces\":10,\"level\":17}]}",
+       "effect.value={\"kind\":\"dc\",\"label\":\"Breath Weapon\",\"abilities\":[\"con\"]}"
+      ],
       "catalogId": 9033,
       "catalogRevision": 1
      },

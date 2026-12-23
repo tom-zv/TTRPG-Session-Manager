@@ -62,8 +62,10 @@ async function table() {
   const board = (campaignId = home.id) => encounterService.insertEncounter("dnd5e", {
     system_id: systemId, campaign_id: campaignId, name: "Ford", gm_notes: [],
   }, gm.user);
-  const apply = async (encounterId: number, ...events: DnD5eEncounterEvent[]) =>
-    (await loadEncounterEngine(encounterId)).dispatch(encounterRequest(events, { encounterId }), gm.user);
+  const apply = async (encounterId: number, ...events: DnD5eEncounterEvent[]) => {
+    const engine = await loadEncounterEngine(encounterId);
+    return engine.dispatch(encounterRequest(events, { encounterId, baseVersion: engine.snapshot().version }), gm.user);
+  };
   const id = await board();
   const act = (...events: DnD5eEncounterEvent[]) => apply(id, ...events);
   const { version } = await act(...[lin, orin, skeleton, mastiff, mastiff, scout].map(addEntity));

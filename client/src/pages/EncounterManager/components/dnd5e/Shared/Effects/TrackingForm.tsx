@@ -10,6 +10,7 @@ import { Button } from "src/components/Button/Button.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
 import { memberLabel, replacedHold, shownEffectName, warnings, type Board } from "./useEffectPicker.js";
 import styles from "./StatusDetails.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 function frozenRules(snapshot: EffectSnapshot): EffectPreset {
   const { name, conditions, concentration, duration, reminders, reference, saves } = snapshot;
@@ -36,6 +37,7 @@ type Props = {
 };
 
 export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
+  const held = useBoardHeld();
   const [patch, setPatch] = useState<EffectOverrides>({});
   // Only a source the user picked is a change. Otherwise the form follows the application.
   const [picked, setPicked] = useState<ApplicationSource>();
@@ -144,7 +146,7 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     {warning.length > 0 && <p role="alert">Possible immunity · {warning.join(", ")}</p>}
     {error && <p role="alert">{error}</p>}
     <div className={styles.line}>
-      <Button size="sm" variant="primary" disabled={!!error || (source === app.source && !choice
+      <Button size="sm" variant="primary" disabled={held || !!error || (source === app.source && !choice
         && !Object.values(patch).some(value => value !== undefined))} onClick={save}>Save tracking</Button>
       <Button size="sm" onClick={cancel}>Cancel edit</Button>
     </div>

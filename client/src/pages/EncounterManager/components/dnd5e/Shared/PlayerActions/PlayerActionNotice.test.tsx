@@ -35,3 +35,21 @@ test("a notice from another board is never shown", () => {
   view.rerender(<Board display="exact" scope="board-b" />);
   expect(screen.getByRole("status")).toBeEmptyDOMElement();
 });
+
+test("more than three results are counted, and none is named", () => {
+  const members = [1, 2, 3, 4].map(id => ({ ...hale, instanceId: id, name: `Hale ${id}` }) as DnD5eEntity);
+  function SendAll() {
+    const announce = useAnnounce();
+    return <button type="button" onClick={() => announce?.(members.map(({ instanceId }) => ({ id: instanceId, kind: "heal", amount: 5 })), "board-a")}>all</button>;
+  }
+  const shown = (visible: DnD5eEntity[]) => <PlayerActionNoticeProvider>
+    <SendAll />
+    <PlayerActionNotice visible={visible} hpDisplayFor={() => "exact"} scope="board-a" />
+  </PlayerActionNoticeProvider>;
+  const view = render(shown(members));
+  act(() => screen.getByRole("button", { name: "all" }).click());
+  expect(screen.getByRole("status")).toHaveTextContent(/^Sent 5 healing to 4 targets\.$/);
+  // Someone who is hidden takes the whole line along.
+  view.rerender(shown(members.slice(1)));
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+});

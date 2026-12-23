@@ -58,14 +58,15 @@ export const isPcAttackAtHand = (id: PcAttackId, items: readonly Pick<PcInventor
 
 /**
  * What the sheet says about attacks per action. The saved pact weapon (`build.pactWeaponId`) is named only while a feature
- * gives it a number, its attack is among the build's, and the item it was added from (`item:<row>`) is still equipped.
+ * gives it a number or a weapon rule (`pactRule`), its attack is among the build's, and the item it was added from
+ * (`item:<row>`) is still equipped.
  */
 export function pcAttacksPerAction(
-  build: PcBuild, items: readonly Pick<PcInventoryRow, "rowId" | "equipped">[],
+  build: PcBuild, items: readonly Pick<PcInventoryRow, "rowId" | "equipped">[], pactRule = false,
 ): Pick<PcCalculatedSheet, "attacksPerAction" | "pactWeapon"> {
   const { attacks, pact } = pcAttackCounts(build);
-  if (pact === undefined) return { attacksPerAction: attacks };
+  if (pact === undefined && !pactRule) return { attacksPerAction: attacks };
   const id = build.pactWeaponId;
   const held = build.attacks.some(attack => attack.id === id && canBePactWeapon(attack) && isPcAttackAtHand(attack.id, items));
-  return { attacksPerAction: attacks, pactWeapon: { attacks: pact, ...(held ? { attackId: id } : {}) } };
+  return { attacksPerAction: attacks, pactWeapon: { ...(pact ? { attacks: pact } : {}), ...(held ? { attackId: id } : {}) } };
 }

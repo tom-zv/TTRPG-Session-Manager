@@ -12,9 +12,10 @@ import { previewPcSheetCommand } from 'shared/domain/encounters/dnd5e/pcResource
 import { pcSlotConversion } from 'shared/domain/encounters/dnd5e/pcSlotConversion.js';
 import { dnd5ePool } from 'src/db.js';
 import { createPlayer } from '../../support/factories.js';
-import { pinnedWorld } from '../../support/pinnedPcCatalog.js';
+import { ID } from '../../support/pcAcquireSetup.js';
+import { picks, pinnedWorld } from '../../support/pinnedPcCatalog.js';
 
-// Spell slots into points and back (Font of Magic, Flexible Casting, Mystic Focus) from the pinned 5etools files: taken
+// Spell slots into points and back (Font of Magic, Flexible Casting, Mystic Focus, Arcane Dabbler) from the pinned 5etools files: taken
 // as the client's build preview sends them, then converted, each command compared with the client's own prediction. Needs
 // the importer's cache (CATALOG_CACHE, or server/.cache/5etools) and is skipped without it.
 const data = join(process.env.CATALOG_CACHE || fileURLToPath(new URL('../../../.cache/5etools', import.meta.url)),
@@ -70,7 +71,7 @@ async function world(names: string[], subclasses: string[] = [], earlier?: Param
     if (response.status !== 200) throw new Error(JSON.stringify(response.body));
     return made.read();
   };
-  const pointsId = (sheet: PcSheet) => sheet.build.pools.find(pool => pool.resourceKey === 'sorcery-points' || pool.resourceKey === 'focus-points')!.id;
+  const pointsId = (sheet: PcSheet) => sheet.build.pools.find(pool => ['sorcery-points', 'focus-points', 'psi-points'].includes(pool.resourceKey!))!.id;
   const count = (sheet: PcSheet, id: string) => {
     const pool = sheet.calculated.pools.find(entry => entry.id === id);
     return pool && `${pool.current}/${pool.capacity}`;
@@ -334,5 +335,57 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
     sheet = await run(await toPoints('slot:1'));
     expect([count(sheet, 'slot:1'), count(sheet, points)]).toEqual(['1/3', '5/6']);
     expect((await storedPlay()).play).not.toHaveProperty('createdSlots');
+  });
+
+  // UA Mystic p8, Arcane Dabbler: three Wizard spells always prepared, and psi points buy the only slots a Mystic has.
+  test('a Wu Jen 6 takes three Wizard spells and casts them with slots its psi points buy, until a Long Rest', async () => {
+    const made = await world(['mystic'], ['Wu Jen']);
+    const { levels, createSpell, asks, save, read, option, run, refused, toSlot, count, pointsId, rest, storedPlay, undoTo } = made;
+    const spells = await Promise.all(['Magic Missile', 'Web', 'Fireball'].map(async (name, index) => ({ name, id: await createSpell(name, false, index + 1, false, 'TST') })));
+    const mystic = { id: ID, key: 'class:mystic|uathemysticclass', subclass: 'subclass:wu jen|mystic|uathemysticclass|uathemysticclass', level: 6 };
+    let sheet = await levels(mystic);
+    const dabbler = await option('subclassFeature', 'Arcane Dabbler');
+    const feature = sheet.build.features.find(entry => entry.name === 'Arcane Dabbler')!;
+    const answer = picks('spells-1-prepared-_-1', ...spells.map(({ id, name }): [string, string, { spellId: number }] => [String(id), name, { spellId: id }]));
+    await save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [asks(sheet, dabbler, [answer], feature.id)] }).expect(200);
+    sheet = await read();
+    const [source] = sheet.build.spellSources.filter(entry => entry.spells.length > 0);
+    expect(source.spells.map(spell => [spell.name, spell.availability]).sort())
+      .toEqual([['Fireball', 'alwaysPrepared'], ['Magic Missile', 'alwaysPrepared'], ['Web', 'alwaysPrepared']]);
+    expect([source.ability, count(sheet, 'slot:1')]).toEqual([undefined, undefined]);
+
+    const points = pointsId(sheet);
+    expect(count(sheet, points)).toBe('32/32');
+    // The psi limit of 5 buys nothing above a level 3 slot.
+    expect(await refused(await toSlot(4))).toBe('eligibility');
+    sheet = await run(await toSlot(3));
+    sheet = await run(await toSlot(1));
+    expect([count(sheet, 'slot:1'), count(sheet, 'slot:3'), count(sheet, points)]).toEqual(['1/1', '1/1', '25/32']);
+    sheet = await run({ kind: 'cast', sourceId: source.id, spellId: source.spells.find(spell => spell.name === 'Magic Missile')!.id,
+      payment: { kind: 'slot', poolId: 'slot:1' } } as WithoutExpected<PcSheetCommand>);
+    expect(count(sheet, 'slot:1')).toBe('0/1');
+    sheet = await rest('short');
+    expect([count(sheet, 'slot:1'), count(sheet, 'slot:3')]).toEqual(['0/1', '1/1']);
+    sheet = await rest('long');
+    expect([count(sheet, 'slot:1'), count(sheet, 'slot:3'), count(sheet, points)]).toEqual([undefined, undefined, '32/32']);
+    expect((await storedPlay()).play).not.toHaveProperty('createdSlots');
+
+    await run(await toSlot(3));
+    sheet = await undoTo(6);
+    expect([count(sheet, 'slot:3'), sheet.build.features.some(entry => entry.name === 'Arcane Dabbler'),
+      sheet.build.spellSources.flatMap(entry => entry.spells)]).toEqual([undefined, false, []]);
+    expect((await storedPlay()).play).not.toHaveProperty('createdSlots');
+  });
+
+  test('beside a Wizard 3 a created slot adds to the slots held, and Mystic levels set the psi limit', async () => {
+    const { levels, run, refused, toSlot, count, rest } = await world(['mystic', 'wizard'], ['Wu Jen']);
+    await levels({ id: ID, key: 'class:mystic|uathemysticclass', subclass: 'subclass:wu jen|mystic|uathemysticclass|uathemysticclass', level: 6 },
+      { id: 'w' as PcClassId, key: 'class:wizard|xphb', level: 3 });
+    // Nine character levels, six of them Mystic: no level 4 slot yet.
+    expect(await refused(await toSlot(4))).toBe('eligibility');
+    let sheet = await run(await toSlot(2));
+    expect(count(sheet, 'slot:2')).toBe('3/3');
+    sheet = await rest('long');
+    expect(count(sheet, 'slot:2')).toBe('2/2');
   });
 });

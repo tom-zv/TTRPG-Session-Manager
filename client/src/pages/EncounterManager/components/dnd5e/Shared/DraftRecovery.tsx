@@ -1,7 +1,12 @@
+import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 
 /** What a draft says when its send never left: nothing reached the server, so it is no refusal either. */
 export const NOT_SENT_NOTICE = "Not sent. The connection was down. Your draft is kept.";
+
+/** The GM reads who left the board while a draft was for them. */
+export const departedNotice = ({ departed }: CombatTargets, name: (member: DnD5eEntity) => string) =>
+  `No longer eligible: ${departed.map(name).join(", ")}.`;
 
 /**
  * The way on from a send that got no answer. The board is read again by itself; nothing is sent again.

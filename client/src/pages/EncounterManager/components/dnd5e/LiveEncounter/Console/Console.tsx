@@ -4,15 +4,15 @@ import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
 import { useHistory, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
 import { Activity, describeEntry, type Review } from "./Activity.js";
 import { ReversalPanel } from "./ReversalPanel.js";
-import { FiActivity, FiClock, FiCalendar, FiFileText, FiStar, FiUsers } from "react-icons/fi";
-import { GiTombstone } from "react-icons/gi";
+import { FiActivity, FiBell, FiUserPlus } from "react-icons/fi";
+import { EffectsIcon, GraveIcon, NotesIcon, ScheduleIcon } from "../../Shared/toolIcons.js";
 import { ToolClose } from "../../Shared/toolClose.js";
 import { ReserveLinkContext } from "./reserveLink.js";
 import styles from "./Console.module.css";
 
 const TOOL_ICONS: Record<Tab, ReactNode> = {
-  Activity: <FiActivity />, Pending: <FiClock />, Effects: <FiStar />, Reserves: <FiUsers />,
-  Schedule: <FiCalendar />, Notes: <FiFileText />, Grave: <GiTombstone />,
+  Activity: <FiActivity />, Pending: <FiBell />, Effects: <EffectsIcon />, Reserves: <FiUserPlus />,
+  Schedule: <ScheduleIcon />, Notes: <NotesIcon />, Grave: <GraveIcon />,
 };
 
 type Tab = "Activity" | "Pending" | "Effects" | "Reserves" | "Schedule" | "Notes" | "Grave";
@@ -62,9 +62,11 @@ type ConsoleProps = HistoryScope & {
   marks?: Partial<Record<Tab, ReactNode>>;
   /** A tool to bring to the front, once per count. */
   show?: { tab: Tab; count: number };
+  /** An action to bring up in Activity, by its version, once per count. The way back leads to the Grave. */
+  find?: { version: number; count: number };
 };
 
-export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, reveal = 0, show, review: turnReview, cue, pendingSeen, marks, ...scope }: ConsoleProps) {
+export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, reveal = 0, show, find, review: turnReview, cue, pendingSeen, marks, ...scope }: ConsoleProps) {
   const key = `ttrpg.console.${scope.userId}`;
   const [prefs, setPrefs] = useState(() => isGm ? { expanded: false, height: 200, tab: tabs[0] } : preferences(key));
   const { expanded, height, tab } = prefs;
@@ -78,9 +80,17 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
     setShown(show.count);
     setPrefs({ ...prefs, expanded: true, tab: show.tab });
   }
+  const [finding, setFinding] = useState<number>();
+  const [searched, setSearched] = useState(find?.count);
+  if (find && searched !== find.count) {
+    setSearched(find.count);
+    setFinding(find.version);
+    setPrefs({ ...prefs, expanded: true, tab: "Activity" });
+  }
   const available = tabs.filter(name => name === "Activity" || slots[name]);
   const active = available.includes(tab) ? tab : "Activity";
   if (active !== tab) setPrefs({ ...prefs, tab: active });
+  if (finding !== undefined && (!expanded || active !== "Activity")) setFinding(undefined);
   useEffect(() => {
     if (isGm) return;
     try {
@@ -104,14 +114,20 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   useEffect(() => { if (pendingOpen) pendingSeen?.(); });
   const openTool = (name: Tab) => {
     setLinked(undefined);
+    setFinding(undefined);
     setPrefs({ ...prefs, expanded: true, tab: name });
   };
 
   const [review, setReview] = useState<(Review & { version: number }) | null>(null);
   if (review && !confirm) setReview(null);
-  const { first, entries: rows, failed, retry, hasOlder, busy, loadOlder, refresh, refreshing } = useHistory(scope, isGm || expanded);
+  const { first, entries: rows, failed, retry, hasOlder, busy, loadOlder, refresh, refreshing } = useHistory(scope, isGm || expanded, version);
   // Any change can alter whom a player may see, so their rows wait for the new page.
   const entries = !isGm && refreshing ? undefined : rows;
+  // The rows after the board on screen wait, so an action is missing only once the pages reach past it.
+  const target = finding === undefined ? undefined : rows?.find(row => row.version === finding);
+  const searching = finding !== undefined && !failed && !target && (!first || !rows || busy || first.version < finding || version !== undefined && version < finding || !!hasOlder && !rows.some(row => row.version < finding));
+  const older = searching && !busy && !!rows && !!first && first.version >= finding && !!hasOlder && (version === undefined || version >= finding);
+  useEffect(() => { if (older) loadOlder(); });
   const writable = confirm && first?.phase === "running" && first.version === version;
   const openReview = (choice: Review) => {
     if (writable && !busy) setReview({ ...choice, version });
@@ -132,8 +148,11 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   const summary = latest ? describeEntry(latest) : failed ? "Activity unavailable" : entries ? "No activity yet" : "Loading activity…";
   const bar = useRef<HTMLDivElement>(null);
   const focusLink = useRef<string>(undefined);
+  const backButton = useRef<HTMLButtonElement>(null);
   function dismiss() {
     if (reviewing) return turnReview.close();
+    // The Grave puts the keyboard back on the link that led here.
+    if (finding !== undefined && slots.Grave) return openTool("Grave");
     bar.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
     focusLink.current = linked?.from;
     setLinked(undefined);
@@ -141,7 +160,25 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   }
   const root = useRef<HTMLElement>(null);
   const hadReview = useRef(false);
+  const search = target && searched;
+  const begun = useRef<number>(undefined);
+  const reached = useRef<number>(undefined);
   useEffect(() => {
+    // The link that led here is gone with its tool.
+    if (finding !== undefined && begun.current !== searched) {
+      begun.current = searched;
+      backButton.current?.focus({ preventScroll: true });
+    }
+    // Once per search. A new version reads the pages again, and the row that comes back never moves the GM a second time.
+    if (search !== undefined && reached.current !== search) {
+      reached.current = search;
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || focused === backButton.current) {
+        const row = root.current?.querySelector<HTMLElement>("[data-found]");
+        row?.scrollIntoView?.({ block: "center" });
+        row?.focus({ preventScroll: true });
+      }
+    }
     const from = focusLink.current;
     if (from !== undefined && !linked) {
       focusLink.current = undefined;
@@ -191,7 +228,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
               const open = expanded && active === name;
               const count = name === "Pending" ? pendingCount : counts?.[name];
               return <button key={name} type="button" aria-expanded={open}
-                aria-label={toolLabel(name, count)}
+                aria-label={toolLabel(name, count)} data-warn={(name === "Pending" && !!count) || undefined}
                 onClick={() => open ? dismiss() : openTool(name)}>
                 <span className={styles.icon} aria-hidden="true">{TOOL_ICONS[name]}</span>
                 {name}{!!count && <strong data-warn={name === "Pending" || undefined}>{count}</strong>}{marks?.[name]}
@@ -210,7 +247,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
               <button key={entry.operationId} type="button" title={describeEntry(entry)} disabled={busy}
                 onClick={() => openReview({ entry, rewind: false })}>{entry.isEffective ? "Undo" : "Redo"}</button>
             ))}
-            {drafts?.map((action, index) => action && <span key={index}>{index ? "Held" : "Draft"} · {action}</span>)}
+            {drafts?.map((action, index) => action && <span key={index} className={styles.draftName}>{index ? "Held" : "Draft"} · {action}</span>)}
             {toolbarEnd}
           </div>
         </div>
@@ -238,12 +275,17 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
       </div>}
       {expanded && <div key={active} className={styles.body} role="region" aria-label={active} data-tab={active} tabIndex={0}>
         {/* These bring their own header. */}
-        {isGm && !["Reserves", "Schedule", "Pending"].includes(active) && <h2>{active}</h2>}
+        {isGm && !["Reserves", "Schedule", "Pending", "Grave"].includes(active) && <h2>{active}</h2>}
+        {finding !== undefined && active === "Activity" && <p className={styles.finding}>
+          <button type="button" className="btn btn-sm btn-secondary" ref={backButton} onClick={dismiss}>Back to Grave</button>
+          <span role="status">{target ? "" : failed ? "The original action could not be looked up." : searching ? "Looking for the original action…"
+            : "The original action is no longer in Activity."}</span>
+        </p>}
         {active !== "Activity" ? <ToolClose value={dismiss}><ReserveLinkContext value={isGm ? link : undefined}>{slots[active]}</ReserveLinkContext></ToolClose> : failed ? (
           <p>Activity unavailable. <button type="button" onClick={retry}>Retry</button></p>
         ) : !entries ? <p>Loading activity…</p> : (
           <>
-            <Activity entries={entries} review={writable ? openReview : undefined} isGm={isGm} busy={busy} />
+            <Activity entries={entries} review={writable ? openReview : undefined} isGm={isGm} busy={busy} found={finding} />
             {hasOlder && <button type="button" className="btn btn-secondary" disabled={busy} onClick={loadOlder}>
               Load older
             </button>}

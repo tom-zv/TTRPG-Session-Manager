@@ -55,6 +55,10 @@ const examples = {
     caster: "Wizard", level: 4, owner: "Rote Casting", ability: "int", spells: [["Shield", 1]], withSlot: true,
     terms: { kind: "atWill" },
   },
+  mastery: {
+    caster: "Wizard", level: 18, owner: "Spell Mastery", ability: "int", spells: [["Shield", 1]],
+    terms: { kind: "atWill", whilePrepared: true },
+  },
   fates: {
     caster: "Warlock", level: 3, owner: "Thief of Five Fates", ability: "cha", spells: [["Bane", 1]],
     terms: { kind: "pactSlot" }, daily: { uses: 1, per: "spell", recovery: "long" },
@@ -94,7 +98,7 @@ export function pcCastingFixture(key: keyof typeof examples): PcSheet {
     const line = `line-${index}`;
     feature.source.applied!.push(pcSpellMark(id, line, species ? 1 : level, species ? "characterLevel" : "classLevel"));
     const row: PcSpell = { id, name, level: rank, availability: "alwaysPrepared", ability, ritual, withSlot };
-    if (terms.kind === "atWill") return { ...row, binding: { ...terms, withSlot } };
+    if (terms.kind === "atWill") return { ...row, ...(terms.whilePrepared ? { availability: "preparable" } : {}), binding: { ...terms, withSlot } };
     if (terms.kind !== "limited" && terms.kind !== "pactSlot") return { ...row, binding: terms.kind === "resource" ? { ...terms, classId: entry.id } : { ...terms } };
     const pool = pcSpellPool(`feature:${feature.id}`, origin, row, line, { spellGrant: { groupId: key, terms, withSlot, daily } })!;
     build = pcWithSpellPool(build, pool);

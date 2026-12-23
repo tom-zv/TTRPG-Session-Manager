@@ -1,7 +1,7 @@
 import { playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
-import { useEffect, useRef, useState } from "react";
-import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { applyDamage, type DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import { controlsEntity, getHpStatus, HP_STATUS_LABEL } from "shared/domain/encounters/dnd5e/view.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { DraftRecovery, NOT_SENT_NOTICE } from "../DraftRecovery.js";
@@ -10,13 +10,15 @@ import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncount
 import { AmountField } from "../AmountField.js";
 import { parseAmount } from "../amount.js";
 import { DamageFields } from "../DamageFields.js";
-import type { DamageEdits } from "../damageDraft.js";
 import type { Board } from "../Effects/useEffectPicker.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import { memberLabel } from "../Effects/useEffectPicker.js";
+import { planVitals } from "../vitalsDraft.js";
 import { useReviewedHit } from "../useReviewedHit.js";
 import { useAnnounce, type NoticeEntry } from "./PlayerActionNotice.js";
-import { startingSource, usableSource } from "./playerSource.js";
+import { DraftNotes, draftTitle, HeldDraft, LostTargets, once, SourceControl, SourceOptions, useDraftSource, useFormFocus } from "./PlayerDraftParts.js";
+import { preventSecondPress, targetCount } from "../HpEditor.js";
+import { shownScore } from "../turnText.js";
 import styles from "./PlayerActions.module.css";
 
 type Props = {
@@ -24,6 +26,10 @@ type Props = {
   board: Board;
   /** The combatant the viewer picked. Actions open on this one only, never on the acting row. */
   member?: DnD5eEntity;
+  /** The drawer around it already shows what the action is. */
+  titled?: boolean;
+  /** The combatant was selected or let go from here. */
+  onSelect?: (id: number) => void;
   /** The action finished. A drawer closes here. */
   onAccepted?: () => void;
   /** Effects keep their own picker, which the host places. */
@@ -35,37 +41,42 @@ export const isPlayerDraft = (action: string | undefined) =>
   action === "damage" || action === "heal" || action === "setTempHp" || action === "setCurrentHp";
 
 /**
- * A player's ordinary Damage, Heal and Effect for the combatant they chose, one explicit Apply each,
- * and the personal marks of a character they run. Nothing here sends on blur or on opening, and
+ * A player's ordinary Damage, Heal and Effect for the combatant they chose or everyone they selected, one explicit
+ * Apply each, and the personal marks of a character they run. Nothing here sends on blur or on opening, and
  * nothing repeats the HP the row already shows.
  */
-export function PlayerActions({ controller, board, member, onAccepted, onEffect }: Props) {
+export function PlayerActions({ controller, board, member, titled, onAccepted, onEffect, onSelect }: Props) {
   const { targets } = board;
   const draft = targets?.draft;
   if (!targets) return null;
   if (draft && (draft.action === "damage" || draft.action === "heal")) {
-    return <PlayerHpForm controller={controller} targets={targets} />;
+    return <PlayerHpForm key={draft.opening} controller={controller} board={board} targets={targets} titled={titled} />;
   }
   if (draft && (draft.action === "setTempHp" || draft.action === "setCurrentHp")) {
-    return <PlayerVitalsForm controller={controller} targets={targets} />;
+    // A heal that turned into temporary HP keeps its target and amount, and never sends healing. When the target stops
+    // qualifying the form stays and blocks Apply. Only the player can turn it back into healing.
+    return <PlayerVitalsForm key={draft.opening} controller={controller} board={board} targets={targets} titled={titled}
+      onHealing={draft.fromHeal ? () => targets.switchTo("heal") : undefined} />;
   }
   if (draft || !member || !targets.members.some(candidate => candidate.instanceId === member.instanceId)) return null;
   const name = memberLabel(member, false);
   const { viewer } = controller;
+  const id = member.instanceId;
   const own = controlsEntity(viewer, member);
   const exact = own && controller.hpDisplayForEntity(member) === "exact";
-  const start = (action: "damage" | "heal") => targets.begin(action, member.instanceId, "", targets.seen, onAccepted,
-    startingSource(action, [member], () => own, controller.actionSource));
   return (
     <div role="group" aria-label={`Actions for ${name}`} className={styles.choices}>
-      <button type="button" className="btn btn-secondary" aria-keyshortcuts="d" onClick={() => start("damage")}>Damage</button>
-      <button type="button" className="btn btn-secondary" aria-keyshortcuts="h" onClick={() => start("heal")}>Heal</button>
-      <button type="button" className="btn btn-secondary" aria-keyshortcuts="e" onClick={() => onEffect(member.instanceId)}>Effect</button>
+      <button type="button" className="btn btn-secondary" aria-keyshortcuts="d" onClick={() => board.start("damage", id, onAccepted)}>Damage</button>
+      <button type="button" className="btn btn-secondary" aria-keyshortcuts="h" onClick={() => board.start("heal", id, onAccepted)}>Heal</button>
+      <button type="button" className="btn btn-secondary" aria-keyshortcuts="e" onClick={() => onEffect(id)}>Effect</button>
       <div className={styles.personal}>
-        <button type="button" aria-pressed={targets.ids.includes(member.instanceId)}
-          onClick={() => targets.toggle(member.instanceId)}>{targets.ids.includes(member.instanceId) ? "Deselect" : "Select"}</button>
+        <button type="button" aria-pressed={targets.ids.includes(id)}
+          onClick={once(() => {
+            targets.press(id);
+            onSelect?.(id);
+          })}>{targets.ids.includes(id) ? "Deselect" : "Select"}</button>
       {exact && <button type="button" className="btn btn-secondary"
-        onClick={() => targets.begin("setCurrentHp", member.instanceId, String(member.currentHp), targets.seen, onAccepted, controller.actionSource)}>
+        onClick={() => targets.begin("setCurrentHp", id, String(member.currentHp), targets.seen, onAccepted, controller.actionSource)}>
         Set HP</button>}
       </div>
       {own && <ReactionAction controller={controller} member={member} targets={targets} />}
@@ -82,7 +93,7 @@ function ReactionAction({ controller, member, targets }: { controller: LiveEncou
   const recovering = marking?.id === member.instanceId && marking.reading;
   return (
     <>
-      <button type="button" className="btn btn-secondary" aria-pressed={used} disabled={pending || !actions || !!marking}
+      <button type="button" className="btn btn-secondary" aria-pressed={used} disabled={pending || !actions || !!marking || targets.paused}
         onClick={() => {
           if (pending || !actions) return;
           setPending(true);
@@ -99,192 +110,257 @@ function ReactionAction({ controller, member, targets }: { controller: LiveEncou
 
 const label = (member: DnD5eEntity) => memberLabel(member, false);
 
-function healed(member: DnD5eEntity, amount: number) {
-  return Math.min(member.maxHp, member.currentHp + amount);
+/** The board's targets, or a way to change them where the board is out of reach. */
+function ChangeTargets({ targets }: { targets: CombatTargets }) {
+  const { ids, members, draft, missing } = targets;
+  const recipients = members.filter(member => ids.includes(member.instanceId));
+  const pending = !!draft?.pending;
+  return <details className={styles.more} open={!ids.length || undefined}>
+    <summary>Change targets</summary>
+    <div className={styles.add}>
+      <select aria-label="Add target" value="" disabled={pending}
+        onChange={event => targets.toggle(Number(event.target.value))}>
+        <option value="" disabled>Add target…</option>
+        {members.filter(member => !ids.includes(member.instanceId) && !missing.includes(member.instanceId)).map(member =>
+          <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
+      </select>
+      {recipients.length > 1 && recipients.map(member => <button key={member.instanceId} type="button" disabled={pending}
+        aria-label={`Remove ${label(member)} from targets`} onClick={once(() => targets.toggle(member.instanceId))}>{label(member)} ×</button>)}
+    </div>
+  </details>;
 }
 
-function PlayerHpForm({ controller, targets }: { controller: LiveEncounterController; targets: CombatTargets }) {
+/** Why the action cannot go on, and the way on. */
+function Recovery({ targets, stale }: { targets: CombatTargets; stale?: boolean }) {
+  const draft = targets.draft!;
+  if (draft.pending || !draft.failed && !stale) return null;
+  return <p role="alert" className={styles.alert}>
+    {draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE
+      : draft.failed ? "Action failed. Review before retrying." : "Board changed. Review before applying."}
+    {draft.unconfirmed ? <DraftRecovery targets={targets} />
+      : <button type="button" onClick={targets.review}>Use current board</button>}
+  </p>;
+}
+
+/** Everything a press on the form's edge shares: Escape closes the source list first, a held Enter sends nothing. */
+function draftKeys(targets: CombatTargets) {
+  return (event: KeyboardEvent) => {
+    if (event.key === "Enter" && event.repeat) event.preventDefault();
+    if (event.key === "Escape" && targets.draft?.search !== undefined) {
+      event.stopPropagation();
+      if (!event.repeat) targets.show({ search: undefined });
+    }
+  };
+}
+
+/** A press beside the open source list only closes it. */
+function closesList(targets: CombatTargets, press: () => void) {
+  return (event: MouseEvent) => {
+    press();
+    if (targets.draft?.search === undefined || !(event.target instanceof Element) || event.target.closest("[role=listbox], [data-source]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    targets.show({ search: undefined });
+  };
+}
+
+/** What the player entered or chose lives in the draft: the board can be taken away and this form built again. */
+function PlayerHpForm({ controller, board, targets, titled }: {
+  controller: LiveEncounterController; board: Board; targets: CombatTargets; titled?: boolean;
+}) {
   const { campaignId, encounterId, actions, viewer, sourceCombatants, hpDisplayForEntity, authorizedTemplateIds } = controller;
   const draft = targets.draft!;
   const action = draft.action === "heal" ? "heal" : "damage";
-  const { ids, members, missing } = targets;
+  const damage = action === "damage";
+  const { ids, members, missing, basis } = targets;
   const announce = useAnnounce();
-  const choose = useRef<HTMLButtonElement>(null);
-  const [choosing, setChoosing] = useState(false);
-  const [snapshot, setSnapshot] = useState<{ edits: DamageEdits; key: string }>();
-  const [temp, setTemp] = useState(false);
-  const source = usableSource(draft.source, sourceCombatants);
-  const review = useReviewedHit(targets, action === "damage" ? {
+  const form = useRef<HTMLFormElement>(null);
+  const press = useFormFocus(targets, form);
+  const { source, name: sourceName, lost } = useDraftSource(targets, sourceCombatants);
+  const review = useReviewedHit(targets, damage ? {
     campaignId, encounterId, runId: controller.run?.runId, source,
     access: { actors: sourceCombatants, sheetTemplateIds: [...authorizedTemplateIds ?? []] },
   } : undefined);
-  const { preview, hit, changed, facts } = review;
-  const recipients = members.filter(member => ids.includes(member.instanceId));
+  const { preview, hit, table, checking, changed, facts } = review;
+  // In the order they were chosen, which a new initiative does not change under the player's hands.
+  const recipients = ids.flatMap(id => members.find(member => member.instanceId === id) ?? []);
+  const several = ids.length + missing.length > 1;
   const parsed = parseAmount(draft.input);
-  const table = hit?.rows.every(row => row.review.hit.mode === "settled");
   // A refusal ends the review but not the question the player was answering.
-  const asked = useRef(false);
-  if (table !== undefined) asked.current = table;
-  // A rollback restores answers for the targets and roll it was taken on. Another set or roll ends the adjustment.
-  const basis = JSON.stringify([ids, draft.input]);
-  const before = snapshot?.edits;
-  // Adjusting belongs to a calculated hit. Once nothing is calculated its controls are gone, so it ends with them.
-  if (snapshot && (table || snapshot.key !== basis)) setSnapshot(undefined);
-  const adjusting = !!before && !!hit && !table;
+  const asked = table ?? draft.table;
+  // Going back restores answers for the targets and roll they were taken on. Another set or roll ends the adjustment.
+  // Someone who left still counts until the player removes them.
+  const ended = !!draft.before && draft.basis !== basis;
+  const before = ended ? undefined : draft.before;
+  const adjusting = !!before;
+  const choosing = draft.search !== undefined;
   // A roll and an amount agreed at the table are different answers. What was typed belongs to the mode the player
   // saw, and to none before the first answer arrives. Only a roll typed in a roll mode, or a table amount typed
   // against a table prompt, survives. Anything else needs a fresh answer.
-  const entered = useRef<boolean | undefined>(undefined);
-  const { edit } = targets;
+  const { settleMode, show } = targets;
   const pending = !!draft.pending;
-  const hasEntry = draft.input !== "" || !!draft.damage?.answers && Object.keys(draft.damage.answers).length > 0;
   useEffect(() => {
-    if (table === undefined || pending) return;
-    if (hasEntry && entered.current !== table && (entered.current !== undefined || table)) edit({ input: "", damage: undefined });
-    entered.current = table;
-  }, [table, pending, hasEntry, edit]);
-  const lost = !source;
-  const failed = draft.failed || missing.length > 0;
-  const damageReady = action !== "damage" || (!!hit?.request && !adjusting && !changed.length);
-  const invalid = !source || !ids.length || ids.length > 500 || parsed === null && !(table && hit?.request)
-    || !damageReady || failed || pending;
-  const sourceName = (candidate: CombatEventSource | undefined) => candidate?.kind === "combatant"
-    ? label(sourceCombatants.find(actor => actor.instanceId === candidate.instanceId)!) : undefined;
-  const selfHit = source?.kind === "combatant" && ids.includes(source.instanceId);
-  const sole = sourceCombatants.length === 1 && !recipients.some(member => controlsEntity(viewer, member));
-  const named = sourceName(source);
-  const own = recipients.length === 1 && controlsEntity(viewer, recipients[0]) && hpDisplayForEntity(recipients[0]) === "exact";
+    if (table !== undefined && !pending && draft.table !== table) settleMode(table);
+  }, [table, pending, draft.table, settleMode]);
+  useEffect(() => {
+    if (ended && !pending) show({ before: undefined, basis: undefined });
+  }, [ended, pending, show]);
+  const plan = damage ? undefined : planVitals("heal", draft.input, recipients, draft);
+  const amountOf = (id: number) => {
+    const result = hit?.rows.find(row => row.id === id)?.result;
+    return result?.status === "damage" ? result.amount : result?.status === "zero" ? 0 : undefined;
+  };
+  const shareOf = (id: number) => draft.damage?.shares?.[id] ?? "full";
+  // Whoever gets nothing by the player's own choice. What the amount does to anyone's HP has no say in it.
+  const skipped = (id: number) => damage ? (several || !asked) && shareOf(id) === "zero" : draft.choices?.[id]?.use === false;
+  const affected = recipients.filter(member => !skipped(member.instanceId));
+  const again = affected.filter(member => draft.again?.includes(member.instanceId));
+  const ready = damage ? !!hit?.request && !changed.length && (!table || hit.rows.some(row => row.review.settledAmount)) : parsed !== null;
+  const invalid = targets.paused || lost || choosing || adjusting || !affected.length || ids.length > 500 || !ready
+    || !!draft.failed || missing.length > 0 || pending || again.length > 0;
+  const self = source?.kind === "combatant" ? recipients.find(member => member.instanceId === source.instanceId) : undefined;
+  const selfAmount = self && amountOf(self.instanceId);
+  const hitsSelf = damage && !!self && !skipped(self.instanceId) && (selfAmount === undefined ? parsed !== null : selfAmount > 0);
+  const fixed = sourceCombatants.length === 1 && !recipients.some(member => controlsEntity(viewer, member));
+  const own = !several && recipients.length === 1 && controlsEntity(viewer, recipients[0]) && hpDisplayForEntity(recipients[0]) === "exact";
 
-  function pick(next: CombatEventSource) {
-    targets.edit({ source: next, damage: { ...draft.damage, answers: {} } });
-    setChoosing(false);
-    queueMicrotask(() => choose.current?.focus());
-  }
   /** What the action did, as facts. The notice decides its wording from the board it is shown on. */
   function entries(): NoticeEntry[] {
-    return recipients.flatMap((member): NoticeEntry[] => {
-      if (action === "heal") return [{ id: member.instanceId, kind: "heal", amount: parsed ?? 0, from: member.currentHp, to: healed(member, parsed ?? 0) }];
-      const row = hit?.rows.find(candidate => candidate.id === member.instanceId);
-      const amount = row?.result.status === "damage" ? row.result.amount : row?.result.status === "zero" ? 0 : undefined;
-      if (amount === undefined) return [];
-      return [{ id: member.instanceId, kind: "damage", amount, from: member.currentHp, to: applyDamage(member, amount).currentHp }];
+    return affected.flatMap((member): NoticeEntry[] => {
+      const id = member.instanceId;
+      const row = plan?.rows.find(entry => entry.id === id);
+      if (row) return [{ id, kind: "heal", amount: parsed ?? 0, from: row.old, to: row.after }];
+      const amount = amountOf(id);
+      return amount === undefined ? [] : [{ id, kind: "damage", amount, from: member.currentHp, to: applyDamage(member, amount).currentHp }];
     });
   }
 
-  // A heal that turns into temporary HP keeps its draft, target and amount, and never sends healing.
-  // When the target stops qualifying the form stays and blocks Apply. Only the player can turn it back into healing.
-  if (temp) return <PlayerVitalsForm controller={controller} targets={targets} onHealing={() => setTemp(false)} />;
+  const slots = <LostTargets targets={targets} />;
+  const waiting = damage && checking && !draft.failed && !missing.length && !!ids.length && source && <p role="status" className={styles.alert}>
+    {preview.status === "failed" ? preview.error.message : "Checking defenses…"}
+    {preview.status === "failed" && preview.reason === "run" && <button type="button" onClick={controller.refreshRun}>Refresh combat</button>}
+    {(preview.status === "ready" || preview.status === "failed" && !["access", "session", "run"].includes(preview.reason)) &&
+      <button type="button" onClick={preview.refresh}>Refresh defenses</button>}
+  </p>;
+  const defensesChanged = !!changed.length && <div role="alert" className={styles.alert}>
+    Defenses changed · {recipients.filter(m => changed.includes(m.instanceId)).map(label).join(", ")}
+    <button type="button" onClick={() => targets.rememberFacts(facts)}>Use updated defenses</button>
+  </div>;
+  const unkept = again.length > 0 && !draft.failed && <div role="alert" className={styles.alert}>
+    Your {asked ? "" : "final "}amount for {again.map(label).join(", ")} could not be kept. {draft.damage?.resolved ? "Choose a share" : "Set it again"} in Adjust damage.
+    <button type="button" onClick={targets.settleAgain}>Use the {asked ? "common amount" : "calculated damage"}</button>
+  </div>;
+  const notes = <>{slots}{defensesChanged}{unkept}{waiting}<Recovery targets={targets} /></>;
+  const done = () => show({ before: undefined, basis: undefined });
+  // Numbers of someone whose HP this player may not read stay out of the text and out of every name.
+  const outcome = (member: DnD5eEntity) => {
+    const id = member.instanceId;
+    const exact = hpDisplayForEntity(member) === "exact";
+    const row = plan?.rows.find(entry => entry.id === id);
+    if (row) return parsed === null ? "" : exact ? `HP ${row.old} → ${row.after}${row.over > 0 ? ` · ${row.over} overhealing` : ""}` : `${parsed} healing`;
+    return "";
+  };
+  // What someone takes other than the rest: nothing, their own amount agreed at the table, or half.
+  const apart = (id: number) => {
+    if (skipped(id)) return " (skip)";
+    const answer = asked ? draft.damage?.answers?.[id] : undefined;
+    const typed = parseAmount(draft.input, true);
+    if (answer && answer.settledAmount !== (typed === null ? undefined : portionShare(typed, shareOf(id)))) return ` (${answer.settledAmount ?? "—"})`;
+    return damage && shareOf(id) === "half" ? " (half)" : "";
+  };
+  const named = recipients.slice(0, 3).map(member => `${label(member)}${several ? apart(member.instanceId) : ""}`)
+    .concat(recipients.length > 3 ? [`${recipients.length - 3} more`] : []).join(", ");
 
   return (
-    <form className={styles.form} aria-label={action === "damage" ? "Damage" : "Heal"}
-      onKeyDown={event => {
-        if (event.key === "Enter" && event.repeat) event.preventDefault();
-        if (event.key === "Escape" && choosing) {
-          event.stopPropagation();
-          setChoosing(false);
-          choose.current?.focus();
-        }
-      }}
+    <form ref={form} className={styles.form} aria-label={damage ? "Damage" : "Heal"} data-titled={titled || undefined}
+      onKeyDown={draftKeys(targets)} onClickCapture={closesList(targets, press)}
       onSubmit={event => {
         event.preventDefault();
-        if (invalid || !actions) return;
+        if (invalid || !actions || !source) return;
         const facts = entries();
         const scope = controller.boardScope;
+        const included = affected.map(member => member.instanceId);
         void targets.submit(async memberIds => {
-          const applied = action === "damage"
+          const applied = damage
             ? hit?.request ? await actions.hp.reviewDamage(hit.request, targets.version) : false
-            : await actions.hp.applyBatch(memberIds, { type: "heal", actionSource: source, amount: parsed ?? 0 });
+            : await actions.hp.applyBatch(memberIds.filter(id => included.includes(id)), { type: "heal", actionSource: source, amount: parsed ?? 0 });
           if (applied && facts.length) announce?.(facts, scope);
           return applied;
         });
       }}>
-      <strong aria-live="polite">{action === "damage" ? "Damage" : "Heal"} · {recipients.map(label).join(", ") || "no target"}</strong>
-      {action === "heal" && own && <button type="button" className={styles.link} disabled={pending}
-        onClick={() => setTemp(true)}>Temporary HP instead</button>}
-      <AmountField aria-label={asked.current ? "Amount agreed at the table" : "Amount"} amount={parsed}
-        placeholder={asked.current ? "Amount agreed at the table, after defenses" : "Amount"} value={draft.input}
-        inputMode="text" autoFocus disabled={pending || adjusting}
-        onChange={event => {
-          entered.current = table;
-          targets.edit({ input: event.target.value, damage: { ...draft.damage, answers: {} } });
-        }} />
-      {asked.current && <p className={styles.hint}>Enter the amount settled at the table, after any defenses.</p>}
-      <div className={styles.source}>
-        {sole && source?.kind === "combatant" ? <span>From {named}</span> : <>
-          <button type="button" ref={choose} className={styles.link} aria-haspopup="listbox" aria-expanded={choosing}
-            disabled={pending} onClick={() => setChoosing(open => !open)}>
-            {source?.kind !== "combatant" ? "Add source" : selfHit ? "Self-inflicted" : `From ${named}`}
-          </button>
-          {choosing && <div role="listbox" aria-label="Source" className={styles.options}>
-            {sourceCombatants.map(actor => <button key={actor.instanceId} type="button" role="option"
-              aria-selected={source?.kind === "combatant" && source.instanceId === actor.instanceId}
-              onClick={() => pick({ kind: "combatant", instanceId: actor.instanceId })}>{label(actor)}</button>)}
-            <button type="button" role="option" aria-selected={source?.kind === "unknown"}
-              onClick={() => pick({ kind: "unknown" })}>No source</button>
-          </div>}
-        </>}
-        {selfHit && <span className={styles.hint}> Counted as damage they dealt to themselves.</span>}
-        {lost && draft.source !== undefined && <span role="alert"> That source is no longer available. Choose another or No source.</span>}
-      </div>
-      {!!changed.length && <div role="alert">
-        Defenses changed · {recipients.filter(m => changed.includes(m.instanceId)).map(label).join(", ")}
-        <button type="button" onClick={() => targets.rememberFacts(facts)}>Use updated defenses</button>
-      </div>}
-      {hit && table && recipients.length > 1 && hit.rows.map(row => {
-        const member = members.find(candidate => candidate.instanceId === row.id)!;
-        return <label key={row.id} className={styles.amount}>{label(member)}
-          <input inputMode="numeric" aria-label={`Amount for ${label(member)}`} disabled={pending}
-            value={row.review.settledAmount ?? ""} onChange={event => {
-              const amount = parseAmount(event.target.value, true);
-              entered.current = true;
-              const answers = Object.fromEntries(hit.rows.map(other => [other.id, other.review]));
-              answers[row.id] = { hit: row.review.hit, ...(amount === null ? {} : { settledAmount: amount }) };
-              targets.edit({ damage: { ...draft.damage, answers } });
+      {!titled && <h2 className={styles.title}>{draftTitle({ ...draft, before })}</h2>}
+      {!adjusting && <>
+        <p className={styles.names} aria-live="polite">{several
+          ? <><strong>{targetCount(ids.length + missing.length)}</strong>{named && ` · ${named}`}{missing.length > 0 && " · Unavailable"}</>
+          : <strong>{recipients[0] ? label(recipients[0]) : missing.length ? "Unavailable target" : "No target"}</strong>}</p>
+        {!damage && own && <button type="button" className={styles.link} disabled={pending}
+          onClick={() => targets.switchTo("setTempHp")}>Temporary HP instead</button>}
+        <DraftNotes targets={targets} lost={lost} hitsSelf={hitsSelf ? sourceName : undefined} />
+        <label className={styles.amount}>
+          <span>{asked ? "Amount agreed at the table" : damage ? "Damage amount" : "Healing amount"}</span>
+          <AmountField brief data-amount aria-label={asked ? "Amount agreed at the table" : "Amount"} amount={parsed}
+            placeholder="0" value={draft.input} readOnly={pending || choosing}
+            onChange={event => {
+              if (damage) targets.restart({ table: asked, input: event.target.value });
+              else targets.enter(event.target.value);
             }} />
-        </label>;
-      })}
-      {hit && !table && <DamageFields targets={targets} hit={hit} before={before}
-        setBefore={edits => setSnapshot(edits && { edits, key: basis })}
+        </label>
+        {asked && <p className={styles.hint}>Enter the amount settled at the table, after any defenses.</p>}
+        <div className={styles.info}>
+          <div role="status">
+            {several || !affected.length && recipients.length ? parsed !== null && (!affected.length ? "Choose at least one recipient."
+              : `${targetCount(affected.length)}${recipients.length > affected.length ? ` · ${recipients.length - affected.length} skipped` : ""}`) : null}
+            {recipients.length <= 3 && affected.map(member => {
+              if (hpDisplayForEntity(member) !== "exact" || parsed === null) return null;
+              const amount = amountOf(member.instanceId);
+              if (damage && amount === undefined) return null;
+              const after = damage ? applyDamage(member, amount!) : { currentHp: plan!.rows.find(row => row.id === member.instanceId)!.after, tempHp: member.tempHp };
+              return <p key={member.instanceId} className={styles.result}>
+                {label(member)} · {member.currentHp} → {after.currentHp} HP
+                {damage && member.tempHp > after.tempHp && ` · ${member.tempHp - after.tempHp} absorbed`}
+              </p>;
+            })}
+          </div>
+          <SourceControl targets={targets} actors={sourceCombatants} fixed={fixed} selfInflicted={damage && !several && !!self} />
+        </div>
+      </>}
+      {choosing && <SourceOptions targets={targets} actors={sourceCombatants} selfInflicted={damage && !several ? recipients[0]?.instanceId : undefined} />}
+      {(hit || adjusting && damage) && <DamageFields targets={targets} hit={hit} before={before} notes={notes}
+        setBefore={edits => show({ before: edits, basis: edits && basis })}
         display={{ label: id => label(members.find(candidate => candidate.instanceId === id)!),
-          hp: id => hpDisplayForEntity(members.find(candidate => candidate.instanceId === id)!) }} />}
-      {action === "damage" && !hit && !failed && !!ids.length && source && <span role="status">
-        {preview.status === "failed" ? preview.error.message : "Checking defenses…"}
-        {preview.status === "failed" && preview.reason === "run" && <button type="button" onClick={controller.refreshRun}>Refresh combat</button>}
-        {(preview.status === "ready" || preview.status === "failed" && !["access", "session", "run"].includes(preview.reason)) &&
-          <button type="button" onClick={preview.refresh}>Refresh defenses</button>}
-      </span>}
-      {!adjusting && recipients.map(member => {
-        if (hpDisplayForEntity(member) !== "exact" || parsed === null) return null;
-        const row = hit?.rows.find(candidate => candidate.id === member.instanceId);
-        const amount = action === "heal" ? undefined
-          : row?.result.status === "damage" ? row.result.amount : row?.result.status === "zero" ? 0 : undefined;
-        if (action === "damage" && amount === undefined) return null;
-        const after = action === "heal" ? { currentHp: healed(member, parsed), tempHp: member.tempHp } : applyDamage(member, amount!);
-        return <p key={member.instanceId} className={styles.result}>
-          {label(member)} · {member.currentHp} → {after.currentHp} HP
-          {action === "damage" && member.tempHp > after.tempHp && ` · ${member.tempHp - after.tempHp} absorbed`}
-        </p>;
-      })}
-      {!adjusting && <div className={styles.add}>
-        <select aria-label="Add target" value="" disabled={pending}
-          onChange={event => targets.toggle(Number(event.target.value))}>
-          <option value="" disabled>Add target…</option>
-          {members.filter(member => !ids.includes(member.instanceId)).map(member =>
-            <option key={member.instanceId} value={member.instanceId}>{label(member)}</option>)}
-        </select>
-        {recipients.length > 1 && recipients.map(member => <button key={member.instanceId} type="button" disabled={pending}
-          aria-label={`Remove ${label(member)} from targets`} onClick={() => targets.toggle(member.instanceId)}>{label(member)} ×</button>)}
-      </div>}
-      {failed && !pending && <p role="alert">
-        {draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE : missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}.`
-          : "Action failed. Review before retrying."}
-        {draft.unconfirmed ? <DraftRecovery targets={targets} />
-          : <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
-      </p>}
-      {!adjusting && <div className={styles.buttons}>
-        <button type="submit" className="btn btn-primary" disabled={invalid}>Apply</button>
-        <button type="button" className="btn btn-secondary" disabled={pending} onClick={targets.cancel}>Cancel</button>
-      </div>}
+          hp: id => hpDisplayForEntity(members.find(candidate => candidate.instanceId === id)!),
+          common: !!asked, blocked: missing.length > 0 }} />}
+      {!damage && (several || !affected.length && recipients.length > 0) && !adjusting && <button type="button" className={styles.adjust} disabled={pending}
+        onClick={() => show({ before: { choices: draft.choices }, basis })}>{missing.length ? "Review targets" : "Choose who receives healing"}</button>}
+      {!damage && adjusting && <>
+        <p className={styles.meta}>{parsed === null ? "Amount pending" : `${parsed} healing`} · {targetCount(ids.length + missing.length)}</p>
+        {recipients.map(member => {
+          const out = skipped(member.instanceId);
+          const include = (use?: false) => () => targets.decide([member.instanceId], { use });
+          return <div key={member.instanceId} className={styles.portion}>
+            <div className={styles.recipient}>{label(member)}<small>{out ? "Skipped" : outcome(member)}</small></div>
+            <div role="group" aria-label={`Healing for ${label(member)}`} className={styles.segments}>
+              <button type="button" aria-pressed={!out} onClick={include()}>Include</button>
+              <button type="button" aria-pressed={out} onClick={include(false)}>Skip</button>
+            </div>
+          </div>;
+        })}
+        {notes}
+        <div className={styles.controls}>
+          <button type="button" className={styles.cancel} onClick={targets.back}>Back</button>
+          <button type="button" data-done className={styles.primary} disabled={missing.length > 0} onClick={done}>Done</button>
+        </div>
+      </>}
+      {!adjusting && <>
+        {notes}
+        <ChangeTargets targets={targets} />
+        {!choosing && <div className={styles.controls}>
+          <button type="button" className={styles.cancel} disabled={pending} onClick={targets.cancel}>Cancel</button>
+          <button type="submit" className={styles.primary} disabled={invalid} onClick={preventSecondPress}>
+            Apply{several && affected.length > 0 && ` to ${targetCount(affected.length)}`}{targets.turned && sourceName && ` · ${sourceName}`}</button>
+        </div>}
+        <HeldDraft board={board} />
+      </>}
     </form>
   );
 }
@@ -294,65 +370,81 @@ function PlayerHpForm({ controller, targets }: { controller: LiveEncounterContro
  * Temporary HP keeps the higher balance unless the player chooses to replace it, and zero clears.
  * Current HP stays within the maximum and asks once before it reaches zero.
  */
-function PlayerVitalsForm({ controller, targets, onHealing }: {
-  controller: LiveEncounterController; targets: CombatTargets; onHealing?: () => void;
+function PlayerVitalsForm({ controller, board, targets, titled, onHealing }: {
+  controller: LiveEncounterController; board: Board; targets: CombatTargets; titled?: boolean; onHealing?: () => void;
 }) {
   const { actions, viewer, hpDisplayForEntity, sourceCombatants } = controller;
   const draft = targets.draft!;
   const current = draft.action === "setCurrentHp";
   const announce = useAnnounce();
+  const form = useRef<HTMLFormElement>(null);
+  const press = useFormFocus(targets, form);
   const { ids, members, missing } = targets;
-  // Both ways in keep the higher balance. Lowering one is a deliberate choice, and zero clears without it.
-  const [replace, setReplace] = useState(false);
-  const [reviewed, setReviewed] = useState<string>();
   const member = ids.length === 1 ? members.find(candidate => candidate.instanceId === ids[0]) : undefined;
   const eligible = !!member && controlsEntity(viewer, member) && hpDisplayForEntity(member) === "exact";
-  const parsed = parseAmount(draft.input, true);
+  // Both ways in keep the higher balance. Lowering one is a deliberate choice, and zero clears without it.
+  // Either choice, like the zero review, holds for the HP it was made on.
+  const plan = planVitals(current ? "setCurrentHp" : "setTempHp", draft.input, member ? [member] : [], draft);
+  const row = plan.rows.at(0);
+  const replace = !!member && !!draft.choices?.[member.instanceId]?.use;
+  const parsed = plan.amount;
   const pending = !!draft.pending;
-  const failed = draft.failed || missing.length > 0;
-  const source = usableSource(draft.source, sourceCombatants) ?? { kind: "unknown" as const };
-  const next = !member || parsed === null ? undefined
-    : current || replace || parsed === 0 ? parsed : Math.max(member.tempHp, parsed);
-  const old = member ? current ? member.currentHp : member.tempHp : 0;
+  const stale = current && targets.outdated;
+  const failed = draft.failed || missing.length > 0 || stale;
+  // A grant whose source is gone waits for another choice. Exact HP credits nobody.
+  const { source, name: sourceName, lost } = useDraftSource(targets, sourceCombatants);
+  const choosing = !current && draft.search !== undefined;
+  const next = parsed === null ? undefined : row?.after;
+  const old = row?.old ?? 0;
+  // Whether to lower the balance was chosen on one that was not kept.
+  const again = !!draft.again?.length;
   const tooHigh = current && !!member && parsed !== null && parsed > member.maxHp;
   const crossing = current && next === 0 && old > 0;
-  const confirmed = crossing && reviewed === draft.input;
-  const invalid = !eligible || next === undefined || next === old || tooHigh || failed || pending;
-  const name = member ? label(member) : "no target";
+  const confirmed = crossing && !!row?.reviewed;
+  const lapsed = !!member && draft.lapsed?.includes(member.instanceId);
+  const invalid = targets.paused || !eligible || next === undefined || next === old || tooHigh || failed || pending || choosing || !current && lost || again;
+  const name = member ? label(member) : missing.length ? "Unavailable target" : ids.length ? targetCount(ids.length) : "No target";
 
   return (
-    <form className={styles.form} aria-label={current ? "Set current HP" : "Temporary HP"}
-      onKeyDown={event => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }}
+    <form ref={form} className={styles.form} aria-label={current ? "Set current HP" : "Temporary HP"} data-titled={titled || undefined}
+      onKeyDown={draftKeys(targets)} onClickCapture={closesList(targets, press)}
       onSubmit={event => {
         event.preventDefault();
-        if (invalid || !actions || !member || next === undefined) return;
+        if (invalid || !actions || !member || next === undefined || !current && !source) return;
         if (crossing && !confirmed) {
-          setReviewed(draft.input);
+          targets.decide([member.instanceId], { reviewed: true });
           return;
         }
         const entry: NoticeEntry = { id: member.instanceId, kind: current ? "hp" : "temp", from: old, to: next };
         const scope = controller.boardScope;
+        const credited = source ?? { kind: "unknown" as const };
         void targets.submit(async (memberIds, expectedVersion) => {
           const applied = await actions.hp.applyBatch(memberIds, current
-            ? { type: "setCurrentHp", actionSource: source, hp: next, expectedVersion }
-            : { type: "setTempHp", actionSource: source, tempHp: next, expectedVersion });
+            ? { type: "setCurrentHp", actionSource: credited, hp: next, expectedVersion }
+            : { type: "setTempHp", actionSource: credited, tempHp: next, expectedVersion });
           if (applied) announce?.([entry], scope);
           return applied;
         });
       }}>
-      <strong aria-live="polite">{current ? "Set current HP" : "Temporary HP"} · {name}</strong>
+      {!titled && <h2 className={styles.title}>{draftTitle(draft)}</h2>}
+      <p className={styles.names} aria-live="polite"><strong>{name}</strong></p>
       {onHealing && <button type="button" className={styles.link} disabled={pending} onClick={onHealing}>Healing instead</button>}
-      <AmountField aria-label={current ? "Current HP" : "Temporary HP"} amount={parsed}
-        placeholder={current ? "Current HP" : "Temporary HP"} value={draft.input} inputMode="text" autoFocus disabled={pending}
-        onChange={event => {
-          setReviewed(undefined);
-          targets.edit({ input: event.target.value });
-        }} />
+      <DraftNotes targets={targets} lost={!current && lost} />
+      <label className={styles.amount}>
+        <span>{current ? "New current HP" : "Temporary HP to grant"}</span>
+        <AmountField brief data-amount aria-label={current ? "Current HP" : "Temporary HP"} amount={parsed}
+          placeholder="0" value={draft.input} readOnly={pending || choosing}
+          onChange={event => {
+            targets.enter(event.target.value);
+            if (replace) targets.decide([member.instanceId], { use: true });
+          }} />
+      </label>
       {!current && <fieldset className={styles.choices} disabled={pending}>
         <legend className="visually-hidden">How the amount applies</legend>
-        <label><input type="radio" name="temp-mode" checked={!replace} onChange={() => setReplace(false)} /> Keep the higher</label>
-        <label><input type="radio" name="temp-mode" checked={replace} onChange={() => setReplace(true)} /> Replace the balance</label>
+        <label><input type="radio" name="temp-mode" checked={!replace && !again} onChange={() => { if (member) targets.decide([member.instanceId], { use: undefined }); }} /> Keep the higher</label>
+        <label><input type="radio" name="temp-mode" checked={replace} onChange={() => { if (member) targets.decide([member.instanceId], { use: true }); }} /> Replace the balance</label>
       </fieldset>}
+      {again && !failed && <p role="alert">Your choice about the balance could not be kept. Choose it again.</p>}
       {!eligible && <p role="alert">{current ? "Current HP" : "Temporary HP"} can be changed for one character you run with exact HP.</p>}
       {tooHigh && member && <p role="alert">At most {member.maxHp} HP.</p>}
       {member && eligible && next !== undefined && !tooHigh && <p className={styles.result}>
@@ -360,21 +452,21 @@ function PlayerVitalsForm({ controller, targets, onHealing }: {
           : next === old && parsed !== null && parsed < old ? `Keeps ${old} temporary HP, the higher balance`
           : `Temporary HP ${old} → ${next}`}
       </p>}
+      {lapsed && member && !failed && <p role="status">{name}’s HP changed to {member.currentHp}/{member.maxHp}{member.tempHp > 0 && ` + ${member.tempHp} temp`}. Your choice was cleared, choose again.</p>}
       {crossing && confirmed && member && <p role="alert">
         This drops {name} to 0 HP. Apply again to confirm. It may start death saves or end concentration.
       </p>}
-      {failed && !pending && <p role="alert">
-        {draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE : missing.length ? `No longer eligible: ${missing.map(id => "#" + id).join(", ")}.`
-          : "Action failed. Review before retrying."}
-        {draft.unconfirmed ? <DraftRecovery targets={targets} />
-          : <button type="button" onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
-      </p>}
-      <div className={styles.buttons}>
-        <button type="submit" className="btn btn-primary" disabled={invalid}>
-          {crossing && !confirmed ? "Review" : crossing ? "Set to 0 HP" : "Apply"}
+      {!current && <div className={styles.info}><SourceControl targets={targets} actors={sourceCombatants} /></div>}
+      {choosing && <SourceOptions targets={targets} actors={sourceCombatants} />}
+      <LostTargets targets={targets} />
+      <Recovery targets={targets} stale={stale} />
+      {!choosing && <div className={styles.controls}>
+        <button type="button" className={styles.cancel} disabled={pending} onClick={targets.cancel}>Cancel</button>
+        <button type="submit" className={styles.primary} disabled={invalid} onClick={preventSecondPress}>
+          {crossing && !confirmed ? "Review" : crossing ? "Set to 0 HP" : "Apply"}{!current && targets.turned && sourceName && ` · ${sourceName}`}
         </button>
-        <button type="button" className="btn btn-secondary" disabled={pending} onClick={targets.cancel}>Cancel</button>
-      </div>
+      </div>}
+      <HeldDraft board={board} />
     </form>
   );
 }
@@ -398,7 +490,7 @@ export function PublicSummary({ controller, member, phone }: Required<Pick<Props
       <CreatureMark iconKey={playerIconKey(member)} />
       <div>
         {!phone && <h2>{memberLabel(member, false)}</h2>}
-        <span>Initiative {member.initiative}</span>
+        <span>Initiative {shownScore(member.initiativeEntered === false ? null : member.initiative)}</span>
       </div>
     </div>
     {display === "exact" && <div className={styles.vitals}>

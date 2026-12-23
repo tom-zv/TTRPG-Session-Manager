@@ -14,6 +14,18 @@ import { pcFeatureDice, pcFeatureDiceMark, pcFeatureDiceTable } from "../pcFeatu
 import { entity, option, runes, rules, runeguard, ID, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
 
 describe("counters on the feature's own class", () => {
+  test("a picked variant adds no second counter beside its feat's; the variant taken on its own has one", () => {
+    const counter = { resources: [{ key: "strike", label: "Strike", capacity: { kind: "formula" as const, by: "proficiency" as const, factor: 1 }, recovery: [{ on: "long" as const, kind: "all" as const }] }] };
+    const parent = option(860, "feat", "Strike of the Giants", { metadata: counter });
+    const variant = option(861, "feat", "Fire Strike", { metadata: counter });
+    const taken = acquire(parent, withClass()).build;
+    const picked: PcFeature = { id: "feature-variant" as PcFeatureId, name: variant.name, category: "feat", source: pcCatalogOrigin(variant), choices: [], paragraphs: [],
+      from: { ref: `feature:${taken.features[0].id}`, choice: "variant" } };
+    const both = acquire(variant, { ...taken, features: [...taken.features, picked] }, { featureId: picked.id }).build;
+    expect(both.pools.map(pool => pool.label)).toEqual(["Strike"]);
+    expect(acquire(variant, withClass()).build.pools.map(pool => pool.label)).toEqual(["Strike"]);
+  });
+
   test("a cost links only the unique pool of that class, including a pool accepted later, and refresh releases only that link", () => {
     const other = "second" as PcClassId;
     const classes = [classOf(), classOf({ id: other })];

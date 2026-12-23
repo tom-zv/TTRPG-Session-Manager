@@ -25,16 +25,22 @@ import { Console } from "./Console/Console.js";
 import { EncounterNotes } from "./Console/EncounterNotes.js";
 import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { GraveSection } from "../Shared/GraveSection/GraveSection.js";
+import { GraveMove } from "../Shared/graveMove.js";
+import { combatantName } from "../Shared/turnText.js";
+import { GraveTool } from "./GraveTool.js";
+import { MoveReview } from "./MoveReview.js";
+import { useGraveDesk } from "./useGraveDesk.js";
 import { EncounterLifecycle } from "../Lifecycle/EncounterLifecycle.js";
 import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.js";
 import styles from "./LiveEncounterView.module.css";
 import linkStyles from "../Shared/SelectionLink.module.css";
 import layoutStyles from "../../shared/EncounterLayout.module.css";
-import { TargetBar } from "../Shared/TargetBar.js";
+import { draftKind, TargetBar } from "../Shared/TargetBar.js";
 import { OpenMySheet, PlayerActions, PublicSummary } from "../Shared/PlayerActions/PlayerActions.js";
+import { PlayerBar, useOutsideLeave, useSecondPress } from "../Shared/PlayerActions/PlayerDraftParts.js";
 import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
 import { StatusBadges, statusEntries } from "../Shared/Effects/StatusBadges.js";
-import { EffectBoard, memberLabel, useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
+import { type Board, EffectBoard, useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
 import { DnD5eEntityList } from "../Shared/DnD5eEntityList.js";
 import { CreatureReader } from "./CreatureReader/CreatureReader.js";
 import { DnD5eEntityCard, PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
@@ -44,13 +50,21 @@ import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import { Builder } from "../Shared/Prep/Builder.js";
 import { useLocate } from "./useLocate.js";
+import { UNCONFIRMED_ACTION } from "../../../hooks/useGenericLiveEncounter.js";
 import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
 import { QuickSheetPanel, type SheetPlace } from "./QuickSheet/QuickSheetPanel.js";
 import { SheetLossNotice, useSheetLoss } from "./SheetLossNotice.js";
 import { useLiveEncounterController, type LiveEncounterController, type LiveEncounterProps } from "./useLiveEncounterController.js";
+import { BoardHoldNotice, BoardHoldProvider } from "../Shared/BoardHold.js";
 
 export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
   const controller = useLiveEncounterController(props);
+  return <BoardHoldProvider hold={controller.connectionLost || controller.unavailable || controller.encounterEnded ? undefined : controller.hold} heading={controller.headingRef}>
+    <EncounterBoard {...props} controller={controller} />
+  </BoardHoldProvider>;
+};
+
+function EncounterBoard({ controller, ...props }: LiveEncounterProps & { controller: LiveEncounterController }) {
   // The join has no run ID. Check its version against Activity before revealing the final roster.
   if (props.playerBoard?.history && props.playerBoard.runId !== undefined) {
     const { run, encounter, phase, isBootstrapping, runFailed, unavailable, encounterEnded } = controller;
@@ -66,13 +80,20 @@ export const LiveEncounter: React.FC<LiveEncounterProps> = (props) => {
   if (controller.isPlayerBoard && typeof window.matchMedia === "function") {
     return <PlayerBoard controller={controller} />;
   }
-  return <DesktopEncounter controller={controller} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
-};
+  return <WideBoard controller={controller} visitName={props.gmDetails?.name} onLibraryArrival={props.onLibraryArrival} />;
+}
+
+function WideBoard(props: Omit<DesktopProps, "effectBoard">) {
+  return <DesktopEncounter {...props} effectBoard={useEffectPicker(props.controller)} />;
+}
 
 function PlayerBoard({ controller }: { controller: LiveEncounterController }) {
-  return usePlayerLayoutMode() === "mobile"
-    ? <MobilePlayerEncounterView controller={controller} />
-    : <DesktopEncounter controller={controller} />;
+  const phone = usePlayerLayoutMode() === "mobile";
+  useSecondPress();
+  // Turning a phone changes the layout. What the player selected, opened and set aside lives above both.
+  const board = useEffectPicker(controller, phone && (controller.quickSheetShown || !controller.sheetRoute.boardActive));
+  return phone ? <MobilePlayerEncounterView controller={controller} effectBoard={board} />
+    : <DesktopEncounter controller={controller} effectBoard={board} />;
 }
 
 /**
@@ -103,12 +124,22 @@ function useBoardFocus(
   }, [shown, deleted, shell, heading]);
 }
 
-const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
+/** The roster's one line for a failed Add party, with the reason the page line would have given. */
+function partyFailure(said: string | null) {
+  if (said === UNCONFIRMED_ACTION) return "No answer came, so it is unknown whether the party was added.";
+  const reason = said?.replace(/^Action failed: /, "").replace(/\.$/, "");
+  return reason ? `Party addition failed: ${reason}.` : "Party addition failed or was unconfirmed.";
+}
+
+type DesktopProps = {
   controller: LiveEncounterController;
+  effectBoard: Board;
   /** The name the GM's visit was validated with. A deletion can come before there is a board to name. */
   visitName?: string;
   onLibraryArrival?: () => void;
-}) => {
+};
+
+const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival }: DesktopProps) => {
   const {
     system, campaignId, encounterId, isGm, onExit, currentUser,
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
@@ -163,7 +194,6 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
   const name = (renamed?.id === encounterId ? renamed.name : undefined) || encounter?.name || (encounterEnded ? visitName : undefined);
   // Kept here, not in setup, so a rejoin that remounts the setup board does not lose which copies the party action brought.
   const additions = usePartyAdditions(encounter, controller.partyRecord);
-  const effectBoard = useEffectPicker(controller);
   const { targets } = effectBoard;
 
   // Setup has its own roster heading, so the header gives up the controls that move there.
@@ -172,7 +202,9 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
     !controller.unavailable && !encounterEnded && !isHistory;
 
   const shellRef = useRef<HTMLDivElement>(null);
+  useOutsideLeave(isPlayerBoard ? effectBoard : undefined, shellRef, controller.boardAreaElement);
   const { found, locate } = useLocate(encounter, shellRef, handleSelectEntity);
+  const desk = useGraveDesk(controller);
   const libraryLink = { unconfirmed: lastSendUnconfirmed, reread: controller.refreshBoard, readFailed: controller.readFailed, syncs: controller.syncs, problem: commandError };
 
   const statsButton = canViewStats && (
@@ -209,19 +241,15 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
     </>
   );
 
-  const grave = actions && (
+  const grave = actions && !gmBoard && (
     <GraveSection
-      encounter={gmBoard && isRunning && encounter ? encounter : undefined}
       encounterId={encounterId}
       entities={graveEntities}
-      actions={actions}
-      canMutate={canMutate}
       hpDisplayFor={hpDisplayForEntity}
       selectedEntityId={selectedEntityId}
       isPinned={effectiveIsPinned}
       onTogglePin={handleTogglePin}
       onSelectEntity={handleSelectEntity}
-      located={found?.place === "grave" ? found.count : undefined}
     />
   );
   const tools = currentUser && !encounterEnded && !hasDataError && (isRunning || phase === "ended") && (
@@ -244,34 +272,34 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
           + (controller.board?.effects?.legacy.length ?? 0),
         Grave: graveEntities.length,
       }}
-      drafts={[targets?.draft?.action, targets?.held?.action]}
+      drafts={[draftKind(targets?.draft), draftKind(targets?.held)]}
       slots={{
-        Grave: gmBoard && (graveEntities.length ? <>
-          {grave}
-          {/* A linked effect can block removal. The inspector is behind this popup. */}
-          {graveEntities.map(member => {
+        Grave: gmBoard && actions && encounter && <GraveTool desk={desk} entities={encounter.entities} canMutate={canMutate}
+          selectedId={selectedEntityId} pinned={effectiveIsPinned} togglePin={handleTogglePin}
+          inspect={handleSelectEntity} remove={id => actions.global.removeEntity(id)}
+          // A linked effect can block removal. The inspector is behind this popup.
+          links={desk.buried.flatMap(member => {
             const status = statusEntries(member, effectBoard).map(entry => entry.name).join(", ");
             // The same deliberate inspection as a grave row click admits link repairs.
-            return status && <div key={member.instanceId} onClickCapture={event => {
+            return status ? <div key={member.instanceId} onClickCapture={event => {
               if (event.currentTarget.contains(event.target as Node)) handleSelectEntity(member.instanceId);
             }}>
-              <StatusBadges member={member} manage={`Manage · ${status} · ${memberLabel(member, true)}`} />
-            </div>;
-          })}
-        </> : <p>No combatants in the grave.</p>),
+              <StatusBadges member={member} manage={`Manage · ${status} · ${combatantName(encounter, member.instanceId)}`} />
+            </div> : [];
+          })} />,
         Notes: gmBoard && (isWritable || canReset) && <EncounterNotes
           userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} />,
-        ...(isRunning && isWritable ? {
-          Pending: (gmBoard || controller.saves.rows.length > 0) && <Pending controller={controller} />,
-          Effects: gmBoard && <Overview controller={controller} />,
-        } : {}),
-        Schedule: gmBoard && isRunning && !isHistory && encounter && <Schedule encounter={encounter} userId={currentUser.id} disabled={!isWritable}
+        // The GM's stays open and read-only through a disconnect, so a reminder notice still leads to its reminder.
+        Pending: isRunning && (gmBoard ? !isHistory : isWritable && controller.saves.rows.length > 0)
+          && <Pending controller={controller} disabled={!isWritable} />,
+        Effects: gmBoard && isRunning && isWritable && <Overview controller={controller} />,
+        Schedule: gmBoard && isRunning && !isHistory && encounter && <Schedule encounter={encounter} userId={currentUser.id} disabled={!isWritable || !!controller.hold}
           send={controller.changeSchedule} />,
         // It stays open and read-only while the board cannot be changed, so a draft outlives a short disconnect.
         Reserves: gmBoard && isRunning && !isHistory && actions && encounter && <Reserves encounter={encounter} disabled={!isWritable}
           apply={(version, command) => actions.roster.apply(version, command)} />,
       }}
-      version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
+      find={desk.search} version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
         ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />
   );
   // With several characters the button names where it goes.
@@ -310,16 +338,45 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
 
   useBoardFocus(gmBoard && sheetRoute.boardActive, encounterEnded, shellRef, headingRef);
 
+  // The turn review says its failed advance, the roster its failed Add party, the Grave its failed move or restore. The page line leaves out that
+  // message alone, until it expires or another replaces it. Every other error is shown, also beside them.
+  const ownWaiting = desk.sending || !!controller.turnReview?.busy || phase === "setup" && addingParty;
+  const ownFailed = desk.failed || !!controller.turnReview?.problem || phase === "setup" && partyFailed;
+  const [own, setOwn] = useState({ waiting: false, failed: false, before: commandError, said: null as string | null, roster: null as string | null });
+  if (own.waiting !== ownWaiting || own.failed !== ownFailed || (own.said !== null && own.said !== commandError)) {
+    // What already stood when the request began is not its answer: an addition that never left has none.
+    const before = ownWaiting && !own.waiting ? commandError : own.before;
+    const answered = ownFailed && (!own.failed || own.waiting && !ownWaiting);
+    const said = answered && commandError !== before ? commandError : own.said === commandError ? own.said : null;
+    setOwn({ waiting: ownWaiting, failed: ownFailed, before, said, roster: answered ? said : ownFailed ? own.roster : null });
+  }
+  const saidInPlace = commandError !== null && (commandError === own.said || ownWaiting && commandError !== own.before);
+
+  // Adding disables the pressed button, and "Remove added PCs" goes with the last added copy.
+  // Either way Add party is what comes next, so focus that would be left on the page goes there.
+  const addPartyButton = useRef<HTMLButtonElement>(null);
+  const addedLeft = additions.review.length;
+  const hadAdded = useRef(addedLeft);
+  useEffect(() => {
+    const emptied = hadAdded.current > 0 && !addedLeft;
+    hadAdded.current = addedLeft;
+    if ((emptied || partyFailed && !addingParty) && (!document.activeElement || document.activeElement === document.body)) {
+      addPartyButton.current?.focus({ preventScroll: true });
+    }
+  }, [partyFailed, addingParty, addedLeft]);
+
   // Setup shows these in the roster panel, where they belong to what they are about.
   const partyNotices = <>
     {addingParty && <p role="status">Adding campaign party…</p>}
     {gmBoard && phase === "setup" && retryPartyLookup && <p role="alert">Could not load the party. Retry the lookup before adding PCs.</p>}
-    {partyFailed && !addingParty && phase === "setup" && <p role="alert">Party addition failed or was unconfirmed. Check the roster and use Add party for missing PCs.</p>}
+    {partyFailed && !addingParty && phase === "setup" && <p role="alert">{partyFailure(own.roster)} Check the roster and use Add party for missing PCs.</p>}
   </>;
 
   return (
     <EncounterCampaignId.Provider value={campaignId}>
     <EffectBoard value={effectBoard}>
+    <GraveMove value={gmBoard ? desk.pressMove : undefined}>
+    <MoveReview desk={desk} />
     <PlayerActionNoticeProvider epoch={controller.syncs}>
     {phase !== "ended" && !encounterEnded && saveReview && <SaveGrid {...saveReview} />}
     <div className="page-container">
@@ -353,10 +410,11 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
             {statsButton}
             {canMutate && encounter && actions && phase === "setup" && (
               <button
+                ref={addPartyButton}
                 type="button"
                 className="btn btn-secondary"
                 onClick={retryPartySync ?? retryPartyLookup ?? handleAddParty}
-                disabled={addingParty || (!retryPartySync && !retryPartyLookup && missingPartyMembers.length === 0)}
+                disabled={addingParty || !!controller.hold || (!retryPartySync && !retryPartyLookup && missingPartyMembers.length === 0)}
                 title={addPartyTitle}
               >
                 {retryPartySync ? "Rejoin to check party" : retryPartyLookup ? "Retry party lookup" : "+ Add party"}
@@ -367,7 +425,7 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
               <SetupLibrary key={`library/${currentUser.id}/${campaignId}/${encounterId}`}
                 campaignId={campaignId} userId={currentUser.id} encounter={encounter}
                 slot={prepShown ? librarySlot : undefined}
-                prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping}
+                prep={actions.prep} disabled={addingParty || !canMutate || isBootstrapping || !!controller.hold}
                 locate={locate} link={libraryLink} arrive={onLibraryArrival}
                 party={{ names: missingPartyMembers.map(member => member.name), adding: addingParty, failed: partyFailed,
                   add: () => void handleAddParty(), retry: retryPartySync ?? retryPartyLookup }} />
@@ -402,6 +460,7 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
           </p>
         )}
 
+        <BoardHoldNotice />
         {controller.checkingRun && !isPlayerBoard && <p role="status">Checking the current run…</p>}
         {gmBoard && controller.lifecycleUnresolved && (
           <p role="alert" className={styles.liveMessageError}>
@@ -415,11 +474,18 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
           </p>
         )}
         {!prepShown && partyNotices}
-        {commandError && (
+        {/* A turn review that is sending, or was refused, says so itself. */}
+        {commandError && !saidInPlace && (
           <p role="alert" className={styles.liveMessageError}>
             {commandError}
           </p>
         )}
+        {(desk.notice || desk.waiting) && <p role="alert" className={styles.liveMessageStatus}>
+          {desk.waiting ? <>{desk.waiting.text} {desk.waiting.failed
+            ? <>The board could not be read again. <button type="button" className="btn btn-sm btn-secondary" onClick={desk.readAgain}>Read the board again</button></>
+            : "Reading the board again…"}</>
+            : <>{desk.notice} <button type="button" className="btn btn-sm btn-ghost" onClick={desk.dismissNotice}>Dismiss</button></>}
+        </p>}
         {controller.retiredNote && !(controller.reconnecting && isPlayerBoard) && <p role="status" className={styles.liveMessageStatus}>{controller.retiredNote}</p>}
 
         {gmBoard && controller.immunityWarning && (
@@ -464,6 +530,7 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
             {hasDataError ? (
               <div className={layoutStyles.encounterLoading}>
                 <p>Failed to load encounter data.</p>
+                {controller.retryDetails && <button type="button" className="btn btn-primary" onClick={controller.retryDetails}>Retry</button>}
                 {gmBoard && reconnect && <button type="button" className="btn btn-primary" onClick={reconnect}>
                   Retry joining encounter #{encounterId}
                 </button>}
@@ -558,6 +625,7 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
                           <div className={styles.playerActions}>
                             {selectedEntity && !targets?.draft && <PublicSummary controller={controller} member={selectedEntity} />}
                             {!isHistory && isRunning && <PlayerActions controller={controller} board={effectBoard} member={selectedEntity}
+                              onSelect={id => shellRef.current?.querySelector<HTMLElement>(`[data-player-rows] [data-entity-instance-id="${id}"]`)?.focus({ preventScroll: true })}
                               onEffect={id => effectBoard.open(id)} />}
                             <PlayerActionNotice visible={visibleEntities} hpDisplayFor={hpDisplayForEntity} scope={controller.boardScope} />
                           </div>
@@ -627,6 +695,7 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
             {gmBoard ? tools : sheet}
           </div>
           {isPlayerBoard && isRunning && <SheetLossNotice loss={sheetLoss.loss} onDismiss={() => { sheetLoss.dismiss(); headingRef.current?.focus(); }} />}
+          {isPlayerBoard && <PlayerBar board={effectBoard} onClear={() => headingRef.current?.focus()} />}
           {isPlayerBoard && <nav className={styles.playerNav} aria-label="Encounter views">
             <button type="button" aria-pressed={!quickSheetShown} onClick={() => { if (quickSheetShown) sheetRoute.close(); }}><FiList aria-hidden="true" /> Board</button>
             {quickSheet.openable.length > 0 && (
@@ -675,6 +744,7 @@ const DesktopEncounter = ({ controller, visitName, onLibraryArrival }: {
       </div>
     </div>
     </PlayerActionNoticeProvider>
+    </GraveMove>
     </EffectBoard>
     </EncounterCampaignId.Provider>
   );

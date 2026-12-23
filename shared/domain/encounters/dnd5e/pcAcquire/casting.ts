@@ -1,12 +1,12 @@
 import type { PcCatalogBranch, PcCatalogChoice, PcCatalogMetadata, PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSuggestion } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcClass, PcFeature, PcFeatureChoice, PcOriginRef, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcOriginRef, PcSpell, PcSpellId, PcSpellSource } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, type PcGrantSpell, pcSlotRank, pcSpellKey, pcSpellMarks, pcSpellPool, pcWithSpellPool } from "../pcSpellGrants.js";
 import { classCasting, hasArcaneRecovery } from "../pcClassRules.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { pcTypedAnswer } from "../pcTraining.js";
 import { inSelected, isCastingAbilityChoice, PC_BRANCH_CHOICE, pcSelectedBranches } from "./branches.js";
-import { abilityOf, CLASS_KINDS, owningClass, type PcAcquireContext, pcCatalogOrigin, pcOriginAt, same, selectionsOf } from "./origins.js";
+import { abilityOf, CLASS_KINDS, owningClass, type PcAcquireContext, pcCatalogOrigin, pcOriginAt, pcTrainingOwners, same, selectionsOf } from "./origins.js";
 
 // ─── Class rules ──────────────────────────────────────────────────────────────
 
@@ -244,6 +244,38 @@ export function pcClassSpellSources(build: PcBuild, entry: PcClass): PcSpellSour
 }
 
 /**
+ * The class whose spellbook a choice's `inSpellbook` filter reads: the one named, else the one the held feature follows,
+ * else the only one the option belongs to.
+ */
+export function pcSpellbookClass(build: PcBuild, option: { id?: number; parent?: { id: number } }, classId?: PcClassId): PcClass | undefined {
+  const linked = classId ?? build.features.filter(feature => feature.source.catalogId !== undefined && feature.source.catalogId === option.id)
+    .flatMap(feature => feature.classId ?? []).at(-1);
+  if (linked !== undefined) return build.classes.find(entry => entry.id === linked);
+  const owners = build.classes.filter(entry => option.parent !== undefined && [entry.origin.catalogId, entry.subclass?.catalogId].includes(option.parent.id));
+  return owners.length === 1 ? owners[0] : undefined;
+}
+
+/** The Compendium spells written in that class's spellbook, never another class's. */
+export const pcSpellbookIds = (build: PcBuild, entry: PcClass | undefined): Set<number> => new Set(entry
+  ? pcClassSpellSources(build, entry).flatMap(source => source.spells.flatMap(spell => spell.inSpellbook ? spell.spellId ?? [] : [])) : []);
+
+/** The options whose answers put spells on the sheet: what `pcBookPickRows` needs read. */
+export const pcSpellPickOwnerIds = (build: PcBuild): number[] => [...new Set(pcTrainingOwners(build)
+  .flatMap(({ origin }) => origin.catalogId !== undefined && pcSpellMarks(origin).some(mark => mark.choice) ? [origin.catalogId] : []))];
+
+/**
+ * The rows that picks from the spellbook (`inSpellbook`) added beside the book's own entries. Such a row is no ordinary copy
+ * of its spell: the class can still write the spell in its book.
+ */
+export function pcBookPickRows(build: PcBuild, option: (id: number) => Pick<PcCatalogOptionDetail, "choices"> | null | undefined): Set<PcSpellId> {
+  return new Set(pcTrainingOwners(build).flatMap(({ origin }) => {
+    const choices = origin.catalogId === undefined ? [] : option(origin.catalogId)?.choices ?? [];
+    const keys = new Set(choices.flatMap(choice => choice.kind === "spell" && choice.filter.inSpellbook ? [pcSpellKey(choice.key)] : []));
+    return pcSpellMarks(origin).flatMap(mark => keys.has(mark.choice) ? [mark.id] : []);
+  }));
+}
+
+/**
  * The converter reserves this choice for a feat that casts with another held feat's ability: a Magic Initiate (AU's Magic
  * Connoisseur), or the one feat its text names (the Robes, Outlands Envoy, Warlike Familiar). Stored answers use the key.
  */
@@ -326,9 +358,11 @@ export function grantedSpell(spell: Omit<PcSpell, "availability">, offer: PcGran
     return { ...spell, availability: "preparable", inSpellbook: true };
   }
   const learned = spell.level === 0 || (offer.mode === "known" && source.classId !== undefined && entry && classCasting(entry).knowsSpells);
+  const { terms } = offer.spellGrant ?? {};
+  const whilePrepared = terms?.kind === "atWill" && terms.whilePrepared;
   const withSlot = offer.spellGrant?.withSlot ?? (offer.spellGrant?.daily || offer.mode === "innate" ? false : undefined);
   return {
-    ...spell, availability: learned ? "learned" : "alwaysPrepared",
+    ...spell, availability: learned ? "learned" : whilePrepared ? "preparable" : "alwaysPrepared",
     ...(withSlot !== undefined ? { withSlot } : {}),
     ...(offer.spellGrant?.castLevel ? { castLevel: offer.spellGrant.castLevel } : {}),
     ...(source.classId && offer.ability ? { ability: offer.ability } : {}),

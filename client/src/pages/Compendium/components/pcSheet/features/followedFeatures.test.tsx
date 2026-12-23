@@ -109,3 +109,13 @@ test("changing only a feature's casting ability is sent, and reaches its spells"
   expect(acquire).toEqual([expect.objectContaining({ optionId: shaper.id, keys: [], selections: [expect.objectContaining({ key: "ability" })] })]);
   expect(build.spellSources.map(source => source.ability)).toEqual(["int"]);
 });
+
+// A pick that adds nothing is still sent: the request is what links the copy held from before the question.
+test("answering with a copy held from before links it and its follower, and adds none", async () => {
+  const chosen = taken();
+  const before = { ...chosen, features: chosen.features.map(({ from, ...feature }) => from ? feature : { ...feature, choices: [] }) };
+  const { acquire, build } = await edit(before, "Storm Aura", /^Desert/);
+  expect(acquire?.map(request => [request.optionId, request.keys.length])).toEqual([[aura.id, 0], [soul.id, expect.any(Number)]]);
+  expect(environments(build)).toEqual([["Desert", desert3.id], ["Desert", desert6.id]]);
+  expect(build.features).toHaveLength(chosen.features.length);
+});

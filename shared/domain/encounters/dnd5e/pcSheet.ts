@@ -1,9 +1,10 @@
 import { pcBranchedMark, pcPlainMark } from "./pcBranchMarks.js";
+import { pcHeldPoolRule, pcRuledPools, type PcHeldPoolRule } from "./pcPoolRules.js";
 import { PC_EFFECT_MARK } from "shared/DTO/pcSheets/types.js";
 import type {
   PcAbility, PcAttack, PcBuild, PcCalculatedModifier, PcCalculatedSheet, PcClass, PcCoin, PcCondition,
   PcFeature, PcFieldIssue, PcInventoryRow, PcItemBonus, PcItemModifier, PcModifierInput, PcPlayState,
-  PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpellSource, PcSpellView,
+  PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpell, PcSpellSource, PcSpellView,
   PcSpeedBonus, PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
@@ -12,7 +13,7 @@ import { pcAttacksPerAction } from "./pcAttackCount.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
-  overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
+  overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks, withPactWeapon,
 } from "./pcItemEffects.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
@@ -21,8 +22,12 @@ import {
   pcArmorBonus, pcArmorFormulas, pcArmorWearer, pcDerivedSize, pcEffectIdentity, pcEffectOwners, pcFallbackArmorClass, pcHitPointBonus, pcOwedHitPoints, pcVitalEffects,
   type PcVitalEffects,
 } from "./pcVitals.js";
+import {
+  PC_INITIATIVE_TARGETS, PC_PASSIVE_PERCEPTION_TARGETS, pcHeldBonus, pcNumberBonus, pcSaveTargets, pcSkillTargets,
+  type PcHeldBonus, type PcNumberBonus,
+} from "./pcRollBonuses.js";
 import { isPcUnarmedRule, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
-import { isPcWeaponRule, type PcWeaponRule } from "./pcWeaponRules.js";
+import { hasPcPactRule, isPcWeaponRule, type PcWeaponRule } from "./pcWeaponRules.js";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
 export const PC_SHEET_VERSION = 1;
@@ -101,7 +106,8 @@ export function pcPoolSpent(spent: PcPlayState["spent"], id: PcPoolId): number {
 /** Spent uses as the sheet counts them: a scaled pool whose maximum shrank is fully spent, not overspent. */
 export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "capacity" | "scaling" | "legacyId">): number {
   const count = pool.legacyId !== undefined && !Object.hasOwn(spent, pool.id) ? pcPoolSpent(spent, pool.legacyId) : pcPoolSpent(spent, pool.id);
-  return pool.scaling ? Math.min(count, pool.capacity) : count;
+  // A free cast a later option raised loses that maximum with the option.
+  return pool.scaling || pool.id.startsWith(PC_SPELL_POOL) ? Math.min(count, pool.capacity) : count;
 }
 
 function modifier(score: number): number {
@@ -119,19 +125,32 @@ const RANKS: readonly PcRank[] = ["none", "half", "proficient", "expertise"];
 /**
  * Use a different ability for a situational check while keeping the skill's training. The stronger of the player's rank
  * and `defaultRank` (what the character's owners give) counts, once. `granted` is an owner's fixed bonus, kept apart from
- * the player's `adjustment`.
+ * the player's `adjustment`, and `owners` the bonuses that name their owner.
  */
 export function calculatePcModifier(
   ability: PcAbility, score: number, bonus: number, input: PcModifierInput = {}, defaultRank: PcRank = "none",
-  items: PcItemBonus[] = [], granted = 0,
+  items: PcItemBonus[] = [], plain = 0, owners?: PcNumberBonus,
 ): PcCalculatedModifier {
-  const rank = RANKS.indexOf(input.rank ?? "none") >= RANKS.indexOf(defaultRank) ? input.rank ?? "none" : defaultRank;
-  const proficiency = { none: 0, half: Math.floor(bonus / 2), proficient: bonus, expertise: bonus * 2 }[rank];
+  let rank = RANKS.indexOf(input.rank ?? "none") >= RANKS.indexOf(defaultRank) ? input.rank ?? "none" : defaultRank;
+  let proficiency = { none: 0, half: Math.floor(bonus / 2), proficient: bonus, expertise: bonus * 2 }[rank];
+  const grantedBy = [...owners?.bonuses ?? []];
+  // One number has the proficiency bonus once: a whole one replaces any half, and the larger of two halves counts.
+  if (owners && (rank === "none" || rank === "half")) {
+    if (owners.full) {
+      rank = "none";
+      proficiency = 0;
+      grantedBy.push(owners.full);
+    } else if (owners.half > proficiency) {
+      rank = "half";
+      proficiency = owners.half;
+    }
+  }
+  const granted = plain + grantedBy.reduce((sum, entry) => sum + entry.amount, 0);
   const abilityModifier = modifier(score);
   const adjustment = input.adjustment ?? 0;
   const derived = abilityModifier + proficiency + adjustment + granted + itemBonusTotal(items);
   const override = typeof input.totalOverride === "string" ? legacyTotal(input.totalOverride) : input.totalOverride ?? undefined;
-  return { ability, abilityModifier, rank, proficiency, adjustment, ...(granted ? { granted } : {}), ...(items.length > 0 ? { items } : {}), conditional: input.conditional ?? [], derived, total: override ?? derived, override,
+  return { ability, abilityModifier, rank, proficiency, adjustment, ...(granted ? { granted } : {}), ...(grantedBy.length > 0 ? { grantedBy } : {}), ...(items.length > 0 ? { items } : {}), conditional: input.conditional ?? [], derived, total: override ?? derived, override,
     overrideText: typeof input.totalOverride === "string" ? input.totalOverride : undefined,
   };
 }
@@ -202,9 +221,32 @@ export const pcIsSaveDcSource = ({ species }: Pick<PcBuild, "species">, { classI
   classId === undefined && featureId === undefined && species !== undefined && !!species.choices?.some(answer => answer.key === PC_SAVE_DC_ABILITY)
   && origin.catalogId === species.catalogId && (origin.catalogId !== undefined || origin.name === species.name);
 
+const whilePrepared = ({ binding }: PcSpell) => binding?.kind === "atWill" && binding.whilePrepared === true;
+
+/**
+ * Sets `prepared` on each grant that casts only while its spell is prepared, from the other copies of the spell on the same
+ * class's own sources in `build`. A copy whose spell ID the build lacks (a player's read of a spell hidden since) cannot be
+ * matched and stays as it is: the server settles it from the saved build.
+ */
+export function pcFollowPreparation(spells: PcSpellView[], build: PcBuild): PcSpellView[] {
+  if (!spells.some(whilePrepared)) return spells;
+  const copies = new Map(build.spellSources.flatMap(source => source.spells.map(({ id, spellId }) =>
+    [`${source.id}/${id}`, { spellId, list: source.classId !== undefined && source.featureId === undefined ? `class/${source.classId}` : `source/${source.id}` }] as const)));
+  const copyOf = (spell: PcSpellView) => copies.get(`${spell.sourceId}/${spell.id}`);
+  for (const spell of spells) {
+    const own = copyOf(spell);
+    if (!whilePrepared(spell) || own?.spellId === undefined) continue;
+    spell.prepared = spell.eligible && spells.some(other => {
+      const copy = other.prepared && !whilePrepared(other) ? copyOf(other) : undefined;
+      return copy !== undefined && copy.spellId === own.spellId && copy.list === own.list;
+    });
+  }
+  return spells;
+}
+
 function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: { attack: number; dc: number }): PcSpellView[] {
   let grantRights: ReturnType<typeof pcSpellRights> | undefined;
-  return build.spellSources.flatMap(source => {
+  return pcFollowPreparation(build.spellSources.flatMap(source => {
     const entry = build.classes.find(candidate => candidate.id === source.classId);
     const maxLevel = sourceSpellLevel(entry);
     const casting = entry && classCasting(entry);
@@ -227,11 +269,12 @@ function spellViews(build: PcBuild, play: PcPlayState, modifiers: Record<PcAbili
         dc: spell.dcOverride ?? source.dcOverride ?? (base === undefined ? undefined : 8 + base + items.dc),
       };
     });
-  });
+  }), build);
 }
 
 function deriveAttacks(
   attacks: PcAttack[], modifiers: Record<PcAbility, number>, proficiency: number, spells: PcSpellView[], cantripMultiplier: number,
+  attackBonus = 0,
 ): PcCalculatedSheet["attacks"] {
   return attacks.map(attack => {
     const roll = attack.roll;
@@ -246,7 +289,7 @@ function deriveAttacks(
         break;
       }
       case "attack":
-        rollValue = roll.override ?? (modifiers[roll.ability] + (roll.proficient ? proficiency : 0) + (roll.adjustment ?? 0));
+        rollValue = roll.override ?? (modifiers[roll.ability] + (roll.proficient ? proficiency : 0) + (roll.adjustment ?? 0) + attackBonus);
         break;
       case "save":
         rollValue = roll.override ?? (8 + modifiers[roll.ability] + proficiency + (roll.adjustment ?? 0));
@@ -308,17 +351,25 @@ export function calculatePcSheet(
   const effects = pcGrantedEffects(build);
   const bonus = pcHitPointBonus(build, build.classes, effects);
   const jack = pcJackOfAllTrades(build, effects);
-  const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank, granted?: number) =>
+  const attuned = items.filter(item => item.copy?.attuned).length;
+  const bonusesFor = (targets: readonly string[]) => pcNumberBonus(effects.bonuses ?? [], targets, { modifiers, proficiency, attuned });
+  const totalFor = (ability: PcAbility, old: string | undefined, bonuses: PcItemBonus[], input?: PcModifierInput, rank?: PcRank, granted?: number, owners?: PcNumberBonus) =>
     calculatePcModifier(ability, scores[ability], proficiency,
-      { totalOverride: old, ...input }, rank, bonuses, granted);
+      { totalOverride: old, ...input }, rank, bonuses, granted, owners);
   const skills = Object.fromEntries((Object.entries(PC_SKILL_ABILITIES) as [PcSkill, PcAbility][]).map(([key, ability]) => [
-    key, totalFor(ability, oldSkills.standard[key], checkBonuses, build.skills[key], jack ? "half" : "none"),
+    key, totalFor(ability, oldSkills.standard[key], checkBonuses, build.skills[key], jack ? "half" : "none",
+      undefined, bonusesFor(pcSkillTargets(ability, key))),
   ])) as PcCalculatedSheet["skills"];
+  // A swapped save moves the proficiency the character has (Strength of Mind): without one in `from`, nothing moves.
+  const swaps = (effects.saveSwaps ?? []).filter(({ from }) => build.saves[from]?.rank === "proficient");
   const saves = Object.fromEntries(ABILITY_KEYS.map(ability => [
-    ability, totalFor(ability, oldSaves.standard[ability], saveBonuses, build.saves[ability]),
+    ability, totalFor(ability, oldSaves.standard[ability], saveBonuses,
+      swaps.some(({ from }) => from === ability) ? { ...build.saves[ability], rank: "none" } : build.saves[ability],
+      swaps.some(({ to }) => to === ability) ? "proficient" : undefined, undefined, bonusesFor(pcSaveTargets(ability))),
   ])) as PcCalculatedSheet["saves"];
   const perception = skills.perception;
-  const passive = 10 + (typeof perception.total === "number" ? perception.total : perception.derived);
+  const passiveBonus = bonusesFor(PC_PASSIVE_PERCEPTION_TARGETS).bonuses.reduce((sum, entry) => sum + entry.amount, 0);
+  const passive = 10 + (typeof perception.total === "number" ? perception.total : perception.derived) + passiveBonus;
   const passiveOverride = build.passivePerceptionOverride === null
     ? undefined : build.passivePerceptionOverride ?? entity.passivePerception;
 
@@ -349,7 +400,7 @@ export function calculatePcSheet(
   }) : [];
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = {
-    attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
+    attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")) + (effects.attackBonus ?? 0), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
   };
   const spells = spellViews(build, play, modifiers, proficiency, itemCasting);
   const castingAbilities = [...build.classes.map(entry => classCasting(entry).ability), ...build.spellSources.filter(source => !pcIsSaveDcSource(build, source)).map(source => source.ability)]
@@ -363,33 +414,33 @@ export function calculatePcSheet(
       sourceId: source.id, maxLevel: sourceSpellLevel(entry),
       limit: preparationLimit(source, entry, modifiers),
       count: spells.filter(spell => spell.sourceId === source.id && (place ? place(spell) === "spell" : spell.level > 0)
-        && spell.prepared && spell.availability !== "alwaysPrepared").length,
+        && spell.prepared && spell.availability !== "alwaysPrepared" && !whilePrepared(spell)).length,
       cantripLimit: casting?.cantripLimit,
       ...(casting?.knowsSpells ? { known: true as const } : {}),
     };
   });
-  const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, context), pcCreatedSlots(build, play));
+  const ruled = effects.poolRules ? { ...build, pools: pcRuledPools(build, effects.poolRules) } : build;
+  const { pools, effectiveCasterLevel } = buildPools(ruled, pool => poolCapacity(pool, context), pcCreatedSlots(build, play));
   const poolViews = [...pools, ...itemSpellPools(itemSpells)].map(pool => {
     if (poolUnlimited(pool, context)) return { ...pool, spent: 0, current: pool.capacity, unlimited: true as const };
     const spent = pcPoolUsed(play.spent, pool);
     return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
   });
   const limit = pcAttunementLimit(build);
-  const used = items.filter(item => item.copy?.attuned).length;
   return {
     level, proficiency, derivedProficiency, abilities, skills, saves,
     customSkills: oldSkills.custom, customSaves: oldSaves.custom,
-    passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived, override: passiveOverride },
+    passivePerception: { total: passiveOverride ?? passive, derived: 10 + perception.derived + passiveBonus, override: passiveOverride },
     initiative: totalFor("dex", undefined, checkBonuses, build.initiative,
       effects.initiative.has("proficiency") ? "proficient" : jack === "skillsAndInitiative" ? "half" : "none",
-      effects.initiative.has("plusFive") ? 5 : 0),
+      effects.initiative.has("plusFive") ? 5 : 0, bonusesFor(PC_INITIATIVE_TARGETS)),
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
-    attacks: deriveAttacks([...build.attacks, ...unarmedAttacks], modifiers, proficiency, spells, cantripMultiplier),
-    suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules), modifiers, proficiency, spells, cantripMultiplier)
+    attacks: deriveAttacks([...withPactWeapon(build, items, itemModifiers, modifiers, effects.weaponRules, ownShield > 0), ...unarmedAttacks], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
+    suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
       .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
-    ...pcAttacksPerAction(build, items),
+    ...pcAttacksPerAction(build, items, hasPcPactRule(effects.weaponRules ?? new Set())),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
     speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, items, itemModifiers, ownShield > 0),
@@ -400,7 +451,7 @@ export function calculatePcSheet(
     optionalRecoveries: shortRestRecoveries(build, poolViews),
     copperValue: (Object.keys(PC_COIN_VALUES) as PcCoin[])
       .reduce((sum, coin) => sum + play.coins[coin] * PC_COIN_VALUES[coin], 0),
-    attunement: { limit, used, available: Math.max(0, limit - used) },
+    attunement: { limit, used: attuned, available: Math.max(0, limit - attuned) },
   };
 }
 
@@ -408,17 +459,19 @@ export function calculatePcSheet(
 
 /**
  * Server-owned on an accepted owner's `applied`: an effect its option grants. `effect.initiative=proficiency` or `=plusFive`,
- * `effect.jack=skills` or `=skillsAndInitiative`, and an accepted speed equal to the walking speed,
+ * `effect.jack=skills` or `=skillsAndInitiative`, a bonus to saves, checks, initiative or a passive score
+ * `effect.bonus=…` (`pcRollBonuses.ts`), and an accepted speed equal to the walking speed,
  * `effect.walking=fly` or `effect.walking=fly/noMediumOrHeavyArmor`. The sheet derives from the owners that remain, so
  * a removed owner takes its effect with it. A bonus to speeds is `effect.speedBonus=10:walk/noHeavyArmor` or
  * `effect.speedBonus=10:walk+climb+swim`;
+ * A bonus to every attack roll is `effect.attackBonus=2`; the highest counts.
  * a rule for the attacks of equipped weapons is `effect.weapon=<id>` (`PC_WEAPON_RULES`), once however many owners hold it;
  * an unarmed strike or natural attack is `effect.unarmed=<id>` (`PC_UNARMED_RULES`), whose die can follow the owner's class level. A speed of
  * a fixed distance is on the stat block, and `effect.fixedSpeed=fly:50/noMediumOrHeavyArmor` says which armor bars it. HP and speed bonuses stack across distinct catalog identities.
  * An effect one alternative of a group gives names it at the end (`pcBranchMarks.ts`).
  */
 export { PC_EFFECT_MARK };
-export const pcEffectMark = (effect: "initiative" | "jack" | "walking" | "hp" | "armor" | "armorBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "weapon" | "unarmed", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
+export const pcEffectMark = (effect: "initiative" | "jack" | "bonus" | "walking" | "hp" | "armor" | "armorBonus" | "attackBonus" | "mediumArmorDexterity" | "size" | "fixedSpeed" | "speedBonus" | "saveSwap" | "weapon" | "unarmed" | "poolRule", value: string): string => `${PC_EFFECT_MARK}${effect}=${value}`;
 export const pcWalkingMark = ({ mode, restriction, branch }: PcWalkingSpeed): string =>
   pcBranchedMark(pcEffectMark("walking", restriction ? `${mode}/${restriction}` : mode), branch);
 export const pcSpeedBonusMark = ({ amount, modes, when }: PcSpeedBonus): string =>
@@ -442,10 +495,15 @@ export interface PcGrantedEffects extends PcVitalEffects {
   jack: Set<"skills" | "skillsAndInitiative">;
   walking: PcWalkingSpeed[];
   speedBonus?: PcSpeedBonus[];
+  attackBonus?: number;
+  saveSwaps?: { from: PcAbility; to: PcAbility }[];
   fixedSpeeds?: PcFixedSpeed[];
   weaponRules?: Set<PcWeaponRule>;
   /** Each with the highest level of a class that gives it, 0 where none does. */
   unarmedRules?: Map<PcUnarmedRule, number>;
+  bonuses?: PcHeldBonus[];
+  /** Changes a held option makes to a counter. */
+  poolRules?: PcHeldPoolRule[];
 }
 
 function fixedSpeed(value: string): PcFixedSpeed | undefined {
@@ -473,16 +531,30 @@ export function pcGrantedEffects(build: PcBuild): PcGrantedEffects {
   const effects: PcGrantedEffects = { initiative: new Set(), jack: new Set(), walking: [], ...pcVitalEffects(build, owners) };
   const walking = new Map<string, PcWalkingSpeed>();
   const sped = new Set<ReturnType<typeof pcEffectIdentity>>();
-  for (const { origin, classId, mark } of owners.flatMap(({ origin, classId }) => (origin.applied ?? []).map(mark => ({ origin, classId, mark: pcPlainMark(mark) })))) {
+  for (const { origin, classId, choices, mark } of owners.flatMap(({ origin, classId, choices }) => (origin.applied ?? []).map(mark => ({ origin, classId, choices, mark: pcPlainMark(mark) })))) {
     if (!mark.startsWith(PC_EFFECT_MARK)) continue;
     const [effect, value = ""] = mark.slice(PC_EFFECT_MARK.length).split("=", 2);
     if (effect === "initiative" && (value === "proficiency" || value === "plusFive")) effects.initiative.add(value);
     else if (effect === "jack" && (value === "skills" || value === "skillsAndInitiative")) effects.jack.add(value);
+    else if (effect === "bonus") {
+      const bonus = pcHeldBonus(mark, origin.name, choices);
+      if (bonus) (effects.bonuses ??= []).push(bonus);
+    }
+    else if (effect === "poolRule") {
+      const held = pcHeldPoolRule(mark, choices);
+      if (held) (effects.poolRules ??= []).push(held);
+    }
+    else if (effect === "attackBonus") {
+      if (/^[1-9]\d?$/.test(value)) effects.attackBonus = Math.max(effects.attackBonus ?? 0, Number(value));
+    }
     else if (effect === "speedBonus") {
       const bonus = speedBonus(value);
       if (!bonus || sped.has(pcEffectIdentity(origin))) continue;
       (effects.speedBonus ??= []).push(bonus);
       sped.add(pcEffectIdentity(origin));
+    } else if (effect === "saveSwap") {
+      const [from, to] = value.split(":").map(part => ABILITY_KEYS.find(key => key === part));
+      if (from && to) (effects.saveSwaps ??= []).push({ from, to });
     } else if (effect === "fixedSpeed") {
       const speed = fixedSpeed(value);
       if (speed) (effects.fixedSpeeds ??= []).push(speed);
@@ -777,15 +849,20 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
 }
 
 /**
- * On a species, the counter a replaced grant left (`resting.<grantId>=<poolId>`, ids as in `replaced.`): its spent uses stay
- * in play under that ID until a long rest, so the grant comes back with the uses it had (D4).
+ * The counter a replaced grant or a changed answer left (`resting.<grantId>=<poolId>`, on a species ids as in `replaced.`,
+ * on any owner `pcOptionResource`): its spent uses stay in play under that ID until a long rest, so it comes back with the
+ * uses it had (D4).
  */
 export const PC_RESTING_MARK = "resting.";
 export const pcRestingMark = (grantId: string, poolId: PcPoolId): string => `${PC_RESTING_MARK}${grantId}=${poolId}`;
 
-/** The counters a build's species left with a replaced grant. */
-export const pcRestingPools = (build: Pick<PcBuild, "species"> | null): { mark: string; grantId: string; poolId: PcPoolId }[] =>
-  (build?.species?.applied ?? []).flatMap(mark => {
+/** The grant ID of an option's own counter. */
+export const pcOptionResource = (optionId: number, resourceKey: string): string => `option-${optionId}-${resourceKey}`;
+
+/** The counters a build set aside with a replaced grant or a changed answer. */
+export const pcRestingPools = (build: Pick<PcBuild, "species" | "features" | "classes" | "background"> | null): { mark: string; grantId: string; poolId: PcPoolId }[] =>
+  (build ? [build.species, build.background, ...build.classes.flatMap(entry => [entry.origin, entry.subclass]), ...build.features.map(feature => feature.source)] : [])
+    .flatMap(origin => origin?.applied ?? []).flatMap(mark => {
     const at = mark.indexOf("=");
     return mark.startsWith(PC_RESTING_MARK) && at > 0
       ? [{ mark, grantId: mark.slice(PC_RESTING_MARK.length, at), poolId: mark.slice(at + 1) as PcPoolId }] : [];

@@ -1,5 +1,6 @@
 import React from "react";
 import styles from "./DeathSaveTracker.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 const PIPS = [1, 2, 3] as const;
 
@@ -21,6 +22,7 @@ type PipGroupProps = {
 };
 
 const PipGroup: React.FC<PipGroupProps> = ({ kind, entityName, count, onSet }) => {
+  const held = useBoardHeld();
   const noun = kind === "success" ? "successes" : "failures";
   return (
     <span
@@ -40,6 +42,7 @@ const PipGroup: React.FC<PipGroupProps> = ({ kind, entityName, count, onSet }) =
             key={pip}
             type="button"
             className={className}
+            disabled={held}
             aria-pressed={filled}
             aria-label={`Set ${noun} to ${next}`}
             title={`Set ${noun} to ${next}`}
@@ -52,8 +55,9 @@ const PipGroup: React.FC<PipGroupProps> = ({ kind, entityName, count, onSet }) =
 };
 
 /** Three success and three failure pips. Clicking sets the count directly. */
-export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, successes, failures, onChange, compact }) => (
-  <div className={`${styles.tracker}${compact ? ` ${styles.compact}` : ""}`}>
+export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, successes, failures, onChange, compact }) => {
+  const held = useBoardHeld();
+  return <div className={`${styles.tracker}${compact ? ` ${styles.compact}` : ""}`}>
     <span className={styles.trackerLabel}>Death saves</span>
     <PipGroup
       kind="success"
@@ -71,6 +75,7 @@ export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, 
       <button
         type="button"
         className={styles.clearButton}
+        disabled={held}
         onClick={() => onChange(0, 0)}
         aria-label={`Clear ${entityName} death saves`}
         title="Clear death saves"
@@ -78,5 +83,5 @@ export const DeathSaveTracker: React.FC<DeathSaveTrackerProps> = ({ entityName, 
         Clear
       </button>
     )}
-  </div>
-);
+  </div>;
+};

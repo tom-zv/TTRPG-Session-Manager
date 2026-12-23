@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { usePcCatalogAdapter, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { OptionPreview } from "../OptionLibrary.js";
-import { fitsFamilyChoice, type FamilyChoice } from "./fits.js";
+import { fitsFamilyChoice, TAKEN_WORDS, type FamilyChoice } from "./fits.js";
 import { linkedOptions, type Pick } from "./draft.js";
 import { ToggleChips } from "./ChipChooser.js";
 import { PickList, type PickRow } from "./PickList.js";
@@ -99,13 +99,14 @@ export function OptionChooser({ definition, eligibility, picks, onChange, disabl
     // A held pick from another printing of a listed name says its book, so the two can be told apart.
     const shown = match ?? (matches.some(row => row.name === pick.label) ? held?.data?.rows.find(row => row.id === id) : undefined);
     const unmet = id !== undefined && !!(eligible?.data?.unmetIds.includes(id) || held?.data?.unmetIds.includes(id));
+    const taken = id !== undefined && !!(eligible?.data?.takenIds?.includes(id) || held?.data?.takenIds?.includes(id));
     const group = id === undefined || !match ? "Chosen" : grouped.get(id) ?? "Other";
     return {
       pick,
       name: pick.label,
       group: group === "Chosen" || group === "Other" ? group : familyName(group),
       groupOrder: group === "Chosen" ? "" : group === leading ? " " : familyName(group),
-      facts: shown || unmet ? <>{shown && <span>{shown.source}</span>}{unmet && <span>{UNMET}</span>}</> : undefined,
+      facts: shown || taken || unmet ? <>{shown && <span>{shown.source}</span>}{taken && <span>{TAKEN_WORDS}</span>}{unmet && <span>{UNMET}</span>}</> : undefined,
       detail: id === undefined ? undefined : () => <OptionDetail id={id} unmet={unmet} />,
     };
   });

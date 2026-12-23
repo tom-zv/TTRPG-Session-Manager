@@ -1,0 +1,227 @@
+import type { PcCatalogDice, PcCatalogFeatureValue, PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility } from "shared/DTO/pcSheets/types.js";
+
+/**
+ * The dice, save DCs and attack bonuses the books print on a feature, reviewed per record. A plain die by class level is
+ * `featureDice`; everything with a count or an addend of its own, a label, a character level or a DC is `featureValues`.
+ * A later improvement is a step of the first feature's table, never a second value. A lineage prints its species' traits
+ * again, so it takes its species' entry.
+ */
+
+type Faces = PcCatalogDice["faces"];
+/** Level and number of dice from that level on. */
+type Steps = Array<[level: number, count: number]>;
+type ValueExtras = Omit<Extract<PcCatalogFeatureValue, { kind: "dice" }>, "kind" | "by" | "steps">;
+
+const dice = (by: "classLevel" | "characterLevel", faces: Faces, steps: Steps, extras: ValueExtras = {}): PcCatalogFeatureValue =>
+  ({ kind: "dice", by, steps: steps.map(([level, count]) => ({ level, count, faces })), ...extras });
+const byClass = (faces: Faces, steps: Steps, extras?: ValueExtras) => dice("classLevel", faces, steps, extras);
+const byCharacter = (faces: Faces, steps: Steps, extras?: ValueExtras) => dice("characterLevel", faces, steps, extras);
+
+const dc = (abilities: PcAbility[], label?: string, from?: number): PcCatalogFeatureValue =>
+  ({ kind: "dc", abilities, ...(label ? { label } : {}), ...(from ? { from } : {}) });
+const attack = (abilities: PcAbility[], label?: string): PcCatalogFeatureValue => ({ kind: "attack", abilities, ...(label ? { label } : {}) });
+
+/** A DC by the ability that feat's own increase was answered with. */
+const increased = (feat: string, abilities: PcAbility[]): PcCatalogFeatureValue => ({ kind: "dc", abilities, answeredBy: feat });
+
+/** A class-level table from level one. The entries below the first step are filler the reader never shows. */
+function table(...steps: Array<[level: number, count: number, faces: Faces]>): PcCatalogDice[] {
+  return Array.from({ length: steps[steps.length - 1][0] }, (_, index) => {
+    const [, count, faces] = steps.filter(([level]) => level <= index + 1).at(-1) ?? steps[0];
+    return { count, faces };
+  });
+}
+
+const BARDIC_DIE = table([1, 1, 6], [5, 1, 8], [10, 1, 10], [15, 1, 12]);
+// TCE pp. 42 and 63: the size alone follows the level. The number of dice is twice the Proficiency Bonus, on the counter.
+const PSI_DIE = table([3, 1, 6], [5, 1, 8], [11, 1, 10], [17, 1, 12]);
+// Half the Sneak Attack dice for the Rogue level, rounded up.
+const WAILS = table([3, 1, 6], [5, 2, 6], [9, 3, 6], [13, 4, 6], [17, 5, 6]);
+// Arcane Jolt; Improved Defender (15) doubles it.
+const JOLT = table([9, 2, 6], [15, 4, 6]);
+
+const DICE_TABLES: Readonly<Record<string, PcCatalogDice[]>> = {
+  "subclassFeature:arcane jolt|artificer|efa|battle smith|efa|9|efa": JOLT,
+  "subclassFeature:arcane jolt|artificer|tce|battle smith|tce|9|tce": JOLT,
+  "subclassFeature:warrior of the gods|barbarian|xphb|zealot|xphb|3|xphb": table([3, 1, 12]),
+  "classFeature:bardic inspiration|bard|phb|1|phb": BARDIC_DIE,
+  "classFeature:bardic inspiration|bard|xphb|1|xphb": BARDIC_DIE,
+  "subclassFeature:spirits from beyond|bard|xphb|spirits|rhw|3|rhw": BARDIC_DIE,
+  "subclassFeature:tales from beyond|bard|phb|spirits|vrgr|3|vrgr": BARDIC_DIE,
+  "subclassFeature:psychic blades|bard|phb|whispers|xge|3|xge": table([3, 2, 6], [5, 3, 6], [10, 5, 6], [15, 8, 6]),
+  "classFeature:song of rest (d6)|bard|phb|2|phb": table([2, 1, 6], [9, 1, 8], [13, 1, 10], [17, 1, 12]),
+  // XPHB pp. 71 and 81, raised to 2d8 by Improved Blessed Strikes (14) and Improved Elemental Fury (15).
+  "classFeature:divine strike|cleric|xphb|7|xphb": table([7, 1, 8], [14, 2, 8]),
+  "classFeature:primal strike|druid|xphb|7|xphb": table([7, 1, 8], [15, 2, 8]),
+  // XPHB p. 158 (Foe Slayer): the Hunter's Mark die, which a WoW Demon Hunter takes too.
+  "classFeature:foe slayer|ranger|xphb|20|xphb": table([20, 1, 10]),
+  "subclassFeature:land's aid|druid|xphb|land|xphb|3|xphb": table([3, 2, 6], [10, 3, 6], [14, 4, 6]),
+  "subclassFeature:halo of spores|druid|phb|spores|tce|2|tce": table([2, 1, 4], [6, 1, 6], [10, 1, 8], [14, 1, 10]),
+  "subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce": PSI_DIE,
+  "subclassFeature:psionic power|rogue|phb|soulknife|tce|3|tce": PSI_DIE,
+  "subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au": table([3, 1, 6], [10, 1, 8], [15, 1, 10], [18, 1, 12]),
+  "subclassFeature:wails from the grave|rogue|xphb|phantom|rhw|3|rhw": WAILS,
+  "subclassFeature:wails from the grave|rogue|phb|phantom|tce|3|tce": WAILS,
+  "classFeature:inspiring help|expert sidekick|tce|11|tce": table([11, 1, 6], [20, 2, 6]),
+};
+
+const plusLevel = (level: number) => [byClass(10, [[level, 1]], { plus: "classLevel" })];
+const starForm = (level: number) => [byClass(8, [[level, 1], [10, 2]], { plus: "wis" })];
+const breath = (faces: Faces, steps: Steps) => [byCharacter(faces, steps, { label: "Breath Weapon" }), dc(["con"], "Breath Weapon")];
+const dragonBreath = breath(10, [[1, 1], [5, 2], [11, 3], [17, 4]]);
+// MPMM p. 7 and XPHB p. 186: Healing Hands, and Necrotic Shroud from level 3. An MPMM Aasimar chooses one revelation, a
+// lineage, so only that lineage holds its save; an XPHB Aasimar chooses at each use.
+const healingHands = byCharacter(4, [[1, 1]], { label: "Healing Hands", count: "proficiency" });
+const necroticShroud = dc(["cha"], "Necrotic Shroud", 3);
+const horns = [dc(["str"], "Hammering Horns")];
+const stone = [byCharacter(12, [[1, 1]], { label: "Stone's Endurance", plus: "con" })];
+// PHB p. 168 and TCE p. 41: the one die and the maneuvers' DC.
+const oneManeuver = [byCharacter(6, [[1, 1]], { label: "Superiority die" }), dc(["str", "dex"], "Maneuver")];
+const combatSuperiority = [dc(["str", "dex"], "Maneuver")];
+
+/** EFA pp. 41-45: each Mark's d4, which its Greater Mark makes a d6. */
+const MARKS: ReadonlyArray<[mark: string, greater: string, trait: string]> = [
+  ["aberrant dragonmark", "greater aberrant mark", "Aberrant Fortitude"],
+  ...([["detection", "Deductive Intuition"], ["finding", "Hunter's Intuition"], ["handling", "Wild Intuition"], ["healing", "Medical Intuition"],
+    ["hospitality", "Ever Hospitable"], ["making", "Artisan's Intuition"], ["passage", "Intuitive Motion"], ["scribing", "Gifted Scribe"],
+    ["sentinel", "Sentinel's Intuition"], ["shadow", "Cunning Intuition"], ["storm", "Windwright's Intuition"], ["warding", "Warder's Intuition"],
+  ] as const).map(([name, trait]): [string, string, string] => [`mark of ${name}`, `greater mark of ${name}`, trait]),
+];
+
+const VALUES: Readonly<Record<string, PcCatalogFeatureValue[]>> = {
+  "subclassFeature:experimental elixir|artificer|efa|alchemist|efa|3|efa": [
+    byClass(8, [[3, 2], [9, 3], [15, 4]], { label: "Healing elixir", plus: "int" })],
+  "subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce": [byClass(4, [[3, 2]], { label: "Healing elixir", plus: "int" })],
+  "subclassFeature:reanimator's skill set|artificer|efa|reanimator|rhw|3|rhw": [byClass(4, [[3, 2], [11, 3], [17, 4]], { label: "Jolt to Life" })],
+  "subclassFeature:intimidating presence|barbarian|xphb|berserker|xphb|14|xphb": [dc(["str"])],
+  "subclassFeature:intimidating presence|barbarian|phb|berserker|phb|10|phb": [dc(["cha"])],
+  "subclassFeature:storm aura|barbarian|phb|storm herald|xge|3|xge": [dc(["con"])],
+  "subclassFeature:infectious fury|barbarian|phb|beast|tce|10|tce": [dc(["con"])],
+  "subclassFeature:wild surge|barbarian|phb|wild magic|tce|3|tce": [dc(["con"])],
+  "subclassFeature:mighty impel|barbarian|phb|giant|bgg|10|bgg": [dc(["str"])],
+  "subclassFeature:branches of the tree|barbarian|xphb|world tree|xphb|6|xphb": [dc(["str"])],
+  "subclassFeature:raging elements|barbarian|xphb|elements|wow|3|wow": [dc(["con"], "Raging Elements"), attack(["con"], "Icefury")],
+  // FTD p. 13: two rolls of the Martial Arts die, three from level 11. The PHB and the XPHB Monk both take it.
+  "subclassFeature:breath of the dragon|monk|phb|ascendant dragon|ftd|3|ftd": [
+    { kind: "dice", by: "classLevel", facesFrom: "martialArts", steps: [{ level: 3, count: 2 }, { level: 11, count: 3 }] }],
+  "classFeature:divine spark|cleric|xphb|2|xphb": [byClass(8, [[2, 1], [7, 2], [13, 3], [18, 4]], { plus: "wis" })],
+  "classFeature:death coil|death knight|wow|1|wow": [byClass(8, [[1, 1]], { count: "cha" })],
+  // Soul Shatter (15) raises Soul Cleave.
+  "subclassFeature:soul cleave|demon hunter|wow|demon hunter|wow|3|wow": [byClass(12, [[3, 1], [15, 2]], { plus: "wis" })],
+  "classFeature:sear undead|cleric|xphb|5|xphb": [byClass(8, [[5, 1]], { count: "wis" })],
+  "subclassFeature:wrath of the sea|druid|xphb|sea|xphb|3|xphb": [byClass(6, [[3, 1]], { count: "wis" })],
+  "subclassFeature:archer|druid|xphb|stars|xphb|3|xphb": starForm(3),
+  "subclassFeature:chalice|druid|xphb|stars|xphb|3|xphb": starForm(3),
+  "subclassFeature:archer|druid|phb|stars|tce|2|tce": starForm(2),
+  "subclassFeature:chalice|druid|phb|stars|tce|2|tce": starForm(2),
+  "classFeature:second wind|fighter|xphb|1|xphb": plusLevel(1),
+  "classFeature:second wind|fighter|phb|1|phb": plusLevel(1),
+  "classFeature:second wind|warrior sidekick|tce|2|tce": plusLevel(2),
+  "subclassFeature:combat superiority|fighter|xphb|battle master|xphb|3|xphb": combatSuperiority,
+  "subclassFeature:combat superiority|fighter|phb|battle master|phb|3|phb": combatSuperiority,
+  "subclassFeature:telekinetic thrust|fighter|xphb|psi warrior|xphb|7|xphb": [dc(["int"])],
+  "subclassFeature:telekinetic thrust|fighter|phb|psi warrior|tce|7|tce": [dc(["int"])],
+  "subclassFeature:rune carver|fighter|phb|rune knight|tce|3|tce": [dc(["con"])],
+  "subclassFeature:ferocious charger|fighter|phb|cavalier|xge|15|xge": [dc(["str"])],
+  "subclassFeature:arcane shot|fighter|xphb|arcane archer|au|3|au": [dc(["int"], "Arcane Shot")],
+  "subclassFeature:arcane shot|fighter|phb|arcane archer|xge|3|xge": [dc(["int"])],
+  // UATheMysticClass p. 1: the disciplines' DC and attack, and the psi limit column of the class.
+  "classFeature:psionics|mystic|uathemysticclass|1|uathemysticclass": [
+    dc(["int"], "Discipline"), attack(["int"], "Discipline"),
+    { kind: "number", label: "Psi limit", by: "classLevel",
+      steps: [{ level: 1, value: 2 }, { level: 3, value: 3 }, { level: 5, value: 5 }, { level: 7, value: 6 }, { level: 9, value: 7 }] },
+  ],
+  "species:aasimar|xphb": [healingHands, necroticShroud],
+  "species:aasimar|mpmm": [healingHands],
+  "lineage:aasimar; necrotic shroud|aasimar|mpmm|mpmm": [healingHands, necroticShroud],
+  "species:dragonborn|xphb": dragonBreath,
+  "species:dragonborn (chromatic)|ftd": dragonBreath,
+  "species:dragonborn (gem)|ftd": dragonBreath,
+  "species:dragonborn (metallic)|ftd": dragonBreath,
+  "species:dragonborn|phb": breath(6, [[1, 2], [6, 3], [11, 4], [16, 5]]),
+  "species:earthen|wow": [byCharacter(10, [[1, 1], [5, 2], [11, 3], [17, 4]], { label: "Azerite Surge" }), dc(["con"], "Azerite Surge")],
+  "species:forsaken|wow": [byCharacter(4, [[1, 1]], { label: "Touch of the Grave", count: "proficiency" })],
+  "species:hadozee|aag": [byCharacter(6, [[1, 1]], { label: "Hadozee Dodge", plus: "proficiency" })],
+  "species:goliath|mpmm": stone,
+  "species:goliath|vgm": stone,
+  "species:kenku|mpmm": [dc(["cha"], "Mimicry")],
+  "species:leonin|mot": [dc(["con"], "Daunting Roar")],
+  "species:lupin|rhw": [dc(["con"], "Howl")],
+  "species:minotaur|mpmm": horns,
+  "species:minotaur|ggr": horns,
+  "species:minotaur|mot": horns,
+  "species:naga|psa": [dc(["con"], "Bite"), dc(["str"], "Constrict")],
+  // MTF p. 61: from level 3.
+  "lineage:eladrin|elf|phb|mtf": [dc(["cha"], "Fey Step", 3)],
+  "feat:agent of order|sato": [{ kind: "dc", abilities: ["int", "wis", "cha"], answeredBy: "Scion of the Outer Planes" }],
+  "feat:boon of energy resistance|xphb": [
+    byCharacter(12, [[1, 2]], { label: "Energy Redirection", plus: "con" }), dc(["con"], "Energy Redirection")],
+  "feat:dragon fear|xge": [dc(["cha"])],
+  "classFeature:monk's focus|monk|xphb|2|xphb": [dc(["wis"])],
+  "classFeature:ki|monk|phb|2|phb": [dc(["wis"])],
+  "subclassFeature:tranquility|monk|phb|open hand|phb|11|phb": [dc(["wis"])],
+  "subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow": [dc(["wis"])],
+  "classFeature:cunning strike|rogue|xphb|5|xphb": [dc(["dex"])],
+  "subclassFeature:death strike|rogue|xphb|assassin|xphb|17|xphb": [dc(["dex"])],
+  "subclassFeature:death strike|rogue|phb|assassin|phb|17|phb": [dc(["dex"])],
+  "subclassFeature:rend mind|rogue|xphb|soulknife|xphb|17|xphb": [dc(["dex"])],
+  "subclassFeature:rend mind|rogue|phb|soulknife|tce|17|tce": [dc(["dex"])],
+  "subclassFeature:elk|barbarian|phb|totem warrior|phb|14|scag": [dc(["str"])],
+  "subclassFeature:arcane shot options|fighter|phb|arcane archer|xge|3|xge": [dc(["int"])],
+  "feat:actor|xphb": [dc(["cha"])],
+  "feat:boon of terror|frhof": [dc(["cha"])],
+  "feat:cult of the dragon initiate|frhof": [dc(["wis"])],
+  "feat:shield master|xphb": [dc(["str"])],
+  "feat:strike of the giants|bgg": [dc(["str", "con"])],
+  "feat:strike of the giants; cloud|bgg": [dc(["str", "con"])],
+  "feat:strike of the giants; frost|bgg": [dc(["str", "con"])],
+  "feat:strike of the giants; hill|bgg": [dc(["str", "con"])],
+  "feat:strike of the giants; stone|bgg": [dc(["str", "con"])],
+  "feat:strike of the giants; storm|bgg": [dc(["str", "con"])],
+  // The ability this feat increased, as answered on the feat itself.
+  "feat:ember of the fire giant|bgg": [increased("Ember of the Fire Giant", ["str", "con", "wis"])],
+  "feat:fairy trickster|frhof": [increased("Fairy Trickster", ["dex", "cha"])],
+  "feat:fury of the frost giant|bgg": [increased("Fury of the Frost Giant", ["str", "con", "wis"])],
+  // FRHoF p. 39: the level of the slot the wish is cast with, and the raised ability's save DC.
+  "feat:genie magic|frhof": [
+    { kind: "number", label: "Wish Magic spell level", by: "characterLevel",
+      steps: [{ level: 1, value: 1 }, { level: 11, value: 2 }, { level: 17, value: 3 }] },
+    increased("Genie Magic", ["int", "wis", "cha"]),
+  ],
+  "feat:gift of the gem dragon|ftd": [increased("Gift of the Gem Dragon", ["int", "wis", "cha"])],
+  "feat:keenness of the stone giant|bgg": [increased("Keenness of the Stone Giant", ["str", "con", "wis"])],
+  "feat:knight of the sword|dsotdq": [increased("Knight of the Sword", ["int", "wis", "cha"])],
+  "feat:mythal touched|frhof": [increased("Mythal Touched", ["int", "wis", "cha"])],
+  "feat:poisoner|xphb": [increased("Poisoner", ["dex", "int"])],
+  "feat:soul of the storm giant|bgg": [increased("Soul of the Storm Giant", ["str", "wis", "cha"])],
+  "feat:telekinetic|xphb": [increased("Telekinetic", ["int", "wis", "cha"])],
+  "feat:telekinetic|tce": [increased("Telekinetic", ["int", "wis", "cha"])],
+  // AU: the familiar's ability is the one Familiar Friend was answered with.
+  "feat:elemental familiar|au": [{ kind: "dc", abilities: ["int", "wis", "cha"], answeredBy: "Familiar Friend" }],
+  // VGM p. 105: from level 3.
+  "lineage:fallen|aasimar|vgm|vgm": [necroticShroud],
+  "feat:martial adept|phb": oneManeuver,
+  "optionalFeature:superior technique|tce": oneManeuver,
+  ...Object.fromEntries(MARKS.flatMap(([mark, greater, trait]): [string, PcCatalogFeatureValue[]][] => [
+    [`feat:${mark}|efa`, [byCharacter(4, [[1, 1]], { label: trait })]],
+    // EFA p. 43: Greater Mark of Handling prints a save of its own.
+    [`feat:${greater}|efa`, [byCharacter(6, [[1, 1]], { label: trait, upgrade: true }), ...greater === "greater mark of handling" ? [dc(["wis"])] : []]],
+  ])),
+};
+
+/** The record a lineage's traits are reviewed under: its own entry, else its species'. */
+function reviewedKey(key: string): string {
+  if (Object.hasOwn(VALUES, key) || !key.startsWith("lineage:")) return key;
+  const [, species, source] = key.split("|");
+  return `species:${species}|${source}`;
+}
+
+export function featureValueGrants(key: string, metadata: PcCatalogMetadata): void {
+  if (Object.hasOwn(DICE_TABLES, key)) metadata.featureDice = DICE_TABLES[key].map(entry => ({ ...entry }));
+  const reviewed = reviewedKey(key);
+  if (Object.hasOwn(VALUES, reviewed)) metadata.featureValues = structuredClone(VALUES[reviewed]);
+}
+
+/** Every reviewed record, for the test that each still exists. */
+export const FEATURE_VALUE_KEYS: readonly string[] = [...new Set([...Object.keys(DICE_TABLES), ...Object.keys(VALUES)])];

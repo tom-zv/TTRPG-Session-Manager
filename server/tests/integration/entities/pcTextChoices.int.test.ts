@@ -278,7 +278,9 @@ describe.skipIf(!existsSync(join(pinnedData, 'feats.json')))('choices the books 
   test('a favored enemy, terrain and damage type is saved by name, with a typed pair of races, and may be repeated', async () => {
     const { add, change, steady, option, level, undo, byKey, save } = await world({ feats: only('feats.json', 'feat', 'Elemental Adept|XPHB'), classFile: pinnedClasses(['ranger', 'PHB', 'Hunter|PHB']) });
     const HUNTER = ['class:ranger|phb', 'subclass:hunter|ranger|phb|phb'] as const;
-    const five = await level(5, ...HUNTER, { 'Favored Enemy': [branch('favored-enemy', 'dragons', 'Dragons')], 'Natural Explorer': [branch('favored-terrain', 'coast', 'Coast')] });
+    // TCE prints a replacement for each, so the class asks which of the two the character has.
+    const KEPT = [branch('replaces-favored-enemy', 'printed', 'Favored Enemy'), branch('replaces-natural-explorer', 'printed', 'Natural Explorer')];
+    const five = await level(5, ...HUNTER, { Ranger: KEPT, 'Favored Enemy': [branch('favored-enemy', 'dragons', 'Dragons')], 'Natural Explorer': [branch('favored-terrain', 'coast', 'Coast')] });
     expect([named(five, 'Favored Enemy').choices, named(five, 'Natural Explorer').choices])
       .toEqual([[branch('favored-enemy', 'dragons', 'Dragons')], [branch('favored-terrain', 'coast', 'Coast')]]);
     const RACES = { key: 'favored-enemy-two-humanoid-races', selections: [{ key: 'gnolls-and-orcs', label: 'Gnolls and orcs' }] };

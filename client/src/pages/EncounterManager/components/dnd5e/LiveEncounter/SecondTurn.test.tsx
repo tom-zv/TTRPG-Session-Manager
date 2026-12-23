@@ -477,24 +477,30 @@ test("removing a second turn says that a main turn still to come acts this round
   expect(editor().getByText(/^The main turn of Warden is still ahead: it acts at 5 this round\./)).toBeVisible();
 });
 
-test("a Restore goes out on the board its timing was read from, and a refusal keeps the HP beside the new timing", async () => {
+test("a Restore goes out on the board its timing was read from, and a refusal keeps the HP but waits for a look at the new timing", async () => {
   const snapshot = fight();
   DnD5eEventProcessor.applyEvent(snapshot, { type: "moveToGrave", values: { targetId: 0 } });
   const { user, refuse, accept } = board(snapshot);
   await user.click(await screen.findByRole("button", { name: /in the grave$/ }));
-  await user.click(await screen.findByRole("button", { name: "Restore Warden to initiative" }));
-  const form = () => within(screen.getByRole("form", { name: "Restore Warden to initiative" }));
-  await user.clear(form().getByLabelText("Warden HP on restore"));
-  await user.type(form().getByLabelText("Warden HP on restore"), "7");
-  expect(form().getByText("First turn at 12 this round")).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "Restore Warden" }));
+  const grave = () => within(screen.getByRole("region", { name: "Grave" }));
+  const hp = () => grave().getByRole("textbox", { name: "Return at" });
+  const submit = () => grave().getByRole("button", { name: "Return to initiative" });
+  await user.clear(hp());
+  await user.type(hp(), "7");
+  expect(grave().getByText("First turn at 12 this round")).toBeVisible();
   refuse();
-  await user.click(form().getByRole("button", { name: "Restore" }));
+  await user.click(submit());
   expect(sent()).toEqual([{ targetId: 0, hp: 7, expectedVersion: 0 }]);
-  expect(await form().findByRole("alert")).toHaveTextContent(/Nothing was restored/);
+  expect(await grave().findByText(/Nothing was restored/)).toBeVisible();
   deliver(1, { type: "nextTurn", values: {} });
-  expect(await form().findByText("First turn at 22 next round")).toBeVisible();
-  expect(form().getByLabelText("Warden HP on restore")).toHaveValue("7");
   accept();
-  await user.click(form().getByRole("button", { name: "Restore" }));
-  expect(sent().at(-1)).toEqual({ targetId: 0, hp: 7, expectedVersion: 1 });
+  // The timing on screen is still the one the GM decided on, so it cannot go out for another board.
+  expect(grave().getByText("First turn at 12 this round")).toBeVisible();
+  expect(submit()).toBeDisabled();
+  await user.click(grave().getByRole("button", { name: "Use current board" }));
+  expect(grave().getByText("First turn at 22 next round")).toBeVisible();
+  expect(hp()).toHaveValue("7");
+  await user.click(submit());
+  expect(sent().slice(1)).toEqual([{ targetId: 0, hp: 7, expectedVersion: 1 }]);
 });

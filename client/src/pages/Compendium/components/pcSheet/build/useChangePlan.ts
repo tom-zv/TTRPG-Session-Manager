@@ -12,19 +12,12 @@ import { pcAcquiredTrim, pcPlanUnprepared, pcWithoutReleasedTraining, resolveCha
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
-import { changedAcquisitions, NO_ANSWERS, type AcquireAnswers, type AcquireItem } from "../features/acquireDraft.js";
+import { changeAcquisitions, NO_ANSWERS, type AcquireAnswers } from "../features/acquireDraft.js";
 import { fitsFamilyChoice } from "../features/choosers/fits.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
 import { heldItems, type AnsweredChoice } from "./buildStatus.js";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
-
-/** A moved level acquires only its new class level. A replacement takes the whole option anew, even the same background. */
-function additions(sheet: PcSheet, plan: PcChangePlan, change: PcChange): AcquireItem[] {
-  if (change.kind === "class") return changedAcquisitions(sheet.build, plan.build);
-  if (change.kind === "removeLevels" || change.to?.catalogId === undefined) return [];
-  return [{ optionId: change.to.catalogId, ...(change.kind === "subclass" ? { classId: change.classId } : {}) }];
-}
 
 /** Report the old names, after checking which ids really are gone from the saved sheet or kept there unprepared (Q69). */
 export function droppedNames(before: PcSheet, after: PcSheet, drops: PcChangePlan["drops"]) {
@@ -50,7 +43,7 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
   }, [sheet.build, replacementId]);
   const details = (catalog?.useDetails ?? noDetails)(ids);
   const planned = useMemo(() => change ? resolveChangePlan(sheet, change, details.options) : undefined, [change, sheet, details.options]);
-  const items = change && planned ? additions(sheet, planned, change) : [];
+  const items = change && planned ? changeAcquisitions(sheet, planned, change, details.options) : [];
   // What the save releases of the plan's build before it acquires anything, a stored answer the option no longer asks included.
   const released = useReleasedIncreases(sheet, { build: planned?.build ?? sheet.build, sent: planned?.entity.abilityScores });
   const base = {

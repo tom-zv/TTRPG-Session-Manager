@@ -1,7 +1,7 @@
 import React from "react";
 import { BsPinAngle, BsPinAngleFill } from "react-icons/bs";
 import { FiCheckSquare, FiEdit2, FiEye, FiEyeOff, FiPlusCircle, FiRepeat, FiSquare, FiTrash2 } from "react-icons/fi";
-import { GiTombstone } from "react-icons/gi";
+import { GraveIcon } from "../toolIcons.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import { EffectBoard } from "../Effects/useEffectPicker.js";
@@ -11,6 +11,9 @@ import { RowTray, RowTrayHeader, RowTrayItem, RowTrayRule } from "../RowTray/Row
 import { EditPage, MembershipPage, settleDraft, withoutReverted, type EditDraft } from "./EditCombatant.js";
 import menuStyles from "./Menus.module.css";
 import type { IdentityBasis } from "./identityEdit.js";
+import { useBoardHeld } from "../BoardHold.js";
+import { useGraveMove } from "../graveMove.js";
+import { preventRepeatedEnter } from "../HpEditor.js";
 
 type CombatantMenuProps = {
   id: string;
@@ -39,6 +42,8 @@ type Page = "menu" | "edit" | "membership";
 export const CombatantMenu: React.FC<CombatantMenuProps> = ({
   id, entity, roster, actions, showMoveToGrave, anchorRef, triggerRef, onClose, basis, onRemove, secondTurn,
 }) => {
+  const held = useBoardHeld();
+  const moveToGrave = useGraveMove();
   const [removing, setRemoving] = React.useState(false);
   const [shared, setShared] = React.useState(false);
   const group = roster?.slots[roster.index]?.group;
@@ -91,21 +96,22 @@ export const CombatantMenu: React.FC<CombatantMenuProps> = ({
           {selected ? "Deselect" : "Select"}
         </RowTrayItem>}
         <RowTrayRule />
-        <RowTrayItem icon={entity.hidden ? <FiEye /> : <FiEyeOff />} onClick={toggleHidden}
+        <RowTrayItem icon={entity.hidden ? <FiEye /> : <FiEyeOff />} onClick={toggleHidden} disabled={held}
           title={entity.hidden ? "Show this combatant to players" : "Stop showing this combatant to players"}>
           {entity.hidden ? "Reveal to players" : "Hide from players"}
         </RowTrayItem>
         <RowTrayItem icon={<FiEdit2 />} onClick={() => setPage("edit")}>Edit combatant</RowTrayItem>
         {secondTurn && (shared && inTurn
           ? <p role="alert" className={menuStyles.note}>{name} shares a turn with {inTurn.name}. Split {name} from {inTurn.name} before adding a second turn.</p>
-          : <RowTrayItem icon={<FiRepeat />} disabled={secondTurn.busy} title={secondTurn.has
+          : <RowTrayItem icon={<FiRepeat />} disabled={secondTurn.busy || held} title={secondTurn.has
             ? `${name} takes one turn each round again` : `Two turns each round for ${name}, in this encounter only${group ? `. ${name} is alone in ${group.name} and leaves it` : ""}`}
             onClick={() => inTurn ? setShared(true) : runAndClose(() => secondTurn.set(!secondTurn.has))}>
             {secondTurn.has ? "Remove second turn" : "Add second turn"}
           </RowTrayItem>)}
         {showMoveToGrave && <>
           <RowTrayRule />
-          <RowTrayItem icon={<GiTombstone />} tone="danger" onClick={() => runAndClose(() => actions.combat.moveToGrave(entity.instanceId))}>
+          <RowTrayItem icon={<GraveIcon />} tone="danger" disabled={held} onKeyDown={preventRepeatedEnter}
+            onClick={() => runAndClose(() => moveToGrave?.(entity.instanceId))}>
             Move to Grave
           </RowTrayItem>
         </>}

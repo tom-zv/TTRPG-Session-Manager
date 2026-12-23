@@ -1,15 +1,17 @@
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { PC_ATTACKS_MAX } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
+import { isPcFeatureValue, PC_FEATURE_VALUES_MAX } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { PC_ARMOR_FORMULAS, pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { PC_UNARMED_RULES } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
 import { PC_WEAPON_RULES } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
+import { isPcRollTarget } from "shared/domain/encounters/dnd5e/pcRollBonuses.js";
 import { checkPcCatalogResource, checkPcSpellcasting, checkPcSpellTerms } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcFixedIdentity, pcTrainingIdentity, pcTrainingKey } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
-import { SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
+import { SPELL_CASTING_UNITS, SPELL_SCHOOLS } from "shared/domain/dnd5e/spell.js";
 import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
 import { pcSharedDailyListKey, pcSpellAllowanceKey } from "./spellGrants.js";
@@ -17,7 +19,7 @@ import {
   PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcAbilityMinimums, type PcCatalogMetadata,
   type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
   type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcCatalogSpellList, type PcCatalogSuggestion,
-  type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput,
+  type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput, PC_ROLL_BONUS_VALUES, type PcRollBonus, type PcCatalogPoolRule,
 } from "./types.js";
 
 export const PC_CATALOG_LIMITS = {
@@ -87,6 +89,7 @@ const ruleId = matches(value => typeof value === "string" && value.length > 0 &&
   && value === value.trim() && !/[\p{Cc}]/u.test(value), "Expected a bounded rule ID.");
 const branch = object<PcCatalogBranch>({ groupId: ruleId, alternativeId: ruleId });
 const namedRule = { id: ruleId, label };
+const allowanceLines = optional(list(object({ text: paragraph, feature: optional(label) }), 1, PC_CATALOG_LIMITS.entries));
 const fixedGrant = { grantId: optional(ruleId), branch: optional(branch) };
 const ceiling = integer(1, 30);
 const trainingKinds = ["skill", "tool", "language", "weapon", "armor", "save"] as const;
@@ -132,23 +135,54 @@ const catalogSpellcasting: Check = (value, path) => {
   if (allowLowerBookLevels !== undefined && !bookByLevel) return issue(`${path}.allowLowerBookLevels`, "Supply book additions first.");
 };
 const dice = object({ count: integer(1, PC_CATALOG_LIMITS.diceCount), faces: oneOf(...PC_HIT_DICE) });
+const featureValue = matches(isPcFeatureValue, "Expected a feature value of a known kind and terms.");
+const poolRuleTerms = {
+  shortRest: optional(oneOf(true)),
+  uses: optional((value, path) => value === "proficiency" ? undefined : object<{ abilityOf: string }>({ abilityOf: ruleId })(value, path)),
+};
+const poolRuleByKey = object<Extract<PcCatalogPoolRule, { resourceKey: string }>>({ resourceKey: ruleId, ...poolRuleTerms });
+const poolRuleBySpell = object<Extract<PcCatalogPoolRule, { spell: string }>>({
+  spell: label, of: object<{ name: string; book: string }>({ name: label, book: label }), ...poolRuleTerms,
+});
+const checkPcPoolRule: Check = (value, path) =>
+  typeof value === "object" && value !== null && "resourceKey" in value ? poolRuleByKey(value, path) : poolRuleBySpell(value, path);
+const rollBonusShape = object<PcRollBonus>({
+  id: ruleId, value: oneOf(...PC_ROLL_BONUS_VALUES), amount: optional(integer(1, 99)), minimum: optional(integer(0, 1)),
+  to: list(matches(isPcRollTarget, "Expected a save, check, skill, initiative or passive score."), 1),
+});
+/** Refuse a bonus the sheet could not read back from its mark, or that would add nothing. */
+const rollBonus: Check = (value, path) => {
+  const problem = rollBonusShape(value, path);
+  if (problem) return problem;
+  const { id, value: from, amount, to } = value as PcRollBonus;
+  if (id.includes(":")) return issue(`${path}.id`, "A bonus id cannot contain a colon.");
+  if ((from === "flat" || from === "attunedItems") && amount === undefined) return issue(`${path}.amount`, "Expected an amount.");
+  // A passive score already has the proficiency of its check.
+  if (from === "proficiency" && to.includes("passive.perception")) return issue(`${path}.to`, "A passive score takes proficiency from its check.");
+  return undefined;
+};
+
 const metadata = object<PcCatalogMetadata>({
   hitDie: optional(dice),
   featureDice: optional(byLevel(dice)),
+  featureValues: optional(list(featureValue, 1, PC_FEATURE_VALUES_MAX)),
   attacksByLevel: optional(byLevel(integer(1, PC_ATTACKS_MAX))),
   pactWeaponAttacks: optional(integer(1, PC_ATTACKS_MAX)),
   slotConversion: optional(object({
     resourceKey: ruleId, slot: oneOf("create", "recover"), costs: list(object({ points: integer(1, 99), level: optional(level) }), 1, 9),
   })),
+  attackBonus: optional(object({ amount: integer(1, PC_VITAL_BONUS_MAX), branch: optional(branch) })),
   savingThrows: optional(list(ability)),
   startingProficiencies: optional(list(proficiency)),
   multiclassProficiencies: optional(list(proficiency)),
   proficiencies: optional(list(proficiency)),
   abilityIncreases: optional(list(object({ ability, amount: integer(-30, 30), ceiling: optional(ceiling), ...fixedGrant }))),
   groups: optional(list(object({
-    ...namedRule, distinct: optional(oneOf(true)), level: optional(level), except: optional(ruleId), alternatives: list(object({ ...namedRule, textOnly: optional(oneOf(true)) }), 2),
+    ...namedRule, distinct: optional(oneOf(true)), level: optional(level), except: optional(ruleId), unless: optional(branch), printed: optional(ruleId), list: optional(ruleId), allowances: allowanceLines,
+    alternatives: list(object({ ...namedRule, textOnly: optional(oneOf(true)), level: optional(level) }), 2),
   }), 1)),
   replacesParentGrants: optional(list(ruleId, 1)),
+  replacesClassFeatures: optional(list(object({ name: label, source, level }), 1)),
   subclassEntryLevel: optional(level),
   sizes: optional(list(label)),
   sizeByLevel: optional(byLevel(object({ level, size: oneOf(...PLAYER_CHARACTER_SIZES) }))),
@@ -165,7 +199,7 @@ const metadata = object<PcCatalogMetadata>({
   speedBranches: optional(object({ climb: optional(branch), swim: optional(branch), fly: optional(branch), burrow: optional(branch) })),
   senses: optional(object({ darkvision: optional(distance), blindsight: optional(distance),
     tremorsense: optional(distance), truesight: optional(distance) })),
-  defenses: optional(list(object({ category: oneOf(...defenseKinds), value: label, conditionNote: optional(label), ...fixedGrant }))),
+  defenses: optional(list(object({ category: oneOf(...defenseKinds), value: label, conditionNote: optional(label), level: optional(level), ...fixedGrant }))),
   senseEffects: optional(list(object({
     sense: oneOf("darkvision", "blindsight", "tremorsense", "truesight"), mode: oneOf("absolute", "add"),
     distance: integer(1, 999), conditionNote: optional(label), ...fixedGrant,
@@ -176,8 +210,9 @@ const metadata = object<PcCatalogMetadata>({
   speedRestrictions: optional(list(object({
     mode: oneOf("climb", "swim", "fly", "burrow"), restriction: oneOf("noHeavyArmor", "noMediumOrHeavyArmor"),
   }), 1, 4)),
+  saveSwaps: optional(list(object({ from: ability, to: ability, branch }))),
   speedBonus: optional(object({
-    amount: integer(1, 999), modes: list(oneOf("walk", "climb", "swim"), 1, 3), when: optional(oneOf("noHeavyArmor")),
+    amount: integer(1, 999), modes: list(oneOf("walk", "climb", "swim"), 1, 3), when: optional(oneOf("noHeavyArmor")), branches: optional(list(branch)),
   })),
   weaponRules: optional(list(oneOf(...PC_WEAPON_RULES), 1)),
   unarmedRules: optional(list(oneOf(...PC_UNARMED_RULES), 1)),
@@ -185,6 +220,7 @@ const metadata = object<PcCatalogMetadata>({
   unarmoredMovementByLevel: optional(byLevel(distance)),
   initiative: optional(oneOf("proficiency", "plusFive")),
   jackOfAllTrades: optional(oneOf("skills", "skillsAndInitiative")),
+  rollBonuses: optional(list(rollBonus, 1)),
   attunementLimit: optional(integer(1, PC_LIMITS.combatBonus)),
   arcaneRecovery: optional(flag),
   consumes: optional(list(object({ resourceKey: ruleId, amount: count }), 1)),
@@ -200,7 +236,9 @@ const metadata = object<PcCatalogMetadata>({
   spellcastingAbility: optional(ability),
   spellcasting: optional(catalogSpellcasting),
   spellChanges: optional(list(object({ text: paragraph, level: optional(integer(1, 20)) }), 1, PC_CATALOG_LIMITS.entries)),
+  repeatable: optional(oneOf(true)),
   resources: optional(list(checkPcCatalogResource)),
+  poolRules: optional(list(checkPcPoolRule, 1, 4)),
   primaryAbilities: optional(list(ability)),
   multiclassRequirements: optional(list(abilityMinimums, 1)),
   requiredSpecies: optional(list(label, 1)),
@@ -208,11 +246,15 @@ const metadata = object<PcCatalogMetadata>({
   grantedPackages: optional(list(ruleId, 1)),
 });
 
-const choiceBase = { key: label, label, level: optional(level), branch: optional(branch) };
+const choiceBase = {
+  key: label, label, level: optional(level), branch: optional(branch),
+  allowances: allowanceLines,
+};
 const offer = object<PcCatalogValue>({
   value: label, label, item: optional(object({ name: label, source: optional(source) })),
   category: optional(oneOf(...trainingKinds, ...defenseKinds)), rank: optional(rank),
   eligibility: optional(oneOf("proficient", "untrained")),
+  level: optional((_value, path) => issue(path, "Only a group's alternative has a level.")),
 });
 const finite = {
   ...choiceBase, count, values: list(offer, 1),
@@ -244,6 +286,7 @@ const choiceShapes: Record<PcCatalogChoiceInput["kind"], Check> = {
       schools: optional(list(oneOf(...SPELL_SCHOOLS), 1, SPELL_SCHOOLS.length)),
       names: optional(list(label, 1)), ritual: optional(oneOf(true)), ownList: optional(oneOf(true)),
       damageTypes: optional(list(label, 1)), known: optional(flag),
+      inSpellbook: optional(oneOf(true)), castingUnit: optional(oneOf(...SPELL_CASTING_UNITS)),
     }),
   }),
   manual: object({
@@ -333,8 +376,13 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     const ids = new Set(group.alternatives.map(entry => entry.id));
     if (ids.size !== group.alternatives.length) return issue(`metadata.groups.${index}.alternatives`, "Repeated alternative ID.");
     branches.set(group.id, ids);
+    if (group.printed !== undefined && !ids.has(group.printed)) return issue(`metadata.groups.${index}.printed`, "Choose one of the group's alternatives.");
   }
-  for (const [index, { id, except }] of groups.entries()) {
+  for (const [index, { id, except, unless, list }] of groups.entries()) {
+    if (list !== undefined && !id.startsWith(`${list}-`)) return issue(`metadata.groups.${index}.list`, "A group's ID starts with its list's name.");
+    if (unless !== undefined && (unless.groupId === id || !branches.get(unless.groupId)?.has(unless.alternativeId))) {
+      return issue(`metadata.groups.${index}.unless`, "Choose another group's alternative.");
+    }
     if (except !== undefined && (except === id || !branches.has(except))) return issue(`metadata.groups.${index}.except`, "Choose another group.");
   }
   const grantIds = new Set(choices.map(choice => choice.key));
@@ -343,7 +391,8 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
     choices, spellGroups: spells, startingProficiencies: metadata.startingProficiencies,
     multiclassProficiencies: metadata.multiclassProficiencies, proficiencies: metadata.proficiencies,
     abilityIncreases: metadata.abilityIncreases, defenses: metadata.defenses, senseEffects: metadata.senseEffects,
-    walkingSpeeds: metadata.walkingSpeeds, resources: metadata.resources,
+    walkingSpeeds: metadata.walkingSpeeds, resources: metadata.resources, saveSwaps: metadata.saveSwaps,
+    "spellcasting.abilityBranches": metadata.spellcasting?.abilityBranches,
   };
   for (const [key, entries] of Object.entries(lists)) {
     for (const [index, entry] of (entries ?? []).entries()) {
@@ -368,7 +417,9 @@ function checkGroups(metadata: PcCatalogMetadata, choices: PcCatalogChoiceInput[
   }
   const single = {
     armorBonus: metadata.armorBonus?.branch,
+    attackBonus: metadata.attackBonus?.branch,
     ...Object.fromEntries(Object.entries(metadata.speedBranches ?? {}).map(([mode, entry]) => [`speedBranches.${mode}`, entry])),
+    ...Object.fromEntries((metadata.speedBonus?.branches ?? []).map((entry, index) => [`speedBonus.branches.${index}`, entry])),
     ...Object.fromEntries(Object.entries(metadata.unarmedBranches ?? {}).map(([rule, entry]) => [`unarmedBranches.${rule}`, entry])),
   };
   for (const [path, entry] of Object.entries(single)) {
@@ -500,6 +551,9 @@ function checkRules({ kind, metadata = {}, choices = [] }: PcCatalogOptionInput)
   }
   if (metadata.replacesParentGrants && (kind !== "lineage" || !unique(metadata.replacesParentGrants))) {
     return issue("metadata.replacesParentGrants", "Only a lineage replaces distinct parent grants.");
+  }
+  if (metadata.replacesClassFeatures && kind !== "subclass") {
+    return issue("metadata.replacesClassFeatures", "Only a subclass replaces class features.");
   }
   if (metadata.owes && (kind !== "background" || !unique(metadata.owes))) {
     return issue("metadata.owes", "Only a background owes distinct parts.");

@@ -497,6 +497,10 @@
   gap: var(--spacing-xs) var(--spacing-md);
 }
 
+.featureNumber {
+  white-space: nowrap;
+}
+
 .formDialog {
   width: min(40rem, calc(100vw - 32px));
 }
@@ -968,7 +972,7 @@
 }
 
 :global([data-player-reader]) .rowUses {
-  flex: none;
+  flex: 0 1 auto;
   color: #b9c9dc;
   font-size: var(--fs-sm);
 }

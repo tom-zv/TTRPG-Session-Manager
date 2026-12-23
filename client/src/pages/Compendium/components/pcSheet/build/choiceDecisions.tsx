@@ -1,7 +1,7 @@
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { isPcOriginKind, pcAcquireOwner } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { isPcBranchChoice, PC_BRANCH_CHOICE } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { isPcBranchChoice, PC_BRANCH_CHOICE, pcListedElsewhere } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { PC_AWARD_MARK } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { eligibilityDraft } from "../catalogAdapter.js";
 import type { PcAbility, PcBuild, PcOriginRef } from "shared/DTO/pcSheets/types.js";
@@ -12,6 +12,12 @@ import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
 import { proficiencyKindOf } from "../features/choosers/valueLabels.js";
 import type { StopDecision } from "./BuildShell.js";
 import type { OpenDecision } from "./buildStatus.js";
+import styles from "../features/FeaturesTab.module.css";
+
+/** The held features an answer given here takes off the character, said before it is saved. */
+export function RemovesNote({ names }: { names: readonly string[] | undefined }) {
+  return names?.length ? <p className={styles.muted} role="status">Saving removes: {names.join(", ")}.</p> : null;
+}
 
 type ChoiceDecisionsOptions = {
   preview: AcquirePreview;
@@ -185,22 +191,34 @@ export const nodeClassId = (build: PcBuild, node: AcquireNode) => nodeOwner(buil
 
 /**
  * What a feature's choice offers and the character has from elsewhere: a second Magic Initiate's Cleric (a variant, by ID),
- * a damage type of another Elemental Adept (an answer of a `distinct` group, by key). They are marked and can still be taken (D2).
+ * a damage type, school or item plan of another take (an answer of a `distinct` group or of its `list`, by key, or the name
+ * typed for it), and the cantrip another copy of a
+ * repeatable option is on (a spell, by ID and name). They are marked and can still be taken (D2). Options and feats a
+ * list offers are marked by the server instead (`takenIds`).
  */
 export function takenAnswers(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice): ReadonlySet<number | string> | undefined {
   if (isPcOriginKind(node.option.kind)) return undefined;
   const { owner } = nodeOwner(build, node);
-  if (isPcBranchChoice(choice.key)) {
-    const groupId = choice.key.slice(PC_BRANCH_CHOICE.length);
-    if (!node.option.metadata.groups?.some(group => group.id === groupId && group.distinct)) return undefined;
-    // An answer completed by a question of its own (two humanoid races) says nothing alone: it is not the same one.
-    const completed = new Set(node.option.choices.flatMap(({ branch }) => branch?.groupId === groupId ? [branch.alternativeId] : []));
-    return new Set(build.features.flatMap(feature => `feature:${feature.id}` === owner ? [] : feature.choices)
-      .flatMap(answer => answer.key === choice.key ? answer.selections.map(pick => pick.key) : []).filter(key => !completed.has(key)));
+  const others = build.features.filter(feature => `feature:${feature.id}` !== owner);
+  const copy = ({ source }: PcBuild["features"][number]) => source.catalogId === node.option.id || same(source.name, node.option.name);
+  if (choice.key === `${PC_BRANCH_CHOICE}spell-package`) {
+    if (!node.option.metadata.groups?.some(group => group.id === "spell-package" && group.distinct)) return undefined;
+    // Every record names its packages alike, so only takes of this one count; the package is the answer, with its spells.
+    return new Set(others.filter(copy).flatMap(feature => feature.choices)
+      .flatMap(answer => answer.key === choice.key ? answer.selections.map(pick => pick.key) : []));
+  }
+  // An answer completed by a question of its own (two humanoid races) says nothing alone: that question's text does.
+  if (isPcBranchChoice(choice.key) || choice.kind === "manual") return pcListedElsewhere(node.option, choice, others.flatMap(feature => feature.choices));
+  if (choice.kind === "spell") {
+    if (!node.option.metadata.repeatable) return undefined;
+    return new Set(others.filter(copy).flatMap(feature => feature.choices).flatMap(({ selections }) => selections)
+      .flatMap(({ spellId, label }) => spellId === undefined ? [] : [spellId, label.toLowerCase()]));
   }
   if (choice.kind !== "variant") return undefined;
   return new Set(build.features.flatMap(({ from, source }) => source.catalogId === undefined || (from?.ref === owner && from?.choice === choice.key) ? [] : [source.catalogId]));
 }
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Resolve the same local copy as previewAcquire, including a nested feature's actual award. */
 export function choiceEligibility(build: PcBuild, node: AcquireNode, choice: PcCatalogChoice) {
@@ -247,7 +265,7 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
           : review ? `${answer.text} · Needs review: the training this replaces is no longer held`
           : eligibility && draft?.picks.length ? <>{answer.text}<PendingOptionTag eligibility={eligibility} picks={draft.picks} /></> : answer.text,
         state: answer.done && !error && !review ? "done" : "open",
-        workspace: (
+        workspace: (<>
           <ChoiceChooser
             definition={choice}
             draft={draft ?? { picks: [] }}
@@ -266,7 +284,8 @@ export function choiceDecisions({ preview, answers, onAnswers, keep = (_choice, 
             owner={node.option}
             classId={nodeClassId(preview.build, node)}
           />
-        ),
+          {draft?.dirty && <RemovesNote names={node.removes} />}
+        </>),
       };
     });
     return [...draw(node.choices, false), ...draw(node.earlierChoices, true)];

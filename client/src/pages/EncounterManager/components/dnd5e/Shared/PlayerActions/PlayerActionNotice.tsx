@@ -47,6 +47,12 @@ function describe(entry: NoticeEntry, member: DnD5eEntity, display: HpDisplay): 
   return `Updated ${name}.`;
 }
 
+/** More than three are counted, not listed. */
+function describeMany(entries: readonly NoticeEntry[]) {
+  const [{ kind, amount }] = entries;
+  return `Sent ${kind === "heal" ? `${amount} healing` : "damage"} to ${entries.length} targets.`;
+}
+
 /**
  * A name that stops being visible to this player leaves with it, and so do numbers they may no longer
  * read. A notice from another board is never shown.
@@ -59,6 +65,6 @@ export function PlayerActionNotice({ visible, hpDisplayFor, scope }: {
   const notice = useContext(NoticeContext)?.notice;
   const members = notice?.scope === scope ? notice.entries.map(entry => visible.find(member => member.instanceId === entry.id)) : [];
   const text = notice && members.length && members.every(member => member !== undefined)
-    ? notice.entries.map((entry, index) => describe(entry, members[index]!, hpDisplayFor(members[index]!))).join(" · ") : "";
+    ? notice.entries.length > 3 ? describeMany(notice.entries) : notice.entries.map((entry, index) => describe(entry, members[index]!, hpDisplayFor(members[index]!))).join(" · ") : "";
   return <p role="status" className={styles.notice}>{text}</p>;
 }

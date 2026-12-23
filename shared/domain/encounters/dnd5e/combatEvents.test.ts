@@ -95,6 +95,19 @@ test("Temporary HP only grants credit for the increase", () => {
   ]);
 });
 
+test("A temporary HP correction counts for nobody, up or down, and the grants around it still count", () => {
+  const rows = derive(state(1),
+    { type: "setTempHp", values: { targetId: 0, tempHp: 4, source: aria } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 10, correction: true } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 6, correction: true } },
+    { type: "setTempHp", values: { targetId: 0, tempHp: 8 } },
+  );
+  expect(rows).toMatchObject([
+    { eventType: "temp_hp", rawAmount: 4, effectiveAmount: 4, sourceKind: "combatant" },
+    { eventType: "temp_hp", rawAmount: 8, effectiveAmount: 2, sourceKind: "unknown" },
+  ]);
+});
+
 test("Direct HP edits record zero-HP transitions without adding damage or healing", () => {
   const rows = derive(state(2),
     { type: "setCurrentHp", values: { targetId: 0, hp: 5 } },

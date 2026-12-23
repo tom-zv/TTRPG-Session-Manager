@@ -32,7 +32,8 @@ async function flush(entries: PendingTemplate[]): Promise<void> {
         }
         const entity = byId.get(entry.id);
         if (entity) entry.resolve(entity);
-        else entry.reject(new Error(`Entity template not found for ID: ${entry.id}`));
+        // Shown on a player's board too, where the missing one can be hidden: it names nobody.
+        else entry.reject(new Error("Some details were not found."));
       }
     } catch (error) {
       chunk.forEach(entry => entry.reject(error));

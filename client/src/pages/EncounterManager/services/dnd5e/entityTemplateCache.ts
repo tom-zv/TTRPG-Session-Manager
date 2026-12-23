@@ -119,6 +119,24 @@ function cachedTemplate(queryClient: QueryClient, id: number): DnD5eEntityDetail
       .map(([, templates]) => templates?.[id]).find(template => template !== undefined);
 }
 
+/**
+ * These templates when all are cached and none was marked for reading again. A detail without a reader leaves the cache
+ * after a while, so a board's map can be all that holds it. Maps off screen are gone (see useEncounterEntityTemplates).
+ */
+export function cachedEntityTemplates(queryClient: QueryClient, ids: readonly number[]): TemplateMap | undefined {
+  if (!ids.length) return undefined;
+  const maps = queryClient.getQueryCache().findAll({ queryKey: templateQueries })
+    .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
+  const templates: TemplateMap = {};
+  for (const id of ids) {
+    const detail = queryClient.getQueryState<DnD5eEntityDetails>(ENTITY_KEYS.template(id));
+    const state = detail?.data ? detail : maps.find(map => (map.state.data as TemplateMap | undefined)?.[id])?.state;
+    if (!state || state.isInvalidated) return undefined;
+    templates[id] = detail?.data ?? (state.data as TemplateMap)[id]!;
+  }
+  return templates;
+}
+
 export function updateEntitySettingsCache(queryClient: QueryClient, templateId: number, settings: EntitySettings): void {
   const existing = cachedTemplate(queryClient, templateId);
   if (existing) updateTemplateCache(queryClient, { ...existing, settings });
@@ -196,7 +214,10 @@ async function refreshTemplateIds(queryClient: QueryClient, ids: number[]): Prom
   // A template edit or a PC level change moves the Builder's templates and the Budget's levels.
   void queryClient.invalidateQueries({ queryKey: PREP_KEYS.all });
   // The join publishes its state only after this completes. Do not patch/cancel maps here.
-  await queryClient.invalidateQueries({ queryKey: templateQueries });
+  // A map without data composes nothing yet, and may wait long for a newcomer. The next refresh must not wait with it.
+  const loading = (query: { state: { data: unknown } }) => query.state.data === undefined;
+  void queryClient.invalidateQueries({ queryKey: templateQueries, predicate: loading });
+  await queryClient.invalidateQueries({ queryKey: templateQueries, predicate: query => !loading(query) });
 }
 
 /**

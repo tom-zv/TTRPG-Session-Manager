@@ -37,6 +37,8 @@ type NumberEditableProps = {
 
 export type EditableFieldProps = (StringEditableProps | NumberEditableProps) & {
   "aria-label"?: string;
+  /** Nothing can be saved now: the edit stays open with what was typed. */
+  paused?: boolean;
   /** Hides the edit icon and label; field still activates on click/dblclick */
   compact?: boolean;
 };
@@ -76,6 +78,7 @@ export const EditableField: React.FC<EditableFieldProps> = (props) => {
     && (!draft.trim() || !Number.isInteger(parseNumber(draft)));
 
   const commit = () => {
+    if (props.paused) return;
     if (isNumber) {
       const p = props as NumberEditableProps;
       const parsed = parseNumber(draft);

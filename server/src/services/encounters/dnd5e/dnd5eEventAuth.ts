@@ -209,7 +209,8 @@ const DND5E_EVENT_AUTH_RULES = {
   heal: adjustsHp,
 
   setCurrentHp: setsCurrentHp,
-  setTempHp: setsHpValues,
+  // Putting a balance right leaves no grant behind, so it is the GM's.
+  setTempHp: (context, event) => context.isGm || (!event.values.correction && setsHpValues(context, event)),
   setInitiative: runsTarget,
   setDeathSaves: setsHpValues,
   setReactionUsed: marksReaction,

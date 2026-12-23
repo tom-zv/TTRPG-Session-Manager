@@ -4,7 +4,7 @@ import { afterDamage, finishBoundary, resolveSaves, triggerBoundary } from "shar
 import type { EffectContext } from "shared/DTO/effects/types.js";
 import { effectAnchors, effectSlice, type ApplicationIntent, type ApplicationReplay, type EffectKeys, type GraphReplay, type SaveResult } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
-    changeEffects, heldConcentration, reconcileEffects, sameConcentration, type EffectChange,
+    changeEffects, heldConcentration, sameConcentration, type EffectChange,
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
@@ -20,6 +20,8 @@ import { hasExtraTurn } from "shared/domain/encounters/dnd5e/combat/roster.js";
 import { openingPlacement, placeChange } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { conflictText, replaceRepresentatives, resolveMembership, timingConflict, type MembershipRefusal, type TimingConflict } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import type { BurialFacts } from "shared/domain/encounters/dnd5e/entity.js";
+import { placementEffects } from "shared/domain/encounters/dnd5e/combat/graveMove.js";
 import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
@@ -227,6 +229,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (events.every(event => event.type === "setTempHp") && (events.length > 1 || baseVersion !== undefined) && !await this.unchangedSince(baseVersion)) {
             throw new Error("The encounter changed. Review the targets and try again.");
         }
+        // A correction replaces the balance the GM read, whatever travels with it.
+        if (baseVersion !== undefined && events.some(event => event.type === "setTempHp" && event.values.correction) && !await this.unchangedSince(baseVersion)) {
+            throw new Error("The encounter changed. Review the targets and try again.");
+        }
         // A mark carries no turn identity. One sent before a turn began must not spend the reaction that turn just refreshed.
         if (events.some(event => event.type === "setReactionUsed") && !await this.unchangedSince(baseVersion)) {
             throw new Error("The encounter changed. Review the board and mark the reaction again.");
@@ -239,6 +245,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (start !== null && baseVersion < start) {
                 throw new Error("Combat restarted. Review the board and try again.");
             }
+        }
+        // An exact HP names a balance someone read. In a running fight it must not replace a newer one.
+        if (this.state.phase === "running" && baseVersion !== undefined && events.some(event => event.type === "setCurrentHp") &&
+            !await this.unchangedSince(baseVersion)) {
+            throw new Error("The encounter changed. Review the targets and try again.");
         }
         this.isGm = Boolean(user.is_gm);
         const effect = events.find(event => event.type === "effect");
@@ -269,10 +280,18 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 throw new Error("The encounter changed. Review starting HP before starting combat.");
             }
         }
-        // The GM chose this return by the timing on that board, which nothing else in the request names.
-        if (events.some(event => event.type === "restoreFromGrave" && event.values.expectedVersion !== undefined &&
-            event.values.expectedVersion !== this.state.version)) {
-            throw new Error("The encounter changed. Review when this combatant acts and restore it again.");
+        // The GM judged these by the turn, HP and effects of one board, which nothing else in the request names.
+        // Players are turned away by the event's own check.
+        const running = this.state.phase === "running";
+        if (this.isGm && running && events.some(event => event.type === "moveToGrave") && !await this.unchangedSince(baseVersion)) {
+            throw new Error("The encounter changed. Review the board and move this combatant again.");
+        }
+        for (const event of events) {
+            if (event.type !== "restoreFromGrave" || !this.isGm) continue;
+            const { expectedVersion } = event.values;
+            if ((running || expectedVersion !== undefined) && !await this.unchangedSince(expectedVersion ?? baseVersion)) {
+                throw new Error("The encounter changed. Review when this combatant acts and restore it again.");
+            }
         }
         const history = events.find(event => event.type === "history");
         if (history) {
@@ -628,6 +647,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (entity?.inReserve && event.type !== "setInitiative" && event.type !== "setHidden") {
             throw new Error("Deploy this member before targeting it");
         }
+        // Read after the locks, so a maximum lowered on the sheet counts too.
+        if (event.type === "restoreFromGrave" && entity?.inGrave && event.values.hp > entity.maxHp) {
+            throw new Error(`Maximum ${entity.maxHp} HP. Change maximum HP separately.`);
+        }
         const previousHp = entity?.currentHp;
         const profile = entity && this.profiles.get(entity.templateId);
         // A player only touches the death saves of a character that is making them, clearing included.
@@ -681,7 +704,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (entity && hpEvents.has(event.type) && previousHp !== undefined && previousHp > 0 && entity.currentHp === 0 &&
             !entity.inGrave && this.state.settings.automation.zeroHpTransfer === "auto" &&
             profile && !usesDeathSaves(profile) && (profile.role === "npc" || profile.role === "creature")) {
-            const burial = this.resolveFromTemplate({ type: "moveToGrave", values: { targetId: entity.instanceId } });
+            const burial = this.resolveFromTemplate({ type: "moveToGrave", values: { targetId: entity.instanceId } }, true);
             const living = { ...rosterState(this.state) };
             this.applyEvent(burial);
             applied.push(burial);
@@ -742,13 +765,9 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private reconcilePlacement(before: RosterState, event: DnD5eEncounterEvent, applied: DnD5eEncounterEvent[]) {
         const board = rosterState(this.state);
         const effects = normalizeEffects(board);
-        let next = board.phase === "setup" && event.type === "removeEntity"
+        const next = board.phase === "setup" && event.type === "removeEntity"
             ? removeStagedRecipient(effects, event.values.instanceId)
-            : reconcileEffects(effects, before, board);
-        for (const boundary of scheduledBoundaries(before, {
-            type: event.type === "startCombat" ? "start" : "roster",
-            after: board,
-        })) next = triggerBoundary(next, boundary, board);
+            : placementEffects(effects, before, board, event.type === "startCombat" ? "start" : "roster");
         this.applyEffects(effectReplay(effects, next), applied);
     }
 
@@ -880,7 +899,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
      * A new entity takes its name and HP from the stored template, not from the client. A player
      * character also brings the HP it left its last combat with.
      */
-    private resolveFromTemplate(event: DnD5eEncounterEvent): DnD5eEncounterEvent {
+    private resolveFromTemplate(event: DnD5eEncounterEvent, automatic = false): DnD5eEncounterEvent {
         if (event.type === "restoreFromGrave") {
             const { targetId, hp } = event.values;
             const { positions } = placeChange(rosterState(this.state), { type: "restore", instanceId: targetId }, this.profiles);
@@ -889,7 +908,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (event.type === "moveToGrave") {
             const { targetId } = event.values;
             const { shown } = placeChange(rosterState(this.state), { type: "bury", instanceId: targetId }, this.profiles);
-            return { type: event.type, values: { targetId, ...(shown && { shown }) } };
+            const { version, phase, currentRound } = this.state;
+            // The operation being built commits as the next version.
+            const burial: BurialFacts = { version: version + 1, ...(phase === "running" && { round: currentRound }), automatic };
+            return { type: event.type, values: { targetId, ...(shown && { shown }), burial } };
         }
         if (event.type !== "addEntity") return event;
         const profile = this.profiles.get(event.values.templateId);

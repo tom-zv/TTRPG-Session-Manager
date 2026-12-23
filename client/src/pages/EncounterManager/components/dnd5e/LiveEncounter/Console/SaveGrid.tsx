@@ -6,6 +6,7 @@ import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import styles from "../TurnDock.module.css";
+import { BoardHoldNotice, useBoardHeld } from "../../Shared/BoardHold.js";
 
 export type SaveRow = {
   prompt: PendingEffect;
@@ -51,6 +52,7 @@ export function groupChecks(rows: SaveRow[]) {
 }
 
 export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit, submit, close }: Props) {
+  const held = useBoardHeld();
   const cancel = useRef<HTMLButtonElement>(null);
   const [picks, setPicks] = useState(new Map<string, Outcome>());
   const [review, setReview] = useState({ version, identities: rows.map(r => r.identity), suspended: false });
@@ -88,6 +90,7 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
   return <Dialog isOpen title={advance ? "Saves before advancing" : "Resolve pending saves"}
     initialFocusRef={cancel} onClose={close} className={styles.saveDialog}>
     <div className={styles.checks}>
+      <BoardHoldNotice />
       <p role="status">{results.length} of {rows.length} selected · {remaining} {advance ? "to defer" : "left open"}</p>
       {stale && <div role="alert">
         {refused === "unanswered" ? NO_ANSWER_NOTICE : refused ? "Request refused. Check the refreshed board."
@@ -127,7 +130,7 @@ export function SaveGrid({ rows, version, isGm, busy, advance, suspended, onEdit
       </section>)}
       <div className={styles.saveFooter}>
         <button type="button" ref={cancel} className="btn btn-secondary" onClick={close}>Cancel</button>
-        <Button variant="primary" disabled={busy || stale || tooMany || (!advance && !results.length)}
+        <Button variant="primary" disabled={busy || held || stale || tooMany || (!advance && !results.length)}
           onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
           onClick={async () => {
             const sent = await submit(results);

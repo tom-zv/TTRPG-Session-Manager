@@ -124,6 +124,15 @@ export function recordTrait(build: PcBuild, ref: PcOriginRef, entity: PcAcquireE
   return updateOwnerOrigin(build, ref, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], mark])] }));
 }
 
+/** The marks without the defenses the option prints above this class level: they go with a level taken back. */
+export function pcTraitsThroughLevel<T extends PcOrigin>(origin: T, option: PcCatalogOptionDetail | undefined, level: number): T {
+  const above = (option?.metadata.defenses ?? []).filter(entry => (entry.level ?? 0) > level);
+  if (!above.length || !origin.applied) return origin;
+  const applied = origin.applied.filter(mark => !readTrait(mark).some(trait => trait.kind === "defense"
+    && above.some(entry => entry.category === trait.category && entry.value === trait.value && sameBranch(entry, trait))));
+  return applied.length === origin.applied.length ? origin : { ...origin, applied };
+}
+
 /** An explicit refresh discards obsolete lines. Ordinary saves only release displaced answers, and the effects those gave. */
 function retainedTraits(build: PcBuild, refresh?: { ref: PcOriginRef; lines: PcAcquireLine[] }): PcBuild {
   for (const { ref, origin, selections } of pcTrainingOwners(build)) {

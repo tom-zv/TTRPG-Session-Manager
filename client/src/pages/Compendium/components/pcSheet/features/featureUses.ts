@@ -1,5 +1,6 @@
 import type { PcBuild, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcCostPools } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
+import { pcAwaitsAbility } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
 import { pcSpellResourcePool } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import type { ResourceScaling } from "./ResourceConfigFields.js";
 import { scalingText } from "./rulesText.js";
@@ -9,12 +10,16 @@ import { newLocalId, poolFromConfig, reconfigurePool, replaceFeature, type Resou
 export const featureManualPools = (build: PcBuild, feature: PcFeature): PcPoolDefinition[] =>
   (feature.poolIds ?? []).flatMap(id => build.pools.filter(pool => pool.id === id));
 
-/** A scaled pool's rule and current maximum, for Configure uses. */
+/** A scaled pool's rule and current maximum, for Configure uses: as calculated, with what later options change on it. */
 export function poolScaling(sheet: PcSheet, poolId: PcManualPoolId | undefined): ResourceScaling | undefined {
   const pool = sheet.build.pools.find(entry => entry.id === poolId);
   if (!pool?.scaling) return undefined;
   const view = sheet.calculated.pools.find(entry => entry.id === pool.id);
-  return { text: scalingText(pool.scaling, sheet.build.classes), capacity: view?.capacity ?? 0, ...(view?.unlimited ? { unlimited: true as const } : {}) };
+  const scaling = view?.scaling ?? pool.scaling;
+  return {
+    text: scalingText(scaling, sheet.build.classes), capacity: view?.capacity ?? 0,
+    ...(view?.unlimited ? { unlimited: true as const } : {}), ...(pcAwaitsAbility(scaling) ? { waiting: true as const } : {}),
+  };
 }
 
 /** Names of the other features and spells that spend this pool. */

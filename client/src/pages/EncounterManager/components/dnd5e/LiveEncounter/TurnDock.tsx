@@ -121,6 +121,9 @@ type SourceSelectorProps = {
   onSelect: (key: string) => void;
 };
 
+/** Once, when the list opens. A redraw behind it leaves the keyboard on the option it is on. */
+const focusChosen = (list: HTMLElement | null) => list?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+
 const SourceSelector = ({ label, options, selectedKey, onSelect, bar }: SourceSelectorProps) => {
   const id = useId();
   const anchorRef = useRef<HTMLButtonElement>(null);
@@ -149,14 +152,13 @@ const SourceSelector = ({ label, options, selectedKey, onSelect, bar }: SourceSe
       </span> : trigger}
       {open && (
         <Popover id={id} label="Choose acting combatant" anchorRef={anchorRef} onClose={() => setOpen(false)}>
-          <div className={styles.sourceOptions} role="group" aria-label="Action source">
+          <div ref={focusChosen} className={styles.sourceOptions} role="group" aria-label="Action source">
             {options.map((option) => (
               <button
                 key={option.key}
                 type="button"
                 className={styles.sourceOption}
                 aria-pressed={option.key === selectedKey}
-                ref={option.key === selectedKey ? (button) => button?.focus() : undefined}
                 onClick={() => {
                   onSelect(option.key);
                   setOpen(false);

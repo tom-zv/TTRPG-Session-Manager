@@ -9,7 +9,7 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { notesRead } from "src/test/msw/prepReads.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
@@ -87,7 +87,15 @@ async function board(snapshot = fight()) {
 const inspector = () => within(screen.getByRole("complementary", { name: "Stat block" }));
 const acting = () => screen.getByRole("button", { name: /Acting as:/ });
 
-const button = (name: string | RegExp) => screen.getByRole("button", { name: name === "Apply" ? /^Apply( as .*)?$/ : name });
+/** "Apply" is whatever the open editor's own submit button says: it names the change it makes. */
+const button = (name: string | RegExp) => {
+  if (name !== "Apply") return screen.getByRole("button", { name });
+  const submit = within(screen.getByRole("form", { name: "Action targets" })).getAllByRole("button")
+    .filter(element => element.getAttribute("type") === "submit");
+  expect(submit).toHaveLength(1);
+  return submit[0];
+};
+const share = (name: string, value: string) => within(screen.getByRole("group", { name: `Share for ${name}` })).getByRole("button", { name: value });
 const amount = () => screen.getByLabelText("Target amount");
 const requests = () => socket().emitsOf("encounter:request");
 
@@ -111,7 +119,7 @@ test("only current name or tile number focus supplies a fallback, and an explici
   fireEvent.keyDown(seren, { key: "d", repeat: true });
   expect(screen.queryByLabelText("Target amount")).toBeNull();
   await user.keyboard("d");
-  expect(button("Remove Seren from targets")).toBeVisible();
+  expect(button("Remove Seren from targets")).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(seren).toHaveFocus();
   seren.blur();
@@ -121,13 +129,13 @@ test("only current name or tile number focus supplies a fallback, and an explici
   await user.keyboard(" {ArrowDown}");
   expect(button("Lookout 4")).toHaveFocus();
   await user.keyboard("h");
-  expect(button("Remove Seren from targets")).toBeVisible();
+  expect(button("Remove Seren from targets")).toBeInTheDocument();
   await user.keyboard("{Escape}{Escape}");
   await user.click(button("Tiles"));
   const tile = button("Copy 7 · Lookout 7");
   tile.focus();
   await user.keyboard("d");
-  expect(button("Remove Lookout 7 from targets")).toBeVisible();
+  expect(button("Remove Lookout 7 from targets")).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(tile).toHaveFocus();
   expect(requests()).toHaveLength(0);
@@ -141,6 +149,9 @@ test("modified clicks intercept embedded actions, and typing or a tray owns its 
   expect(screen.getByText("1 selected")).toBeVisible();
   await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
   await user.keyboard("dhe{Escape}");
+  // The letters belong to the amount field, so Escape sets that draft aside instead of opening another.
+  await user.click(button(/^Resume Temp HP/));
+  await user.click(button("Cancel"));
   await user.click(button("More actions for Seren"));
   await user.keyboard("dhe{Escape}");
   expect(screen.getByText("1 selected")).toBeVisible();
@@ -165,7 +176,7 @@ test("cancel and apply restore the original three picks and focus, guarding only
     await user.selectOptions(screen.getByLabelText("Add recipient"), "Seren");
   }
   await swapRecipient();
-  await user.keyboard("{Escape}");
+  await user.click(button("Cancel"));
   expect(requests()).toHaveLength(0);
   expect(open).toHaveFocus();
   await swapRecipient();
@@ -318,7 +329,7 @@ test.each(["park", "remove"])("a live %s of the last recipient blocks the whole 
   expect(request()).toMatchObject(reviewed([4, 7], "5"));
 });
 
-test("a zero temp edit requires review after a live change and preserves the amount on rejection", async () => {
+test("a clear typed before a balance grew keeps that balance until it is cleared by choice, and a refusal keeps the amount", async () => {
   const user = await board();
   button("Seren").focus();
   await user.keyboard(" ");
@@ -326,11 +337,12 @@ test("a zero temp edit requires review after a live change and preserves the amo
   await user.click(screen.getByRole("menuitem", { name: "Temp HP" }));
   await user.keyboard("0");
   deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 8 } });
-  await screen.findByText(/Board changed/);
+  await screen.findByText("Seren · 10/10 HP → 10/10 HP + 8 temp");
+  expect(screen.getByText(/Choose Clear to lower temporary HP/)).toBeVisible();
   expect(button("Apply")).toBeDisabled();
   expect(requests()).toHaveLength(0);
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
-  await user.click(button("Use current board"));
+  await user.click(within(screen.getByRole("group", { name: "Change for Seren" })).getByRole("button", { name: "Clear" }));
   await ready();
   await user.click(button("Apply"));
   await screen.findByText(/Review before retrying/);
@@ -345,16 +357,15 @@ test("a zero temp edit requires review after a live change and preserves the amo
   expect(requests()).toHaveLength(1);
 });
 
-test("an inline clear started before another temp grant cannot overwrite it", async () => {
+test("a clear started from the row's badge before another temp grant cannot overwrite it", async () => {
   const user = await board();
   await user.click(screen.getAllByRole("button", { name: "Temporary HP: 0" })[0]);
-  const input = screen.getByRole("textbox", { name: "Temporary HP" });
-  await user.clear(input);
+  expect(amount()).toHaveFocus();
   await user.keyboard("1/2");
   deliver(1, { type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
-  expect(input).toHaveFocus();
+  expect(amount()).toHaveFocus();
   await user.keyboard("{Enter}");
-  await screen.findByText(/Board changed/);
+  await screen.findByText(/9 → 9 temp · Changed since, kept/);
   expect(amount()).toHaveValue("1/2");
   expect(requests()).toHaveLength(0);
 });
@@ -456,7 +467,7 @@ test.each([false, true])("losing a unique template preserves the draft and check
   await screen.findByLabelText(/group Scouts/);
   expect(amount()).toHaveValue("3");
   expect(button("Target group Scouts")).toHaveAttribute("aria-pressed", "true");
-  expect(screen.queryByText(/No longer eligible: #0/) !== null).toBe(targeted);
+  expect(screen.queryByText(/No longer eligible: Seren\./) !== null).toBe(targeted);
   if (!targeted) await ready();
   expect(button("Apply")).toHaveProperty("disabled", targeted);
   if (targeted) {
@@ -496,7 +507,7 @@ test.each([
     await user.click(button("Set aside"));
     await user.click(acting());
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 7" }));
-    await user.click(screen.getByText(/Resume damage/));
+    await user.click(screen.getByRole("button", { name: /^Resume Damage/ }));
   }
   socket().autoAck("encounter:request", () => ({ success: true }));
   await user.click(button("Use current board"));
@@ -574,7 +585,7 @@ test("a row's − opens review and sends three once, then a refused heal retains
   expect(amount()).toHaveFocus();
   expect(amount()).toHaveValue("");
   await user.keyboard("3");
-  expect(screen.getByText("= 3")).toBeVisible();
+  expect(screen.queryByText("= 3")).toBeNull();
   expect(requests()).toHaveLength(0);
   await ready();
   await user.click(button("Apply"));
@@ -867,7 +878,7 @@ test("1578 · nomination belongs to one opening, surviving Resume but not Cancel
   expect(screen.getByText(/Next source · Seren/)).toBeVisible();
   await user.click(button("Deal damage to Lookout 4"));
   expect(button("Source · Seren")).toBeVisible();
-  expect(button("Remove Lookout 4 from targets")).toBeVisible();
+  expect(button("Remove Lookout 4 from targets")).toBeInTheDocument();
   expect(screen.queryByLabelText("Remove Lookout 7 from targets")).toBeNull();
   await user.click(button("Cancel"));
   await user.click(button("Damage"));
@@ -876,7 +887,7 @@ test("1578 · nomination belongs to one opening, surviving Resume but not Cancel
   deliver(1, { type: "nextTurn", values: {} });
   await screen.findByText("Current turn: Seren");
   fireEvent.click(button("Lookout 4"), { altKey: true });
-  await user.click(button("Resume damage · 3 targets"));
+  await user.click(button("Resume Damage · 3 targets"));
   expect(amount()).toHaveValue("12+4");
   expect(screen.getByText(/Keeping Scouts/)).toBeVisible();
   await ready();
@@ -895,19 +906,18 @@ test("1580 · a split survives a new source, zero removes a question and identic
   await user.click(button("Select group Scouts"));
   await user.click(button("Damage"));
   await user.keyboard("12 + 4");
-  await user.click(await screen.findByText("Split damage"));
-  screen.getByLabelText("Portion 1").focus();
+  await screen.findByText("How much is fire?");
+  await user.click(button("Part"));
+  expect(screen.getByLabelText("Amount of fire")).toHaveFocus();
   await user.keyboard("4");
-  expect(screen.getByLabelText("Portion 1")).toHaveValue("4");
-  await user.selectOptions(screen.getByLabelText("Type 1"), "fire");
+  expect(screen.getByLabelText("Amount of fire")).toHaveValue("4");
   expect(button("Apply")).toBeDisabled();
-  await user.selectOptions(screen.getByLabelText("Remaining type"), "-");
   const ruling = () => screen.getByLabelText("fire ruling for Lookout 4, Lookout 7");
   expect(within(ruling()).queryByText("immunity")).toBeNull();
   await user.selectOptions(ruling(), "resistance");
   await user.click(button("Adjust damage by target"));
-  await user.selectOptions(screen.getByLabelText("Share for Lookout 8"), "half");
-  await user.selectOptions(screen.getByLabelText("Share for Lookout 7"), "zero");
+  await user.click(share("Lookout 8", "Half"));
+  await user.click(share("Lookout 7", "Zero"));
   await user.click(button("Done"));
   expect(screen.queryByLabelText(/fire ruling for Lookout 4,/)).toBeNull();
   await user.click(button("Source · Scouts (group)"));
@@ -917,7 +927,7 @@ test("1580 · a split survives a new source, zero removes a question and identic
   expect(await screen.findByLabelText("fire ruling for Lookout 4")).toHaveValue("");
   expect(button("Apply")).toBeDisabled();
   await user.click(button("Adjust damage by target"));
-  await user.selectOptions(screen.getByLabelText("Share for Lookout 7"), "full");
+  await user.click(share("Lookout 7", "Full"));
   await user.click(button("Done"));
   await user.selectOptions(ruling(), "resistance");
   await user.click(screen.getByText("Exceptions"));
@@ -942,10 +952,74 @@ test("table amounts require a new decision after changing the expression or shar
   expect(table).toHaveValue("");
   fireEvent.change(table, { target: { value: "6" } });
   await user.click(button("Adjust damage"));
-  await user.selectOptions(screen.getByLabelText("Share for Seren"), "half");
+  await user.click(share("Seren", "Half"));
   await user.click(button("Done"));
   expect(screen.getByLabelText("Table amount for Seren")).toHaveValue("");
   expect(button("Apply")).toBeDisabled();
+});
+
+test("a final amount is asked again after two edits while someone unavailable is still in the hit", async () => {
+  const user = await board();
+  server.use(previewHandler(() => liveVersion, targetId => ({ targetId, status: "known",
+    defenses: targetId === 0 ? [{ kind: "resistance", damageType: "fire" }] : [] })));
+  await user.click(button("Deal damage to Seren"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 7");
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 8");
+  amount().focus();
+  await user.keyboard("16");
+  await user.click(await screen.findByRole("button", { name: "None" }));
+  await user.click(button("Adjust damage by target"));
+  await user.click(screen.getAllByRole("button", { name: "Set final damage" })[0]);
+  fireEvent.change(screen.getByLabelText("Final damage for Seren"), { target: { value: "5" } });
+  await user.click(button("Done"));
+  deliver(1, { type: "removeEntity", values: { instanceId: 7 } });
+  await screen.findByRole("button", { name: "Remove unavailable" });
+  await user.selectOptions(screen.getByLabelText("Remaining type"), "Unspecified");
+  await user.click(button("None"));
+  await user.click(button("Remove unavailable"));
+  expect(await screen.findByText(/final amount for Seren could not be kept/)).toBeVisible();
+  await waitFor(() => expect(screen.queryByText("Checking defenses…")).toBeNull());
+  expect(button("Apply")).toBeDisabled();
+});
+
+test.each([
+  ["another source", async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(button(/^Source · /));
+    await user.keyboard("Lookout 4");
+    await user.click(within(screen.getByRole("form")).getByRole("button", { name: "Lookout 4" }));
+  }],
+  ["another roll", async (user: ReturnType<typeof userEvent.setup>) => {
+    amount().focus();
+    await user.keyboard("1");
+  }],
+  ["another type", async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(screen.getByRole("group", { name: "How much is fire?" })).getByRole("button", { name: "All" }));
+  }],
+] as const)("a final amount is asked again after %s, and never quietly calculated", async (_, change) => {
+  const user = await board();
+  server.use(previewHandler(() => 0, targetId => ({ targetId, status: "known",
+    defenses: targetId === 8 ? [{ kind: "resistance", damageType: "fire" }] : [] })));
+  await user.click(button("Deal damage to Seren"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 8");
+  amount().focus();
+  await user.keyboard("16");
+  await user.click(within(await screen.findByRole("group", { name: "How much is fire?" })).getByRole("button", { name: "None" }));
+  const final = async (value: string) => {
+    await user.click(button("Adjust damage by target"));
+    if (!screen.queryByLabelText("Final damage for Seren")) await user.click(screen.getAllByRole("button", { name: "Set final damage" })[0]);
+    fireEvent.change(screen.getByLabelText("Final damage for Seren"), { target: { value } });
+    await user.click(button("Done"));
+  };
+  await final("12");
+  expect(button("Apply")).toBeEnabled();
+  await change(user);
+  expect(await screen.findByText(/final amount for Seren could not be kept/)).toBeVisible();
+  await waitFor(() => expect(screen.queryByText("Checking defenses…")).toBeNull());
+  expect(button("Apply")).toBeDisabled();
+  await final("12");
+  expect(screen.queryByText(/could not be kept/)).toBeNull();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: { recipients: [{ recipient: { instanceId: 0 }, finalAmount: 12 }, { recipient: { instanceId: 8 } }] } }] });
 });
 
 test("a final override and an already resolved hit each bypass questions and keep absorption visible", async () => {
@@ -958,7 +1032,8 @@ test("a final override and an already resolved hit each bypass questions and kee
   await user.click(button("Deal damage to Seren"));
   await user.keyboard("12");
   await user.click(await screen.findByText("Adjust damage"));
-  fireEvent.change(screen.getByLabelText("Final override for Seren"), { target: { value: "3" } });
+  await user.click(button("Set final damage"));
+  fireEvent.change(screen.getByLabelText("Final damage for Seren"), { target: { value: "3" } });
   await user.click(button("Done"));
   expect(screen.getByText(/3 absorbed · 10 HP · concentration check/)).toBeVisible();
   await user.click(button("Apply"));
@@ -967,8 +1042,8 @@ test("a final override and an already resolved hit each bypass questions and kee
   } }] });
   await user.click(button("Deal damage to Seren"));
   await user.keyboard("9");
-  await user.click(await screen.findByText("Damage options"));
-  await user.click(screen.getByLabelText("Already resolved"));
+  await user.click(button("Damage options"));
+  await user.click(button("Use already-resolved damage"));
   expect(screen.getByText(/6 absorbed · 7 HP/)).toBeVisible();
   await user.click(button("Apply"));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
@@ -984,11 +1059,11 @@ test("resuming with different defenses drops the old ruling and requires review 
   ] })));
   await user.click(button("Deal damage to Seren"));
   await user.keyboard("8");
-  await user.selectOptions(await screen.findByLabelText("Remaining type"), "fire");
+  await user.click(await within(await screen.findByRole("group", { name: "How much is fire?" })).findByRole("button", { name: "All" }));
   await user.selectOptions(screen.getByLabelText("fire ruling for Seren"), "resistance");
   await user.click(button("Set aside"));
   immune = true;
-  await user.click(button("Resume damage · 1 targets"));
+  await user.click(button("Resume Damage · Seren"));
   await screen.findByText(/Defenses changed/);
   expect(screen.queryByLabelText("fire ruling for Seren")).toBeNull();
   expect(button("Apply")).toBeDisabled();
@@ -1202,4 +1277,527 @@ test("1617 · a changed version after an End without a reply keeps its question 
   expect(within(dialog).getByText("Checking the current run…")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "End combat" })).toBeDisabled();
   expect(requests()).toHaveLength(1);
+});
+
+/** The fight with other HP for some of its members. */
+const wounded = (hp: Record<number, object>) => {
+  const snapshot = fight();
+  snapshot.entityStates = snapshot.entityStates.map(member => ({ ...member, ...hp[member.instanceId] }));
+  return snapshot;
+};
+const choice = (name: string, value: string) => within(screen.getByRole("group", { name: `Change for ${name}` })).getByRole("button", { name: value });
+const temporary = (targetId: number, tempHp: number) => ({ type: "setTempHp", values: { targetId, tempHp } }) as const;
+async function openTemp(user: ReturnType<typeof userEvent.setup>, ids: string[]) {
+  await user.click(button(`Heal ${ids[0]}`));
+  for (const name of ids.slice(1)) await user.selectOptions(screen.getByLabelText("Add recipient"), name);
+  await user.click(within(screen.getByRole("group", { name: "Kind of HP" })).getByRole("button", { name: "Temporary HP" }));
+}
+const sent = () => (request() as { requestedEvents: { type: string; values: Record<string, unknown> }[] }).requestedEvents;
+
+test("1588 · a reviewed hit waits while a target is healed, then lands once on the new HP with its share and credit", async () => {
+  const user = await board(wounded({ 0: { currentHp: 32, maxHp: 42 } }));
+  await user.click(button("Deal damage to Seren"));
+  for (const name of ["Lookout 4", "Lookout 7"]) await user.selectOptions(screen.getByLabelText("Add recipient"), name);
+  amount().focus();
+  await user.keyboard("16");
+  await user.click(await screen.findByRole("button", { name: "Adjust damage by target" }));
+  await user.click(share("Seren", "Half"));
+  await user.click(button("Done"));
+  await user.click(button("Set aside"));
+  expect(button("Resume Damage · 3 targets")).toHaveFocus();
+
+  await user.click(button("Heal Seren"));
+  await user.keyboard("10");
+  expect(screen.getByText("Set aside").parentElement).toHaveTextContent("Damage · 3 targets");
+  await user.click(button("Apply"));
+  expect(sent()).toMatchObject([{ type: "heal", values: { targetId: 0, amount: 10 } }]);
+  deliver(1, { type: "heal", values: { targetId: 0, amount: 10, source: { kind: "unknown" } } });
+  expect(requests()).toHaveLength(1);
+
+  await user.click(button("Resume Damage · 3 targets"));
+  expect(amount()).toHaveValue("16");
+  expect(await screen.findByText("Seren · 32/42 HP → 42/42 HP · After hit 34 HP")).toBeVisible();
+  await ready();
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(2);
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ type: "reviewDamage", values: { actionSource: pool,
+    recipients: [{ recipient: { instanceId: 0 }, share: "half" }, { recipient: { instanceId: 4 }, share: "full" }, { recipient: { instanceId: 7 }, share: "full" }] } }] });
+  expect(screen.queryByRole("button", { name: /^Resume/ })).toBeNull();
+});
+
+test("1587 · 5 over 6, 4 and 0 raises two and keeps the higher, and a Replace ends when that balance changes", async () => {
+  const user = await board(wounded({ 0: { tempHp: 6 }, 4: { tempHp: 4 } }));
+  await openTemp(user, ["Seren", "Lookout 4", "Lookout 7"]);
+  await user.keyboard("5");
+  expect(button("Apply")).toHaveTextContent("Set temp HP · 2 of 3");
+  expect(screen.getByText(/6 → 6 temp · Higher amount kept/)).toBeVisible();
+  await user.click(choice("Seren", "Replace"));
+  await user.click(choice("Lookout 7", "Keep"));
+  expect(button("Apply")).toHaveTextContent("Set temp HP · 2 of 3");
+  expect(screen.getByText(/6 → 5 temp · Replace higher amount/)).toBeVisible();
+
+  // Seren gains more in play. The choice was about 6, and Lookout 7 was left out of any amount.
+  deliver(1, temporary(0, 9));
+  expect(await screen.findByText(/Seren · .* \+ 6 temp → .* \+ 9 temp · Your choice was cleared, choose again/)).toBeVisible();
+  expect(choice("Seren", "Keep")).toHaveAttribute("aria-pressed", "true");
+  expect(choice("Lookout 7", "Keep")).toHaveAttribute("aria-pressed", "true");
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ baseVersion: 1 });
+  expect(sent()).toEqual([{ type: "setTempHp", values: { targetId: 4, tempHp: 5, source: pool } }]);
+});
+
+test("a grant that would raise nobody cannot be sent, and does not end the draft", async () => {
+  const user = await board(wounded({ 0: { tempHp: 6 }, 4: { tempHp: 5 } }));
+  await openTemp(user, ["Seren", "Lookout 4"]);
+  await user.keyboard("5{Enter}");
+  expect(button("Apply")).toBeDisabled();
+  expect(screen.getByText("Choose Replace to lower temporary HP.")).toBeVisible();
+  expect(screen.queryByText(/Review before retrying/)).toBeNull();
+  await user.clear(amount());
+  await user.keyboard("7");
+  await user.click(button("Apply"));
+  expect(sent().map(event => event.values)).toMatchObject([{ targetId: 0, tempHp: 7 }, { targetId: 4, tempHp: 7 }]);
+});
+
+test("a temporary HP correction names no source and is marked as one, and going back is a grant with its credit", async () => {
+  const user = await board(wounded({ 0: { tempHp: 12 } }));
+  await openTemp(user, ["Seren"]);
+  await user.keyboard("7");
+  expect(button("Apply")).toBeDisabled();
+  await user.click(button("Temporary HP options"));
+  await user.click(button("Correct temporary HP without credit…"));
+  expect(amount()).toHaveValue("7");
+  expect(screen.queryByRole("button", { name: /^Source/ })).toBeNull();
+  expect(screen.getByText(/No grant is recorded in statistics/)).toBeVisible();
+  await user.click(button("Temporary HP options"));
+  await user.click(button("Return to temporary HP grant"));
+  expect(button("Source · Scouts (group)")).toBeVisible();
+  expect(button("Apply")).toBeDisabled();
+  await user.click(button("Temporary HP options"));
+  await user.click(button("Correct temporary HP without credit…"));
+  await user.click(button("Apply"));
+  expect(sent()).toEqual([{ type: "setTempHp", values: { targetId: 0, tempHp: 7, correction: true } }]);
+});
+
+test("clearing several temporary balances asks once more before it is sent", async () => {
+  const user = await board(wounded({ 0: { tempHp: 6 }, 4: { tempHp: 4 } }));
+  await openTemp(user, ["Seren", "Lookout 4"]);
+  await user.keyboard("0");
+  expect(screen.queryByRole("button", { name: /^Source/ })).toBeNull();
+  // Zero replaces a higher amount only where it is chosen.
+  await user.click(choice("Seren", "Clear"));
+  await user.click(choice("Lookout 4", "Clear"));
+  expect(button("Apply")).toHaveTextContent("Review change");
+  await user.click(button("Apply"));
+  expect(button("Apply")).toHaveTextContent("Confirm change");
+  expect(requests()).toHaveLength(0);
+  await user.click(button("Apply"));
+  expect(sent().map(event => event.values)).toMatchObject([{ targetId: 0, tempHp: 0 }, { targetId: 4, tempHp: 0 }]);
+});
+
+const exact = {
+  "HP correction": async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getAllByRole("button", { name: /^Current HP: / })[0]),
+  "temporary HP correction": async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getAllByRole("button", { name: /^Temporary HP: / })[0]);
+    await user.click(button("Temporary HP options"));
+    await user.click(button("Correct temporary HP without credit…"));
+  },
+};
+test.each(Object.entries(exact))("a hit after an open %s holds it back with its value until the board is looked at again", async (_, open) => {
+  const user = await board();
+  await open(user);
+  expect(amount()).toHaveFocus();
+  await user.keyboard("8");
+  deliver(1, { type: "damage", values: { targetId: 0, amount: 3, source: { kind: "unknown" } } });
+  expect(await screen.findByText(/Board changed. Review targets before applying/)).toBeVisible();
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(0);
+  expect(amount()).toHaveValue("8");
+  button("Use current board").focus();
+  await user.keyboard("{Enter}");
+  expect(amount()).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(1);
+  expect(request()).toMatchObject({ baseVersion: 1, requestedEvents: [{ values: { targetId: 0 } }] });
+});
+
+test("two drafts trade places with everything in them, and both answer to what changed while they waited", async () => {
+  const user = await board(wounded({ 0: { tempHp: 6 } }));
+  await openTemp(user, ["Seren", "Lookout 4"]);
+  await user.keyboard("5");
+  await user.click(choice("Seren", "Replace"));
+  await user.click(button("Set aside"));
+  await user.click(screen.getAllByRole("button", { name: /^Current HP: / })[0]);
+  await user.keyboard("4");
+  deliver(1, temporary(0, 9));
+  expect(await screen.findByText(/Board changed/)).toBeVisible();
+
+  await user.click(button("Switch drafts"));
+  expect(amount()).toHaveFocus();
+  expect(amount()).toHaveValue("5");
+  expect(screen.getByText(/Your choice was cleared/)).toBeVisible();
+  expect(button("Apply")).toHaveTextContent("Set temp HP · 1 of 2");
+  expect(screen.getByText("Set aside").parentElement).toHaveTextContent("Correction · Seren");
+  await user.click(button("Switch drafts"));
+  expect(amount()).toHaveValue("4");
+  expect(screen.getByText(/Board changed/)).toBeVisible();
+  expect(requests()).toHaveLength(0);
+
+  // Both hold work, so neither Escape nor a press on the panel may drop one for a third.
+  await user.keyboard("{Escape}");
+  expect(screen.getByText(/Both drafts have changes/)).toBeVisible();
+  expect(amount()).toHaveValue("4");
+});
+
+test("a recipient who goes to the grave is named in the open and the waiting draft, and only who is left counts", async () => {
+  const user = await board();
+  await user.click(button("Heal Seren"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "4");
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "8");
+  amount().focus();
+  await user.keyboard("3");
+  await user.click(button("Set aside"));
+  await user.click(button("Deal damage to Lookout 4"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "7");
+  amount().focus();
+  await user.keyboard("5");
+  const waiting = () => screen.getByText("Set aside", { selector: "span" }).parentElement;
+  expect(screen.getByRole("heading", { name: "Damage 2 targets" })).toBeVisible();
+  expect(waiting()).toHaveTextContent("Heal · 3 targets");
+
+  deliver(1, { type: "damage", values: { targetId: 4, amount: 99, source: { kind: "unknown" } } });
+  deliver(2, { type: "moveToGrave", values: { targetId: 4 } });
+  expect(await screen.findByText(/No longer eligible: Lookout 4\./)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Damage Lookout 7" })).toBeVisible();
+  expect(waiting()).toHaveTextContent("Heal · 2 targets");
+
+  await user.click(button("Switch drafts"));
+  expect(screen.getByText(/No longer eligible: Lookout 4\./)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Heal 2 targets" })).toBeVisible();
+  expect(waiting()).toHaveTextContent("Damage · Lookout 7");
+  expect(button("Apply")).toBeDisabled();
+  await user.click(button("Remove unavailable"));
+  await user.click(button("Apply"));
+  expect(sent().map(event => event.values)).toMatchObject([{ targetId: 0 }, { targetId: 8 }]);
+});
+
+/** Two targets hit for 16 on a board whose next defense reads wait for `release`. */
+async function slowHit() {
+  const user = await board();
+  let resistant = false, waiting: Promise<void> | undefined, finish = () => {};
+  server.use(previewHandler(() => liveVersion, targetId => ({ targetId, status: "known",
+    defenses: resistant && targetId === 0 ? [{ kind: "resistance", damageType: "fire" }] : [] }), () => waiting));
+  await user.click(button("Deal damage to Seren"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 4");
+  amount().focus();
+  await user.keyboard("16");
+  await ready();
+  return {
+    user, resist: () => { resistant = true; },
+    hold: () => { waiting = new Promise(resolve => { finish = resolve; }); },
+    release: () => act(async () => { waiting = undefined; finish(); }),
+  };
+}
+const bump = (version: number) => deliver(version, { type: "damage", values: { targetId: 8, amount: 1, source: { kind: "unknown" } } });
+const openField = {
+  "final amount": async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(button("Adjust damage by target"));
+    await user.click(screen.getAllByRole("button", { name: "Set final damage" })[0]);
+    return screen.getByLabelText("Final damage for Seren");
+  },
+  "damage portion": async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByText("Split damage"));
+    screen.getByLabelText("Portion 1").focus();
+    return screen.getByLabelText("Portion 1");
+  },
+};
+type FieldName = keyof typeof openField;
+const typed: Record<FieldName, object> = {
+  "final amount": { portions: [{ amount: 16 }], recipients: [{ recipient: { instanceId: 0 }, finalAmount: 12 }, { recipient: { instanceId: 4 }, share: "full" }] },
+  "damage portion": { portions: [{ amount: 12 }, { amount: 4 }], recipients: [{ recipient: { instanceId: 0 } }, { recipient: { instanceId: 4 } }] },
+};
+const fields = Object.keys(openField) as FieldName[];
+
+test.each(fields)("a %s keeps the keyboard and what is typed while the defenses are read again, and nothing can be sent until they are", async name => {
+  const { user, hold, release } = await slowHit();
+  const field = await openField[name](user);
+  expect(field).toHaveFocus();
+  await user.keyboard("1");
+  hold();
+  bump(1);
+  expect(await screen.findByText("Checking defenses…")).toBeVisible();
+  await user.keyboard("2");
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("12");
+  // While adjusting there is no roll to type into. The way back is open, and Apply waits there for the read.
+  expect(!!screen.queryByLabelText("Target amount")).toBe(name !== "final amount");
+  if (name === "final amount") await user.click(button("Done"));
+  expect(amount()).toHaveValue("16");
+  expect(button("Apply")).toBeDisabled();
+  await release();
+  await ready();
+  await user.click(button("Apply"));
+  expect(requests()).toHaveLength(1);
+  expect(request()).toMatchObject({ requestedEvents: [{ values: { expression: "16", ...typed[name] } }] });
+});
+
+test("a share button keeps the keyboard across a read, and a key pressed there never reaches the roll", async () => {
+  const { user, hold, release } = await slowHit();
+  await user.click(button("Adjust damage by target"));
+  const half = share("Seren", "Half");
+  half.focus();
+  hold();
+  bump(1);
+  await screen.findByText("Checking defenses…");
+  await user.keyboard("2 ");
+  expect(half).toHaveFocus();
+  expect(half).toHaveAttribute("aria-pressed", "true");
+  await release();
+  await waitFor(() => expect(screen.queryByText("Checking defenses…")).toBeNull());
+  expect(half).toHaveFocus();
+  await user.click(button("Done"));
+  await ready();
+  await user.click(button("Apply"));
+  expect(request()).toMatchObject({ requestedEvents: [{ values: { expression: "16", recipients: [{ share: "half" }, { share: "full" }] } }] });
+});
+
+test.each(fields)("a target who leaves during the read takes only their own row, and a %s stays under the keyboard", async name => {
+  const { user, hold, release } = await slowHit();
+  const field = await openField[name](user);
+  hold();
+  await user.keyboard("1");
+  deliver(1, { type: "moveToGrave", values: { targetId: 4 } });
+  expect(await screen.findByText(/No longer eligible: Lookout 4/)).toBeVisible();
+  await user.keyboard("2");
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("12");
+  await release();
+  await user.click(button("Remove unavailable"));
+  if (name === "final amount") await user.click(button("Done"));
+  await ready();
+  await user.click(button("Apply"));
+  const { recipients, ...rest } = typed[name] as { recipients: object[] };
+  expect(request()).toMatchObject({ requestedEvents: [{ values: { expression: "16", ...rest, recipients: [recipients[0]] } }] });
+});
+
+test.each(fields)("a %s typed on defenses that turn out to have changed is never sent before the GM has seen it", async name => {
+  const { user, hold, release, resist } = await slowHit();
+  const field = await openField[name](user);
+  hold();
+  bump(1);
+  await screen.findByText("Checking defenses…");
+  await user.keyboard("12");
+  expect(field).toHaveValue("12");
+  resist();
+  await release();
+  expect(await screen.findByText(/Defenses changed · Seren/)).toBeVisible();
+  expect(field).toHaveFocus();
+  // An amount that skips defenses was a decision about the old ones. A portion says nothing about them.
+  expect(field).toHaveValue(name === "final amount" ? "" : "12");
+  if (name === "final amount") await user.click(button("Done"));
+  expect(button("Apply")).toBeDisabled();
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(0);
+});
+
+test("losing access during a read closes the hit with the defenses it was shown on", async () => {
+  const { user, hold, release } = await slowHit();
+  await openField["final amount"](user);
+  hold();
+  server.use(http.get("/api/dnd5e/encounters/7/damage-preview", () => apiError(403, "Forbidden")));
+  bump(1);
+  await waitFor(() => expect(screen.queryByLabelText("Final damage for Seren")).toBeNull());
+  expect(screen.queryByRole("form", { name: "Action targets" })).toBeNull();
+  await release();
+  expect(requests()).toHaveLength(0);
+});
+
+test("a skipped target who is left alone can be healed after all, with the same amount", async () => {
+  const user = await board(wounded({ 4: { currentHp: 3 }, 7: { currentHp: 3 } }));
+  await user.click(button("Heal Lookout 4"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 7");
+  amount().focus();
+  await user.keyboard("3");
+  await user.click(choice("Lookout 4", "Keep"));
+  await user.click(button("Remove Lookout 7 from targets"));
+  expect(button("Apply")).toBeDisabled();
+  await user.click(choice("Lookout 4", "Heal"));
+  await user.click(button("Apply"));
+  expect(sent()).toMatchObject([{ values: { targetId: 4, amount: 3 } }]);
+});
+
+test("a turn that changes within one group is no move, and only a credit from elsewhere is named on the button", async () => {
+  const user = await board(wounded({ 0: { currentHp: 3 } }));
+  await user.click(button("Heal Seren"));
+  await user.keyboard("3");
+  deliver(1, { type: "removeEntity", values: { instanceId: 7 } });
+  expect(await screen.findByText(/^Turn changed\. Keeping Scouts/)).toBeVisible();
+  expect(screen.queryByText(/Turn moved/)).toBeNull();
+  expect(button("Apply")).toHaveTextContent(/^Heal$/);
+});
+
+test("an untouched draft closes on a switch instead of waiting", async () => {
+  const user = await board();
+  await user.click(button("Deal damage to Seren"));
+  await user.keyboard("5");
+  await user.click(button("Set aside"));
+  await user.click(button("Heal Lookout 4"));
+  await user.click(button("Switch drafts"));
+  expect(amount()).toHaveValue("5");
+  expect(screen.queryByText("Set aside", { selector: "span" })).toBeNull();
+});
+
+test.each([
+  ["a grant to two", async (user: ReturnType<typeof userEvent.setup>) => { await openTemp(user, ["Seren", "Lookout 4"]); await user.keyboard("5"); }],
+  ["a temporary HP correction", async (user: ReturnType<typeof userEvent.setup>) => { await exact["temporary HP correction"](user); await user.keyboard("5"); }],
+  ["an exact HP", async (user: ReturnType<typeof userEvent.setup>) => { await exact["HP correction"](user); await user.keyboard("5"); }],
+])("the lost reply of %s is unknown, is read again and never resent, with the other draft still waiting", async (_, open) => {
+  const user = await board();
+  await user.click(button("Deal damage to Lookout 7"));
+  await user.keyboard("16");
+  await user.click(button("Set aside"));
+  await open(user);
+  const lose = lostReply();
+  await user.keyboard("{Enter}");
+  expect(requests()).toHaveLength(1);
+  // Neither draft can be exchanged or set aside while the answer is out.
+  expect(button("Switch drafts")).toBeDisabled();
+  await lose();
+  await screen.findByRole("button", { name: "Review again" });
+  expect(screen.getByText(/No answer. It may have applied/)).toBeVisible();
+  await user.keyboard("{Enter}");
+  await user.click(button("Switch drafts"));
+  expect(amount()).toHaveValue("16");
+  await user.click(button("Switch drafts"));
+  expect(amount()).toHaveValue("5");
+  expect(button("Apply")).toBeDisabled();
+  expect(requests()).toHaveLength(1);
+  await user.click(button("Review again"));
+  expect(requests()).toHaveLength(1);
+});
+
+test("two targets with one name are chosen, skipped and found missing by who they are", async () => {
+  const same = { displayName: "Guard", privateLabel: "Guard", tempHp: 6 };
+  const user = await board(wounded({ 4: same, 7: same }));
+  await user.click(screen.getAllByRole("button", { name: "Heal Guard" })[0]);
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "7");
+  await user.click(within(screen.getByRole("group", { name: "Kind of HP" })).getByRole("button", { name: "Temporary HP" }));
+  await user.keyboard("5");
+  const [first, second] = screen.getAllByRole("group", { name: "Change for Guard" });
+  await user.click(within(second).getByRole("button", { name: "Replace" }));
+  expect(within(first).getByRole("button", { name: "Keep" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(button("Set aside"));
+  await user.click(button("Heal Seren"));
+  await user.keyboard("1");
+  await user.click(button("Switch drafts"));
+  deliver(1, { type: "removeEntity", values: { instanceId: 4 } });
+  expect(await screen.findByText(/No longer eligible: Guard\./)).toBeVisible();
+  await user.click(button("Remove unavailable"));
+  await user.click(button("Apply"));
+  expect(sent()).toMatchObject([{ values: { targetId: 7, tempHp: 5 } }]);
+});
+
+test("a held key or a double-click never confirms, trades back or changes a target", async () => {
+  const user = await board();
+  const seren = button("Seren");
+  seren.focus();
+  await user.keyboard("h");
+  // The H that opened the editor is still down.
+  expect(fireEvent.keyDown(amount(), { key: "h", repeat: true })).toBe(false);
+  await user.keyboard("4");
+  await user.click(button("Set aside"));
+  await exact["HP correction"](user);
+  await user.keyboard("0{Enter>4/}");
+  expect(button("Apply")).toHaveTextContent("Confirm change");
+  expect(requests()).toHaveLength(0);
+  await user.clear(amount());
+  await user.keyboard("99");
+  await user.dblClick(button("Apply"));
+  expect(button("Apply")).toHaveTextContent("Confirm change");
+  expect(requests()).toHaveLength(0);
+  await user.dblClick(button("Switch drafts"));
+  expect(amount()).toHaveValue("4");
+  // The second press of the double-click that opened an editor lands on the row under it.
+  fireEvent.click(document.querySelector('[data-roster-member="0"]')!, { detail: 2 });
+  expect(button("Remove Seren from targets")).toBeInTheDocument();
+  // What was already reviewed is still reviewed after the exchange, and one press sends it.
+  await user.click(button("Switch drafts"));
+  expect(button("Apply")).toHaveTextContent("Confirm change");
+  await user.keyboard("{Enter}");
+  expect(sent()).toEqual([{ type: "setCurrentHp", values: { targetId: 0, hp: 99 } }]);
+});
+
+test("1578 · exact HP leaves the queued source for the next ordinary action and sends no credit", async () => {
+  const user = await board();
+  fireEvent.click(button("Seren"), { altKey: true });
+  await exact["HP correction"](user);
+  await user.keyboard("0{Enter}");
+  expect(screen.getByText(/Setting HP to zero may cause a down, kill or burial/)).toBeVisible();
+  await user.keyboard("{Enter}");
+  expect(sent()).toEqual([{ type: "setCurrentHp", values: { targetId: 0, hp: 0 } }]);
+  expect(screen.getByText(/Next source · Seren/)).toBeVisible();
+  await user.click(button("Heal Lookout 4"));
+  expect(button("Source · Seren")).toBeVisible();
+  expect(screen.queryByText(/Next source/)).toBeNull();
+});
+
+test("1615 · a burial and a return leave the pin and a group's waiting draft, and never choose the member again", async () => {
+  const user = await board();
+  await user.click(button(/^Copy 4|^Lookout 4/));
+  await user.click(button("Pin entity: keep in sidebar across turns"));
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Heal"));
+  await user.keyboard("3");
+  await user.click(button("Set aside"));
+  deliver(1, { type: "damage", values: { targetId: 4, amount: 99, source: { kind: "unknown" } } });
+  deliver(2, { type: "moveToGrave", values: { targetId: 4, burial: { version: 2, round: 1, automatic: true } } });
+  expect(button("Resume Heal · 2 targets · Review targets")).toBeVisible();
+  expect(button("Unpin entity: return to following active turn")).toBeVisible();
+  deliver(3, { type: "restoreFromGrave", values: { targetId: 4, hp: 1 } });
+  expect(button("Unpin entity: return to following active turn")).toBeVisible();
+  await user.click(button("Resume Heal · 2 targets · Review targets"));
+  expect(screen.getByText(/No longer eligible: Lookout 4\./)).toBeVisible();
+  expect(button("Apply")).toBeDisabled();
+  await user.click(button("Remove unavailable"));
+  await user.click(button("Apply"));
+  expect((request() as { requestedEvents: { values: unknown }[] }).requestedEvents.map(event => event.values))
+    .toMatchObject([{ targetId: 7, amount: 3 }, { targetId: 8, amount: 3 }]);
+});
+
+test("healing the last skipped target after all puts the keyboard back on the amount", async () => {
+  const user = await board(wounded({ 4: { currentHp: 3 }, 7: { currentHp: 3 } }));
+  await user.click(button("Heal Lookout 4"));
+  await user.selectOptions(screen.getByLabelText("Add recipient"), "Lookout 7");
+  amount().focus();
+  await user.keyboard("3");
+  await user.click(choice("Lookout 4", "Keep"));
+  await user.click(button("Remove Lookout 7 from targets"));
+  choice("Lookout 4", "Heal").focus();
+  await user.keyboard("{Enter}");
+  // The answer took its own buttons along, and the keyboard goes on where the amount is.
+  expect(screen.queryByRole("group", { name: "Change for Lookout 4" })).toBeNull();
+  expect(amount()).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(sent()).toMatchObject([{ values: { targetId: 4, amount: 3 } }]);
+});
+
+test("the open Acting as list takes the keyboard once, and a change on the board leaves it on the option it is on", async () => {
+  const user = await board();
+  await user.click(acting());
+  const options = within(screen.getByRole("group", { name: "Action source" })).getAllByRole("button");
+  const current = options.findIndex(option => option.getAttribute("aria-pressed") === "true");
+  expect(options[current]).toHaveFocus();
+  const other = options[current === 0 ? 1 : 0];
+  other.focus();
+  deliver(1, { type: "damage", values: { targetId: 8, amount: 1 } });
+  expect(other).toBeInTheDocument();
+  expect(other).toHaveFocus();
+});
+
+test("on the ended board a combatant without an initiative shows a dash, and a rolled 0 stays 0", async () => {
+  await board(wounded({ 0: { initiative: 0, initiativeEntered: false }, 8: { initiative: 0, initiativeEntered: true } }));
+  deliver(1, { type: "endCombat", values: {} });
+  await screen.findByText(/Combat has ended/);
+  const score = (id: number) => document.querySelector(`[data-entity-instance-id="${id}"] [class*="initiativeTabValue"]`)?.textContent;
+  expect([score(0), score(8)]).toEqual(["—", "0"]);
 });

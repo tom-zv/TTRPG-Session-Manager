@@ -1672,6 +1672,7 @@ describe("an optional-feature progression and the feature that lists the same pi
     expect(invalid).toEqual([]);
     expect(byName(rows, "Battle Master", "subclass").content.choices).toEqual([3, 7, 10, 15].map((level, index) => ({
       kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count: index === 0 ? 3 : 2, filter: { families: ["MV:B"] }, level,
+      allowances: [{ text: "When you learn new maneuvers, you can also replace one you know." }],
     })));
     const list = listOf(rows);
     expect(list.content.choices).toEqual([]);
@@ -1710,6 +1711,7 @@ describe("an optional-feature progression and the feature that lists the same pi
     expect(listOf(rows).content.choices).toEqual([]);
     expect(byName(rows, "Battle Master", "subclass").content.choices).toEqual([3, 7, 10, 15].map((level, index) => ({
       kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Maneuvers", count: index === 0 ? 3 : 2, filter: { families: ["MV:B"] }, level,
+      allowances: [{ text: "When you learn new maneuvers, you can also replace one you know." }],
     })));
   });
 
@@ -1738,6 +1740,7 @@ describe("an optional-feature progression and the feature that lists the same pi
     expect(byName(rows, "Eldritch Invocation Options", "classFeature").content.choices).toEqual([]);
     expect(byName(rows, "Warlock", "class").content.choices).toEqual([[1, 1], [2, 2], [5, 2]].map(([level, count]) => ({
       kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Eldritch Invocations", count, filter: { families: ["EI"] }, level,
+      allowances: [{ text: "When you gain a Warlock level, you can replace one invocation with another you qualify for. Not one that another of yours requires." }],
     })));
   });
 
@@ -1865,6 +1868,7 @@ describe("an optional-feature progression and the feature that lists the same pi
   const disciplineLinks = (row: PcCatalogImportRow) => row.references.filter(ref => ref.target.kind === "optionalFeature").map(ref => [ref.relation, ref.target.key, ref.level]);
   const FAMILY_PICKS = [3, 6, 11, 17].map(level => ({
     kind: "optionalFeature", key: `optionalfeatureProgression-1-${level}`, label: "Elemental Disciplines", count: 1, filter: { families: ["ED"] }, level,
+    allowances: [{ text: "When you learn a new discipline, you can also replace one you know." }],
   }));
 
   // 05-R4/R5. Attunement is granted once at 3 and each free pick stays the live family: the picker and the save leave
@@ -2356,6 +2360,7 @@ describe("defenses and senses", () => {
     }
     expect(byName(rows, "Boon of Energy Resistance").content.choices).toEqual([{
       kind: "proficiency", label: "Damage resistance", key: "resist-1", count: 2,
+      allowances: [{ text: "When you finish a Long Rest, you can change these damage types." }],
       values: ["Acid", "Cold", "Fire"].map(label => ({ value: `resistances:${label.toLowerCase()}`, category: "resistances", label })),
     }]);
   });
@@ -2705,7 +2710,7 @@ describe("keyed feature benefits (15)", () => {
 
   test("15-R4: every fixed training grant of the keyed records, and the Armorer's heavy armor, has a stable grant ID", () => {
     const records = Object.entries(FEATURE_BENEFITS);
-    expect(records).toHaveLength(275);
+    expect(records).toHaveLength(291);
     const named = records.flatMap(([key, benefit]) => (benefit.fixed ?? []).map(grant => [key, grant.grantId]));
     expect(named.filter(([, grantId]) => !grantId)).toEqual([]);
     // One ID per grant within a record, and the same grant keeps the same ID in every record that gives it.
@@ -2980,7 +2985,8 @@ describe("named counters and existing resource costs", () => {
     }, createSourceFilter({ exclude: [], includeReprinted: true }));
     expect(invalid).toEqual([]);
     const row = rows.find(candidate => candidate.key === key);
-    expect(row?.content.metadata.resources).toEqual([{ key: resourceKey, label, capacity, recovery }]);
+    // Mystic Brew also counts the brew itself, which the pinned records test covers.
+    expect(row?.content.metadata.resources?.filter(resource => resource.key !== "mystic-brew")).toEqual([{ key: resourceKey, label, capacity, recovery }]);
   });
 
   test("a lineage adds only the printed counters its species does not already give", () => {

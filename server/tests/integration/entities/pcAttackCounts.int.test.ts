@@ -213,7 +213,8 @@ describe.skipIf(!existsSync(join(data, 'optionalfeatures.json')))('attacks per A
     const eleven = await undo(17, [...options.values()]);
     expect([count(eleven), eleven.build.pactWeaponId]).toEqual([[2, 2, axe], axe]);
     const dropped = await change(build => ({ ...build, features: build.features.filter(feature => feature.name !== 'Thirsting Blade') }));
-    expect([count(dropped), dropped.build.pactWeaponId]).toEqual([[2, undefined, undefined], axe]);
+    // Pact of the Blade still names the marked weapon, with no number of its own.
+    expect([count(dropped), dropped.build.pactWeaponId]).toEqual([[2, undefined, axe], axe]);
     const removed = await change(build => ({ ...build, attacks: [] }));
     expect(removed.build.pactWeaponId).toBe(axe);
   });

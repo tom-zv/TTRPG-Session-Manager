@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcCalculatedModifier, PcClassId, PcFeatureId, PcOrigin, PcOriginRef, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { parsePcOriginRef, pcBuildOrigins, pcFamilyPickIds } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { PC_REPLACED_FIELD, pcLineageChain, pcSpeciesLineageIds, replacedMark } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
@@ -13,8 +13,9 @@ import { Button } from "src/components/Button/Button.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogAdapter } from "../catalogAdapter.js";
 import { CommandNote } from "../CommandNote.js";
-import { formatModifier } from "../play/AbilitiesAndSkills.js";
+import { ABILITY_NAMES, ABILITY_ORDER, formatModifier, SKILL_ORDER, skillName } from "../play/AbilitiesAndSkills.js";
 import { FeatureParagraph } from "../play/FeaturePreview.js";
+import { recoveryLabel } from "../play/PlayTab.js";
 import { useCommand } from "../useCommand.js";
 import { useSheetReread } from "../useSheetReread.js";
 import { characterLevelOf, keepRules, lostRules, type LostRule } from "./acquireDraft.js";
@@ -140,32 +141,60 @@ function differences(sheet: PcSheet, after: PcBuild, ref: PcOriginRef): Differen
     const now = text(after);
     if (was.join("\n") !== now.join("\n")) changes.push({ label: "Rules text", before: was, after: now });
   }
+  // The counters whose stored uses or recovery the update changes. What a rule changes on the others is named below.
+  const named = { uses: new Set<string>(), recovery: new Set<string>() };
   for (const pool of after.pools) {
     const was = before.pools.find(entry => entry.id === pool.id);
     if (!was || was === pool) continue;
     const limit = (entry: typeof pool) => entry.scaling ? scalingText(entry.scaling, after.classes) : `${entry.capacity}`;
     add(`${pool.label} uses`, limit(was), limit(pool));
+    if (limit(was) !== limit(pool)) named.uses.add(pool.id);
     if (JSON.stringify(was.recovery) !== JSON.stringify(pool.recovery)) {
       changes.push({ label: `${pool.label} recovery`, before: "yours", after: "the Compendium's" });
+      named.recovery.add(pool.id);
     }
   }
   for (const source of after.spellSources) {
     const was = before.spellSources.find(entry => entry.id === source.id);
     if (was && was !== source) add(`${source.origin.name} spell ability`, was.ability?.toUpperCase(), source.ability?.toUpperCase());
   }
-  // What the sheet calculates from the owner's effects (initiative, Jack of All Trades, speeds; 08-R7; attacks per action).
+  for (const feature of before.features) {
+    if (!after.features.some(entry => entry.id === feature.id)) add(feature.name, "On the sheet", "Removed");
+  }
+  // What the sheet calculates from the owner's effects (initiative, Jack of All Trades, speeds; 08-R7; attacks per action;
+  // bonuses to saves and skills).
   const effects = (build: PcBuild) => {
     const calculated = calculatePcSheet(sheet.entity, build, sheet.play, sheet.inventory.items);
     const jack = pcJackOfAllTrades(build);
     return {
       initiative: formatModifier(calculated.initiative.total),
-      attacks: String(calculated.attacksPerAction), pactAttacks: calculated.pactWeapon && String(calculated.pactWeapon.attacks),
+      attacks: String(calculated.attacksPerAction), pactAttacks: calculated.pactWeapon?.attacks?.toString(),
       jack: jack ? JACK_TEXT[jack] : undefined,
       speeds: Object.entries(calculated.speeds).flatMap(([mode, feet]) => feet ? [`${mode} ${feet} ft`] : []).join(", "),
+      modifiers: [
+        ...ABILITY_ORDER.map(ability => [`${ABILITY_NAMES[ability]} save`, calculated.saves[ability]] as const),
+        ...SKILL_ORDER.map(skill => [skillName(skill), calculated.skills[skill]] as const),
+      ],
+      passive: String(calculated.passivePerception.total),
+      pools: new Map(calculated.pools.map(pool => [pool.id, pool])),
     };
   };
   const [was, now] = [effects(before), effects(after)];
+  // A pool rule leaves the stored counter alone, so what it changes shows only in the calculated one.
+  for (const { id: poolId, label } of after.pools) {
+    const [held, next] = [was.pools.get(poolId), now.pools.get(poolId)];
+    if (!held || !next || !before.pools.some(pool => pool.id === poolId)) continue;
+    if (!named.uses.has(poolId)) add(`${label} uses`, `${held.capacity}`, `${next.capacity}`);
+    if (!named.recovery.has(poolId)) add(`${label} recovery`, recoveryLabel(held.recovery), recoveryLabel(next.recovery));
+  }
   add("Initiative", was.initiative, now.initiative);
+  // A save or skill is named when what the owners add to it changes; a training change has its own lines.
+  const owned = ({ granted = 0, rank, proficiency }: PcCalculatedModifier) => `${granted}/${rank === "half" ? proficiency : 0}`;
+  for (const [index, [label, modifier]] of now.modifiers.entries()) {
+    const held = was.modifiers[index][1];
+    if (owned(held) !== owned(modifier)) add(label, formatModifier(held.total), formatModifier(modifier.total));
+  }
+  add("Passive Perception", was.passive, now.passive);
   add("Jack of All Trades", was.jack, now.jack);
   add("Speed", was.speeds, now.speeds);
   add("Attacks per action", was.attacks, now.attacks);
@@ -213,6 +242,10 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
   // The options its family answers name, which it could still add as features of their own.
   const feature = sheet.build.features.find(entry => `feature:${entry.id}` === drift.ref);
   const picked = catalog.useDetails(option && feature ? pcFamilyPickIds(option, feature.choices) : []);
+  // A class's plan reads its subclass, which can take the place of a feature of the class.
+  const subclassId = option?.kind === "class"
+    ? sheet.build.classes.find(entry => `class:${entry.id}` === drift.ref)?.subclass?.catalogId : undefined;
+  const subclass = catalog.useDetails(subclassId === undefined ? [] : [subclassId]);
   const lineage = useLineageTakes(catalog, sheet.build, option);
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [keep, setKeep] = useState<Record<string, boolean>>({});
@@ -285,7 +318,8 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
     build: refreshed, entity: sheet.entity, characterLevel: characterLevelOf(refreshed),
     ...(kind === "class" || kind === "subclass" ? { classId: localId as PcClassId } : {}),
     ...(kind === "feature" ? { featureId: localId as PcFeatureId } : {}),
-    options: picked.options,
+    options: new Map([...picked.options, ...subclass.options]),
+    leftOut: sheet.leftOutClassFeatures,
   });
   // Lines the update could also add. They start unticked: the player may have left them out on purpose.
   const extra = plan.lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked && line.key !== `${option.id}:feature:${option.id}`);

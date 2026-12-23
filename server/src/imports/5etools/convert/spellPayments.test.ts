@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { createSourceFilter } from "./source-filter.js";
 import { castsAtWill } from "./spellPayments.js";
@@ -290,7 +291,10 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     const found = [...rows].flatMap(([key, row]) => payments(row).filter(line => line.includes("atWill")).map(line => [key, line]));
     const roteCasting = found.filter(([key]) => key === "feat:boon of magic school mastery|au");
     expect(roteCasting.map(([, line]) => line)).toEqual(Array(8).fill("choice@_: atWill, slot"));
-    expect(Object.fromEntries(found.filter(entry => !roteCasting.includes(entry))))
+    const mastery = found.filter(([key]) => key.startsWith("classFeature:spell mastery|"));
+    expect(mastery.map(([key, line]) => `${key.split("|")[2]} ${line}`).sort()).toEqual([
+      "phb choice@18: atWill, no slot", "phb choice@18: atWill, no slot", "xphb choice@18: atWill, slot", "xphb choice@18: atWill, slot"]);
+    expect(Object.fromEntries(found.filter(entry => !roteCasting.includes(entry) && !mastery.includes(entry))))
       .toEqual(Object.fromEntries(Object.entries(AT_WILL).map(([key, spell]) => [key, `${spell}: atWill, no slot`])));
   });
 
@@ -410,6 +414,34 @@ describe.skipIf(!existsSync(data))("spell payments of the pinned records", () =>
     // One of the current phase, then one of each phase from 6.
     expect(counters("subclassFeature:lunar embodiment|sorcerer|phb|lunar|dsotdq|1|dsotdq"))
       .toEqual([["lunar-embodiment", { kind: "table", by: "classLevel", table: [1, 1, 1, 1, 1, 3] }]]);
+  });
+
+  test("Spell Mastery and Signature Spells ask for spells of the Wizard's own book, paid as each edition prints", () => {
+    const asked = (key: string) => rows.get(key)!.content.choices.flatMap(choice => choice.kind === "spell"
+      ? [{ filter: choice.filter, count: choice.count, mode: choice.mode, terms: choice.spellGrant?.terms, withSlot: choice.spellGrant?.withSlot }] : []);
+    // XPHB p. 167: a casting time of an action, always prepared, and a slot for a higher level.
+    expect(asked("classFeature:spell mastery|wizard|xphb|18|xphb")).toEqual([1, 2].map(level => (
+      { filter: { levels: [level], inSpellbook: true, castingUnit: "action" }, count: 1, mode: "prepared", terms: { kind: "atWill" }, withSlot: true })));
+    // PHB p. 112: any casting time, "when you have them prepared".
+    expect(asked("classFeature:spell mastery|wizard|phb|18|phb")).toEqual([1, 2].map(level => (
+      { filter: { levels: [level], inSpellbook: true }, count: 1, mode: "innate", terms: { kind: "atWill", whilePrepared: true }, withSlot: false })));
+    for (const book of ["xphb", "phb"]) {
+      expect(asked(`classFeature:signature spells|wizard|${book}|20|${book}`)).toEqual([{ filter: { levels: [3], inSpellbook: true }, count: 2, mode: "prepared",
+        terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery: "short", per: "spell" }, withSlot: true }]);
+    }
+  });
+
+  test("Book of Ancient Secrets asks for two level 1 rituals of any class, cast as rituals only", () => {
+    const pick = rows.get("optionalFeature:book of ancient secrets|phb")!.content.choices.find(choice => choice.kind === "spell");
+    expect(pick).toMatchObject({ count: 2, filter: { levels: [1], ritual: true }, spellGrant: { terms: { kind: "ritual" }, withSlot: false } });
+    expect(pick).not.toHaveProperty("filter.classes");
+  });
+
+  test("every reviewed spellbook pick is a choice the catalog accepts", () => {
+    for (const key of ["spell mastery|wizard|xphb|18|xphb", "spell mastery|wizard|phb|18|phb", "signature spells|wizard|xphb|20|xphb"]) {
+      const { metadata, choices } = rows.get(`classFeature:${key}`)!.content;
+      expect(validatePcCatalogOption({ kind: "classFeature", name: "Mastery", description: "Rules.", metadata, choices })).toMatchObject({ ok: true });
+    }
   });
 
   test("leaves no cast where the record prints none", () => {

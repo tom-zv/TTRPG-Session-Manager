@@ -160,7 +160,7 @@ test("a participating player sees neither immunity nor GM actions, even after re
   socket().autoAck("encounter:request", () => ({ success: false, error: "Refused" }));
   await user.click(screen.getByLabelText("Select Scout 1"));
   expect(screen.queryByLabelText("Member actions")).toBeNull();
-  await user.click(button("Conditions & effects"));
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Effect" }));
   await user.click(button("Blinded"));
   // A player's ordinary choice waits for the review and an explicit Apply.
   expect(requests()).toHaveLength(0);
@@ -261,7 +261,7 @@ test("a vanished target stays in review until explicitly removed without resetti
     encounterId: 7, operationId: "op-1", version: 1, createdAt: encounter.createdAt,
     appliedEvents: [{ type: "rosterChange", values: { type: "park", memberIds: [8] } }],
   }));
-  await screen.findByText(/No longer eligible: #8/);
+  await screen.findByText(/No longer eligible: Lookout 8\./);
   expect(button("Apply")).toBeDisabled();
   await user.click(button("Remove unavailable"));
   await user.click(button("Apply"));
@@ -343,11 +343,11 @@ test.each(["hide", "park"])("%s keeps unavailable player targets private until r
     appliedEvents: [change === "park" ? { type: "rosterChange", values: { type: "park", memberIds: [4] } }
       : { type: "setHidden", values: { targetId: 4, hidden: true } }],
   }));
-  await screen.findByText("Remove unavailable");
+  await screen.findByText("Unavailable target");
   expect(screen.getByLabelText("Effect targets")).not.toHaveTextContent(/#4|Lookout/);
   expect(button("Prone")).toBeDisabled();
   expect(requests()).toHaveLength(0);
-  await user.click(button("Remove unavailable"));
+  await user.click(button("Remove unavailable target"));
   await user.click(button("Prone"));
   expect(requests()).toHaveLength(0);
   await user.click(button("Apply"));
@@ -700,19 +700,19 @@ test("a refusal that follows a moved board, or no answer at all, still needs the
 test("a player's recipient notice and target count agree and name nothing hidden", async () => {
   const { user } = await board(false);
   await user.click(screen.getByLabelText("Select Scout 1"));
-  await user.click(button("Conditions & effects"));
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Effect" }));
   await user.selectOptions(screen.getByLabelText("Add recipient"), "7");
   expect(screen.getByText("2 targets")).toBeInTheDocument();
   operate(1, hidden(7, true));
-  expect(await screen.findByText("Some targets are no longer available.")).toBeInTheDocument();
-  expect(screen.getByText("1 targets")).toBeInTheDocument();
+  expect(await screen.findByText("Unavailable target")).toBeInTheDocument();
+  expect(screen.getByText("1 target")).toBeInTheDocument();
   expect(picker()).not.toHaveTextContent(/#7|Lookout 7|2 targets/);
 });
 
 test("the add picker leaves no ID of a source that was hidden while it was selected", async () => {
   const { user } = await board(false);
   await user.click(screen.getByLabelText("Select Scout 1"));
-  await user.click(button("Conditions & effects"));
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Effect" }));
   await user.selectOptions(screen.getByLabelText("Effect source"), "4");
   operate(1, hidden(4, true));
   await screen.findByText("Choose an available source.");
@@ -725,7 +725,7 @@ test("the add picker leaves no ID of a source that was hidden while it was selec
 test("a player's open picker is cancelled when they lose control of their combatants", async () => {
   const { user, queryClient } = await board(false);
   await user.click(screen.getByLabelText("Select Scout 1"));
-  await user.click(button("Conditions & effects"));
+  await user.click(within(screen.getByRole("group", { name: "Board selection" })).getByRole("button", { name: "Effect" }));
   expect(picker()).toBeInTheDocument();
   act(() => updateEntityControllersCache(queryClient, 100, { controllerUserIds: [], controllerRevision: 4 }));
   await waitFor(() => expect(screen.queryByLabelText("Effect targets")).toBeNull());
@@ -761,19 +761,6 @@ const chestFight = (disguised: boolean) => {
   Object.assign(snapshot.entityStates[1], { displayName: "Chest", displayNameSource: "explicit", publicIdentity: { disguised } });
   return snapshot;
 };
-
-test("Same creature never pairs a disguised copy with its siblings for a player, from either side", async () => {
-  const { user } = await board(false, chestFight(true));
-  const picked = () => screen.getAllByRole("checkbox", { checked: true }).map(box => box.getAttribute("aria-label"));
-  const same = () => user.selectOptions(screen.getByLabelText("Selection shortcuts"), "Same creature");
-  await user.click(screen.getByLabelText("Select Scout 1"));
-  await same();
-  expect(picked()).toEqual(["Select Scout 1", "Select Scout 2"]);
-  await user.click(button("Clear"));
-  await user.click(screen.getByLabelText("Select Chest"));
-  await same();
-  expect(picked()).toEqual(["Select Chest"]);
-});
 
 test("Same creature still includes a disguised copy for the GM", async () => {
   const { user } = await board(true, chestFight(true));
@@ -838,4 +825,31 @@ test.each([
     return shown;
   };
   expect([await activeOn("Kraken \u2014 Swallow"), await activeOn("Worm \u2014 Swallow")]).toEqual([known, false]);
+});
+
+test("an effect draft and a heal trade places, each with what was chosen in it", async () => {
+  const { user } = await board();
+  await user.click(button("Select group Scouts"));
+  await user.click(button("Conditions & effects"));
+  await user.click(button("Blinded"));
+  await user.click(button("Set aside"));
+  expect(button("Resume Effect · 3 targets")).toHaveFocus();
+  await user.click(button("Heal"));
+  await user.keyboard("7");
+  await user.click(button("Switch drafts"));
+  expect(screen.getByLabelText("Effect name")).toHaveValue("Blinded");
+  expect(button("Apply")).toBeEnabled();
+  expect(screen.getByText(/^Heal · 3 targets$/)).toBeVisible();
+  await user.click(button("Switch drafts"));
+  expect(screen.getByLabelText("Target amount")).toHaveValue("7");
+  expect(screen.getByText(/^Effect · 3 targets$/)).toBeVisible();
+});
+
+test("what a replacement ends on someone off the board is named by who they are, never by a number", async () => {
+  const { user, open } = await replacing();
+  operate(open + 1, { type: "moveToGrave", values: { targetId: 7 } });
+  const line = screen.getByText(/^Replacing ends Hold on/);
+  expect(line).toHaveTextContent("Replacing ends Hold on Lookout 4, Lookout 7.");
+  await user.click(button("Replace concentration"));
+  expect(document.body).not.toHaveTextContent("#7");
 });

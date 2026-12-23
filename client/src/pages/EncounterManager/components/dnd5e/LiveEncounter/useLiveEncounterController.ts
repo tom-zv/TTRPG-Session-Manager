@@ -149,6 +149,8 @@ export function useLiveEncounterController({
   }, [receive, receiveReminders]);
   const {
     encounter,
+    hold,
+    retryDetails,
     isLoading,
     isLifecycleReady,
     lifecycleError,
@@ -219,6 +221,8 @@ export function useLiveEncounterController({
   const [knownRun, setKnownRun] = useState({ id: run?.runId, revision: 0 });
   if (run && run.runId !== knownRun.id) {
     setKnownRun({ id: run.runId, revision: knownRun.revision + Number(knownRun.id !== undefined) });
+    // The details still loading are of another fight than the board on screen.
+    if (knownRun.id !== undefined) hold?.drop();
   }
   const checkingRun = checkVersion !== undefined && isRunning && !isHistory && (isGm || participates) && (!run || run.version < checkVersion);
   if (checkVersion !== undefined && boardReady && !checkingRun) setCheckVersion(undefined);
@@ -518,7 +522,7 @@ export function useLiveEncounterController({
   const combatTargets = useCombatTargets({
     gm: { campaignId, encounterId, runId: run?.runId, sidePanelElement, advancing, retryRun: history.retry,
       partyRevision: partyQuery.dataUpdatedAt, automation: encounter?.settings.automation,
-      options: sourceOptions.slice(1), turnName: activeSources.map(memberName).join(", ") },
+      options: sourceOptions.slice(1), turnName: active?.label ?? "" },
     scope: boardScope,
     active: sheetRoute.boardActive,
     turn: boardResolved ? board?.turnGeneration : undefined,
@@ -528,7 +532,7 @@ export function useLiveEncounterController({
     actions, actionSource,
     guardedDamageTargetId: canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined,
     heading: headingRef,
-    lastSendUnconfirmed, lastSendUnsent, syncs, recheck: rejoin, readFailed, showActivity,
+    lastSendUnconfirmed, lastSendUnsent, paused: !!hold, syncs, recheck: rejoin, readFailed, showActivity,
   });
   const targets = targetingEnabled ? combatTargets : undefined;
   const targeting = !!targets?.draft;
@@ -636,10 +640,12 @@ export function useLiveEncounterController({
     return () => { sendingTurn.current = null; };
   }, [boardScope, phase]);
   // A failed refresh keeps the last known run. The server refuses the token if that run is over.
-  const nextTurnDisabled = !token || advancing || checkingRun;
+  const nextTurnDisabled = !!hold || !token || advancing || checkingRun;
   const immunityWarning = isWritable && encounter && encounter.settings.automation.immunityWarnings !== false
     ? immunity.feedback(visibleEntities, encounter.version) : undefined;
-  const deathAnnouncement = lastOperation?.appliedEvents.flatMap((event) => {
+  // An operation is known before the board that shows it, while details of a newcomer load.
+  const shownOperation = lastOperation && lastOperation.version <= (encounter?.version ?? 0) ? lastOperation : undefined;
+  const deathAnnouncement = shownOperation?.appliedEvents.flatMap((event) => {
     if (event.type !== "moveToGrave" && event.type !== "restoreFromGrave") return [];
     const entity = visibleEntities.find((candidate) => candidate.instanceId === event.values.targetId);
     if (!entity) return [];
@@ -681,7 +687,7 @@ export function useLiveEncounterController({
   }
 
   const submit = async (advance: boolean, results: SaveResolution[], reminded: ReminderAnswer[] = []) => {
-    if (!board || !isWritable || !actions || sendingTurn.current || advancing) return "unsent";
+    if (hold || !board || !isWritable || !actions || sendingTurn.current || advancing) return "unsent";
     const eligible = advance ? turnRows : storedRows;
     if (results.some(r => !eligible.some(({ prompt }) => prompt.id === r.pendingId && prompt.revision === r.revision))) {
       return "unsent";
@@ -747,7 +753,7 @@ export function useLiveEncounterController({
 
   // One private reminder change. A lost answer reads the board again, which shows whether it was saved.
   const changeSchedule = async (command: ScheduleCommand) => {
-    if (!canMutate || !actions) return "refused" as const;
+    if (hold || !canMutate || !actions) return "refused" as const;
     if (await actions.global.schedule(command)) return "accepted" as const;
     const unanswered = lastSendUnconfirmed();
     if (unanswered) await rejoin();
@@ -772,7 +778,7 @@ export function useLiveEncounterController({
   }, [party, encounter?.entities]);
 
   const handleAddParty = useCallback(async () => {
-    if (!canMutate || !actions || sendingParty || partyError || missingPartyMembers.length === 0) return;
+    if (hold || !canMutate || !actions || sendingParty || partyError || missingPartyMembers.length === 0) return;
     setSendingParty(true);
     setPartyFailed(false);
     setCheckingParty(false);
@@ -796,16 +802,16 @@ export function useLiveEncounterController({
     } finally {
       setSendingParty(false);
     }
-  }, [actions, canMutate, client, encounterId, lastSendUnconfirmed, missingPartyMembers, partyError, rejoin, sendingParty]);
+  }, [actions, canMutate, client, encounterId, hold, lastSendUnconfirmed, missingPartyMembers, partyError, rejoin, sendingParty]);
 
   useEffect(() => {
-    if (!boardReady || !onJoined || handledCreation.current) return;
+    if (!boardReady || hold || !onJoined || handledCreation.current) return;
     const add = includeParty && phase === "setup" && canMutate;
     if (add && readingParty) return;
     handledCreation.current = true;
     onJoined();
     if (add) void handleAddParty();
-  }, [boardReady, canMutate, handleAddParty, includeParty, onJoined, phase, readingParty]);
+  }, [boardReady, canMutate, handleAddParty, hold, includeParty, onJoined, phase, readingParty]);
 
   let addPartyTitle = "Every party member is already here.";
   if (addingParty) addPartyTitle = "Adding the party…";
@@ -820,9 +826,9 @@ export function useLiveEncounterController({
   const lifecycleUnresolved = unresolved?.scope === boardScope && unresolved.phase === phase ? unresolved.action : undefined;
   // Whether the read that follows it came back. Until it has, nothing about the run is known.
   const lifecycleRead = !lifecycleUnresolved || !unresolved ? undefined
-    : syncs > unresolved.since ? "done" as const : readFailed ? "failed" as const : "reading" as const;
+    : syncs > unresolved.since && !hold ? "done" as const : readFailed ? "failed" as const : "reading" as const;
   const confirmLifecycle = async (action: "endCombat" | "resetEncounter", review: string) => {
-    if (!canReset || checkingRun || !actions || (action === "endCombat" && !isRunning)) return "refused" as const;
+    if (hold || !canReset || checkingRun || !actions || (action === "endCombat" && !isRunning)) return "refused" as const;
     if (await actions.global.confirmLifecycle(action, review)) {
       setUnresolved(undefined);
       return "accepted" as const;
@@ -995,13 +1001,18 @@ export function useLiveEncounterController({
   return {
     system, campaignId, encounterId, isGm, onExit, currentUser,
     encounter, actions, phase, isPlayerBoard, isHistory, isRunning, encounterEnded,
-    isBootstrapping, hasDataError, lifecycleError, connectionLost,
+    /** The board is the last complete one while details of a newer one are missing. `BoardHoldProvider` tells the rest. */
+    hold,
+    /** Reads the missing details again, whether or not an old board is still shown. */
+    retryDetails,
+    // Details that could not be read are no connection problem.
+    isBootstrapping, hasDataError, lifecycleError: hold ? null : lifecycleError, connectionLost,
     // Automatic attempts ended, or the join after the last reconnect failed.
     reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
     commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
     playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, runsEntity, outOfDate, controlsHeld, reconnecting, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    observer, targets, saves, turnReview: turnReview.view, changeSchedule, dueReminders, reminderNotice: reminders.notice, dismissReminders: reminders.dismiss, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
+    observer, targets, saves, turnReview: turnReview.view, changeSchedule, dueReminders, reminderNotice: reminders.notice && reminders.notice.version <= version ? reminders.notice : undefined, dismissReminders: reminders.dismiss, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeIds: active?.members.map(member => member.instanceId) ?? [], activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,

@@ -23,7 +23,8 @@ import { EncounterStatsModal } from "../../Stats/EncounterStatsModal.js";
 import { MobileActions, useDrawerViewport } from "../Shared/MobileActions.js";
 import { OpenMySheet, PlayerActions, PublicSummary, isPlayerDraft } from "../Shared/PlayerActions/PlayerActions.js";
 import { PlayerActionNotice, PlayerActionNoticeProvider } from "../Shared/PlayerActions/PlayerActionNotice.js";
-import { useEffectPicker } from "../Shared/Effects/useEffectPicker.js";
+import type { Board } from "../Shared/Effects/useEffectPicker.js";
+import { draftTitle } from "../Shared/PlayerActions/PlayerDraftParts.js";
 import { TurnReminders } from "../Shared/Effects/TurnReminders.js";
 import { PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
 import { Pending } from "./Console/Pending.js";
@@ -40,6 +41,7 @@ import { SheetSwitcher } from "./QuickSheet/SheetSwitcher.js";
 import { TurnDock } from "./TurnDock.js";
 import type { LiveEncounterController } from "./useLiveEncounterController.js";
 import styles from "./MobilePlayerEncounterView.module.css";
+import { BoardHoldNotice } from "../Shared/BoardHold.js";
 
 type ViewProps = { controller: LiveEncounterController };
 const nameOf = (entity: DnD5eEntity) => entity.displayName ?? entity.name;
@@ -98,17 +100,12 @@ function TurnStrip({ controller, endSlot, sheetOpen }: ViewProps & { endSlot?: H
   );
 }
 
-function MobileBoard({ controller }: ViewProps) {
+function MobileBoard({ controller, board }: ViewProps & { board: Board }) {
   const {
     encounter, encounterId, actions, isHistory, phase, isBootstrapping, hasDataError, encounterEnded, sheetRoute, connectionLost,
     visibleEntities, graveEntities, canControlEntity, canAdjustHpOf, hpDisplayForEntity, hideHpActions, actionSource,
     selectedEntityId, effectiveIsPinned, handleSelectEntity, handleTogglePin,
   } = controller;
-  // While the sheet owns Escape the board keeps its selection without registering shortcuts.
-  const board = useEffectPicker({
-    ...controller, hideHpActions: hideHpActions || controller.quickSheetShown || !sheetRoute.boardActive,
-    controlRevoked: hideHpActions && !controller.checkingRun,
-  });
   const rows = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [detailId, setDetailId] = useState<number>();
@@ -117,41 +114,38 @@ function MobileBoard({ controller }: ViewProps) {
   const hpDraft = isPlayerDraft(draft?.action);
   const viewport = useDrawerViewport(detailId !== undefined || hpDraft);
   // The drawer follows the tapped combatant, not the board's selection, which moves with the turn.
-  // An action opened by key belongs to the combatant it targets.
-  const detail = visibleEntities.find(entity => entity.instanceId === (detailId ?? (hpDraft ? draft.ids[0] : undefined)));
-  const showDetail = detail !== undefined && sheetRoute.boardActive && !controller.quickSheetShown;
-  if (detailId !== undefined && (!showDetail || isBootstrapping || hasDataError)) setDetailId(undefined);
+  const detail = visibleEntities.find(entity => entity.instanceId === detailId);
+  const shown = sheetRoute.boardActive && !controller.quickSheetShown;
+  if (detailId !== undefined && (!detail || !shown || isBootstrapping || hasDataError)) setDetailId(undefined);
   // A canceled action is explained on the board, outside the modal drawer, so the drawer yields when the note arrives.
   const [seenNote, setSeenNote] = useState(controller.retiredNote);
   if (controller.retiredNote !== seenNote) {
     setSeenNote(controller.retiredNote);
     if (controller.retiredNote && detailId !== undefined) setDetailId(undefined);
   }
-  const cancelDraft = board.targets?.cancel;
-  // An action being worked out belongs to its drawer. Without one it cannot be reached again.
-  useEffect(() => {
-    if (hpDraft && !showDetail) cancelDraft?.();
-  }, [hpDraft, draft?.pending, showDetail, cancelDraft]);
   if (encounterEnded) return null;
   if (controller.unavailable) return <p role="alert">This encounter is no longer available to you. Checking your access…</p>;
   if (isHistory && phase !== undefined && phase !== "ended") return <p role="status">The GM reopened this encounter, so it is no longer a past fight.</p>;
-  if (hasDataError) return <p role="alert">Failed to load encounter data.</p>;
+  if (hasDataError) return <p role="alert">Failed to load encounter data. {controller.retryDetails && <Button onClick={controller.retryDetails}>Retry</Button>}</p>;
   if ((isBootstrapping && !connectionLost) || !encounter || !actions) return <p role="status">Connecting to encounter…</p>;
 
   // A tap only opens the combatant's drawer. Nothing is sent or inspected beyond what the player asks for.
+  const rowOf = (id: number | undefined) => rows.current?.querySelector<HTMLElement>(`[data-entity-instance-id="${id}"]`) ?? null;
   const inspect = (id: number) => {
-    trigger.current = rows.current?.querySelector(`[data-entity-instance-id="${id}"]`) ?? null;
+    trigger.current = rowOf(id);
     handleSelectEntity(id);
     setDetailId(id);
   };
   const closeDetail = () => {
-    if (hpDraft) board.targets?.cancel();
+    // The innermost choice closes before the action does, and an action both drafts are waiting for stays.
+    if (hpDraft && !board.leave()) return;
     setDetailId(undefined);
   };
   const selection = { selectedEntityId, isPinned: effectiveIsPinned, onTogglePin: handleTogglePin, onSelectEntity: inspect };
 
   return (
-    <MobileActions controller={controller} board={board} rows={rows}>
+    <MobileActions controller={controller} board={board} rows={rows} trigger={trigger}
+      onResume={ids => { trigger.current = rowOf(ids[0]) ?? controller.headingRef.current; }}>
       <DnD5eEntityList
         playerRows={controller.setPlayerRows}
         targets={board.targets}
@@ -173,32 +167,35 @@ function MobileBoard({ controller }: ViewProps) {
           <GraveSection
             encounterId={encounterId}
             entities={graveEntities}
-            actions={actions}
-            canMutate={false}
             hpDisplayFor={hpDisplayForEntity}
             {...selection}
           />
         }
       />
-      {showDetail && (
+      {shown && (detail || hpDraft) && (
         <Dialog
           isOpen
-          title={nameOf(detail)}
+          title={hpDraft && draft ? draftTitle(draft) : detail ? nameOf(detail) : ""}
           className={styles.drawer}
           style={viewport}
           returnFocusRef={trigger}
           onClose={closeDetail}
         >
-          {!draft && <PublicSummary phone controller={controller} member={detail} />}
-          <PlayerActions controller={controller} board={board} member={detail}
+          <BoardHoldNotice />
+          {!draft && detail && <PublicSummary phone controller={controller} member={detail} />}
+          <PlayerActions controller={controller} board={board} member={detail} titled
+            onSelect={id => {
+              setDetailId(undefined);
+              trigger.current = rowOf(id);
+            }}
             onAccepted={() => setDetailId(undefined)}
             onEffect={id => {
               trigger.current?.focus();
               setDetailId(undefined);
               board.open(id);
             }} />
-          {!draft && <PlayerDetails member={detail} exact={hpDisplayForEntity(detail) === "exact"} />}
-          {!draft && <OpenMySheet board={board} controller={controller} member={detail} />}
+          {!draft && detail && <PlayerDetails member={detail} exact={hpDisplayForEntity(detail) === "exact"} />}
+          {!draft && detail && <OpenMySheet board={board} controller={controller} member={detail} />}
         </Dialog>
       )}
     </MobileActions>
@@ -338,7 +335,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, onEndSlot, onAccessLo
   );
 }
 
-export function MobilePlayerEncounterView({ controller }: ViewProps) {
+export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps & { effectBoard: Board }) {
   const {
     system, campaignId, encounterId, currentUser, isHistory, encounterEnded, deathAnnouncement,
     lifecycleError, commandError, canViewStats, openStats, statsEncounterId, setStatsEncounterId, visibleEntities,
@@ -405,6 +402,7 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
      <PlayerActionNoticeProvider epoch={controller.syncs}>
       <div className={styles.workspace}>
         <TurnStrip controller={controller} endSlot={panel ? endSlot : null} sheetOpen={!!panel} />
+        <BoardHoldNotice />
         {review && <SaveGrid {...review} />}
         {activity && showActivity && currentUser && <MobileActivity controller={controller}
           userId={currentUser.id} close={() => setActivity(false)} />}
@@ -421,7 +419,7 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
         <p role="status" aria-live="polite" className="visually-hidden">{deathAnnouncement}</p>
         <PlayerActionNotice visible={visibleEntities} hpDisplayFor={controller.hpDisplayForEntity} scope={controller.boardScope} />
         <div ref={setBoardAreaElement} className={styles.board} hidden={!!panel}>
-          <MobileBoard controller={controller} />
+          <MobileBoard controller={controller} board={effectBoard} />
         </div>
         {panel && viewer && <CombatSheet place={place} key={panel.entity.templateId} controller={controller} panel={panel} viewer={viewer} wasOpen={sheetWasOpen}
           onEndSlot={setEndSlot} onAccessLost={sheetLoss.refused} />}
@@ -461,13 +459,13 @@ export function MobilePlayerEncounterView({ controller }: ViewProps) {
 
 function MobileActivity({ controller, userId, close }: ViewProps & { userId: number; close: () => void }) {
   const { encounterId, campaignId, encounter, actions, isWritable, isRunning } = controller;
-  const history = useHistory({ userId, campaignId, encounterId });
+  const version = encounter?.version;
+  const history = useHistory({ userId, campaignId, encounterId }, true, version);
   const { first, busy, refreshing, failed, hasOlder, loadOlder, retry, refresh } = history;
   const [review, setReview] = useState<Review>();
   const entries = refreshing ? undefined : history.entries;
   const watching = controller.observer;
   if (review && watching) setReview(undefined);
-  const version = encounter?.version;
   const writable = isWritable && !controller.observer && isRunning && first?.phase === "running" && first.version === version;
   return <Dialog isOpen title="Activity" className={styles.drawer} onClose={close}>
     {failed ? <p>Activity unavailable. <Button onClick={retry}>Retry</Button></p>

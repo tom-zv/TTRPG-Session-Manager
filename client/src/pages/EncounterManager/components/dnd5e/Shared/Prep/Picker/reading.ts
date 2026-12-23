@@ -251,6 +251,7 @@ export function differences(seen: Read, { board, consequence, arrivals, notices,
       facts.role !== "pc" && facts.hpFormula !== old.facts.hpFormula && (facts.hpFormula ? `Hit dice ${facts.hpFormula}` : "No hit dice"),
       facts.role !== "pc" && facts.dexterity !== old.facts.dexterity && `Dexterity ${facts.dexterity ?? "unknown"}`,
       facts.role !== old.facts.role && (facts.role === "pc" ? "Now a player character" : "No longer the same kind of combatant"),
+      old.problem && !problem && "Can be added again",
       arrival && (!same(turns, old.turns) || consequence.reached !== before.reached && turns.some(turn => turn.when === "roll")) && `${arrival.title}. ${arrival.why}`,
     ].filter(Boolean);
     return parts.length ? [`${name}: ${parts.join(" · ")}`] : [];

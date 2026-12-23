@@ -46,6 +46,8 @@ interface Props {
 }
 
 const NONE: Templates = new Map();
+const READY = "Add when ready.";
+
 /**
  * One picker for preparation and a running fight. Searching, previewing and choosing change nothing on the
  * board. Add sends every pick at once, against the version whose outcome the GM has seen.
@@ -125,7 +127,7 @@ export function Builder({ prep, campaignId, userId, encounter, parked = false, a
   const unconfirmed = !!data && (isFetching || !!error);
   const stale = picked > 0 && !settlingParty && (changed || cleared || doubt);
   const invalid = reading.problems.size > 0 || reading.refused !== undefined;
-  const blocked = locked || stale || unconfirmed || settlingParty || invalid || !picked;
+  const blocked = locked || request.paused || stale || unconfirmed || settlingParty || invalid || !picked;
 
   function clearInsert() {
     if (kept.insert === undefined) return;
@@ -216,7 +218,7 @@ export function Builder({ prep, campaignId, userId, encounter, parked = false, a
     setDoubt(false);
     setCleared(false);
     setPage("options");
-    setHint(live ? "Timing updated. Add when ready." : "Roster change reviewed. Add when ready.");
+    setHint(`${live ? "Timing updated" : "Roster change reviewed"}. ${READY}`);
     root.current?.querySelector<HTMLElement>("[data-commit]")?.focus();
   }
   function press() {
@@ -251,9 +253,11 @@ export function Builder({ prep, campaignId, userId, encounter, parked = false, a
   const caption = !picked ? live ? "Add to combat" : "Add to roster"
     : `${verb} ${picked}${held === picked ? " to reserves" : held ? " combatants" : live ? " to combat" : " to roster"}`;
   const names = [...byTemplate].map(([id, { count }]) => ({ template: draft.entries.find(entry => entry.template.templateId === id)!.template, count }));
-  const status = hint ?? (settlingParty ? "The party is being added. Search and pick now, then add when the roster is ready."
+  const waiting = settlingParty ? "The party is being added. Search and pick now, then add when the roster is ready."
     : refreshing && picked ? "Reading the combatants again. Add follows."
-    : unconfirmed && picked ? "The combatants could not be read again. Retry before adding." : invalid && picked ? "Check Picks & options before adding." : undefined);
+    : unconfirmed && picked ? "The combatants could not be read again. Retry before adding." : invalid && picked ? "Check Picks & options before adding." : undefined;
+  // "Add when ready" holds only while Add is open: whatever blocks it since is said instead.
+  const status = blocked && hint?.endsWith(READY) ? waiting : hint ?? waiting;
 
   const details = !doubt && !cleared && !passed && request.seen.version === board.version;
   const news = before ? differences({ ...before, board: request.seen }, { ...reading, board }, draft) : [];
@@ -292,7 +296,7 @@ export function Builder({ prep, campaignId, userId, encounter, parked = false, a
         <header className={styles.head}>
           <h1>Add combatants</h1><span title={encounter.name}>{encounter.name}</span>
           {live && prep && <span><BoardLibrary campaignId={campaignId} userId={userId} encounter={encounter} prep={prep}
-            disabled={locked || settlingParty} link={library} locate={find} afterApply={() => { if (!picked) close(); }} /></span>}
+            disabled={locked || request.paused || settlingParty} link={library} locate={find} afterApply={() => { if (!picked) close(); }} /></span>}
         </header>
         <PickerSearch search={search} options={options} open={filtersOpen} setOpen={setFiltersOpen} field={field}
           setSearch={next => {

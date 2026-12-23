@@ -2,6 +2,7 @@ import { useState } from "react";
 import styles from "./Menus.module.css";
 import type { RosterRequest } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import { useBoardHeld } from "../BoardHold.js";
 
 /**
  * Sends roster commands at the board version the menu was opened on, so an edit made on an old board is
@@ -11,10 +12,11 @@ import type { DnD5eEncounterActions } from "src/pages/EncounterManager/services/
 export function useRosterSend(actions: DnD5eEncounterActions, openedVersion: number | undefined, latestVersion: number | undefined, done: () => void) {
   const [version, setVersion] = useState(openedVersion);
   const [error, setError] = useState<string>();
+  const held = useBoardHeld();
   const [busy, setBusy] = useState(false);
 
   async function send(commands: RosterRequest[]) {
-    if (version === undefined || busy) return;
+    if (version === undefined || busy || held) return;
     if (!commands.length) {
       done();
       return;
@@ -32,7 +34,7 @@ export function useRosterSend(actions: DnD5eEncounterActions, openedVersion: num
   }
 
   const behind = latestVersion !== undefined && version !== undefined && latestVersion !== version;
-  return { send, busy, error, behind, useLatest: () => { setVersion(latestVersion); setError(undefined); }, ready: version !== undefined };
+  return { send, busy: busy || held, error, behind, useLatest: () => { setVersion(latestVersion); setError(undefined); }, ready: version !== undefined };
 }
 
 /** The refusal notice, with the separate step of trying again on the latest board. */

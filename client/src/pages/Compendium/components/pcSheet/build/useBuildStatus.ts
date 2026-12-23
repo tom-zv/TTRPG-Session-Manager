@@ -18,14 +18,15 @@ const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set
 export function useBuildStatus(): BuildStatus & { loading: boolean } {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
-  const { build, entity, play, catalogStates } = sheet;
+  const { build, entity, play, catalogStates, leftOutClassFeatures } = sheet;
   const conModifier = Math.floor((entity.abilityScores.con - 10) / 2);
   const held = useMemo(() => heldItems(build).map(item => item.optionId), [build]);
   const [found, setFound] = useState<readonly number[]>([]);
   const ids = useMemo(() => [...new Set([...held, ...found])].sort((a, b) => a - b), [held, found]);
   // The adapter stays the same for the life of the tree, so this is always the same hook.
   const details = (catalog?.useDetails ?? noDetails)(ids);
-  const open = useMemo(() => catalog ? openDecisions(build, entity, details) : undefined, [catalog, build, entity, details]);
+  const open = useMemo(() => catalog ? openDecisions(build, entity, details, leftOutClassFeatures) : undefined,
+    [catalog, build, entity, details, leftOutClassFeatures]);
   const missing = open ? open.needed.filter(id => !ids.includes(id)) : [];
   const missingKey = missing.join();
   useEffect(() => {

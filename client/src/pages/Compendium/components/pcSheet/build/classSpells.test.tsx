@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogOptionDetail, PcCatalogSpellcasting, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
-import type { PcClassId, PcSheet, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
+import type { PcClassId, PcSheet, PcSheetCommand, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { PcCatalogAdapterContext } from "../catalogAdapter.js";
 import { runeguardCatalog, runeguardTamsin } from "../testSupport/acquireFixtures.js";
@@ -14,7 +14,8 @@ import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { BuildChip } from "./BuildChip.js";
 import { LooseEnds } from "./LooseEnds.js";
 import { BuildView } from "./BuildView.js";
-import { unpreparedText, withClassSpells } from "./classSpells.js";
+import type { PcSheetAdapter } from "../adapter.js";
+import { prepareClassSpells, unpreparedText, withClassSpells } from "./classSpells.js";
 import { SpellsTab } from "../spells/SpellsTab.js";
 
 beforeEach(() => {
@@ -337,6 +338,32 @@ describe("unpreparedText (L1)", () => {
     expect(unpreparedText(unprepared, left)).toBe("Charm Person could not be prepared: The limit is reached. They are ready to prepare on the Spells tab.");
     expect(unpreparedText(base, left)).toBeUndefined();
     expect(unpreparedText(unprepared, { classId: songId, spellIds: [712] })).toBe("Charm Person was not prepared here. They are ready to prepare on the Spells tab.");
+  });
+});
+
+// 2014 Spell Mastery puts a second row of the spell on the class's source, before or after the book's own entry.
+describe.each([["first", true], ["last", false]])("a granted row of the same spell, stored %s", (_, first) => {
+  const mastered = () => {
+    const base = songweaverOne();
+    const [source] = base.build.spellSources;
+    const row: PcSpell = { ...spell(711, "Healing Word", 1, "preparable"), id: "granted" as PcSpellId, withSlot: false, binding: { kind: "atWill", whilePrepared: true, withSlot: false } };
+    const spells = first ? [row, ...source.spells] : [...source.spells, row];
+    return reprojectSheet(base, { build: { ...base.build, spellSources: [{ ...source, spells }] }, play: { ...base.play, preparedSpellIds: [] } });
+  };
+  const left = { classId: songId, spellIds: [711] };
+
+  test("the line names the spell once, and goes when the book entry is prepared", () => {
+    const sheet = mastered();
+    expect(unpreparedText(sheet, left)).toBe("Healing Word was not prepared here. They are ready to prepare on the Spells tab.");
+    expect(unpreparedText({ ...sheet, play: { ...sheet.play, preparedSpellIds: ["spell-711" as PcSpellId] } }, left)).toBeUndefined();
+  });
+
+  test("preparing after the level prepares the book entry", async () => {
+    const sheet = mastered();
+    const sent: unknown[] = [];
+    const adapter = { run: (command: PcSheetCommand) => { sent.push(command); return Promise.resolve({ kind: "ok", sheet }); } } as unknown as PcSheetAdapter;
+    expect(await prepareClassSpells(adapter, sheet, songId, [711])).toBeUndefined();
+    expect(sent).toMatchObject([{ kind: "setPrepared", spellId: "spell-711" }]);
   });
 });
 

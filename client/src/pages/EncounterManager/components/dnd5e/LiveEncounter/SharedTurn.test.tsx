@@ -107,8 +107,8 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   const hit = () => screen.getByRole("button", { name: /^Damage copy 7 · Lookout 7/ });
   await user.click(hit());
   await user.keyboard("5");
-  await waitFor(() => expect(screen.getByText("Apply")).toBeEnabled());
-  await user.click(screen.getByText("Apply"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Apply damage/ })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: /^Apply damage/ }));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
     recipients: [{ recipient: { instanceId: 7 } }], expression: "5", actionSource: { kind: "group", groupId: 1 },
   } }] });
@@ -116,8 +116,8 @@ test("the GM pins #4, credits #8 against #7 and advances one whole slot with the
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lookout 8" }));
   await user.click(hit());
   await user.keyboard("3");
-  await waitFor(() => expect(screen.getByText("Apply")).toBeEnabled());
-  await user.click(screen.getByText("Apply"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Apply damage/ })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: /^Apply damage/ }));
   expect(request()).toMatchObject({ requestedEvents: [{ type: "reviewDamage", values: {
     recipients: [{ recipient: { instanceId: 7 } }], expression: "3", actionSource: { kind: "combatant", instanceId: 8 },
   } }] });
@@ -479,7 +479,7 @@ test("1589 · advance ends a peek and selection, preserving the chosen copy, rea
   await screen.findByText("Current turn: Seren");
   expect(first).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByLabelText("Target amount")).toHaveValue("5");
-  expect(screen.getByText(/Turn changed/)).toHaveTextContent(/Scouts/);
+  expect(screen.getByText(/Turn moved from Scouts to Seren/)).toHaveTextContent(/Keeping Scouts/);
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("group", { name: "Board selection" })).toBeNull();
   await user.click(inspector().getByLabelText("Unpin Lookout 7"));

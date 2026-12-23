@@ -102,7 +102,7 @@ function MoveEditor({ board, opened, now, offline, apply, moved, startOver, canc
         cancel();
         row?.focus({ preventScroll: true });
       }}>Cancel</button>
-      <button type="submit" className={styles.primary} disabled={!picks.length || busy}>{picks.length > 1 ? `Move ${picks.length} to reserves` : "Move to reserves"}</button>
+      <button type="submit" className={styles.primary} disabled={!picks.length || busy || send.paused}>{picks.length > 1 ? `Move ${picks.length} to reserves` : "Move to reserves"}</button>
     </div>
   </form>;
 }

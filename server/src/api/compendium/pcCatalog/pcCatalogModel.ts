@@ -148,7 +148,7 @@ export async function readEligibilityLinks(executor: SqlExecutor, campaignId: nu
   if (!ids.length) return found;
   const visibility = pcCatalogOptionVisibility("o", { campaignId });
   const [rows] = await executor.execute<PcEligibilityLinkRow[]>(
-    `SELECT o.id, o.kind, o.import_key, o.official->>'$.name' AS official_name, o.content->'$.choices' AS choices,
+    `SELECT o.id, o.kind, o.name, ${pcCatalogOriginSql("o")} AS origin, o.import_key, o.official->>'$.name' AS official_name, o.content->'$.choices' AS choices,
        (SELECT r.target_id FROM dnd5e.pc_catalog_relations r
         WHERE r.option_id = o.id AND r.relation = 'parent' AND r.target_kind = 'class'
         ORDER BY r.position LIMIT 1) AS parent_id,
@@ -176,7 +176,7 @@ export async function* eligibilityCandidates(
       `${visibility.sql}
        SELECT o.id, o.kind, o.name, o.source, o.origin, o.edition, o.level, o.families,
          ${visibleParent} AS parent, o.content->'$.prerequisiteRules' AS rules,
-         ${visiblePositions} AS positions
+         ${visiblePositions} AS positions, o.content->'$.metadata.repeatable' AS repeatable
        FROM visible_options o ${filters.sql} ORDER BY ${order} LIMIT ? OFFSET ?`,
       [...visibility.params, ...filters.params, ...ids ?? [], batch, start],
     );

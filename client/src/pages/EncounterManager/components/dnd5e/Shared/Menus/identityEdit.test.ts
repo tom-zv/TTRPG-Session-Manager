@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { settleDraft, withoutReverted } from "./EditCombatant.js";
 import { planIdentity, previewIdentity, startingIcon } from "./identityEdit.js";
 
 const copy = (patch: Partial<DnD5eEntity> = {}): DnD5eEntity => ({
@@ -80,4 +81,17 @@ test("a first public name after a reveal starts with the plain token in the form
   const disguised = copy({ publicIdentity: { disguised: true, icon: "tent" } });
   expect(startingIcon(disguised)).toBe("tent");
   expect(planIdentity(disguised, { name: "Crate", keepName: true, icon: "tent" }).edit).toEqual({ name: "Crate" });
+});
+
+test("a draft treats the icon a revealed copy kept as the one it already has", () => {
+  const kept = nick({ publicIdentity: { disguised: false, icon: "GiChest" } });
+  expect(startingIcon(kept)).toBe("GiChest");
+  // Disguising again with the kept icon chosen is no icon change. Another icon, or the plain token, is one.
+  expect(settleDraft({ disguised: true, icon: "GiChest" }, kept)).toMatchObject({ disguised: true, icon: undefined });
+  expect(settleDraft({ disguised: true, icon: "GiCrown" }, kept)).toMatchObject({ disguised: true, icon: "GiCrown" });
+  expect(settleDraft({ disguised: true, icon: null }, kept)).toMatchObject({ disguised: true, icon: null });
+  // While the copy stays revealed no icon choice waits for a later disguise.
+  expect(settleDraft({ icon: "GiCrown" }, kept).icon).toBeUndefined();
+  expect(withoutReverted({ disguised: true, icon: "GiChest" }, kept)).toMatchObject({ disguised: true, icon: undefined });
+  expect(withoutReverted({ disguised: true, icon: null }, kept)).toMatchObject({ disguised: true, icon: null });
 });

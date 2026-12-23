@@ -1,7 +1,8 @@
+import { StrictMode } from "react";
 import { act, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
@@ -132,4 +133,83 @@ test.each([true, false])("rows stay for the GM while a newer page loads, and wai
   newer.resolve();
   expect(await screen.findByText("Damage 8")).toBeVisible();
   expect(screen.queryByText("Healing 4")).toBeNull();
+});
+
+/** Actions 9 to 4 in pages of two, the oldest of which answers when the test lets it. */
+function manyPages(last: () => Promise<Response> | Response = () => json(rowsAt(5, 4))) {
+  server.use(http.get(url, ({ request }) => {
+    const before = Number(new URL(request.url).searchParams.get("beforeVersion") ?? 10);
+    return before === 10 ? json(rowsAt(9, 8, true)) : before === 8 ? json(rowsAt(7, 6, true)) : last();
+  }));
+}
+const rowsAt = (from: number, to: number, more = false): EncounterHistory => ({
+  ...page("", 9), entries: [from, to].map(version => ({ ...page(`Hit ${version}`, version).entries[0] })),
+  nextCursor: more ? { runId: "first", beforeVersion: to } : null,
+});
+const grave = { Grave: <p>Buried</p> };
+
+test("an original action is looked for page by page, and a slow or failed page is never called a missing action", async () => {
+  const slow = Promise.withResolvers<Response>();
+  manyPages(() => slow.promise);
+  const user = userEvent.setup();
+  const { rerender } = renderWithProviders(<Console {...scope} version={9} slots={grave} />);
+  rerender(<Console {...scope} version={9} slots={grave} find={{ version: 5, count: 1 }} />);
+  expect(await screen.findByText("Hit 7")).toBeVisible();
+  expect(screen.getByText("Looking for the original action…")).toBeVisible();
+  slow.resolve(apiError(500, "Down"));
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+  expect(screen.queryByText(/no longer in Activity/)).toBeNull();
+  manyPages();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.getByText("Hit 5").closest("[tabindex='-1']")).toHaveFocus());
+  await user.click(screen.getByRole("button", { name: "Back to Grave" }));
+  expect(screen.getByText("Buried")).toBeVisible();
+});
+
+test("the found action takes the keyboard once: a player's action reads the pages again and leaves the GM where they are", async () => {
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
+  manyPages();
+  const { rerender, queryClient } = renderWithProviders(<Console {...scope} version={9} slots={grave} />);
+  rerender(<Console {...scope} version={9} slots={grave} find={{ version: 5, count: 1 }} />);
+  await waitFor(() => expect(screen.getByText("Hit 5").closest("[tabindex='-1']")).toHaveFocus());
+  const back = screen.getByRole("button", { name: "Back to Grave" });
+  act(() => back.focus());
+  scrolled.mockClear();
+  // Every page is read again from the newest one, so the found row is gone until its own page is back.
+  const again = Promise.withResolvers<Response>();
+  manyPages(() => again.promise);
+  act(() => void queryClient.resetQueries({ queryKey: ENCOUNTER_KEYS.history(scope.userId, scope.campaignId, scope.encounterId) }));
+  await waitFor(() => expect(screen.queryByText("Hit 5")).toBeNull());
+  expect(await screen.findByText("Hit 7")).toBeVisible();
+  again.resolve(json(rowsAt(5, 4)));
+  expect(await screen.findByText("Hit 5")).toBeVisible();
+  expect(back).toHaveFocus();
+  expect(scrolled).not.toHaveBeenCalled();
+  // The same action, asked for again.
+  rerender(<Console {...scope} version={9} slots={grave} find={{ version: 5, count: 2 }} />);
+  await waitFor(() => expect(screen.getByText("Hit 5").closest("[tabindex='-1']")).toHaveFocus());
+});
+
+test("an original action on the first page takes the keyboard, also where development mounts each new control twice", async () => {
+  manyPages();
+  const board = (find?: { version: number; count: number }) => <StrictMode><Console {...scope} version={9} slots={grave} find={find} /></StrictMode>;
+  const { rerender } = renderWithProviders(board());
+  expect(await screen.findByRole("button", { name: /Activity.*Hit 9/ })).toBeVisible();
+  rerender(board({ version: 8, count: 1 }));
+  await waitFor(() => expect(screen.getByText("Hit 8").closest("[tabindex='-1']")).toHaveFocus());
+});
+
+test("an original action is waited for until the board on screen has it, and said to be gone only once its place was read", async () => {
+  manyPages(() => json({ ...rowsAt(5, 3), entries: rowsAt(5, 3).entries }));
+  const { rerender } = renderWithProviders(<Console {...scope} version={8} slots={grave} />);
+  rerender(<Console {...scope} version={8} slots={grave} find={{ version: 9, count: 1 }} />);
+  expect(await screen.findByText("Hit 8")).toBeVisible();
+  expect(screen.queryByText("Hit 9")).toBeNull();
+  expect(screen.queryByText(/no longer in Activity/)).toBeNull();
+  rerender(<Console {...scope} version={9} slots={grave} find={{ version: 9, count: 1 }} />);
+  expect(await screen.findByText("Hit 9")).toBeVisible();
+  rerender(<Console {...scope} version={9} slots={grave} find={{ version: 4, count: 2 }} />);
+  expect(await screen.findByText("The original action is no longer in Activity.")).toBeVisible();
+  expect(screen.getByText("Hit 5")).toBeVisible();
 });

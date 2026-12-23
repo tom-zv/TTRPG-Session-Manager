@@ -7,7 +7,8 @@ import { ENCOUNTER_KEYS } from "./keys.js";
 
 export type HistoryScope = { userId: number; campaignId: number; encounterId: number };
 
-export function useHistory({ userId, campaignId, encounterId }: HistoryScope, enabled = true) {
+/** `shown` is the version of the board on screen. Rows of a newer one wait for it: they can name a creature still loading. */
+export function useHistory({ userId, campaignId, encounterId }: HistoryScope, enabled = true, shown?: number) {
   const client = useQueryClient();
   const queryKey = ENCOUNTER_KEYS.history(userId, campaignId, encounterId);
   const history = useInfiniteQuery({
@@ -46,7 +47,7 @@ export function useHistory({ userId, campaignId, encounterId }: HistoryScope, en
     denied,
     refreshing: history.isRefetching,
     refresh: history.refetch,
-    entries: changed || dropped || history.isError ? undefined : pages?.flatMap(page => page.entries),
+    entries: changed || dropped || history.isError ? undefined : pages?.flatMap(page => page.entries.filter(row => shown === undefined || row.version <= shown)),
     failed: (history.isError || pages?.length === 0) && !changed,
     retry: () => void client.resetQueries({ queryKey }),
     hasOlder: history.hasNextPage,

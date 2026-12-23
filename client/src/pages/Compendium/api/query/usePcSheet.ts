@@ -47,7 +47,7 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     && cached.context.authority.operationVersion > context.authority.operationVersion) {
     context = { ...context, authority: cached.context.authority };
   }
-  const { entity, build, legacyFeatures, featureCatalog, catalogStates } = buildSource;
+  const { entity, build, legacyFeatures, featureCatalog, catalogStates, leftOutClassFeatures } = buildSource;
   const { play } = playSource;
   const { inventory } = inventorySource;
   const vitalsSource = playSource.context.authority.kind === "persistent" && context.authority.kind === "persistent"
@@ -57,7 +57,7 @@ function reconcile(cached: PcSheet | null | undefined, incoming: PcSheet): PcShe
     currentHp: Math.min(entity.hp, vitalsSource.currentHp),
   };
   const sheet: PcSheet = {
-    ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, featureCatalog, catalogStates,
+    ...incoming, entity, build, play, inventory, context, vitals, legacyFeatures, featureCatalog, catalogStates, leftOutClassFeatures,
     revisions: {
       build: buildSource.revisions.build,
       play: playSource.revisions.play,

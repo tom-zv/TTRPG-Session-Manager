@@ -1,7 +1,7 @@
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import { isDamageRequest, type DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
-import { portionShare, type DamagePortion } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
+import { damageRulingChoices, portionShare, type DamagePortion, type DamageRuling } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import { retainDamageAnswers, reviewDamage, type DamageHit, type DamageReview } from "shared/domain/encounters/dnd5e/combat/damageReview.js";
 import { parseAmount } from "./amount.js";
 
@@ -12,7 +12,17 @@ export type DamageEdits = {
   remainder?: string | null;
   shares?: Record<number, Share>;
   answers?: Record<number, DamageReview>;
+  /** What the player ruled in a hit that may have applied, kept without the defenses it was ruled on. */
+  rulings?: Record<number, readonly DamageRuling[]>;
 };
+
+/** The rulings the current defenses still ask for, among those kept without them. */
+function stillAsked(rulings: readonly DamageRuling[] | undefined, hit: DamageHit): Omit<DamageReview, "hit"> {
+  if (!rulings || hit.mode !== "rolled" || hit.facts.status !== "known") return {};
+  const choices = damageRulingChoices({ ...hit, targetId: hit.recipient.instanceId, defenses: hit.facts.defenses });
+  const kept = rulings.filter(({ damageType, outcome }) => choices.get(damageType.trim().toLowerCase())?.has(outcome));
+  return kept.length ? { rulings: kept } : {};
+}
 
 type Calculated = ReturnType<typeof calculateRolledHit>;
 export type Hit = Omit<Calculated, "request"> & { request: DamageRequest | undefined };
@@ -48,7 +58,8 @@ function calculateRolledHit(preview: DamagePreview, expression: string, edits: D
       : { ...participants, mode: "rolled", portions, share };
     const previous = edits.answers?.[id];
     const answers = hit.mode === "settled" && share === "zero" ? { settledAmount: 0 }
-      : previous ? retainDamageAnswers(previous, hit) : {};
+      // What was agreed at the table does not depend on who hit.
+      : previous ? retainDamageAnswers(hit.mode === "settled" ? { ...previous, hit: { ...previous.hit, source } } : previous, hit) : stillAsked(edits.rulings?.[id], hit);
     const review = { hit, ...answers };
     const result = reviewDamage(review, hit);
     const questions = reviewDamage({ hit }, hit);
@@ -72,22 +83,22 @@ function calculateRolledHit(preview: DamagePreview, expression: string, edits: D
  * may be given its own amount. Nothing here reveals whether a defense exists.
  */
 export function calculateTableHit(preview: DamagePreview, expression: string, edits: DamageEdits,
-  actionSource: CombatEventSource): Hit {
+  actionSource: CombatEventSource, separate = preview.recipients.length > 1): Hit {
   const { encounterId, runId, source } = preview;
   const typed = parseAmount(expression, true);
   // Each target has its own field only while several are chosen. With one, the amount typed is the amount sent,
   // and an answer kept for an earlier set of targets never overrides it.
-  const separate = preview.recipients.length > 1;
   const rows = preview.recipients.map(({ recipient, facts }) => {
     const id = recipient.instanceId;
+    const share = separate ? edits.shares?.[id] ?? "full" : "full";
     // A target whose own field was cleared stays blank until it is answered. The common amount never refills it.
     const answer = separate ? edits.answers?.[id] : undefined;
-    const settled = (answer ? answer.settledAmount : typed) ?? undefined;
+    const settled = share === "zero" ? 0 : (answer ? answer.settledAmount : typed === null ? undefined : portionShare(typed, share)) ?? undefined;
     const hit: DamageHit = { source, recipient, facts, mode: "settled" };
     const review = { hit, ...(settled !== undefined && { settledAmount: settled }) };
     return {
-      id, share: "full" as Share, review, result: reviewDamage(review, hit), questions: reviewDamage({ hit }, hit),
-      entry: { recipient, facts, share: "full" as Share, ...(settled !== undefined && { settledAmount: settled }) },
+      id, share, review, result: reviewDamage(review, hit), questions: reviewDamage({ hit }, hit),
+      entry: { recipient, facts, share, ...(settled !== undefined && { settledAmount: settled }) },
     };
   });
   const command = { encounterId, runId, source, actionSource, mode: "settled", recipients: rows.map(row => row.entry) };

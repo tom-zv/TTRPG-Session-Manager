@@ -19,6 +19,7 @@ import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import { TargetToggle } from "./TargetBar.js";
 import targetStyles from "./TargetBar.module.css";
 import styles from "./GroupRow.module.css";
+import { useBoardHeld } from "./BoardHold.js";
 
 type Slot = { group?: TurnGroup; members: DnD5eEntity[] };
 export type RosterContext = {
@@ -69,6 +70,7 @@ type Props = {
 
 export function GroupRow({ group, members, active, targets, selectedId, onSelect, renderRow, onMoveToGrave, onMarkReaction, hpControls, menus, score }: Props) {
   const board = useContext(EffectBoard);
+  const held = useBoardHeld();
   const [layout, setLayout] = useState<"Tiles" | "Rows">();
   const [folded, setFolded] = useState(false);
   // Tiles show copies of one creature by number, so a mixed group opens in named rows and its tiles carry the name.
@@ -90,7 +92,7 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
     <section data-turn-group={group.id} aria-label={group.name} className={styles.group} data-active={active || undefined}>
       <div ref={headerRef} className={styles.header}>
         <span className={styles.initiative} aria-label="Group initiative" inert={!!targets?.draft}>
-          {score ? score : menus ? <EditableField type="number" value={group.initiative} min={-10} max={50} compact
+          {score ? score : menus ? <EditableField type="number" paused={held} value={group.initiative} min={-10} max={50} compact
             key={menus.roster.version} aria-label="Group initiative"
             displayClassName={styles.initiativeDisplay} inputClassName={styles.initiativeInput}
             onChange={initiative => void menus.actions.roster.apply(menus.roster.version, { type: "initiative", instanceId: members[0].instanceId, initiative })} />
@@ -161,6 +163,8 @@ export function GroupRow({ group, members, active, targets, selectedId, onSelect
                 className={styles.tileHp} data-down={member.currentHp <= 0 || undefined}
                 data-entity-instance-id={member.instanceId}
                 onClick={event => {
+                  // The second press of a double-click that opened the editor.
+                  if (targets?.draft && event.detail > 1) return;
                   if (targets && (targets.draft || event.ctrlKey || event.metaKey || event.shiftKey)) {
                     targets.toggle(member.instanceId, event.shiftKey);
                   } else if (hpControls && targets) {

@@ -10,8 +10,8 @@ import { applyAcquireLines } from "./pcAcquire/apply.js";
 import { pcCastingFixture } from "./pcCastingFixtures.testSupport.js";
 import { recoverPcInitiative } from "./pcInitiativeRecovery.js";
 import { recoveryOffers } from "./pcRecoveryOffers.js";
-import { applyPcSheetCommand, previewPcSheetCommand, type PcCommandResult } from "./pcResources.js";
-import { initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "./pcSheet.js";
+import { applyPcSheetCommand, calculatePcSheetPreview, previewPcSheetCommand, type PcCommandResult } from "./pcResources.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState, projectPcSheet, type PcSheetInput } from "./pcSheet.js";
 
 const entity: DnD5eEntityDetails = {
   templateId: 7, name: "Sorrel", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 12,
@@ -885,6 +885,44 @@ describe("casting a granted spell", () => {
     // The binding alone is no right: the owner's mark must still name the spell.
     shadows.build.features[0].source.applied = [];
     expect(cast(shadows, { kind: "atWill" })).toMatchObject({ ok: false, issue: { reason: "eligibility" } });
+  });
+
+  // PHB p. 112: "you can cast those spells at their lowest level without expending a spell slot when you have them prepared."
+  test("2014 Spell Mastery is cast at will only while the spell itself is prepared, and never counts as prepared", () => {
+    const sheet = pcCastingFixture("mastery");
+    const [source] = sheet.build.spellSources;
+    source.spells[0].spellId = 41;
+    source.spells.push({ id: bookSpell, name: "Shield", level: 1, spellId: 41, availability: "preparable", inSpellbook: true });
+    const project = (prepared: PcSpellId[], from = sheet) => {
+      const play = { ...from.play, preparedSpellIds: prepared };
+      return { ...from, play, calculated: calculatePcSheet(from.entity, from.build, play) };
+    };
+    const refusal = { ok: false, issue: { reason: "eligibility", message: expect.stringContaining("Prepare this spell first") } };
+    expect(cast(project([]), { kind: "atWill" })).toMatchObject(refusal);
+    const ready = project([bookSpell]);
+    expect(ready.calculated.spells.map(spell => spell.prepared)).toEqual([true, true]);
+    expect(ready.calculated.spellPreparation[0].count).toBe(1);
+    for (let casts = 0; casts < 3; casts += 1) expect(cast(ready, { kind: "atWill" })).toMatchObject({ ok: true, change: {}, cast: { castLevel: 1 } });
+    // A player's read leaves out the ID of a spell hidden since, on the granted copy: the server's answer stays, whichever it is.
+    for (const from of [ready, project([])]) {
+      const redacted = structuredClone(from);
+      delete redacted.build.spellSources[0].spells[0].spellId;
+      expect(calculatePcSheetPreview(redacted).spells.map(spell => spell.prepared)).toEqual(from.calculated.spells.map(spell => spell.prepared));
+    }
+    // The same class's second source is its own too; a feature's list is not.
+    const grimoire = structuredClone(sheet);
+    const [first] = grimoire.build.spellSources;
+    grimoire.build.spellSources.push({ ...structuredClone(first), id: wizardSource, spells: first.spells.splice(1) });
+    expect(cast(project([bookSpell], grimoire), { kind: "atWill" })).toMatchObject({ ok: true, change: {} });
+    grimoire.build.spellSources[1].featureId = "scroll" as PcFeature["id"];
+    expect(cast(project([bookSpell], grimoire), { kind: "atWill" })).toMatchObject(refusal);
+    // Its slots are the book entry's to spend.
+    expect(cast(ready, { kind: "slot", poolId: "slot:2" }).ok).toBe(false);
+    // Another class's prepared copy is not this one.
+    const other = structuredClone(sheet);
+    other.build.classes.push(wizard);
+    other.build.spellSources.push({ ...structuredClone(source), id: wizardSource, classId: wizard.id, spells: other.build.spellSources[0].spells.splice(1) });
+    expect(cast(project([bookSpell], other), { kind: "atWill" })).toMatchObject(refusal);
   });
 
   test("a Pact Magic slot and the use are spent together, at the slot's level, or neither is", () => {

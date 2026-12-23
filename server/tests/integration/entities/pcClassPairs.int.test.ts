@@ -1,0 +1,580 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { RowDataPacket } from 'mysql2/promise';
+import { describe, expect, test, vi } from 'vitest';
+import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcAcquireRequest, PcBuild, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
+import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { dnd5ePool } from 'src/db.js';
+import { ID } from '../../support/pcAcquireSetup.js';
+import { picks, pinnedClasses, pinnedData, pinnedWorld } from '../../support/pinnedPcCatalog.js';
+
+// A printed class feature or its optional replacement, and an armor model, as one saved answer each (pinned 01b77a4f).
+
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/ChoiceChooser.js', () => ({ ChoiceChooser: () => null }));
+vi.mock('../../../../client/src/pages/Compendium/components/pcSheet/features/choosers/OptionChooser.js', () => ({ PendingOptionTag: () => null }));
+const CLIENT = '../../../../client/src/pages/Compendium/components/pcSheet';
+
+type Preview = {
+  loading: boolean; invalid: boolean; requests: PcAcquireRequest[];
+  nodes: { id: string; option: PcCatalogOptionDetail; removes: string[] }[];
+};
+
+type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
+type Item = { option: PcCatalogOptionDetail; featureId?: string };
+
+const WORLD = pinnedClasses(['cleric', 'PHB', 'Life|PHB'], ['ranger', 'PHB', 'Beast Master|PHB'], ['artificer', 'EFA', 'Armorer|EFA'], ['artificer', 'TCE', 'Armorer|TCE'],
+  ['ranger', 'XPHB', 'Beast Master|XPHB', 'Hunter|XPHB'], ['hunter', 'WoW', 'Beast Master|WoW', 'Hunter|WoW']);
+
+async function world(earlier?: Parameters<typeof pinnedWorld>[1]) {
+  const made = await pinnedWorld({ classFile: WORLD }, earlier);
+  /** What the last preview said its save removes. */
+  const removed: string[] = [];
+  const options = new Map<number, PcCatalogOptionDetail>();
+  const readAll = async () => {
+    const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id FROM dnd5e.pc_catalog_options');
+    for (const { id } of rows as { id: number }[]) options.set(id, await made.detail(id));
+  };
+  await readAll();
+  const held = (sheet: PcSheet) => sheet.build.features.map(feature => feature.name);
+  const featureOf = (sheet: PcSheet, name: string) => sheet.build.features.find(feature => feature.name === name)!;
+  /** The save of what the client's preview sends for these options, each answered as given. */
+  const take = async (items: Item[], answers: Answers = [], build?: (held: PcBuild) => PcBuild, token?: string) => {
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: (base: object, items: object[], answers: object, catalog: object) => Preview };
+    const sheet = await made.read();
+    const next = build ? build(sheet.build) : sheet.build;
+    const base = { build: next, entity: sheet.entity, previous: sheet.build };
+    const given = new Map(answers.map(([option, list]) => [option.id, list]));
+    const asked = items.map(({ option, featureId }) => ({ optionId: option.id, classId: ID, editing: true, ...(featureId ? { featureId } : {}) }));
+    const choices: Record<string, object> = {};
+    const preview = () => previewAcquire(base, asked, { ticks: {}, choices }, { options, failed: new Set() });
+    for (let step = 0; step < 8; step += 1) {
+      for (const node of preview().nodes) {
+        choices[node.id] = Object.fromEntries((given.get(node.option.id) ?? []).map(answer => [answer.key, { picks: answer.selections, dirty: true }]));
+      }
+    }
+    const final = preview();
+    expect([final.loading, final.invalid]).toEqual([false, false]);
+    removed.splice(0, removed.length, ...new Set(final.nodes.flatMap(node => node.removes)));
+    // The test world holds no spells: the subclasses' spell lines are left out.
+    const acquire = final.requests.map(request => ({ ...request, keys: request.keys.filter(key => !key.includes(':spell:')) }));
+    const response = await made.save({ expectedRevision: sheet.revisions.build, build: next, acquire }, token);
+    if (response.status !== 200) throw new Error(JSON.stringify(response.body));
+    return made.read();
+  };
+  /** Takes a class at a level, with a subclass from its level. */
+  const level = async (klass: PcCatalogOptionDetail, to: number, subclass?: PcCatalogOptionDetail, answers: Answers = []) => {
+    const sheet = await made.read();
+    const request = made.levelTo(sheet, klass, to);
+    const classes = request.build.classes.map(entry => subclass && !entry.subclass
+      ? { ...entry, subclass: { name: subclass.name, catalogId: subclass.id, choices: [] } } : entry);
+    return take([{ option: klass }, ...(subclass ? [{ option: subclass }] : [])], answers, () => ({ ...request.build, classes }));
+  };
+  const open = (sheet: PcSheet, option: PcCatalogOptionDetail, featureId?: string) =>
+    pcAcquireChoices(option, { build: sheet.build, entity: sheet.entity, classId: ID, featureId: featureId as never, characterLevel: sheet.build.classes[0]?.level ?? 1 })
+      .map(choice => choice.key);
+  const named = async (kind: 'class' | 'subclass' | 'classFeature' | 'subclassFeature', name: string, source: string) => {
+    const found = [...options.values()].find(option => option.kind === kind && option.name === name && option.source === source);
+    if (!found) throw new Error(`No ${kind} ${name} (${source}).`);
+    return found;
+  };
+  const pool = (sheet: PcSheet, label: string) => sheet.build.pools.find(entry => entry.label === label);
+  const spend = async (sheet: PcSheet, label: string) => {
+    const { id } = pool(sheet, label)!;
+    const response = await made.command({ kind: 'spendPool', poolId: id, amount: 1, expected: { build: sheet.revisions.build, play: sheet.revisions.play } });
+    expect(response.body.details ?? response.body.error).toBeUndefined();
+    return id;
+  };
+  const spent = (sheet: PcSheet, label: string) => {
+    const entry = pool(sheet, label);
+    return entry ? sheet.play.spent[entry.id] ?? 0 : undefined;
+  };
+  return { ...made, removed, options, readAll, held, featureOf, take, level, open, named, pool, spend, spent };
+}
+
+const group = (id: string, choice: string, label: string) => picks(`branch.${id}`, [choice, label]);
+const printed = (id: string, label: string) => group(id, 'printed', label);
+const replacement = (id: string, label: string) => group(id, 'replacement', label);
+const answers = (sheet: PcSheet) => sheet.build.classes[0]?.subclass?.choices?.map(choice => choice.selections[0]?.label) ?? [];
+
+describe.skipIf(!existsSync(join(pinnedData, 'class/class-cleric.json')))('a printed class feature or its replacement', () => {
+  // PHB p. 61 and TCE p. 30: Blessed Strikes "replaces the Divine Strike feature".
+  test('a Life Cleric takes one of the two, changes it, keeps it through a reload, and loses answer and feature with the level', async () => {
+    const { named, level, take, open, held, unchanged, undo, options } = await world();
+    const [cleric, life] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB')];
+    const both = ['Divine Strike', 'Blessed Strikes'];
+    const chosen = (sheet: PcSheet) => held(sheet).filter(name => both.includes(name));
+
+    let sheet = await level(cleric, 8, life);
+    expect([chosen(sheet), open(sheet, life)]).toEqual([[], ['branch.replaces-divine-strike']]);
+    sheet = await take([{ option: life }], [[life, [printed('replaces-divine-strike', 'Divine Strike')]]]);
+    expect([chosen(sheet), answers(sheet)]).toEqual([['Divine Strike'], ['Divine Strike']]);
+    const { before, after } = await unchanged();
+    expect(after).toEqual(before);
+
+    sheet = await take([{ option: life }], [[life, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    expect([chosen(sheet), answers(sheet)]).toEqual([['Blessed Strikes'], ['Blessed Strikes']]);
+    sheet = await take([{ option: life }], [[life, [printed('replaces-divine-strike', 'Divine Strike')]]]);
+    expect(chosen(sheet)).toEqual(['Divine Strike']);
+
+    sheet = await undo(8, [...options.values()]);
+    expect(chosen(sheet)).toEqual([]);
+    expect(answers(sheet)).toEqual([]);
+  });
+
+  test('a hidden replacement leaves the printed feature without a question, and a later answer swaps it', async () => {
+    const { named, level, take, open, held, hide, detail, options, unchanged, read } = await world();
+    const [cleric, life, blessed] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB'), await named('subclassFeature', 'Blessed Strikes', 'TCE')];
+    await hide(blessed.id);
+    options.set(life.id, await detail(life.id));
+    let sheet = await level(cleric, 8, life);
+    expect([held(sheet).includes('Divine Strike'), held(sheet).includes('Blessed Strikes'), open(sheet, options.get(life.id)!)]).toEqual([true, false, []]);
+    await hide(blessed.id, false);
+    options.set(life.id, await detail(life.id));
+    const { before, after } = await unchanged();
+    expect(after).toEqual(before);
+    expect(open(await read(), options.get(life.id)!)).toEqual(['branch.replaces-divine-strike']);
+    sheet = await take([{ option: life }], [[options.get(life.id)!, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    expect([held(sheet).includes('Divine Strike'), held(sheet).includes('Blessed Strikes')]).toEqual([false, true]);
+  });
+
+  test('a character from before holds both, keeps both through an import and Update, and the answer adds no copy', async () => {
+    // What the converter gave before: every entry granted, no question.
+    const life = 'subclass:life|cleric|phb|phb';
+    const { named, level, take, open, held, load, readAll, command, read } = await world({ [life]: { choices: [], metadata: { subclassEntryLevel: 1 } } });
+    const [cleric, domain] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB')];
+    let sheet = await level(cleric, 8, domain);
+    const both = (from: PcSheet) => held(from).filter(name => name === 'Divine Strike' || name === 'Blessed Strikes').sort();
+    expect(both(sheet)).toEqual(['Blessed Strikes', 'Divine Strike']);
+
+    await load({ classFile: WORLD });
+    await readAll();
+    await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await read()).revisions.build } }).expect(200);
+    sheet = await read();
+    const fresh = await named('subclass', 'Life Domain', 'PHB');
+    expect([both(sheet), open(sheet, fresh)]).toEqual([['Blessed Strikes', 'Divine Strike'], ['branch.replaces-divine-strike']]);
+    sheet = await take([{ option: fresh }], [[fresh, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    expect(both(sheet)).toEqual(['Blessed Strikes', 'Divine Strike']);
+  });
+
+  // TCE pp. 55-57: each optional Ranger feature "replaces" one printed feature.
+  test('a Ranger keeps four pairs apart, their improvements follow, and a spent use survives a change and back', async () => {
+    const { named, level, take, held, spend, spent, unchanged, undo, options } = await world();
+    const ranger = await named('class', 'Ranger', 'PHB');
+    const chosen = (to: 'printed' | 'replacement') => {
+      const make = to === 'printed' ? printed : replacement;
+      return [make('replaces-favored-enemy', to === 'printed' ? 'Favored Enemy' : 'Favored Foe'),
+        make('replaces-natural-explorer', to === 'printed' ? 'Natural Explorer' : 'Deft Explorer'),
+        make('replaces-primeval-awareness', to === 'printed' ? 'Primeval Awareness' : 'Primal Awareness'),
+        make('replaces-hide-in-plain-sight', to === 'printed' ? 'Hide in Plain Sight' : "Nature's Veil")];
+    };
+    const pairs = (sheet: PcSheet) => held(sheet).filter(name => /favored|explorer|awareness|hide in plain|nature's veil/i.test(name)).sort();
+
+    let sheet = await level(ranger, 10, undefined, [[ranger, chosen('printed')]]);
+    expect(pairs(sheet)).toEqual(['Favored Enemy', 'Favored Enemy and Natural Explorer improvements', 'Hide in Plain Sight', 'Natural Explorer',
+      'Natural Explorer improvement', 'Primeval Awareness']);
+    sheet = await take([{ option: ranger }], [[ranger, chosen('replacement')]]);
+    expect(pairs(sheet)).toEqual(['Deft Explorer', 'Deft Explorer Improvement', 'Deft Explorer Improvement', 'Favored Foe', "Nature's Veil", 'Primal Awareness']);
+    const { before, after } = await unchanged();
+    expect(after).toEqual(before);
+
+    const id = await spend(after, 'Favored Foe');
+    sheet = await take([{ option: ranger }], [[ranger, [printed('replaces-favored-enemy', 'Favored Enemy'), ...chosen('replacement').slice(1)]]]);
+    expect(pairs(sheet)).toEqual(['Deft Explorer', 'Deft Explorer Improvement', 'Deft Explorer Improvement', 'Favored Enemy',
+      'Favored Enemy and Natural Explorer improvements', "Nature's Veil", 'Primal Awareness']);
+    expect(spent(sheet, 'Favored Foe')).toBeUndefined();
+    sheet = await take([{ option: ranger }], [[ranger, chosen('replacement')]]);
+    expect([pairs(sheet).filter(name => name === 'Favored Foe'), spent(sheet, 'Favored Foe'), sheet.build.pools.some(entry => entry.id === id)])
+      .toEqual([['Favored Foe'], 1, true]);
+
+    const stored = (from: PcSheet) => from.build.classes[0].origin.choices?.map(choice => choice.selections[0]?.label).sort();
+    sheet = await undo(10, [...options.values()]);
+    expect(stored(sheet)).toEqual(['Deft Explorer', 'Favored Foe', 'Primal Awareness']);
+    expect(pairs(sheet)).toEqual(['Deft Explorer', 'Deft Explorer Improvement', 'Favored Foe', 'Primal Awareness']);
+  });
+
+  test('a Beast Master takes one companion feature', async () => {
+    const { named, level, take, held, featureOf, open } = await world();
+    const [ranger, beasts] = [await named('class', 'Ranger', 'PHB'), await named('subclass', 'Beast Master', 'PHB')];
+    const feature = await named('subclassFeature', 'Beast Master', 'PHB');
+    let sheet = await level(ranger, 3, beasts);
+    const companion = (from: PcSheet) => held(from).filter(name => name.includes('Companion'));
+    const owner = featureOf(sheet, 'Beast Master').id;
+    expect([companion(sheet), open(sheet, feature, owner)]).toEqual([[], ['branch.replaces-ranger-s-companion']]);
+    sheet = await take([{ option: feature, featureId: owner }], [[feature, [replacement('replaces-ranger-s-companion', 'Primal Companion')]]]);
+    expect(companion(sheet)).toEqual(['Primal Companion']);
+    sheet = await take([{ option: feature, featureId: owner }], [[feature, [printed('replaces-ranger-s-companion', "Ranger's Companion")]]]);
+    expect(companion(sheet)).toEqual(["Ranger's Companion"]);
+  });
+});
+
+// TCE p. 15 and EFA p. 15: one armor model, which Perfected Armor's benefits depend on.
+describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('an Artificer armor model', () => {
+  test('EFA: the model and its Perfected Armor counter follow one answer, and spent uses survive a change and back', async () => {
+    const { named, level, take, held, featureOf, spend, spent, unchanged, undo, options } = await world();
+    const [artificer, armorer] = [await named('class', 'Artificer', 'EFA'), await named('subclass', 'Armorer', 'EFA')];
+    const model = await named('subclassFeature', 'Armor Model', 'EFA');
+    const target = async (name: string) => await named('subclassFeature', name, 'EFA');
+    const models = (sheet: PcSheet) => held(sheet).filter(name => ['Dreadnaught', 'Guardian', 'Infiltrator'].includes(name));
+    const choose = async (name: string, owner: string) => take([{ option: model, featureId: owner }],
+      [[model, [picks('armor-model', ['new-1', name, { catalogId: (await target(name)).id }])]]]);
+
+    let sheet = await level(artificer, 15, armorer);
+    const owner = featureOf(sheet, 'Armor Model').id;
+    expect(models(sheet)).toEqual([]);
+    sheet = await choose('Guardian', owner);
+    expect(models(sheet)).toEqual(['Guardian']);
+    expect(spent(sheet, 'Guardian')).toBe(0);
+    expect(spent(sheet, 'Infiltrator')).toBeUndefined();
+    const { before, after } = await unchanged();
+    expect(after).toEqual(before);
+
+    const id = await spend(after, 'Guardian');
+    sheet = await choose('Infiltrator', owner);
+    expect([models(sheet), spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator')]).toEqual([['Infiltrator'], undefined, 0]);
+    sheet = await choose('Guardian', owner);
+    expect([models(sheet), spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator'), sheet.build.pools.some(entry => entry.id === id)])
+      .toEqual([['Guardian'], 1, undefined, true]);
+
+    sheet = await undo(15, [...options.values()]);
+    expect([models(sheet), spent(sheet, 'Guardian'), held(sheet).includes('Perfected Armor')]).toEqual([['Guardian'], undefined, false]);
+  });
+
+  test('TCE: a model is a package of its parts, Perfected Armor takes its upgrade, and both follow a change', async () => {
+    const { named, level, take, held, featureOf, spend, spent } = await world();
+    const [artificer, armorer] = [await named('class', 'Artificer', 'TCE'), await named('subclass', 'Armorer', 'TCE')];
+    const model = await named('subclassFeature', 'Armor Model', 'TCE');
+    const parts = (sheet: PcSheet) => held(sheet).filter(name => ['Thunder Gauntlets', 'Defensive Field', 'Lightning Launcher', 'Powered Steps',
+      'Dampening Field', 'Guardian', 'Infiltrator'].includes(name)).sort();
+    let sheet = await level(artificer, 15, armorer);
+    const owner = featureOf(sheet, 'Armor Model').id;
+    expect(parts(sheet)).toEqual([]);
+    const choose = (id: string, name: string) => take([{ option: model, featureId: owner }], [[model, [group('armor-model', id, name)]]]);
+    sheet = await choose('guardian', 'Guardian');
+    expect(parts(sheet)).toEqual(['Defensive Field', 'Guardian', 'Thunder Gauntlets']);
+    expect(featureOf(sheet, 'Perfected Armor').choices.map(choice => choice.selections[0]?.label)).toEqual(['Guardian']);
+    await spend(sheet, 'Defensive Field');
+    sheet = await choose('infiltrator', 'Infiltrator');
+    expect(parts(sheet)).toEqual(['Dampening Field', 'Infiltrator', 'Lightning Launcher', 'Powered Steps']);
+    expect([featureOf(sheet, 'Perfected Armor').choices.map(choice => choice.selections[0]?.label), spent(sheet, 'Defensive Field')]).toEqual([['Infiltrator'], undefined]);
+    sheet = await choose('guardian', 'Guardian');
+    expect([parts(sheet), spent(sheet, 'Defensive Field')]).toEqual([['Defensive Field', 'Guardian', 'Thunder Gauntlets'], 1]);
+  });
+});
+
+// Characters saved from the catalog as the importer built it before these questions: every entry granted, nothing asked.
+describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a character from before the question', () => {
+  const EMPTY = { choices: [], metadata: {} };
+  const LIFE = { 'subclass:life|cleric|phb|phb': { choices: [], metadata: { subclassEntryLevel: 1 } } };
+  const counter = (key: string, label: string) => ({ key, label, capacity: { kind: 'formula' as const, by: 'proficiency' as const, factor: 0, ability: 'int' as const, minimum: 1 },
+    recovery: [{ on: 'long' as const, kind: 'all' as const }] });
+  const ARMOR = Object.fromEntries(['EFA', 'TCE'].flatMap(book => {
+    const at = (name: string, level: number) => `subclassFeature:${name}|artificer|${book.toLowerCase()}|armorer|${book.toLowerCase()}|${level}|${book.toLowerCase()}`;
+    return [[at('armor model', 3), EMPTY], [at('perfected armor', 15),
+      book === 'EFA' ? { choices: [], metadata: { resources: [counter('guardian', 'Guardian'), counter('infiltrator', 'Infiltrator')] } } : EMPTY]];
+  }));
+  const names = (held: string[], ...wanted: string[]) => held.filter(name => wanted.includes(name)).sort();
+  const update = async (made: Awaited<ReturnType<typeof world>>, originRef: string) => {
+    await made.command({ kind: 'refreshOrigin', originRef, expected: { build: (await made.read()).revisions.build } }).expect(200);
+    return made.read();
+  };
+  /** The character as saved before, on the catalog as it is now. */
+  const migrate = async (made: Awaited<ReturnType<typeof world>>) => {
+    await made.load({ classFile: WORLD });
+    await made.readAll();
+  };
+
+  test('EFA: Update keeps both counters, and the answer adopts the held model, keeps the others and swaps only the linked one', async () => {
+    const made = await world(ARMOR);
+    const { named, level, take, held, featureOf, spend, spent } = made;
+    let sheet = await level(await named('class', 'Artificer', 'EFA'), 15, await named('subclass', 'Armorer', 'EFA'));
+    const models = (from: PcSheet) => names(held(from), 'Dreadnaught', 'Guardian', 'Infiltrator');
+    expect(models(sheet)).toEqual(['Dreadnaught', 'Guardian', 'Infiltrator']);
+    await spend(sheet, 'Guardian');
+
+    await migrate(made);
+    sheet = await update(made, `feature:${featureOf(sheet, 'Perfected Armor').id}`);
+    expect([spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator')]).toEqual([1, 0]);
+
+    const model = await named('subclassFeature', 'Armor Model', 'EFA');
+    const owner = featureOf(sheet, 'Armor Model').id;
+    const choose = async (name: string) => take([{ option: model, featureId: owner }],
+      [[model, [picks('armor-model', ['new-1', name, { catalogId: (await named('subclassFeature', name, 'EFA')).id }])]]]);
+    sheet = await choose('Guardian');
+    expect([models(sheet), spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator'), made.removed])
+      .toEqual([['Dreadnaught', 'Guardian', 'Infiltrator'], 1, undefined, []]);
+    sheet = await choose('Infiltrator');
+    expect([models(sheet), spent(sheet, 'Guardian'), spent(sheet, 'Infiltrator'), made.removed])
+      .toEqual([['Dreadnaught', 'Infiltrator'], undefined, 0, ['Guardian']]);
+  });
+
+  test('TCE: the answer adds no second part or upgrade, and a changed one swaps the linked ones', async () => {
+    const made = await world(ARMOR);
+    const { named, level, take, held, featureOf } = made;
+    let sheet = await level(await named('class', 'Artificer', 'TCE'), 15, await named('subclass', 'Armorer', 'TCE'));
+    const parts = (from: PcSheet) => names(held(from), 'Thunder Gauntlets', 'Defensive Field', 'Lightning Launcher', 'Powered Steps', 'Dampening Field', 'Guardian', 'Infiltrator');
+    const before = parts(sheet);
+    expect(before).toHaveLength(7);
+
+    await migrate(made);
+    const model = await named('subclassFeature', 'Armor Model', 'TCE');
+    const owner = featureOf(sheet, 'Armor Model').id;
+    const choose = (id: string, name: string) => take([{ option: model, featureId: owner }], [[model, [group('armor-model', id, name)]]]);
+    sheet = await choose('guardian', 'Guardian');
+    expect([parts(sheet), made.removed]).toEqual([before, []]);
+    sheet = await choose('infiltrator', 'Infiltrator');
+    expect(parts(sheet)).toEqual(['Dampening Field', 'Infiltrator', 'Lightning Launcher', 'Powered Steps']);
+  });
+
+  /** A Life Cleric 8 from before who holds only Divine Strike, on the catalog as it is now. */
+  const striker = async (change: (sheet: PcSheet) => PcSheet['build'] = sheet => sheet.build) => {
+    const made = await world(LIFE);
+    let sheet = await made.level(await made.named('class', 'Cleric', 'PHB'), 8, await made.named('subclass', 'Life Domain', 'PHB'));
+    sheet = { ...sheet, build: { ...sheet.build, features: sheet.build.features.filter(feature => feature.name !== 'Blessed Strikes') } };
+    await made.save({ expectedRevision: sheet.revisions.build, build: change(sheet) }).expect(200);
+    await migrate(made);
+    const life = await made.named('subclass', 'Life Domain', 'PHB');
+    const answer = (to: 'printed' | 'replacement') => made.take([{ option: life }], [[life, [to === 'printed'
+      ? printed('replaces-divine-strike', 'Divine Strike') : replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    const strikes = (from: PcSheet) => names(made.held(from), 'Divine Strike', 'Blessed Strikes');
+    return { ...made, answer, strikes };
+  };
+
+  test('holding only the printed feature, the replacement takes its place, says so first, and Undo removes it with the level', async () => {
+    const made = await striker();
+    let sheet = await made.answer('replacement');
+    expect([made.strikes(sheet), made.removed, answers(sheet)]).toEqual([['Blessed Strikes'], ['Divine Strike'], ['Blessed Strikes']]);
+    const channel = made.held(sheet).filter(name => name.startsWith('Channel Divinity'));
+    sheet = await made.undo(8, [...made.options.values()]);
+    expect([made.strikes(sheet), answers(sheet), made.held(sheet).filter(name => name.startsWith('Channel Divinity'))]).toEqual([[], [], channel]);
+  });
+
+  test('a printed answer takes the held feature as its pick, and a change then replaces it', async () => {
+    const made = await striker();
+    let sheet = await made.read();
+    const { id } = made.featureOf(sheet, 'Divine Strike');
+    sheet = await made.answer('printed');
+    expect([made.strikes(sheet), made.featureOf(sheet, 'Divine Strike').id, made.removed]).toEqual([['Divine Strike'], id, []]);
+    sheet = await made.answer('replacement');
+    expect([made.strikes(sheet), made.removed]).toEqual([['Blessed Strikes'], ['Divine Strike']]);
+  });
+
+  test('a printed feature with the player\'s own text stays beside the replacement', async () => {
+    const made = await striker(sheet => ({ ...sheet.build, features: sheet.build.features.map(feature => feature.name === 'Divine Strike'
+      ? { ...feature, paragraphs: ['Radiant only, by table ruling.'], sourceParagraphs: feature.paragraphs } : feature) }));
+    const sheet = await made.answer('replacement');
+    expect(made.strikes(sheet)).toEqual(['Blessed Strikes', 'Divine Strike']);
+  });
+
+  test('homebrew of the same name and another class\'s copy are never taken or removed', async () => {
+    const other = 'other' as typeof ID;
+    const typed = (name: string) => ({ id: `typed-${name.split(' ')[0]}` as PcBuild['features'][number]['id'], name, source: { name }, category: 'other' as const, choices: [], paragraphs: ['Ours.'] });
+    const made = await striker(sheet => {
+      const strike = sheet.build.features.find(feature => feature.name === 'Divine Strike')!;
+      return { ...sheet.build,
+        classes: [...sheet.build.classes, { id: other, origin: { name: 'Warden' }, level: 1, hitDie: 8 as const }],
+        levels: [...sheet.build.levels!, { level: 9, classId: other, spells: [] }],
+        features: [...sheet.build.features, typed('Divine Strike'), typed('Blessed Strikes'), { ...strike, id: 'other-strike' as typeof strike.id, classId: other }] };
+    });
+    // A typed feature of the replacement's name leaves its line for the player to tick, as any typed twin does.
+    let sheet = await made.answer('replacement');
+    const rows = (from: PcSheet) => from.build.features.filter(feature => feature.name.endsWith(' Strikes') || feature.name === 'Divine Strike')
+      .map(feature => `${feature.name}/${feature.source.catalogId === undefined ? 'typed' : feature.classId}`).sort();
+    expect(rows(sheet)).toEqual(['Blessed Strikes/typed', 'Divine Strike/other', 'Divine Strike/typed']);
+    sheet = await made.answer('printed');
+    expect(rows(sheet)).toEqual(['Blessed Strikes/typed', 'Divine Strike/other', 'Divine Strike/typed']);
+    expect(sheet.build.features.filter(feature => feature.name.endsWith(' Strike') || feature.name.endsWith(' Strikes')).map(feature => feature.from))
+      .toEqual([undefined, undefined, undefined]);
+    expect(made.removed).toEqual([]);
+  });
+
+  test('holding both, the answer links the chosen one and a change swaps only that one', async () => {
+    const made = await world(LIFE);
+    let sheet = await made.level(await made.named('class', 'Cleric', 'PHB'), 8, await made.named('subclass', 'Life Domain', 'PHB'));
+    await migrate(made);
+    const life = await made.named('subclass', 'Life Domain', 'PHB');
+    const strikes = (from: PcSheet) => names(made.held(from), 'Divine Strike', 'Blessed Strikes');
+    sheet = await made.take([{ option: life }], [[life, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    expect([strikes(sheet), made.removed]).toEqual([['Blessed Strikes', 'Divine Strike'], []]);
+    sheet = await made.take([{ option: life }], [[life, [printed('replaces-divine-strike', 'Divine Strike')]]]);
+    expect([strikes(sheet), made.removed]).toEqual([['Divine Strike'], ['Blessed Strikes']]);
+  });
+
+  test('a saved replacement that is hidden now keeps its question, offering the printed feature only', async () => {
+    const made = await world();
+    const { named, level, take, held, hide, detail, owner, options, read } = made;
+    const [cleric, life, blessed] = [await named('class', 'Cleric', 'PHB'), await named('subclass', 'Life Domain', 'PHB'), await named('subclassFeature', 'Blessed Strikes', 'TCE')];
+    await level(cleric, 8, life);
+    await take([{ option: life }], [[life, [replacement('replaces-divine-strike', 'Blessed Strikes')]]]);
+    await hide(blessed.id);
+    const shown = await detail(life.id, owner.token);
+    options.set(life.id, shown);
+    let sheet = await read();
+    const asked = pcAcquireChoices(shown, { build: sheet.build, entity: sheet.entity, classId: ID, characterLevel: 8 });
+    expect(asked.map(choice => [choice.label, 'values' in choice ? choice.values : []])).toEqual([['Divine Strike or its replacement', [{ value: 'printed', label: 'Divine Strike' }]]]);
+    sheet = await take([{ option: life }], [[shown, [printed('replaces-divine-strike', 'Divine Strike')]]], undefined, owner.token);
+    expect([names(held(sheet), 'Divine Strike', 'Blessed Strikes'), answers(sheet), open(sheet)]).toEqual([['Divine Strike'], ['Divine Strike'], []]);
+    function open(from: PcSheet) {
+      return pcAcquireChoices(shown, { build: from.build, entity: from.entity, classId: ID, characterLevel: 8 }).map(choice => choice.key);
+    }
+  });
+});
+
+// WoW p. 35: "This feature replaces the Roving feature for a Hunter with the Beast Master subclass."
+describe.skipIf(!existsSync(join(pinnedData, 'class/class-hunter.json')))('a subclass feature in place of a class feature', () => {
+  const BOTH = ['Roving', 'Pet Specialization'];
+  const pets = (sheet: { build: PcBuild }) => BOTH.filter(name => sheet.build.features.some(feature => feature.name === name));
+  const speed = (sheet: PcSheet) => sheet.calculated.speeds.walk;
+  const hunter = async (made: Awaited<ReturnType<typeof world>>) => ({
+    klass: await made.named('class', 'Hunter', 'WoW'),
+    beasts: await made.named('subclass', 'Beast Master', 'WoW'),
+    other: await made.named('subclass', 'Hunter', 'WoW'),
+  });
+  /** The save the change preview sends for another subclass, and what that preview no longer holds. */
+  const change = async (made: Awaited<ReturnType<typeof world>>, to: PcCatalogOptionDetail) => {
+    const { changeAcquisitions } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      changeAcquisitions: (sheet: PcSheet, plan: object, change: object, options: object) => object[] };
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: (base: object, items: object[], answers: object, catalog: object) => Preview };
+    const sheet = await made.read();
+    const request = { kind: 'subclass' as const, classId: ID, to: { name: to.name, catalogId: to.id } };
+    const plan = resolveChangePlan(sheet, request, made.options);
+    const preview = previewAcquire({ build: plan.build, entity: { ...sheet.entity, ...plan.entity }, stored: sheet.build, defaults: false },
+      changeAcquisitions(sheet, plan, request, made.options), { ticks: {}, choices: {} }, { options: made.options, failed: new Set() });
+    expect(preview.loading).toBe(false);
+    const removes = BOTH.filter(name => sheet.build.features.some(feature => feature.name === name)
+      && !plan.build.features.some(feature => feature.name === name));
+    await made.save({ expectedRevision: sheet.revisions.build, build: plan.build, acquire: preview.requests }).expect(200);
+    return { sheet: await made.read(), removes };
+  };
+
+  test('a Beast Master gets Pet Specialization and no Roving, other subclasses keep Roving, and a change swaps them', async () => {
+    const made = await world();
+    const { level, unchanged, undo, options } = made;
+    const { klass, beasts, other } = await hunter(made);
+
+    await level(klass, 5, beasts);
+    let sheet = await level(klass, 6, beasts);
+    expect([pets(sheet), speed(sheet)]).toEqual([['Pet Specialization'], 30]);
+    const { before, after } = await unchanged();
+    expect(after).toEqual(before);
+    sheet = await undo(6, [...options.values()]);
+    expect(pets(sheet)).toEqual([]);
+    // Several levels in one save.
+    sheet = await level(klass, 8, beasts);
+    expect([pets(sheet), speed(sheet)]).toEqual([['Pet Specialization'], 30]);
+
+    const toOther = await change(made, other);
+    expect([pets(toOther.sheet), speed(toOther.sheet), toOther.removes]).toEqual([['Roving'], 40, ['Pet Specialization']]);
+    const back = await change(made, beasts);
+    expect([pets(back.sheet), speed(back.sheet), back.removes]).toEqual([['Pet Specialization'], 30, ['Roving']]);
+  });
+
+  test('a Beast Master chosen late takes the Roving the character already holds', async () => {
+    const made = await world();
+    const { level } = made;
+    const { klass, beasts } = await hunter(made);
+    let sheet = await level(klass, 6);
+    expect([pets(sheet), speed(sheet)]).toEqual([['Roving'], 40]);
+    sheet = await level(klass, 7, beasts);
+    expect([pets(sheet), speed(sheet)]).toEqual([['Pet Specialization'], 30]);
+  });
+
+  test('a Beast Master hidden from the player still takes no Roving when the player levels up', async () => {
+    const made = await world();
+    const { level, hide, levelTo, read, save, owner, gm, named, command } = made;
+    const { klass, beasts } = await hunter(made);
+    await level(klass, 5, beasts);
+    const roving = await named('classFeature', 'Roving', 'XPHB');
+    await hide(beasts.id);
+    await command({ kind: 'grantLevel', level: 6, expected: { play: (await read()).revisions.play } }, gm.token).expect(200);
+    const request = levelTo(await read(), klass, 6);
+    // The test world holds no spells.
+    const own = { ...request.acquire[0], keys: request.acquire[0].keys.filter(key => !key.includes(':spell:')) };
+    expect(own.keys).toContain(`${klass.id}:feature:${roving.id}`);
+    // What the preview sends: the class's lines, and the speeds of the feature it shows.
+    const response = await save({ ...request, acquire: [own, { optionId: roving.id, classId: ID, featureId: 'preview-feature-1' as never, keys: [] }] }, owner.token);
+    expect([response.status, response.body.details]).toEqual([200, undefined]);
+    // A hidden subclass adds nothing of its own at a player's level-up, so neither feature arrives.
+    const sheet = await read();
+    expect([pets(sheet), speed(sheet)]).toEqual([[], 30]);
+  });
+
+  type LevelPreview = Preview & { build: PcBuild };
+  /** What the level-up previews for this build: everything the change acquires, the features already held too. */
+  const levelUpPreview = async (sheet: PcSheet, build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>, failed = new Set<number>()) => {
+    const { changedAcquisitions, previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      changedAcquisitions: (previous: PcBuild, next: PcBuild) => object[];
+      previewAcquire: (base: object, items: object[], answers: object, catalog: object) => LevelPreview };
+    const preview = previewAcquire({ build, entity: sheet.entity, previous: sheet.build, leftOut: sheet.leftOutClassFeatures, defaults: false },
+      changedAcquisitions(sheet.build, build), { ticks: {}, choices: {} }, { options, failed });
+    expect([preview.loading, preview.invalid]).toEqual([false, false]);
+    // The test world holds no spells.
+    return { ...preview, requests: preview.requests.map(request => ({ ...request, keys: request.keys.filter(key => !key.includes(':spell:')) })) };
+  };
+
+  test('a Beast Master chosen at a level-up gives up the held Roving, as the level-up sends it', async () => {
+    const made = await world();
+    const { level, levelTo, read, save, options } = made;
+    const { klass, beasts } = await hunter(made);
+    await level(klass, 6);
+    const sheet = await read();
+    const request = levelTo(sheet, klass, 7);
+    const build = { ...request.build, classes: request.build.classes.map(entry => ({ ...entry, subclass: { name: beasts.name, catalogId: beasts.id, choices: [] } })) };
+    const preview = await levelUpPreview(sheet, build, options);
+    expect(preview.nodes.find(node => node.option.id === beasts.id)?.removes).toEqual(['Roving']);
+    expect(preview.build.features.filter(feature => BOTH.includes(feature.name)).map(feature => feature.name)).toEqual(['Pet Specialization']);
+    const response = await save({ expectedRevision: sheet.revisions.build, build, acquire: preview.requests });
+    expect([response.status, response.body.details]).toEqual([200, undefined]);
+    const saved = await read();
+    expect([pets(saved), speed(saved)]).toEqual([['Pet Specialization'], 30]);
+  });
+
+  test('a player whose Beast Master is hidden is shown no Roving, at the level-up or as an open decision', async () => {
+    const made = await world();
+    const { level, hide, levelTo, read, save, owner, gm, named, command, options } = made;
+    const { klass, beasts } = await hunter(made);
+    await level(klass, 5, beasts);
+    const roving = await named('classFeature', 'Roving', 'XPHB');
+    await hide(beasts.id);
+    await command({ kind: 'grantLevel', level: 6, expected: { play: (await read()).revisions.play } }, gm.token).expect(200);
+    const sheet = await read();
+    expect(sheet.leftOutClassFeatures).toEqual({ [ID]: [roving.id] });
+    const visible = new Map([...options].filter(([id]) => id !== beasts.id));
+    const request = levelTo(sheet, klass, 6);
+    const preview = await levelUpPreview(sheet, request.build, visible, new Set([beasts.id]));
+    const response = await save({ expectedRevision: sheet.revisions.build, build: request.build, acquire: preview.requests }, owner.token);
+    expect([response.status, response.body.details]).toEqual([200, undefined]);
+    // The held subclass keeps its own name on the sheet; the read adds no link to it.
+    expect(JSON.stringify(response.body)).not.toContain(`"catalogId":${beasts.id},`);
+    const saved = await read();
+    expect([pets(preview), speed(saved)]).toEqual([pets(saved), 30]);
+    expect(pets(saved)).toEqual([]);
+    // What the build status reads for each option held (`openDecisions`): the class asks for no Roving.
+    const { previewAcquire } = await import(/* @vite-ignore */ `${CLIENT}/features/acquireDraft.js`) as {
+      previewAcquire: (base: object, items: object[], answers: object, catalog: object) => { nodes: { lines: { line: { label: string } }[] }[] } };
+    const offered = previewAcquire({ build: saved.build, entity: saved.entity, leftOut: saved.leftOutClassFeatures }, [{ optionId: klass.id, classId: ID }],
+      { ticks: {}, choices: {} }, { options: visible, failed: new Set([beasts.id]) });
+    expect(offered.nodes[0].lines.map(view => view.line.label)).not.toContain('Roving');
+  });
+
+  test.each([['removes Roving', false], ['keeps a Roving whose text the player edited', true]])('a character from before holds both until Update, which %s', async (_, edited) => {
+    const before = { 'subclass:beast master|hunter|wow|wow': { metadata: { subclassEntryLevel: 3 } } };
+    const made = await world(before);
+    const { level, load, readAll, command, read, save } = made;
+    const { klass, beasts } = await hunter(made);
+    let sheet = await level(klass, 6, beasts);
+    expect([pets(sheet), speed(sheet)]).toEqual([BOTH, 40]);
+    if (edited) {
+      await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build,
+        features: sheet.build.features.map(feature => feature.name === 'Roving' ? { ...feature, paragraphs: ['Mine.'], sourceParagraphs: feature.paragraphs } : feature) } }).expect(200);
+    }
+    await load({ classFile: WORLD });
+    await readAll();
+    await command({ kind: 'refreshOrigin', originRef: `subclass:${ID}`, expected: { build: (await read()).revisions.build } }).expect(200);
+    sheet = await read();
+    expect([pets(sheet), speed(sheet)]).toEqual(edited ? [BOTH, 40] : [['Pet Specialization'], 30]);
+  });
+});

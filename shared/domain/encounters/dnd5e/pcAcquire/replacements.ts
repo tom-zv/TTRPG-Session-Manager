@@ -1,8 +1,8 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcFeature, PcFeatureChoice, PcOrigin, PcOriginRef } from "shared/DTO/pcSheets/types.js";
-import { inSelected, isCastingAbilityChoice, isLinkedChoice, pcDisplacedPools } from "./branches.js";
+import { inSelected, isCastingAbilityChoice, isLinkedChoice, isPcPrintedPairChoice, PC_BRANCH_CHOICE, pcAdoptsHeld, pcDisplacedPools } from "./branches.js";
 import { ownSource, pcChoiceBranch } from "./casting.js";
-import { isPcBuildOriginRef, markOf, ownerFeature, pcKeepsOwnText, pcOriginAt, pcPickAncestors, pcPickedFrom, pcTrainingOwnerIds, pcTrainingOwners, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
+import { isPcBuildOriginRef, markOf, ownerFeature, pcHeldCopy, replaceWhere, pcKeepsOwnText, pcOriginAt, pcPickAncestors, pcPickedFrom, pcTrainingOwnerIds, pcTrainingOwners, pcWithoutPickLink, updateOwnerOrigin } from "./origins.js";
 import { clampScore, pcReleaseAbilityAnswers, pcReleaseIncreaseMarks, type PcScoreDecrease } from "./scores.js";
 import { withoutFeature } from "./refresh.js";
 import { pcReconcileTraits } from "./traits.js";
@@ -10,7 +10,7 @@ import { PC_SPECIES_SPELLS, pcParentGrants, pcResourceGrant, replacedMark } from
 import { pcReconcileSpellGrants } from "./grants.js";
 import { withoutPoolLinks } from "./pools.js";
 import { PC_SPELL_POOL, pcSpellMarks } from "../pcSpellGrants.js";
-import { pcRestingMark, pcRestingPools } from "../pcSheet.js";
+import { pcOptionResource, pcRestingMark, pcRestingPools } from "../pcSheet.js";
 import { isPcPriorMarkOf, PC_REPLACED_MARK, pcPickedSpeedMark } from "./marks.js";
 
 // ─── Replacements ─────────────────────────────────────────────────────────────
@@ -20,10 +20,55 @@ const PICKED_FEATURE_KINDS = new Set<PcCatalogChoice["kind"]>(["lineage", "varia
 
 /**
  * Which answers of the option belong to an alternative its groups do not select: the choices of every other
- * alternative, by key. A switch of package (`selections` answer a group anew) gives these up (14b, Q39).
+ * alternative, by key. A switch of package (`selections` answer a group anew) gives these up (14b, Q39). A printed
+ * alternative held without a question keeps its picks while its group is unanswered.
  */
 export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>): Set<string> {
-  return new Set(option.choices.filter(choice => !inSelected(selected)({ branch: pcChoiceBranch(option, choice) })).map(choice => choice.key));
+  const unasked = (groupId: string) => !selected.has(groupId) && option.metadata.groups?.some(group => group.id === groupId && group.printed !== undefined);
+  return new Set(option.choices.filter(choice => {
+    const branch = pcChoiceBranch(option, choice);
+    return !inSelected(selected)({ branch }) && !(branch && unasked(branch.groupId));
+  }).map(choice => choice.key));
+}
+
+/**
+ * What the owner's answers find the character already holding from before their question was asked. `build` links each held
+ * copy of a selected pick to the answer (`pcAdoptsHeld`), so it is that pick from now on. `gone`: the other side of a
+ * printed pair, linked to no pick, where the character holds nothing of the answered side. Holding both sides, or several
+ * armor models, the ones not chosen stay. A side another printed pair still holds stays (a shared improvement).
+ */
+function pcAdoptedPicks(build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[]): { build: PcBuild; gone: PcFeature[] } {
+  const stored = ownerFeature(build, owner)?.choices ?? pcOriginAt(build, owner)?.choices ?? [];
+  const picks = (key: string) => (answers.find(entry => entry.key === key) ?? stored.find(entry => entry.key === key))?.selections;
+  const answered = (groupId: string) => picks(`${PC_BRANCH_CHOICE}${groupId}`)?.[0]?.key;
+  // A class's or subclass's ref names its class, a feature holds its own.
+  const classId = ownerFeature(build, owner)?.classId ?? build.classes.find(entry => owner === `class:${entry.id}` || owner === `subclass:${entry.id}`)?.id;
+  const choices = option.choices.filter(choice => pcAdoptsHeld(option, choice));
+  let next = build;
+  for (const choice of choices) {
+    if (choice.branch && answered(choice.branch.groupId) !== choice.branch.alternativeId) continue;
+    // A package makes a pick of exactly as many targets as it has by itself.
+    const ids = choice.branch && choice.options.length === choice.count ? choice.options.map(target => target.id)
+      : picks(choice.key)?.flatMap(pick => pick.catalogId ?? []) ?? [];
+    for (const id of ids) {
+      if (next.features.some(feature => feature.source.catalogId === id && feature.from?.ref === owner && feature.from.choice === choice.key)) continue;
+      const copy = pcHeldCopy(next.features, id, classId);
+      if (copy) next = { ...next, features: replaceWhere(next.features, feature => feature === copy, feature => ({ ...feature, from: { ref: owner, choice: choice.key } })) };
+    }
+  }
+  const gone = (option.metadata.groups ?? []).flatMap(group => {
+    const picked = answered(group.id);
+    if (group.printed === undefined || !group.alternatives.some(entry => entry.id === picked)) return [];
+    const own = choices.filter(choice => choice.branch?.groupId === group.id);
+    const holds = own.some(choice => choice.branch!.alternativeId === picked && choice.level === group.level && choice.options.some(target =>
+      pcHeldCopy(next.features, target.id, classId) || next.features.some(feature => feature.source.catalogId === target.id && feature.from?.ref === owner)));
+    if (holds) return [];
+    const kept = new Set(choices.filter(choice => choice.branch && choice.branch.groupId !== group.id && isPcPrintedPairChoice(option, choice)
+      && (answered(choice.branch.groupId) ?? choice.branch.alternativeId) === choice.branch.alternativeId).flatMap(choice => choice.options.map(target => target.id)));
+    return own.filter(choice => choice.branch!.alternativeId !== picked).flatMap(choice => choice.options.flatMap(target =>
+      kept.has(target.id) ? [] : pcHeldCopy(next.features, target.id, classId) ?? []));
+  });
+  return { build: next, gone };
 }
 
 /**
@@ -36,7 +81,8 @@ export function pcDisplacedBranchKeys(option: PcCatalogOptionDetail, selected: R
  * `accepted`: the selected package's picks this acquisition takes, by choice key, with the targets its plan names for
  * that choice now. The owner's other copies of that choice are replaced, answered again or not (Q54). A feature keeps
  * one its stored answer still selects: the plan does not name a target the viewer cannot see, and does not fill a
- * feature's answered slot by itself, as it may an origin's.
+ * feature's answered slot by itself, as it may an origin's. A copy held from before the question was asked counts as
+ * the answer's pick, or goes as the other side of the pair (`pcAdoptedPicks`).
  */
 export function pcDisplacedFeatures(
   build: PcBuild, owner: PcOriginRef, option: PcCatalogOptionDetail, selected: ReadonlyMap<string, string>, answers: readonly PcFeatureChoice[] = [],
@@ -55,16 +101,29 @@ export function pcDisplacedFeatures(
   };
   const selects = (answer: PcFeatureChoice, feature: PcFeature) =>
     answer.selections.some(pick => pick.catalogId !== undefined && pick.catalogId === feature.source.catalogId);
-  return build.features.filter(feature => {
+  // A later improvement that two printed features share stays while either is still selected.
+  const sharedWith = (feature: PcFeature, key: string) => {
+    const groupId = option.choices.find(choice => choice.key === key)?.branch?.groupId;
+    return option.choices.some(choice => choice.branch && choice.branch.groupId !== groupId && isPcPrintedPairChoice(option, choice)
+      && inSelected(selected)(choice) && isLinkedChoice(choice) && choice.options.some(target => target.id === feature.source.catalogId));
+  };
+  // A stored answer to a choice with room for the accepted picks keeps them all (C6b1-R5: one of them may be hidden).
+  const fits = (key: string, kept: ReadonlySet<number>) => {
+    const choice = option.choices.find(entry => entry.key === key);
+    const picks = stored.filter(answer => answer.key === key).flatMap(answer => answer.selections.flatMap(pick => pick.catalogId ?? []));
+    return choice !== undefined && "count" in choice && new Set([...picks, ...kept]).size <= choice.count;
+  };
+  const held = pcAdoptedPicks(build, owner, option, answers);
+  return [...held.gone, ...held.build.features.filter(feature => {
     const { from } = feature;
     if (from?.ref !== owner) return false;
-    if (keys.has(from.choice) || retargeted(feature, from.choice)) return true;
+    if ((keys.has(from.choice) && !sharedWith(feature, from.choice)) || retargeted(feature, from.choice)) return true;
     const kept = accepted?.get(from.choice);
     if (kept && (feature.source.catalogId === undefined || !kept.has(feature.source.catalogId))
-      && !(owner.startsWith("feature:") && stored.some(answer => answer.key === from.choice && selects(answer, feature)))) return true;
+      && !(stored.some(answer => answer.key === from.choice && selects(answer, feature)) && (owner.startsWith("feature:") || fits(from.choice, kept)))) return true;
     const answer = linkedKeys.has(from.choice) ? answers.find(entry => entry.key === from.choice) : undefined;
     return answer !== undefined && !selects(answer, feature);
-  });
+  })];
 }
 
 /**
@@ -89,9 +148,12 @@ export function pcWithoutDisplacedBranches(
   const features = pcDisplacedFeatures(state.build, owner, option, selected, answers, full, accepted);
   const answered = isPcBuildOriginRef(owner)
     && ((origin.choices ?? []).some(answer => keys.has(answer.key)) || (origin.applied ?? []).some(mark => markOf(mark, keys)));
-  const pools = pcDisplacedPools(state.build, owner, option, selected);
-  if (!answered && features.length === 0 && pools.length === 0) return state;
-  let build = !answered ? state.build : updateOwnerOrigin(state.build, owner, held => {
+  // While a group's question is open none of its uses goes: an Update may find them held from before the question.
+  const open = new Set((option.metadata.resources ?? []).flatMap(resource => resource.branch && !selected.has(resource.branch.groupId) ? resource.key : []));
+  const pools = pcDisplacedPools(state.build, owner, option, selected).filter(pool => !open.has(pool.resourceKey!));
+  const adopted = pcAdoptedPicks(state.build, owner, option, answers).build;
+  if (!answered && features.length === 0 && pools.length === 0) return adopted === state.build ? state : { ...state, build: adopted };
+  let build = !answered ? adopted : updateOwnerOrigin(adopted, owner, held => {
     const kept: typeof held = { ...held, applied: (held.applied ?? []).filter(mark => !markOf(mark, keys)) };
     if (held.choices) kept.choices = held.choices.filter(answer => !keys.has(answer.key));
     if (kept.applied?.length === 0) delete kept.applied;
@@ -106,7 +168,21 @@ export function pcWithoutDisplacedBranches(
       ...resting.map(pool => pcRestingMark(pcResourceGrant(pool.resourceKey!), pool.id))])] }));
   }
   const { entity } = state;
-  return pcReconcileTraits(state.build, pcWithoutPickedFeatures({ build, entity }, features, options, decrease));
+  const left = pcWithoutPickedFeatures({ build, entity }, features, options, decrease);
+  return pcReconcileTraits(state.build, { ...left, build: pcWithRestingPools(state.build, left.build, owner) });
+}
+
+/**
+ * `after`, holding the counters its features lost to a change of answer: their spent uses stay in play under their IDs, so
+ * the same counter comes back with them (D4). Marked on the owner of the answer, which stays.
+ */
+function pcWithRestingPools(before: PcBuild, after: PcBuild, owner: PcOriginRef): PcBuild {
+  const held = new Set<string>(after.pools.map(pool => pool.id));
+  const marks = before.pools.filter(pool => !held.has(pool.id) && pool.source.catalogId !== undefined && pool.resourceKey !== undefined
+    && pool.recovery.length > 0 && pool.recovery.every(rule => rule.on === "long"))
+    .map(pool => pcRestingMark(pcOptionResource(pool.source.catalogId!, pool.resourceKey!), pool.id));
+  return marks.length === 0 ? after
+    : updateOwnerOrigin(after, owner, origin => ({ ...origin, applied: [...new Set([...origin.applied ?? [], ...marks])] }));
 }
 
 /**

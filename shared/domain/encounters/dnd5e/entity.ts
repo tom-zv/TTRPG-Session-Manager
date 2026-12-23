@@ -218,6 +218,8 @@ export interface DnD5eEntityState {
   pcCarryRevision?: number;
   exhaustion?: number;
   inGrave: boolean;
+  /** Only while in the grave. Missing on a member buried before the server recorded it. */
+  burial?: BurialFacts;
   /** Not shown to players. The GM sees and runs it as usual. */
   hidden: boolean;
   // runtime combat state
@@ -234,6 +236,16 @@ export interface DnD5eEntityState {
   deathSaveFailures: number;
   reactionUsed: boolean;
   conditions: DnD5eCombatCondition[] | null;
+}
+
+/** What put a member in the grave, written by the server alone. */
+export interface BurialFacts {
+  /** The board version of the operation that did it, which is how Activity names its row. */
+  version: number;
+  /** Missing outside a running fight, which has no rounds and no Activity row. */
+  round?: number;
+  /** The zero HP rule moved it as part of the hit. Otherwise the GM did. */
+  automatic: boolean;
 }
 
 // Full entity type - combines details + state 

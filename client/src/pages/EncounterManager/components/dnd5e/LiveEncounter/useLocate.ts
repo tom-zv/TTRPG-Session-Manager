@@ -2,7 +2,6 @@ import { useEffect, useState, type RefObject } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
-import { unfoldGrave } from "../Shared/GraveSection/GraveSection.js";
 import { reserveEntryOf } from "shared/domain/encounters/dnd5e/combat/reserves.js";
 
 interface Found { id: number; place: "roster" | "reserve" | "grave"; count: number }
@@ -33,7 +32,6 @@ export function useLocate(encounter: DnD5eEncounter | null | undefined, root: Re
     const member = encounter?.entities.find(row => row.instanceId === id);
     if (!member) return;
     const place = member.inGrave ? "grave" : member.inReserve ? "reserve" : "roster";
-    if (place === "grave") unfoldGrave(encounter!.id);
     if (place !== "reserve") select(id);
     setFound({ id, place, count: (found?.count ?? 0) + 1 });
   };

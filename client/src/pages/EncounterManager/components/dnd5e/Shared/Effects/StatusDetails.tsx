@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { hashKey } from "@tanstack/react-query";
 import type { EffectSnapshot, EffectTiming } from "shared/DTO/effects/types.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
@@ -12,9 +12,16 @@ import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { TrackingForm } from "./TrackingForm.js";
 import { memberLabel, shownEffectName, type Board } from "./useEffectPicker.js";
 import styles from "./StatusDetails.module.css";
+import { useBoardHeld } from "../BoardHold.js";
 
 type Send = (command: ApplicationIntent) => void;
 type DetailsProps = { board: Board; member: DnD5eEntity; close: () => void };
+
+/** Everything here acts at once, so nothing is offered while the board waits for a newer one. */
+function SendButton({ disabled, ...props }: ComponentProps<typeof Button>) {
+  const held = useBoardHeld();
+  return <Button {...props} disabled={disabled || held} />;
+}
 
 function Exhaustion({ instanceId, current, send }: { instanceId: number; current: number; send: Send }) {
   const [level, setLevel] = useState(current);
@@ -23,10 +30,10 @@ function Exhaustion({ instanceId, current, send }: { instanceId: number; current
     <label>Exhaustion level<select value={level} onChange={e => setLevel(Number(e.target.value))}>
       {[0, 1, 2, 3, 4, 5, 6].map(n => <option key={n} value={n}>{n}</option>)}
     </select></label>
-    <Button size="sm" disabled={level === current} onClick={() => {
+    <SendButton size="sm" disabled={level === current} onClick={() => {
       if (level === 6) setConfirm(true);
       else send({ type: "exhaustion", instanceId, level });
-    }}>Set level</Button>
+    }}>Set level</SendButton>
     {confirm && <ConfirmDialog isOpen title="Lethal exhaustion?" danger confirmLabel="Apply level six"
       message="Level six causes death. The combatant will remain on the board."
       onCancel={() => setConfirm(false)} onConfirm={() => {
@@ -52,9 +59,9 @@ function Check({ prompt, application, send, board }: { prompt: PendingEffect; ap
           {["str", "dex", "con", "int", "wis", "cha"].map(a => <option key={a} value={a}>{a.toUpperCase()}</option>)}
         </select></label>
         <label>Check DC<input type="number" min="1" max={Number.MAX_SAFE_INTEGER} placeholder="Manual" value={dc} onChange={e => setDC(e.target.value)} /></label>
-        <Button size="sm" disabled={!!dc && (!Number.isSafeInteger(Number(dc)) || Number(dc) < 1)}
+        <SendButton size="sm" disabled={!!dc && (!Number.isSafeInteger(Number(dc)) || Number(dc) < 1)}
           onClick={() => send({ type: "resolve", outcome: "override", pendingId: id, revision, ability, dc: dc ? Number(dc) : null })}>
-          Update check</Button>
+          Update check</SendButton>
       </div>
     </details>}
   </section>;
@@ -130,13 +137,13 @@ function Application({ board, app, instanceId, send }: {
           <div className={styles.line}>
             {editable(r) && <>
               <Button size="sm" onClick={() => setEditing(r.id)}>Edit target</Button>
-              {clock && <Button size="sm" onClick={() => send({ ...target, type: "recipient", overrides: {}, refresh: true })}>
-                Refresh target</Button>}
+              {clock && <SendButton size="sm" onClick={() => send({ ...target, type: "recipient", overrides: {}, refresh: true })}>
+                Refresh target</SendButton>}
               {effect.conditions.filter(c => !effect.suppress.includes(c.name)).map(c =>
-                <Button key={c.name} size="sm" onClick={() => send({ ...target, type: "suppress", condition: c.name })}>
-                  End only {c.name}</Button>)}
+                <SendButton key={c.name} size="sm" onClick={() => send({ ...target, type: "suppress", condition: c.name })}>
+                  End only {c.name}</SendButton>)}
             </>}
-            <Button size="sm" variant="danger-ghost" onClick={() => send({ ...target, type: "remove" })}>Remove from target</Button>
+            <SendButton size="sm" variant="danger-ghost" onClick={() => send({ ...target, type: "remove" })}>Remove from target</SendButton>
           </div>
           {editing === r.id && editable(r) && <TrackingForm board={board} app={app} recipient={r} send={send} cancel={() => setEditing(undefined)} />}
         </>}
@@ -147,9 +154,9 @@ function Application({ board, app, instanceId, send }: {
       <Rules board={board} snapshot={snapshot} remaining={app.clock?.remaining} />
       <div className={styles.line}>
         <Button size="sm" onClick={() => setEditing("whole")}>Edit application</Button>
-        {snapshot.duration.kind !== "manual" && <Button size="sm" onClick={() => send({ ...identity, type: "edit", refresh: true })}>
-          Refresh application</Button>}
-        <Button size="sm" variant="danger-ghost" onClick={() => send({ ...identity, type: "remove" })}>End whole application</Button>
+        {snapshot.duration.kind !== "manual" && <SendButton size="sm" onClick={() => send({ ...identity, type: "edit", refresh: true })}>
+          Refresh application</SendButton>}
+        <SendButton size="sm" variant="danger-ghost" onClick={() => send({ ...identity, type: "remove" })}>End whole application</SendButton>
       </div>
       {editing === "whole" && <TrackingForm board={board} app={app} send={send} cancel={() => setEditing(undefined)} />}
     </details>}
@@ -195,6 +202,7 @@ function BoardChanged({ changed, ended, proceed }: ReturnType<typeof changedEffe
 export function StatusDetails({ board, member, close }: DetailsProps) {
   const { effects, viewer, targets } = board;
   const { instanceId } = member;
+  const held = useBoardHeld();
   // A correction can restore an old application revision. Keep the board it was read on too.
   const [reviewed, setReviewed] = useState({ play: targets?.seen.play, effects });
   const [status, setStatus] = useState<"ready" | "sending" | "failed" | "unconfirmed">("ready");
@@ -206,7 +214,7 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
   const targetable = writable && targets.members.some(m => m.instanceId === instanceId);
   const grave = writable && viewer.isGm && member.inGrave && board.selected?.instanceId === instanceId;
   const submit: Send | undefined = targetable || grave ? async command => {
-    if (moved || status !== "ready" || !targets.actions) return;
+    if (held || moved || status !== "ready" || !targets.actions) return;
     setStatus("sending");
     if (await targets.actions.effects.apply(targets.version, command)) close();
     else setStatus(board.lastSendUnconfirmed() ? "unconfirmed" : "failed");
@@ -231,17 +239,17 @@ export function StatusDetails({ board, member, close }: DetailsProps) {
       {checks?.map(p => <Check key={p.id + "/" + p.revision} prompt={p}
         application={effects?.applications.find(app => app.id === p.applicationId)} send={send} board={board} />)}
       {manual && <p>Manual concentration · no linked effect</p>}
-      {send && mayEnd && <Button size="sm" onClick={() => send({ type: "endConcentration", instanceId })}>
-        {manual ? "End manual concentration" : "End concentration and linked effects"}</Button>}
+      {send && mayEnd && <SendButton size="sm" onClick={() => send({ type: "endConcentration", instanceId })}>
+        {manual ? "End manual concentration" : "End concentration and linked effects"}</SendButton>}
       {effects?.legacy.filter(f => f.instanceId === instanceId).map(({ id, condition, clock }) => <section key={id}>
         {condition.name} · {condition.carry ? "Lasting sheet condition" : clock
           ? `Legacy · ${clock.remaining} remaining · ${clock.boundary} of turn` : condition.duration === null
             ? "Legacy · manual" : "Legacy · unknown timing"}
-        {send && !condition.carry && <Button size="sm" onClick={() => send({ type: "removeLegacy", id })}>Remove legacy condition</Button>}
+        {send && !condition.carry && <SendButton size="sm" onClick={() => send({ type: "removeLegacy", id })}>Remove legacy condition</SendButton>}
       </section>)}
-      {send && effects?.fallenProne.includes(instanceId) && <Button size="sm"
+      {send && effects?.fallenProne.includes(instanceId) && <SendButton size="sm"
         disabled={member.conditions?.some(c => c.name.toLowerCase() === "unconscious")}
-        onClick={() => send({ type: "stand", instanceId })}>Stand up after falling</Button>}
+        onClick={() => send({ type: "stand", instanceId })}>Stand up after falling</SendButton>}
       {effects?.applications.map(app => <Application key={app.id} board={board} app={app} instanceId={instanceId}
         send={grave && references(app, instanceId) ? submit : send} />)}
       {viewer.isGm && send && <Exhaustion key={member.exhaustion ?? 0} instanceId={instanceId} current={member.exhaustion ?? 0} send={send} />}

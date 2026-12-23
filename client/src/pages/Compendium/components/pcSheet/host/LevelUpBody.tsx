@@ -4,7 +4,8 @@ import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChange
 import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
-import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { classCasting, PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
@@ -31,7 +32,7 @@ import { useCommand } from "../useCommand.js";
 import { asiFeatId, asiFeatOf, choiceNoted, heldItems, isOriginFeature, originChoiceAnswered, withHeldAnswers } from "../build/buildStatus.js";
 import { isCustomOrigin, liveNotes, outsideFeatureId, withNotes } from "../build/marks.js";
 import { BuildLayoutContext, StopShell, useDecisionFocus, useStopEffects, type StopDecision } from "../build/BuildShell.js";
-import { choiceDecisions, describeAnswer } from "../build/choiceDecisions.js";
+import { choiceDecisions, describeAnswer, RemovesNote } from "../build/choiceDecisions.js";
 import { StartingClassContext } from "../build/LooseEnds.js";
 import { StopSummary, summaryGroups } from "../build/StopSummary.js";
 import {
@@ -273,8 +274,12 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const spellEntry = ready && !manualClass ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
   const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, modifier(score)])) as Record<PcAbility, number>;
   const spellClass = preview.nodes.find(node => node.option.id === spellEntry?.origin.catalogId)?.option;
+  // What Spell Mastery and the like picked from the book, now and before, is no copy that keeps a spell out of it.
+  const pickOwners = new Map(preview.nodes.map(node => [node.option.id, node.option]));
+  const heldOwners = (catalog?.useDetails ?? noDetails)(spellEntry && classCasting(spellEntry).book ? pcSpellPickOwnerIds(previous) : []).options;
+  const fromBook = new Set([preview.build, previous].flatMap(build => [...pcBookPickRows(build, id => pickOwners.get(id) ?? heldOwners.get(id))]));
   const spellAsk = catalog && spellEntry
-    ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds, spellClass) : undefined;
+    ? classSpellAsk(spellEntry, preview.build, previous, modifiers, sheet.play.preparedSpellIds, spellClass, fromBook) : undefined;
   const spellPicks = (spellAsk && state.spells?.[spellAsk.classId]) ?? NO_CLASS_SPELLS;
   const spellData = useClassSpellData(spellAsk, spellPicks);
   const spellsTaken = spellData.picks;
@@ -477,7 +482,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       excludeIds={picker === "class" ? heldCatalogIds : undefined}
       prerequisites={picker === "class" ? (firstLevel ? undefined : classPrerequisites) : picker === "subclass" ? { unmet: speciesShort } : undefined}
       // Independent additions are judged on the pending build; class and subclass browsing stay unassigned.
-      assignment={outsidePicker || picker === "feat" ? eligibilityDraft(preview.build) : undefined}
+      assignment={outsidePicker || picker === "feat" ? eligibilityDraft(preview.build, undefined,
+        outsidePicker ? [outsideFeatureId(outsidePicker.outside)] : levelFeat ? [levelFeat.id] : []) : undefined}
       onClose={closePicker}
       onPick={option => {
         if (outsidePicker) {
@@ -938,6 +944,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
         <>
           {ready && !preview.loading && <VitalsPreview sheet={sheet} vitals={vitals} answers={state.answers} onAnswers={answers => set({ answers })} disabled={command.locked} showHp={false} />}
           {ready && preview.loading && <p className={styles.muted} role="status">Reading the Compendium…</p>}
+          <RemovesNote names={preview.nodes.find(node => node.id === subclassRoot)?.removes} />
           {ready && preview.unavailable.map(optionId => (
             <p key={optionId} className={styles.muted} role="status">
               No longer available: {linkedName(preview.build, optionId) ?? "an option"} was hidden or removed in the Compendium, so it adds nothing.

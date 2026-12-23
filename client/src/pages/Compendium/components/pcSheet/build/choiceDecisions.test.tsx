@@ -3,7 +3,8 @@ import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcOriginRef } from "shared/DTO/pcSheets/types.js";
+import type { AcquireNode } from "../features/acquireDraft.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { PcCatalogAdapterContext, usePcCatalogAdapter, type PcCatalogAdapter, eligibilityDraft } from "../catalogAdapter.js";
@@ -14,7 +15,7 @@ import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
 import { emptyCaster } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { StopShell, useDecisionFocus } from "./BuildShell.js";
-import { choiceDecisions, choiceRowLabel } from "./choiceDecisions.js";
+import { choiceDecisions, choiceEligibility, choiceRowLabel, takenAnswers } from "./choiceDecisions.js";
 import { summaryGist } from "./stopLines.js";
 import { stopSummary, summaryGroups } from "./StopSummary.js";
 
@@ -296,4 +297,87 @@ test("a later discipline receives the earlier pending answer and the pending lev
   </PcCatalogAdapterContext.Provider>, { sheet: emptyCaster });
   expect(screen.getByText("No options match.")).toBeVisible();
   expect(eligibilityDraft({ ...build, levels: undefined })).not.toHaveProperty("levels");
+});
+
+describe("what a second take is aimed at", () => {
+  const feature = (id: string, name: string, catalogId: number, patch: Partial<PcFeature> = {}) =>
+    ({ id, name, source: { name, catalogId }, category: "feat", choices: [], paragraphs: [], ...patch }) as PcFeature;
+  const node = (option: object) => ({ id: "1@mine", option: { id: 1, kind: "optionalFeature", choices: [], metadata: {}, ...option } }) as unknown as AcquireNode;
+  const cantrip = { kind: "spell", key: "cantrip", label: "Cantrip", count: 1, filter: {} } as PcCatalogChoice;
+
+  test("the cantrip another copy of a repeatable option is on, and no copy's own", () => {
+    const on = (spellId: number) => [{ key: "cantrip", selections: [{ key: "a", label: "Eldritch Blast", spellId }] }];
+    const build = { ...before, features: [feature("other", "Agonizing Blast", 2, { choices: on(7) }), feature("mine", "Agonizing Blast", 1, { choices: on(8) })] };
+    const name = "Agonizing Blast";
+    expect(takenAnswers(build, node({ name, metadata: { repeatable: true } }), cantrip)).toEqual(new Set([7, "eldritch blast"]));
+    expect(takenAnswers(build, node({ name }), cantrip)).toBeUndefined();
+  });
+
+  test("a school another take of the feat holds, not another feat's package of that name", () => {
+    const school = (key: string) => [{ key: "branch.spell-package", selections: [{ key, label: key }] }];
+    const build = { ...before, features: [feature("mine", "Boon", 1, { choices: school("illusion") }), feature("other", "Boon", 1, { choices: school("abjuration") }),
+      feature("else", "Initiate", 3, { choices: school("evocation") })] };
+    const boon = node({ name: "Boon", kind: "feat", metadata: { groups: [{ id: "spell-package", label: "Spell package", distinct: true, alternatives: [] }] },
+      choices: [{ kind: "spell", key: "s", label: "s", count: 1, filter: {}, branch: { groupId: "spell-package", alternativeId: "abjuration" } }] });
+    expect(takenAnswers(build, boon, { kind: "proficiency", key: "branch.spell-package", label: "", count: 1, values: [] })).toEqual(new Set(["abjuration"]));
+  });
+
+  test("a plan or a typed item that another option's question of the same list holds", () => {
+    const answer = (key: string, picked: string, label = picked) => ({ key, selections: [{ key: picked, label }] });
+    const build = { ...before, features: [
+      feature("other", "Plans", 2, { choices: [answer("branch.plan-1", "shield"), answer("branch.plan-2", "open"), answer("plan-2-open", "manual", "Cast-Off  Armor"), answer("branch.planet-1", "mars")] }),
+      feature("mine", "Armor", 1, { choices: [answer("branch.plan-armor", "mail")] }),
+    ] };
+    const armor = node({ kind: "subclassFeature", metadata: { groups: [{ id: "plan-armor", label: "Armor plan", list: "plan", alternatives: [] }] },
+      choices: [{ kind: "manual", key: "plan-armor-open", label: "", text: "", branch: { groupId: "plan-armor", alternativeId: "open" } }] });
+    expect(takenAnswers(build, armor, { kind: "proficiency", key: "branch.plan-armor", label: "", count: 1, values: [] })).toEqual(new Set(["shield"]));
+    expect(takenAnswers(build, armor, armor.option.choices[0])).toEqual(new Set(["cast-off armor"]));
+  });
+
+  test("what the character holds is sent without the answer being chosen, a saved style included", () => {
+    const style = [{ key: "style", selections: [{ key: "s", label: "Defense", catalogId: 9 }] }];
+    const build = { ...before, features: [
+      feature("feat", "Initiate", 5, { choices: style }),
+      feature("own", "Alert", 6, { from: { ref: "class:rune" as PcOriginRef, choice: "feat" } }),
+      feature("under", "Lesson", 7, { from: { ref: "feature:own" as PcOriginRef, choice: "lesson" } }),
+    ] };
+    expect(eligibilityDraft(build).held?.map(option => option.id).sort()).toEqual([5, 6, 7, 9]);
+    expect(eligibilityDraft(build, { owner: "class:rune" as PcOriginRef, optionId: 1, key: "feat" }).held?.map(option => option.id).sort()).toEqual([5, 9]);
+    expect(eligibilityDraft(build, { owner: "feature:feat" as PcOriginRef, optionId: 5, key: "style" }).held?.map(option => option.id).sort()).toEqual([5, 6, 7]);
+  });
+
+  // Both nodes ask for the same option, so each must be judged against its own copy, not the last one.
+  test("two copies taken in one stop each leave their own pick unmarked and see the other's", () => {
+    const option = (id: number, name: string, patch: Partial<PcCatalogOptionDetail> = {}): PcCatalogOptionDetail =>
+      ({ id, name, kind: "optionalFeature", source: "XPHB", origin: "imported", sections: [], metadata: { repeatable: true }, choices: [], references: [], ...patch });
+    const feats = [option(3, "Alert", { kind: "feat", families: ["O"], metadata: {} }), option(4, "Healer", { kind: "feat", families: ["O"], metadata: {} })];
+    const lesson: PcCatalogChoice = { kind: "feat", key: "lesson", label: "Origin feat", count: 1, filter: { families: ["O"] } };
+    const invocation = option(2, "Invocation", { families: ["EI"], choices: [cantrip, lesson] });
+    const caster = option(1, "Caster", { kind: "class", metadata: {}, choices: [1, 2].map(level =>
+      ({ kind: "optionalFeature", key: `inv-${level}`, label: "Invocations", count: 1, level, filter: { families: ["EI"] } })) });
+    const catalog = { options: new Map([caster, invocation, ...feats].map(entry => [entry.id, entry])), failed: new Set<number>() };
+    const base: PcBuild = { ...after, features: [], spellSources: [],
+      classes: [{ ...after.classes[0], level: 2, origin: { name: "Caster", catalogId: 1, choices: [] } }] };
+    const picked = (label: string, extra: object) => ({ picks: [{ key: label, label, ...extra }], dirty: true });
+    const root = `1@${RUNE_IDS.classId}`;
+    const take = (at: number, spell: string, spellId: number, feat: PcCatalogOptionDetail) =>
+      ({ [`${root}>1:feature:choice.inv-${at}.2`]: { cantrip: picked(spell, { spellId }), lesson: picked(feat.name, { catalogId: feat.id }) } });
+    const answers: AcquireAnswers = { ticks: {}, choices: {
+      [root]: { "inv-1": picked("Invocation", { catalogId: 2 }), "inv-2": picked("Invocation", { catalogId: 2 }) },
+      ...take(1, "Eldritch Blast", 7, feats[0]), ...take(2, "Chill Touch", 8, feats[1]),
+    } };
+    const marks = (given: AcquireAnswers) => {
+      const { build, nodes } = previewAcquire({ build: base, entity: emptyCaster.entity }, [{ optionId: 1, classId: RUNE_IDS.classId }], given, catalog);
+      return nodes.filter(entry => entry.option.id === 2).map(entry => ({
+        spells: [...takenAnswers(build, entry, cantrip) ?? []],
+        feats: choiceEligibility(build, entry, lesson)!.held!.map(held => held.id).filter(id => id > 2),
+      }));
+    };
+    expect(marks(answers)).toEqual([
+      { spells: [8, "chill touch"], feats: [4] }, { spells: [7, "eldritch blast"], feats: [3] },
+    ]);
+    // Taken once, nothing of its own is held against it.
+    expect(marks({ ticks: {}, choices: { ...take(1, "Eldritch Blast", 7, feats[0]), [root]: { "inv-1": answers.choices[root]["inv-1"] } } }))
+      .toEqual([{ spells: [], feats: [] }]);
+  });
 });

@@ -134,7 +134,7 @@ export function ArrivalEditor({ board, entry: opened, picks, name, offline, told
     <div className={styles.summary}>
       <div aria-live="polite"><strong>{reading.shown}</strong><small>{[stays > 0 && `${stays} ${stays === 1 ? "stays" : "stay"} in reserve`, reading.rest].filter(Boolean).join(" · ")}</small></div>
       <button type="button" className={styles.quiet} onClick={cancel}>Cancel</button>
-      <button type="submit" className={styles.primary} disabled={busy || !send.changed && !reading.command}>
+      <button type="submit" className={styles.primary} disabled={busy || send.paused || !send.changed && !reading.command}>
         {send.changed ? "Review timing" : live ? `${rolls ? "Roll & deploy" : "Deploy"} ${count || ""}` : `${rolls ? "Roll & add" : "Add"} ${count || ""} to opening`}
       </button>
     </div>

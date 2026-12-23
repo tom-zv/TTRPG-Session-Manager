@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import { pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcCastingListIds, pcClassSpellSources, pcSiblingNamedSpells, pcSpellbookClass, pcSpellbookIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { isPcBranchChoice, pcNamesListed } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { pcProgressionGrantIds } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import type { PcAbility, PcBuild, PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { isPcMasteryChoice } from "shared/domain/encounters/dnd5e/pcMastery.js";
@@ -14,7 +15,7 @@ import { proficiencyKindOf, valueLabel } from "./valueLabels.js";
 import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails, type PcEligibilityDraft } from "../../catalogAdapter.js";
 import { OptionChooser } from "./OptionChooser.js";
 import { SpellChooser } from "./SpellChooser.js";
-import { spellFitsFilter } from "./fits.js";
+import { spellFitsFilter, TAKEN_WORDS } from "./fits.js";
 import { linkedOptions, type ChoiceDraft, type Pick } from "./draft.js";
 import styles from "./Choosers.module.css";
 
@@ -22,12 +23,15 @@ import styles from "./Choosers.module.css";
  * The spells a Level stop's two kinds of pick take (design §6): the class's ordinary picks (its Spells row) and a school's
  * free book picks. Each leaves out what the other takes, so the same spell never answers both. Outside a Level stop both are empty.
  */
-export type StopSpellPicks = { ordinary: readonly number[]; free: readonly number[] };
+export type StopSpellPicks = {
+  ordinary: readonly number[]; free: readonly number[];
+  /** The class the ordinary picks go to, where it writes them in its spellbook: a choice from that book takes them too. */
+  bookOf?: PcClassId;
+};
 export const StopSpellPicksContext = createContext<StopSpellPicks>({ ordinary: [], free: [] });
 
 const HELD_WORDS = "Already proficient";
 const EXPERT_WORDS = "Already expert";
-const TAKEN_WORDS = "Already taken";
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
 export type ChoiceChooserProps = {
@@ -53,7 +57,7 @@ export type ChoiceChooserProps = {
    */
   build?: PcBuild;
   eligibility?: PcEligibilityDraft;
-  /** Variants (by ID) and answers (by key) the character has from another choice: marked, and still selectable (D2). */
+  /** Variants and spells (by ID) and answers (by key) the character has from another choice: marked, still selectable (D2). */
   taken?: ReadonlySet<number | string>;
   /** The picks this choice already has saved: the build holding them is this answer, so they stay pickable after being cleared. */
   saved?: readonly Pick[];
@@ -137,6 +141,10 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
   const holderId = holder?.origin.catalogId;
   const holderClass = (catalog?.useDetails ?? noDetails)(holderId === undefined ? [] : [holderId]).options.get(holderId ?? -1);
   const lenders = pcSubclassLenders(holderClass?.references);
+  // What of this answer may be exchanged (C6c-3). A line of an optional rule shows to a holder of its feature only.
+  const allowance = definition.allowances?.filter(({ feature }) => feature === undefined
+    || build?.features.some(held => held.source.name === feature && (classId === undefined || held.classId === classId)))
+    .map(line => line.text).join(" ");
   // A pick by hand is the player's answer, no longer the preview's default.
   const setPicks = (picks: Pick[]) => {
     onChange({ ...draft, fallback: false, picks, dirty: true });
@@ -170,12 +178,13 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         const trained = !raises && has && [value.value, value.label].some(name => has.has(name.trim().toLowerCase()));
         return {
           pick: { key: value.value, label: valueLabel(value.label, proficiencyKindOf(definition.label)) },
-          hint: skills ? skillAbility(value.value, value.label) : taken?.has(value.value) ? TAKEN_WORDS : undefined,
+          hint: skills ? skillAbility(value.value, value.label)
+            : [value.level && `Level ${value.level}+`, taken?.has(value.value) && TAKEN_WORDS].filter(Boolean).join(" · ") || undefined,
           item: value.item,
           ...(expert ? { held: EXPERT_WORDS } : trained || holdsUntrained(build, value, own) ? { held: HELD_WORDS } : {}),
         };
       });
-      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : "proficiencies"} />;
+      body = <ChipChooser label={definition.label} count={definition.count} picks={draft.picks} chips={chips} onChange={setPicks} disabled={disabled} noun={skills ? "skills" : isPcBranchChoice(definition.key) ? "options" : "proficiencies"} />;
       break;
     }
     case "lineage":
@@ -220,16 +229,24 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
         ...build?.spellSources.flatMap(source => source.spells.flatMap(spell => spell.spellId ?? [])) ?? [],
         ...saved?.flatMap(pick => pick.spellId ?? []) ?? [],
       ]) : undefined;
+      // A pick from the spellbook copies nothing out of it: what the book holds is offered, with what this stop writes in it.
+      const caster = definition.filter.inSpellbook && build ? pcSpellbookClass(build, owner ?? {}, classId) : undefined;
+      const book = definition.filter.inSpellbook ? new Set([
+        ...build ? pcSpellbookIds(build, caster) : [],
+        ...caster && stopPicks.bookOf === caster.id ? stopPicks.ordinary : [],
+      ]) : undefined;
       const chooser = (listed?: ReadonlySet<number>) => (
         <SpellChooser
           label={definition.label}
           count={definition.count}
           query={{ levels: definition.filter.levels, classes: definition.filter.classes, sources: definition.filter.sources, damageTypes: definition.filter.damageTypes }}
           fits={spell => spellFitsFilter(definition.filter, spell) && !named.has(spell.name.toLowerCase())
-            && (known?.has(spell.id) ?? true) && (listed?.has(spell.id) ?? true)}
+            && (known?.has(spell.id) ?? true) && (book?.has(spell.id) ?? true) && (listed?.has(spell.id) ?? true)}
           picks={draft.picks}
           onChange={setPicks}
-          exclude={known ? undefined : heldSpells}
+          exclude={known || book ? undefined : heldSpells}
+          taken={taken}
+          none={book ? "No spell in the spellbook fits yet." : undefined}
           disabled={disabled}
         />
       );
@@ -249,12 +266,14 @@ export function ChoiceChooser({ definition, draft, onChange, error, scores, anyA
             disabled={disabled}
             onChange={event => onChange({ ...draft, text: event.target.value, dirty: true })}
           />
+          {taken && pcNamesListed(draft.text ?? "", taken) && <p className={styles.muted} role="status">{TAKEN_WORDS}</p>}
         </>
       );
       break;
   }
   return (
     <div className={styles.chooser}>
+      {allowance && <p className={styles.muted}>{allowance}</p>}
       {body}
       {error && <p className={styles.error} role="alert">{error}</p>}
     </div>

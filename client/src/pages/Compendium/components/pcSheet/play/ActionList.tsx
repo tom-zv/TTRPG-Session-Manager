@@ -190,7 +190,7 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
   const spentId = useId();
   const { pactWeapon } = sheet.calculated;
   const meta = [
-    pactWeapon?.attackId === attack.id ? attacksText(pactWeapon.attacks) : undefined,
+    pactWeapon?.attackId === attack.id ? pactWeapon.attacks ? attacksText(pactWeapon.attacks) : "Pact weapon" : undefined,
     written,
     attack.range,
     spell && spell.level > 0 ? `Level ${spell.level} spell` : undefined,

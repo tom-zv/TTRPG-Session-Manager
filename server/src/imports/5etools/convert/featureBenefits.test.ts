@@ -4,9 +4,16 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import { pcUnarmedAttacks, type PcUnarmedRule } from "shared/domain/encounters/dnd5e/pcUnarmedRules.js";
+import { pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { calculatePcSheet, initialPcBuild, initialPcPlayState } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
+import type { PcAbility, PcCalculatedSheet, PcFeature, PcFeatureChoice, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isFirearm } from "shared/domain/encounters/dnd5e/pcWeaponRules.js";
+import { CHOICE_ALLOWANCES, REPEATABLE_OPTIONS } from "./choiceRules.js";
 import { FEATURE_BENEFITS } from "./featureBenefits.js";
 import { FIELD_CORRECTIONS } from "./fieldCorrections.js";
+import { ROLL_BONUSES } from "./rollBonuses.js";
 import { buildPcCatalogImportPlan, type PcCatalogImportRow } from "./pc-catalog-converter.js";
 import { buildItemImportPlan } from "./item-converter.js";
 import { createSourceFilter } from "./source-filter.js";
@@ -25,6 +32,7 @@ function pinnedRows(filter = createSourceFilter({ exclude: [], includeReprinted:
     classFiles: [...new Set(Object.values(index))].sort().map(file => ({ file: `class/${file}`, data: read(`class/${file}`) })),
     races: read("races.json"), backgrounds: read("backgrounds.json"), feats: read("feats.json"),
     optionalFeatures: read("optionalfeatures.json"), itemsBase: read("items-base.json"), items: read("items.json"),
+    psionics: read("psionics.json"),
   } as Parameters<typeof buildPcCatalogImportPlan>[0], filter).rows;
 }
 
@@ -132,7 +140,7 @@ const PRINTED: Readonly<Record<string, string[]>> = {
   "subclassFeature:elemental affinity|sorcerer|xphb|draconic|xphb|6|xphb": ["1 resistances acid/cold/fire/lightning/poison"],
   "subclassFeature:wind speaker|sorcerer|phb|storm|xge|1|xge": ["language:primordial"],
   "subclassFeature:hex warrior|warlock|phb|hexblade|xge|1|xge": [MEDIUM, SHIELD, MARTIAL],
-  "subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce": [LIGHT, "skill:performance"],
+  "subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce": [LIGHT, "skill:performance", "1 weapon *"],
   "subclassFeature:training in war and song|wizard|xphb|bladesinger|frhof|3|frhof": [
     ..."battleaxe,flail,longsword,morningstar,rapier,scimitar,shortsword,trident,war pick,warhammer,whip".split(",").map(name => `weapon:${name}`),
     "1 skill acrobatics/athletics/performance/persuasion",
@@ -223,10 +231,17 @@ function answerGives({ content: { metadata, choices } }: PcCatalogImportRow, gro
     ...(metadata.defenses ?? []).filter(of).map(entry => `${entry.category}:${entry.value}${entry.conditionNote ? ` (${entry.conditionNote})` : ""}`),
     ...(metadata.senseEffects ?? []).filter(of).map(entry => `${entry.sense} ${entry.mode === "add" ? "+" : ""}${entry.distance}`),
     ...(metadata.walkingSpeeds ?? []).filter(of).map(({ mode }) => `${mode} as walking`),
+    ...(metadata.proficiencies ?? []).filter(of).map(entry => `${entry.kind}:${entry.value}`),
+    ...(metadata.saveSwaps ?? []).filter(of).map(({ from, to }) => `save ${to} instead of ${from}`),
+    ...(metadata.speedBonus?.branches ?? []).filter(branch => of({ branch })).map(() => `+${metadata.speedBonus!.amount} ft. ${metadata.speedBonus!.modes.join()}`),
     ...(metadata.armorBonus && of(metadata.armorBonus) ? [`+${metadata.armorBonus.amount} AC ${metadata.armorBonus.when}`] : []),
     ...Object.entries(metadata.unarmedBranches ?? {}).flatMap(([rule, branch]) => of({ branch }) ? [`attack ${rule}`] : []),
     ...(metadata.resources ?? []).filter(of).map(({ key, capacity, recovery }) =>
       `uses of ${key}: ${capacity.kind === "formula" ? `${capacity.ability} modifier, at least ${capacity.minimum}` : capacity.kind}, ${recovery.map(({ on, kind }) => `${kind} on ${on}`).join()}`),
+    ...(metadata.attackBonus && of(metadata.attackBonus) ? [`+${metadata.attackBonus.amount} to attack rolls`] : []),
+    ...(metadata.spellcasting?.abilityBranches ?? []).filter(of).map(({ ability }) => `casts with ${ability}`),
+    ...(metadata.spellLists ?? []).filter(list => metadata.spellGroups?.some(group => group.id === list.groupId && of(group)))
+      .map(list => `picks from ${list.classes?.join(" and ")}`),
     ...choices.filter(of).map(choice => `${choice.kind}: ${choice.kind === "manual" ? choice.text : choice.label}`),
   ];
 }
@@ -248,8 +263,54 @@ const LEGACY = { "Ancestral Legacy": {
 const EARLY_ENHANCEMENTS = { "Manta Glide": [], "Nimble Climber": ["climb as walking"], "Underwater Adaptation": ["swim as walking"] };
 const COMPANION = { [`Choose the beast's form ${LONG_REST}`]: nothing("Beast of the Land", "Beast of the Sea", "Beast of the Sky") };
 
+const PHASES = "Choose your lunar phase (can change after a Long Rest, or from level 6 also as a Bonus Action for 1 Sorcery Point)";
+const resisted = (types: string[], note?: string) => Object.fromEntries(types.map(type => [type, [`resistances:${type.toLowerCase()}${note ? ` (${note})` : ""}`]]));
+const NOT_FORCE = ["Acid", "Bludgeoning", "Cold", "Fire", "Lightning", "Necrotic", "Piercing", "Poison", "Psychic", "Radiant", "Slashing", "Thunder"];
+const DAMAGE_CHOICE = `Choose a damage type to resist ${REST}`;
+/** AU p19-20: each benefit beside the Constitution saves (`con`) and as Potent Stone's second one. */
+const auBenefits = (...con: string[]): Record<string, string[]> => Object.fromEntries(Object.entries({
+  "Darkvision 60 ft., or 60 ft. more": "darkvision +60", "Speed +10 ft.": "+10 ft. walk",
+  "Acid resistance": "resistances:acid", "Cold resistance": "resistances:cold", "Fire resistance": "resistances:fire",
+  "Lightning resistance": "resistances:lightning", "Poison resistance": "resistances:poison", "Thunder resistance": "resistances:thunder",
+}).map(([label, gives]) => [label, gives.startsWith("+10") ? [...con, gives] : [gives, ...con]]));
+
 /** Record → each question its text asks → each answer → what the answer gives. */
 const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> = {
+  // C6c-4. DSotDQ p34-35; XPHB p162 and PHB p109; UA p1 (psionics); PHB p119 and AU p19-20.
+  "subclassFeature:lunar embodiment|sorcerer|phb|lunar|dsotdq|1|dsotdq": { [PHASES]: nothing("Full Moon", "New Moon", "Crescent Moon") },
+  "subclassFeature:lunar empowerment|sorcerer|phb|lunar|dsotdq|14|dsotdq":
+    { [PHASES]: { "Full Moon": [], "New Moon": [], "Crescent Moon": ["resistances:necrotic", "resistances:radiant"] } },
+  "subclassFeature:fiendish resilience|warlock|xphb|fiend|xphb|10|xphb": { [DAMAGE_CHOICE]: resisted(NOT_FORCE) },
+  "subclassFeature:fiendish resilience|warlock|phb|fiend|phb|10|phb":
+    { [DAMAGE_CHOICE]: resisted([...NOT_FORCE, "Force"].sort(), "Not against magical or silvered weapons") },
+  "classFeature:strength of mind|mystic|uathemysticclass|4|uathemysticclass": { [`Choose a saving throw instead of Wisdom ${REST}`]: {
+    Strength: ["save str instead of wis"], Dexterity: ["save dex instead of wis"], Constitution: ["save con instead of wis"],
+    Charisma: ["save cha instead of wis"], "No swap": [],
+  } },
+  "subclassFeature:transmuter's stone|wizard|phb|transmutation|phb|6|phb": { "Choose your stone's benefit (can change when you cast a transmutation spell of level 1 or higher)": {
+    "Darkvision 60 ft.": ["darkvision 60"], "Speed +10 ft. (while unencumbered)": ["+10 ft. walk"], "Constitution saving throws": ["save:con"],
+    ...Object.fromEntries(ELEMENTS.map(type => [`${type} resistance`, [`resistances:${type.toLowerCase()}`]])),
+    "Not carried": [],
+  } },
+  "subclassFeature:transmuter's stone|wizard|xphb|transmuter|au|3|au": {
+    "Choose your stone's benefit (can change when you cast a Transmutation spell with a spell slot)": {
+      ...auBenefits("save:con"), "Constitution saving throws only": ["save:con"], "Not carried": [],
+    },
+    "Potent Stone: choose a second benefit": {
+      ...auBenefits(), "Mighty Build": [], "Tremorsense 30 ft.": ["tremorsense 30"], "Mighty Build and Tremorsense 30 ft.": ["tremorsense 30"], "No second benefit": [],
+    },
+  },
+  // TCE p144 and p146: the sidekicks' role, school and martial role.
+  "class:spellcaster sidekick|tce": { "Choose the Spellcaster's role": {
+    "Mage (Wizard spells)": ["casts with int", "picks from Wizard"],
+    "Healer (Cleric and Druid spells)": ["casts with wis", "picks from Cleric and Druid"],
+    "Prodigy (Bard and Warlock spells)": ["casts with cha", "picks from Bard and Warlock"],
+  } },
+  "classFeature:empowered spells|spellcaster sidekick|tce|14|tce": { "Choose one school of magic":
+    nothing("Abjuration", "Conjuration", "Divination", "Enchantment", "Evocation", "Illusion", "Necromancy", "Transmutation") },
+  "classFeature:martial role|warrior sidekick|tce|1|tce": { "Choose the warrior's martial role": {
+    Attacker: ["+2 to attack rolls"], Defender: [],
+  } },
   "subclassFeature:aspect of the wilds|barbarian|xphb|wild heart|xphb|6|xphb": { [`Choose an aspect ${LONG_REST}`]: {
     Owl: ["darkvision +60"], Panther: ["climb as walking"], Salmon: ["swim as walking"],
   } },
@@ -268,7 +329,8 @@ const ASKED: Readonly<Record<string, Record<string, Record<string, string[]>>>> 
   "subclassFeature:defensive tactics|ranger|xphb|hunter|xphb|7|xphb": { [`Choose an option ${REST}`]: nothing("Escape the Horde", "Multiattack Defense") },
   "subclassFeature:primal companion|ranger|xphb|beast master|xphb|3|xphb": COMPANION,
   "subclassFeature:primal companion|ranger|phb|beast master|phb|3|tce": COMPANION,
-  "classFeature:pet specialization|ranger|xphb|6|wow": { "Choose your beast's specialization (changes with the beast)": nothing("Cunning", "Ferocity", "Tenacity") },
+  "classFeature:pet specialization|ranger|xphb|6|wow": { "Choose your beast's specialization (changes with the beast)":
+    Object.fromEntries(["Cunning", "Ferocity", "Tenacity"].map(name => [name, [`uses of beast-${name.toLowerCase()}: fixed, all on long`]])) },
   "feat:elemental adept|xphb": { "Choose a damage type": nothing(...ELEMENTS) },
   "feat:elemental adept|phb": { "Choose a damage type": nothing(...ELEMENTS) },
   "classFeature:favored enemy|ranger|phb|1|phb": { "Choose a favored enemy": ENEMIES },
@@ -351,7 +413,7 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(validatePcCatalogOption({ kind, name, description: "Rules.", metadata, choices } as never)).toMatchObject({ ok: true });
   });
 
-  describe.each([["every printing", true, 25, 4, 9], ["the default selection", false, 15, 3, 9]] as const)("choices found only in the text, %s", (_name, reprinted, asked, picked, species) => {
+  describe.each([["every printing", true, 35, 4, 9], ["the default selection", false, 23, 3, 9]] as const)("choices found only in the text, %s", (_name, reprinted, asked, picked, species) => {
     const selected = existsSync(data) ? new Map((reprinted ? pinnedRows() : pinnedRows(createSourceFilter())).map(row => [row.key, row])) : new Map<string, PcCatalogImportRow>();
 
     test("each asks its question, and each answer gives its own benefit alone", () => {
@@ -457,6 +519,8 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
       "feat:dueling|xphb": "dueling", "optionalFeature:dueling|phb": "dueling",
       "feat:thrown weapon fighting|xphb": "thrownWeapon", "optionalFeature:thrown weapon fighting|tce": "thrownWeapon",
       "subclassFeature:aura of hate|paladin|phb|oathbreaker|dmg|7|dmg": "auraOfHate",
+      "optionalFeature:pact of the blade|xphb": "pactBlade", "optionalFeature:pact of the blade|phb": "pactBlade2014",
+      "optionalFeature:improved pact weapon|xge": "improvedPactWeapon",
     });
   });
 
@@ -540,11 +604,12 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
   });
 
   // PHB p99 and XPHB p140, Creating Spell Slots; AU p12, Mystic Focus. The table is read from the record, not repeated here.
-  test("spell slots convert to and from points at the printed prices, for these three features alone", () => {
+  test("spell slots convert to and from points at the printed prices, for these four features alone", () => {
     const converting = [...rows.values()].filter(row => row.content.metadata.slotConversion);
     expect(converting.map(row => [row.key, row.content.metadata.slotConversion!.resourceKey, row.content.metadata.slotConversion!.slot]).sort()).toEqual([
       ["classFeature:flexible casting|sorcerer|phb|2|phb", "sorcery-points", "create"],
       ["classFeature:font of magic|sorcerer|xphb|2|xphb", "sorcery-points", "create"],
+      ["subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass", "psi-points", "create"],
       ["subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au", "focus-points", "recover"],
     ]);
     const costs = (key: string) => rows.get(key)!.content.metadata.slotConversion!.costs.map((cost, index) => [index + 1, cost.points, ...(cost.level ? [cost.level] : [])]);
@@ -559,6 +624,12 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     };
     expect(costs("classFeature:flexible casting|sorcerer|phb|2|phb")).toEqual(table("Flexible Casting", "PHB"));
     expect(costs("classFeature:font of magic|sorcerer|xphb|2|xphb")).toEqual(table("Font of Magic", "XPHB"));
+    // UA Mystic p8: the printed prices, with the class levels whose psi limit (5 at Mystic 6, 6 at 7, 7 at 9) reaches them.
+    const dabbler = "subclassFeature:arcane dabbler|mystic|uathemysticclass|wu jen|uathemysticclass|6|uathemysticclass";
+    expect(costs(dabbler)).toEqual([[1, 2], [2, 3], [3, 5], [4, 6, 7], [5, 7, 9]]);
+    expect(rows.get(dabbler)!.content.choices).toMatchObject([{ kind: "spell", count: 3, mode: "prepared",
+      filter: { levels: [1, 2, 3], classes: ["Wizard"] }, spellGrant: { withSlot: true } }]);
+    expect(rows.get(dabbler)!.content.metadata.spellGroups?.[0]).not.toHaveProperty("ability");
     expect(costs("subclassFeature:mystic focus|monk|xphb|mystic arts|au|6|au")).toEqual([[1, 2, 6], [2, 3, 7], [3, 5, 13], [4, 6, 19]]);
   });
 
@@ -676,6 +747,27 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(rows.get("background:rune carver|bgg")!.references).toContainEqual(expect.objectContaining({ relation: "grant", target: { kind: "feat", key: "feat:rune shaper|bgg" } }));
   });
 
+  // Each reviewed record prints that it can be taken again, and no other option or feat does.
+  test("the repeatable flag is on exactly the options whose text says so", () => {
+    const printed = [...rows.values()].filter(row => (row.kind === "feat" || row.kind === "optionalFeature")
+      && /Repeatable|(select|learn) this (feat|infusion) multiple times/.test(JSON.stringify(row.upstream))
+      && !row.key.startsWith("feat:magic initiate; ")).map(row => row.key).sort();
+    expect([...REPEATABLE_OPTIONS].sort()).toEqual(printed);
+    expect([...rows.values()].filter(row => row.content.metadata.repeatable).map(row => row.key).sort()).toEqual(printed);
+  });
+
+  test("every reviewed exchange line reaches a choice of its record, and the record stays valid", () => {
+    for (const [key, rules] of CHOICE_ALLOWANCES) {
+      const { choices, metadata } = rows.get(key)!.content;
+      const lines = [...choices, ...metadata.groups ?? []].flatMap(choice => choice.allowances ?? []);
+      for (const { text } of rules) expect(lines.map(line => `${key}: ${line.text}`)).toContain(`${key}: ${text}`);
+    }
+    // The Mystic's text prints a swap for disciplines, none for talents.
+    expect(rows.get("class:mystic|uathemysticclass")!.content.choices.flatMap(choice =>
+      choice.kind === "optionalFeature" && choice.allowances ? choice.filter.families : [])).not.toContain("PSI:T");
+    expect(rows.get("feat:boon of magic school mastery|au")!.content.metadata.groups).toEqual([expect.objectContaining({ id: "spell-package", distinct: true })]);
+  });
+
   // AU p. 33: one use per Long Rest. EFA p. 45: one per Short or Long Rest. Both add "using any spell slots you have".
   test.each([
     ["feat:boon of magic school mastery|au", 8, "long"], ["feat:boon of siberys|efa", 13, "short"],
@@ -688,5 +780,196 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     for (const grant of grants) {
       expect(grant).toEqual({ groupId: grant.groupId, terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery, per: "spell" }, withSlot: true });
     }
+  });
+});
+
+/** What one record's bonus gives a sheet of `level` with these scores, as the parts the owners add to each number. */
+function sheetWith(row: PcCatalogImportRow, level: number, scores: Partial<Record<PcAbility, number>> = {}, attuned = 0, choices: PcFeatureChoice[] = []) {
+  const entity: DnD5eEntityDetails = {
+    templateId: 1, name: "Aster", createdAt: "", role: "pc", size: "medium", alignment: "", hp: 20, ac: 10, speeds: { walk: 30 },
+    abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10, ...scores }, source: "homebrew", imported: false, locallyEdited: false,
+  };
+  const feature: PcFeature = {
+    id: "f" as PcFeature["id"], name: row.name, category: "class", choices, paragraphs: [],
+    source: pcWithOptionMarks({ name: row.name, catalogId: 1 }, { id: 1, kind: row.kind, metadata: row.content.metadata, choices: row.content.choices } as PcCatalogOptionDetail),
+  };
+  const classes = [{ id: "c" as never, origin: { name: "Test" }, level, hitDie: 8 as const }];
+  const items: PcInventoryRow[] = Array.from({ length: attuned }, (_, index) =>
+    ({ rowId: `item-${index}`, name: "Ring", quantity: 1, copy: { attuned: true } }) as PcInventoryRow);
+  return calculatePcSheet(entity, { ...initialPcBuild(entity), classes, features: [feature] }, initialPcPlayState(), items);
+}
+
+/** Every number the owners add to, by name. */
+function added(sheet: PcCalculatedSheet): Record<string, number> {
+  const numbers = [
+    ...Object.entries(sheet.saves).map(([key, value]) => [`${key} save`, value.granted] as const),
+    ...Object.entries(sheet.skills).map(([key, value]) => [key, value.granted] as const),
+    ["initiative", sheet.initiative.granted] as const,
+    ["passive", sheet.passivePerception.total - 10 - Number(sheet.skills.perception.total)] as const,
+  ];
+  return Object.fromEntries(numbers.filter((entry): entry is readonly [string, number] => !!entry[1]));
+}
+
+const SAVES = (amount: number) => Object.fromEntries(["str", "dex", "con", "int", "wis", "cha"].map(key => [`${key} save`, amount]));
+const CHARISMA_SKILLS = (amount: number) => Object.fromEntries(["deception", "intimidation", "performance", "persuasion"].map(key => [key, amount]));
+
+describe.skipIf(!existsSync(data))("bonuses to saves, checks, initiative and passive scores, from the pinned records", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+  const row = (key: string) => rows.get(key)!;
+  const persuasion: PcFeatureChoice[] = [{ key: "skill-1", selections: [{ key: "persuasion", label: "Persuasion" }] }];
+
+  test("every entry is on a pinned record, and the record stays valid", () => {
+    for (const [key, bonuses] of Object.entries(ROLL_BONUSES)) {
+      const found = rows.get(key);
+      expect([key, found?.content.metadata.rollBonuses]).toEqual([key, bonuses]);
+      expect(validatePcCatalogOption({
+        kind: found!.kind, name: found!.name, description: "Rules.", level: found!.level, metadata: found!.content.metadata, choices: found!.content.choices,
+      } as never)).toMatchObject({ ok: true });
+    }
+  });
+
+  // [key, level, scores, what it adds]. A modifier of 0 or less shows the printed minimum, or nothing without one.
+  test.each<[string, number, Partial<Record<PcAbility, number>>, Record<string, number>]>([
+    ["classFeature:aura of protection|paladin|xphb|6|xphb", 6, { cha: 16 }, SAVES(3)],
+    ["classFeature:aura of protection|paladin|xphb|6|xphb", 6, { cha: 10 }, SAVES(1)],
+    ["classFeature:aura of protection|paladin|phb|6|phb", 6, { cha: 8 }, SAVES(1)],
+    ["classFeature:aura of protection|paladin|phb|6|phb", 8, { cha: 18 }, SAVES(4)],
+    ["subclassFeature:hungering might|ranger|xphb|hollow warden|rhw|7|rhw", 7, { wis: 16 }, { "con save": 3 }],
+    ["subclassFeature:hungering might|ranger|xphb|hollow warden|rhw|7|rhw", 7, { wis: 8 }, { "con save": 1 }],
+    ["subclassFeature:dread ambusher|ranger|phb|gloom stalker|xge|3|xge", 3, { wis: 14 }, { initiative: 2 }],
+    ["subclassFeature:dread ambusher|ranger|xphb|gloom stalker|xphb|3|xphb", 3, { wis: 14 }, { initiative: 2 }],
+    ["subclassFeature:dread ambusher|ranger|xphb|gloom stalker|xphb|3|xphb", 3, { wis: 8 }, {}],
+    ["subclassFeature:temporal awareness|wizard|phb|chronurgy|egw|2|egw", 3, { int: 17 }, { initiative: 3 }],
+    ["subclassFeature:tactical wit|wizard|phb|war|xge|2|xge", 3, { int: 17 }, { initiative: 3 }],
+    ["subclassFeature:tactical wit|wizard|phb|war|xge|2|xge", 3, { int: 8 }, {}],
+    ["subclassFeature:rakish audacity|rogue|phb|swashbuckler|xge|3|xge", 3, { cha: 14 }, { initiative: 2 }],
+    ["subclassFeature:rakish audacity|rogue|xphb|swashbuckler|wow|3|wow", 3, { cha: 14 }, { initiative: 2 }],
+    ["subclassFeature:rakish audacity|rogue|xphb|swashbuckler|wow|3|wow", 3, { cha: 8 }, {}],
+    ["subclassFeature:aura of the sentinel|paladin|phb|watchers|tce|7|tce", 7, {}, { initiative: 3 }],
+    ["subclassFeature:aura of the sentinel|paladin|phb|watchers|tce|7|tce", 9, {}, { initiative: 4 }],
+    ["subclassFeature:aura of the sentinel|paladin|phb|watchers|tce|7|tce", 13, {}, { initiative: 5 }],
+    ["subclassFeature:aura of the sentinel|paladin|phb|watchers|tce|7|tce", 17, {}, { initiative: 6 }],
+    ["subclassFeature:otherworldly glamour|ranger|phb|fey wanderer|tce|3|tce", 3, { wis: 15 }, CHARISMA_SKILLS(2)],
+    ["subclassFeature:otherworldly glamour|ranger|xphb|fey wanderer|xphb|3|xphb", 3, { wis: 8 }, CHARISMA_SKILLS(1)],
+    ["subclassFeature:elegant courtier|fighter|phb|samurai|xge|7|xge", 7, { wis: 12 }, { persuasion: 1 }],
+    ["subclassFeature:elegant courtier|fighter|phb|samurai|xge|7|xge", 7, { wis: 8 }, {}],
+    ["classFeature:magician|druid|xphb|1|xphb", 1, { wis: 16 }, { arcana: 3, nature: 3 }],
+    ["classFeature:magician|druid|xphb|1|xphb", 1, { wis: 10 }, { arcana: 1, nature: 1 }],
+    ["classFeature:thaumaturge|cleric|xphb|1|xphb", 8, { wis: 18 }, { arcana: 4, religion: 4 }],
+    ["classFeature:thaumaturge|cleric|xphb|1|xphb", 1, { wis: 8 }, { arcana: 1, religion: 1 }],
+    ["feat:observant|phb", 1, {}, { passive: 5 }],
+  ])("%s at level %i with %o adds what it prints", (key, level, scores, expected) => {
+    expect(added(sheetWith(row(key), level, scores))).toEqual(expected);
+  });
+
+  test("Soul of Artifice adds one to every save for each attuned item", () => {
+    const key = "classFeature:soul of artifice|artificer|tce|20|tce";
+    expect([0, 3, 6].map(attuned => added(sheetWith(row(key), 20, {}, attuned)))).toEqual([{}, SAVES(3), SAVES(6)]);
+  });
+
+  test("Enchanting Conversationalist adds Intelligence, at least 1, to the skill its owner picked", () => {
+    const key = "subclassFeature:enchanting conversationalist|wizard|xphb|enchanter|au|3|au";
+    expect(added(sheetWith(row(key), 3, { int: 17 }, 0, persuasion))).toEqual({ persuasion: 3 });
+    expect(added(sheetWith(row(key), 3, { int: 8 }, 0, persuasion))).toEqual({ persuasion: 1 });
+    expect(added(sheetWith(row(key), 3, { int: 17 }))).toEqual({});
+  });
+
+  // PHB p72: round up. PSA p16: round down. Both only on a check that does not use the proficiency bonus.
+  test("Remarkable Athlete and Kefnet's Blessing give their half proficiency to untrained checks", () => {
+    const athlete = "subclassFeature:remarkable athlete|fighter|phb|champion|phb|7|phb";
+    expect([7, 9, 13, 17].map(level => {
+      const { skills, initiative } = sheetWith(row(athlete), level, { dex: 14 });
+      return [skills.athletics.proficiency, skills.stealth.proficiency, initiative.proficiency, initiative.total, skills.arcana.proficiency];
+    })).toEqual([[2, 2, 2, 4, 0], [2, 2, 2, 4, 0], [3, 3, 3, 5, 0], [3, 3, 3, 5, 0]]);
+
+    const ibis = sheetWith(row("lineage:ibis-headed|aven|psa|psa"), 1, { int: 8 });
+    expect(Object.entries(ibis.skills).filter(([, value]) => value.proficiency).map(([skill, value]) => [skill, value.total])).toEqual(
+      ["arcana", "history", "investigation", "nature", "religion"].map(skill => [skill, 0]));
+    expect(sheetWith(row("lineage:ibis-headed|aven|psa|psa"), 5).skills.arcana.total).toBe(1);
+  });
+
+  // TCE p. 76: one-handed, so versatile weapons count and two-handed ones do not.
+  test("the 2014 Bladesinger picks among the one-handed melee weapons", () => {
+    const { choices } = rows.get("subclassFeature:training in war and song (bladesinging)|wizard|phb|bladesinging|tce|2|tce")!.content;
+    expect(choices.flatMap(choice => "values" in choice ? choice.values ?? [] : []).map(value => (value as { label: string }).label)).toEqual([
+      "Battleaxe", "Club", "Dagger", "Flail", "Handaxe", "Javelin", "Lance", "Light Hammer", "Longsword", "Mace", "Morningstar", "Quarterstaff",
+      "Rapier", "Scimitar", "Shortsword", "Sickle", "Spear", "Trident", "War Pick", "Warhammer", "Whip",
+    ]);
+  });
+});
+
+/** A record's counters and the spells it casts without a slot, one line each. */
+function limits({ content: { metadata } }: PcCatalogImportRow): string[] {
+  return [
+    ...(metadata.resources ?? []).map(({ key, label, capacity, recovery, branch }) => `${label} [${key}]: ${
+      capacity.kind === "fixed" ? capacity.amount : capacity.kind === "formula" ? `${capacity.by} x${capacity.factor}` : capacity.kind
+    }, ${recovery.map(rule => rule.on).join()}${branch ? `, ${branch.alternativeId}` : ""}`),
+    ...(metadata.spellSuggestions ?? []).flatMap(({ name, level, spellGrant }) => {
+      const terms = spellGrant?.terms;
+      if (terms?.kind !== "limited") return [];
+      const { capacity, recovery, per } = terms;
+      return `${name}@${level}: ${capacity.kind === "fixed" ? capacity.uses : capacity.kind === "ability" ? capacity.ability : capacity.kind} ${recovery}${
+        per === "group" ? ", shared" : ""}${spellGrant!.withSlot ? ", slots" : ""}`;
+    }),
+  ];
+}
+
+const expectValid = (row: PcCatalogImportRow) => expect(validatePcCatalogOption({
+  kind: row.kind, name: row.name, description: "Rules.", level: row.level, metadata: row.content.metadata, choices: row.content.choices,
+} as never)).toMatchObject({ ok: true });
+
+const BEAST = ["Freedom of Movement [beast-cunning]: 1, long, cunning", "Haste [beast-ferocity]: 1, long, ferocity",
+  "Stoneskin [beast-tenacity]: 1, long, tenacity"].map(line => `Beast's ${line}`);
+
+describe.skipIf(!existsSync(data))("counters and free casts, from the pinned records", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+
+  test.each<[string, string[]]>([
+    ["subclassFeature:walker in dreams|druid|phb|dreams|xge|14|xge",
+      ["dream@14: 1 long, shared", "scrying@14: 1 long, shared", "teleportation circle@14: 1 long, shared"]],
+    ["subclassFeature:misty wanderer|ranger|phb|fey wanderer|tce|15|tce", ["misty step@15: wis long"]],
+    ["subclassFeature:misty wanderer|ranger|xphb|fey wanderer|xphb|15|xphb", ["misty step@15: wis long"]],
+    ["subclassFeature:dispelling recovery|cleric|xphb|arcana|au|6|au", ["dispel magic@6: 1 short"]],
+    ["subclassFeature:ethereal step|ranger|phb|horizon walker|xge|7|xge", ["Ethereal Step [ethereal-step]: 1, short,long"]],
+    ["classFeature:pet specialization|ranger|xphb|6|wow", BEAST],
+    ["subclassFeature:mystic brew|monk|xphb|mystic brews|wow|6|wow",
+      ["Mystic Brew [mystic-brew]: 1, short,long", "Refreshing Dip Dice [refreshing-dip]: classLevel x0.5, short,long"]],
+    ["feat:arathi heritage|wow", ["Lethargy Resilience (back after 1d4 Long Rests) [lethargy-resilience]: 1, manual"]],
+    ...["cloud", "fire", "frost", "hill", "stone", "storm"].map((giant): [string, string[]] =>
+      [`feat:strike of the giants; ${giant}|bgg`, ["Strike of the Giants [strike-of-the-giants]: proficiency x1, long"]]),
+  ])("%s has the printed uses", (key, printed) => {
+    const row = rows.get(key)!;
+    expect(limits(row)).toEqual(printed);
+    expectValid(row);
+  });
+  // EFA pp. 43-44 and AU p. 32: a later feat changes an earlier counter, or a counter follows the raised score.
+  test.each<[string, unknown]>([
+    ["feat:greater aberrant mark|efa", [{ resourceKey: "aberrant-fortitude", shortRest: true }]],
+    ["feat:greater mark of healing|efa", [{ spell: "Cure Wounds", of: { name: "Mark of Healing", book: "EFA" }, uses: "proficiency" }]],
+    ["feat:spell subterfuge|au", [{ resourceKey: "spell-subterfuge", uses: { abilityOf: "ability-1" } }]],
+  ])("%s changes the counter it names", (key, rules) => {
+    const row = rows.get(key)!;
+    expect(row.content.metadata.poolRules).toEqual(rules);
+    expectValid(row);
+  });
+});
+
+describe.skipIf(!existsSync(data))("resistances that follow a subclass's spell package, from the pinned records", () => {
+  const rows = new Map(existsSync(data) ? pinnedRows().map(row => [row.key, row]) : []);
+  const answers = (key: string) => rows.get(key)!.content.metadata.defenses?.map(({ value, level, branch }) =>
+    `${branch!.alternativeId.replace("spells-named-", "")}: ${value}@${level}`);
+  const LAND = ["arid-land: fire@10", "polar-land: cold@10", "temperate-land: lightning@10", "tropical-land: poison@10"];
+  const GENIE = ["dao: bludgeoning@6", "djinni: thunder@6", "efreeti: fire@6", "marid: cold@6"];
+
+  // XPHB p. 85 and TCE p. 73, the tables the two features print.
+  test.each<[string, string[]]>([
+    ["subclass:land|druid|xphb|xphb", LAND], ["subclass:land|druid|wow|wow", LAND],
+    ["subclass:genie|warlock|phb|tce", GENIE], ["subclass:genie|warlock|xphb|tce", GENIE],
+  ])("%s gives one resistance per answer", (key, printed) => {
+    expect(answers(key)).toEqual(printed);
+    const row = rows.get(key)!;
+    expect(validatePcCatalogOption({
+      kind: row.kind, name: row.name, description: "Rules.", level: row.level, metadata: row.content.metadata, choices: row.content.choices,
+    } as never)).toMatchObject({ ok: true });
   });
 });

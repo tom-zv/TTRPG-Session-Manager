@@ -6,6 +6,7 @@ import { CampaignApiError, getCampaignAutomation, updateCampaignAutomation } fro
 import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
 import { overlappingWrites } from "src/api/query/overlappingWrites.js";
 import type { DnD5eEncounterActions } from "../../../services/dnd5e/DnD5eEncounterActions.js";
+import { useBoardHeld } from "../Shared/BoardHold.js";
 
 export type SettingsProps = {
   userId: number;
@@ -67,6 +68,7 @@ export function useEncounterSettingsDrafts(
   const [saving, setSaving] = useState(false);
   // The read count when an Apply got no answer: the board has to be read again before the next one.
   const [unknownAt, setUnknownAt] = useState<number>();
+  const held = useBoardHeld();
   const awaiting = unknownAt !== undefined && syncs <= unknownAt;
   const queryKey = CAMPAIGN_KEYS.automation(userId, campaignId);
   // The token authorizes this request and must stay out of the shared cache key.
@@ -81,7 +83,7 @@ export function useEncounterSettingsDrafts(
   const active = campaign ? defaults : live;
   const ready = query.isFetchedAfterMount && query.isSuccess && !query.isFetching;
   const disabled = saving || (campaign ? !ready : !canMutate);
-  const applying = disabled || (!campaign && awaiting);
+  const applying = disabled || (!campaign && (awaiting || held));
   const sameSession = () => localStorage.getItem("sessionToken") === token;
 
   async function saveCampaign(opening: CampaignAutomationDTO) {
@@ -111,7 +113,7 @@ export function useEncounterSettingsDrafts(
   }
 
   async function apply() {
-    if (disabled || !active.dirty || !sameSession() || (!campaign && awaiting)) return;
+    if (disabled || !active.dirty || !sameSession() || (!campaign && (awaiting || held))) return;
     setSaving(true);
     active.setMessage("");
     try {

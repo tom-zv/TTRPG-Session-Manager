@@ -1,11 +1,13 @@
 import type { PcCatalogSpellcasting } from "shared/DTO/pcCatalog/types.js";
 import type { PcClass, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
+import { pcAwaitsAbility } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
 import { formatFactor } from "../../options/editor/model/fractions.js";
 
 type Scaling = NonNullable<PcPoolDefinition["scaling"]>;
 
 /** What a pool's maximum follows: "Runeguard level × 2", "Proficiency bonus, at least 1". */
 export function scalingText(scaling: Scaling, classes: readonly Pick<PcClass, "id" | "origin">[]): string {
+  if (pcAwaitsAbility(scaling)) return "Follows an ability not chosen yet";
   if (scaling.kind === "fixed") return `Always ${scaling.amount}`;
   const base = {
     classLevel: `${classes.find(entry => entry.id === scaling.classId)?.origin.name ?? "Class"} level`,
@@ -21,8 +23,8 @@ export function scalingText(scaling: Scaling, classes: readonly Pick<PcClass, "i
   const { factor, plus = 0, ability, minimum } = scaling;
   return [
     factor === 0 ? "" : factor === 1 ? base : `${base} × ${formatFactor(factor)}`,
-    plus === 0 && factor !== 0 ? "" : `${plus < 0 ? "−" : factor === 0 ? "" : "+"} ${Math.abs(plus)}`.trim(),
-    ability ? `+ ${ability.toUpperCase()} modifier` : "",
+    plus === 0 && (factor !== 0 || ability) ? "" : `${plus < 0 ? "−" : factor === 0 ? "" : "+"} ${Math.abs(plus)}`.trim(),
+    ability ? `${factor === 0 && plus === 0 ? "" : "+ "}${ability.toUpperCase()} modifier` : "",
   ].filter(Boolean).join(" ") + (minimum ? `, at least ${minimum}` : "");
 }
 

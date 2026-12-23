@@ -53,6 +53,7 @@ const fight = (turn: number, overrides: Partial<DnD5eEncounterState> = {}) => st
 let snapshot: DnD5eEncounterState;
 let previews: string[];
 let own: number[];
+let defenses: { kind: string; damageType: string }[];
 /** While set, every defense read waits for it. The test releases the reads when it chooses. */
 let held: Promise<void> | undefined;
 const holdReads = () => {
@@ -66,6 +67,7 @@ beforeEach(() => {
   previews = [];
   held = undefined;
   own = [SEREN];
+  defenses = [];
   snapshot = fight(2);
   server.use(
     http.get("/api/users/me/preferences", () => json({ preferences: {} })),
@@ -89,7 +91,7 @@ beforeEach(() => {
         source: source === "none" ? null : member(Number(source)),
         recipients: query.get("targetIds")!.split(",").map(Number).map(targetId => ({
           recipient: member(targetId),
-          facts: own.includes(targetId) ? { targetId, status: "known", defenses: [] } : { targetId, status: "settled" },
+          facts: own.includes(targetId) ? { targetId, status: "known", defenses } : { targetId, status: "settled" },
         })),
       });
     }),
@@ -124,8 +126,11 @@ const deliver = (version: number, event: object) => {
     encounterId: encounter.id, operationId: `op-${version}`, version, createdAt: encounter.createdAt, appliedEvents: [event],
   }));
 };
+/** The submit button, which also names a batch or a source the turn has passed. */
+const applyButton = () => screen.getByRole("button", { name: /^Apply/ });
+const share = (name: string, value: "Full" | "Half" | "Zero") => within(screen.getByRole("group", { name: `Share for ${name}` })).getByRole("button", { name: value });
 const apply = async (user: ReturnType<typeof userEvent.setup>) => {
-  const button = screen.getByRole("button", { name: "Apply" });
+  const button = applyButton();
   await waitFor(() => expect(button).toBeEnabled());
   await user.click(button);
 };
@@ -135,6 +140,19 @@ async function start(user: ReturnType<typeof userEvent.setup>, name: string, act
   await user.click(row(name));
   await user.click(await screen.findByRole("button", { name: action }));
 }
+
+test.each(["Damage", "Heal"] as const)("a player's %s for a creature that went to the grave says so without naming it", async action => {
+  const user = await board(true);
+  await start(user, "Goblin", action);
+  await user.type(screen.getByRole("textbox", { name: /Amount/ }), "5");
+  deliver(42, { type: "moveToGrave", values: { targetId: GOBLIN } });
+  expect(await screen.findByRole("button", { name: "Remove unavailable target" })).toBeVisible();
+  const drawer = screen.getByRole("dialog", { name: action });
+  expect(drawer).toHaveTextContent("Unavailable target");
+  expect(drawer.outerHTML).not.toMatch(/Goblin|#\d/);
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(requests()).toHaveLength(0);
+});
 
 test.each([true, false])("Take 6: a hit on the player's own character starts uncredited and sends only on Apply (phone %s)", async phone => {
   const user = await board(phone);
@@ -167,10 +185,10 @@ test("an incoming 8 never credits the character who took it, and a deliberate se
   await user.keyboard("8");
   await user.click(screen.getByRole("button", { name: "Add source" }));
   const choices = within(screen.getByRole("listbox", { name: "Source" }));
-  expect(choices.getAllByRole("option").map(option => option.textContent)).toEqual(["Seren", "Hale", "No source"]);
-  await user.click(choices.getByRole("option", { name: "Hale" }));
+  expect(choices.getAllByRole("option").map(option => option.textContent)).toEqual(["—No source", "Seren PC", "Hale Self-inflicted"]);
+  await user.click(choices.getByRole("option", { name: "Hale Self-inflicted" }));
   expect(screen.getByRole("button", { name: "Self-inflicted" })).toBeVisible();
-  expect(screen.getByText(/dealt to themselves/)).toBeVisible();
+  expect(screen.getByText("Hale will also take damage.")).toBeVisible();
   await apply(user);
   expect(last()).toMatchObject({ values: { actionSource: { kind: "combatant", instanceId: HALE }, source: { instanceId: HALE } } });
 });
@@ -207,11 +225,11 @@ test("the choice belongs to one action: a blank or named source survives a targe
   await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
   expect(screen.getByRole("button", { name: "Add source" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Add source" }));
-  await user.click(within(screen.getByRole("listbox", { name: "Source" })).getByRole("option", { name: "Hale" }));
+  await user.click(within(screen.getByRole("listbox", { name: "Source" })).getByRole("option", { name: "Hale Companion" }));
   deliver(42, { type: "nextTurn", values: {} });
   await screen.findByText(turnLabel("Current turn", "Ogre"));
   expect(screen.getByRole("button", { name: "From Hale" })).toBeVisible();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled());
+  await waitFor(() => expect(applyButton()).toBeDisabled());
   // The hit is on both and Goblin needs the amount agreed at the table.
   const goblinAmount = await screen.findByLabelText("Table amount for Goblin");
   fireEvent.change(goblinAmount, { target: { value: "5" } });
@@ -344,7 +362,7 @@ test("a phone with a keyboard keeps the action a key opened in the combatant's d
   const user = await board(true);
   row("Ogre").focus();
   await user.keyboard("d");
-  const drawer = await screen.findByRole("dialog", { name: "Ogre" });
+  const drawer = await screen.findByRole("dialog", { name: "Damage" });
   expect(within(drawer).getByRole("form", { name: "Damage" })).toBeVisible();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -354,6 +372,7 @@ test("a phone with a keyboard keeps the action a key opened in the combatant's d
 const withGoblin = (patch: Partial<ReturnType<typeof entity>>) => {
   snapshot = fight(2, { entityStates: fight(2).entityStates.map(member => member.instanceId === GOBLIN ? { ...member, ...patch } : member) });
 };
+const queryAmount = () => screen.queryByRole("textbox", { name: /^Amount( agreed at the table)?$/ });
 const amountField = () => screen.getByRole("textbox", { name: /^Amount( agreed at the table)?$/ });
 
 test.each([true, false])("a mixed hit shows a concealed target's agreed amount and nothing derived from its HP, in Adjust too (phone %s)", async phone => {
@@ -369,11 +388,11 @@ test.each([true, false])("a mixed hit shows a concealed target's agreed amount a
   expect(form()).not.toHaveTextContent(hidden);
   await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
   expect(form()).not.toHaveTextContent(hidden);
-  expect(form()).toHaveTextContent("Goblin · full · 5 damage");
+  expect(form()).toHaveTextContent(/Goblin5 damage/);
   expect(screen.queryByLabelText(/Boss-in-waiting/)).toBeNull();
-  expect(screen.getByLabelText("Share for Goblin")).toBeVisible();
+  expect(share("Goblin", "Full")).toBeVisible();
   // The calculated character keeps every detail of their own.
-  expect(form()).toHaveTextContent(/Seren · full · 5 damage · 28 HP/);
+  expect(form()).toHaveTextContent(/SerenHP 33 → 28/);
 });
 
 test("two agreed amounts: a changed target amount follows the targets left, and clearing one never refills it", async () => {
@@ -381,20 +400,24 @@ test("two agreed amounts: a changed target amount follows the targets left, and 
   await start(user, "Goblin", "Damage");
   await user.keyboard("8");
   await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Ogre");
+  await user.click(await screen.findByRole("button", { name: "Adjust damage by target" }));
   expect(screen.getByLabelText("Amount for Goblin")).toHaveValue("8");
   expect(screen.getByLabelText("Amount for Ogre")).toHaveValue("8");
   fireEvent.change(screen.getByLabelText("Amount for Goblin"), { target: { value: "3" } });
   // A cleared field stays empty and blocks Apply. It is not silently refilled with the roll.
   fireEvent.change(screen.getByLabelText("Amount for Ogre"), { target: { value: "" } });
   expect(screen.getByLabelText("Amount for Ogre")).toHaveValue("");
-  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(applyButton()).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Adjust damage by target" }));
   fireEvent.change(screen.getByLabelText("Amount for Ogre"), { target: { value: "6" } });
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await user.click(screen.getByRole("button", { name: "Remove Ogre from targets" }));
-  // One target left: the one field shows what will be sent, never the answer kept for two.
+  // One target left: the one field shows what will be sent, which is what was given for the one who stays.
   expect(screen.queryByLabelText("Amount for Goblin")).toBeNull();
-  expect(amountField()).toHaveValue("8");
+  expect(amountField()).toHaveValue("3");
   await apply(user);
-  expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 8 }] } });
+  expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ recipient: { instanceId: GOBLIN }, settledAmount: 3 }] } });
 });
 
 test("a roll typed for a calculated character never becomes a concealed target's agreed amount", async () => {
@@ -445,25 +468,28 @@ test("Adjust exits with its last calculated target, restores the roll's answers 
   fireEvent.change(await screen.findByLabelText("Table amount for Goblin"), { target: { value: "5" } });
   await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
   // The roll cannot change underneath an adjustment, so Cancel can restore exactly what was shown.
-  expect(amountField()).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Share for Seren"), { target: { value: "half" } });
-  await user.click(screen.getByRole("button", { name: "Cancel adjustments" }));
+  expect(queryAmount()).toBeNull();
+  await user.click(share("Seren", "Half"));
+  await user.click(screen.getByRole("button", { name: "Back" }));
   expect(amountField()).toBeEnabled();
   expect(amountField()).toHaveValue("8");
   expect(screen.getByLabelText("Table amount for Goblin")).toHaveValue("5");
   expect(screen.getByText("Seren · 33 → 25 HP")).toBeVisible();
   await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
   await user.keyboard("{Escape}");
+  // Escape leaves the innermost choice, and the action stays.
+  expect(amountField()).toHaveValue("8");
   expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   // Targets change through the roster while adjusting: the last calculated target leaves.
   await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
   await user.click(row("Seren"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Done" })).toBeNull());
-  expect(screen.getByRole("button", { name: "Apply" })).toBeVisible();
+  expect(applyButton()).toBeVisible();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Add target" })).toBeVisible();
+  expect(screen.getByText("Change targets")).toBeVisible();
   expect(amountField()).toBeEnabled();
-  expect(amountField()).toHaveValue("");
+  // What the table agreed for the one who is left is the amount now.
+  expect(amountField()).toHaveValue("5");
 });
 
 test.each([true, false])("a held acknowledgement is worded for the board it arrives on and never sends twice (phone %s)", async phone => {
@@ -588,6 +614,86 @@ test("a roll typed before the first answer still counts when that answer is calc
   expect(last()).toMatchObject({ values: { mode: "rolled", expression: "6" } });
 });
 
+/** Seren and the Goblin hit for 16, with the final amount for Seren open in Adjust. */
+async function overriding(phone: boolean) {
+  const user = await board(phone);
+  await start(user, "Seren", "Damage");
+  await user.keyboard("16");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
+  fireEvent.change(await screen.findByLabelText("Table amount for Goblin"), { target: { value: "5" } });
+  await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
+  await user.click(screen.getByRole("button", { name: "Set final damage" }));
+  const field = screen.getByLabelText("Final damage for Seren");
+  expect(field).toHaveFocus();
+  return { user, field };
+}
+const elsewhere = { type: "damage", values: { targetId: OGRE, amount: 1, source: { kind: "unknown" } } };
+
+test.each([true, false])("a final override keeps the keyboard and what is typed while the defenses are read again (phone %s)", async phone => {
+  const { user, field } = await overriding(phone);
+  await user.keyboard("1");
+  const release = holdReads();
+  deliver(42, elsewhere);
+  expect(await screen.findByText("Checking defenses…")).toBeVisible();
+  await user.keyboard("2");
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("12");
+  expect(queryAmount()).toBeNull();
+  await act(async () => release());
+  await waitFor(() => expect(screen.queryByText("Checking defenses…")).toBeNull());
+  expect(field).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await apply(user);
+  expect(last()).toMatchObject({ values: { expression: "16", recipients: [{ finalAmount: 12 }, { settledAmount: 5 }] } });
+});
+
+test("a final override survives another target leaving during the read", async () => {
+  const { user, field } = await overriding(true);
+  const release = holdReads();
+  await user.keyboard("1");
+  deliver(42, { type: "moveToGrave", values: { targetId: GOBLIN } });
+  await screen.findByText("Unavailable target");
+  await user.keyboard("2");
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("12");
+  await act(async () => release());
+  await user.click(screen.getByRole("button", { name: "Remove unavailable target" }));
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await apply(user);
+  expect(last()).toMatchObject({ values: { expression: "16", recipients: [{ recipient: { instanceId: SEREN }, finalAmount: 12 }] } });
+});
+
+test("a final override typed on defenses that turn out to have changed is never kept or sent", async () => {
+  const { user, field } = await overriding(true);
+  const release = holdReads();
+  deliver(42, elsewhere);
+  await screen.findByText("Checking defenses…");
+  await user.keyboard("12");
+  expect(field).toHaveValue("12");
+  defenses = [{ kind: "resistance", damageType: "fire" }];
+  await act(async () => release());
+  expect(await screen.findByText(/Defenses changed · Seren/)).toBeVisible();
+  expect(field).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(applyButton()).toBeDisabled();
+  expect(requests()).toHaveLength(0);
+});
+
+test("an amount agreed at the table keeps what is typed across a read", async () => {
+  const user = await board(true);
+  await start(user, "Goblin", "Damage");
+  await screen.findByRole("textbox", { name: "Amount agreed at the table" });
+  await user.type(amountField(), "1");
+  const release = holdReads();
+  deliver(42, elsewhere);
+  await screen.findByText("Checking defenses…");
+  await user.keyboard("2");
+  await act(async () => release());
+  expect(amountField()).toHaveValue("12");
+  await apply(user);
+  expect(last()).toMatchObject({ values: { mode: "settled", recipients: [{ settledAmount: 12 }] } });
+});
+
 test("changing the targets during Adjust ends it, so a cancelled adjustment never restores a settled amount against a new roll", async () => {
   const user = await board(false);
   await start(user, "Seren", "Damage");
@@ -595,17 +701,17 @@ test("changing the targets during Adjust ends it, so a cancelled adjustment neve
   await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
   fireEvent.change(await screen.findByLabelText("Table amount for Goblin"), { target: { value: "5" } });
   await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
-  expect(amountField()).toBeDisabled();
+  expect(queryAmount()).toBeNull();
   // The roster adds Ogre while the new read is still out.
   const release = holdReads();
   await user.click(row("Ogre"));
   await waitFor(() => expect(amountField()).toBeEnabled());
-  expect(screen.queryByRole("button", { name: "Cancel adjustments" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   fireEvent.change(amountField(), { target: { value: "12" } });
   await act(async () => release());
   await screen.findByLabelText("Table amount for Goblin");
   // Nothing is left to roll back to, and the old 5 is gone.
-  expect(screen.queryByRole("button", { name: "Cancel adjustments" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   expect(screen.getByLabelText("Table amount for Goblin")).toHaveValue("");
   fireEvent.change(screen.getByLabelText("Table amount for Goblin"), { target: { value: "4" } });
@@ -624,10 +730,10 @@ test("Adjust ends when the roll or the targets change, but stays through its own
   await user.selectOptions(screen.getByRole("combobox", { name: "Add target" }), "Goblin");
   await screen.findByLabelText("Table amount for Goblin");
   await user.click(screen.getByRole("button", { name: /Adjust damage/ }));
-  fireEvent.change(screen.getByLabelText("Share for Seren"), { target: { value: "half" } });
-  expect(screen.getByRole("button", { name: "Cancel adjustments" })).toBeVisible();
+  await user.click(share("Seren", "Half"));
+  expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
   await user.click(row("Goblin"));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel adjustments" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull());
 });
 
 test.each([true, false])("a temporary HP grant never turns into ordinary healing when its target changes (phone %s)", async phone => {
@@ -862,4 +968,38 @@ test.each([false, true])("P09-R3 · a rejoin retires the recent result, even whe
   act(() => { socket().serverDisconnect(); socket().serverConnect(); });
   await waitFor(() => expect(screen.queryByText(/Seren 33 → 38 HP|Updated Seren/)).toBeNull());
   expect(requests()).toHaveLength(1);
+});
+
+test.each([true, false])("a choice to lower temporary HP is about the balance it was made on, and a new one asks again (phone %s)", async phone => {
+  snapshot.entityStates[0].tempHp = 6;
+  const user = await board(phone);
+  await start(user, "Seren", "Heal");
+  await user.click(await screen.findByRole("button", { name: "Temporary HP instead" }));
+  await user.click(screen.getByRole("radio", { name: "Replace the balance" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Temporary HP" }), { target: { value: "5" } });
+  expect(screen.getByRole("form", { name: "Temporary HP" })).toHaveTextContent("Temporary HP 6 → 5");
+  deliver(42, { type: "setTempHp", values: { targetId: SEREN, tempHp: 9 } });
+  expect(await screen.findByText(/Your choice was cleared, choose again/)).toBeVisible();
+  expect(screen.getByRole("radio", { name: "Keep the higher" })).toBeChecked();
+  expect(screen.getByRole("form", { name: "Temporary HP" })).toHaveTextContent("Keeps 9 temporary HP");
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(screen.getByRole("textbox", { name: "Temporary HP" })).toHaveValue("5");
+  expect(requests()).toHaveLength(0);
+});
+
+test("a player's exact HP waits for a look after anything in play changed, and a zero is confirmed on the HP shown", async () => {
+  const user = await board(false);
+  await user.click(row("Seren"));
+  await user.click(await screen.findByRole("button", { name: "Set HP" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Current HP" }), { target: { value: "0" } });
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  expect(screen.getByRole("button", { name: "Set to 0 HP" })).toBeEnabled();
+  deliver(42, { type: "damage", values: { targetId: SEREN, amount: 3, source: { kind: "unknown" } } });
+  expect(await screen.findByText(/Board changed. Review before applying/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Use current board" }));
+  expect(screen.getByRole("textbox", { name: "Current HP" })).toHaveValue("0");
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  expect(requests()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Set to 0 HP" }));
+  expect(requests()).toMatchObject([{ baseVersion: 42, requestedEvents: [{ type: "setCurrentHp", values: { targetId: SEREN, hp: 0 } }] }]);
 });

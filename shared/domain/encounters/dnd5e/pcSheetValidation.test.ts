@@ -71,7 +71,7 @@ describe("PC sheet write decoding", () => {
     const resource = { kind: "resource", resourceKey: "sorcery-points", amount: 3, classId: wizard.id };
     const limited = { kind: "limited", per: "spell", recovery: "short", capacity: { kind: "fixed", uses: 1 },
       poolId: "spell-use-one", withSlot: true };
-    for (const binding of [undefined, resource, limited, { kind: "ritual" }, { kind: "chain" }, { kind: "atWill", withSlot: false }, { kind: "pactSlot", poolId: "spell-use-one" }]) expect(decode(binding)).toBe(true);
+    for (const binding of [undefined, resource, limited, { kind: "ritual" }, { kind: "chain" }, { kind: "atWill", withSlot: false }, { kind: "atWill", whilePrepared: true, withSlot: false }, { kind: "pactSlot", poolId: "spell-use-one" }]) expect(decode(binding)).toBe(true);
     for (const binding of [
       { ...resource, classId: undefined }, { ...resource, amount: -1 }, { ...resource, poolId: "detached" },
       { ...limited, poolId: undefined }, { ...limited, classId: wizard.id }, { kind: "ritual", withSlot: true }, { kind: "pactSlot" },

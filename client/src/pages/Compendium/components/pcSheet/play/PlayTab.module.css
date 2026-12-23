@@ -884,6 +884,12 @@
   overflow-wrap: anywhere;
 }
 
+/* Anywhere lets a table squeeze a short column to a letter a line. Headers and every column but the
+   last, where running text sits, keep their words whole. */
+.featurePreview :is(th, td:not(:last-child)) {
+  overflow-wrap: break-word;
+}
+
 /* The feature preview's own surface (study 05, `#pop`): only the popover or panel holding one, not
    the attack and spell previews that share the card's layout. */
 [role="dialog"]:has(> * > [data-feature-preview]) {

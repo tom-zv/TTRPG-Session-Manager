@@ -1,6 +1,8 @@
 import type { PcBuild, PcClass, PcOriginRef } from "shared/DTO/pcSheets/types.js";
 import { pcSpellListOwners, type PcSpellListQuery } from "shared/domain/encounters/dnd5e/pcSpellLists.js";
 import { pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
 import { pcCastingListIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import type { PcEligibilityRequest, PcEligibilityPage } from "shared/DTO/pcCatalog/eligibility.js";
 import { createContext, useContext } from "react";
@@ -154,10 +156,37 @@ export function usePcCatalogAdapter(): PcCatalogAdapter | null {
   return useContext(PcCatalogAdapterContext);
 }
 
-export type PcEligibilityDraft = Pick<PcEligibilityRequest, "classes" | "levels" | "picks" | "choice">;
+export type PcEligibilityDraft = Pick<PcEligibilityRequest, "classes" | "levels" | "picks" | "held" | "choice">;
+
+/**
+ * What the character holds from the catalog, as a feature or as a saved answer (a feat's own style is only an answer),
+ * less the answer being chosen and what came with it: an answer never marks its own picks "Already taken" (D2), while a
+ * pick of another open choice does.
+ */
+function heldOptions(build: PcBuild, choice: PcEligibilityRequest["choice"], replacing: readonly string[]) {
+  const own = new Set<string>(replacing);
+  for (let size = -1; size !== own.size;) {
+    size = own.size;
+    for (const { id, from } of build.features) {
+      if (from && ((from.ref === choice?.owner && from.choice === choice.key) || own.has(from.ref.replace(/^feature:/, "")))) own.add(id);
+    }
+  }
+  const features = new Map<string, PcBuild["features"][number]>(build.features.map(feature => [`feature:${feature.id}`, feature]));
+  const answered = pcBuildOrigins(build).flatMap(({ ref, origin }) => own.has(ref.replace(/^feature:/, "")) ? []
+    : (features.get(ref)?.choices ?? origin.choices ?? []).filter(({ key }) => ref !== choice?.owner || key !== choice.key)
+      .flatMap(({ selections }) => selections.map(({ catalogId, label }) => ({ catalogId, name: label }))));
+  const added = build.features.filter(({ id }) => !own.has(id)).map(({ source }) => source);
+  const held = new Map([...answered, ...added].flatMap(({ catalogId, name }) => catalogId === undefined ? []
+    : [[catalogId, { id: catalogId, name: name.slice(0, PC_CATALOG_LIMITS.name).trim() }] as const]));
+  return [...held.values()].slice(0, PC_LIMITS.entries);
+}
 
 /** The preview has already applied releases and same-save answers. Never send the rest of the sheet. */
-export function eligibilityDraft(build: PcBuild, choice?: PcEligibilityRequest["choice"]): PcEligibilityDraft {
+export function eligibilityDraft(
+  build: PcBuild, choice?: PcEligibilityRequest["choice"],
+  /** Features that are the answer being picked for, where no `choice` names it: a level's feat, an outside pick. */
+  replacing: readonly string[] = [],
+): PcEligibilityDraft {
   const classes = build.classes.map(({ id, level, origin, subclass }) => ({
     id, level, ...(origin.catalogId === undefined ? {} : { catalogId: origin.catalogId }),
     ...(subclass ? { subclassId: subclass.catalogId ?? null } : {}),
@@ -176,5 +205,6 @@ export function eligibilityDraft(build: PcBuild, choice?: PcEligibilityRequest["
     return (features.get(owner)?.choices ?? origin.choices ?? []).flatMap(({ key, selections }) =>
       selections.flatMap(({ catalogId }) => catalogId === undefined ? [] : [{ owner, optionId, key, targetId: catalogId }]));
   });
-  return { classes, ...(levels ? { levels } : {}), picks, ...(choice ? { choice } : {}) };
+  const held = heldOptions(build, choice, replacing);
+  return { classes, ...(levels ? { levels } : {}), picks, ...(held.length ? { held } : {}), ...(choice ? { choice } : {}) };
 }

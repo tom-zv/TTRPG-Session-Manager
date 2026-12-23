@@ -9,7 +9,7 @@ import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/doma
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
-import { useCombatTargets } from "../../../../hooks/useCombatTargets.js";
+import { useCombatTargets, withoutSuggestion } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import { startingSource } from "../PlayerActions/playerSource.js";
 
@@ -33,6 +33,8 @@ export type Editor = {
   search: string;
   pick?: EffectPick;
   quickName?: string;
+  /** The effect chosen before could not be kept, and has to be chosen again. */
+  again?: true;
 };
 
 export type Board = ReturnType<typeof useEffectPicker>;
@@ -59,13 +61,13 @@ const isMasked = (member: DnD5eEntity | undefined, gm: boolean) => !gm && !!memb
 
 /** What replacing a source's concentration would end, for the GM's choice to show and name. A player's
  * choice names nothing and holds for the board it was made on, so it cannot tell them about a creature they do not see. */
-export function replacedHold({ effects, viewer, members }: Board, source: ApplicationSource, except?: number) {
+export function replacedHold({ effects, viewer, members, basis }: Board, source: ApplicationSource, except?: number) {
   if (!effects || !viewer.isGm) return undefined;
   const held = heldConcentration(effects, source, except);
   if (!held.manual && !held.applications.length) return undefined;
   const name = (instanceId: number) => {
-    const member = members.find(m => m.instanceId === instanceId);
-    return member ? memberLabel(member, true) : `#${instanceId}`;
+    const member = members.find(m => m.instanceId === instanceId) ?? basis?.entities.find(m => m.instanceId === instanceId);
+    return member ? memberLabel(member, true) : "someone no longer here";
   };
   const ends = held.applications.map(({ id, recipients }) => {
     const app = effects.applications.find(candidate => candidate.id === id)!;
@@ -75,52 +77,54 @@ export function replacedHold({ effects, viewer, members }: Board, source: Applic
 }
 
 // Keep the editor beside the board draft during transient roster/template reloads.
-/** `controlRevoked` is the controller's own `hideHpActions`, for a host that hides the picker for other reasons too. */
-export function useEffectPicker(controller: LiveEncounterController & { controlRevoked?: boolean }) {
+/** `covered`: a player's phone shows something else in the board's place, so no draft can be reached on it. */
+export function useEffectPicker(controller: LiveEncounterController, covered = false) {
   const { isPlayerBoard, isGm, campaignId, currentUser, encounter, actions, actionSource,
     headingRef, orderedEntities, sourceCombatants, canAdjustHpOf, isHistory, hideHpActions, isBootstrapping, lastSendUnconfirmed, lastSendUnsent, connectionLost } = controller;
   const userId = currentUser?.id ?? 0;
   const player = isPlayerBoard && !controller.checkingRun && !isHistory && !hideHpActions && !isBootstrapping;
   const playerTargets = useCombatTargets({
-    scope: controller.boardScope, active: controller.sheetRoute.boardActive,
+    player: { turnName: controller.activeEntityName },
+    scope: controller.boardScope, active: controller.sheetRoute.boardActive && !covered,
+    turn: encounter && !isBootstrapping && !controller.checkingRun ? controller.board?.turnGeneration : undefined,
     members: player ? orderedEntities.filter(canAdjustHpOf) : undefined,
-    phase: encounter?.phase, seen: boardSeen(encounter), actions, actionSource, heading: headingRef, lastSendUnconfirmed, lastSendUnsent,
+    phase: encounter?.phase, seen: boardSeen(encounter), actions, actionSource, heading: headingRef, lastSendUnconfirmed, lastSendUnsent, paused: !!controller.hold,
     syncs: controller.syncs, recheck: controller.refreshBoard, readFailed: controller.readFailed, showActivity: controller.showActivity,
   });
-  // A player who loses control of the combatant they acted as keeps no draft that could come back.
-  const controlLost = isPlayerBoard && !isHistory && !isBootstrapping && !controller.checkingRun && (controller.controlRevoked ?? hideHpActions);
-  const noteRetired = controller.noteRetired;
-  const revokePlayerTargets = playerTargets.revoke;
-  const hasPlayerTargets = !!playerTargets.draft || !!playerTargets.held || playerTargets.ids.length > 0;
-  const playerDraftPending = !!playerTargets.draft?.pending;
-  const draftUnconfirmed = !!playerTargets.draft?.unconfirmed;
-  const hadDraftOrHeld = !!playerTargets.draft || !!playerTargets.held;
-  const headingNode = headingRef;
+  const [editor, setEditor] = useState<Editor>({ tab: "Conditions", source: "manual", search: "" });
+  // Nothing outlives a board that is gone or refused, not even an action that has to be checked.
+  const { retire, revoke, dismiss } = playerTargets;
+  const gone = isPlayerBoard && (controller.unavailable || controller.encounterEnded);
+  const anything = !!playerTargets.draft || !!playerTargets.held || playerTargets.ids.length > 0;
   useEffect(() => {
-    // A send without an answer stays: it may have applied, and its draft still has to be checked.
-    if (!controlLost || !hasPlayerTargets || playerDraftPending || draftUnconfirmed) return;
-    revokePlayerTargets();
-    if (hadDraftOrHeld) {
-      noteRetired("You no longer control a combatant here. Your unsent action was canceled.");
-      headingNode.current?.focus();
-    }
-  }, [controlLost, hasPlayerTargets, playerDraftPending, draftUnconfirmed, hadDraftOrHeld, revokePlayerTargets, noteRetired, headingNode]);
-  // A dropped connection retires what a player had not sent, and what they set aside. A send that got no
-  // answer stays: it may have applied, and its draft still has to be checked.
-  const retiring = isPlayerBoard && !isHistory && connectionLost && !playerDraftPending && !playerTargets.draft?.unconfirmed &&
-    (!!playerTargets.draft || !!playerTargets.held || playerTargets.ids.length > 0);
-  const hadWork = !!playerTargets.draft || !!playerTargets.held;
+    if (gone && anything) revoke();
+  }, [gone, anything, revoke]);
+  // A player who loses control of the combatant they acted as keeps no draft that could come back. Without a board
+  // nothing is known about it. A dropped connection retires what was not sent too, and what was set aside.
+  // A send without an answer stays: it may have applied, and its draft still has to be checked.
+  const controlLost = isPlayerBoard && !!encounter && !isHistory && !isBootstrapping && !controller.checkingRun && hideHpActions;
+  const retiring = !gone && playerTargets.retirable && (isPlayerBoard && !isHistory && connectionLost ? "connection" : controlLost ? "control" : undefined);
+  const { unsent } = playerTargets;
+  const noteRetired = controller.noteRetired;
   useEffect(() => {
     if (!retiring) return;
-    revokePlayerTargets();
-    if (hadWork) noteRetired("Connection lost. Your unsent action was canceled.");
-  }, [retiring, hadWork, revokePlayerTargets, noteRetired]);
+    retire();
+    setEditor(withoutSuggestion);
+    if (!unsent) return;
+    noteRetired(retiring === "control" ? "You no longer control a combatant here. Your unsent action was canceled."
+      : "Connection lost. Your unsent action was canceled.");
+    if (retiring === "control") headingRef.current?.focus();
+  }, [retiring, unsent, retire, noteRetired, headingRef]);
+  // What cannot be reached any more is set aside, never canceled. With another action already waiting it stays open.
+  const stranded = covered && !!playerTargets.draft && !playerTargets.draft.pending && !playerTargets.draft.blocked;
+  useEffect(() => {
+    if (stranded) dismiss(editor, false, true);
+  }, [stranded, dismiss, editor]);
   const selection = controller.targets ?? (player ? playerTargets : undefined);
   // Both application and inspector previews use these targets. Keep the full templates elsewhere.
   const targets = selection && encounter?.settings.automation.immunityWarnings === false
     ? { ...selection, members: selection.members.map(member => ({ ...member, conditionImmunities: undefined })) }
     : selection;
-  const [editor, setEditor] = useState<Editor>({ tab: "Conditions", source: "manual", search: "" });
   // Suggestions come from the source's real template, so one chosen before a disguise goes with it.
   if (editor.pick?.suggestion && isMasked(sourceCombatants.find(m => m.instanceId === editor.source), isGm)) {
     setEditor({ ...editor, pick: undefined });
@@ -133,9 +137,20 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
     setEditor({ tab: "Conditions", source, search: "" });
     targets.begin("effect", row);
   };
+  /** A player's Damage, Heal or Effect: for `row`, or for everyone selected. */
+  const start = (action: "damage" | "heal" | "effect", row?: number, onAccepted?: () => void) => {
+    if (!targets) return;
+    if (action === "effect") return open(row);
+    const chosen = targets.members.filter(member => row === undefined ? targets.selected.includes(member.instanceId) : member.instanceId === row);
+    targets.begin(action, row, "", targets.seen, onAccepted,
+      startingSource(action, chosen, id => chosen.some(member => member.instanceId === id && controlsEntity(controller.viewer, member)), controller.actionSource));
+  };
+  // The effect picker's choices are kept beside the board, so they go aside and come back with their draft.
+  const held = targets?.held;
+  const restore = () => { if (held?.effect) setEditor(held.effect); };
   useKeyboardShortcuts({
     id: "gm-roster-actions", title: isGm ? "GM roster" : "Roster actions", priority: 11,
-    enabled: (isGm || player) && controller.isRunning && controller.sheetRoute.boardActive &&
+    enabled: (isGm || player && !covered) && controller.isRunning && controller.sheetRoute.boardActive &&
       // The sheet a selected PC opens by itself in the GM's inspector is part of the board, not a panel over it.
       (!controller.quickSheetShown || controller.restored) && !!targets && !targets.draft,
     shortcuts: (["damage", "heal", "effect"] as const).map(action => ({
@@ -153,25 +168,27 @@ export function useEffectPicker(controller: LiveEncounterController & { controlR
         const id = focused !== undefined ? Number(focused) : isGm ? NaN : controller.selectedEntityId ?? NaN;
         if (!targets.selected.length && !targets.members.some(member => member.instanceId === id)) return;
         const row = targets.selected.length ? undefined : id;
-        if (action === "effect") open(row);
-        else if (isGm) targets.begin(action, row);
-        else {
-          const chosen = targets.members.filter(member => row === undefined ? targets.selected.includes(member.instanceId) : member.instanceId === row);
-          targets.begin(action, row, "", targets.seen, undefined,
-            startingSource(action, chosen, id => chosen.some(member => member.instanceId === id && controlsEntity(controller.viewer, member)), controller.actionSource));
-        }
+        if (isGm && action !== "effect") targets.begin(action, row);
+        else start(action, row);
       },
     })),
   });
   useKeyboardShortcuts({
-    id: "player-effect-targets", title: "Effect targets", priority: 11, enabled: player,
+    id: "player-effect-targets", title: "Effect targets", priority: 11, enabled: player && !covered,
     shortcuts: player && (playerTargets.draft || playerTargets.selected.length) ? [{
-      id: "cancel-player-effects", label: "Cancel targeting", bindings: [{ key: "Escape", allowInInput: true }],
-      section: "view", action: playerTargets.cancel,
+      id: "cancel-player-effects", label: playerTargets.draft ? "Set action aside" : "Clear selection", bindings: [{ key: "Escape", allowInInput: true }],
+      section: "view", action: (event: KeyboardEvent) => { if (!event.repeat) dismiss(editor); },
     }] : [],
   });
   return {
-    targets, editor, setEditor, open, lastSendUnconfirmed,
+    targets, editor, setEditor, open, start, lastSendUnconfirmed,
+    /** A player leaves the open draft: work is set aside, anything untouched closes. Answers whether it left the screen. */
+    leave: () => targets?.dismiss(editor) ?? true,
+    resume: () => { restore(); targets?.resume(); },
+    swap: () => {
+      restore();
+      targets?.swap(targets.draft?.action === "effect" ? editor : undefined);
+    },
     // How often the board was read whole, for a send without an answer to be compared with it, and in which run.
     reads: { count: controller.syncs, run: controller.run?.runId, failed: controller.readFailed, again: () => { void Promise.resolve(controller.refreshBoard()).catch(() => {}); } },
     selected: controller.selectedEntity, members: controller.visibleEntities,

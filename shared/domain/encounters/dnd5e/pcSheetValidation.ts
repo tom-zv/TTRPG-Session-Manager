@@ -134,6 +134,7 @@ const fraction = (max: number) => matches(value => typeof value === "number" && 
 const factor = fraction(PC_LIMITS.combatBonus);
 const spellcastingShape = object<PcCatalogSpellcastingRules>({
   ability: optional(ability), progression: choices("full", "half", "third", "pact", "custom", "none"), roundUp: optional(flag),
+  abilityBranches: optional(list(object({ ability, branch: object({ groupId: label, alternativeId: label }) }), PC_LIMITS.level)),
   slotsByLevel: optional(byLevel(list(slotCount, 9))), multiclassWeight: optional(fraction(1)),
   pactByLevel: optional(byLevel(object<PcPactSlots>({ slots: slotCount, slotLevel: integer(1, 9) }))),
   cantripsByLevel: optional(progressionTable), preparation: choices("prepared", "known", "none"),
@@ -206,10 +207,10 @@ const limited = (extra: Record<string, Check>) => taggedVariant<"spell" | "group
   group: object({ ...allowance, ...extra, per: choices("group"), bucketId: id }),
 });
 export const checkPcSpellTerms = taggedVariant<PcSpellTerms["kind"]>("kind", {
-  ...repeatable, atWill: object({ kind: choices("atWill") }), pactSlot: object({ kind: choices("pactSlot") }), limited: limited({}), resource: object(resourceCost),
+  ...repeatable, atWill: object({ kind: choices("atWill"), whilePrepared: optional(choices(true)) }), pactSlot: object({ kind: choices("pactSlot") }), limited: limited({}), resource: object(resourceCost),
 });
 const binding = taggedVariant<PcSpellBinding["kind"]>("kind", {
-  ...repeatable, atWill: object({ kind: choices("atWill"), withSlot: flag }), pactSlot: object({ kind: choices("pactSlot"), poolId: manualPoolId }),
+  ...repeatable, atWill: object({ kind: choices("atWill"), whilePrepared: optional(choices(true)), withSlot: flag }), pactSlot: object({ kind: choices("pactSlot"), poolId: manualPoolId }),
   limited: limited({ poolId: manualPoolId, withSlot: flag }), resource: object({ ...resourceCost, classId: id }),
 });
 const pcSpell = object<PcSpell>({

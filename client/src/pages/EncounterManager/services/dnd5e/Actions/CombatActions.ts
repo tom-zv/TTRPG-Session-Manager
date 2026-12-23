@@ -4,15 +4,16 @@ export class DnD5eCombatActions {
   constructor(
     private emitEvent: (event: DnD5eEncounterEvent) => void,
     private sendEvent: (event: DnD5eEncounterEvent) => Promise<boolean>,
+    private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion: number) => Promise<boolean>,
   ) {}
 
   /** Resolves whether the server accepted the mark. It sets a named state, so a repeat never flips it back. */
   setReactionUsed = (targetId: number, used: boolean): Promise<boolean> =>
     this.sendEvent({ type: "setReactionUsed", values: { targetId, used } });
 
-  moveToGrave = (targetId: number): void => {
-    this.emitEvent({ type: "moveToGrave", values: { targetId } });
-  };
+  /** Resolves whether the server accepted it. `judgedVersion` is the board on which the GM saw what the move would end. */
+  moveToGrave = (targetId: number, judgedVersion: number): Promise<boolean> =>
+    this.sendBatch([{ type: "moveToGrave", values: { targetId } }], judgedVersion);
 
   /** Resolves whether the server accepted it. `expectedVersion` is the board whose turn timing the GM saw. */
   restoreFromGrave = (targetId: number, hp: number, expectedVersion?: number): Promise<boolean> =>

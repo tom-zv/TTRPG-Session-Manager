@@ -148,7 +148,7 @@ test("A GM can still restore and grant temp HP to a snapshot member whose profil
     { type: "restoreFromGrave", values: { targetId: 0, hp: 2 } },
     { type: "setTempHp", values: { targetId: 0, tempHp: 3 } },
     damage(1, 2),
-  ]), gm);
+  ], { baseVersion: 0 }), gm);
 
   expect(engine.snapshot().entityStates[0]).toMatchObject({ currentHp: 2, tempHp: 3, inGrave: false });
   expect(engine.combatEvents).toMatchObject([{ target_instance_id: 1, event_type: "damage", effective_amount: 2 }]);

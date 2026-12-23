@@ -3,7 +3,7 @@ import type { PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/
 import type { PcAcquireRequest, PcBuild, PcBuildSave, PcFeature, PcFeatureId, PcManualPoolId, PcOrigin, PcPoolDefinition, PcTiming } from "shared/DTO/pcSheets/types.js";
 import { pcCatalogParagraphs, pcPickedFrom } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { withoutFeature } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
-import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
+import { relinkFeaturePreferences } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";

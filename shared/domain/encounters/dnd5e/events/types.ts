@@ -8,7 +8,7 @@ import type { ArrivalPlace, DeparturePlace, TurnToken } from "../combat/rosterTy
 import type { ReminderAnswer, ReminderPlan, RemindersDue, ScheduleCommand } from "../combat/encounterSchedule.js";
 import type { DamageRequest } from "../combat/damageRequest.js";
 import type { CombatRestore } from "../combat/restore.js";
-import { DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
+import { BurialFacts, DnD5eCombatCondition, DnD5eEntityState } from "../entity.js";
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
 import type { OpeningVitals } from "../openingHp.js";
@@ -50,7 +50,9 @@ type TargetedEventBase<T extends string, V extends object = object> = {
 };
 
 export type DnD5eEncounterEvent = 
-  | TargetedEventBase<'moveToGrave', DeparturePlace>
+  | TargetedEventBase<'moveToGrave', DeparturePlace & {
+      /** Resolved by the server. Older records have none. */
+      burial?: BurialFacts }>
   | TargetedEventBase<'restoreFromGrave', { hp: number;
       /** Request only. The board the GM reviewed, when the choice depended on whose turn it was. */
       expectedVersion?: number } & ArrivalPlace>
@@ -101,7 +103,9 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'heal', { source?: CombatEventSource; amount: number }>
   | TargetedEventBase<'setHp', { hp: number }>
   | TargetedEventBase<'setCurrentHp', { hp: number }>
-  | TargetedEventBase<'setTempHp', { source?: CombatEventSource; tempHp: number }>
+  | TargetedEventBase<'setTempHp', { source?: CombatEventSource; tempHp: number;
+    /** The GM puts a mistaken balance right. It is no grant, so no combat event is recorded. Absent on every grant. */
+    correction?: true }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
 export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;

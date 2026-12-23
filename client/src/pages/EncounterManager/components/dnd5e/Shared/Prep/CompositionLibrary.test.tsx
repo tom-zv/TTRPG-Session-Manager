@@ -286,3 +286,31 @@ test("the library opens on its entry, and Escape asks once before an unsaved dra
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
+
+test.each(["Edit", "Duplicate", "Save from roster"])("Back to library from %s asks before a changed draft is dropped, and not otherwise", async view => {
+  const user = userEvent.setup();
+  renderWithProviders(<BoardLibrary {...props} encounter={board} />);
+  await user.click(await button("Encounter library"));
+  await button(/^Patrol/);
+  const question = () => screen.queryByRole("dialog", { name: "Discard unsaved changes?" });
+  const name = () => screen.getByLabelText(view === "Save from roster" ? /name/i : /^Library name/);
+
+  await user.click(await button(view));
+  await user.click(await button("Back to library"));
+  expect(question()).not.toBeInTheDocument();
+  expect(await button(view)).toBeVisible();
+
+  await user.click(await button(view));
+  await user.type(name(), " two");
+  await user.click(await button("Back to library"));
+  await user.click(await button("Keep editing"));
+  expect(question()).not.toBeInTheDocument();
+  expect(name()).toHaveDisplayValue(/ two$/);
+  expect(await button("Back to library")).toHaveFocus();
+
+  await user.click(await button("Back to library"));
+  await user.click(await button("Discard changes"));
+  expect(question()).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Patrol/ })).toHaveFocus());
+  expect(screen.getByRole("dialog", { name: "Encounter library" })).toBeVisible();
+});

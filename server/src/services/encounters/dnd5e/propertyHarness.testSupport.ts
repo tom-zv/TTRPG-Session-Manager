@@ -220,7 +220,10 @@ export async function play(steps: Step[], options: PlayOptions = {}): Promise<Pl
   const profile = (id: number) => combatProfile(id, { role: isPc(id) ? "pc" : "creature", ...(names.has(id) ? { name: names.get(id)! } : {}) });
   for (let id = 100; id < 140; id++) journal.profiles.set(id, profile(id));
   const accepted: Played["accepted"] = [];
-  const dispatch = (events: DnD5eEncounterEvent[], baseVersion?: number) =>
+  // The GM judges a move in or out of the grave on the board of that moment.
+  const judged = (events: DnD5eEncounterEvent[]) =>
+    events.some(event => event.type === "moveToGrave" || event.type === "restoreFromGrave") ? engine.snapshot().version : undefined;
+  const dispatch = (events: DnD5eEncounterEvent[], baseVersion = judged(events)) =>
     engine.dispatch(encounterRequest(events, baseVersion === undefined ? {} : { baseVersion }), gm);
 
   const setup = (command: object) => dispatch([{ type: "roster",

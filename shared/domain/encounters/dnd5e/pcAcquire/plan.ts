@@ -10,14 +10,15 @@ import {
 } from "../pcTraining.js";
 import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
-  pcFitsFamily, pcGrantClassId, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
+  pcFitsFamily, pcGrantClassId, pcHeldCopy, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
 import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
 import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered } from "./casting.js";
+import { pcReplacesClassFeature } from "./classReplacements.js";
 import { branchOfSpeed, pcDefenseValue, pcTraitLabel, readTrait, sameTrait, titleCase, type Trait } from "./traits.js";
 import {
-  autoPicked, type Branched, inSelected, isCastingAbilityChoice, isPcBranchChoice, PC_BRANCH_CHOICE, pcChoiceDefinition, pcReplacedByCustom,
+  autoPicked, type Branched, inSelected, isCastingAbilityChoice, isPcBranchChoice, isPcPrintedPairChoice, isLinkedChoice, pcAdoptsHeld, PC_BRANCH_CHOICE, pcChoiceDefinition, pcReplacedByCustom,
   selectedBranches, visibleTargets,
 } from "./branches.js";
 import { PC_SPECIES_SPELLS, pcParentGrants, pcResourceGrant, speciesReplaced } from "./lineage.js";
@@ -121,6 +122,7 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   const heldCount = (id: number, planClass: PcClassId | undefined) => build.features.filter(feature => feature.source.catalogId === id
     && (planClass === undefined || feature.classId === undefined || feature.classId === planClass)).length;
   const seen = new Map<number, number>();
+  const pairTargets = new Set<number>();
   const addFeature = (target: { id: number; name: string; kind: PcCatalogKind }, level: number | undefined, choice?: string) => {
     // A pick is released by its owner and choice. Another answer's copy cannot satisfy it.
     let detail: string;
@@ -129,6 +131,14 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
       detail = `choice.${choice}.${target.id}`;
       present = build.features.some(feature => feature.source.catalogId === target.id
         && feature.from?.choice === choice && feature.from.ref === owner);
+      // A printed feature or its replacement, or an armor model: a copy held from before it was a choice counts, so
+      // none is added twice. So does the other pair's copy of an improvement both share.
+      const definition = option.choices.find(entry => entry.key === choice);
+      if (!present && definition && pcAdoptsHeld(option, definition)) {
+        present = pairTargets.has(target.id) || !!pcHeldCopy(build.features, target.id, pcGrantClassId(option.kind, target.kind, grantClass))
+          || (isPcPrintedPairChoice(option, definition) && build.features.some(feature => feature.source.catalogId === target.id && feature.from?.ref === owner));
+        pairTargets.add(target.id);
+      }
     } else {
       const nth = (seen.get(target.id) ?? 0) + 1;
       seen.set(target.id, nth);
@@ -267,8 +277,11 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     const grantId = effect.grantId ?? `${effect.sense}-${effect.mode}-${index + 1}`;
     addTrait({ kind: "sense", ...effect, grantId }, `${grantId}.${effect.distance}`);
   }
-  for (const [index, grant] of (metadata.defenses ?? []).entries()) {
-    if (inSelected(selected)(grant)) addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${index + 1}`);
+  for (const [index, { level, ...grant }] of (metadata.defenses ?? []).entries()) {
+    // The stored mark keeps no level: once given, the line is the owner's like any other.
+    if (inSelected(selected)(grant) && reached(level)) {
+      addTrait({ kind: "defense", ...grant }, grant.grantId ?? `${grant.category}.${grant.value}.${index + 1}`, level);
+    }
   }
 
   const addIncrease = (ability: PcAbility, amount: number, mark: string, level?: number, capped = false) => add("abilityIncrease", mark, `${ability.toUpperCase()} ${signed(amount)}`, {
@@ -292,10 +305,15 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   // Options offered by a choice are links of the option too, but only a pick grants one.
   const offered = new Set(option.choices.flatMap(choice => "options" in choice ? choice.options.map(target => target.id) : []));
+  const subclassId = option.kind === "class" ? entry?.subclass?.catalogId : undefined;
+  const subclass = subclassId === undefined ? undefined : context.options?.get(subclassId);
+  // A subclass the viewer cannot see is not read here: the sheet read names what it leaves out.
+  const leftOut = option.kind === "class" && entry?.subclass && subclassId === undefined ? context.leftOut?.[entry.id] : undefined;
   for (const reference of option.references) {
     if (reference.relation !== "progression" && reference.relation !== "feature" && reference.relation !== "grant") continue;
     if (custom?.feat !== undefined && reference.option.kind === "feat") continue;
     const level = reference.level ?? (reference.relation === "grant" ? undefined : reference.option.level);
+    if (leftOut?.includes(reference.option.id) || pcReplacesClassFeature(subclass, { ...reference.option, level })) continue;
     if (reached(level) && !offered.has(reference.option.id)) addFeature(reference.option, level);
   }
 
@@ -543,7 +561,8 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
 
   // The selected alternative's linked pick of exactly its visible targets comes with it, as a pick of its choice would.
   for (const choice of option.choices) {
-    if (!autoPicked(choice) || !inSelected(selected)(choice) || !reached(choice.level) || (custom && pcReplacedByCustom(choice, custom))) continue;
+    if (!(autoPicked(choice) || isPcPrintedPairChoice(option, choice) && isLinkedChoice(choice)) || !inSelected(selected)(choice)
+      || !reached(choice.level) || (custom && pcReplacedByCustom(choice, custom))) continue;
     for (const target of visibleTargets(choice)) {
       if (isPcOriginKind(option.kind)) addFeature(target, choice.level, choice.key);
       // The player's own answer fills the slot, also when its target is hidden or no longer listed.
@@ -551,8 +570,11 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
     }
   }
 
+  // A pick whose counter the option that offered it already holds (a variant of its feat) adds no second one.
+  const offeredBy = held?.from && build.features.find(feature => `feature:${feature.id}` === held.from!.ref)?.source.catalogId;
+  const heldByOwner = (key: string) => offeredBy !== undefined && build.pools.some(pool => pool.resourceKey === key && pool.source.catalogId === offeredBy);
   for (const resource of metadata.resources ?? []) {
-    if (replaced.has(pcResourceGrant(resource.key)) || !inSelected(selected)(resource)) continue;
+    if (replaced.has(pcResourceGrant(resource.key)) || !inSelected(selected)(resource) || heldByOwner(resource.key)) continue;
     const { capacity } = resource;
     const byClass = "by" in capacity && capacity.by === "classLevel";
     // A table resource that starts at a later level joins the plan then.

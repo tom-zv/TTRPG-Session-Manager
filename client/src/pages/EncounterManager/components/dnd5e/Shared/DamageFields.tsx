@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { FiSliders } from "react-icons/fi";
 import { applyDamage } from "shared/domain/encounters/dnd5e/entity.js";
 import { damageDefenseKey } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { portionShare, type DamageQuestion, type DamageRuling } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
@@ -7,8 +8,12 @@ import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
 import type { DamageEdits, Hit, Share } from "./damageDraft.js";
 import { parseAmount } from "./amount.js";
+import { vitalsKey } from "./vitalsDraft.js";
 import styles from "./TargetBar.module.css";
+import player from "./PlayerActions/PlayerActions.module.css";
 
+const vitalsLine = ({ currentHp, tempHp }: { currentHp: number; tempHp: number }) => `${currentHp} + ${tempHp}`;
+const shareNames = { full: "Full", half: "Half", zero: "Zero" };
 type Row = Hit["rows"][number];
 type Ruling = Extract<DamageQuestion, { kind: "ruling" }>;
 
@@ -35,19 +40,39 @@ function prompts(rows: Row[]) {
   return { groups, types, missing };
 }
 
-/** What a player may read about each target. The GM's editor passes nothing and keeps every detail. */
-export type DamageDisplay = { label: (id: number) => string; hp: (id: number) => HpDisplay };
+/** The one damage type any remaining recipient has a rule for. Zero shares and final amounts no longer ask. */
+function onlyType(rows: Row[]) {
+  const asking = rows.flatMap(({ id, review: { hit, finalAmount } }) =>
+    hit.mode !== "rolled" || hit.share === "zero" || finalAmount !== undefined || hit.facts.status !== "known" ? []
+      : hit.facts.defenses.map(rule => ({ id, rule, type: rule.damageType.trim().toLowerCase() })));
+  const [type, ...others] = new Set(asking.map(entry => entry.type).filter(Boolean));
+  return type !== undefined && !others.length ? { type, asking } : undefined;
+}
+const takes = { resistance: "resists", immunity: "is immune to", vulnerability: "is vulnerable to" };
 
-export function DamageFields({ targets, hit, before, setBefore, display }: {
+/** What a player may read about each target. The GM's editor passes nothing and keeps every detail. */
+export type DamageDisplay = {
+  label: (id: number) => string;
+  hp: (id: number) => HpDisplay;
+  /** Every amount is agreed at the table, so one amount counts for whoever has no other. */
+  common: boolean;
+  /** An adjustment cannot be finished while something is in its way. */
+  blocked: boolean;
+};
+
+export function DamageFields({ targets, hit, before, setBefore, display, notes }: {
   targets: CombatTargets;
-  hit: Hit;
+  /** Absent while nothing could be worked out. Adjusting then still offers its way back. */
+  hit?: Hit;
   before?: DamageEdits;
   setBefore: (edits?: DamageEdits) => void;
   display?: DamageDisplay;
+  /** What stands in the way of the hit, shown while adjusting. */
+  notes?: ReactNode;
 }) {
   const draft = targets.draft!;
   const edits = draft.damage ?? {};
-  const { rows, remaining, valid } = hit;
+  const { rows, remaining, valid } = hit ?? { rows: [], remaining: 0, valid: false };
   const automation = targets.gm?.automation;
   const { parts = [], resolved } = edits;
   const { groups, types, missing } = prompts(rows);
@@ -56,7 +81,7 @@ export function DamageFields({ targets, hit, before, setBefore, display }: {
   // Numbers a viewer may not read stay out of every line, the accessible text included.
   const readable = (id: number) => !display || display.hp(id) === "exact";
   const answers: Record<number, DamageReview> = Object.fromEntries(rows.map(row => [row.id, row.review]));
-  const edit = (patch: DamageEdits) => targets.edit({ damage: { ...edits, answers, ...patch } });
+  const edit = (patch: DamageEdits, decided?: number, emptied?: boolean) => targets.edit({ damage: { ...edits, answers, ...patch } }, decided, emptied);
   function choose(question: Ruling, affected: Row[]) {
     const { damageType, rules } = question;
     const choices = new Set<DamageRuling["outcome"]>(["none", ...rules.map(rule => rule.kind)]);
@@ -93,10 +118,44 @@ export function DamageFields({ targets, hit, before, setBefore, display }: {
       {affected && <span> Type needed for {affected.map(name).join(", ")}</span>}
     </label>;
   }
-  function undoAdjustments() {
-    targets.edit({ damage: before });
-    setBefore(undefined);
-  }
+  // One type is all that matters: how much of the hit it is replaces the lists. An entry they do not cover keeps the lists.
+  const only = onlyType(rows);
+  const [part] = parts;
+  const typeShare = !only ? undefined : !parts.length ? edits.remainder === null ? "none" : edits.remainder === only.type ? "all" : edits.remainder === undefined ? "" : undefined
+    : parts.length === 1 && part.damageType === only.type && edits.remainder === null ? "part" : undefined;
+  const partField = useRef<HTMLInputElement>(null);
+  const askingPart = useRef(false);
+  useEffect(() => {
+    if (!askingPart.current) return;
+    askingPart.current = false;
+    partField.current?.focus();
+  });
+  const howMuch = only && typeShare !== undefined && <div className={styles.typeShare}>
+    <p className={styles.explain}>{only.asking.filter(({ rule }) => !rule.conditionNote).map(({ id, rule }) => `${name(id)} ${takes[rule.kind]} ${only.type}.`).join(" ")}</p>
+    <div className={styles.question}>How much is {only.type}?</div>
+    <div className={styles.seg} role="group" aria-label={`How much is ${only.type}?`}>
+      <button type="button" aria-pressed={typeShare === "none"} onClick={() => edit({ parts: [], remainder: null })}>None</button>
+      <button type="button" aria-pressed={typeShare === "all"} onClick={() => edit({ parts: [], remainder: only.type })}>All</button>
+      <button type="button" aria-pressed={typeShare === "part"} onClick={() => {
+        if (typeShare === "part") return partField.current?.focus();
+        askingPart.current = true;
+        edit({ parts: [{ input: "", damageType: only.type }], remainder: null });
+      }}>Part</button>
+    </div>
+    {typeShare === "part" && <div className={styles.part}>
+      <span className={styles.unit}>{only.type}</span>
+      <input type="text" ref={partField} aria-label={`Amount of ${only.type}`} inputMode="numeric" value={part.input}
+        onChange={event => edit({ parts: [{ ...part, input: event.target.value }] })} />
+      <output>+ {valid ? remaining : "—"}</output><span className={styles.unit}>Other</span>
+      {!valid && part.input !== "" && <p className={styles.warning}>Enter a part within the total.</p>}
+    </div>}
+  </div>;
+  const split = <button type="button" onClick={() => edit({ parts: [...parts, { input: "" }] })}>Split damage</button>;
+  // Targets whose final amount is being typed. An empty field still means the calculated one.
+  const [finals, setFinals] = useState<number[]>([]);
+  const keepFinal = (id: number) => setFinals(open => open.includes(id) ? open : [...open, id]);
+  // The field is focused because it was asked for, never because it came back with a read.
+  const opening = useRef<number | undefined>(undefined);
   // Entering or leaving Adjust replaces the button under focus, so focus follows to the controls that stay.
   const done = useRef<HTMLButtonElement>(null);
   const adjust = useRef<HTMLButtonElement>(null);
@@ -106,91 +165,157 @@ export function DamageFields({ targets, hit, before, setBefore, display }: {
     adjusting.current = !!before;
     (before ? done : adjust).current?.focus();
   }, [before]);
-  const adjusted = rows.filter(row => row.share !== "full").length;
+  const count = (what: string, test: (row: Row) => boolean) => {
+    const found = rows.filter(test).length;
+    return found > 0 && `${found} ${what}`;
+  };
   const defended = rows.filter(({ review: { hit, finalAmount }, result }) => {
     if (hit.mode !== "rolled" || finalAmount !== undefined || result.status === "pending") return false;
     const rolled = hit.portions.reduce((sum, part) => sum + portionShare(part.amount, hit.share), 0);
     return result.status === "damage" ? result.amount !== rolled : result.status === "zero" && rolled > 0;
   }).length;
+  const single = (id: number, value: Share) => {
+    delete answers[id];
+    edit({ answers, shares: { ...edits.shares, [id]: value } }, id);
+  };
+  const questions = resolved ? display ? <strong>Already resolved · bypass defenses</strong>
+    : <p className={styles.help}>Skips defenses. Temporary HP still absorbs damage.</p> : <div className={styles.ask}>
+      {howMuch || <>{parts.map((part, i) => <div key={i} className={styles.part}>
+        <input type="text" aria-label={`Portion ${i + 1}`} placeholder="Amount" value={part.input}
+          onChange={event => edit({ parts: parts.map((p, j) => j === i ? { ...p, input: event.target.value } : p) })} />
+        {typeField(i, part.damageType)}
+        <button type="button" onClick={() => edit({ parts: parts.filter((_, j) => j !== i) })}>Remove portion</button>
+      </div>)}
+      {(!parts.length || remaining > 0) && <div className={styles.part}>
+        {parts.length > 0 && <output>{remaining} left</output>}{typeField(parts.length, edits.remainder)}
+        {!parts.length && split}
+      </div>}
+      {!!parts.length && split}
+      {!!parts.length && !valid && <p className={styles.warning}>Enter positive portions within the total.</p>}</>}
+      {[...groups].map(([key, { question, affected }]) => <div key={key} className={styles.ruling}>
+        <strong>{question.damageType}</strong> · {question.rules.map(rule => [rule.kind, rule.conditionNote].filter(Boolean).join(" ")).join(" / ")}
+        <div>{choose(question, affected)}</div>
+        {affected.length > 1 && <details><summary>Exceptions</summary>
+          {affected.map(row => <div key={row.id}>{choose(question, [row])}</div>)}
+        </details>}
+      </div>)}
+    </div>;
+  const outcomes = rows.map(({ id, review, result, share }) => {
+    const m = member(id);
+    const total = result.status === "damage" ? result.amount : result.status === "zero" ? 0 : undefined;
+    const shown = readable(id);
+    const table = review.hit.mode === "settled";
+    const after = shown && valid && total !== undefined ? applyDamage(m, total) : undefined;
+    const concentration = after && total && m.isConcentrating
+      ? !after.currentHp && automation?.concentrationLoss !== false ? " · concentration ends"
+        : automation?.concentrationChecks !== false ? " · concentration check" : ""
+      : "";
+    // The GM's editor says this once for every kind of change, above the form.
+    const original = display && draft.hp?.get(id);
+    const changed = shown && original && vitalsKey(original) !== vitalsKey(m);
+    const base = review.hit.mode === "rolled" ? review.hit.portions.reduce((n, p) => n + portionShare(p.amount, share), 0) : undefined;
+    const portions = before && review.hit.mode === "rolled" && review.hit.portions.map(part =>
+      `${portionShare(part.amount, share)} ${part.damageType === null ? "other" : part.damageType ?? "unspecified"}`).join(" + ");
+    const final = review.finalAmount !== undefined || finals.includes(id);
+    const segments = <div className={styles.seg} role="group" aria-label={`Share for ${name(id)}`}>
+      {(["full", "half", "zero"] as const).map(value => <button key={value} type="button"
+        aria-pressed={share === value && review.finalAmount === undefined} onClick={() => single(id, value)}>{shareNames[value]}</button>)}
+    </div>;
+    const own = (table || final) && <label className={styles.final}>
+      {!table ? "Final damage" : display?.common ? "Amount" : "Table amount"}
+      <input aria-label={`${!table ? "Final damage" : display?.common ? "Amount" : "Table amount"} for ${name(id)}`}
+        ref={element => {
+          if (!element || opening.current !== id) return;
+          opening.current = undefined;
+          element.focus();
+        }}
+        onFocus={() => keepFinal(id)}
+        value={review.finalAmount ?? review.settledAmount ?? ""} inputMode="numeric" onChange={event => {
+          const amount = parseAmount(event.target.value, true);
+          answers[id] = { hit: review.hit, ...(amount === null ? {} : table ? { settledAmount: amount } : { finalAmount: amount }) };
+          edit({ answers }, id, amount === null);
+        }} />
+      {!table && <button type="button" className={styles.link} onClick={() => {
+        setFinals(finals.filter(other => other !== id));
+        answers[id] = { hit: review.hit };
+        edit({ answers }, id);
+      }}>Use calculation</button>}
+    </label>;
+    const setFinal = !table && !resolved && !final && share !== "zero" && <button type="button" className={styles.link}
+      onClick={() => { opening.current = id; keepFinal(id); }}>Set final damage</button>;
+    if (display) {
+      const was = changed && `was ${vitalsLine(original)}, now ${vitalsLine(m)}`;
+      if (!before) {
+        const note = [was, concentration.replace(" · ", "")].filter(Boolean).join(" · ");
+        const asked = table && !display.common && share !== "zero" && own;
+        return (asked || note) && <div key={id} className={player.asked}><span>{name(id)}{note && <small>{note}</small>}</span>{asked}</div>;
+      }
+      const line = share === "zero" ? "Skipped" : total === undefined || !valid && !table ? ""
+        : [after ? `HP ${m.currentHp} → ${after.currentHp}` : `${total} damage`, after && m.tempHp > after.tempHp && `${m.tempHp - after.tempHp} temp`,
+          after && base !== undefined && base !== total && `${base} → ${total} damage${review.finalAmount !== undefined ? "" : " by defenses"}`, was].filter(Boolean).join(" · ") + concentration;
+      return <div key={id} className={player.portion}>
+        <div className={player.recipient}>{name(id)}<small>{line}</small></div>
+        {segments}
+        {share !== "zero" && !resolved && (own || setFinal)}
+      </div>;
+    }
+    if (!before && rows.length > 1 && !table && !changed && !concentration && !(shown && m.tempHp) && review.finalAmount === undefined) return null;
+    return <div key={id} className={styles.target}>
+      <div className={styles.targetHead}>
+        <strong>{name(id)}</strong>
+        {before ? segments : <span> · {share}</span>}
+      </div>
+      <small>
+        {portions && `${portions} · `}
+        {after && <span>{base !== undefined && base !== total && `${base} → `}{total} damage
+          {review.finalAmount !== undefined ? " (override)" : base !== undefined && base !== total ? " (defenses)" : ""}
+          {m.tempHp > after.tempHp && ` · ${m.tempHp - after.tempHp} absorbed`} · {after.currentHp} HP
+          {concentration}</span>}
+      </small>
+      {before && setFinal}
+      {share !== "zero" && (table || before && !resolved) && own}
+    </div>;
+  });
   return <fieldset className={styles.hit} disabled={draft.pending}
     onKeyDown={event => {
       if (!before) return;
       if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
       if (event.key === "Escape") {
         event.stopPropagation();
-        undoAdjustments();
+        targets.back();
       }
     }}>
     {!before && <>
-      <details><summary>Damage options</summary>
+      {display && !display.common && <details className={player.more}><summary>Damage options</summary>
         <label><input type="checkbox" checked={!!resolved}
-          onChange={event => edit({ resolved: event.target.checked, answers: {} })} /> Already resolved</label>
-      </details>
-      {resolved ? <strong>Already resolved · bypass defenses</strong> : <>
-        {parts.map((part, i) => <div key={i}>
-          <input type="text" aria-label={`Portion ${i + 1}`} placeholder="Amount" value={part.input}
-            onChange={event => edit({ parts: parts.map((p, j) => j === i ? { ...p, input: event.target.value } : p) })} />
-          {typeField(i, part.damageType)}
-          <button type="button" onClick={() => edit({ parts: parts.filter((_, j) => j !== i) })}>Remove portion</button>
-        </div>)}
-        {(!parts.length || remaining > 0) && <div>{parts.length > 0 && `${remaining} left `}{typeField(parts.length, edits.remainder)}</div>}
-        <button type="button" onClick={() => edit({ parts: [...parts, { input: "" }] })}>Split damage</button>
-        {!!parts.length && !valid && <span>Enter positive portions within the total.</span>}
-        {[...groups].map(([key, { question, affected }]) => <div key={key}>
-          <strong>{question.damageType}</strong> · {question.rules.map(rule => [rule.kind, rule.conditionNote].filter(Boolean).join(" ")).join(" / ")}
-          <div>{choose(question, affected)}</div>
-          {affected.length > 1 && <details><summary>Exceptions</summary>
-            {affected.map(row => <div key={row.id}>{choose(question, [row])}</div>)}
-          </details>}
-        </div>)}
-      </>}
-      <button type="button" ref={adjust} onClick={() => setBefore(edits)}>Adjust damage{rows.length > 1 && " by target"}</button>
-      {!!adjusted && <span>{adjusted} manual shares changed</span>}
-      {!!defended && <span>{defended} adjusted by defenses</span>}
+          onChange={event => targets.restart({ damage: { resolved: event.target.checked } })} /> Already resolved</label>
+      </details>}
+      {!display?.common && questions}
+      {outcomes}
+      {display ? (rows.length > 1 || !display.common) && <button type="button" ref={adjust} className={player.adjust} onClick={() => setBefore(edits)}>
+        {targets.missing.length ? "Review targets" : `Adjust damage${rows.length > 1 ? " by target" : ""}`}</button> : <div className={styles.allocation}>
+        <button type="button" ref={adjust} className={styles.link} onClick={() => setBefore(edits)}>
+          <FiSliders aria-hidden="true" />Adjust damage{rows.length > 1 && " by target"}</button>
+        <small>{[count("half", row => row.share === "half" && row.review.finalAmount === undefined), count("zero", row => row.share === "zero"),
+          count("final", row => row.review.finalAmount !== undefined), defended && `${defended} adjusted by defenses`].filter(Boolean).join(" · ")}</small>
+      </div>}
     </>}
-    {rows.map(({ id, review, result, share }) => {
-      const m = member(id);
-      const total = result.status === "damage" ? result.amount : result.status === "zero" ? 0 : undefined;
-      const shown = readable(id);
-      const after = shown && valid && total !== undefined ? applyDamage(m, total) : undefined;
-      const concentration = after && total && m.isConcentrating
-        ? !after.currentHp && automation?.concentrationLoss !== false ? " · concentration ends"
-          : automation?.concentrationChecks !== false ? " · concentration check" : ""
-        : "";
-      const table = review.hit.mode === "settled";
-      const original = draft.hp?.get(id);
-      const changed = shown && original && original !== `${m.currentHp} + ${m.tempHp}`;
-      const base = review.hit.mode === "rolled" ? review.hit.portions.reduce((n, p) => n + portionShare(p.amount, share), 0) : undefined;
-      if (!before && rows.length > 1 && !table && !changed && !concentration && !(shown && m.tempHp) && review.finalAmount === undefined) return null;
-      return <div key={id}>
-        <strong>{name(id)}</strong> · {share}
-        {changed && <span> · was {original}, now {m.currentHp} + {m.tempHp}</span>}
-        {!shown && total !== undefined && valid && <span> · {total} damage</span>}
-        {after && <span> · {base !== undefined && base !== total && `${base} → `}{total} damage
-          {review.finalAmount !== undefined ? " (override)" : base !== undefined && base !== total ? " (defenses)" : ""}
-          {m.tempHp > after.tempHp && ` · ${m.tempHp - after.tempHp} absorbed`} · {after.currentHp} HP
-          {concentration}</span>}
-        {before && review.hit.mode === "rolled" && <span> · {review.hit.portions.map(part =>
-          `${portionShare(part.amount, share)} ${part.damageType === null ? "other" : part.damageType ?? "unspecified"}`).join(" + ")}</span>}
-        {before && <select aria-label={`Share for ${name(id)}`} value={share} onChange={event => {
-          delete answers[id];
-          edit({ answers, shares: { ...edits.shares, [id]: event.target.value as Share } });
-        }}>
-          <option value="full">Full</option><option value="half">Half</option><option value="zero">Zero</option>
-        </select>}
-        {(table || (before && !resolved)) && share !== "zero" && <label>{table ? "Table amount" : "Final override"}
-          <input aria-label={`${table ? "Table amount" : "Final override"} for ${name(id)}`}
-            value={review.finalAmount ?? review.settledAmount ?? ""} inputMode="numeric" onChange={event => {
-              const amount = parseAmount(event.target.value, true);
-              answers[id] = { hit: review.hit, ...(amount === null ? {} : table ? { settledAmount: amount } : { finalAmount: amount }) };
-              edit({ answers });
-            }} />
-        </label>}
-      </div>;
-    })}
-    {before && <>
-      <button type="button" ref={done} onClick={() => setBefore(undefined)}>Done</button>
-      <button type="button" onClick={undoAdjustments}>Cancel adjustments</button>
-    </>}
+    {before && (display ? <>
+      <p className={player.meta}>{parseAmount(draft.input, true) === null ? "Amount pending" : `${parseAmount(draft.input, true)} damage`} · {rows.length + targets.missing.length === 1 ? "1 target" : `${rows.length + targets.missing.length} targets`}</p>
+      {outcomes}
+      {notes}
+      <div className={player.controls}>
+        <button type="button" className={player.cancel} onClick={targets.back}>Back</button>
+        <button type="button" ref={done} data-done className={player.primary} disabled={display.blocked} onClick={() => setBefore(undefined)}>Done</button>
+      </div>
+    </> : <>
+      <p className={styles.help}>{draft.input} {resolved ? "already resolved" : "rolled · Choose shares before defenses"}</p>
+      {outcomes}
+      {notes}
+      <div className={styles.bottom}>
+        <button type="button" ref={done} data-done className={styles.primary} onClick={() => setBefore(undefined)}>Done</button>
+        <button type="button" className={styles.secondary} onClick={targets.back}>Cancel adjustments</button>
+      </div>
+    </>)}
   </fieldset>;
 }

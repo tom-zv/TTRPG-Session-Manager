@@ -65,7 +65,7 @@ function deriveEffects(
       return effects;
     }
     case "setTempHp":
-      return after.tempHp > before.tempHp
+      return !event.values.correction && after.tempHp > before.tempHp
         ? [{ eventType: "temp_hp", rawAmount: after.tempHp, effectiveAmount: after.tempHp - before.tempHp }]
         : [];
     case "setHp":

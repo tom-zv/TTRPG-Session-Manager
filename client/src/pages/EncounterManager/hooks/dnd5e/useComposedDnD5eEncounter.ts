@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { 
   DnD5eEncounter, 
   DnD5eEncounterDetails,
+  DnD5eEncounterState,
 } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { disguisedDetails, needsRecordedRoles, playerIdentities, playerIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
@@ -15,14 +16,24 @@ import {
   useEncounterEntityTemplates 
 } from "../../api/dnd5e/encounters/query/useDnD5eEncounterQueries.js";
 import { getEncounterStats } from "../../api/dnd5e/stats/encounterStatsApi.js";
+import type { BoardHold } from "../useGenericLiveEncounter.js";
+import { takesAway, type CompleteBoard, type TemplateMap } from "./boardHold.js";
+
+const templateIds = (state: DnD5eEncounterState | undefined) =>
+  [...new Set(state?.entityStates.map(entity => entity.templateId))].sort((a, b) => a - b);
 
 /**
  * Compose DnD5e encounter from caches
  * Fetches and combines: encounter details, encounter state, and entity details + state
  *
- * The GM opens with validated details. Players receive only their current or historical board.
+ * The GM opens with validated details. Players receive only their current or historical board. Pass the cached object: a
+ * new one on every render would compose, and remember, a new board on every render.
+ *
+ * A state whose details are still loading, or could not be read, does not take the last complete board away: `hold`
+ * then says that `encounter` is that board, one step behind. It is never a mix of both. `refused` drops it.
  */
-export function useComposedDnD5eEncounter(encounterId: number, campaignId: number, isGm: boolean, details?: DnD5eEncounterDetails) {
+export function useComposedDnD5eEncounter(encounterId: number, campaignId: number, isGm: boolean, details?: DnD5eEncounterDetails,
+  refused = false) {
   // The state is written by the encounter session; it is absent until the session has joined.
   const { data } = useDnD5eEncounterState(encounterId);
   const encounterState = data?.encounterState;
@@ -32,15 +43,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     isLoading: summariesLoading,
   } = useDnD5eEncounterSummaries(isGm && !details ? campaignId : null);
   
-  // Extract entity IDs from state
-  const entityIds = useMemo(() => {
-    if (!encounterState) {
-      return [];
-    }
-
-    return [...new Set(encounterState.entityStates.map((entityState) => entityState.templateId))]
-      .sort((a, b) => a - b);
-  }, [encounterState]);
+  const entityIds = useMemo(() => templateIds(encounterState), [encounterState]);
   
   // Batch fetch missing entity details in a single query
   // Only fetches entities not already in cache
@@ -48,6 +51,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     data: entityTemplatesById,
     isError: entityTemplatesError,
     isLoading: entitiesLoading,
+    refetch: readTemplates,
   } = useEncounterEntityTemplates(encounterId, entityIds, { 
     enabled: !!encounterState && entityIds.length > 0
   });
@@ -57,7 +61,8 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     const template = entityTemplatesById?.[id];
     return template ? [[id, template] as const] : [];
   })), [entityIds, entityTemplatesById]);
-  const userId = useAuth().currentUser?.id;
+  const { currentUser, sessionToken } = useAuth();
+  const userId = currentUser?.id;
   const wantsRecords = !isGm && userId !== undefined && !!encounterState && profiles.size === entityIds.length &&
     needsRecordedRoles(encounterState, profiles);
   const { data: records, isLoading, errorUpdateCount } = useQuery({
@@ -73,7 +78,7 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
   const encounterDetails = details ?? encounterSummaries?.find(row => row.id === encounterId);
   
   // Compose full encounter from caches 
-  const encounter = useMemo(() => {
+  const complete = useMemo(() => {
     if (!encounterDetails || !encounterState || entitiesLoading || recordsLoading) {
       return null;
     }
@@ -87,10 +92,8 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     );
 
     if (missingTemplate) {
-      console.error(
-        `Entity template not found in cache for ID: ${missingTemplate.templateId}. ` +
-        `This indicates a cache synchronization issue.`
-      );
+      // A player may read this, and the missing one can be hidden from them.
+      console.error("A combatant has no cached template. This indicates a cache synchronization issue.");
       return null;
     }
 
@@ -134,10 +137,32 @@ export function useComposedDnD5eEncounter(encounterId: number, campaignId: numbe
     } as DnD5eEncounter;
   }, [isGm, encounterDetails, encounterState, entitiesLoading, entityIds, entityTemplatesById, profiles, records, recordsLoading]);
   
+  const scope = JSON.stringify([encounterId, campaignId, isGm, userId, sessionToken]);
+  const [last, setLast] = useState<CompleteBoard>();
+  // The held board keeps following its own creatures, so an edit or a lost assignment is seen while others load.
+  const { data: lastTemplates } = useEncounterEntityTemplates(encounterId, useMemo(() => templateIds(last?.state), [last?.state]), {
+    enabled: !!last && last.scope === scope && last.state.entityStates.length > 0,
+  });
+  const templates: TemplateMap | undefined = entityIds.length ? entityTemplatesById : {};
+  const viewer = { userId, isGm };
+  const held = !complete && last && encounterState && encounterDetails && !refused && last.scope === scope &&
+    !takesAway(last, encounterState, lastTemplates ?? last.templates, viewer) ? last : undefined;
+  if (complete && encounterState && templates && !refused) {
+    if (last?.encounter !== complete || last.scope !== scope) setLast({ scope, state: encounterState, templates, encounter: complete });
+  } else if (last && !held) setLast(undefined);
+
+  const failed = !complete && entityTemplatesError;
+  const retry = useCallback(() => { void readTemplates(); }, [readTemplates]);
+  const drop = useCallback(() => setLast(undefined), []);
+  const hold = useMemo((): BoardHold | undefined => held && { failed, retry, drop }, [held, failed, retry, drop]);
+
   return {
-    encounter,
-    isLoading: (!encounterDetails && (summariesLoading || (!encounterSummaries && !summariesError))) ||
+    encounter: complete ?? held?.encounter ?? null,
+    hold,
+    /** Present once the details could not be read, whether or not a board is still shown. Reads only them again. */
+    retryDetails: failed ? retry : undefined,
+    isLoading: !held && ((!encounterDetails && (summariesLoading || (!encounterSummaries && !summariesError))) ||
       entitiesLoading || recordsLoading ||
-      (entityIds.length > 0 && !entityTemplatesById && !entityTemplatesError),
+      (entityIds.length > 0 && !entityTemplatesById && !entityTemplatesError)),
   };
 }

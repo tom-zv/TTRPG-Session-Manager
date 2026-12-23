@@ -13,6 +13,7 @@ import { addEntity, damage, encounterRequest, removeEntity } from "../../fixture
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
+import { reviewed } from "../../fixtures/lifecycle.js";
 import { emitWithAck, startSocketServer } from "../../support/socket.js";
 
 async function table(guardCount = 2) {
@@ -161,4 +162,85 @@ test("a competing grant survives stale and unversioned clears, then a fresh clea
   expect(await submit(fresh)).toEqual({ success: true });
   expect(await saved()).toEqual(after);
   expect(operations[3]).toEqual(operations[2]);
+});
+
+const STALE = { success: false, error: "The encounter changed. Review the targets and try again." };
+// A player sets HP values only where they see them.
+const SHOW: DnD5eEncounterEvent = { type: "updateEncounterSettings", values: { patch: { visibility: { monsterHp: "exact" } } } };
+const exact = (targetId: number, hp: number): DnD5eEncounterEvent => ({ type: "setCurrentHp", values: { targetId, hp } });
+
+test("an exact HP read from an older board never replaces a newer balance, alone or in a batch, for the GM and a player", async () => {
+  const { gm, member, saved, operations } = await table();
+  const encounterId = gm.state.id;
+  await gm.send(SHOW);
+  const read = gm.state.version;
+  await member.waitForVersion(read);
+  await member.send(damage(0, 4));
+  await gm.waitForVersion(3);
+  const before = await saved();
+  for (const [socket, events] of [
+    [gm.socket, [exact(0, 9)]], [member.socket, [exact(0, 9)]], [gm.socket, [exact(1, 5), exact(0, 9)]],
+  ] as const) {
+    expect(await emitWithAck(socket, "encounter:request", encounterRequest([...events], { encounterId, baseVersion: read }))).toEqual(STALE);
+    expect(await saved()).toEqual(before);
+  }
+  expect(operations.map(op => op.version)).toEqual([2, 3]);
+
+  // The GM's private schedule changes nothing anyone read, so work opened before it still holds.
+  const opened = gm.state.version;
+  await gm.send({ type: "schedule", values: { type: "create", id: 1, plan: { text: "Check the gate", round: 3, repeat: false, count: 10, side: "end" } } });
+  expect(await emitWithAck(gm.socket, "encounter:request", encounterRequest([exact(0, 9)], { encounterId, baseVersion: opened }))).toEqual({ success: true });
+  await gm.waitForVersion(5);
+  expect(gm.state.entityStates[0].currentHp).toBe(9);
+  await member.waitForVersion(5);
+  await member.send(exact(0, 6));
+  await gm.waitForVersion(6);
+  expect(gm.state.entityStates[0].currentHp).toBe(6);
+});
+
+test("quick exact HP edits in a row while preparing all apply, whichever version each was sent from", async () => {
+  const { gm } = await table();
+  await gm.send(await reviewed(gm.state.id, "endCombat"));
+  await gm.send(await reviewed(gm.state.id, "resetEncounter"));
+  const encounterId = gm.state.id, baseVersion = gm.state.version;
+  const acks = await Promise.all([exact(1, 7), exact(2, 6), exact(1, 4)].map(event =>
+    emitWithAck(gm.socket, "encounter:request", encounterRequest([event], { encounterId, baseVersion }))));
+  expect(acks).toEqual([{ success: true }, { success: true }, { success: true }]);
+  await gm.waitForVersion(baseVersion + 3);
+  expect(gm.state.entityStates.map(row => row.currentHp)).toEqual([10, 4, 6]);
+});
+
+test("a correction read before a newer grant is refused like a clear, and a player may not send one", async () => {
+  const { gm, member, saved } = await table();
+  const encounterId = gm.state.id;
+  await gm.send(SHOW);
+  const baseVersion = gm.state.version;
+  await member.waitForVersion(baseVersion);
+  const correct: DnD5eEncounterEvent = { type: "setTempHp", values: { targetId: 0, tempHp: 4, correction: true } };
+  await member.send({ type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
+  await gm.waitForVersion(3);
+  const before = await saved();
+  expect(await emitWithAck(gm.socket, "encounter:request", encounterRequest([correct], { encounterId, baseVersion }))).toEqual(STALE);
+  expect(await emitWithAck(member.socket, "encounter:request", encounterRequest([correct], { encounterId, baseVersion: 3 })))
+    .toMatchObject({ success: false, error: expect.stringMatching(/not authorized/i) });
+  expect(await saved()).toEqual(before);
+});
+
+test("a stale correction is refused with whatever travels beside it, and an unmoved one still applies", async () => {
+  const { gm, member, saved } = await table();
+  const encounterId = gm.state.id;
+  await gm.send(SHOW);
+  const baseVersion = gm.state.version;
+  await member.waitForVersion(baseVersion);
+  const correct: DnD5eEncounterEvent = { type: "setTempHp", values: { targetId: 0, tempHp: 4, correction: true } };
+  const hit: DnD5eEncounterEvent = { type: "damage", values: { targetId: 1, amount: 1, source: { kind: "unknown" } } };
+  const mixed = (version: number) => emitWithAck(gm.socket, "encounter:request", encounterRequest([correct, hit], { encounterId, baseVersion: version }));
+  await member.send({ type: "setTempHp", values: { targetId: 0, tempHp: 9 } });
+  await gm.waitForVersion(baseVersion + 1);
+  const before = await saved();
+  expect(await mixed(baseVersion)).toEqual(STALE);
+  expect(await saved()).toEqual(before);
+  expect(await mixed(baseVersion + 1)).toEqual({ success: true });
+  await gm.waitForVersion(baseVersion + 2);
+  expect(gm.state.entityStates[0].tempHp).toBe(4);
 });

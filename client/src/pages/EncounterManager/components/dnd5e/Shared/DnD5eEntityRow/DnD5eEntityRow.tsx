@@ -20,11 +20,14 @@ import { CreatureMark } from "./CreatureMark.js";
 import { GraveSlot } from "./GraveSlot.js";
 import { getVitalStatus, isAwaitingBurial, VITAL_STATUS_LABEL } from "./vitalStatus.js";
 import { isFromNestedControl } from "./rowEvents.js";
+import { shownScore } from "../turnText.js";
 import type { RosterContext } from "../GroupRow.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { TargetToggle } from "../TargetBar.js";
 import targetStyles from "../TargetBar.module.css";
 import styles from "./DnD5eEntityRow.module.css";
+import { useBoardHeld } from "../BoardHold.js";
+import { useGraveMove } from "../graveMove.js";
 
 type DnD5eEntityRowProps = {
   entity: DnD5eEntity;
@@ -32,7 +35,6 @@ type DnD5eEntityRowProps = {
   /** The score of a turn in the running fight, with its editor. */
   score?: React.ReactNode;
   targets?: CombatTargets;
-  tempEditor?: Pick<CombatTargets, "scope" | "seen" | "editTempHp">;
   isActive: boolean;
   isSelected?: boolean;
   mode: "edit" | "live";
@@ -65,7 +67,6 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   roster,
   score,
   targets,
-  tempEditor,
   isActive,
   isSelected = false,
   mode,
@@ -85,6 +86,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   onTogglePin,
   conditionSlots,
 }) => {
+  const moveToGrave = useGraveMove();
   const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
   const [showSecondaryActions, setShowSecondaryActions] = useState(false);
 
@@ -102,6 +104,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     setShowRemoveConfirm(false);
   }, []);
 
+  const held = useBoardHeld();
   const rowRef = useRef<HTMLDivElement>(null);
   const secondaryTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -130,22 +133,19 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     actions.hp.setCurrentHp(entity.instanceId, newCurrentHp);
   }, [actions.hp, entity.instanceId]);
 
-  const tempOpened = useRef(tempEditor?.seen);
-  const handleTempHpChange = useCallback((value: number, input: string) => {
-    if (canMutate) {
-      if (tempOpened.current) tempEditor?.editTempHp(entity.instanceId, value, tempOpened.current, input);
-      return;
-    }
-    return actions.hp.setTempHp(actionSource, entity.instanceId, value);
-  }, [actions.hp, entity.instanceId, actionSource, canMutate, tempEditor]);
-
   const handleDeathSavesChange = useCallback((successes: number, failures: number) => {
     actions.combat.setDeathSaves(entity.instanceId, successes, failures);
   }, [actions.combat, entity.instanceId]);
 
   const handleSelectRow = (event: React.MouseEvent | React.KeyboardEvent) => {
-    if (targets && (targets.draft || event.ctrlKey || event.metaKey || event.shiftKey)) {
-      targets.toggle(entity.instanceId, event.shiftKey);
+    // Opening an editor puts the row under a double-click's second press. That press chose nobody.
+    if ((targets?.draft || targets?.selecting) && event.detail > 1) return;
+    const additive = event.ctrlKey || event.metaKey;
+    if (targets && (targets.draft || targets.selecting || additive || event.shiftKey)) {
+      const rows = event.currentTarget.closest("[data-player-rows]");
+      // A player's range follows the rows as they stand, and replaces the choice unless it is added to it.
+      const order = !gmView && rows ? [...rows.querySelectorAll<HTMLElement>("[data-roster-member]")].map(row => Number(row.dataset.rosterMember)) : undefined;
+      targets.toggle(entity.instanceId, event.shiftKey, !order || additive, order);
     } else onSelect?.(entity.instanceId);
   };
   const checked = targets?.ids.includes(entity.instanceId);
@@ -166,10 +166,12 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
     ? (used: boolean) => targets ? targets.mark(entity.instanceId, used) : actions.combat.setReactionUsed(entity.instanceId, used)
     : undefined;
   const marking = targets?.reaction;
-  const mayCorrect = !canMutate && canControl && hpDisplay === "exact" && isLive && !readOnly && !!targets &&
+  // HP and temporary HP open a reviewed editor. Nothing in a live row changes a balance by itself.
+  const mayCorrect = canControl && hpDisplay === "exact" && isLive && !readOnly && !!targets &&
     targets.members.some(member => member.instanceId === entity.instanceId);
-  const openTemp = mayCorrect && targets
-    ? () => targets.begin("setTempHp", entity.instanceId, String(entity.tempHp), targets.seen, undefined, actionSource) : undefined;
+  const openTemp = !mayCorrect ? undefined : canMutate ? () => targets.begin("setTempHp", entity.instanceId)
+    : () => targets.begin("setTempHp", entity.instanceId, String(entity.tempHp), targets.seen, undefined, actionSource);
+  const openHp = mayCorrect && canMutate ? () => targets.begin("setCurrentHp", entity.instanceId) : undefined;
   const secondaryActionsId = `entity-secondary-actions-${entity.instanceId}`;
 
 
@@ -215,10 +217,12 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
           return;
         }
 
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          handleSelectRow(e);
-        }
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        if (e.repeat) return;
+        // On a player's board Space chooses the row and Enter opens it.
+        if (e.key === " " && !gmView && targets && !e.shiftKey) targets.toggle(entity.instanceId);
+        else handleSelectRow(e);
       }}
     >
       {targets && (!canMutate || targets.draft) && <TargetToggle member={entity} targets={targets} />}
@@ -229,6 +233,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             type="number"
             value={entity.initiative}
             onChange={handleInitiativeChange}
+            paused={held}
             min={-10}
             max={50}
             className={`${styles.statValue} ${styles.initiativeTabValue}`}
@@ -237,7 +242,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             compact
           />
         ) : (
-          <span className={`${styles.statValue} ${styles.initiativeTabValue}`}>{entity.initiative}</span>
+          <span className={`${styles.statValue} ${styles.initiativeTabValue}`}>{shownScore(entity.initiativeEntered === false ? null : entity.initiative)}</span>
         )}
       </div>
 
@@ -297,21 +302,17 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         </div>
       </div>
 
-      <div className={styles.entityRowContent} inert={!!targets?.draft}
-        onFocusCapture={() => { tempOpened.current = tempEditor?.seen; }}>
+      <div className={styles.entityRowContent} inert={!!targets?.draft}>
         <EntityHpStats
           entity={entity}
           mode={mode}
           canMutate={canMutate}
-          // A player corrects HP through the reviewed editor, never by editing a number in the row.
-          canControl={canMutate ? canControl : false}
           onOpenTemp={openTemp}
+          onOpenHp={openHp}
           inline={gmView ? { vital: vitalStatus ? VITAL_STATUS_LABEL[vitalStatus] : null } : undefined}
           hpDisplay={hpDisplay}
           onMaxHpChange={handleMaxHpChange}
           onCurrentHpChange={handleCurrentHpChange}
-          tempEditScope={tempEditor?.scope}
-          onTempHpChange={canMutate && !tempEditor ? undefined : handleTempHpChange}
         />
 
         <StatusBadges member={entity} className={styles.entityConditions} slots={conditionSlots} row={gmView} />
@@ -332,7 +333,7 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
         )}
 
         {isLive && !readOnly && gmView && canMutate && (
-          <GraveSlot entityName={entityName} offered={offerBurial} onMove={() => actions.combat.moveToGrave(entity.instanceId)} />
+          <GraveSlot entityName={entityName} offered={offerBurial} onMove={() => moveToGrave?.(entity.instanceId)} />
         )}
       </div>
 

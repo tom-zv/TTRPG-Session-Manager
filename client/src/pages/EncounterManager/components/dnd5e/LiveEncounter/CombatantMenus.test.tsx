@@ -431,6 +431,10 @@ test("after a refusal, Use the latest board keeps the typed name, shows another 
   const dialog = menu("Actions for Lookout 4");
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(/board changed/);
   expect(requests()).toHaveLength(1);
+  // The refusal is part of the foot that stays in view, with its way out beside Save.
+  const foot = within(dialog).getByRole("alert").parentElement!;
+  expect(foot).toContainElement(within(dialog).getByRole("button", { name: "Save" }));
+  expect(foot.parentElement?.tagName).toBe("FORM");
   socket().autoAck("encounter:request", () => ({ success: true }));
   await user.click(within(dialog).getByRole("button", { name: "Use the latest board" }));
   expect(screen.getByLabelText("Affiliation")).toHaveValue("ally");

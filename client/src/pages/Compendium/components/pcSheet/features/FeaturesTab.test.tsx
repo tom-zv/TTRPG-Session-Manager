@@ -2,10 +2,11 @@ import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { PcCatalogChoice, PcCatalogOptionDetail, PcCatalogPoolRule } from "shared/DTO/pcCatalog/types.js";
+import type { PcBuild, PcClassId, PcFeature, PcFeatureId, PcManualPoolId, PcPoolDefinition, PcSheet, PcSheetCommand, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
 import { resolveChangePlan } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { pcPoolRuleMark } from "shared/domain/encounters/dnd5e/pcPoolRules.js";
 import { detachRemovedClasses } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { PcBuildChange, PcCommandOutcome } from "../adapter.js";
@@ -577,6 +578,23 @@ describe("Configure uses", () => {
   });
 });
 
+describe("Configure uses of a counter that follows an answered ability", () => {
+  test.each([["int", "3 · INT modifier"], [undefined, "Follows an ability not chosen yet"]])("answered %s it reads %s", async (ability, text) => {
+    const user = userEvent.setup();
+    const pool = "pool-veil" as PcManualPoolId;
+    const source = { name: "Veil", applied: [pcPoolRuleMark({ resourceKey: "veil", uses: { abilityOf: "ability-1" } })] };
+    const feature: PcFeature = { id: "veil" as PcFeatureId, name: "Veil", category: "feat", source, paragraphs: ["Vanish."], poolIds: [pool],
+      choices: ability ? [{ key: "ability-1", selections: [{ key: ability, label: ability }] }] : [] };
+    renderFeatures({ focus: { featureId: feature.id } }, reprojectSheet(emptyCaster, {
+      entity: { ...emptyCaster.entity, abilityScores: { ...emptyCaster.entity.abilityScores, int: 16 } },
+      build: { ...emptyCaster.build, features: [feature], pools: [{ id: pool, label: "Veil", capacity: 0, source, resourceKey: "veil",
+        scaling: { kind: "formula", by: "proficiency", factor: 0 }, recovery: [{ on: "long", kind: "all" }] }] },
+    }));
+    await user.click(screen.getByRole("button", { name: "Configure uses" }));
+    expect(within(screen.getByRole("form", { name: "Configure uses for Veil" })).getByText(text)).toBeVisible();
+  });
+});
+
 describe("Configure uses after a refresh", () => {
   test("a capacity-only edit keeps a recovery rule another save changed while the form was open", async () => {
     const user = userEvent.setup();
@@ -1058,6 +1076,32 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
   });
 
+  // The stored counters stay as they are: only what the sheet calculates from the later option's rule changes.
+  test.each<[string, PcCatalogPoolRule, string, string]>([
+    ["the uses of an earlier option's free cast", { spell: "Mending Light", of: { name: "Lesser Mark", book: "HB" }, uses: "proficiency" }, "Mending Light uses", "1 → 2"],
+    ["the recovery of an earlier option's counter", { resourceKey: "fortitude", shortRest: true }, "Fortitude recovery", "All on long rest → All on short rest · All on long rest"],
+  ])("Update that brings a pool rule names %s", async (_, rule, label, change) => {
+    const user = userEvent.setup();
+    const [runeguardRow, sight, ward, surge] = runeguardCatalog();
+    const catalog = createFakeCatalog({ options: [runeguardRow, sight, { ...ward, revision: 2, metadata: { ...ward.metadata, poolRules: [rule] } }, surge] });
+    const source = { name: "Lesser Mark", book: "HB" };
+    const free = "spell-use-limited-light" as PcManualPoolId;
+    const long: PcPoolDefinition["recovery"] = [{ on: "long", kind: "all" }];
+    const build: PcBuild = { ...runeguardTamsin.build,
+      pools: [...runeguardTamsin.build.pools, { id: free, label: "Mending Light", capacity: 1, source, recovery: long },
+        { id: "fortitude" as PcManualPoolId, label: "Fortitude", capacity: 0, source, resourceKey: "fortitude", scaling: { kind: "fixed", amount: 1 }, recovery: long }],
+      spellSources: [...runeguardTamsin.build.spellSources, { id: "marks" as PcSpellSourceId, origin: source,
+        spells: [{ id: "light" as PcSpellId, name: "Mending Light", level: 1, availability: "alwaysPrepared", freeUsePoolId: free }] }] };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={catalog.adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...reprojectSheet(runeguardTamsin, { build }), catalogStates: { [`feature:${RUNE_IDS.wardFeature}`]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Rune Ward" }));
+    expect(review.getAllByRole("listitem").map(item => item.textContent)).toEqual([`${label} ${change}`]);
+    expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
+  });
+
   test("Update from before the attack counts lists what the feature gives now, and not that only hidden details changed", async () => {
     const user = userEvent.setup();
     const [runeguardRow, sight, ward, surge] = runeguardCatalog();
@@ -1073,6 +1117,25 @@ describe("Compendium drift (design §2 step 8)", () => {
     expect(review.getByText("Attacks per action").closest("li")).toHaveTextContent("Attacks per action 1 → 2");
     expect(review.getByText("Pact weapon attacks").closest("li")).toHaveTextContent(/3$/);
     expect(review.queryByText(/Only details the sheet does not show changed/)).not.toBeInTheDocument();
+  });
+
+  test("Update of a subclass that takes a class feature's place lists that feature as removed before saving", async () => {
+    const user = userEvent.setup();
+    const stalker = catalogOption({ id: 963, kind: "subclass", name: "Stalker", source: "WoW", origin: "imported",
+      metadata: { replacesClassFeatures: [{ name: "Roving", source: "XPHB", level: 6 }] } });
+    const classId = RUNE_IDS.classId;
+    const roving = { id: "feature-roving" as PcFeatureId, name: "Roving", level: 6, classId, category: "class", paragraphs: ["Faster."], choices: [],
+      // Given by the class, as its award mark says.
+      source: { name: "Roving", book: "XPHB", catalogId: 964, applied: [`award.class:${classId}`] } } as unknown as PcFeature;
+    const build = { ...runeguardTamsin.build, features: [...runeguardTamsin.build.features, roving],
+      classes: runeguardTamsin.build.classes.map(entry => entry.id === classId ? { ...entry, subclass: { name: "Stalker", catalogId: 963, choices: [] } } : entry) };
+    renderSheet(
+      <PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [stalker] }).adapter}><FeaturesTab layout="compact" /></PcCatalogAdapterContext.Provider>,
+      { sheet: { ...reprojectSheet(runeguardTamsin, { build }), catalogStates: { [`subclass:${classId}`]: "changed" as const } } },
+    );
+    await user.click(screen.getByRole("button", { name: "Review update" }));
+    const review = within(await screen.findByRole("region", { name: "Update Stalker" }));
+    expect(review.getByText("Roving").closest("li")).toHaveTextContent("Roving On the sheet → Removed");
   });
 
   test.each([["not taken yet", [], true], ["taken already", ["replaced.species-spells"], false]])(
@@ -1238,6 +1301,28 @@ describe("Current feature dice", () => {
     expect(within(article).getByText("3d6")).toBeVisible();
     expect(article).toHaveTextContent("Catalog entry hidden");
     for (const paragraph of sneak.paragraphs) expect(article).toHaveTextContent(paragraph);
+  });
+
+  test("a species' breath reads its die and DC in the row, the peek and the full feature, each once", async () => {
+    const user = userEvent.setup();
+    const value = (mark: object) => `effect.value=${JSON.stringify(mark)}`;
+    const dragonborn = { name: "Dragonborn", catalogId: 4800, choices: [] };
+    const text: PcFeature = { id: "species-text" as PcFeatureId, name: "Dragonborn", category: "species", choices: [], paragraphs: ["Breath."],
+      source: { name: "Dragonborn", catalogId: 4800 } };
+    const sheet = nyx(6, [text]);
+    renderFeatures({}, reprojectSheet(sheet, { build: { ...sheet.build, species: { ...dragonborn, applied: [
+      value({ kind: "dice", label: "Breath Weapon", by: "characterLevel", steps: [{ level: 1, count: 1, faces: 10 }, { level: 5, count: 2, faces: 10 }] }),
+      value({ kind: "dc", label: "Breath Weapon", abilities: ["con"] }),
+    ] } } }));
+    const modifier = sheet.calculated.abilities.con.modifier;
+    // Character level 7, Proficiency Bonus 3.
+    const chips = ["Breath Weapon 2d10", `Breath Weapon DC ${11 + modifier}`];
+    for (const chip of chips) expect(within(acquiredList()).getByText(chip)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: text.name }));
+    const peek = within(screen.getByRole("dialog", { name: text.name }));
+    for (const chip of chips) expect(peek.getByText(chip)).toBeVisible();
+    await user.click(peek.getByRole("button", { name: "Open full feature" }));
+    for (const chip of chips) expect(within(screen.getByRole("article", { name: text.name })).getByText(chip)).toBeVisible();
   });
 
   test("Undo from Rogue 5 to 4 returns Sneak Attack to 2d6", () => {

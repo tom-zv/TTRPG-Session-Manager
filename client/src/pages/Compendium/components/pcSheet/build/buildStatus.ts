@@ -1,9 +1,9 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcAcquireLine, PcBuild, PcClassId, PcFeature, PcFeatureChoice, PcLevelRecord, PcOrigin, PcPlayState, PcSheet } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { isPcOriginKind, isPcOriginText, pcAcquireOwner, pcOriginAt, pcPickAncestors } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcManualClassPool } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
-import { pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { isPcPrintedPairQuestion, pcChoiceDefinition } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import type { PcOwedPart } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcFeatureChoiceAnswered } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { pcFeatureAwardLevel, pcFeatureDecisionLevel } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -65,6 +65,8 @@ export type AnsweredChoice = {
   key: string; stop: StopKey; label: string; source: string; values: string[];
   /** The held option that asked it, or the origin feature that holds it. */
   optionId?: number; featureId?: PcFeature["id"]; choice?: PcCatalogChoice;
+  /** The answer between a printed feature and its replacement. */
+  pair?: boolean;
 };
 
 /** What the catalog says about a build's stops: its open decisions and the recorded levels with nothing to show. */
@@ -433,7 +435,9 @@ const typedTwin = (build: PcBuild, { apply }: PcAcquireLine) =>
  * Origin. Features fall back to their class progression, current class level or Origin. A missing subclass sits where the class says it arrives, and a record
  * saved without hit points keeps "Hit points" open.
  */
-export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalog: AcquireCatalog): OpenFound {
+export function openDecisions(
+  build: PcBuild, entity: DnD5eEntityDetails, catalog: AcquireCatalog, leftOut?: PcSheet["leftOutClassFeatures"],
+): OpenFound {
   const records = heldRecords(build);
   const total = pcTotalLevel(build);
   const decisions: OpenDecision[] = [];
@@ -478,7 +482,7 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
   }
 
   const previews = heldItems(build).map(item => {
-    const preview = previewAcquire({ build, entity }, [item], NO_ANSWERS, catalog);
+    const preview = previewAcquire({ build, entity, leftOut }, [item], NO_ANSWERS, catalog);
     preview.needed.forEach(id => needed.add(id));
     if (preview.loading) loading = true;
     return { item, node: preview.nodes.find(candidate => candidate.depth === 0) };
@@ -590,9 +594,13 @@ export function openDecisions(build: PcBuild, entity: DnD5eEntityDetails, catalo
         if (choice.kind === "spell" && !(option.kind === "species" || option.kind === "background") && !stored.some(entry => entry.key === choice.key)) continue;
         const stop = option.kind === "species" || option.kind === "background" ? "origin"
           : item.classId !== undefined ? atClassLevel(item.classId, choice.level ?? (option.kind === "class" ? 1 : ownLevel ?? 1)) : "origin";
+        const pair = isPcPrintedPairQuestion(option, choice.key);
+        // A saved replacement that is hidden now is not among the sides offered, and is not named.
+        const unoffered = pair && choice.kind === "proficiency"
+          && !choice.values.some(({ value }) => value === stored.find(entry => entry.key === choice.key)?.selections[0]?.key);
         answered.push({
-          key: `${stop}:answered:${option.id}:${choice.key}`, stop, label: choice.label, source: option.name, values: originChoiceValues(option, choice, build),
-          optionId: option.id, choice,
+          key: `${stop}:answered:${option.id}:${choice.key}`, stop, label: choice.label, source: option.name,
+          values: unoffered ? ["Its replacement"] : originChoiceValues(option, choice, build), optionId: option.id, choice, ...(pair ? { pair } : {}),
         });
       }
     }

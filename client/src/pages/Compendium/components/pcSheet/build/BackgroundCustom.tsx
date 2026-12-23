@@ -506,7 +506,9 @@ export function customDecisions({ draft, onChange, option, scores, typed, loaded
     });
   }
   if (featRow) {
-    const eligibility = held.build && eligibilityDraft(held.build);
+    // The custom feat held or drafted is this row's own answer: it does not mark itself.
+    const replacing = [held.build?.background?.custom?.feat, draft.feat?.feature.id].filter(id => id !== undefined);
+    const eligibility = held.build && eligibilityDraft(held.build, undefined, replacing);
     const picks: Pick[] = draft.feat ? [{ key: `new-${draft.feat.optionId}`, label: draft.feat.feature.name, catalogId: draft.feat.optionId }] : [];
     rows.push({
       key: "custom:feat", label: featRow.label, note: note("feat"), answer: draft.feat ? <>{draft.feat.feature.name}{eligibility && <PendingOptionTag eligibility={eligibility} picks={picks} />}</> : draft.unreadFeat ?? "Not chosen", state: stateOf("custom:feat"),

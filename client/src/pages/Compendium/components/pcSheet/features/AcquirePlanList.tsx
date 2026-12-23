@@ -2,7 +2,7 @@ import type { PcAcquireLine, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { pcUnavailableFeat } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { CATALOG_KIND_LABELS } from "./buildChanges.js";
 import { PendingOptionTag } from "./choosers/OptionChooser.js";
-import { choiceEligibility } from "../build/choiceDecisions.js";
+import { choiceEligibility, RemovesNote } from "../build/choiceDecisions.js";
 import { ChoiceFields } from "./ChoiceFields.js";
 import type { AcquireAnswers, AcquireLineView, AcquireNode, AcquirePreview } from "./acquireDraft.js";
 import styles from "./AcquirePlanList.module.css";
@@ -158,6 +158,7 @@ function PlanNode({ build, view, answers, onAnswers, onChoices, refused, disable
           <ChoiceFields node={node} proposed={build} definitions={earlierChoices} value={node.drafts} onChange={onChoices} errors={node.errors} owner={node.option} review={node.review} />
         </details>
       )}
+      <RemovesNote names={node.removes} />
       {missing(node) && <p className={styles.muted}>{missing(node)}</p>}
       <div className={styles.groups}>
         <PlanLines lines={lines} ticking={ticking} {...lineProps} />

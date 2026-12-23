@@ -5,6 +5,7 @@ import { capitalize } from "src/utils/text.js";
 import { SpellCard } from "../../../spells/SpellCard.js";
 import { usePcCatalogAdapter, type PcSpellSearch } from "../../catalogAdapter.js";
 import { linkedOptions, type Pick } from "./draft.js";
+import { TAKEN_WORDS } from "./fits.js";
 import { ToggleChips } from "./ChipChooser.js";
 import { PickList, type PickRow } from "./PickList.js";
 import styles from "./Choosers.module.css";
@@ -52,6 +53,10 @@ type SpellChooserProps = {
   onChange: (picks: Pick[]) => void;
   /** Spells the character already holds, by ID: not offered again. */
   exclude?: readonly number[];
+  /** Spells another take of this option is on, by ID: marked, and still selectable (D2). */
+  taken?: ReadonlySet<number | string>;
+  /** Shown when nothing is offered. */
+  none?: string;
   disabled?: boolean;
 };
 
@@ -61,7 +66,7 @@ type SpellChooserProps = {
  * pressing school, Ritual and Concentration; the name filter comes last. A pick the character already
  * holds stays listed, and is sent back as stored.
  */
-export function SpellChooser({ label, named, count, query, fits, picks, onChange, exclude = [], disabled = false }: SpellChooserProps) {
+export function SpellChooser({ label, named, count, query, fits, picks, onChange, exclude = [], taken, none = "No spells match.", disabled = false }: SpellChooserProps) {
   const catalog = usePcCatalogAdapter();
   const [schools, setSchools] = useState<ReadonlySet<string>>(new Set());
   const [flags, setFlags] = useState<ReadonlySet<string>>(new Set());
@@ -87,7 +92,7 @@ export function SpellChooser({ label, named, count, query, fits, picks, onChange
       name: summary.name,
       group: bySchool ? capitalize(summary.school) : levelName(summary.level),
       groupOrder: bySchool ? summary.school : summary.level,
-      facts: facts(summary),
+      facts: <>{taken && (taken.has(summary.id) || taken.has(summary.name.toLowerCase())) && <span>{TAKEN_WORDS}</span>}{facts(summary)}</>,
       detail: () => <SpellDetail summary={summary} />,
     };
   });
@@ -113,7 +118,7 @@ export function SpellChooser({ label, named, count, query, fits, picks, onChange
         onChange={onChange}
         rows={rows}
         toolbar={toolbar || undefined}
-        empty={result.status === "loading" ? "Reading the spells…" : result.status === "error" ? "" : "No spells match."}
+        empty={result.status === "loading" ? "Reading the spells…" : result.status === "error" ? "" : none}
         disabled={disabled}
       />
     </>

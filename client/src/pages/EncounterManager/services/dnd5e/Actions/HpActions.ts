@@ -9,6 +9,8 @@ type HpBatch = { actionSource: CombatEventSource } & (
   | { type: "damage"; amount: number; guardedDamageTargetId: number | undefined }
   | { type: "heal"; amount: number }
   | { type: "setTempHp"; tempHp: number; expectedVersion: number }
+  /** Puts a mistaken balance right. It credits nobody and is no grant. */
+  | { type: "correctTempHp"; tempHp: number; expectedVersion: number }
   | { type: "setCurrentHp"; hp: number; expectedVersion: number }
 );
 
@@ -29,12 +31,15 @@ export class DnD5eHpActions {
       if (command.type === "setTempHp") {
         return { type: command.type, values: { targetId, tempHp: command.tempHp, source: command.actionSource } };
       }
+      if (command.type === "correctTempHp") {
+        return { type: "setTempHp", values: { targetId, tempHp: command.tempHp, correction: true } };
+      }
       if (command.type === "setCurrentHp") return { type: command.type, values: { targetId, hp: command.hp } };
       const source: CombatEventSource = command.type === "damage" && targetId === command.guardedDamageTargetId
         ? { kind: "unknown" } : command.actionSource;
       return { type: command.type, values: { targetId, amount: command.amount, source } };
     });
-    return this.sendBatch(events, command.type === "setTempHp" || command.type === "setCurrentHp" ? command.expectedVersion : undefined);
+    return this.sendBatch(events, "expectedVersion" in command ? command.expectedVersion : undefined);
   }
 
   private emitEvent(event: DnD5eEncounterEvent): void {
@@ -67,13 +72,6 @@ export class DnD5eHpActions {
     this.emitEvent({
       type: "setCurrentHp",
       values: { targetId: entityId, hp },
-    });
-  }
-
-  setTempHp(source: CombatEventSource, entityId: number, tempHp: number): Promise<boolean> {
-    return this.sendEvent({
-      type: "setTempHp",
-      values: { targetId: entityId, tempHp, source },
     });
   }
 

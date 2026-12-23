@@ -1,7 +1,7 @@
 import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { PcFeature, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
-import { pcDiceLabel, pcFeatureDice } from "shared/domain/encounters/dnd5e/pcFeatureDice.js";
+import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
 import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
@@ -79,10 +79,13 @@ function LegacyRules({ feature }: { feature: PcFeature }) {
   return feature.paragraphs.map((text, index) => <RichText key={index} text={text} {...links} />);
 }
 
-function FeatureDice({ feature }: { feature: PcFeature }) {
+function useFeatureNumbers(feature: PcFeature): string[] {
   const { sheet } = usePcSheetAdapter();
-  const dice = pcFeatureDice(feature, sheet.build.classes);
-  return dice && <strong>{pcDiceLabel(dice)}</strong>;
+  return pcFeatureNumbers(feature, sheet.build, sheet.calculated);
+}
+
+function FeatureNumbers({ feature }: { feature: PcFeature }) {
+  return useFeatureNumbers(feature).map(text => <strong key={text} className={styles.featureNumber}>{text}</strong>);
 }
 
 function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {
@@ -98,7 +101,7 @@ function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {
           {edit && <div className={styles.detailActions}>{edit}</div>}
         </div>
         <div className={styles.detailMeta}>
-          <FeatureDice feature={feature} />
+          <FeatureNumbers feature={feature} />
           <span className={styles.muted}>{featureSourceLine(feature)}</span>
           {source && <span className={styles.provenance}>{source}</span>}
           {feature.sourceParagraphs && <span className={styles.provenance}>Text customized for this character</span>}
@@ -118,7 +121,7 @@ function FeaturePeek({ feature, onOpen }: { feature: PcFeature; onOpen: () => vo
       <header className={styles.detailHeader}>
         <h3 className={styles.detailName}>{feature.name}</h3>
         <div className={styles.detailMeta}>
-          <FeatureDice feature={feature} />
+          <FeatureNumbers feature={feature} />
           <span className={styles.muted}>{featureSourceLine(feature)}</span>
         </div>
       </header>
@@ -178,7 +181,7 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
   });
   const level = view === "source" && entry.timelineLevel !== undefined ? `Level ${entry.timelineLevel}` : undefined;
   const metadata = [featureSourceName(feature), level].filter(Boolean).join(" · ");
-  const dice = pcFeatureDice(feature, sheet.build.classes);
+  const numbers = useFeatureNumbers(feature);
   const pools = sheet.calculated.pools.filter(pool => feature.poolIds?.includes(pool.id));
   const gm = useContext(GmReaderContext);
   const placement = organization?.placement;
@@ -203,9 +206,9 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
               onClick={event => organization.onPlacement(event.currentTarget)}>Placement</Button>
           </div>
         )}
-        {(dice || pools.length > 0) && (
+        {(numbers.length > 0 || pools.length > 0) && (
           <div className={styles.rowUses}>
-            {dice && <span>{pcDiceLabel(dice)}</span>}
+            {numbers.map(text => <span key={text}>{text}</span>)}
             {/* The GM reader spends and restores here, as on Play (study 05-pc-inspector). */}
             {pools.map(pool => gm
               ? <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />

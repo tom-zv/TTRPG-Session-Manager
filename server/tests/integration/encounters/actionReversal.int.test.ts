@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { EncounterCombatStats, CampaignCombatStats } from "shared/DTO/combatStats.js";
 import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
 import type { PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { restoreCombat } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
@@ -246,6 +247,54 @@ test("Undo suppresses all hit rows and stale edits, redo preserves each GM corre
   }
 });
 
+test("1587 · Undo and Redo of a correction, a grant and an exact 0 HP restore each balance, also after the turn moved, and only the grant is ever counted", async () => {
+  const f = await setup();
+  const wolf = await f.combatant("creature");
+  await f.apply(addEntity(await f.combatant("pc")), addEntity(wolf),
+    { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } }, start);
+  const row = async (id: number) => {
+    const { currentHp, tempHp, inGrave } = (await f.stored()).entityStates[id];
+    return [currentHp, tempHp, !!inGrave];
+  };
+  const events = async () => ((await asToken(f.http.get(`/api/dnd5e/encounters/${f.id}/stats`), f.gm.token).expect(200)).body as EncounterCombatStats)
+    .events.map(event => [event.eventType, event.effectiveAmount]);
+  const temp = (tempHp: number, correction?: true): DnD5eEncounterEvent =>
+    ({ type: "setTempHp", values: { targetId: 0, tempHp, ...(correction && { correction }) } });
+
+  const grant = await f.apply(temp(4));
+  const correction = await f.apply(temp(10, true));
+  expect(await row(0)).toEqual([10, 10, false]);
+  expect(await events()).toEqual([["temp_hp", 4]]);
+  await f.correct(await f.preview("undo", correction));
+  expect(await row(0)).toEqual([10, 4, false]);
+  // Another action and a turn pass before the correction comes back.
+  await f.apply(damage(1, 1));
+  const board = await f.stored();
+  await f.apply(turnRequest(board, (await f.history())[0].runId));
+  await f.correct(await f.preview("redo", correction));
+  expect(await row(0)).toEqual([10, 10, false]);
+  expect(await events()).toEqual([["temp_hp", 4], ["damage", 1]]);
+  await f.correct(await f.preview("undo", correction));
+  await f.correct(await f.preview("undo", grant));
+  expect(await row(0)).toEqual([10, 0, false]);
+  expect(await events()).toEqual([["damage", 1]]);
+  await f.correct(await f.preview("redo", grant));
+  expect(await events()).toEqual([["temp_hp", 4], ["damage", 1]]);
+
+  // An exact 0 is no hit, but it still counts the fall and buries as a hit does.
+  const zero = await f.apply({ type: "setCurrentHp", values: { targetId: 1, hp: 0 } });
+  expect(await row(1)).toEqual([0, 0, true]);
+  const fallen = await events();
+  expect(fallen).toHaveLength(3);
+  expect(fallen[2][0]).toBe("killed");
+  await f.correct(await f.preview("undo", zero));
+  expect(await row(1)).toEqual([9, 0, false]);
+  expect(await events()).toHaveLength(2);
+  await f.correct(await f.preview("redo", zero));
+  expect(await row(1)).toEqual([0, 0, true]);
+  expect(await events()).toEqual(fallen);
+});
+
 test("a turn that skipped expiry blocks selective undo, but its suffix rewinds without spending the clock", async () => {
   const f = await setup();
   const wolf = await f.combatant("creature");
@@ -422,4 +471,118 @@ test("A player's prevented hit follows their current control, its recipients and
   await f.apply(removeEntity(0), addEntity(pc));
   await refused("undo", onSelf, "handoff");
   await refused("undo", onSelf, "handoff", f.gm.user);
+});
+
+test("Undo and Redo of an automatic burial and of a Restore put the original hit back with the member, also after the turn moved", async () => {
+  const f = await setup();
+  const wolf = await f.combatant("creature");
+  await f.apply(addEntity(await f.combatant("pc")), addEntity(wolf), addEntity(wolf),
+    { type: "updateEncounterSettings", values: { patch: { automation: { zeroHpTransfer: "auto" } } } }, start);
+  const member = async () => {
+    const { currentHp, inGrave, burial } = (await f.stored()).entityStates[1];
+    return [currentHp, inGrave, burial ?? null];
+  };
+  const hit = await f.apply(damage(1, 14));
+  const facts = { version: hit.version, round: 1, automatic: true };
+  expect(await member()).toEqual([0, true, facts]);
+  // Its row in Activity is the one with that version.
+  const page = (await asToken(f.http.get(`/api/dnd5e/encounters/${f.id}/history`), f.gm.token).expect(200)).body as EncounterHistory;
+  expect(page.entries.find(entry => entry.version === facts.version)?.operationId).toBe(hit.operationId);
+
+  await f.correct(await f.preview("undo", hit));
+  expect(await member()).toEqual([10, false, null]);
+  await f.apply(damage(0, 1));
+  await f.correct(await f.preview("redo", hit));
+  expect(await member()).toEqual([0, true, facts]);
+
+  const back = await f.apply({ type: "restoreFromGrave", values: { targetId: 1, hp: 3 } });
+  expect(await member()).toEqual([3, false, null]);
+  await f.correct(await f.offered(back));
+  expect(await member()).toEqual([0, true, facts]);
+  await f.correct(await f.preview("redo", back));
+  expect(await member()).toEqual([3, false, null]);
+
+  // A turn passes first. Only the whole suffix can then go back, and it returns the same facts.
+  const board = await f.stored();
+  const turn = await f.apply(turnRequest(board, (await f.history())[0].runId));
+  await f.correct(await f.preview("rewind", back, turn));
+  expect(await member()).toEqual([0, true, facts]);
+  await f.correct(await f.preview("redo", back, turn));
+  expect(await member()).toEqual([3, false, null]);
+
+  // A burial by hand says so, and a later one replaces what the first said.
+  const moved = await f.apply({ type: "moveToGrave", values: { targetId: 1 } });
+  expect(await member()).toEqual([3, true, { version: moved.version, round: 1, automatic: false }]);
+});
+
+test("1556 · A player's hit on several targets and heal on several come back whole after Undo, another hit and Redo, also after a turn", async () => {
+  const f = await setup();
+  const [pc, wolf] = [await f.combatant("pc"), await f.combatant("creature")];
+  await asToken(f.http.put(`/api/dnd5e/entities/${pc}/controllers`), f.gm.token).send({ userIds: [f.player.user.id] }).expect(200);
+  await asToken(f.http.put(`/api/campaigns/${f.campaign.id}/party/${pc}`), f.gm.token).expect(200);
+  await f.apply(addEntity(pc), addEntity(wolf), addEntity(wolf), addEntity(wolf), start);
+  const controllers = async () => {
+    const { entities } = (await asToken(f.http.post("/api/dnd5e/entities/batch"), f.gm.token).send({ entityIds: [pc] }).expect(200)).body as { entities: DnD5eEntityDetails[] };
+    return [{ controllerUserIds: [f.player.user.id], controllerRevision: entities[0].controllerRevision ?? 0 }];
+  };
+  const hp = async () => (await f.stored()).entityStates.map(member => member.currentHp);
+  const counted = async () => {
+    const stats = (await asToken(f.http.get(`/api/dnd5e/encounters/${f.id}/stats`), f.gm.token).expect(200)).body as EncounterCombatStats;
+    return { events: stats.events.map(event => [event.eventType, event.targetInstanceId, event.effectiveAmount, event.sourceKind, event.sourceInstanceId]),
+      totals: stats.combatants.map(row => [row.name, row.damageDealt, row.damageTaken, row.healingDone]) };
+  };
+  /** Half on the character themselves, 6 agreed for one wolf and Zero for the other. */
+  const hit = async (actionSource: DamageRequest["actionSource"], source: number | "none") => {
+    const facts = (await asToken(f.http.get(`/api/dnd5e/encounters/${f.id}/damage-preview?campaignId=${f.campaign.id}&sourceId=${source}&targetIds=0,1,2`),
+      f.player.token).expect(200)).body as DamagePreview;
+    expect(facts.recipients.map(row => row.facts.status)).toEqual(["known", "settled", "settled"]);
+    const answers = [{ share: "half" }, { share: "full", settledAmount: 6 }, { share: "zero", settledAmount: 0 }];
+    return f.review({ encounterId: f.id, runId: facts.runId, source: facts.source, actionSource, mode: "rolled", expression: "6",
+      portions: [{ amount: 6 }], recipients: facts.recipients.map((row, i) => ({ ...row, ...answers[i] })) } as DamageRequest, f.player.user);
+  };
+  const heal = async () => {
+    const engine = await loadEncounterEngine(f.id);
+    return engine.dispatch(encounterRequest([0, 1].map((targetId): DnD5eEncounterEvent =>
+      ({ type: "heal", values: { targetId, amount: 2, source: { kind: "combatant", instanceId: 0 } } })),
+    { encounterId: f.id, baseVersion: engine.snapshot().version }), f.player.user);
+  };
+
+  // Without a source nobody is credited. The third target took nothing and is counted nowhere.
+  const blank = await hit({ kind: "unknown" }, "none");
+  expect(await hp()).toEqual([7, 4, 10, 10]);
+  expect((await counted()).events).toEqual([["damage", 0, 3, "unknown", null], ["damage", 1, 6, "unknown", null]]);
+  /** An operation comes back after someone else acted, as it was. */
+  const undoOtherRedo = async (operation: EncounterOperation) => {
+    await f.correct(await f.preview("undo", operation), f.player.user);
+    await f.apply(damage(3, 1));
+    await f.correct(await f.preview("redo", operation), f.player.user);
+  };
+  const other = ["damage", 3, 1, "unknown", null];
+  await undoOtherRedo(blank);
+  expect(await hp()).toEqual([7, 4, 10, 9]);
+  expect((await counted()).events).toEqual([["damage", 0, 3, "unknown", null], ["damage", 1, 6, "unknown", null], other]);
+  // Chosen on purpose, the character is credited for the hit on themselves too.
+  await hit({ kind: "combatant", instanceId: 0 }, 0);
+  expect(await hp()).toEqual([4, 0, 10, 9]);
+  const healed = await heal();
+  expect(await hp()).toEqual([6, 2, 10, 9]);
+  const whole = await counted();
+  // The wolf had 4 left, and its heal from 0 is a revival too.
+  expect(whole.events.slice(3)).toEqual([["damage", 0, 3, "combatant", 0], ["damage", 1, 4, "combatant", 0],
+    ["heal", 0, 2, "combatant", 0], ["heal", 1, 2, "combatant", 0], ["revived", 1, 0, "combatant", 0]]);
+
+  await undoOtherRedo(healed);
+  expect(await hp()).toEqual([6, 2, 10, 8]);
+  expect((await counted()).events).toEqual([...whole.events, other]);
+
+  // After a turn both go back with it, and return with every balance and every credit.
+  const before = [await hp(), await counted()];
+  const again = [await hit({ kind: "combatant", instanceId: 0 }, 0), await heal()];
+  const board = await f.stored();
+  again.push(await f.apply(turnRequest(board, (await f.history())[0].runId, await controllers())));
+  const after = [await hp(), await counted()];
+  await f.correct(await f.preview("rewind", ...again));
+  expect([await hp(), await counted()]).toEqual(before);
+  await f.correct(await f.preview("redo", ...again));
+  expect([await hp(), await counted()]).toEqual(after);
 });

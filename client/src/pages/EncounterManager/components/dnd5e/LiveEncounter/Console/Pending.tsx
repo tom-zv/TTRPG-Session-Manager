@@ -1,5 +1,6 @@
 import { useContext, useRef, useState } from "react";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { Button } from "src/components/Button/Button.js";
@@ -13,6 +14,7 @@ import { ToolClose } from "../../Shared/toolClose.js";
 import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import reminderStyles from "./Schedule.module.css";
 import styles from "../TurnDock.module.css";
+import { useBoardHeld } from "../../Shared/BoardHold.js";
 
 export function saveRows(effects: EffectsState, due: PendingEffect[], members: DnD5eEntity[], gm: boolean,
   exact: (member: DnD5eEntity) => boolean, concentrationLoss?: boolean, sources: DnD5eEntity[] = members,
@@ -46,18 +48,21 @@ function priority({ prompt }: SaveRow) {
   return prompt.status === "deferred" ? 2 : prompt.reason === "concentration" ? 0 : 1;
 }
 
-export function Pending({ controller }: { controller: LiveEncounterController }) {
-  return controller.isGm ? <GmPending controller={controller} /> : <PlayerPending controller={controller} />;
+export function Pending({ controller, disabled }: { controller: LiveEncounterController; disabled?: boolean }) {
+  return controller.isGm ? <GmPending controller={controller} disabled={disabled} /> : <PlayerPending controller={controller} />;
 }
 
 /** Saves and private reminders that wait for the GM. Settling one leaves the turn and every other one alone. */
-function GmPending({ controller }: { controller: LiveEncounterController }) {
+function GmPending({ controller, disabled }: { controller: LiveEncounterController; disabled?: boolean }) {
   const close = useContext(ToolClose);
+  const held = useBoardHeld();
   const { saves, handleNextTurn, nextTurnDisabled, dueReminders, board, changeSchedule } = controller;
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ id: string; unanswered: boolean }>();
   const closeButton = useRef<HTMLButtonElement>(null);
   const total = saves.rows.length + dueReminders.length;
+  // Disconnected, no save is listed, though the board last read may hold some or be about to.
+  const savesHidden = disabled && !!board && (!!board.effects?.pending.length || pendingForTurn(board).length > 0);
   async function done(id: string) {
     if (sending) return;
     setSending(id);
@@ -77,11 +82,13 @@ function GmPending({ controller }: { controller: LiveEncounterController }) {
       onClick={saves.open}>Resolve saves</button>}
     <button ref={closeButton} type="button" className={reminderStyles.secondary} onClick={close}>Close</button>
   </>}>
-    {!total && <p className={reminderStyles.empty}>Nothing pending.</p>}
+    {/* Saves are not known until the board is current again, so nothing is called empty. */}
+    {disabled ? <p role="status" className={reminderStyles.empty}>The board cannot be changed right now.{savesHidden && " Saves show again once connected."}</p>
+      : !total && <p className={reminderStyles.empty}>Nothing pending.</p>}
     {failed && <div role="alert" className={reminderStyles.changed}>{failed.unanswered ? NO_ANSWER_NOTICE : "Not cleared. Check the board and try again."}</div>}
     {saves.rows.map(row => <div key={row.identity} className={reminderStyles.event} data-save-group><SaveLine row={row} /></div>)}
     {board && dueReminders.map(item => <ReminderRow key={item.id} item={item} board={board} link={item.id}>
-      <button type="button" className={reminderStyles.secondary} disabled={!!sending} aria-label={`Done · ${item.text}`}
+      <button type="button" className={reminderStyles.secondary} disabled={disabled || held || !!sending} aria-label={`Done · ${item.text}`}
         onClick={() => void done(item.id)}>Done</button>
     </ReminderRow>)}
   </ReminderPanel>;

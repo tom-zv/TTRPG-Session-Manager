@@ -105,7 +105,13 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean): string | n
         if (!outcomes) labels.add(exact ? `Damage ${event.values.amount}` : "Damage");
         break;
       case "heal": labels.add(exact ? `Healing ${event.values.amount}` : "Healing"); break;
-      case "setTempHp": labels.add(exact ? `Temporary HP ${event.values.tempHp}` : "HP updated"); break;
+      case "setTempHp":
+        // Only the GM's row says it was a correction. A player reads that HP changed, also with exact HP.
+        if (event.values.correction) {
+          labels.add(gm ? `Temporary HP corrected to ${event.values.tempHp}` : "HP updated");
+          break;
+        }
+        labels.add(exact ? `Temporary HP ${event.values.tempHp}` : "HP updated"); break;
       case "setCurrentHp": labels.add(exact ? `HP set to ${event.values.hp}` : "HP updated"); break;
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;

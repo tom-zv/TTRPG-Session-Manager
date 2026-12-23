@@ -88,6 +88,19 @@ test("Burial preserves identity and combat data, removes initiative membership, 
   const once = structuredClone(s); apply(s, bury(0)); expect(s).toEqual(once);
 });
 
+test("What buried a member stays with it until a Restore or a Reset, and a second burial does not rewrite it.", () => {
+  const burial = { version: 4, round: 2, automatic: true };
+  const leaving: DnD5eEncounterEvent[] = [{ type: "restoreFromGrave", values: { targetId: 0, hp: 1 } }, { type: "resetEncounter", values: {} }];
+  for (const leave of leaving) {
+    const s = state();
+    apply(s, { type: "moveToGrave", values: { targetId: 0, burial } });
+    apply(s, { type: "moveToGrave", values: { targetId: 0, burial: { version: 9, automatic: false } } });
+    expect(s.entityStates[0].burial).toEqual(burial);
+    apply(s, leave);
+    expect(s.entityStates[0]).not.toHaveProperty("burial");
+  }
+});
+
 test("Restoring at zero HP preserves death saves and rejoins initiative, and restoring an unburied entity changes nothing.", () => {
   const s = state(); apply(s, bury(0));
   Object.assign(s.entityStates[0], { currentHp: 0, deathSaveSuccesses: 2, deathSaveFailures: 3 });
@@ -98,7 +111,7 @@ test("Restoring at zero HP preserves death saves and rejoins initiative, and res
   apply(s, { type: 'restoreFromGrave', values: { targetId: 0, hp: 7 } }); expect(s).toEqual(once);
 });
 
-test("Restoring above zero clears death saves and raises maximum HP when the chosen HP exceeds it.", () => {
+test("Restoring above zero clears death saves and an older record above the maximum still raises it as it did then.", () => {
   for (const hp of [3, 15]) {
     const s = state(1); apply(s, bury(0));
     Object.assign(s.entityStates[0], { currentHp: 0, deathSaveSuccesses: 2, deathSaveFailures: 3 });
