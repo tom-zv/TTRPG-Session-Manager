@@ -1,0 +1,401 @@
+/* The GM's log in the tray, from the studies 08-corrections and 04-activity. */
+.root {
+  --activity-line: #354559;
+  --activity-muted: #b5c5da;
+
+  margin-inline: -18px;
+  font-size: var(--fs-md);
+  line-height: 1.38;
+}
+
+.root button {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid #46586f;
+  border-radius: 6px;
+  background: transparent;
+  color: #f1f6fe;
+  font-size: var(--fs-sm);
+  line-height: inherit;
+}
+
+.root button:hover:not(:disabled) {
+  background: #2a405a;
+}
+
+.root button:disabled {
+  opacity: 0.52;
+}
+
+.title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 53px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--activity-line);
+  background: #202c3a;
+}
+
+.title h2 {
+  margin: 0 auto 0 0;
+  font: 600 var(--fs-num)/1.25 var(--enc-serif);
+  color: #f1f6fe;
+}
+
+.sub {
+  margin: 0;
+  color: var(--activity-muted);
+  font-size: var(--fs-xs);
+}
+
+.root .title .filter,
+.root .title .back {
+  color: #accfff;
+}
+
+.root .title .filter[aria-pressed="true"] {
+  border-color: #5d7da5;
+  background: #2a405a;
+}
+
+.root .title .back {
+  border-color: transparent;
+}
+
+/* Under the title, so it is read and pressed wherever the list was scrolled to. */
+.live {
+  position: sticky;
+  top: 53px;
+  z-index: 1;
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 9px 15px;
+  border-block: 1px solid #385674;
+  background: #203852;
+  color: #c2e3ff;
+  font-size: var(--fs-sm);
+}
+
+.note[data-warn] {
+  border-color: #735a3d;
+  background: #3d3027;
+  color: #f9d6a0;
+}
+
+.root .note button {
+  flex: none;
+  border-color: #567697;
+  color: #d3e9ff;
+  font-weight: var(--fw-semibold);
+}
+
+.turn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 16px 5px;
+  color: #acccff;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.turn::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid #3c526c;
+}
+
+.article {
+  margin-inline: 16px;
+  border-bottom: 1px solid #344355;
+}
+
+.article[data-found] {
+  outline: 2px solid #88b6ff;
+  outline-offset: -2px;
+  background: #334864;
+}
+
+.root .entry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  border-radius: 4px;
+  text-align: start;
+}
+
+.root .entry:hover:not(:disabled) {
+  background: transparent;
+}
+
+.root button.entry:hover b {
+  color: #accfff;
+}
+
+.article[data-off] .mark,
+.article[data-off] .amount,
+.article[data-off] b {
+  opacity: 0.55;
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 7px;
+  background: #2b3b50;
+  color: #accfff;
+  font-size: 1.36em;
+}
+
+.mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mark[data-kind="damage"] {
+  background: #432e39;
+  color: #ffaca9;
+}
+
+.mark[data-kind="heal"] {
+  background: #1b3e3b;
+  color: #92e1c1;
+}
+
+.mark[data-kind="effect"] {
+  background: #3a3550;
+  color: #cbbeff;
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.text b {
+  display: block;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.text small {
+  display: block;
+  margin-top: 3px;
+  color: var(--activity-muted);
+  font-size: var(--fs-sm);
+}
+
+.tag {
+  margin-inline-end: 7px;
+  color: #f0cd94;
+  font-size: var(--fs-xs);
+}
+
+.amount {
+  flex: none;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+}
+
+.amount[data-kind="damage"] {
+  color: #ffaca9;
+}
+
+.amount[data-kind="heal"] {
+  color: #92e1c1;
+}
+
+.arrow {
+  flex: none;
+  color: var(--activity-muted);
+  font-size: var(--fs-lg);
+}
+
+.entry[aria-expanded="true"] .arrow {
+  transform: rotate(90deg);
+}
+
+.options {
+  display: grid;
+  gap: 9px;
+  padding: 0 0 12px 40px;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.root .primary {
+  border-color: #618adc;
+  background: #3162b8;
+  color: #fff;
+  font-weight: var(--fw-semibold);
+}
+
+.root .primary:hover:not(:disabled) {
+  background: #3a6bcc;
+}
+
+.root .danger {
+  margin-inline-start: auto;
+  border-color: transparent;
+  color: #ffb8b4;
+}
+
+.root .dangerFill {
+  border-color: #99515b;
+  background: #562e36;
+  color: #ffb8b4;
+}
+
+.root .dangerFill:hover:not(:disabled) {
+  background: #6b3942;
+}
+
+.credits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.credits li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: var(--fs-sm);
+}
+
+.credits li > span {
+  margin-inline-start: auto;
+  color: var(--activity-muted);
+  font-size: var(--fs-xs);
+}
+
+.credits span b {
+  color: #afd4ff;
+  font-size: var(--fs-sm);
+}
+
+.credits small {
+  color: var(--activity-muted);
+  font-size: inherit;
+}
+
+.refusal {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+}
+
+.refusal p,
+.gold {
+  margin: 0;
+  color: #f0cd94;
+  font-size: var(--fs-sm);
+}
+
+.empty {
+  margin: 0;
+  padding: 16px;
+  color: var(--activity-muted);
+}
+
+.review {
+  padding: 16px 16px 0;
+}
+
+.review h3 {
+  margin: 0 0 4px;
+  color: #f1f6fe;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+}
+
+.box {
+  margin: 12px 0;
+  padding: 2px 14px;
+  border-radius: 7px;
+  background: #151f2c;
+}
+
+.box > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+
+.box > div + div {
+  border-top: 1px solid var(--activity-line);
+}
+
+.box dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+  text-align: end;
+}
+
+.box [data-players] {
+  color: #f0cd94;
+}
+
+.timeline {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid #405065;
+}
+
+.timeline small {
+  color: var(--activity-muted);
+  font-size: var(--fs-xs);
+}
+
+.timeline span {
+  margin-inline-start: auto;
+}
+
+/* Reaches over the tray's own bottom padding, so no line of a long list shows below it. */
+.end {
+  position: sticky;
+  bottom: -14px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-block: 12px;
+  border-top: 1px solid #405065;
+  background: #202c3a;
+}
+
+.root .end button {
+  min-height: 38px;
+}

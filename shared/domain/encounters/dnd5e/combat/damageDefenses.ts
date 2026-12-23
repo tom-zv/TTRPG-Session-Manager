@@ -1,5 +1,6 @@
 import type { DamageModifier, DnD5eEntityDetails } from "../entity.js";
-import type { PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcInventoryRow } from "shared/DTO/pcSheets/types.js";
+import { pcItemPicks } from "../pcItemPicks.js";
 import { itemDefenses, projectItemEffects } from "../pcItemEffects.js";
 
 export type DefenseKind = "resistance" | "immunity" | "vulnerability";
@@ -47,13 +48,15 @@ export function normalizeDamageDefenses(rules: readonly DamageDefense[]): Damage
 }
 
 /**
- * The stat block's damage rules, with those of active items when `items` are a player character's rows.
+ * The stat block's damage rules, with those of active items when `items` are a player character's rows, and of the
+ * infusions and runes its `build` puts on them.
  * Uses the sheet's own item calculation. Condition immunities are not damage rules.
  */
 export function damageDefenses(
   entity: Pick<DnD5eEntityDetails, "resistances" | "immunities" | "vulnerabilities">, items: readonly PcInventoryRow[] = [],
+  build?: Pick<PcBuild, "classes" | "features"> | null,
 ): DamageDefense[] {
-  const { resist, immune, vulnerable } = itemDefenses(projectItemEffects(items).modifiers, entity);
+  const { resist, immune, vulnerable } = itemDefenses(projectItemEffects(items, build ? pcItemPicks(build, items) : []).modifiers, entity);
   const rules = (entries: typeof resist, kind: DefenseKind) =>
     entries.map(({ value, note }): DamageDefense => ({ damageType: value, kind, ...(note ? { conditionNote: note } : {}) }));
   return normalizeDamageDefenses([

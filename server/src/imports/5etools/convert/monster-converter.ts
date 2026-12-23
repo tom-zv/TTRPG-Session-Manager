@@ -30,6 +30,8 @@ import {
 import { normalizeRuleTraits, type UntypedDefenses } from "./rule-traits.js";
 import { printedDetails } from "./printed-details.js";
 import { normalizeSpellcasting } from "./spellcasting-normalizer.js";
+import { MONSTER_TEXT_OPTIONS } from "./constants.js";
+import type { RenderOptions } from "./text-renderer.js";
 import { buildTags } from "./tag-normalizer.js";
 import { asArray, asNumber, asString, fitField } from "./primitives.js";
 import { replaceCreatureReferences, type Replacements } from "./replacements.js";
@@ -46,6 +48,7 @@ export function transform5eToolsMonster(
   replacements: Replacements = {},
 ): FiveEToolsEntityImportPayload {
   const warnings: string[] = [];
+  const text: RenderOptions = { ...MONSTER_TEXT_OPTIONS, links: replacements };
   const monster = withPrintedDice(upstream);
   const source = asString(monster.source);
   const page = asNumber(monster.page);
@@ -60,8 +63,8 @@ export function transform5eToolsMonster(
   // first ("see Draconic Ancestry below"), the variant boxes last.
   const traits = [
     ...normalizeRuleTraits(monster, untyped),
-    ...normalizeNamedEntries(monster.trait, "trait", warnings),
-    ...normalizeVariants(monster.variant, warnings),
+    ...normalizeNamedEntries(monster.trait, "trait", text, warnings),
+    ...normalizeVariants(monster.variant, text, warnings),
   ].map((trait, index) => ({ ...trait, sort_order: index }));
 
   const entity: FiveEToolsEntityImportPayload["entity"] = {
@@ -97,10 +100,10 @@ export function transform5eToolsMonster(
     vulnerabilities,
     condition_immunities: normalizeConditionImmunities(monster.conditionImmune, warnings),
     traits,
-    actions: normalizeActions(monster, traits, warnings),
-    spellcasting: normalizeSpellcasting(monster.spellcasting, warnings),
+    actions: normalizeActions(monster, traits, text, warnings),
+    spellcasting: normalizeSpellcasting(monster.spellcasting, warnings, text),
     legendary_action_count: legendaryActionCount,
-    legendary_header: normalizeLegendaryHeader(monster, legendaryActionCount),
+    legendary_header: normalizeLegendaryHeader(monster, legendaryActionCount, text),
   };
 
   return {

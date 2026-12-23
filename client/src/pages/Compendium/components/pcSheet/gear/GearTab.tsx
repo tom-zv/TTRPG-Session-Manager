@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FiCheck, FiEye, FiMinus, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import type { ItemCategory, ItemRarity } from "shared/domain/dnd5e/item.js";
 import { INVENTORY_LIMITS } from "shared/domain/encounters/dnd5e/inventory.js";
+import { pcPickedRows } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { parseChargeCap } from "./parseChargeCap.js";
 import type { PcAttack, PcCalculatedSheet, PcInventoryRow, PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
 import { Button } from "src/components/Button/Button.js";
@@ -490,7 +491,7 @@ function RowRules({ row }: { row: PcInventoryRow }) {
 
   const addAttack = () => {
     if (!suggested) return;
-    const attack: PcAttack & Partial<PcCalculatedSheet["suggestedAttacks"][number]> = { ...suggested };
+    const attack: PcAttack & Partial<PcCalculatedSheet["suggestedAttacks"][number]> = { ...(suggested.stored ?? suggested) };
     delete attack.rollValue;
     delete attack.damageValues;
     delete attack.rowId;
@@ -695,7 +696,7 @@ function InventoryRow({
             {!plain && row.equipped && !inventoryEdit && <MicroBadge tone="accent">Equipped</MicroBadge>}
             <span className={styles.rowControls}>
               {!charged && gmWords}
-              {inventoryEdit && isEquippable(row) && (
+              {inventoryEdit && (isEquippable(row) || pcPickedRows(sheet.build).has(row.rowId)) && (
                 <button
                   type="button"
                   className={styles.equipToggle}

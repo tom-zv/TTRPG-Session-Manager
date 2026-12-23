@@ -52,5 +52,6 @@ export const TAG_ARRAY_FIELDS: Array<{ field: string; tagType: string }> = [
   { field: "savingThrowForcedSpell", tagType: "save_spell" },
 ];
 
-// Monster description text keeps {@spell} and {@item} tags so clients can link them; names and lists do not.
+// Monster description text keeps {@spell} and {@item} tags so clients can link them, and rule and creature links
+// where the import has a lookup (monster-converter.ts); names and lists do not.
 export const MONSTER_TEXT_OPTIONS = { keepTags: ["spell", "item"] } as const;

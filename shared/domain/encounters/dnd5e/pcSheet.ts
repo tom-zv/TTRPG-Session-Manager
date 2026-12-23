@@ -11,11 +11,13 @@ import type {
 import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights } from "./pcSpellGrants.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
+import { pcPickAncestors } from "./pcAcquire/origins.js";
 import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
-  overruleItemArmorClass, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, suggestedAttacks, withMarkedWeapons,
+  overruleItemArmorClass, pcWornArmor, projectItemEffects, pcDedicatedRow, pcWeaponMarks, suggestedAttacks, withInfusedWeapon, withMarkedWeapons,
 } from "./pcItemEffects.js";
+import { pcItemPickAttacks, pcItemPicks } from "./pcItemPicks.js";
 import { reconcilePcLevels } from "./pcLevels.js";
 import { recoveryOfferViews, retainedOffers, shortRestRecoveries } from "./pcRecoveryOffers.js";
 import { pcCreatedSlots, withoutLostCreatedSlots } from "./pcSlotConversion.js";
@@ -245,6 +247,15 @@ export function pcFollowPreparation(spells: PcSpellView[], build: PcBuild): PcSp
   return spells;
 }
 
+/** A feature's spells that name no ability are cast with that of the class it, or what it was picked in, belongs to. */
+function featureAbility(build: PcBuild, { classId, featureId }: PcSpellSource): PcAbility | undefined {
+  const feature = classId === undefined && featureId !== undefined ? build.features.find(entry => entry.id === featureId) : undefined;
+  if (!feature) return undefined;
+  const casterId = feature.classId ?? pcPickAncestors(build, feature).find(entry => entry.classId)?.classId;
+  const caster = build.classes.find(entry => entry.id === casterId);
+  return caster && classCasting(caster).ability;
+}
+
 function spellViews(
   build: PcBuild, play: PcPlayState, modifiers: Record<PcAbility, number>, proficiency: number, items: { attack: number; dc: number },
   paid: ReturnType<typeof pcSpellUsePayments>,
@@ -255,7 +266,7 @@ function spellViews(
     const maxLevel = sourceSpellLevel(entry);
     const casting = entry && classCasting(entry);
     return source.spells.map(spell => {
-      const ability = spell.ability ?? source.ability ?? casting?.ability;
+      const ability = spell.ability ?? source.ability ?? casting?.ability ?? featureAbility(build, source);
       const abilityModifier = ability === undefined ? undefined : modifiers[ability];
       const base = abilityModifier === undefined ? undefined : abilityModifier + proficiency;
       // Class preparation caps do not limit separate feature/item access like Mystic Arcanum.
@@ -354,7 +365,8 @@ export function pcCapacityContext(build: Pick<PcBuild, "classes" | "proficiencyO
 export function calculatePcSheet(
   entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [],
 ): PcCalculatedSheet {
-  const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items);
+  const picks = pcItemPicks(build, items);
+  const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items, picks);
   const context = pcCapacityContext(build, entity.abilityScores, itemModifiers);
   const { characterLevel: level, derivedProficiency, proficiency, scores, modifiers } = context;
   const checkBonuses = itemBonuses(itemModifiers, "abilityChecks");
@@ -365,6 +377,7 @@ export function calculatePcSheet(
   const oldSkills = splitLegacyTotals(entity.skills, Object.keys(PC_SKILL_ABILITIES));
   const oldSaves = splitLegacyTotals(entity.saves, ABILITY_KEYS);
   const effects = pcGrantedEffects(build);
+  for (const { pick } of picks) if (pick.speed) (effects.speedBonus ??= []).push({ amount: pick.speed, modes: ["walk"] });
   const bonus = pcHitPointBonus(build, build.classes, effects);
   const jack = pcJackOfAllTrades(build, effects);
   const attuned = items.filter(item => item.copy?.attuned).length;
@@ -416,6 +429,7 @@ export function calculatePcSheet(
     simpleWeapons: build.training.weapons.length === 0 || build.training.weapons.some(entry => /\bsimple\b/i.test(entry)),
     dedicated: pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId,
   }) : [];
+  const suggested = suggestedAttacks(items, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = {
     attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")) + (effects.attackBonus ?? 0), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
@@ -456,9 +470,15 @@ export function calculatePcSheet(
     hp: { bonus, owed: pcOwedHitPoints(bonus, build.hpCredit) },
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
-    attacks: deriveAttacks([...withMarkedWeapons(build, items, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules), ...unarmedAttacks], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
-    suggestedAttacks: deriveAttacks(suggestedAttacks(items, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
-      .map(attack => ({ ...attack, rowId: attack.id.slice("item:".length) })),
+    attacks: deriveAttacks([
+      ...withMarkedWeapons(build, items, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks),
+      ...unarmedAttacks, ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
+    ], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
+    suggestedAttacks: deriveAttacks(suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
+      .map((attack, index) => ({
+        ...attack, rowId: attack.id.slice("item:".length),
+        ...(picks.some(({ row }) => `item:${row.rowId}` === attack.id) ? { stored: suggested[index] } : {}),
+      })),
     ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
@@ -626,6 +646,13 @@ const atLevel = (table: readonly number[], level: number) => level >= 1 && table
 
 /** "Your speed is not reduced by wearing heavy armor": PHB p20 and PSK's dwarf. The later printings dropped it. */
 const STEADY_DWARF_BOOKS: readonly (string | undefined)[] = ["PHB", "PSK", undefined];
+/**
+ * The Duergar of MTF is a PHB dwarf under its own name; a typed one that names no book may be it. MPMM's Duergar prints no
+ * such trait. Matched as a whole name, so a homebrew name that only holds the word does not count.
+ */
+const isSteadyDuergar = (name: string, book: string | undefined) => /^duergar$/i.test(name.trim()) && (book === undefined || book === "MTF");
+/** A lineage typed on a build that records no species: only the printed dwarves' own names. */
+const TYPED_DWARF_LINEAGE = /^(?:(?:hill|mountain) )?dwarf$|^duergar$/i;
 /** "Your speed isn't reduced if you are … wearing heavy armor" (DMG p156, XDMG p240). */
 const STEADY_BOOTS = "Boots of Striding and Springing";
 
@@ -635,7 +662,9 @@ const STEADY_BOOTS = "Boots of Striding and Springing";
  */
 function slowedByArmor(build: PcBuild, strength: number, items: readonly PcInventoryRow[], modifiers: readonly PcItemModifier[]): boolean {
   if (!items.some(row => row.equipped && row.rules?.category === "heavy armor" && (row.rules.strength ?? 0) > strength)) return false;
-  if (build.species && /\bdwarf\b/i.test(build.species.name) && STEADY_DWARF_BOOKS.includes(build.species.book)) return false;
+  const { species } = build;
+  if (species ? (/\bdwarf\b/i.test(species.name) && STEADY_DWARF_BOOKS.includes(species.book)) || isSteadyDuergar(species.name, species.book)
+    : TYPED_DWARF_LINEAGE.test(build.lineage?.trim() ?? "")) return false;
   return !modifiers.some(({ item, effect }) => effect.kind === "speed" && item === STEADY_BOOTS);
 }
 

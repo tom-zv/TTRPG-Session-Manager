@@ -2,6 +2,7 @@ import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damage
 import { isDamageRequest, type DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { portionShare, type DamageResolution } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import { reviewDamage, type DamageHit } from "shared/domain/encounters/dnd5e/combat/damageReview.js";
+import type { DamageOutcome } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 
 type Completed = Exclude<DamageResolution, { status: "pending" }>;
 
@@ -48,4 +49,22 @@ export function prepareDamageRequest(value: unknown, current: Omit<DamagePreview
     history.recipients[index].facts = facts.status === "known" ? facts : { status: facts.status, targetId: facts.targetId };
   }
   return { history, results, hits: results.filter(result => result.status === "damage") };
+}
+
+/** What a linked hit settles, by recipient. One that typed, chose or rounded to nothing stays owed. One whose own
+ * defenses took all of a real amount was hit, for no damage. */
+export function settledOutcomes({ history, results }: PreparedDamage): Map<number, DamageOutcome> {
+  const { actionSource, guardedDamageTargetId } = history;
+  const outcomes = new Map<number, DamageOutcome>();
+  for (const [index, result] of results.entries()) {
+    const entry = history.recipients[index];
+    if (result.status === "damage") {
+      outcomes.set(result.targetId, { kind: "hit", amount: result.amount,
+        source: result.targetId === guardedDamageTargetId ? { kind: "unknown" } : actionSource });
+    } else if (history.mode === "rolled" && !("settledAmount" in entry) && !("finalAmount" in entry) &&
+        history.portions.some(portion => portionShare(portion.amount, entry.share) > 0)) {
+      outcomes.set(result.targetId, { kind: "prevented" });
+    }
+  }
+  return outcomes;
 }

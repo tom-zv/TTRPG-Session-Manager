@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import { WIDE_CARD_MIN_SECTION_CHARS, buildEntitySections, entryParts, fillsWideCard } from "./DnD5eEntityCard.utils.js";
+import { WIDE_CARD_MIN_SECTION_CHARS, buildEntityInfoLines, buildEntitySections, entryParts, fillsWideCard, formatPrintedSpeedLine } from "./DnD5eEntityCard.utils.js";
 
 const entity = (patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
   templateId: 1,
@@ -46,6 +46,38 @@ describe("fillsWideCard", () => {
     expect(fillsWideCard(caster)).toBe(true);
     expect(fillsWideCard(entity({ spellcasting: [{ name: "Spellcasting", descriptions: [text(200)] }] }))).toBe(false);
   });
+
+  test("a linked rule counts as the words it prints, so an import that adds links keeps the card's shape", () => {
+    const linked = "{@rule Dodge|XPHB|action|Dodge}{@condition prone|XPHB|Prone}";
+    const printed = "DodgeProne";
+    const filled = (missing: number) => entity({
+      actions: [{ name: "", description: linked + text(100), actionType: "action" }],
+      spellcasting: [{ name: "", descriptions: [linked + text(WIDE_CARD_MIN_SECTION_CHARS - 100 - 2 * printed.length - missing)] }],
+    });
+    expect(fillsWideCard(filled(1))).toBe(false);
+    expect(fillsWideCard(filled(0))).toBe(true);
+  });
+});
+
+test("a creature an import linked counts as its words, and one somebody wrote as today", () => {
+  const linked = "{@creature Goblin Warrior|XMM|goblin}";
+  const filled = (origin: DnD5eEntityDetails["origin"], length: number) =>
+    fillsWideCard(entity({ origin, actions: [{ name: "", description: linked + text(length), actionType: "action" }] }));
+  expect(filled("imported", WIDE_CARD_MIN_SECTION_CHARS - "goblin".length - 1)).toBe(false);
+  expect(filled("imported", WIDE_CARD_MIN_SECTION_CHARS - "goblin".length)).toBe(true);
+  expect(filled("homebrew", WIDE_CARD_MIN_SECTION_CHARS - linked.length)).toBe(true);
+});
+
+test("a card prints gear as its words and says nothing of the summoning spell; a page that links gear keeps the references", () => {
+  const gear = "{@item Dagger|XPHB|Daggers} (2), {@item Shield|XPHB}";
+  const guard = entity({ printedDetails: { gear, summonedBy: "{@spell Summon Beast|XPHB}" } });
+  expect(buildEntityInfoLines(guard)).toEqual([{ label: "Gear", items: ["Daggers (2), Shield"] }]);
+  expect(buildEntityInfoLines(guard, { gearLinks: true })).toEqual([{ label: "Gear", items: [gear] }]);
+});
+
+test("a printed speed line starts with walking, whatever order the record keeps, and has no walking speed made up", () => {
+  expect(formatPrintedSpeedLine(entity({ speeds: { fly: 80, swim: 40, walk: 40 } }))).toBe("40 ft., Fly 80 ft., Swim 40 ft.");
+  expect(formatPrintedSpeedLine(entity({ speeds: { fly: 30, swim: 20 } }))).toBe("Fly 30 ft., Swim 20 ft.");
 });
 
 describe("buildEntitySections", () => {

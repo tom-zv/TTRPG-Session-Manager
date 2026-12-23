@@ -486,6 +486,76 @@ describe("GM entity browser", () => {
   });
 });
 
+describe("a creature's page", () => {
+  const spear: ItemSummary = { id: 61, kind: "concrete", origin: "imported", name: "Spear", source: "XPHB", rarity: "none", requiresAttunement: false, aliases: [] };
+  const summonBeast: SpellSummary = { ...magicMissile, id: 62, name: "Summon Beast", source: "XPHB" };
+  const guard = template(63, "Guard", {
+    cr: "1/8", source: "XMM", page: 162, imported: true, origin: "imported", languages: ["Common"], senses: ["Darkvision 60 ft."],
+    actions: [{ name: "Thrust", description: "Melee attack.", actionType: "action" }],
+    printedDetails: { gear: "{@item Spear|XPHB|Spears} (2), {@item Secret Blade|HB}", summonedBy: "{@spell Summon Beast|XPHB}" },
+    classification: { habitat: ["planar, feywild", "urban"], treasure: ["any"], group: ["town guard"] },
+  });
+  /** The page of one creature. `spells` answers the spell index when it settles. */
+  const openPage = async (user: User, creature: DnD5eEntityDetails, spells: SpellSummary[] | Promise<SpellSummary[]> = []) => {
+    serveCompendiumApi({});
+    server.use(
+      http.get("/api/dnd5e/spells", async () => json({ spells: await spells })),
+      http.get("/api/dnd5e/entities/summary", () => json({ entities: [toSummary(creature)] })),
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: [creature] })),
+      http.get("/api/dnd5e/entities/:id", () => json({ entity: creature })),
+      http.post("/api/dnd5e/items/resolve", async ({ request }) => {
+        const { refs } = await request.json() as { refs: ItemRef[] };
+        return json({ results: refs.map(ref => ({ ref, item: ref.name === spear.name && ref.source === spear.source ? spear : null })) });
+      }),
+    );
+    renderAs(user, `/compendium?entity=${creature.templateId}${user.isGm ? "" : "&view=browse"}`);
+    return screen.findByRole("article", { name: creature.name });
+  };
+  const labels = (page: HTMLElement) => [...page.querySelectorAll("dt")].map(label => label.textContent);
+  const valueOf = (page: HTMLElement, label: string) => within(page).getByText(label, { selector: "dt" }).nextElementSibling;
+
+  test("reads in the order the books print, its gear and its summoning spell open, and the tags and provenance come last", async () => {
+    const page = await openPage(gm, guard, [summonBeast]);
+    expect(await within(page).findByRole("button", { name: "Spears" })).toBeVisible();
+    expect(await within(page).findByRole("button", { name: "Summon Beast" })).toBeVisible();
+    expect(labels(page)).toEqual(["AC", "Initiative", "HP", "Speed", "Gear", "Senses", "Languages", "CR", "Proficiency Bonus", "Summoned by"]);
+    // An item this viewer cannot open is its words.
+    expect(valueOf(page, "Gear")).toHaveTextContent(/^Spears \(2\), Secret Blade$/);
+    expect(within(page).queryByRole("button", { name: "Secret Blade" })).not.toBeInTheDocument();
+    expect(valueOf(page, "CR")).toHaveTextContent(/^1\/8 \(XP 25\)$/);
+    expect(valueOf(page, "Proficiency Bonus")).toHaveTextContent(/^\+2$/);
+    expect(within(page).getByText("XMM 162")).toBeVisible();
+
+    const text = page.textContent ?? "";
+    const order = ["Melee attack.", "Habitat: Planar (Feywild), Urban · Treasure: Any · Group: Town Guard", "As published in"].map(part => text.indexOf(part));
+    expect(order[0]).toBeGreaterThan(0);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  test("a player has no summoner row while the spells load, nor when none is theirs to open", async () => {
+    let answer: (spells: SpellSummary[]) => void = () => undefined;
+    const talker = { ...guard, traits: [{ name: "Lore", description: "Knows {@spell Magic Missile|PHB}." }] };
+    const page = await openPage(player, talker, new Promise(resolve => { answer = resolve; }));
+    expect(await within(page).findByRole("button", { name: "Spears" })).toBeVisible();
+    expect(within(page).queryByText("Summoned by")).not.toBeInTheDocument();
+    answer([magicMissile]);
+    // The other spell is a link, so the index has answered.
+    expect(await within(page).findByRole("button", { name: "Magic Missile" })).toBeVisible();
+    expect(page).not.toHaveTextContent(/Summon/);
+  });
+
+  test.each<[string, Partial<DnD5eEntityDetails>, Array<[label: string, value: string]>]>([
+    ["a printed rating stands as it is", { cr: "21", printedDetails: { cr: "21 (XP 33,000, or 41,000 in lair)" } },
+      [["CR", "21 (XP 33,000, or 41,000 in lair)"], ["Proficiency Bonus", "+7"]]],
+    ["a printed bonus stands without a rating", { cr: undefined, printedDetails: { proficiencyBonus: "equals your bonus" } }, [["Proficiency Bonus", "equals your bonus"]]],
+    ["neither is made up without a rating", { cr: undefined, printedDetails: undefined }, []],
+  ])("%s", async (_name, patch, expected) => {
+    const page = await openPage(gm, { ...guard, ...patch });
+    const rows = labels(page).map(label => [label, valueOf(page, label ?? "")?.textContent]);
+    expect(rows.slice(rows.findIndex(([label]) => label === "Languages"))).toEqual([["Languages", "Common"], ...expected]);
+  });
+});
+
 type Saves = {
   created: DnD5eEntityDetails[];
   updated: Array<{ id: number; data: Partial<DnD5eEntityDetails> }>;

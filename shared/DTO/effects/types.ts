@@ -10,6 +10,8 @@ export interface EffectSource {
 
 export type EffectAnchor = "source" | "target" | { instanceId: number };
 export type EffectTiming = { anchor: EffectAnchor; boundary: "start" | "end" };
+/** When the GM owes a hit from the effect. One rule for the whole effect, without other anchors. */
+export type DamageTiming = { anchor: "source" | "target"; boundary: "start" | "end" };
 export type EffectDuration =
   | { kind: "manual" }
   | (EffectTiming & ({ kind: "nextTurn" } | { kind: "rounds" | "minutes"; count: number }));
@@ -56,12 +58,16 @@ interface EffectDisplay {
 
 export interface EffectPreset extends EffectDisplay, EffectRules {
   sources?: EffectSource[];
+  /** Absent means that nothing reminds the GM of its damage. */
+  damageTiming?: DamageTiming;
   variants?: { key: string; name: string; rules: EffectRules }[];
 }
 
 /** Omitted fields inherit. Empty lists replace, and null clears the reference. */
 export interface EffectOverrides extends Omit<EffectRules, "reference"> {
   reference?: string | null;
+  /** For the whole effect only, never for one recipient. Null switches it off. */
+  damageTiming?: DamageTiming | null;
   suppress?: StandardCondition[];
 }
 
@@ -81,5 +87,7 @@ export interface EffectSnapshot extends EffectDisplay, EffectRules<number | null
   saves: EffectSave<number | null>[];
   conditions: EffectCondition[];
   suppress: StandardCondition[];
+  /** GM only. No view of a player shows it. */
+  damageTiming?: DamageTiming;
   implications: { parent: StandardCondition; child: StandardCondition }[];
 }

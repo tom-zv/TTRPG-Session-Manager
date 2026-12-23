@@ -53,7 +53,7 @@ test("one-template groups show rows through four members and tiles from five, an
 
 test("a range across a folded group skips the hidden members and folding keeps the selected count", async () => {
   const toggle = vi.fn();
-  const targets = { ids: [3, 4], toggle, selected: [3, 4], members: [], draft: undefined, replace: vi.fn(), scope: "s" } as unknown as CombatTargets;
+  const targets = { ids: [3, 4], allows: () => true, toggle, selected: [3, 4], members: [], draft: undefined, replace: vi.fn(), scope: "s" } as unknown as CombatTargets;
   const entities = [member(1, {}, 9), ...guards(6).slice(1).map(e => ({ ...e, instanceId: e.instanceId + 1 })), member(20, {}, 9)];
   const ids = entities.map(e => e.instanceId);
   const { user } = list(entities, { targets, initiativeOrder: ids, canMutate: true }, ids.slice(1, -1));
@@ -67,7 +67,7 @@ test("a range across a folded group skips the hidden members and folding keeps t
 });
 
 test("the current turn, inspection and selection show together on one row", () => {
-  list(guards(3), { currentTurn: 0, selectedEntityId: 1, targets: { ids: [1], toggle: vi.fn(), selected: [1], members: [], draft: undefined } as unknown as CombatTargets });
+  list(guards(3), { currentTurn: 0, selectedEntityId: 1, targets: { ids: [1], allows: () => true, toggle: vi.fn(), selected: [1], members: [], draft: undefined } as unknown as CombatTargets });
   const row = document.querySelector("[data-roster-member='1']")!;
   expect(row.className).toMatch(/active/);
   expect(row.className).toMatch(/selected/);
@@ -123,7 +123,7 @@ function tileBoard(extra: Record<string, unknown> = {}) {
   const begin = vi.fn();
   const mark = vi.fn(async () => true);
   const reread = vi.fn();
-  const targets = { ids: [], selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin, mark, reread,
+  const targets = { ids: [], allows: () => true, selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin, mark, reread,
     version: 4, seen: { version: 4, play: 4 }, scope: "s", ...extra } as unknown as CombatTargets;
   const entities = guards(5);
   const view = list(entities, { targets, canMutate: true }, [1, 2, 3, 4, 5]);
@@ -200,7 +200,7 @@ function drive(entities: DnD5eEntity[], extra: Record<string, unknown> = {}, gro
   const begin = vi.fn();
   const mark = vi.fn(async () => true);
   const reread = vi.fn();
-  const targets = { ids: [], selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin, mark, reread,
+  const targets = { ids: [], allows: () => true, selected: [], members: [], draft: undefined, toggle: vi.fn(), replace: vi.fn(), begin, mark, reread,
     version: 4, seen: { version: 4, play: 4 }, scope: "s", ...extra } as unknown as CombatTargets;
   const transmit = vi.fn(async () => {});
   const bury = vi.fn();

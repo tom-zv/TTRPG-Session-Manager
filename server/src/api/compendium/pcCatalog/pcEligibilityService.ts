@@ -185,6 +185,9 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
     const otherPrinting = request.ids ? undefined : await otherPrintings(connection, campaignId, bound);
     const barred = !!bound && warlockOnly(bound.option, classes);
     const taken = await takenCheck(connection, request);
+    // Each take of a repeatable option picks a different feat (Lessons of the First Ones, XPHB), a repeatable one too.
+    const otherTakes = new Set(bound?.option.metadata.repeatable && definition?.kind === "feat"
+      ? picks.filter(pick => pick.optionId === bound.option.id && pick.owner !== bound.owner).map(pick => pick.targetId) : []);
 
     const page: PcEligibilityPage = { rows: [], total: 0, limit, offset, unmetIds: [], unmetHidden: false };
     for await (const row of eligibilityCandidates(connection, campaignId, query, ids)) {
@@ -207,7 +210,7 @@ export async function eligibleOptions(request: PcEligibilityRequest): Promise<Pc
       if (page.total <= offset || page.rows.length >= limit) continue;
       page.rows.push({ ...summary, parent: row.parent ? projectPcCatalogIdentity(row.parent) : undefined });
       if (unmet) page.unmetIds.push(row.id);
-      if (taken(summary, row.repeatable ?? false)) (page.takenIds ??= []).push(row.id);
+      if (otherTakes.has(row.id) || taken(summary, row.repeatable ?? false)) (page.takenIds ??= []).push(row.id);
     }
     return page;
   });

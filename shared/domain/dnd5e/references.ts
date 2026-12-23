@@ -1,4 +1,5 @@
 import type { PcCatalogKind, PcCatalogOptionIdentity } from "../../DTO/pcCatalog/types.js";
+import type { DnD5eEntitySummary } from "../encounters/dnd5e/entity.js";
 
 /** How many records a rename repair changed, per Compendium family. A record counts once in `total`. */
 export interface RenameResult {
@@ -39,4 +40,31 @@ export interface OptionResolveRequest {
 /** One entry per reference, in order. Null: hidden from this viewer, missing, or several options fit. */
 export interface OptionResolveResult {
   results: Array<{ ref: OptionRef; option: PcCatalogOptionIdentity | null }>;
+}
+
+/** A {@creature} mention: its name, and its source when the text gives one. */
+export interface EntityRef {
+  name: string;
+  source?: string;
+}
+
+export const ENTITY_RESOLVE_LIMIT = 100;
+
+/** POST /api/dnd5e/entities/resolve?campaignId= */
+export interface EntityResolveRequest {
+  refs: EntityRef[];
+}
+
+/** What a mention shows of its creature before the sheet is read. */
+export type EntityIdentity = Pick<DnD5eEntitySummary, "templateId" | "name" | "role" | "creatureType" | "size" | "source"> & {
+  /** GM reads: players of the read's campaign do not see it. */
+  hidden?: true;
+};
+
+/**
+ * One entry per reference, in order. Null: hidden from this viewer, missing, or several creatures of
+ * the campaign fit, also when this viewer sees only one of them. Player characters never fit.
+ */
+export interface EntityResolveResult {
+  results: Array<{ ref: EntityRef; entity: EntityIdentity | null }>;
 }

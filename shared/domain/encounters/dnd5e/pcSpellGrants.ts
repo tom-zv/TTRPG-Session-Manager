@@ -147,7 +147,7 @@ export function pcSpellPool(owner: PcOriginRef, source: PcOrigin, spell: PcSpell
 }
 
 /** An older option's Ki is paid from the Focus Points of a Monk that has those instead. */
-const paysFor = (key: string | undefined, cost: string) => key === cost || (cost === "ki-points" && key === "focus-points");
+export const paysFor = (key: string | undefined, cost: string) => key === cost || (cost === "ki-points" && key === "focus-points");
 
 /** These costs all draw from the acquired class itself. A detached or ambiguous tracker cannot pay. */
 export function pcSpellResourcePool(build: PcBuild, binding: Extract<PcSpellBinding, { kind: "resource" }>) {

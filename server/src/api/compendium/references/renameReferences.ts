@@ -130,6 +130,8 @@ const ENTITY_TEXTS = [
     owner: "sc.entity_id",
   },
 ] as const;
+/** Texts in the entity's own row: gear and the summoning spell are among the printed lines. */
+const ENTITY_JSON_TEXTS = ["legendary_header", "printed_details"] as const;
 const SPELL_TEXTS = ["description", "higher_levels", "casting_trigger"] as const;
 
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
@@ -155,8 +157,8 @@ export async function findCandidates(connection: PoolConnection, record: Renamed
   return {
     entities: await liveEntities(connection, await readIds(connection, [
       ...ENTITY_TEXTS.map(({ from, owner }) => `SELECT ${owner} AS id FROM ${from} WHERE t.description LIKE ?`),
-      `SELECT id FROM dnd5e.entities WHERE ${jsonText("legendary_header")} LIKE ?`,
-    ].join(" UNION "), [...ENTITY_TEXTS.map(() => text), json])),
+      ...ENTITY_JSON_TEXTS.map(column => `SELECT id FROM dnd5e.entities WHERE ${jsonText(column)} LIKE ?`),
+    ].join(" UNION "), [...ENTITY_TEXTS.map(() => text), ...ENTITY_JSON_TEXTS.map(() => json)])),
     items: new Set(await readIds(connection,
       `SELECT id FROM dnd5e.items WHERE deleted_at IS NULL
          AND (${jsonText("details->'$.description'")} LIKE ? OR ${jsonText("details->'$.spells'")} LIKE ?
@@ -216,14 +218,16 @@ async function repairCandidates(
         touched.entities.add(row.owner);
       }
     }
-    const [headers] = await connection.query<Array<RowDataPacket & { id: number; legendary_header: unknown }>>(
-      "SELECT id, legendary_header FROM dnd5e.entities WHERE id IN (?) AND legendary_header IS NOT NULL FOR UPDATE", [[...ids.entities]],
+    const [rows] = await connection.query<Array<RowDataPacket & { id: number } & Record<typeof ENTITY_JSON_TEXTS[number], unknown>>>(
+      `SELECT id, ${ENTITY_JSON_TEXTS.join(", ")} FROM dnd5e.entities WHERE id IN (?) FOR UPDATE`, [[...ids.entities]],
     );
-    for (const { id, legendary_header } of headers) {
-      const header = renameTagsIn(legendary_header, record);
-      if (sameJson(header, legendary_header)) continue;
-      await connection.execute("UPDATE dnd5e.entities SET legendary_header = ? WHERE id = ?", [JSON.stringify(header), id]);
-      touched.entities.add(id);
+    for (const row of rows) {
+      for (const column of ENTITY_JSON_TEXTS) {
+        const next = renameTagsIn(row[column], record);
+        if (sameJson(next, row[column])) continue;
+        await connection.execute(`UPDATE dnd5e.entities SET ${column} = ? WHERE id = ?`, [JSON.stringify(next), row.id]);
+        touched.entities.add(row.id);
+      }
     }
   }
   if (ids.items.size > 0) {

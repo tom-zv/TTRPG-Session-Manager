@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FiX } from "react-icons/fi";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -16,6 +16,44 @@ const ClosePreview = createContext<() => void>(() => {});
 
 /** Inside a preview: closes it, e.g. before following a link out of it. */
 export const useClosePreview = () => useContext(ClosePreview);
+
+const KeepFocus = createContext<() => void>(() => {});
+
+type RetryButtonProps = {
+  /** The last try failed, or the next one runs. */
+  shown: boolean;
+  /** A try runs: the button keeps its focus and ignores presses. */
+  busy: boolean;
+  onRetry: () => void;
+  children: React.ReactNode;
+};
+
+/**
+ * Inside a preview: tries a failed read again. Keep it mounted with `shown` false, so that a focused
+ * button which leaves after an answer hands focus to the preview's close button, not to the page.
+ */
+export const RetryButton: React.FC<RetryButtonProps> = ({ shown, busy, onRetry, children }) => {
+  const keepFocus = useContext(KeepFocus);
+  const focused = useRef(false);
+  useLayoutEffect(() => {
+    if (shown || !focused.current) return;
+    focused.current = false;
+    keepFocus();
+  }, [shown, keepFocus]);
+  if (!shown) return null;
+  return (
+    <button
+      type="button"
+      className={`btn btn-secondary btn-sm ${styles.retry}`}
+      aria-disabled={busy}
+      onFocus={() => { focused.current = true; }}
+      onBlur={() => { focused.current = false; }}
+      onClick={() => { if (!busy) onRetry(); }}
+    >
+      {children}
+    </button>
+  );
+};
 
 type ReferencePreviewProps = {
   /** The popover's accessible name, e.g. the spell's or item's name. */
@@ -61,6 +99,9 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
     clearTimers();
     setMode("closed");
   }, []);
+
+  // A preview shown by hover has no close button; its mention is the nearest place to be.
+  const keepFocus = useCallback(() => (closeButtonRef.current ?? triggerRef.current)?.focus({ preventScroll: true }), []);
 
   const releaseHover = useCallback(() => releaseDismissal.current?.(), []);
   // Closing the popover can uncover the trigger under a resting pointer, which reads as a new hover.
@@ -178,7 +219,7 @@ export const ReferencePreview: React.FC<ReferencePreviewProps> = ({ label, close
                 <FiX aria-hidden="true" />
               </button>
             )}
-            <ClosePreview.Provider value={close}>{preview}</ClosePreview.Provider>
+            <ClosePreview.Provider value={close}><KeepFocus.Provider value={keepFocus}>{preview}</KeepFocus.Provider></ClosePreview.Provider>
           </div>
         </Popover>
       )}

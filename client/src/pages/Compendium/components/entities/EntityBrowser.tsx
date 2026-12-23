@@ -678,9 +678,10 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   );
   // The GM's campaigns and visibility line, worded as for items and spells.
   const scopeLine = summary.gm ? itemScopeLine({ ...summary.gm, hiddenByFamily: false }, campaignName) : null;
+  const provenance = <ProvenanceNote origin={originOf(summary)} source={summary.source} />;
   const notice = (
     <>
-      <ProvenanceNote origin={originOf(summary)} source={summary.source} />
+      {isPc && provenance}
       {scopeLine && <p className={styles.visibility} role="status">{scopeLine}</p>}
       {visibilityNotice(summary.templateId)}
     </>
@@ -709,7 +710,7 @@ const EntityDetail: React.FC<EntityDetailProps> = ({
   // Shown only while the template is eligible; stored items return when it is again.
   const inventory = hasInventory(entity) && <InventorySection entityId={entity.templateId} scope={scope} canEdit />;
   return (
-    <EntitySheet entity={entity} headerAction={headerAction} inParty={partyIds.has(entity.templateId)} notice={notice}>
+    <EntitySheet entity={entity} headerAction={headerAction} inParty={partyIds.has(entity.templateId)} notice={notice} provenance={!isPc && provenance}>
       {inventory}
     </EntitySheet>
   );

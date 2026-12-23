@@ -13,7 +13,7 @@ export function CauseDialog({ board }: { board: Board }) {
 }
 
 function Opened({ board, member, managing }: { board: Board; member: Parameters<typeof StatusDetails>[0]["member"]; managing: NonNullable<Board["managing"]> }) {
-  const { trigger, first } = managing;
+  const { trigger, first, app } = managing;
   const back = useRef<HTMLElement | null>(trigger);
   // The tool the control stood in, which is where the reader still is when the control is gone.
   const [place] = useState(() => trigger.closest<HTMLElement>('[role="region"][tabindex]'));
@@ -25,6 +25,6 @@ function Opened({ board, member, managing }: { board: Board; member: Parameters<
     }, 0);
   };
   return <Dialog isOpen title="Active effects" onClose={close} initialFocusRef={start} returnFocusRef={back} className={styles.dialog}>
-    <StatusDetails board={board} member={member} first={first} start={start} close={close} />
+    <StatusDetails board={board} member={member} first={first} app={app} start={start} close={close} />
   </Dialog>;
 }

@@ -1,6 +1,6 @@
 import {
   BUILT_IN_VOCABULARY,
-  type Dnd5eSource, type SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm, VocabularyTermUpdateInput,
+  type Dnd5eSource, type RuleRef, type RuleResolveResult, type SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm, VocabularyTermUpdateInput,
 } from "shared/DTO/dnd5eLibrary/types.js";
 import { SOURCE_CODE_LIMIT, TERM_CODE_LIMIT, validateLibraryCode } from "shared/DTO/dnd5eLibrary/validation.js";
 import { ConflictError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -157,7 +157,25 @@ async function deleteTerm(kind: VocabularyKind, code: string): Promise<void> {
   });
 }
 
+const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The printing each mention opens: the book it names, else the 2024 one, else the only one stored.
+ * The import already pointed a mention of a left-out book at its reprint.
+ */
+async function resolveRules(refs: RuleRef[]): Promise<RuleResolveResult> {
+  const stored = await model.findRules(refs);
+  return { results: refs.map(ref => {
+    const printings = stored.filter(({ rule }) => rule.kind === ref.kind && sameText(rule.name, ref.name)
+      && (ref.source === undefined || sameText(rule.source, ref.source)));
+    const revised = printings.filter(({ edition }) => edition === "2024");
+    const fits = revised.length > 0 ? revised : printings;
+    return { ref, rule: fits.length === 1 ? fits[0]!.rule : null };
+  }) };
+}
+
 export default {
+  resolveRules,
   listSources: model.listSources, createSource, updateSource, deleteSource,
   listTerms: model.listTerms, createTerm, updateTerm, deleteTerm,
 };

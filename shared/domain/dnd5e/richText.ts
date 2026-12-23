@@ -1,12 +1,15 @@
+import { RULE_KINDS, type RuleKind } from "../../DTO/dnd5eLibrary/types.js";
 import { PC_CATALOG_KINDS, type PcCatalogKind } from "../../DTO/pcCatalog/types.js";
 
 // Text format for spell, item, option and monster descriptions.
 //
 // Inline: plain text plus references:
 //   {@spell Name}, {@spell Name|SRC} or {@spell Name|SRC|display text}
-//   {@item ...}, {@creature ...} and {@condition code} in the same form
+//   {@item ...}, {@creature ...} and {@condition code} in the same form; the 5etools import writes the
+//   creatures and conditions it links with their book
 //   {@option Name|SRC|kind|display text}, where the kind is a PcCatalogKind (or left out)
-// Other {@tag}s, and an {@option} with an unknown kind, read as their display text.
+//   {@rule Name|SRC|kind|display text}, where the kind is a RuleKind; the 5etools import writes it
+// Other {@tag}s, and an {@option} or {@rule} with an unknown kind, read as their display text.
 // Blocks (spell descriptions): blocks are separated by a blank line.
 //   **Lead-in.** Rest of the paragraph.
 //   - list item            (every line of the block starts with "- ")
@@ -27,7 +30,9 @@ export type InlineToken =
   | ({ type: "creature" } & Reference)
   /** The name is a code of the `condition` vocabulary. */
   | ({ type: "condition" } & Reference)
-  | ({ type: "option"; kind?: PcCatalogKind } & Reference);
+  | ({ type: "option"; kind?: PcCatalogKind } & Reference)
+  /** A printed rule (dnd5e.rules_glossary). Conditions have their own tag. */
+  | ({ type: "rule"; kind: RuleKind } & Reference);
 
 export type ReferenceToken = Exclude<InlineToken, { type: "text" }>;
 
@@ -42,7 +47,7 @@ export type RichTextBlock =
   | { type: "table"; caption?: string; header: string[]; rows: string[][] };
 
 // Tags the renderer turns into components. Others render as their display text.
-const KEPT_TAGS = new Set<ReferenceToken["type"]>(["spell", "item", "creature", "condition", "option"]);
+const KEPT_TAGS = new Set<ReferenceToken["type"]>(["spell", "item", "creature", "condition", "option", "rule"]);
 const isKeptTag = (tag: string): tag is ReferenceToken["type"] => KEPT_TAGS.has(tag as ReferenceToken["type"]);
 const TAG_PATTERN = /\{@(\w+)(?: ([^{}]*))?\}/g;
 
@@ -63,7 +68,8 @@ export function parseInlineTags(text: string): InlineToken[] {
     const tag = match[1].toLowerCase();
     const [first = "", second = "", third = "", fourth = ""] = (match[2] ?? "").split("|").map(part => part.trim());
     const kind = PC_CATALOG_KINDS.find(known => known === third);
-    const display = tag === "option" ? fourth : third;
+    const ruleKind = RULE_KINDS.find(known => known === third);
+    const display = tag === "option" || tag === "rule" ? fourth : third;
     const reference = {
       name: first,
       ...(second ? { source: second } : {}),
@@ -71,10 +77,12 @@ export function parseInlineTags(text: string): InlineToken[] {
     };
     if (tag === "option" && first && (kind || !third)) {
       tokens.push({ type: "option", ...reference, ...(kind ? { kind } : {}) });
-    } else if (isKeptTag(tag) && tag !== "option" && first) {
+    } else if (tag === "rule" && first && ruleKind) {
+      tokens.push({ type: "rule", ...reference, kind: ruleKind });
+    } else if (isKeptTag(tag) && tag !== "option" && tag !== "rule" && first) {
       tokens.push({ type: tag, ...reference });
     } else {
-      pushText(third || first);
+      pushText(tag === "rule" ? fourth || first : third || first);
     }
   }
   pushText(text.slice(last));
@@ -83,7 +91,7 @@ export function parseInlineTags(text: string): InlineToken[] {
 
 /** The tag that parses back to `token`. */
 export function formatReferenceTag(token: ReferenceToken): string {
-  const parts = [token.name, token.source, ...(token.type === "option" ? [token.kind] : []), token.display];
+  const parts = [token.name, token.source, ...(token.type === "option" || token.type === "rule" ? [token.kind] : []), token.display];
   while (!parts.at(-1)) parts.pop();
   return `{@${token.type} ${parts.map(part => part ?? "").join("|")}}`;
 }
@@ -96,6 +104,34 @@ export const inlineTokenText = (token: InlineToken): string =>
 
 // Plain text for search or any display that cannot render links.
 export const stripInlineTags = (text: string): string => parseInlineTags(text).map(inlineTokenText).join("");
+
+const IMPORTED_MENTION = /\{@(?:rule|condition|creature) [^{}]*\}/gi;
+
+/** Whether a mention is one the import wrote: a rule, or a condition that names its book. */
+export const isImportedRule = (token: InlineToken): boolean =>
+  token.type === "rule" || (token.type === "condition" && token.source !== undefined);
+
+interface AsWords {
+  /** Whether creature mentions are read as words too. A hand-written one looks like an imported one. */
+  creatures?: boolean;
+  /** Learns of each mention written out, by its place in the given text. */
+  onWords?: (at: number, tagLength: number, wordsLength: number) => void;
+}
+
+/**
+ * The text with the rule, condition and creature mentions an import wrote as the words they show; every
+ * other tag stays. For readers of a sentence, which would otherwise stop at the mention, and for hosts
+ * that do not link them.
+ */
+export function importedAsWords(text: string, { creatures = true, onWords }: AsWords = {}): string {
+  return text.replace(IMPORTED_MENTION, (tag, at: number) => {
+    const [token] = parseInlineTags(tag);
+    if (!token || !(isImportedRule(token) || (creatures && token.type === "creature"))) return tag;
+    const words = inlineTokenText(token);
+    onWords?.(at, tag.length, words.length);
+    return words;
+  });
+}
 
 export function parseRichTextBlocks(text: string): RichTextBlock[] {
   return text

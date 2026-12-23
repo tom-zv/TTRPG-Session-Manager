@@ -5,6 +5,8 @@
 // is prepared by `prepareReversalDouble` from the actions this journal has recorded.
 import fc from "fast-check";
 import { STEP_KINDS, PRESETS, resolveStep, type Step } from "shared/domain/encounters/dnd5e/combat/testing/arbitraries.js";
+import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
@@ -18,6 +20,7 @@ import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 import { combatProfile, encounterEntity, encounterRequest, encounterState, encounterUser } from "../../../../tests/fixtures/encounters.js";
 import { RecordingEncounterEngine } from "../../../../tests/support/encounterEngine.js";
+import { prepareDamageRequest } from "./damageRequest.js";
 import type { DnD5eRequestExecutor } from "./dnd5eRequestExecutor.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import type { ActionRecord, NewAction } from "./history/actionRecord.js";
@@ -55,11 +58,16 @@ export interface Tally {
   resolved: number;
   buriedTimedSource: number;
   initiativeWhileSourceDead: number;
+  /** Turns that asked for damage, and those of them that passed at a dead source's former position. */
+  damageDue: number;
+  formerDue: number;
+  /** Hits that answered such a turn for some of its recipients and left others owed. */
+  partlySettled: number;
   /** Turns that began at the second position of the member who has one. */
   extraTurns: number;
 }
 export const newTally = (): Tally => ({ accepted: {}, refused: {}, corrections: {}, correctionRefusals: {},
-  pendingReached: 0, resolved: 0, buriedTimedSource: 0, initiativeWhileSourceDead: 0, extraTurns: 0 });
+  pendingReached: 0, resolved: 0, buriedTimedSource: 0, initiativeWhileSourceDead: 0, damageDue: 0, formerDue: 0, partlySettled: 0, extraTurns: 0 });
 const bump = (counts: Record<string, number>, key: string) => { counts[key] = (counts[key] ?? 0) + 1; };
 
 /** Every kind of move must have been accepted at least once, and the linked cases reached. */
@@ -70,6 +78,8 @@ export function reachFailures(tally: Tally, kinds: readonly string[] = STEP_KIND
   }
   if (!tally.pendingReached) failures.push("no queued save was ever pending");
   if (!tally.resolved) failures.push("no queued save was ever resolved");
+  if (!tally.damageDue || !tally.formerDue) failures.push("no turn ever asked for damage, or none of a dead source");
+  if (!tally.partlySettled) failures.push("no hit ever answered a turn for only some of its recipients");
   if (!tally.buriedTimedSource) failures.push("no timed effect was ever left with a buried source and a surviving recipient");
   return failures;
 }
@@ -129,6 +139,14 @@ class JournalEngine extends RecordingEncounterEngine {
     if (!executor || !transaction) throw new Error("Missing request executor");
     executor.transaction = transaction;
     executor.canUseTemplates = async () => true;
+    executor.campaign = { id: 1, active: true };
+    // The stat blocks are in the database. Whether the hit still answers its turn is the executor's own check.
+    executor.prepareDamage = async (_db, _state, _viewer, _campaign, request) => {
+      const { encounterId, runId, source, recipients } = request;
+      const prepared = prepareDamageRequest(request, { encounterId, runId, source, recipients: [...recipients] });
+      if (!prepared) throw new Error("Refused hit");
+      return prepared;
+    };
     executor.preparePcAuthority = async () => authority;
     executor.actionStore = {
       ensureRun: async encounterId => ({ encounterId, runId: RUN_ID }),
@@ -257,6 +275,8 @@ export async function play(steps: Step[], options: PlayOptions = {}): Promise<Pl
 
   function note(before: DnD5eEncounterState, operation: EncounterOperation, after: DnD5eEncounterState) {
     if (after.effects?.pending.length) tally.pendingReached++;
+    if (after.effects?.dueDamage) tally.damageDue++;
+    if (after.effects?.dueDamage?.some(due => due.former)) tally.formerDue++;
     if (operation.appliedEvents[0]?.type === "nextTurn" && currentSlot(rosterState(after))?.id === "extra:0") tally.extraTurns++;
     if (operation.appliedEvents.some(event => event.type === "effectChange" &&
         (event.values.kind === "resolution" || (event.values.kind === "turn" && event.values.results.length)))) tally.resolved++;
@@ -334,6 +354,48 @@ export async function play(steps: Step[], options: PlayOptions = {}): Promise<Pl
     return true;
   }
 
+  // Damage that falls due: when nothing is owed, apply an effect that asks for it and play on until it does.
+  async function settle(planned: Step, hit: boolean) {
+    const owed = () => {
+      const state = engine.snapshot();
+      return (state.effects?.dueDamage ?? []).flatMap(({ id, applicationId }) => {
+        const found = linkedDamage(state.effects, state, { applicationId, dueId: id });
+        return found?.open.length ? [{ id, found }] : [];
+      });
+    };
+    if (!owed().length) {
+      const members = inPlay();
+      const source = members[planned.pick % members.length];
+      const targets = members.filter(row => row !== source).slice(0, 2).map(row => ({ instanceId: row.instanceId }));
+      if (!targets.length || !await send("applyEffect", [{ type: "effect", values: { type: "apply", source: source.instanceId, targets,
+        preset: { name: "Burning", damageTiming: { anchor: "source", boundary: "end" } } } }], engine.snapshot().version)) return false;
+      for (let turn = 0; turn < 8 && !owed().length; turn++) {
+        if (!await run("nextTurn", step("nextTurn"))) return false;
+      }
+    }
+    const rows = owed();
+    const row = rows[planned.pick2 % (rows.length || 1)];
+    if (!row) return false;
+    const { app, open } = row.found;
+    if (!hit) {
+      return send("noDamage", [{ type: "effect", values: { type: "noDamage", dueId: row.id,
+        recipientIds: open.slice(0, planned.flag ? 1 : undefined).map(({ id }) => id) } }]);
+    }
+    const member = (instanceId: number) => ({ instanceId,
+      templateId: engine.snapshot().entityStates.find(entry => entry.instanceId === instanceId)!.templateId });
+    const values: DamageRequest = {
+      encounterId: engine.snapshot().id, runId: RUN_ID, link: { applicationId: app.id, dueId: row.id },
+      ...(typeof app.source === "number" ? { source: member(app.source), actionSource: { kind: "combatant", instanceId: app.source } }
+        : { source: null, actionSource: { kind: "unknown" } }),
+      mode: "rolled", expression: String(planned.amount + 1), portions: [{ amount: planned.amount + 1, damageType: null }],
+      recipients: open.map(({ instanceId }, index) => ({ recipient: member(instanceId),
+        share: index && planned.flag ? "zero" : "full", facts: { targetId: instanceId, status: "known", defenses: [] } })),
+    };
+    const ok = await send("linkedHit", [{ type: "reviewDamage", values }]);
+    if (ok && open.length > 1 && planned.flag) tally.partlySettled++;
+    return ok;
+  }
+
   // A step that has nothing to act on first builds what it needs, through the same requests.
   async function concentrate(planned: Step) {
     const members = inPlay();
@@ -357,6 +419,8 @@ export async function play(steps: Step[], options: PlayOptions = {}): Promise<Pl
       case "undo": case "redo": case "rewind": await correct(planned); break;
       case "saveMacro": await saveMacro(planned); break;
       case "sourceMacro": await sourceMacro(planned); break;
+      case "linkedHit": await settle(planned, true); break;
+      case "noDamage": await settle(planned, false); break;
       default: await run(planned.kind, planned);
     }
   }

@@ -486,6 +486,37 @@ describe("campaign statistics", () => {
     expect(campaign.partyStats).toMatchObject([{ entityId: aria.templateId, damageDealt: 14 }]);
   });
 
+  test("the role someone had before a credit correction still counts as evidence for both a PC and a disguised creature", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const aria = await createEntity(agent, gm, "Aria", "pc");
+    const mimic = await createEntity(agent, gm, "Mimic", "creature");
+    const id = await createEncounter(gm, campaignId, "Old fight");
+    await setPhase(id, "ended", 1, [
+      encounterEntity(0, { templateId: aria.templateId, displayName: "Stormcaller" }),
+      encounterEntity(1, { templateId: mimic.templateId, displayName: "Crate" }),
+      encounterEntity(2, { templateId: mimic.templateId, displayName: "Barrel" }),
+    ]);
+    const crate = { target_entity_id: mimic.templateId, target_name: "Crate", target_side: null } as const;
+    const rows = await insertAndList([
+      hit(id, campaignId, { source_entity_id: aria.templateId, source_name: "Stormcaller", source_side: null, ...crate, target_role: "pc", effective_amount: 9 }),
+      // Only this credit tells that the crate was a creature, and that Stormcaller was not one.
+      hit(id, campaignId, { ...crate, target_role: "pc", source_instance_id: 1, source_entity_id: mimic.templateId, source_name: "Crate",
+        source_role: "creature", source_side: null, effective_amount: 4 }),
+      // And this one only by who acted, whose credit went to nobody.
+      hit(id, campaignId, { ...crate, target_instance_id: 2, target_name: "Barrel", target_role: "pc", effective_amount: 2, source_kind: "environment",
+        source_instance_id: null, source_entity_id: null, source_name: null, source_role: null, source_side: null,
+        actor: { instanceId: 2, entityId: mimic.templateId, name: "Barrel", role: "creature", side: null } }),
+    ]);
+    await corePool.execute("UPDATE dnd5e.entities SET role = 'pc' WHERE id = ?", [mimic.templateId]);
+    for (const row of rows.slice(0, 2)) await patchEvent(agent, gm, id, row.id, { source: { kind: "environment" } }).expect(200);
+    const log = (await statsOf(agent, player, id).expect(200)).body as EncounterCombatStats;
+    expect(log.recordedPcs).toEqual([0]);
+    expect(combatant(log, "Crate")).toMatchObject({ role: null, entityId: null, damageTaken: 13 });
+    expect(combatant(log, "Barrel")).toMatchObject({ role: null, entityId: null });
+    expect(log.events.map(event => event.sourceKind)).toEqual(["environment", "environment", "environment"]);
+    expect(JSON.stringify(log)).not.toContain("Mimic");
+  });
+
   test("a snapshot from before phases existed counts as running when a round was played", async () => {
     const { agent, gm, player, campaignId } = await setup();
     const legacy = await createEncounter(gm, campaignId, "Legacy fight");

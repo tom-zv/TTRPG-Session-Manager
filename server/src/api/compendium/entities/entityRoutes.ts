@@ -23,6 +23,11 @@ router.post("/batch", entityController.getEntitiesByIds);
 //   (without a campaign, the library), players the visible ones; a player must name a campaign they are in.
 router.get("/summary", entityController.getEntitySummaries);
 
+// POST /entities/resolve?campaignId= - The one entity each of at most 100 references ({ name, source? })
+//   names in that campaign, or null: missing, ambiguous and hidden from a player look the same.
+//   Access as for /summary.
+router.post("/resolve", entityController.resolveEntities);
+
 // GET /entities/mine - The signed-in user's assigned player characters (Compendium "My characters").
 // GET /entities/mine/:id - One of them; a missing, unassigned or non-PC ID is the same 404.
 // Both sit before /:id so "mine" is not read as an ID.

@@ -85,6 +85,12 @@
   color: var(--text-primary);
 }
 
+/* Prose keeps a readable measure; tables take the reader's width and scroll inside their own wrap.
+   While editing, the open source takes the same measure, so focus and blur rewrap nothing. */
+.description :is(p, ul, textarea) {
+  max-width: 70ch;
+}
+
 .section h3 {
   margin: 0 0 0.4rem;
   font-size: var(--fs-sm);

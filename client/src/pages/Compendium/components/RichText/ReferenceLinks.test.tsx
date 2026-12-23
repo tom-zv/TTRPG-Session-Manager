@@ -1,21 +1,25 @@
 import { useRef, useState } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
+import type { RuleDefinition, RuleResolveRequest } from "shared/DTO/dnd5eLibrary/types.js";
 import type { PcCatalogOptionDetail, PcCatalogOptionSummary } from "shared/DTO/pcCatalog/types.js";
-import type { OptionResolveRequest } from "shared/domain/dnd5e/references.js";
-import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { EntityIdentity, EntityResolveRequest, OptionResolveRequest } from "shared/domain/dnd5e/references.js";
 import type { User } from "src/api/types.js";
+import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { ReferenceVisit } from "../../hooks/ReferenceVisit.js";
 import { useItemViewer } from "../../hooks/useItemViewer.js";
 import { SheetEditContext, type SheetEditApi } from "../sheetEditor/SheetEditContext.js";
 import { LiveSourceText } from "../sheetEditor/live/LiveSourceText.js";
 import { OptionPreview } from "../pcSheet/features/OptionLibrary.js";
+import { EntityEntrySections } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCardSections.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { LinkedText } from "./LinkedText.js";
 
 // Mentions of options, creatures and conditions in rich text: what the `{` menu writes, and what a
@@ -28,12 +32,11 @@ const option = (id: number, name: string, patch: Partial<PcCatalogOptionSummary>
   ({ id, kind: "class", name, source: "RUNE", origin: "homebrew", ...patch });
 const runeguard = option(5, "Runeguard");
 
-const owlbear: DnD5eEntitySummary = {
-  templateId: 9, name: "Owlbear", role: "creature", hp: 59, size: "large", featuredNpc: false, source: "MM", imported: true, locallyEdited: false,
-};
+const owlbear: EntityIdentity = { templateId: 9, name: "Owlbear", role: "creature", size: "large", source: "MM" };
 
-/** Answers as the server does for a viewer who may see only these records. */
-function serve({ options = [], creatures = [] }: { options?: PcCatalogOptionSummary[]; creatures?: DnD5eEntitySummary[] }) {
+/** Answers as the server does for a viewer who may see only these records, and keeps which creatures each request asked. */
+function serve({ options = [], creatures = [] }: { options?: PcCatalogOptionSummary[]; creatures?: EntityIdentity[] }) {
+  const asked: string[][] = [];
   const fits = (name: string, wanted: string) => name.toLowerCase() === wanted.trim().toLowerCase();
   server.use(
     http.post("/api/dnd5e/pc-options/resolve", async ({ request }) => {
@@ -51,8 +54,16 @@ function serve({ options = [], creatures = [] }: { options?: PcCatalogOptionSumm
         && { ...found, sections: [{ text: "Carves wards into {@item Shield|PHB|steel}." }], metadata: {}, choices: [], references: [] };
       return detail ? json(detail) : apiError(404, "Option not found");
     }),
-    http.get("/api/dnd5e/entities/summary", () => json({ entities: creatures })),
+    http.post("/api/dnd5e/entities/resolve", async ({ request }) => {
+      const { refs } = await request.json() as EntityResolveRequest;
+      asked.push(refs.map(ref => [ref.name, ref.source].filter(Boolean).join("|")));
+      return json({ results: refs.map(ref => {
+        const fitting = creatures.filter(entry => fits(entry.name, ref.name) && (!ref.source || fits(entry.source, ref.source)));
+        return { ref: { ...ref }, entity: fitting.length === 1 ? { ...fitting[0] } : null };
+      }) });
+    }),
   );
+  return asked;
 }
 
 const render = (ui: React.ReactElement, user: User) => renderWithProviders(ui, { user, campaigns: [testCampaign()], route: "/notes" });
@@ -127,12 +138,240 @@ describe("Mentions in text", () => {
     expect(screen.queryByRole("button", { name: "Owlbear" })).not.toBeInTheDocument();
   });
 
+  test("a page asks once for all the creatures it names, and never for the list of creatures", async () => {
+    const lists: string[] = [];
+    server.use(http.get("/api/dnd5e/entities/summary", ({ request }) => { lists.push(request.url); return json({ entities: [] }); }));
+    const asked = serve({ creatures: [owlbear] });
+    const text = "Two {@creature Owlbear|MM|owlbears} and an {@creature owlbear|mm|Owlbear}.\n\n| Roll | Beast |\n| --- | --- |\n| 1 | {@creature Bat|MM} |";
+    const page = render(<LinkedText block text={text} />, player);
+    expect(await screen.findByRole("button", { name: "owlbears" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Owlbear" })).toBeVisible();
+    expect(asked).toEqual([["Bat|MM", "owlbear|mm"]]);
+    page.unmount();
+
+    render(<LinkedText block text="No creature here, only {@condition prone}." />, player);
+    expect(await screen.findByRole("button", { name: "prone" })).toBeVisible();
+    expect(asked).toHaveLength(1);
+    expect(lists).toEqual([]);
+  });
+
+  test("on a new visit a creature is words until the fresh answer, and a link no more once hidden", async () => {
+    const text = <LinkedText text="An {@creature Owlbear|MM}." />;
+    serve({ creatures: [owlbear] });
+    const page = render(<ReferenceVisit value="first">{text}</ReferenceVisit>, player);
+    expect(await screen.findByRole("button", { name: "Owlbear" })).toBeVisible();
+
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    server.use(http.post("/api/dnd5e/entities/resolve", async ({ request }) => {
+      const { refs } = await request.json() as EntityResolveRequest;
+      await answered;
+      return json({ results: refs.map(ref => ({ ref: { ...ref }, entity: null })) });
+    }));
+    page.rerender(<ReferenceVisit value="second">{text}</ReferenceVisit>);
+    expect(screen.queryByRole("button", { name: "Owlbear" })).not.toBeInTheDocument();
+    await act(async () => { answer(); await answered; });
+    expect(page.container).toHaveTextContent("An Owlbear.");
+    expect(screen.queryByRole("button", { name: "Owlbear" })).not.toBeInTheDocument();
+  });
+
+  test("an answer that arrives after a campaign switch links nothing", async () => {
+    const kobold: EntityIdentity = { ...owlbear, templateId: 10, name: "Kobold" };
+    const answers = new Map<string | null, (visible: EntityIdentity[]) => void>();
+    server.use(http.post("/api/dnd5e/entities/resolve", async ({ request }) => {
+      const { refs } = await request.json() as EntityResolveRequest;
+      const visible = await new Promise<EntityIdentity[]>(resolve => {
+        answers.set(new URL(request.url).searchParams.get("campaignId"), resolve);
+      });
+      return json({ results: refs.map(ref => ({ ref: { ...ref }, entity: visible.find(entry => entry.name === ref.name) ?? null })) });
+    }));
+    const text = <LinkedText text="An {@creature Owlbear|MM} and a {@creature Kobold|MM}." />;
+    const Switcher = () => {
+      const { select } = useCampaignSelection();
+      return <>{text}<button type="button" onClick={() => select(7)}>To Ashes</button><button type="button" onClick={() => select(8)}>To Brine</button></>;
+    };
+    const user = userEvent.setup();
+    renderWithProviders(<Switcher />, { user: player, campaigns: [testCampaign({ id: 7, name: "Ashes" }), testCampaign({ id: 8, name: "Brine" })], route: "/notes" });
+    await user.click(await screen.findByRole("button", { name: "To Ashes" }));
+    await waitFor(() => expect([...answers.keys()]).toEqual(["7"]));
+    await user.click(screen.getByRole("button", { name: "To Brine" }));
+    await waitFor(() => expect([...answers.keys()]).toEqual(["7", "8"]));
+    // Ashes answers first, so its answer has landed when Brine's shows.
+    answers.get("7")!([owlbear, kobold]);
+    answers.get("8")!([kobold]);
+    expect(await screen.findByRole("button", { name: "Kobold" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Owlbear" })).not.toBeInTheDocument();
+  });
+
+  test("Retry keeps the focus of a creature preview, also when it fails again, and leaves it to Close", async () => {
+    const user = userEvent.setup();
+    serve({ creatures: [owlbear] });
+    const reads: Array<(answer: ReturnType<typeof json>) => void> = [];
+    server.use(http.get("/api/dnd5e/entities/9", () => apiError(503, "Creatures are away")));
+    render(<LinkedText text="An {@creature Owlbear|MM}." />, player);
+    (await screen.findByRole("button", { name: "Owlbear" })).focus();
+    await user.keyboard("{Enter}");
+    const retry = await screen.findByRole("button", { name: "Retry creature" });
+    retry.focus();
+    server.use(http.get("/api/dnd5e/entities/9", () => new Promise<ReturnType<typeof json>>(resolve => { reads.push(resolve); })));
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(reads).toHaveLength(1));
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Enter}");
+    expect(reads).toHaveLength(1);
+    reads[0]!(apiError(503, "Still away"));
+    expect(await screen.findByText("Still away")).toBeVisible();
+    expect(retry).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(reads).toHaveLength(2));
+    reads[1]!(json({ entity: {
+      ...owlbear, createdAt: "", imported: true, locallyEdited: false, ac: 13, hp: 59, speeds: { walk: 40 }, alignment: "unaligned",
+      abilityScores: { str: 20, dex: 12, con: 17, int: 3, wis: 12, cha: 7 },
+    } }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry creature" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Close creature preview" })).toHaveFocus();
+  });
+
   test("a condition opens its reminder", async () => {
     const user = userEvent.setup();
     render(<p><LinkedText text="The target is {@condition prone}." /></p>, player);
     await user.click(await screen.findByRole("button", { name: "prone" }));
     expect(await screen.findByRole("dialog", { name: "Prone" })).toHaveTextContent(/crawl/);
   });
+});
+
+const dodge: RuleDefinition = {
+  kind: "action", name: "Dodge", source: "XPHB", detail: "1 action", page: 366, body: "Attackers have Disadvantage.\n\n- See {@spell Light|XPHB}.",
+};
+const prone: RuleDefinition = { kind: "condition", name: "Prone", source: "XPHB", page: 373, body: "Your only movement options are crawling." };
+
+/** Answers as the server does with these rules stored, and keeps what each request asked. */
+function serveRules(rules: RuleDefinition[]) {
+  const asked: string[][] = [];
+  server.use(http.post("/api/dnd5e/rules/resolve", async ({ request }) => {
+    const { refs } = await request.json() as RuleResolveRequest;
+    asked.push(refs.map(ref => [ref.kind, ref.name, ref.source].join("|")));
+    return json({ results: refs.map(ref => ({
+      ref, rule: rules.find(rule => rule.kind === ref.kind && rule.name.toLowerCase() === ref.name.toLowerCase()) ?? null,
+    })) });
+  }));
+  return asked;
+}
+
+describe("Printed rules", () => {
+  test("one request serves every mention, and a tap opens the whole rule with its book and page", async () => {
+    const user = userEvent.setup();
+    const asked = serveRules([dodge, prone]);
+    render(<LinkedText block text={"Take the {@rule Dodge|XPHB|action} action; {@rule dodge|XPHB|action|dodging} helps.\n\n| a |\n| {@condition prone|XPHB|Prone} |"} />, player);
+
+    await user.pointer({ keys: "[TouchA]", target: await screen.findByRole("button", { name: "dodging" }) });
+    const preview = within(await screen.findByRole("dialog", { name: "Dodge" }));
+    expect(preview.getByText("Action (1 action)")).toBeVisible();
+    expect(preview.getByText("XPHB, page 366")).toBeVisible();
+    expect(preview.getByRole("listitem")).toHaveTextContent("See Light.");
+    expect(preview.getAllByRole("button")).toHaveLength(1); // its close button: no mention nests
+    expect(preview.queryByRole("link")).not.toBeInTheDocument();
+    expect(asked).toEqual([["action|dodge|XPHB", "condition|prone|XPHB"]]);
+
+    await user.click(screen.getByRole("button", { name: "Prone" }));
+    const condition = await screen.findByRole("dialog", { name: "Prone" });
+    expect(condition).toHaveTextContent("Your only movement options are crawling.");
+    expect(condition).toHaveTextContent("XPHB, page 373");
+  });
+
+  test("Escape returns focus to the mention", async () => {
+    const user = userEvent.setup();
+    serveRules([dodge]);
+    render(<LinkedText text="Take {@rule Dodge|XPHB|action}." />, player);
+    const mention = await screen.findByRole("button", { name: "Dodge" });
+    mention.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("button", { name: "Close rule preview" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(mention).toHaveFocus();
+  });
+
+  test("without a stored rule a condition keeps its reminder and any other mention is its words, for a GM too", async () => {
+    const user = userEvent.setup();
+    const asked = serveRules([]);
+    const { container } = render(<p><LinkedText text="{@rule Dodge|XPHB|action|Dodges} while {@condition prone|XPHB|Prone}." /></p>, gm);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await user.click(await screen.findByRole("button", { name: "Prone" }));
+    expect(await screen.findByRole("dialog", { name: "Prone" })).toHaveTextContent(/crawl/);
+    expect(screen.queryByRole("button", { name: "Dodges" })).not.toBeInTheDocument();
+    expect(container.querySelector("[title]")).toBeNull();
+  });
+
+  test("a failed lookup says so in the preview, and Retry loads the rule", async () => {
+    const user = userEvent.setup();
+    server.use(http.post("/api/dnd5e/rules/resolve", () => apiError(503, "Rules are away")));
+    render(<LinkedText text="{@rule Dodge|XPHB|action} or {@condition prone|XPHB}" />, player);
+    await user.click(await screen.findByRole("button", { name: "Dodge" }, { timeout: 4000 }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Rules are away");
+    // The preview stays open while a slow second try runs.
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    server.use(http.post("/api/dnd5e/rules/resolve", async () => {
+      await answered;
+      return json({ results: [dodge, prone].map(rule => ({ ref: { kind: rule.kind, name: rule.name, source: rule.source }, rule })) });
+    }));
+    await user.click(screen.getByRole("button", { name: "Retry rule" }));
+    const preview = within(screen.getByRole("dialog", { name: "Dodge" }));
+    expect(await preview.findByText("Loading…")).toBeVisible();
+    const retry = preview.getByRole("button", { name: "Retry rule" });
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toHaveFocus();
+    answer();
+    expect(await screen.findByText("Attackers have Disadvantage.")).toBeVisible();
+    expect(preview.getByRole("button", { name: "Close rule preview" })).toHaveFocus();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a creature card links the rules an import marked only where its host asks", async () => {
+    const asked = serveRules([dodge]);
+    const entity = {
+      templateId: 9, name: "Owlbear", role: "creature", traits: [], abilityScores: {},
+      actions: [{ name: "Guard", actionType: "action", description: "Takes the {@rule Dodge|XPHB|action|dodge} action, or is {@condition prone|XPHB|Prone} or {@condition stunned}." }],
+    } as unknown as DnD5eEntityDetails;
+    const card = render(<EntityEntrySections entity={entity} />, player);
+    // A condition someone wrote by hand opens its reminder there, as before.
+    expect(await screen.findByRole("button", { name: "stunned" })).toBeVisible();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(card.container).toHaveTextContent("Takes the dodge action, or is Prone or stunned.");
+    expect(asked).toEqual([]);
+    card.unmount();
+
+    render(<EntityEntrySections entity={entity} ruleLinks />, player);
+    expect(await screen.findByRole("button", { name: "dodge" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Prone" })).toBeVisible();
+  });
+});
+
+test("an imported creature card prints the creatures it names as words, a hand-written one links them", async () => {
+  const asked = serve({ creatures: [owlbear, { ...owlbear, templateId: 11, name: "Kobold" }] });
+  const card = (origin: DnD5eEntityDetails["origin"]) => ({
+    templateId: 10, name: "Wild Hunt", role: "creature", origin, traits: [], abilityScores: {},
+    legendaryHeader: ["With its {@creature Owlbear|MM|owlbears}."],
+    actions: [{ name: "Call", actionType: "action", description: "Calls {@creature Owlbear|MM|two owlbears}." }],
+  }) as unknown as DnD5eEntityDetails;
+  const imported = render(<><EntityEntrySections entity={card("imported")} /><LinkedText text="A {@creature Kobold|MM}." /></>, player);
+  expect(imported.container).toHaveTextContent("Calls two owlbears.");
+  // The text beside the card has its answer, and the card asked for nothing.
+  expect(await screen.findByRole("button", { name: "Kobold" })).toBeVisible();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(asked).toEqual([["Kobold|MM"]]);
+  imported.unmount();
+
+  const page = render(<EntityEntrySections entity={card("imported")} ruleLinks />, player);
+  expect(await screen.findByRole("button", { name: "two owlbears" })).toBeVisible();
+  page.unmount();
+
+  render(<EntityEntrySections entity={card("homebrew")} />, player);
+  expect(await screen.findByRole("button", { name: "two owlbears" })).toBeVisible();
 });
 
 type Draft = { text: string };

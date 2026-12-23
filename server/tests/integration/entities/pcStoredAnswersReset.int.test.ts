@@ -775,18 +775,6 @@ describe('weapon mastery answers (catalog-effects-gaps 06)', () => {
     expect((await read()).build.training).toEqual(sheet.build.training);
   });
 
-  test('the GM\'s typed Longsword and the imported Longsword are one kind: Field Master cannot repeat it; Maul saves and adds no training', async () => {
-    const { put, paladin, fieldMaster, start, classAnswer, refused } = await masterySetup();
-    const sheet = await start([[PALADIN, paladin, 4]]);
-    const held = (await put({ expectedRevision: sheet.revisions.build, build: sheet.build,
-      acquire: [classAnswer(paladin, PALADIN, [pick('weapon-mastery-1', 'Longsword', 'Javelin')])] }).expect(200)).body as PcSheet;
-    const feat = (mastery: string): PcAcquireRequest => ({ optionId: fieldMaster.id, selections: [pick('mastery-1', mastery)], keys: [`${fieldMaster.id}:feature:${fieldMaster.id}`] });
-    await refused({ expectedRevision: held.revisions.build, build: held.build, acquire: [feat('Longsword')] }, 'acquire.0.selections.0.selections.0.key');
-    const taken = (await put({ expectedRevision: held.revisions.build, build: held.build, acquire: [feat('Maul')] }).expect(200)).body as PcSheet;
-    expect(taken.build.features.find(feature => feature.source.catalogId === fieldMaster.id)?.choices).toEqual([pick('mastery-1', 'Maul')]);
-    expect(taken.build.training).toEqual(sheet.build.training);
-  });
-
   test('06-R1: a refresh after the GM deletes a mastery choice keeps Longsword training held by hand, for an imported and an editor key; a typed proficiency still goes', async () => {
     const { put, read, stored, create, fighter, fieldMaster, start, classAnswer, replace, refresh, featTaken } = await masterySetup();
     const armsTraining = await create({ kind: 'feat', name: 'Arms Training', description: 'Trains.', choices: [

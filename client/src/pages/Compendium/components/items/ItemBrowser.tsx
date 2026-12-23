@@ -607,12 +607,8 @@ const ItemDetail: React.FC<ItemDetailProps> = ({ mutationScope, selectedId, onSe
       viewer={viewer}
       onSelect={onSelect}
       headerAction={actions ? <ActionMenu label={`Actions for ${item.name}`} items={menuItems} /> : undefined}
-      notice={(
-        <>
-          <ProvenanceNote origin={item.origin} source={item.source} />
-          {visibilityNotice?.(item)}
-        </>
-      )}
+      notice={visibilityNotice?.(item)}
+      provenance={<ProvenanceNote origin={item.origin} source={item.source} />}
       footer={actions ? <ItemUsagePanel viewer={viewer} itemId={item.id} /> : undefined}
     />
   );

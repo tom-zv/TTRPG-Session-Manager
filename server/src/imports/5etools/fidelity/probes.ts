@@ -3,7 +3,8 @@
  * value a faithful conversion gives it, so the intended answer never comes from converter output.
  * Long values are stored as hashes: a phrase is `<words>.<hash>`, a short value `#<hash>`.
  */
-import { parseInlineTags, parseRichTextBlocks, stripInlineTags, type RichTextBlock } from "shared/domain/dnd5e/richText.js";
+import { parseInlineTags, parseRichTextBlocks, stripInlineTags, type InlineToken, type RichTextBlock } from "shared/domain/dnd5e/richText.js";
+import { RULE_TAGS } from "../convert/rules-converter.js";
 import { xpForCr } from "shared/domain/encounters/dnd5e/combat/budgetRules.js";
 import { asRecord, records, str, type Json, type Kind } from "./corpus.js";
 
@@ -112,6 +113,9 @@ function occurrences(subject: View, fragments: string): number {
 const hasPhrase = (text: string, fragment: string) => phrases({ words: words(text), windows: new Map() } as unknown as View, fragment);
 const DEFAULT_SOURCES: Record<string, string> = { item: "dmg", creature: "mm" };
 export const effectiveSource = (tag: string, written: unknown): string => String(written || DEFAULT_SOURCES[tag] || "phb").toLowerCase();
+/** Whether a stored reference is what upstream writes as this tag: a rule is stored with its kind. */
+const writtenAs = (token: InlineToken, tag: string): token is Exclude<InlineToken, { type: "text" }> =>
+  token.type === "rule" ? (RULE_TAGS[tag] ?? (tag === "quickref" ? "term" : undefined)) === token.kind : token.type === tag;
 const textBlocks = (subject: View): RichTextBlock[] => subject.parsed ??= subject.blocks.flatMap(block => block.split("\n\n").flatMap(parseRichTextBlocks));
 const tables = (subject: View) => textBlocks(subject).flatMap(block => block.type === "table" ? [block] : []);
 const cells = (row: readonly string[]) => hash(row.map(norm).join("|"));
@@ -134,7 +138,7 @@ const show = (value: unknown): string => value === undefined || value === null |
 const modifier = (score: number) => Math.floor((score - 10) / 2);
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
 /** The line the reader shows in place of a stat's number, where the book prints more than the number. */
-const printedLine = (out: Json, stat: string) => str(asRecord(out.printed_details)[stat]);
+const printedLine = (out: Json, stat: string) => stripInlineTags(str(asRecord(out.printed_details)[stat]));
 /** One mode of a printed speed line, without its name and unit: "Fly 30 ft. (hover)" is "30 hover". */
 function printedSpeed(line: string, mode: string): string {
   const modeOf = (part: string) => /^(?:[A-Z][a-z]+ or )?[A-Z][a-z]+(?= )/.exec(part)?.[0].toLowerCase() ?? "walk";
@@ -271,10 +275,12 @@ export function evaluate(subject: View, probe: string): string {
     const printed = (written: unknown) => effectiveSource(tag, written);
     const wanted = printed(source);
     const tokens = subject.blocks.flatMap(parseInlineTags);
-    const named = tokens.flatMap(token => token.type !== "text" && token.type === tag && phrase(token.name) === name ? [printed(token.source)] : []);
+    const named = tokens.flatMap(token => writtenAs(token, tag) && phrase(token.name) === name
+      // The quick reference is no book: its label opens the glossary entry of that name.
+      ? [tag === "quickref" ? wanted : printed(token.source)] : []);
     // A reference moved off a left-out record still stands for that printing.
     for (const token of tokens) {
-      if (token.type === "text" || token.type !== tag || !subject.predecessors) continue;
+      if (!writtenAs(token, tag) || !subject.predecessors) continue;
       for (const old of subject.predecessors(tag, token.name, printed(token.source))) {
         if (phrase(old.name) === name) named.push(old.source);
       }

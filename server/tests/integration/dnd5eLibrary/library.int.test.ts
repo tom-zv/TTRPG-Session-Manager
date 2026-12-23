@@ -1,6 +1,8 @@
-import type { ResultSetHeader } from "mysql2/promise";
-import type { Dnd5eSource, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
+import type { Dnd5eSource, RuleResolveResult, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
 import { expect, test } from "vitest";
+import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { RuleRow } from "src/imports/5etools/convert/rules-converter.js";
+import { import5eToolsRules } from "src/imports/5etools/5eToolsRulesImportService.js";
 import { registerSource } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { dnd5ePool } from "../../../src/db.js";
 import { createGm, createPlayer } from "../../support/factories.js";
@@ -147,4 +149,67 @@ test("the source list counts live records on each source", async () => {
   const sources = (await asToken(http.get(sourcesPath), gm.token).expect(200)).body.sources as Dnd5eSource[];
   expect(sources.find(source => source.code === "TALLYBOOK")?.recordCount).toBe(2);
   expect(sources.find(source => source.code === "XPHB")?.recordCount).toEqual(expect.any(Number));
+});
+
+const glossaryRule = (name: string, source: string, more: Partial<RuleRow> = {}): RuleRow =>
+  ({ kind: "action", name, source, detail: null, page: null, body: `${name} in ${source}.`, ...more });
+
+const storedRules = async () => {
+  const [rows] = await dnd5ePool.query<RowDataPacket[]>(
+    "SELECT kind, name, source, detail, page, body, import_revision FROM dnd5e.rules_glossary ORDER BY kind, name, source");
+  return rows.map(row => ({ ...row }));
+};
+
+test("a rules import holds exactly the rules of its books, once, and fails as a whole", async () => {
+  await dnd5ePool.query("DELETE FROM dnd5e.rules_glossary");
+  const dodge = glossaryRule("Dodge", "XPHB", { detail: "1 action", page: 366 });
+  const first = [dodge, glossaryRule("Prone", "XPHB", { kind: "condition" }), glossaryRule("Dodge", "PHB")];
+  expect(await import5eToolsRules(first, "r1")).toEqual({ inserted: 3, updated: 0, unchanged: 0, removed: 0 });
+  expect(await import5eToolsRules(first, "r1")).toEqual({ inserted: 0, updated: 0, unchanged: 3, removed: 0 });
+
+  // One book: its rules follow the new list, the other book's stay as they are.
+  const second = [{ ...dodge, page: 367 }, glossaryRule("Help", "XPHB")];
+  expect(await import5eToolsRules(second, "r2")).toEqual({ inserted: 1, updated: 1, unchanged: 0, removed: 1 });
+  const after = await storedRules();
+  expect(after).toEqual([
+    { ...glossaryRule("Dodge", "PHB"), import_revision: "r1" },
+    { ...dodge, page: 367, import_revision: "r2" },
+    { ...glossaryRule("Help", "XPHB"), import_revision: "r2" },
+  ]);
+
+  // A row the table refuses undoes the ones written before it.
+  for (const bad of [{ ...dodge, page: 1 }, glossaryRule("Fly", "XPHB", { kind: "spell" as RuleRow["kind"] })]) {
+    await expect(import5eToolsRules([...second, glossaryRule("Hide", "XPHB"), bad], "r3")).rejects.toThrow();
+    expect(await storedRules()).toEqual(after);
+  }
+});
+
+test("a signed-in reader resolves rule mentions in order: the named book, else the 2024 one, else the only one", async () => {
+  const http = createHttpAgent();
+  const player = await createPlayer();
+  const path = "/api/dnd5e/rules/resolve";
+  await dnd5ePool.query("DELETE FROM dnd5e.rules_glossary");
+  await import5eToolsRules([
+    glossaryRule("Dodge", "PHB"), glossaryRule("Dodge", "XPHB", { detail: "1 action", page: 366 }), glossaryRule("Overrun", "DMG"),
+    glossaryRule("Cone [Area of Effect]", "XPHB", { kind: "term" }),
+  ], "r1");
+  await http.post(path).send({ refs: [] }).expect(401);
+
+  const ask = async (refs: unknown) => (await asToken(http.post(path), player.token).send({ refs }).expect(200)).body as RuleResolveResult;
+  const { results } = await ask([
+    { kind: "action", name: " dodge " }, { kind: "action", name: "Dodge", source: "phb" }, { kind: "action", name: "Dodge", source: "MM" },
+    { kind: "action", name: "Overrun" }, { kind: "skill", name: "Dodge" }, { kind: "term", name: "Cone [Area of Effect]", source: "XPHB" },
+  ]);
+  expect(results.map(({ rule }) => rule && `${rule.kind} ${rule.name}|${rule.source}`))
+    .toEqual(["action Dodge|XPHB", "action Dodge|PHB", null, "action Overrun|DMG", null, "term Cone [Area of Effect]|XPHB"]);
+  expect(results[0]).toEqual({
+    ref: { kind: "action", name: "dodge" },
+    rule: { kind: "action", name: "Dodge", source: "XPHB", detail: "1 action", page: 366, body: "Dodge in XPHB." },
+  });
+  expect(await ask([])).toEqual({ results: [] });
+
+  for (const refs of [undefined, "Dodge", [{ kind: "spell", name: "Dodge" }], [{ kind: "action", name: "" }],
+    [{ kind: "action", name: "x".repeat(65) }], Array.from({ length: 101 }, () => ({ kind: "action", name: "Dodge" }))]) {
+    await asToken(http.post(path), player.token).send({ refs }).expect(400);
+  }
 });

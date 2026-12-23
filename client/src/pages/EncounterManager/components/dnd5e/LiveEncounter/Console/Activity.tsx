@@ -15,41 +15,33 @@ export function explainRefusal(refusal: HistoryRefusal, entries: HistoryEntry[])
     case "handoff": return "Cannot cross a character sheet handoff.";
     case "boundary": return "Cannot reverse this change.";
     case "stale": case "mismatch": return "The board changed. Review the latest activity.";
-    // Only the GM is told. A player reads the text below.
-    case "reminder": return "A reminder’s time has passed since. Set it again in Schedule, or press Next Turn.";
     default: return "Correction unavailable.";
   }
 }
 
-export type Review = { entry: HistoryEntry; rewind: boolean };
+export type Review = { entry: HistoryEntry };
 
-export function Activity({ entries, review, isGm, busy, found }: {
+/** The log as a player reads it. */
+export function Activity({ entries, review, busy }: {
   entries: HistoryEntry[];
   review?: (choice: Review) => void;
-  isGm: boolean;
   busy: boolean;
-  /** The version of the action the GM was brought here to see. */
-  found?: number;
 }) {
   if (!entries.length) return <p>No activity yet</p>;
   return entries.map((entry, index) => (
     <Fragment key={entry.operationId}>
       {entries[index - 1]?.round !== entry.round && <h3 className={styles.round}>Round {entry.round}</h3>}
-      <div className={styles.entry} {...(entry.version === found && { "data-found": true, tabIndex: -1 })}>
+      <div className={styles.entry}>
         <span>{describeEntry(entry)}</span>
         <small>{entry.source === "gm" ? "GM" : entry.source}</small>
         {review && entry.correction && (
           <>
             {entry.correction.ok ? (
-              <Button size="sm" disabled={busy} onClick={() => review({ entry, rewind: false })}
+              <Button size="sm" disabled={busy} onClick={() => review({ entry })}
                 aria-label={`${entry.isEffective ? "Undo" : "Redo"} #${entry.version} ${describeEntry(entry)}`}>
                 {entry.isEffective ? "Undo" : "Redo"}
               </Button>
             ) : <small>{explainRefusal(entry.correction, entries)}</small>}
-            {isGm && entry.isEffective && (entry.correction.ok || entry.correction.reason === "dependency") && (
-              <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => review({ entry, rewind: true })}
-                aria-label={`Preview rewind from #${entry.version} ${describeEntry(entry)}`}>Rewind…</Button>
-            )}
           </>
         )}
       </div>

@@ -37,7 +37,7 @@ export interface CombatRestore {
 export type RestoredState = DnD5eEncounterState;
 
 // SQL JSON can reorder object keys and omit optional properties with undefined values.
-function sameValue(left: unknown, right: unknown): boolean {
+export function sameValue(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (!left || !right || typeof left !== "object" || typeof right !== "object" ||
       Array.isArray(left) !== Array.isArray(right)) return false;

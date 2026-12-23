@@ -11,6 +11,7 @@ import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.j
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
+import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { corePool, withTransaction } from "src/db.js";
@@ -120,7 +121,7 @@ test("Activity and GM rewind keep the reviewed amounts, Zero recipient and conce
   if (!rewind.ok) throw new Error(rewind.reason);
   const { summary, affected } = (await page(gm.token)).entries[0];
   expect(rewind.actions).toMatchObject([{ operationId: hit, summary, affected }]);
-  expect(JSON.stringify(rewind)).not.toMatch(/reviewedDamage|expression|settled|outcomes/);
+  expect(JSON.stringify(rewind)).not.toMatch(/reviewedDamage|expression|settled|targetId/);
   await act(visibility("hidden"));
   for (const reader of [player, viewer]) {
     const response = await page(reader.token);
@@ -700,4 +701,154 @@ test("A combatant parked or removed out of sight is named by no read, and what i
   for (const stats of [await encounterStats(player.token), await campaignStats(player.token)]) {
     expect(stats.combatants).toMatchObject([{ name: "Tess", damageTaken: 18 }]);
   }
+});
+
+/** A read that chooses whether undone actions are listed. */
+async function chosen({ history }: Awaited<ReturnType<typeof setup>>, token: string, undone: "hide" | "show", limit = 30, cursor?: HistoryCursor) {
+  const page = (await history(token).query({ undone, limit, ...cursor }).expect(200)).body as EncounterHistory;
+  return { ...page, undone: page.undone! };
+}
+
+function corrector({ page, apply, id }: Awaited<ReturnType<typeof setup>>) {
+  return async (reader: Awaited<ReturnType<typeof createGm>>, operationId: string) => {
+    const entry = (await page(reader.token, 100)).entries.find(row => row.operationId === operationId)!;
+    if (!entry.correction?.ok) throw new Error("Not offered");
+    return apply(id, reader.user, { type: "history", values: entry.correction.preview });
+  };
+}
+
+test("Undone actions leave full pages, are counted, and the newest standing Undo names its Redo", async () => {
+  const table = await setup();
+  const { act, gm, preview, id, apply } = table;
+  const correct = corrector(table);
+  await act(start);
+  const hits = [];
+  for (let i = 0; i < 6; i++) hits.push((await act(damage(1, 1))).operationId);
+  const other = (await act(damage(0, 2))).operationId;
+  await correct(gm, hits[5]);
+  await correct(gm, hits[4]);
+  await correct(gm, other);
+
+  const first = await chosen(table, gm.token, "hide", 2);
+  expect(first.entries.map(row => row.operationId)).toEqual([hits[3], hits[2]]);
+  expect(first.undone).toMatchObject({ count: 3, last: { operationId: other, isEffective: false, correction: {
+    ok: true, preview: { kind: "redo" }, review: false, outcomes: [{ kind: "hp", name: "Tess", before: 30, after: 28 }] } } });
+  const rest = await chosen(table, gm.token, "hide", 2, first.nextCursor!);
+  expect(rest.entries.map(row => row.operationId)).toEqual([hits[1], hits[0]]);
+  const all = await chosen(table, gm.token, "show", 100);
+  expect(all.entries.filter(row => row.reversal)).toHaveLength(3);
+  expect(all.entries.filter(row => !row.isEffective).map(row => row.operationId)).toEqual([other, hits[5], hits[4]]);
+  expect(all.undone.count).toBe(3);
+
+  // Hit 5 was undone last but one, so it is offered only once the newer Undo no longer stands.
+  await correct(gm, other);
+  expect((await chosen(table, gm.token, "hide")).undone.last?.operationId).toBe(hits[4]);
+  const rewind = (await preview(hits[2]).expect(200)).body as RewindPreview;
+  if (!rewind.ok) throw new Error(rewind.reason);
+  expect(rewind).toMatchObject({ review: true, outcomes: [{ kind: "hp", name: "Tess", before: 28, after: 30 }, { kind: "hp", name: "Guard", before: 26, after: 28 }] });
+  await apply(id, gm.user, { type: "history", values: rewind.preview });
+  const { count, last } = (await chosen(table, gm.token, "hide")).undone;
+  expect(count).toBe(5);
+  expect(last).toMatchObject({ operationId: hits[2], correction: { ok: true, review: true, preview: { targets: { length: 3 } } } });
+  const redo = (await preview(hits[2]).query({ kind: "redo" }).expect(200)).body as RewindPreview;
+  if (!redo.ok) throw new Error(redo.reason);
+  expect(redo.actions.map(row => row.operationId)).toEqual([hits[2], hits[3], other]);
+  expect(redo.outcomes.map(({ name, before, after }) => [name, before, after])).toEqual([["Tess", 30, 28], ["Guard", 28, 26]]);
+  await preview(hits[2]).query({ kind: "undo" }).expect(400);
+});
+
+test("The newest Undo is named even when it cannot be redone, never an older one", async () => {
+  const table = await setup();
+  const { act, gm } = table;
+  const correct = corrector(table);
+  await act(start);
+  const free = (await act(damage(0, 2))).operationId;
+  const hit = (await act(damage(1, 2))).operationId;
+  await correct(gm, free);
+  await correct(gm, hit);
+  await act(damage(1, 5));
+  expect((await chosen(table, gm.token, "hide")).undone.last)
+    .toMatchObject({ operationId: hit, correction: { ok: false, reason: "dependency" } });
+});
+
+test("A player reads no consequences, and counts only the undone actions they may see", async () => {
+  const table = await setup();
+  const { id, act, apply, gm, player, combatant, page } = table;
+  const correct = corrector(table);
+  await act(addEntity(await combatant("Mimic", "creature")), hidden(2, true));
+  await act(start);
+  const own = (await apply(id, player.user, damage(1, 2))).operationId;
+  const shown = (await act(damage(0, 1))).operationId;
+  const secret = (await act(damage(2, 3))).operationId;
+  const planned = (await act({ type: "schedule", values: { type: "create", id: 1,
+    plan: { text: "The mimic wakes", round: 4, repeat: false, count: null, side: "start" } } })).operationId;
+  await correct(player, own);
+  for (const operationId of [shown, secret, planned]) await correct(gm, operationId);
+
+  expect((await chosen(table, gm.token, "hide")).undone).toMatchObject({ count: 4, last: { operationId: planned, correction: { review: true } } });
+  const mine = await chosen(table, player.token, "hide");
+  expect(mine.undone).toMatchObject({ count: 2, last: { operationId: shown, correction: null } });
+  expect(mine.entries.map(row => row.operationId)).not.toEqual(expect.arrayContaining([own]));
+  await correct(gm, shown);
+  const after = await chosen(table, player.token, "show");
+  expect(after.undone).toMatchObject({ count: 1, last: { operationId: own, correction: { ok: true, preview: { kind: "redo" } } } });
+  const plain = await page(player.token);
+  expect(plain).not.toHaveProperty("undone");
+  expect(plain.entries).toEqual(after.entries);
+  expect(Object.keys(plain.entries.find(row => row.operationId === own)!.correction!)).toEqual(["ok", "preview"]);
+  expect(JSON.stringify([mine, after, plain])).not.toMatch(/"review"|outcomes|mimic|wakes|restored/i);
+});
+
+test("The GM's rows name the turn on record and who acted off it, and a player's name neither", async () => {
+  const table = await setup();
+  const { id, act, gm, player } = table;
+  await act(start);
+  const engine = await loadEncounterEngine(id);
+  const run = (await actionModel.currentRun(id, corePool))!;
+  const first = engine.snapshot().initiativeOrder[engine.snapshot().currentTurn];
+  const names = ["Tess", "Guard"];
+  const from = (targetId: number, instanceId: number): DnD5eEncounterEvent =>
+    ({ type: "damage", values: { targetId, amount: 1, source: { kind: "combatant", instanceId } } });
+  await act(from(1 - first, first));
+  await act(from(first, 1 - first));
+  const [{ controllerUserIds, controllerRevision }] = await getCombatProfiles([engine.snapshot().entityStates[first].templateId], corePool);
+  await act(turnRequest(engine.snapshot(), run.runId, [{ controllerUserIds, controllerRevision }]));
+  await act(damage(1, 1));
+  const rows = (await chosen(table, gm.token, "hide")).entries.map(({ turn, offTurn }) => ({ turn: turn?.name, offTurn }));
+  expect(rows.slice(0, 4)).toEqual([
+    { turn: names[1 - first], offTurn: undefined }, { turn: names[first], offTurn: undefined },
+    { turn: names[first], offTurn: names[1 - first] }, { turn: names[first], offTurn: undefined },
+  ]);
+  const page = await chosen(table, player.token, "show");
+  expect(page.entries.length).toBeGreaterThan(3);
+  for (const row of page.entries) for (const key of ["turn", "offTurn"]) expect(row).not.toHaveProperty(key);
+});
+
+test("One action is read by its ID with what was entered, by a GM alone and only in the current run", async () => {
+  const table = await reviewedBoard();
+  const { agent, id, act, gm, player, viewer, base, tess, guard, record, board, history } = table;
+  const read = (operationId: string, token = gm.token, target = id) =>
+    asToken(agent.get(`/api/dnd5e/encounters/${target}/history/${operationId}`), token);
+  const command: DamageRequest = { ...base, mode: "resolved", amount: 14, expression: "14", recipients: [tess, guard] };
+  const hit = await record(player.user, command);
+  const heals = await act({ type: "heal", values: { targetId: 0, amount: 3, source: { kind: "combatant", instanceId: 0 } } },
+    { type: "heal", values: { targetId: 1, amount: 3, source: { kind: "environment" } } });
+  const mixed = await act(damage(0, 1), { type: "setReactionUsed", values: { targetId: 0, used: true } });
+  expect((await read(hit).expect(200)).body).toMatchObject({
+    runId: base.runId, version: mixed.version, lastReversalId: null, entry: { operationId: hit, isEffective: true },
+    input: { type: "damage", request: command },
+  });
+  expect((await read(heals.operationId).expect(200)).body.input).toEqual({ type: "heal", amount: 3, targets: [
+    { recipient: tess.recipient, source: { kind: "combatant", instanceId: 0 } }, { recipient: guard.recipient, source: { kind: "environment" } }] });
+  expect((await read(mixed.operationId).expect(200)).body.input).toBeNull();
+
+  const undone = await corrector(table)(gm, mixed.operationId);
+  expect((await read(mixed.operationId).expect(200)).body)
+    .toMatchObject({ lastReversalId: undone.operationId, entry: { isEffective: false, correction: { preview: { kind: "redo" } } } });
+  for (const reader of [player, viewer]) await read(hit, reader.token).expect(403);
+  await read(randomUUID()).expect(404);
+  await read(hit, gm.token, await board((await createCampaign(gm.user)).id)).expect(404);
+  await history(gm.token).query({ undone: "yes" }).expect(400);
+  await act(reset, start);
+  await read(hit).expect(404);
 });

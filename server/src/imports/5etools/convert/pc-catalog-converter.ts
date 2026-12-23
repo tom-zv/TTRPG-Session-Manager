@@ -1204,6 +1204,7 @@ function featureBenefits(context: NormalizeContext): void {
   if (benefit.speeds) metadata.speeds = { ...metadata.speeds, ...benefit.speeds };
   if (benefit.walking) metadata.walkingSpeeds = [...metadata.walkingSpeeds ?? [], ...benefit.walking.map(mode => ({ mode }))];
   if (benefit.speedBonus) metadata.speedBonus = { ...benefit.speedBonus, modes: [...benefit.speedBonus.modes] };
+  if (benefit.itemPick) metadata.itemPick = benefit.itemPick;
   if (benefit.weaponRules) metadata.weaponRules = [...benefit.weaponRules];
   if (benefit.unarmedRules) metadata.unarmedRules = [...benefit.unarmedRules];
   if (benefit.attacks) metadata.attacksByLevel = attacksByLevel(benefit.attacks);

@@ -3,7 +3,7 @@ import { linked } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectSnapshot } from "shared/DTO/effects/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import {
-  causeGroups, clockOf, clockText, describe, effectKey, managedMember, savesText, type Cause, type CauseGroup,
+  causeGroups, clockOf, clockText, damageTurns, describe, effectKey, managedMember, savesText, type Cause, type CauseGroup,
 } from "../../Shared/Effects/causes.js";
 import { ConditionIcon } from "src/components/CombatEffects/ConditionIcon.js";
 import { EffectIcon } from "src/pages/Compendium/components/effects/EffectIcon.js";
@@ -75,11 +75,12 @@ function ActiveEffects({ controller, board, link }: {
     link.openSave(row, from);
   };
   /** The way to the saves this row waits for, or when it asks for one that is not up yet. */
-  const saveLinks = (from: string, about: string, found: SaveRow[], effect?: EffectSnapshot, timing?: string[]): ReactNode => {
+  const saveLinks = (from: string, about: string, found: SaveRow[], effect?: EffectSnapshot, timing?: string[], due?: ReactNode): ReactNode => {
     const many = place.by === "source";
     const stored = found.filter(row => !row.projected), projected = found.filter(row => row.projected);
     const when = effect?.saves.length ? [...new Set(effect.saves.map(save => save.boundary === "end" ? "Turn end" : "Turn start"))].join(" · ") : "";
     return <span className={styles.end}>
+      {due}
       {stored.length > 0 && <button type="button" className={styles.jump} data-return={`${from}/check`} onClick={() => openSave(stored[0], `${from}/check`)}
         aria-label={`Open pending ${stored.length === 1 ? "check" : "checks"} for ${about}`}>
         {many ? `${stored.length} ${stored.length === 1 ? "check" : "checks"}` : stored[0].prompt.status === "deferred" ? "Deferred" : "Resolve"}</button>}
@@ -128,9 +129,14 @@ function ActiveEffects({ controller, board, link }: {
       </div>
       {time(stopped ? `No longer gives ${group.name.toLowerCase()}` : clockText(board, app, recipient, effect), lastRound(cause))}
       {saveLinks(`recipient-${recipient.id}/${group.key}`, `${shown} on ${who}`, saves.rows.filter(({ prompt }) => prompt.recipientId === recipient.id && prompt.applicationId === app.id),
-        recipient.dormant ? undefined : effect, savesText(board, app, recipient, effect))}
+        recipient.dormant ? undefined : effect, savesText(board, app, recipient, effect),
+        dueTag(member.instanceId, group.key, app, `${shown} on ${who}`, recipient.id))}
     </div>;
   };
+  /** The effect asks for damage, of this recipient when one is given. It leads to the effect's own menu. */
+  const dueTag = (id: number, key: string, app: EffectCause["app"], about: string, recipient?: number) =>
+    damageTurns(board, app).some(({ open }) => open.some(r => recipient === undefined || r.id === recipient))
+    && <button type="button" className={styles.jump} aria-label={`Damage due for ${about}`} onClick={event => board.manage(id, event.currentTarget, key, app.id)}>Damage due</button>;
   const checksOfHolder = (id: number) => saves.rows.filter(({ prompt }) => prompt.applicationId === 0 && prompt.instanceId === id);
   const byTarget = () => byMember.flatMap(({ member, groups }) => {
     const { instanceId } = member;
@@ -179,7 +185,8 @@ function ActiveEffects({ controller, board, link }: {
         target(name(instanceId), `recipient-${recipient.id}`, `Show ${shown} on ${name(instanceId)}`))}</div>
       {clocks.size > 1 ? time("Varies by target", list.some(part => lastRound(part.cause))) : time([...clocks][0], lastRound(cause))}
       {saveLinks(`app-${app.id}`, `${shown} from ${fromName(cause)}`, saves.rows.filter(({ prompt }) => prompt.applicationId === app.id),
-        list.some(part => !part.cause.recipient.dormant) ? app.snapshot : undefined, savesText(board, app, undefined, app.snapshot))}
+        list.some(part => !part.cause.recipient.dormant) ? app.snapshot : undefined, savesText(board, app, undefined, app.snapshot),
+        dueTag(member.instanceId, key, app, `${shown} from ${fromName(cause)}`))}
     </div>;
   };
   const bySource = () => {

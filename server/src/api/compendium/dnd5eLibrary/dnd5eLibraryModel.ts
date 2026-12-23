@@ -1,10 +1,20 @@
 import mysql, { type RowDataPacket } from "mysql2/promise";
-import type { Dnd5eSource, VocabularyKind, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
+import type { Dnd5eSource, RuleDefinition, RuleRef, VocabularyKind, VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
 import { dnd5ePool, type SqlExecutor } from "src/db.js";
 
 interface SourceRow extends RowDataPacket, Omit<Dnd5eSource, "createdAt" | "recordCount"> {
   created_at: Date;
   record_count?: number | string;
+}
+
+interface RuleRow extends RowDataPacket {
+  kind: RuleDefinition["kind"];
+  name: string;
+  source: string;
+  detail: string | null;
+  page: number | null;
+  body: string;
+  edition: Dnd5eSource["edition"];
 }
 
 interface TermRow extends RowDataPacket, Omit<VocabularyTerm, "builtIn"> {
@@ -177,4 +187,18 @@ export async function countUsage(executor: SqlExecutor, code: string, columns: r
     `SELECT ${columns.map(usageCount).join(" + ")} AS count`, columns.map(() => code),
   );
   return Number(rows[0].count);
+}
+
+/** Every printing of the named rules, with the edition of its book. */
+export async function findRules(refs: readonly RuleRef[]): Promise<Array<{ rule: RuleDefinition; edition: Dnd5eSource["edition"] }>> {
+  if (refs.length === 0) return [];
+  const [rows] = await dnd5ePool.query<RuleRow[]>(
+    `SELECT g.kind, g.name, g.source, g.detail, g.page, g.body, s.edition
+     FROM dnd5e.rules_glossary g LEFT JOIN dnd5e.sources s ON s.code = g.source
+     WHERE (g.kind, g.name) IN (?)`,
+    [refs.map(ref => [ref.kind, ref.name])],
+  );
+  return rows.map(({ kind, name, source, detail, page, body, edition }) => ({
+    rule: { kind, name, source, ...(detail === null ? {} : { detail }), ...(page === null ? {} : { page }), body }, edition,
+  }));
 }

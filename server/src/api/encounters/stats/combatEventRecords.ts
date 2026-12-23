@@ -43,12 +43,14 @@ export function toCombatEventRecord(row: CombatEventDbRow): CombatEventRecord {
 
 const UNNAMED = "Unknown combatant";
 
-/** The role each combatant had whenever the fight recorded it. Undefined without a record or when they disagree. */
+/** The role each combatant had whenever the fight recorded it, also as the one who acted or had the credit before a
+ * correction. Undefined without a record or when they disagree. */
 export function recordedRoles(events: readonly CombatEventRecord[]) {
   const roles = new Map<number, Set<NonNullable<CombatEventRecord["targetRole"]>>>();
-  for (const { targetInstanceId, targetRole, sourceInstanceId, sourceRole } of events) {
-    for (const [id, role] of [[targetInstanceId, targetRole], [sourceInstanceId, sourceRole]] as const) {
-      if (id !== null && role !== null) roles.set(id, (roles.get(id) ?? new Set()).add(role));
+  for (const { targetInstanceId, targetRole, sourceInstanceId, sourceRole, correctedFrom, actor } of events) {
+    for (const [id, role] of [[targetInstanceId, targetRole], [sourceInstanceId, sourceRole],
+      [correctedFrom?.instanceId, correctedFrom?.role], [actor?.instanceId, actor?.role]] as const) {
+      if (id != null && role != null) roles.set(id, (roles.get(id) ?? new Set()).add(role));
     }
   }
   return (instanceId: number) => {

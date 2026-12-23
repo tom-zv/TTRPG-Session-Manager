@@ -1,6 +1,7 @@
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_INVOCATION_ABILITY } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { PC_ATTACKS_MAX } from "shared/domain/encounters/dnd5e/pcAttackCount.js";
+import { isPcItemPick } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { isPcFeatureValue, PC_FEATURE_VALUES_MAX } from "shared/domain/encounters/dnd5e/pcFeatureValueMarks.js";
 import { PC_ARMOR_FORMULAS, pcArmorFormula, PC_VITAL_BONUS_MAX } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
@@ -216,6 +217,7 @@ const metadata = object<PcCatalogMetadata>({
   speedBonus: optional(object({
     amount: integer(1, 999), modes: list(oneOf("walk", "climb", "swim"), 1, 3), when: optional(oneOf("noHeavyArmor", "armor")), branches: optional(list(branch)),
   })),
+  itemPick: optional(matches(isPcItemPick, "Expected the kinds of item and what the picked one gives.")),
   weaponRules: optional(list(oneOf(...PC_WEAPON_RULES), 1)),
   unarmedRules: optional(list(oneOf(...PC_UNARMED_RULES), 1)),
   unarmedBranches: optional(object(Object.fromEntries(PC_UNARMED_RULES.map(rule => [rule, optional(branch)])))),

@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import {
-  SOURCE_CODE_LIMIT, TERM_CODE_LIMIT, validateLibraryCode, validateSourceCreate, validateSourceUpdate,
+  SOURCE_CODE_LIMIT, TERM_CODE_LIMIT, validateLibraryCode, validateRuleResolve, validateSourceCreate, validateSourceUpdate,
   validateVocabularyKind, validateVocabularyTerm,
 } from "shared/DTO/dnd5eLibrary/validation.js";
 import type { WriteValidation } from "shared/domain/writeValidation.js";
@@ -82,4 +82,10 @@ async function deleteTerm(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
-export default { listSources, createSource, updateSource, deleteSource, listTerms, createTerm, updateTerm, deleteTerm };
+async function resolveRules(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await service.resolveRules(checked(validateRuleResolve(req.body)).refs));
+  } catch (error) { next(error); }
+}
+
+export default { resolveRules, listSources, createSource, updateSource, deleteSource, listTerms, createTerm, updateTerm, deleteTerm };

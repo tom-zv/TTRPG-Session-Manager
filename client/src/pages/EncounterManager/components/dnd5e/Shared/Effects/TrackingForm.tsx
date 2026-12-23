@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
+import type { DamageTiming, EffectOverrides, EffectPreset, EffectSnapshot } from "shared/DTO/effects/types.js";
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import {
@@ -8,13 +8,15 @@ import {
 import type { ApplicationSource, EffectApplication, EffectRecipient } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { Button } from "src/components/Button/Button.js";
 import { TrackingFields } from "src/pages/Compendium/components/effects/TrackingFields.js";
+import { isPlainCondition } from "./causes.js";
+import { damageTimingText } from "./effectText.js";
 import { memberLabel, replacedHold, shownEffectName, warnings, type Board } from "./useEffectPicker.js";
 import styles from "./StatusDetails.module.css";
 import { useBoardHeld } from "../BoardHold.js";
 
 function frozenRules(snapshot: EffectSnapshot): EffectPreset {
-  const { name, conditions, concentration, duration, reminders, reference, saves } = snapshot;
-  return { name, conditions, concentration, duration, reminders, reference,
+  const { name, conditions, concentration, duration, reminders, reference, saves, damageTiming } = snapshot;
+  return { name, conditions, concentration, duration, reminders, reference, ...(damageTiming && { damageTiming }),
     saves: saves.map(({ dc, ...save }) => ({
       ...save, dc: dc === null ? { kind: "manual" } : { kind: "fixed", value: dc },
     })) };
@@ -28,6 +30,12 @@ function preview(snapshot: EffectSnapshot, overrides: EffectOverrides) {
   return result.ok ? result.value : undefined;
 }
 
+/** When the GM is reminded of an effect's damage. Nothing is chosen for them, and nothing is dealt. */
+const DAMAGE_TIMINGS: Record<string, DamageTiming> = {
+  sourceStart: { anchor: "source", boundary: "start" }, sourceEnd: { anchor: "source", boundary: "end" },
+  targetStart: { anchor: "target", boundary: "start" }, targetEnd: { anchor: "target", boundary: "end" },
+};
+
 type Props = {
   board: Board;
   app: EffectApplication;
@@ -38,10 +46,14 @@ type Props = {
 
 export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
   const held = useBoardHeld();
-  const [patch, setPatch] = useState<EffectOverrides>({});
+  const [entered, setPatch] = useState<EffectOverrides>({});
   // Only a source the user picked is a change. Otherwise the form follows the application.
   const [picked, setPicked] = useState<ApplicationSource>();
   const source = picked ?? app.source;
+  // A source's turn needs a combatant as the source. Without one the effect's own such timing goes with the edit, unsaid.
+  const lasts = (timing?: DamageTiming | null) => timing?.anchor !== "source" || typeof source === "number";
+  const { damageTiming: chosenTiming, ...rules } = entered;
+  const patch: EffectOverrides = chosenTiming === undefined || !lasts(chosenTiming) ? rules : entered;
   const [chosen, setChoice] = useState<"without" | { source: ApplicationSource; play: number; replaces?: HeldConcentration }>();
   const { members, seen: { play } } = board.targets!;
   const dead = board.members.find(m => m.inGrave && m.instanceId === app.source);
@@ -67,6 +79,8 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     ? !!hold && sameConcentration(hold.held, agreed.replaces) : agreed.play === play);
   const choice = stands ? "replace" : chosen === "without" ? chosen : undefined;
   const needsChoice = concentrating && (typeof source !== "number" || conflict || choice === "without");
+  const timing = patch.damageTiming === undefined ? current.damageTiming : patch.damageTiming ?? undefined;
+  const damageTiming = lasts(timing) ? timing : undefined;
   const timed = typeof source !== "number" && ((draft && draft.duration.kind !== "manual" && draft.duration.anchor === "source")
     || effective.some(r => r && (r.saves.some(save => save.anchor === "source")
       || (r.duration.kind !== "manual" && r.duration.anchor === "source"))));
@@ -93,8 +107,10 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
     : agreed.source !== source ? "Source changed. Choose again." : "Concentration changed. Choose again." : undefined;
   const change = (delta: EffectOverrides) => {
     setChoice(undefined);
-    setPatch({ ...patch, ...delta });
+    setPatch({ ...entered, ...delta });
   };
+  const caster = board.basis?.entities.find(m => m.instanceId === source);
+  const sourceLabel = caster && memberLabel(caster, board.viewer.isGm);
   const identity = { applicationId: app.id, revision: app.revision };
   if (lost) return null;
   const save = () => {
@@ -125,6 +141,20 @@ export function TrackingForm({ board, app, recipient, send, cancel }: Props) {
         setPicked(app.source === "manual" ? undefined : "manual");
         change({ duration: { kind: "manual" }, saves: [], concentration: false });
       }}>Set manual tracking</Button>
+    </div>}
+    {!recipient && board.viewer.isGm && !isPlainCondition(app) && <div className={styles.timing}>
+      <label>Damage timing<select value={Object.keys(DAMAGE_TIMINGS).find(key => DAMAGE_TIMINGS[key].anchor === damageTiming?.anchor
+        && DAMAGE_TIMINGS[key].boundary === damageTiming.boundary) ?? ""} onChange={e => {
+        const next = DAMAGE_TIMINGS[e.target.value];
+        const same = next?.anchor === current.damageTiming?.anchor && next?.boundary === current.damageTiming?.boundary;
+        change({ damageTiming: same ? undefined : next ?? null });
+      }}>
+        <option value="">No timing</option>
+        {Object.entries(DAMAGE_TIMINGS).map(([key, timing]) => <option key={key} value={key} disabled={timing.anchor === "source" && typeof source !== "number"}>
+          {damageTimingText(timing, sourceLabel)}</option>)}
+      </select></label>
+      <p>Remind the GM when a hit is due. The GM enters the damage.</p>
+      <p>Changes start at the next matching turn. Existing hits keep their timing.</p>
     </div>}
     <TrackingFields base={base} combatants={members.map(m => ({ id: m.instanceId, name: memberLabel(m, board.viewer.isGm) }))} rules={{ ...patch, reference: patch.reference ?? undefined }} change={change} />
     {base.reference && <label><input type="checkbox" checked={patch.reference === null}

@@ -423,8 +423,15 @@ describe('creature import CLI', () => {
     await mkdir(path.join(data, 'spells'), { recursive: true });
     await writeFile(path.join(data, 'spells', 'index.json'), '{}');
     await writeFile(path.join(data, 'items.json'), JSON.stringify({ item: items }));
-    await writeFile(path.join(data, 'items-base.json'), JSON.stringify({ baseitem: [] }));
+    await writeFile(path.join(data, 'items-base.json'), JSON.stringify({ baseitem: [], itemProperty: [rule], itemMastery: [rule] }));
     await writeFile(path.join(data, 'magicvariants.json'), JSON.stringify({ magicvariant: [] }));
+  };
+  // The smallest files its rule mentions are looked up in; two of the lists are in items-base.json.
+  const rule = { name: 'Storm Rule', abbreviation: 'SR', source: 'XPHB', ability: 'str', entries: ['It storms.'] };
+  const writeRules = async (data: string) => {
+    for (const [file, lists] of Object.entries({
+      conditionsdiseases: ['condition', 'status'], actions: ['action'], skills: ['skill'], senses: ['sense'], trapshazards: ['hazard'], variantrules: ['variantrule'],
+    })) await writeFile(path.join(data, `${file}.json`), JSON.stringify(Object.fromEntries(lists.map(list => [list, [rule]]))));
   };
 
   test('stores the commit of a mirror and a hash of a file, and prints unchanged creatures apart from updates', async () => {
@@ -446,6 +453,11 @@ describe('creature import CLI', () => {
 
       const groups = path.join(bestiary, 'legendarygroups.json');
       await writeFile(groups, JSON.stringify({ legendaryGroup: [] }));
+      // Nor one without the rules, whose mentions would all turn into words.
+      await expect(cli(mirror)).rejects.toThrow('conditionsdiseases.json is not available');
+      expect(await revisions()).toEqual([]);
+
+      await writeRules(path.join(dir, REVISION, 'data'));
       expect(await cli(mirror)).toContain('Inserted: 3; updated: 0; unchanged: 0; skipped: 0; failed: 0.');
       expect(await revisions()).toEqual([REVISION]);
       expect(await cli(mirror)).toContain('Inserted: 0; updated: 0; unchanged: 3; skipped: 0; failed: 0.');
@@ -504,6 +516,7 @@ describe('creature import CLI', () => {
       const data = path.join(dir, REVISION, 'data');
       const wand = { name: 'Wand of Wonder', source: 'DMG', reprintedAs: ['Wand of Wonder|XDMG'] };
       await writeLookups(data, [wand, { name: 'Wand of Wonder', source: 'XDMG' }]);
+      await writeRules(data);
       const rend = async () => (await dump())['dnd5e.entity_actions'].find(row => row.name === 'Rend')?.description;
       expect(await rend()).toBe('It rends with a {@item wand of wonder|DMG}.');
       const other = 'f'.repeat(40);

@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
-import type { HistoryPreview } from "shared/DTO/encounterHistory.js";
+import type { HistoryEntry, HistoryPreview } from "shared/DTO/encounterHistory.js";
 import { useHistory, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
 import { Activity, describeEntry, type Review } from "./Activity.js";
+import { entryTitle } from "./activityText.js";
+import { GmActivity } from "./GmActivity.js";
+import type { Reopened } from "../../../../hooks/useCombatTargets.js";
+import type { ReopenedInput } from "../../Shared/reopenDraft.js";
 import { ReversalPanel } from "./ReversalPanel.js";
+import { lineText, lineWarns, movesTurn, useCorrections, type OpenReview, type Reopening } from "./useCorrections.js";
 import { FiActivity, FiBell, FiUserPlus } from "react-icons/fi";
 import { EffectsIcon, GraveIcon, NotesIcon, ScheduleIcon } from "../../Shared/toolIcons.js";
 import { ToolClose } from "../../Shared/toolClose.js";
@@ -20,8 +25,8 @@ type Tab = "Activity" | "Pending" | "Effects" | "Reserves" | "Schedule" | "Notes
 type Slots = Partial<Record<Exclude<Tab, "Activity">, ReactNode>>;
 const tabs: Tab[] = ["Activity", "Pending", "Effects", "Reserves", "Schedule", "Notes", "Grave"];
 
-function toolLabel(name: Tab, count?: number) {
-  if (name === "Effects") return count ? `Effects overview · ${count}` : "Effects overview";
+function toolLabel(name: Tab, count?: number, due?: boolean) {
+  if (name === "Effects") return `Effects overview${count ? ` · ${count}` : ""}${due ? " · Damage due" : ""}`;
   if (!count) return undefined;
   if (name === "Pending") return `${count} pending`;
   if (name === "Grave") return `${count} ${count === 1 ? "combatant" : "combatants"} in the grave`;
@@ -51,6 +56,10 @@ type ConsoleProps = HistoryScope & {
   version?: number;
   confirm?: (preview: HistoryPreview) => Promise<boolean>;
   unanswered?: () => boolean;
+  /** Whether it never left, for want of a connection. */
+  unsent?: () => boolean;
+  /** The round and turn on the board, for the GM's log. */
+  now?: string;
   /** Counts the requests to bring Activity to the front, as a send without an answer asks for. */
   reveal?: number;
   /** The GM's turn review stands where a tool does. A tool opened over it returns to it. */
@@ -61,19 +70,25 @@ type ConsoleProps = HistoryScope & {
   pendingSeen?: () => void;
   /** Marks a tool that holds a draft. */
   marks?: Partial<Record<Tab, ReactNode>>;
+  /** An effect waits for the GM to enter its damage. */
+  damageDue?: boolean;
   /** A tool to bring to the front, once per count. */
   show?: { tab: Tab; count: number };
   /** An action to bring up in Activity, by its version, once per count. The way back leads to the Grave. */
   find?: { version: number; count: number };
-  /** An action to review for Undo from where it was made, by its version, once per count. */
-  undoing?: { version: number; count: number };
+  /** An action to undo from where it was made, once per count. It follows the rule of the bar. */
+  undoing?: { entry: HistoryEntry; count: number };
+  /** Where an action that is undone to be edited opens as a draft. */
+  reopening?: Reopening;
+  /** A reopened draft that was canceled, once per count. Its action is still undone. */
+  abandoned?: Reopened & { count: number };
   /** Opens the turn review, for a save that only the end of this turn asks for. */
   reviewTurn?: () => void;
 };
 
 const EFFECTS_START: EffectsPlace = { by: "target", scroll: 0 };
 
-export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, reveal = 0, show, find, undoing, reviewTurn, review: turnReview, cue, pendingSeen, marks, ...scope }: ConsoleProps) {
+export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, unsent, now, reveal = 0, show, find, undoing, reopening, abandoned, reviewTurn, review: turnReview, cue, pendingSeen, marks, damageDue, ...scope }: ConsoleProps) {
   const key = `ttrpg.console.${scope.userId}`;
   const [prefs, setPrefs] = useState(() => isGm ? { expanded: false, height: 200, tab: tabs[0] } : preferences(key));
   const { expanded, height, tab } = prefs;
@@ -87,11 +102,13 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
     setShown(show.count);
     setPrefs({ ...prefs, expanded: true, tab: show.tab });
   }
-  const [finding, setFinding] = useState<number>();
+  // The action to bring into view. One that the Grave asked for leads back there.
+  const [finding, setFinding] = useState<{ version: number; grave?: true }>();
+  const [showUndone, setShowUndone] = useState(false);
   const [searched, setSearched] = useState(find?.count);
   if (find && searched !== find.count) {
     setSearched(find.count);
-    setFinding(find.version);
+    setFinding({ version: find.version, grave: true });
     setPrefs({ ...prefs, expanded: true, tab: "Activity" });
   }
   const available = tabs.filter(name => name === "Activity" || slots[name]);
@@ -127,6 +144,7 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   const openTool = (name: Tab) => {
     setLinked(undefined);
     setFinding(undefined);
+    if (!fresh) corrections.clear();
     setFromEffects(undefined);
     setEffectsPlace(EFFECTS_START);
     saveGoal.current = undefined;
@@ -135,38 +153,72 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
 
   const [review, setReview] = useState<(Review & { version: number }) | null>(null);
   if (review && !confirm) setReview(null);
-  const { first, entries: rows, failed, retry, hasOlder, busy, loadOlder, refresh, refreshing } = useHistory(scope, isGm || expanded, version);
+  // An action that is looked up is found whether or not it still stands. The GM's own choice comes back after it.
+  const listed = !isGm ? undefined : showUndone || finding !== undefined ? "show" : "hide";
+  const { first, entries: rows, failed, retry, hasOlder, busy, loadOlder, refresh, refreshing } = useHistory(scope, isGm || expanded, version, listed);
   // Any change can alter whom a player may see, so their rows wait for the new page.
   const entries = !isGm && refreshing ? undefined : rows;
   // The rows after the board on screen wait, so an action is missing only once the pages reach past it.
-  const target = finding === undefined ? undefined : rows?.find(row => row.version === finding);
-  const searching = finding !== undefined && !failed && !target && (!first || !rows || busy || first.version < finding || version !== undefined && version < finding || !!hasOlder && !rows.some(row => row.version < finding));
-  const older = searching && !busy && !!rows && !!first && first.version >= finding && !!hasOlder && (version === undefined || version >= finding);
+  const sought = finding?.version;
+  const target = sought === undefined ? undefined : rows?.find(row => row.version === sought);
+  const searching = sought !== undefined && !failed && !target && (!first || !rows || busy || first.version < sought || version !== undefined && version < sought || !!hasOlder && !rows.some(row => row.version < sought));
+  const older = searching && !busy && !!rows && !!first && first.version >= sought && !!hasOlder && (version === undefined || version >= sought);
   useEffect(() => { if (older) loadOlder(); });
   const writable = confirm && first?.phase === "running" && first.version === version;
   const openReview = (choice: Review) => {
     if (writable && !busy) setReview({ ...choice, version });
   };
-  const [asked, setAsked] = useState(undoing?.count);
-  if (undoing && asked !== undoing.count) {
-    setAsked(undoing.count);
-    const entry = entries?.find(row => row.version === undoing.version);
-    if (entry?.isEffective && entry.correction?.ok) openReview({ entry, rewind: false });
-  }
-  const eligible = writable ? entries?.filter(row => row.correction?.ok) : undefined;
-  // Recovery of a turn (including a compound reversal) belongs only in Activity.
-  const actions = new Set(entries?.filter(entry => !entry.summary.split(", ").includes("Turn advanced"))
-    .map(entry => entry.operationId));
-  const ordinary = eligible?.filter(row => row.correction?.ok &&
-    row.correction.preview.targets.every(target => actions.has(target.operationId)));
-  const undo = ordinary?.find(row => row.isEffective);
-  // An older hit may have been undone more recently than a newer one.
-  const redoByReversal = new Map(ordinary?.flatMap(row => !row.isEffective && row.correction?.ok
-    ? [[row.correction.preview.targets[0]?.expectedLastReversalId, row] as const] : []));
-  const lastUndo = entries?.find(row => redoByReversal.has(row.operationId));
-  const redo = lastUndo ? redoByReversal.get(lastUndo.operationId) : ordinary?.find(row => !row.isEffective);
+  // The control that was pressed goes or names another action now, so the keyboard moves on to what takes it back.
+  // `row` is the action it was about, for when the line cannot take it.
+  const moving = useRef<{ to: "redo" | "undo" | "review" | "line"; row?: string } | undefined>(undefined);
+  const corrections = useCorrections({ scope, version, writable: isGm && !!writable, busy, confirm, unanswered, unsent, refresh, rows: entries,
+    reopening: reopening && { ...reopening, open: (input, about) => {
+      const problem = reopening.open(input, about);
+      // The draft is on the board, which the tool covers. Without one the keyboard goes to what restores the action.
+      if (problem) moving.current = { to: "redo", row: about.operationId };
+      else setPrefs(value => ({ ...value, expanded: false }));
+      return problem;
+    } } });
+  const answered = async (kind: HistoryPreview["kind"], row: string, result: ReturnType<typeof corrections.send>) => {
+    const answer = await result;
+    if (answer === "done") moving.current = { to: kind === "redo" ? "undo" : "redo", row };
+    return answer;
+  };
+  const correct = (entry: HistoryEntry, from: OpenReview["from"], input?: ReopenedInput) => {
+    const kind = entry.isEffective ? "undo" : "redo";
+    const pressed = corrections.press(entry, kind, from, input);
+    if (pressed === "review") setPrefs({ ...prefs, expanded: true, tab: "Activity" });
+    else if (pressed) void answered(kind, entry.operationId, pressed);
+  };
+  const heard = useRef(abandoned?.count);
+  useEffect(() => {
+    if (!abandoned || heard.current === abandoned.count) return;
+    heard.current = abandoned.count;
+    setPrefs(value => ({ ...value, expanded: true, tab: "Activity" }));
+    corrections.say(`${abandoned.title} · Left undone`, { operationId: abandoned.operationId });
+    // The line of the tool, which opens with the next render. The bar's own Redo goes then.
+    moving.current = { to: "line", row: abandoned.operationId };
+  }, [abandoned, corrections]);
+  if (corrections.review && !corrections.sending && !(expanded && active === "Activity")) corrections.closeReview();
+  const asked = useRef(undoing?.count);
+  useEffect(() => {
+    if (!undoing || asked.current === undoing.count) return;
+    if (corrections.running) asked.current = undoing.count;
+    // It waits for these rows to be read too. By then its board can be gone, and nothing is sent for another one.
+    if (!corrections.ready) return;
+    asked.current = undoing.count;
+    const { entry } = undoing;
+    if (entry.isEffective && entry.correction?.ok && entry.correction.preview.version === version) correct(entry, "bar");
+  });
+  // Recovery of a turn belongs only in Activity. The server names the newest Undo that stands, and nothing older is offered for it.
+  const last = first?.undone?.last;
+  const undo = writable ? entries?.find(row => row.isEffective && row.correction?.ok && !movesTurn(row)) : undefined;
+  const redo = writable && last?.correction?.ok && last.correction.preview.targets.length === 1 && !movesTurn(last) ? last : undefined;
   const latest = entries?.[0];
-  const summary = latest ? describeEntry(latest) : failed ? "Activity unavailable" : entries ? "No activity yet" : "Loading activity…";
+  const { line } = corrections;
+  const fresh = line && (line.status === "sending" || line.status === "checking" || line.status === "unread" || version === undefined || version <= line.at);
+  const summary = isGm && fresh ? lineText(line) : latest ? isGm ? entryTitle(latest) : describeEntry(latest)
+    : failed ? "Activity unavailable" : entries ? "No activity yet" : "Loading activity…";
   const bar = useRef<HTMLDivElement>(null);
   const focusLink = useRef<string>(undefined);
   const backButton = useRef<HTMLButtonElement>(null);
@@ -179,8 +231,16 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
       return setPrefs({ ...prefs, expanded: true, tab: "Effects" });
     }
     if (reviewing) return;
+    if (corrections.review) {
+      const { from, entry } = corrections.review;
+      corrections.closeReview();
+      if (from !== "bar") {
+        moving.current = { to: from === "row" ? "review" : "line", row: entry.operationId };
+        return;
+      }
+    }
     // The Grave puts the keyboard back on the link that led here.
-    if (finding !== undefined && slots.Grave) return openTool("Grave");
+    if (finding?.grave && slots.Grave) return openTool("Grave");
     bar.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
     focusLink.current = linked?.from;
     setLinked(undefined);
@@ -188,13 +248,16 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   }
   const root = useRef<HTMLElement>(null);
   const hadReview = useRef(false);
-  const search = target && searched;
-  const begun = useRef<number>(undefined);
-  const reached = useRef<number>(undefined);
+  const reviewed = useRef<string>(undefined);
+  const search = target && finding;
+  const begun = useRef<object>(undefined);
+  const reached = useRef<object>(undefined);
+  // The keyboard is on the action that was found, which is drawn again whenever the pages are read from the start.
+  const onFound = useRef(false);
   useEffect(() => {
     // The link that led here is gone with its tool.
-    if (finding !== undefined && begun.current !== searched) {
-      begun.current = searched;
+    if (finding !== undefined && begun.current !== finding) {
+      begun.current = finding;
       backButton.current?.focus({ preventScroll: true });
     }
     // Once per search. A new version reads the pages again, and the row that comes back never moves the GM a second time.
@@ -205,6 +268,33 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
         const row = root.current?.querySelector<HTMLElement>("[data-found]");
         row?.scrollIntoView?.({ block: "center" });
         row?.focus({ preventScroll: true });
+      }
+    } else if (onFound.current && document.activeElement === document.body) {
+      root.current?.querySelector<HTMLElement>("[data-found]")?.focus({ preventScroll: true });
+    }
+    // A review that closed by itself took its buttons along.
+    const open = corrections.review?.entry.operationId;
+    if (reviewed.current !== undefined && open === undefined && expanded && active === "Activity") moving.current ??= { to: "line", row: reviewed.current };
+    reviewed.current = open;
+    const goal = moving.current;
+    if (goal) {
+      const focused = document.activeElement;
+      const pick = (selector: string) => root.current?.querySelector<HTMLElement>(selector);
+      const { to } = goal;
+      const row = goal.row === undefined ? null : pick(`[data-row="${CSS.escape(goal.row)}"]`);
+      // Whatever restores the action, else the line about it, else the action, else the tool. The line comes once it is known what it offers.
+      const rest = () => pick("[data-line-redo]:enabled") ?? (corrections.settled ? pick("[data-line]") ?? row ?? pick('[data-tab="Activity"]') : null);
+      // The second click of a pair lands on the disabled control, which gives the keyboard to the tool around it.
+      if (focused && focused !== document.body && !(root.current?.contains(focused) && focused.matches(':disabled, [role="region"]'))) moving.current = undefined;
+      else {
+        const spot = !expanded ? to === "line" ? null : pick(`[data-bar="${to}"]:enabled`) ?? (corrections.ready ? pick("[data-bar]:enabled") ?? pick("[data-tab-button]") : null)
+          : to === "review" ? row?.closest("article")?.querySelector<HTMLElement>("[data-act]") ?? rest()
+          : to === "undo" ? corrections.ready ? row ?? rest() : null
+          : rest();
+        if (spot) {
+          moving.current = undefined;
+          spot.focus({ preventScroll: true });
+        }
       }
     }
     const from = focusLink.current;
@@ -262,6 +352,13 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
 
   return (
     <section ref={root} aria-label="Encounter console" className={styles.console} data-tools={isGm || undefined} data-draft={!!drafts?.[0] || undefined}
+      onFocus={event => { onFound.current = !!event.target.closest("[data-found]"); }}
+      // A row that is taken away while it has the keyboard sends no blur that React passes on.
+      onBlur={event => { if (!event.relatedTarget) onFound.current = false; }}
+      onKeyDownCapture={event => {
+        // A press gives a control another meaning, or moves the keyboard. A key still held from it does nothing more.
+        if (isGm && event.repeat && (event.key === "Enter" || event.key === " ") && event.target instanceof HTMLButtonElement) event.preventDefault();
+      }}
       onKeyDown={event => {
         if (isGm && popup && event.key !== "Escape" && event.currentTarget.contains(event.target as Node)) event.stopPropagation();
       }}
@@ -275,12 +372,13 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
             const toolButton = (name: Tab) => {
               const open = expanded && active === name;
               const count = name === "Pending" ? pendingCount : counts?.[name];
-              return <button key={name} type="button" aria-expanded={open}
-                aria-label={toolLabel(name, count)} data-warn={(name === "Pending" && !!count) || undefined}
+              return <button key={name} type="button" aria-expanded={open} data-tab-button={name === "Activity" || undefined}
+                aria-label={toolLabel(name, count, damageDue)} data-warn={(name === "Pending" && !!count) || undefined}
                 onClick={() => open ? dismiss() : openTool(name)}>
                 <span className={styles.icon} aria-hidden="true">{TOOL_ICONS[name]}</span>
-                {name}{!!count && <strong data-warn={name === "Pending" || undefined}>{count}</strong>}{marks?.[name]}
-                {name === "Activity" && !expanded && <span className={styles.summary} title={summary}>{summary}</span>}
+                {name}{!!count && <strong data-warn={name === "Pending" || undefined}>{count}</strong>}{marks?.[name]}{name === "Effects" && damageDue && <span className={styles.due} title="Damage due" />}
+                {name === "Activity" && !expanded && <span className={styles.summary} title={summary}
+                  {...(fresh && { role: "status", "data-warn": lineWarns(line) || undefined })}>{summary}</span>}
               </button>;
             };
             return <>
@@ -292,8 +390,8 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
             {/* With nothing to undo the button stays, disabled, so the bar does not shift when a first entry arrives. */}
             {!expanded && !undo && confirm && first?.phase === "running" && <button type="button" disabled>Undo</button>}
             {!expanded && [undo, redo].map(entry => entry && (
-              <button key={entry.operationId} type="button" title={describeEntry(entry)} disabled={busy}
-                onClick={() => openReview({ entry, rewind: false })}>{entry.isEffective ? "Undo" : "Redo"}</button>
+              <button key={entry.operationId} type="button" title={entryTitle(entry)} disabled={!corrections.ready} data-bar={entry.isEffective ? "undo" : "redo"}
+                onClick={event => { if (event.detail < 2) correct(entry, "bar"); }}>{entry.isEffective ? "Undo" : "Redo"}</button>
             ))}
             {drafts?.map((action, index) => action && <span key={index} className={styles.draftName}>{index ? "Held" : "Draft"} · {action}</span>)}
             {toolbarEnd}
@@ -323,18 +421,26 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
       </div>}
       {expanded && <div key={active} className={styles.body} role="region" aria-label={active} data-tab={active} tabIndex={0}>
         {/* These bring their own header. */}
-        {isGm && !["Reserves", "Schedule", "Pending", "Effects", "Grave"].includes(active) && <h2>{active}</h2>}
-        {finding !== undefined && active === "Activity" && <p className={styles.finding}>
-          <button type="button" className="btn btn-sm btn-secondary" ref={backButton} onClick={dismiss}>Back to Grave</button>
-          <span role="status">{target ? "" : failed ? "The original action could not be looked up." : searching ? "Looking for the original action…"
-            : "The original action is no longer in Activity."}</span>
-        </p>}
+        {isGm && active === "Notes" && <h2>{active}</h2>}
         {active !== "Activity" ? <ToolClose value={dismiss}><ReserveLinkContext value={isGm ? link : undefined}>
-          <EffectsLinkContext value={isGm ? effectsLink : undefined}>{slots[active]}</EffectsLinkContext></ReserveLinkContext></ToolClose> : failed ? (
+          <EffectsLinkContext value={isGm ? effectsLink : undefined}>{slots[active]}</EffectsLinkContext></ReserveLinkContext></ToolClose> : isGm ? (
+          <GmActivity scope={scope} corrections={corrections} back={dismiss} press={(entry, input) => correct(entry, "row", input)}
+            restore={entry => correct(entry, "line")}
+            send={(entry, preview, input) => answered(preview.kind, entry.operationId, corrections.send(entry, preview, input))} noRoom={reopening?.ready ? reopening.noRoom : undefined} now={now} entries={entries ?? []} found={sought}
+            undone={{ shown: listed === "show", count: first?.undone?.count, toggle: () => { setFinding(undefined); setShowUndone(listed !== "show"); } }}
+            find={entry => setFinding({ version: entry.version })}
+            notice={failed ? <p>Activity unavailable. <button type="button" onClick={retry}>Retry</button></p> : !entries ? <p>Loading activity…</p> : undefined}
+            finding={finding && <p className={styles.finding}>
+              {finding.grave && <button type="button" className="btn btn-sm btn-secondary" ref={backButton} onClick={dismiss}>Back to Grave</button>}
+              <span role="status">{target ? "" : failed ? "The original action could not be looked up." : searching ? "Looking for the original action…"
+                : "The original action is no longer in Activity."}</span>
+            </p>}
+            older={hasOlder && <button type="button" className={styles.older} disabled={busy} onClick={loadOlder}>Load older</button>} />
+        ) : failed ? (
           <p>Activity unavailable. <button type="button" onClick={retry}>Retry</button></p>
         ) : !entries ? <p>Loading activity…</p> : (
           <>
-            <Activity entries={entries} review={writable ? openReview : undefined} isGm={isGm} busy={busy} found={finding} />
+            <Activity entries={entries} review={writable ? openReview : undefined} busy={busy} />
             {hasOlder && <button type="button" className="btn btn-secondary" disabled={busy} onClick={loadOlder}>
               Load older
             </button>}

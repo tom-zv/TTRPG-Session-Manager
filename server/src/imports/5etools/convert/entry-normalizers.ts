@@ -1,14 +1,13 @@
 import type { EntityActionDB, EntityTraitDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { FiveEToolsMonster } from "./types.js";
 import { asArray, asString, fitField, isRecord, titleCase } from "./primitives.js";
-import { render5eToolsText, renderEntry, renderEntryBlocks, renderEntryList } from "./text-renderer.js";
-import { MONSTER_TEXT_OPTIONS } from "./constants.js";
+import { render5eToolsText, renderEntry, renderEntryBlocks, renderEntryList, type RenderOptions } from "./text-renderer.js";
 import { walkStrings } from "./copy.js";
 import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
 
 const NAME_LENGTH = ENTITY_LIMITS.entryName;
 
-export function normalizeActions(monster: FiveEToolsMonster, traits: EntityTraitDB[], warnings: string[]): EntityActionDB[] {
+export function normalizeActions(monster: FiveEToolsMonster, traits: EntityTraitDB[], text: RenderOptions, warnings: string[]): EntityActionDB[] {
   // `heading` is the section's title in the book and on the card. It names text that belongs to the
   // whole section: a limit on reactions, when mythic actions unlock, a lair's intro and list.
   const actionSections: Array<{ field: string; actionType: string; heading: string }> = [
@@ -25,38 +24,38 @@ export function normalizeActions(monster: FiveEToolsMonster, traits: EntityTrait
   };
   for (const { field, actionType, heading } of actionSections) {
     // The legendary header is a field of its own.
-    const header = field === "legendary" ? "" : sectionHeader(monster, field, traits);
+    const header = field === "legendary" ? "" : sectionHeader(monster, field, traits, text);
     if (header) add(heading, header, actionType);
-    for (const entry of normalizeNamedEntries(monster[field], field, warnings)) {
+    for (const entry of normalizeNamedEntries(monster[field], field, text, warnings)) {
       add(entry.name || heading, entry.description, actionType);
     }
   }
 
-  const encounter = renderBlocks(monster.mythicEncounter, warnings);
+  const encounter = renderBlocks(monster.mythicEncounter, text, warnings);
   if (encounter) {
     const title = `${render5eToolsText(asString(monster.name) ?? "This Creature")} as a Mythic Encounter`;
     add(fitField(title, NAME_LENGTH, "mythic encounter name", warnings), encounter, "mythic");
   }
   for (const [field, actionType, heading] of [["lairActions", "lair", "Lair Actions"], ["regionalEffects", "regional", "Regional Effects"]]) {
-    const text = renderBlocks(monster[field], warnings);
-    if (text) add(heading, text, actionType);
+    const rules = renderBlocks(monster[field], text, warnings);
+    if (rules) add(heading, rules, actionType);
   }
   return actions;
 }
 
 // `reactionHeader` and `reactionNote` stand under the section's title, before its entries.
-function sectionHeader(monster: FiveEToolsMonster, field: string, traits: EntityTraitDB[]): string {
+function sectionHeader(monster: FiveEToolsMonster, field: string, traits: EntityTraitDB[], text: RenderOptions): string {
   return [monster[`${field}Header`], monster[`${field}Note`]]
-    .flatMap(value => renderEntryList(value, MONSTER_TEXT_OPTIONS))
+    .flatMap(value => renderEntryList(value, text))
     .filter(line => !traits.some(trait => trait.description.includes(line)))
     .join("\n");
 }
 
 /** Each variant box as a trait: its paragraphs, lists and tables in printed order. */
-export function normalizeVariants(value: unknown, warnings: string[]): Array<Pick<EntityTraitDB, "name" | "description">> {
+export function normalizeVariants(value: unknown, text: RenderOptions, warnings: string[]): Array<Pick<EntityTraitDB, "name" | "description">> {
   return asArray(value).filter(isRecord).map(box => ({
     name: fitField(`Variant: ${render5eToolsText(asString(box.name) ?? "Untitled")}`, NAME_LENGTH, "variant name", warnings),
-    description: renderBlocks(box.entries, warnings),
+    description: renderBlocks(box.entries, text, warnings),
   }));
 }
 
@@ -68,8 +67,8 @@ const WRAPPERS = new Set(["variant", "variantInner", "variantSub", "insetReadalo
  * block card prints an entry as running text, so the bold marks of a lead-in would show as asterisks:
  * the lead-in stays, without them.
  */
-function renderBlocks(value: unknown, warnings: string[]): string {
-  return renderEntryBlocks(asArray(unwrap(value)), { text: MONSTER_TEXT_OPTIONS, label: {}, warnings, complete: true })
+function renderBlocks(value: unknown, text: RenderOptions, warnings: string[]): string {
+  return renderEntryBlocks(asArray(unwrap(value)), { text, label: {}, warnings, complete: true })
     .replace(/^(- )?\*\*(.+?)\*\*/gm, "$1$2");
 }
 
@@ -90,19 +89,19 @@ export function withPrintedDice(monster: FiveEToolsMonster): FiveEToolsMonster {
     `{@${tag} ${printed || dice.replaceAll("summonSpellLevel", "the spell's level")}}`)) as FiveEToolsMonster;
 }
 
-export function normalizeNamedEntries(value: unknown, fieldName: string, warnings: string[]): EntityTraitDB[] {
+export function normalizeNamedEntries(value: unknown, fieldName: string, text: RenderOptions, warnings: string[]): EntityTraitDB[] {
   return asArray(value).map((entry, index) => {
     if (isRecord(entry)) {
       return {
         name: fitField(render5eToolsText(asString(entry.name) ?? titleCase(fieldName)), NAME_LENGTH, `${fieldName} name`, warnings),
-        description: renderEntryList(entry.entries ?? entry.entry, MONSTER_TEXT_OPTIONS).join("\n"),
+        description: renderEntryList(entry.entries ?? entry.entry, text).join("\n"),
         sort_order: index,
       };
     }
 
     return {
       name: fitField(titleCase(fieldName), NAME_LENGTH, `${fieldName} name`, warnings),
-      description: renderEntry(entry, MONSTER_TEXT_OPTIONS),
+      description: renderEntry(entry, text),
       sort_order: index,
     };
   }).filter(entry => entry.description.length > 0 || entry.name.length > 0);

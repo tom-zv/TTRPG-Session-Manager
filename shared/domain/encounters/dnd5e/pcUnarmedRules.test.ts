@@ -151,7 +151,7 @@ describe("the Martial Arts die on a Monk weapon in the gear list", () => {
 
   test("replaces a smaller die, never a larger one, and drops a two-handed die it beats", () => {
     expect(offered([dagger, spear], 1)).toEqual(["Dagger 1d6+3", "Spear 1d6+3 Two-handed: 1d8"]);
-    expect(offered([dagger, spear], 5)).toEqual(["Dagger 1d8+3", "Spear 1d8+3 Two-handed: 1d8"]);
+    expect(offered([dagger, spear], 5)).toEqual(["Dagger 1d8+3", "Spear 1d8+3"]);
     expect(offered([spear], 11)).toEqual(["Spear 1d10+3"]);
     expect(offered([spear], 1, MONK_2014)).toEqual(["Spear 1d6+3 Two-handed: 1d8"]);
   });
@@ -160,5 +160,22 @@ describe("the Martial Arts die on a Monk weapon in the gear list", () => {
     expect(offered([dagger, shield], 11)).toEqual(["Dagger 1d4+3"]);
     expect(offered([dagger, longsword], 11)).toEqual(["Dagger 1d4+3", "Longsword 1d8-1"]);
     expect(offered([dagger], 11, "weapon=monk2024")).toEqual(["Dagger 1d4+3"]);
+  });
+});
+
+// PHB p76 prints a d4 and XPHB p101 a d6 in Martial Arts itself. XPHB Spear: 1d6, Versatile 1d8.
+describe("Martial Arts without a Monk level, and a two-handed die that is no bigger", () => {
+  const scores = { dex: 16 };
+  test("a Monk rule with no class level rolls the level 1 die, a Bardic Damage rule none", () => {
+    expect(lines(scores, [holds(MONK_2014)])).toEqual(["Unarmed Strike +5 1d4+3 bludgeoning"]);
+    expect(lines(scores, [holds(MONK_2024)])).toEqual(["Unarmed Strike +5 1d6+3 bludgeoning"]);
+    expect(lines(scores, [holds("unarmed=bardicDamage")])).toEqual(["Unarmed Strike +5 1 bludgeoning"]);
+  });
+
+  test("the two-handed note goes once the Martial Arts die reaches it", () => {
+    const note = (level: number) => sheet(scores, [holds(MONK_2024, CLASS)], { rows: [spear], level }).suggestedAttacks[0].notes;
+    expect(note(1)).toBe("Two-handed: 1d8");
+    expect(note(5)).toBeFalsy();
+    expect(note(11)).toBeFalsy();
   });
 });

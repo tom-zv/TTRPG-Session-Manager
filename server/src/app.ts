@@ -12,7 +12,7 @@ import spellRoutes from './api/compendium/spells/spellRoutes.js';
 import itemRoutes from './api/compendium/items/itemRoutes.js';
 import pcCatalogRoutes from './api/compendium/pcCatalog/pcCatalogRoutes.js';
 import effectRoutes from './api/compendium/effects/effectRoutes.js';
-import { sourceRoutes, vocabularyRoutes } from './api/compendium/dnd5eLibrary/dnd5eLibraryRoutes.js';
+import { ruleRoutes, sourceRoutes, vocabularyRoutes } from './api/compendium/dnd5eLibrary/dnd5eLibraryRoutes.js';
 import { HttpError } from './api/HttpErrors.js';
 import { INVENTORY_LIMITS } from 'shared/domain/encounters/dnd5e/inventory.js';
 import encounterRoutes from './api/encounters/encounterRoutes.js';
@@ -105,6 +105,7 @@ export function createApp() {
   app.use('/api/dnd5e/effects', effectRoutes);
   app.use('/api/dnd5e/sources', sourceRoutes);
   app.use('/api/dnd5e/vocabulary', vocabularyRoutes);
+  app.use('/api/dnd5e/rules', ruleRoutes);
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 

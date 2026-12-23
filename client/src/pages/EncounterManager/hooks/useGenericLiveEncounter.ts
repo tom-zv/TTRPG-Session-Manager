@@ -318,8 +318,9 @@ export function useGenericLiveEncounter<
     // A replacement can hide a Reset and Start. The turn controls still need the run, so keep that.
     const dropActivityRows = () => {
       if (!activityKey) return;
-      queryClient.setQueryData<InfiniteData<EncounterHistory>>(activityKey, data => data && {
-        pages: data.pages.slice(0, 1).map(page => ({ ...page, entries: [], nextCursor: null })),
+      // One action read by its ID has no pages. Its reader compares versions.
+      queryClient.setQueriesData<InfiniteData<EncounterHistory>>({ queryKey: activityKey }, data => !data || !("pages" in data) ? data : {
+        pages: data.pages.slice(0, 1).map(page => ({ ...page, entries: [], nextCursor: null, ...(page.undone && { undone: { count: 0, last: null } }) })),
         pageParams: data.pageParams.slice(0, 1),
       });
     };

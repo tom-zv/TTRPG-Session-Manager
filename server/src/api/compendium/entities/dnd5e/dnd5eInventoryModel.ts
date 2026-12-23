@@ -83,7 +83,8 @@ type StoredRules = {
 function readRules(row: RowDataPacket): DnD5eInventoryItemRules | undefined {
   const { effects, strength, damage, weaponCategory, range, properties, mastery } =
     (typeof row.rules === "string" ? JSON.parse(row.rules) : row.rules) as StoredRules;
-  if (!effects?.length && !damage) return undefined;
+  // What a plain item is says whether an infusion can go on it.
+  if (!effects?.length && !damage) return row.category ? { category: row.category as ItemCategory, name: row.name as string } : undefined;
   return {
     ...(row.category ? { category: row.category as ItemCategory } : {}),
     ...(row.requires_attunement ? { requiresAttunement: true } : {}),

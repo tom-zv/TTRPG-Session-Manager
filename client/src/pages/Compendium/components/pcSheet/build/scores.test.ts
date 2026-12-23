@@ -3,7 +3,7 @@ import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
 import { nerisVoss } from "../testSupport/fixtures.js";
 import {
-  arrayChoices, assignScore, finalScores, heldIncreases, NO_INCREASES, pointBuyLeft, readScores, scoresIssue, switchMethod, type ScoresDraft,
+  arrayChoices, assignScore, backgroundIncreases, finalScores, heldIncreases, NO_INCREASES, pointBuyLeft, readScores, scoresIssue, switchMethod, type ScoresDraft,
 } from "./scores.js";
 
 const six = (str: number, dex: number, con: number, int: number, wis: number, cha: number) => ({ str, dex, con, int, wis, cha });
@@ -114,5 +114,15 @@ describe("reading a character", () => {
     expect(heldIncreases(even, new Map([[12, acolyte]])).increases).toEqual({ ...NO_INCREASES, int: 1, wis: 1, cha: 1 });
     // An option not read yet adds nothing until it is.
     expect(heldIncreases(held, new Map()).increases).toEqual(NO_INCREASES);
+  });
+
+  // Update keeps the +2 of a +2/+1 answer whose other pick no longer fits: one mark, its stored weight.
+  test("a partly kept split counts the weight its answer stored", () => {
+    const acolyte = background({ choices: [{ kind: "weightedAbility", key: "abilities", label: "Ability Scores", values: [], distributions: [[2, 1], [1, 1, 1]] }] });
+    const choices = [{ key: "abilities", distribution: [2], selections: [{ key: "int", label: "Intelligence", weight: 2 }] }];
+    const held = build({ background: { name: "Acolyte", catalogId: 12, applied: ["choice.abilities.int"], choices } });
+    const options = new Map([[12, acolyte]]);
+    expect(heldIncreases(held, options).increases).toEqual({ ...NO_INCREASES, int: 2 });
+    expect(backgroundIncreases(held, options)).toEqual({ ...NO_INCREASES, int: 2 });
   });
 });

@@ -135,6 +135,8 @@ export interface PcItemModifier {
   effect: Exclude<ItemEffect, { kind: "spell" }>;
   /** A manual Armor Class, a better armor or shield, or a higher score replaces it: it adds nothing now. */
   overruled?: true;
+  /** The infusion or rune on the item that gives it (`pcItemPicks.ts`), and not the item itself. */
+  featureId?: PcFeatureId;
 }
 
 export interface PcItemSpell {
@@ -219,6 +221,11 @@ export interface PcFeature {
   sourceParagraphs?: string[];
   poolIds?: PcPoolId[];
   pinned?: boolean;
+  /**
+   * The row in Gear an infusion or rune is on (`pcItemPicks.ts`). Kept as it is while that row is gone, so it can name none:
+   * then the feature shows no item and gives nothing.
+   */
+  itemRowId?: PcInventoryRowId;
 }
 
 /**
@@ -628,7 +635,11 @@ export interface PcCalculatedSheet {
   /** The build's attacks, then the unarmed strikes and natural attacks of held features (`unarmed:<id>`), which are never saved. */
   attacks: PcCalculatedAttack[];
   /** One per equipped weapon, with its bonuses, under the ID `item:<row>`. Not part of the build until the player adds it. */
-  suggestedAttacks: (PcCalculatedAttack & { rowId: PcInventoryRowId })[];
+  suggestedAttacks: (PcCalculatedAttack & {
+    rowId: PcInventoryRowId;
+    /** The attack to add to the build where an infusion changes the numbers shown: without it, or its bonus would stay. */
+    stored?: PcAttack;
+  })[];
   /** Attacks one Attack action gives with any weapon, 1 without a feature that says more. */
   attacksPerAction: number;
   /** Only with a feature that gives the pact weapon its own number. `attackId`: the marked attack, while it can be made. */

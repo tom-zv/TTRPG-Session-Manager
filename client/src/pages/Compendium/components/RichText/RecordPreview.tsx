@@ -1,7 +1,7 @@
 import React, { useId } from "react";
 import type { CompendiumSection } from "../../hooks/useCompendiumUrl.js";
 import { CompendiumLink } from "./CompendiumLink.js";
-import { useClosePreview } from "./ReferencePreview.js";
+import { RetryButton, useClosePreview } from "./ReferencePreview.js";
 import previewStyles from "./ReferencePreview.module.css";
 import styles from "./RecordPreview.module.css";
 
@@ -16,7 +16,7 @@ type RecordPreviewProps = {
   /** GM: players do not see the record. */
   hidden?: boolean;
   /** The read behind the preview; null data: the record is not available to this viewer. */
-  query: { data: unknown; error: Error | null; isPending: boolean; isFetching: boolean; refetch: () => unknown };
+  query: { data: unknown; error: Error | null; isPending: boolean; isFetching: boolean; errorUpdateCount: number; refetch: () => unknown };
   /** The record's text, with its own references as plain text: previews never nest. */
   children?: React.ReactNode;
 };
@@ -25,6 +25,8 @@ type RecordPreviewProps = {
 export const RecordPreview: React.FC<RecordPreviewProps> = ({ noun, section, id, name, subtitle, source, hidden, query, children }) => {
   const headingId = useId();
   const onNavigate = useClosePreview();
+  // A retry clears the error of a record that was never read; its button stays until there is an answer.
+  const failed = query.error !== null || (query.isPending && query.errorUpdateCount > 0);
   return (
     <article className={styles.preview} aria-labelledby={headingId}>
       <header>
@@ -38,11 +40,7 @@ export const RecordPreview: React.FC<RecordPreviewProps> = ({ noun, section, id,
       {query.error && <p className={styles.status} role="alert">{query.error.message}</p>}
       {children}
       <div className={previewStyles.footer}>
-        {query.error && (
-          <button type="button" className="btn btn-secondary btn-sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-            Retry {noun}
-          </button>
-        )}
+        <RetryButton shown={failed} busy={query.isFetching} onRetry={() => void query.refetch()}>Retry {noun}</RetryButton>
         <CompendiumLink section={section} id={id} className={previewStyles.compendiumLink} onClick={onNavigate}>
           Open in Compendium
         </CompendiumLink>

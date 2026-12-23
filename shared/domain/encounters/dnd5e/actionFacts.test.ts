@@ -237,3 +237,29 @@ describe("saves", () => {
     expect(read(text)).toEqual({ saves: [] });
   });
 });
+
+describe("mentions an import wrote", () => {
+  test("read as their words, with every span in the text as given", () => {
+    const text = "Melee {@rule Attack|XPHB|action}: +6, reach 5 ft. {@condition prone|XPHB|Prone} or not, Hit: 7 (2d6) fire damage.";
+    const plain = "Melee Attack: +6, reach 5 ft. Prone or not, Hit: 7 (2d6) fire damage.";
+    expect(read(plain)).toMatchObject({ bonus: 6, hit: "7 (2d6) fire damage" });
+    expect(read(text)).toEqual(read(plain));
+
+    const save = "{@rule Dexterity|XPHB|skill} Saving Throw: DC 15, each creature in a 30-foot {@rule Cone [Area of Effect]|XPHB|term|Cone}. Failure: 21 (6d6) Fire damage, and the target has the {@condition prone|XPHB|Prone} condition. Success: Half damage.";
+    expect(read(save).saves).toEqual(["DC 15 dex: 21 (6d6) Fire damage / half"]);
+  });
+
+  test("of a creature read as its words too", () => {
+    const text = "Melee Attack: +6, reach 5 ft. {@creature Wolf|XMM|Wolves} or not, Hit: 7 (2d6) fire damage.";
+    const plain = "Melee Attack: +6, reach 5 ft. Wolves or not, Hit: 7 (2d6) fire damage.";
+    expect(read(plain)).toMatchObject({ bonus: 6, hit: "7 (2d6) fire damage" });
+    expect(read(text)).toEqual(read(plain));
+    const save = (target: string) => read(`Constitution Saving Throw: DC 13, each ${target} in a 15-foot Emanation. Failure: 14 (4d6) Poison damage. Success: Half damage.`).saves;
+    expect(save("wolf")).toHaveLength(1);
+    expect(save("{@creature Wolf|XMM|wolf}")).toEqual(save("wolf"));
+  });
+
+  test("leave words that could change the damage in the reader's sight", () => {
+    expect(read(melee("7 (2d6) fire damage. The target takes {@rule extra damage|XPHB|term} later."))).toEqual({ bonus: 6, bonusWords: "+6", saves: [] });
+  });
+});

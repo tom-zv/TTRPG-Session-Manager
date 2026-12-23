@@ -6,6 +6,7 @@ import { isIconPng } from "./dnd5e/iconPng.js";
 import type { EntityControllers } from "shared/domain/encounters/coreEntity.js";
 import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
+import type { EntityRef } from "shared/domain/dnd5e/references.js";
 import {
   getEntityById as getEntityByIdFromModel,
   EntityDB,
@@ -77,6 +78,31 @@ const notFound = () => new NotFoundError("Entity not found");
 /** The Compendium list in the viewer's campaign. */
 async function getEntitySummaries<T extends SystemType>(system: T, viewer: EntityViewer): Promise<EntitySummaryDB<T>[]> {
   return entityModel.getEntitySummaries(system, viewer);
+}
+
+/**
+ * Each reference's one entity in the viewer's campaign that has its name, and its source when given.
+ * Matched before hiding: a reference that fits several is null for everyone, so a player is never led
+ * to a record the GM's own page would not open, and cannot tell hidden from missing.
+ */
+async function resolveEntities<T extends SystemType>(
+  system: T,
+  viewer: EntityViewer,
+  refs: EntityRef[]
+): Promise<Array<{ ref: EntityRef; row: EntitySummaryDB<T> | null }>> {
+  // The database compares names more loosely (accents) than a reference means.
+  const key = (text: string) => text.trim().toLowerCase();
+  const byName = new Map<string, EntitySummaryDB<T>[]>();
+  for (const row of await entityModel.getAvailableEntitiesByName(system, viewer.campaignId, [...new Set(refs.map(ref => ref.name))])) {
+    const group = byName.get(key(row.name));
+    if (group) group.push(row);
+    else byName.set(key(row.name), [row]);
+  }
+  return refs.map(ref => {
+    const fitting = (byName.get(key(ref.name)) ?? []).filter(row => !ref.source || key(row.source) === key(ref.source));
+    const only = fitting.length === 1 ? fitting[0] : null;
+    return { ref, row: only && (viewer.isGm || only.scope?.hidden === false) ? only : null };
+  });
 }
 
 /** One entity as the viewer may browse it in the read's campaign. */
@@ -448,6 +474,7 @@ export default {
   getEntityById,
   getEntitiesByIds,
   getEntitySummaries,
+  resolveEntities,
   getPartyCharacterSummaries,
   getPartyCharacter,
   createPartyCharacter,

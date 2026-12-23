@@ -75,13 +75,15 @@ test("a player ends their turn without a word about the reminder it passed, and 
   expect(seen.entries[0]).toMatchObject({ version: turn, summary: "Turn advanced", correction: { ok: true } });
   expect(seen.entries.map(entry => entry.version)).toEqual([turn, start]);
   expect(JSON.stringify(seen)).not.toMatch(/ZZ-private|remind|schedule/i);
-  expect((await history(host)).entries.map(entry => entry.summary).slice(0, 2)).toEqual(["Turn advanced", "Schedule updated"]);
+  expect((await history(host)).entries.map(entry => entry.summary).slice(0, 2)).toEqual(["Turn advanced", expect.stringMatching(/^Schedule updated · ZZ-private/)]);
 
   const [first, second] = pendingReminders(gm.state.schedule!);
   await gm.send(command({ type: "done", dueId: first.id }));
   await gm.send(command({ type: "edit", id: 2, revision: 1, plan: plan(5, "end", { round: 2, repeat: true }) }));
   expect(waiting(gm.state)).toEqual([[1, 20, "end"]]);
   await member.waitForVersion(gm.state.version);
+  expect((await history(host)).entries.map(entry => entry.summary).slice(0, 2))
+    .toEqual([expect.stringMatching(/^Schedule updated · ZZ-private/), expect.stringMatching(/^Reminder done · ZZ-private/)]);
   expect((await history(player)).entries.map(entry => entry.version)).toEqual([turn, start]);
   await member.send(await undoable(player, turn));
   const undone = await stored();
@@ -316,7 +318,9 @@ test("the fight on the bridge: Start, an arrival, a fall and End carry the remin
     expect(stats.events.map(event => event.effectiveAmount)).toEqual([14, 3, 8]);
     const total = (await asToken(http.get(`/api/campaigns/${campaign.id}/stats`), token).expect(200)).body as CampaignCombatStats;
     const log = (await asToken(http.get(`${path}/history`), token).expect(200)).body as EncounterHistory;
-    expect(JSON.stringify([stats, total, log])).not.toContain(SECRET);
+    expect(JSON.stringify([stats, total])).not.toContain(SECRET);
+    // Only the GM's own schedule rows name a reminder.
+    expect(JSON.stringify(log).includes(SECRET)).toBe(token === host.token);
     expect(log.entries.filter(entry => entry.summary === "Turn advanced")).toHaveLength(2);
   }
   const shown = (await asToken(http.get(`${path}/history`), player.token).expect(200)).body as EncounterHistory;

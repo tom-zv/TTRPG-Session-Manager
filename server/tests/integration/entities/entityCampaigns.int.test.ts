@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { defaultPlacement, type CompendiumPlacement } from 'shared/domain/compendiumScope.js';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { CreateEntityResponse, EntityProvenanceField, EntityScopeResult } from 'shared/domain/encounters/dnd5e/entityValidation.js';
+import type { EntityRef, EntityResolveResult } from 'shared/domain/dnd5e/references.js';
 import { corePool } from '../../../src/db.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
@@ -276,5 +277,79 @@ describe('paths that do not follow the catalog', () => {
     expect(await casters(brine.id, '&scope=affected')).toEqual(['Ember Mage']);
     await setSpellCampaigns([brine.id]);
     expect(await casters(brine.id, '&scope=affected')).toEqual([]);
+  });
+});
+
+describe('entity references', () => {
+  async function references() {
+    const context = await setup();
+    const { http, at } = context;
+    const ask = (token: string, campaignId: number | null, refs: unknown) =>
+      asToken(http.post(at(campaignId, '/resolve')), token).send({ refs });
+    const resolve = async (token: string, campaignId: number | null, ...refs: EntityRef[]) =>
+      ((await ask(token, campaignId, refs).expect(200)).body as EntityResolveResult).results;
+    const ids = async (token: string, campaignId: number | null, ...refs: EntityRef[]) =>
+      (await resolve(token, campaignId, ...refs)).map(result => result.entity?.templateId ?? null);
+    return { ...context, ask, resolve, ids };
+  }
+
+  test('answer in order with an identity, by name and source in any case, and never with a player character', async () => {
+    const { gm, ann, ashes, goblin, mayor, resolve } = await references();
+    const refs = [{ name: 'MAYOR hale' }, { name: 'Göblin' }, { name: 'Wren' }, { name: 'goblin', source: 'HOMEBREW' }, { name: 'Goblin', source: 'MM' }];
+    for (const token of [ann.token, gm.token]) {
+      expect(await resolve(token, ashes.id, ...refs)).toEqual([
+        { ref: refs[0], entity: { templateId: mayor.templateId, name: 'Mayor Hale', role: 'npc', size: 'medium', source: 'homebrew' } },
+        { ref: refs[1], entity: null },
+        { ref: refs[2], entity: null },
+        { ref: refs[3], entity: { templateId: goblin.templateId, name: 'Goblin', role: 'creature', creatureType: 'humanoid', size: 'medium', source: 'homebrew' } },
+        { ref: refs[4], entity: null },
+      ]);
+    }
+    expect(await resolve(ann.token, ashes.id)).toEqual([]);
+  });
+
+  test('a player cannot tell a hidden creature from a missing one; a GM is told it is hidden', async () => {
+    const { gm, ann, ashes, brine, goblin, resolve, ids, setVisibility, setCampaigns } = await references();
+    await setVisibility(goblin.templateId, ashes.id, { scope: 'campaign', hidden: true }).expect(200);
+    const [hidden, missing] = await resolve(ann.token, ashes.id, { name: 'Goblin' }, { name: 'Gremlin' });
+    expect({ ...hidden, ref: null }).toEqual({ ...missing, ref: null });
+    expect((await resolve(gm.token, ashes.id, { name: 'Goblin' }))[0].entity).toMatchObject({ templateId: goblin.templateId, hidden: true });
+    // Hidden in Ashes only.
+    expect(await ids(ann.token, brine.id, { name: 'Goblin' })).toEqual([goblin.templateId]);
+
+    await setCampaigns(goblin.templateId, brine.id, [brine.id]).expect(200);
+    for (const token of [ann.token, gm.token]) expect(await ids(token, ashes.id, { name: 'Goblin' })).toEqual([null]);
+    // The library holds only what every campaign has.
+    expect(await ids(gm.token, null, { name: 'Goblin' }, { name: 'Mayor Hale' })).toEqual([null, expect.any(Number)]);
+  });
+
+  test('two creatures that fit are no match for anyone, also when a player sees only one of them', async () => {
+    const { http, gm, ann, ashes, goblin, at, create, ids, setVisibility } = await references();
+    const twin = (await create(sheet('Goblin'))).entity;
+    const other = (await create({ ...sheet('Goblin'), source: 'ASH' } as NewEntity)).entity;
+    await setVisibility(twin.templateId, ashes.id, { scope: 'campaign', hidden: true }).expect(200);
+    const refs = [{ name: 'Goblin' }, { name: 'Goblin', source: 'homebrew' }, { name: 'Goblin', source: 'ash' }];
+    for (const token of [ann.token, gm.token]) expect(await ids(token, ashes.id, ...refs)).toEqual([null, null, other.templateId]);
+
+    // A deleted twin no longer counts.
+    await asToken(http.delete(at(ashes.id, `/${twin.templateId}`)), gm.token).expect(200);
+    expect(await ids(ann.token, ashes.id, ...refs)).toEqual([null, goblin.templateId, other.templateId]);
+  });
+
+  test('are refused where the list is, and past the limit', async () => {
+    const { http, ann, ben, gm, ashes, brine, at, ask } = await references();
+    const refs = [{ name: 'Goblin' }];
+    for (const [token, campaignId] of [[ann.token, null], [ben.token, brine.id], [gm.token, 999_999]] as const) {
+      const list = await asToken(http.get(at(campaignId, '/summary')), token);
+      const answer = await ask(token, campaignId, refs);
+      expect([400, 404]).toContain(answer.status);
+      expect([answer.status, answer.body]).toEqual([list.status, list.body]);
+    }
+    await http.post(at(ashes.id, '/resolve')).send({ refs }).expect(401);
+    await ask(ann.token, ashes.id, Array.from({ length: 100 }, () => refs[0])).expect(200);
+    await ask(ann.token, ashes.id, Array.from({ length: 101 }, () => refs[0])).expect(400);
+    for (const bad of [undefined, 'Goblin', [{}], [{ name: ' ' }], [{ name: 'x'.repeat(129) }], [{ name: 'Goblin', source: 5 }]]) {
+      await ask(ann.token, ashes.id, bad).expect(400);
+    }
   });
 });

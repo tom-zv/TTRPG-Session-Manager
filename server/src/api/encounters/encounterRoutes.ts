@@ -39,8 +39,15 @@ router.get("/:id/opening-hp", requireGm, encounterController.getOpeningHp);
 router.get("/:id/damage-preview", encounterController.getDamagePreview);
 
 // Activity follows board access, including the selected running fight for players.
+// ?undone=hide leaves out undone actions and the rows of their reversals, ?undone=show keeps them. Either adds
+// UndoneActions. Without it every row is listed.
 router.get("/:encounterId/history", historyController.getHistory);
-router.get("/:encounterId/history/:operationId/rewind-preview", requireGm, historyController.previewRewind);
+// GET /encounters/:encounterId/history/:operationId - HistoryAction, also for an undone one (GM). 404 outside
+// the current run.
+router.get("/:encounterId/history/:operationId", requireGm, historyController.getAction);
+// RewindPreview (GM): every action a rewind to before this one covers, or with ?kind=redo everything that was
+// undone together with it.
+router.get("/:encounterId/history/:operationId/rewind-preview", requireGm, historyController.previewGroup);
 
 // GET /encounters/:encounterId/stats - EncounterCombatStats. A GM in any phase (voided events
 // included); a player of the campaign only once combat has ended (403 before).

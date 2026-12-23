@@ -3,7 +3,7 @@ import type { SaveChoice, SaveResolution, SaveResult } from "./applicationEvents
 import {
   endConcentration, expireEffects, linked, prune, recipientEffect, releaseFrom, spendTurns, withBuried,
 } from "./applications.js";
-import type { EffectsState, PendingEffect } from "./effectsState.js";
+import type { DueDamage, EffectsState, PendingEffect, SaveTurn } from "./effectsState.js";
 import type { RosterState } from "./rosterTypes.js";
 import { countedBoundary, passedTurns, type TurnBoundary } from "./timing.js";
 import { currentSlot } from "./turnSlots.js";
@@ -39,14 +39,41 @@ export function afterDamage(state: EffectsState, instanceId: number, damage: num
   return { ...state, nextId: state.nextId + 2, pending: [...state.pending, prompt] };
 }
 
+const inPlay = (board: RosterState) => new Set(board.entityStates.filter(m => !m.inReserve && !m.inGrave).map(m => m.instanceId));
+
+const turnOf = ({ board, slot, buried }: TurnBoundary): SaveTurn =>
+  ({ occurrence: buried ? null : board.roster.schedule.occurrence?.id ?? null, slotId: slot.id, round: board.currentRound });
+
+/** The damage this boundary asks the GM for: one row for a source's turn, one for each target whose own turn it is.
+ * Call it last. The IDs of the checks before it were already shown to whoever ends the turn. */
+function raiseDamage(state: EffectsState, event: TurnBoundary, board: RosterState): EffectsState {
+  const active = inPlay(board);
+  const rows: DueDamage[] = [];
+  for (const app of state.applications) {
+    const timing = app.snapshot.damageTiming;
+    if (timing?.boundary !== event.boundary) continue;
+    const { slot } = countedBoundary(event, app.buried);
+    const recipients = app.recipients.filter(r => !r.dormant && active.has(r.instanceId));
+    const anchors = timing.anchor === "source" ? [app.source] : recipients.map(r => r.instanceId);
+    for (const instanceId of anchors) {
+      if (typeof instanceId !== "number" || !slot.memberIds.includes(instanceId) || event.parkedOnExit?.includes(instanceId)) continue;
+      const struck = timing.anchor === "source" ? recipients : recipients.filter(r => r.instanceId === instanceId);
+      if (!struck.length) continue;
+      const former = event.board.entityStates.some(m => m.instanceId === instanceId && m.inGrave);
+      rows.push({ id: state.nextId + rows.length, applicationId: app.id, instanceId, turn: turnOf(event), boundary: event.boundary,
+        ...(former && { former }), recipients: struck.map(r => r.id) });
+    }
+  }
+  return rows.length ? { ...state, nextId: state.nextId + rows.length, dueDamage: [...state.dueDamage ?? [], ...rows] } : state;
+}
+
 /** The end-turn preview and the queued writer use identical allocation order.
  * Nothing is persisted until the grant and all choices have been checked. */
 function recurring(state: EffectsState, event: TurnBoundary, board: RosterState) {
   if (board.settings.automation.recurringSaves === false) return state;
-  const active = new Set(board.entityStates.filter(m => !m.inReserve && !m.inGrave).map(m => m.instanceId));
+  const active = inPlay(board);
   const prompts: PendingEffect[] = [];
-  const turn = { occurrence: event.buried ? null : event.board.roster.schedule.occurrence?.id ?? null,
-    slotId: event.slot.id, round: event.board.currentRound };
+  const turn = turnOf(event);
   for (const app of state.applications) {
     const { slot } = countedBoundary(event, app.buried);
     for (const recipient of app.recipients) {
@@ -81,7 +108,7 @@ export function triggerBoundary(state: EffectsState, event: TurnBoundary, board:
   const passed = event.boundary === "start" ? passedTurns(turns, event) : [];
   return [...passed, event].reduce((effects, step) => {
     const live = board.settings.automation.expiry === false ? effects : expireEffects(effects, step);
-    return spendTurns(recurring(live, step, board), step, board);
+    return spendTurns(raiseDamage(recurring(live, step, board), step, board), step, board);
   }, ready);
 }
 
@@ -147,5 +174,5 @@ export function finishBoundary(state: EffectsState, event: TurnBoundary, pending
   const pending = explicit.pending.map(p => remaining.has(p.id) ? deferPrompt(p) : p);
   const deferred = { ...explicit, pending };
   const live = expiry === false ? deferred : expireEffects(deferred, event);
-  return { projected, explicit, results, state: spendTurns(live, event, event.board) };
+  return { projected, explicit, results, state: spendTurns(raiseDamage(live, event, event.board), event, event.board) };
 }

@@ -174,6 +174,26 @@ describe("sheet edit mode", () => {
     expect(validateDnD5eEntityWrite(puts[0].data, "update").ok).toBe(true);
   });
 
+  test("the lines keep their order while editing, and the bonus follows a changed CR", async () => {
+    const user = userEvent.setup();
+    const puts = serveCatalog();
+    renderSheet(goblin.templateId);
+    const scope = await startEditing(user, "Goblin");
+    const labels = () => [...scope().querySelectorAll("dt")].map(label => label.textContent);
+
+    expect(labels().slice(0, 4)).toEqual(["AC", "Initiative", "HP", "Speed"]);
+    expect(labels().slice(-2)).toEqual(["CR", "Proficiency Bonus"]);
+    const rating = within(scope()).getByRole("button", { name: "Edit Challenge Rating, 1/4" });
+    expect(rating).toHaveTextContent("1/4 (XP 50)");
+    await user.click(rating);
+    await user.keyboard("{Control>}a{/Control}5{Enter}");
+    expect(within(scope()).getByRole("button", { name: "Edit Challenge Rating, 5" })).toHaveTextContent("5 (XP 1,800)");
+    expect(within(scope()).getByText("Proficiency Bonus").nextElementSibling).toHaveTextContent(/^\+3$/);
+    await user.click(within(scope()).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].data).toMatchObject({ cr: "5" });
+  });
+
   test("changing AC and saving sends a PUT with the new AC and no settings", async () => {
     const user = userEvent.setup();
     const puts = serveCatalog();

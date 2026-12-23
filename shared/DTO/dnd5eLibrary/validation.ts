@@ -1,7 +1,7 @@
 import type { WriteValidation } from "shared/domain/writeValidation.js";
 import {
-  BUILT_IN_VOCABULARY,
-  type SourceCreateInput, type SourceUpdateInput, type VocabularyKind, type VocabularyTermUpdateInput,
+  BUILT_IN_VOCABULARY, RULE_KINDS, RULE_LIMITS, RULE_RESOLVE_LIMIT,
+  type RuleRef, type RuleResolveRequest, type SourceCreateInput, type SourceUpdateInput, type VocabularyKind, type VocabularyTermUpdateInput,
 } from "./types.js";
 
 export const SOURCE_CODE_LIMIT = 32;
@@ -77,4 +77,22 @@ export function validateVocabularyTerm(input: unknown): WriteValidation<Vocabula
   const code = input.code === undefined ? undefined : validateLibraryCode(input.code, TERM_CODE_LIMIT);
   if (code && !code.ok) return code;
   return { ok: true, value: { label, position, code: code?.value } };
+}
+
+function ruleRef(input: unknown): RuleRef | undefined {
+  if (!record(input)) return undefined;
+  const kind = RULE_KINDS.find(known => known === input.kind);
+  const name = text(input.name, RULE_LIMITS.name);
+  const source = input.source === undefined ? undefined : text(input.source, RULE_LIMITS.source);
+  if (!kind || name === undefined || (input.source !== undefined && source === undefined)) return undefined;
+  return { kind, name, ...(source === undefined ? {} : { source }) };
+}
+
+export function validateRuleResolve(input: unknown): WriteValidation<RuleResolveRequest> {
+  if (!record(input) || !Array.isArray(input.refs)) return issue("refs", "List the rules to look up.");
+  if (input.refs.length > RULE_RESOLVE_LIMIT) return issue("refs", `Look up at most ${RULE_RESOLVE_LIMIT} rules at once.`);
+  const refs = input.refs.map(ruleRef);
+  const invalid = refs.findIndex(ref => ref === undefined);
+  if (invalid !== -1) return issue(`refs.${invalid}`, "Name a known kind of rule, its name and optionally its book.");
+  return { ok: true, value: { refs: refs as RuleRef[] } };
 }

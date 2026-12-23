@@ -11,7 +11,7 @@ import { controlsEntity, effectNameFor, type EncounterViewer } from "shared/doma
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { useEffects, useEffectSuggestions } from "src/pages/Compendium/api/query/useEffectQueries.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
-import { useCombatTargets, withoutSuggestion } from "../../../../hooks/useCombatTargets.js";
+import { useCombatTargets, withoutSuggestion, type HitLink } from "../../../../hooks/useCombatTargets.js";
 import type { LiveEncounterController } from "../../LiveEncounter/useLiveEncounterController.js";
 import { startingSource } from "../PlayerActions/playerSource.js";
 
@@ -212,7 +212,7 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     }] : [],
   });
   // The cause view is one for the whole board, so it outlives the control that opened it.
-  const [managing, setManaging] = useState<{ instanceId: number; first?: string; opening: number; trigger: HTMLElement }>();
+  const [managing, setManaging] = useState<{ instanceId: number; first?: string; app?: number; opening: number; trigger: HTMLElement }>();
   const manageable = managing && encounter?.entities.some(({ instanceId }) => instanceId === managing.instanceId)
     && (isGm || controller.visibleEntities.some(({ instanceId }) => instanceId === managing.instanceId));
   if (managing && encounter && !manageable) setManaging(undefined);
@@ -220,9 +220,9 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     /** One viewer on one run of one board. */
     scope: controller.boardScope,
     managing,
-    /** Open everything on one combatant, at the condition or effect that was pressed. */
-    manage: (instanceId: number, trigger: HTMLElement, first?: string) =>
-      setManaging(last => ({ instanceId, first, trigger, opening: (last?.opening ?? 0) + 1 })),
+    /** Open everything on one combatant, at the condition or effect that was pressed. With `app` its overflow is open. */
+    manage: (instanceId: number, trigger: HTMLElement, first?: string, app?: number) =>
+      setManaging(last => ({ instanceId, first, app, trigger, opening: (last?.opening ?? 0) + 1 })),
     closeManaging: () => setManaging(undefined),
     heading: headingRef,
     /** The effects after a command, by the server's own rules on the board shown. Null when they refuse it. */
@@ -232,6 +232,10 @@ export function useEffectPicker(controller: LiveEncounterController, covered = f
     targets, editor, setEditor, open, start, lastSendUnconfirmed,
     /** A player leaves the open draft: work is set aside, anything untouched closes. Answers whether it left the screen. */
     leave: () => targets?.dismiss(editor) ?? true,
+    /** Opens or brings back the hit of an effect. An open draft is set aside with its choices. */
+    hit: (link: Omit<HitLink, "from">) => targets?.beginLinked(link, targets.draft?.action === "effect" ? editor : undefined) ?? false,
+    /** No other hit can be begun before one of the two open drafts is finished. */
+    full: !!targets?.full(targets.draft?.action === "effect" ? editor : undefined),
     resume: () => { restore(); targets?.resume(); },
     swap: () => {
       restore();

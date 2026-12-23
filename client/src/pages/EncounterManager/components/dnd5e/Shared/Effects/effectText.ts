@@ -1,5 +1,6 @@
 import type { EffectSuggestion } from "shared/DTO/effects/library.js";
-import type { EffectDuration, EffectPreset, EffectSave, EffectTiming } from "shared/DTO/effects/types.js";
+import type { DamageSettlement } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { DamageTiming, EffectDuration, EffectPreset, EffectSave, EffectTiming } from "shared/DTO/effects/types.js";
 
 export const titleCase = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
@@ -34,6 +35,13 @@ export function expiryText(duration: EffectDuration, owners: TurnOwners) {
 /** "WIS 15 at the end of Seren’s turn" */
 export const saveText = ({ ability, dc, ...timing }: EffectSave<number | null>, owners: TurnOwners) =>
   `${ability.toUpperCase()} ${dc ?? "save"} at the ${timing.boundary} of ${turnOf(timing, owners)} turn`;
+
+/** "Start of Seren’s turn". The source is named, each target has a turn of its own. */
+export const damageTimingText = ({ anchor, boundary }: DamageTiming, source?: string) =>
+  `${edge({ anchor, boundary })} of ${anchor === "source" ? `${source ?? "the source"}’s` : "each target’s"} turn`;
+
+/** What a hit of an effect did to one target. */
+export const outcomeText = ({ outcome }: DamageSettlement) => outcome.kind === "hit" ? `${outcome.amount} damage` : "No damage";
 
 /** A saved effect in one line of the list: "Frightened · WIS 15 at turn end". */
 export function effectDetail(preset: EffectPreset, suggestion?: EffectSuggestion) {

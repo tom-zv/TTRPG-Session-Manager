@@ -89,12 +89,12 @@ describe("a typed name's key (09-R8)", () => {
 test("a tool shows doubled when it was raised by name, and every tool does while a held feature says so", () => {
   const training = { armor: [], weapons: [], languages: [], tools: ["Thieves' Tools", "Lute"] };
   const build: PcBuild = { ...initialPcBuild(entity), training, toolExpertise: ["thieves' tools"] };
-  expect([...pcExpertTools(build)]).toEqual(["Thieves' Tools"]);
+  expect([...pcExpertTools(build, [])]).toEqual(["Thieves' Tools"]);
   const feature = pcWithOptionMarks({ name: "Tool Expertise", catalogId: 1 }, option(1, "classFeature", "Tool Expertise", { metadata: { toolExpertise: true } }));
   const held: PcBuild = { ...build, training: { ...training, tools: [...training.tools, "Smith's Tools"] }, features: [
     { id: "f" as PcBuild["features"][number]["id"], name: "Tool Expertise", category: "class", paragraphs: [], source: feature, choices: [] },
   ] };
-  expect([...pcExpertTools(held)]).toEqual(held.training.tools);
+  expect([...pcExpertTools(held, [])]).toEqual(held.training.tools);
 });
 
 test("a weapon is trained by its category or name, and improvised weapons alone say nothing about the rest", () => {

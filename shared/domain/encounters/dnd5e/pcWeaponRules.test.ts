@@ -129,6 +129,22 @@ describe("fighting styles", () => {
     expect(attacks(bryn, ["dueling"], [javelins])).toEqual(["Javelin +5 1d6+5"]);
   });
 
+  // XPHB and PHB Dueling: "no other weapons". Dagger, Handaxe: Light, Thrown. PHB Net: Special, Thrown, no damage. PHB
+  // Lance: two hands unless mounted.
+  test("Dueling gives nothing to a pair of Light weapons in one row, beside a PHB Net, or to a PHB Lance", () => {
+    const bryn = { str: 16, dex: 10 };
+    const pair = (name: string) => weapon(name, "simple", ["Light", "Thrown"], { quantity: 2 });
+    const net: PcInventoryRow = { rowId: "Net", name: "Net", quantity: 1, equipped: true, rules: { category: "ranged weapon", name: "Net" } };
+    const trident = weapon("Trident", "martial", ["Thrown", "Versatile"]);
+    const lance = weapon("Lance", "martial", ["Reach", "Special"], { dice: "1d12" });
+    expect(attacks(bryn, ["dueling"], [pair("Dagger")])).toEqual(["Dagger +5 1d6+3"]);
+    expect(attacks(bryn, ["dueling"], [pair("Handaxe")])).toEqual(["Handaxe +5 1d6+3"]);
+    expect(attacks(bryn, ["dueling"], [{ ...pair("Handaxe"), quantity: 1 }])).toEqual(["Handaxe +5 1d6+5"]);
+    expect(attacks(bryn, ["dueling"], [trident, net])).toEqual(["Trident +5 1d6+3"]);
+    expect(attacks(bryn, ["dueling"], [trident, { ...net, equipped: false }])).toEqual(["Trident +5 1d6+5"]);
+    expect(attacks(bryn, ["dueling"], [lance])).toEqual(["Lance +5 1d12+3"]);
+  });
+
   test("Thrown Weapon Fighting is a note on a melee weapon and part of a dart's damage", () => {
     const bryn = { str: 16, dex: 14 };
     expect(attacks(bryn, ["thrownWeapon"], [javelins, spear, longsword, dart, longbow], {}, { notes: true })).toEqual([
@@ -196,7 +212,9 @@ describe("the marked pact weapon", () => {
   test("an item whose rules cannot be read keeps the bonus stored from it, without Improved Pact Weapon's", () => {
     const stored = added(plusOne);
     const attacks: PcAttack[] = [{ ...stored, roll: { ...stored.roll, adjustment: 1 } as PcAttack["roll"], damage: [{ ...stored.damage[0]!, flat: 1 }] }];
-    expect(sheetOf(["pactBlade2014", "improvedPactWeapon"], [{ ...plusOne, rules: undefined }], { ...marked(plusOne), attacks }).attacks).toEqual(["+2 1d8"]);
+    // Hidden or deleted, and one whose damage and effects the GM removed.
+    for (const rules of [undefined, { category: "melee weapon", name: plusOne.name }] as PcInventoryRow["rules"][])
+      expect(sheetOf(["pactBlade2014", "improvedPactWeapon"], [{ ...plusOne, rules }], { ...marked(plusOne), attacks }).attacks).toEqual(["+2 1d8"]);
   });
 
   test("no mark, an unequipped weapon or no feature leaves the stored attack's own numbers", () => {

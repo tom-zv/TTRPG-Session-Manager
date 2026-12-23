@@ -112,7 +112,7 @@ describe("a player's inventory", () => {
     const appended = (await appendInventory(player.token, thalia.templateId, { itemId: rope.id, quantity: 2 }).expect(201)).body as DnD5eInventory;
     expect(withoutIds(appended.items)).toEqual([
       { name: 'Bedroll', quantity: 1 },
-      { name: 'Elven Rope', quantity: 2, itemId: rope.id, item: { name: 'Elven Rope', source: 'HB', category: 'wondrous item', rarity: 'rare' } },
+      { name: 'Elven Rope', quantity: 2, itemId: rope.id, item: { name: 'Elven Rope', source: 'HB', category: 'wondrous item', rarity: 'rare' }, rules: { category: 'wondrous item', name: 'Elven Rope' } },
     ]);
 
     await replaceInventory(other.token, thalia.templateId, { items: [] }).expect(404);

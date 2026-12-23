@@ -249,6 +249,24 @@ describe('a granted spell is cast as its record prints', () => {
     const next = await update(await resaved(held), ref(held, robes));
     expect(jump(next)).toMatchObject({ id: jump(held).id, freeUsePoolId: jump(held).freeUsePoolId, dc: 13, attack: 5 });
     expect(next.build.features.find(feature => feature.source.catalogId === robes.id)!.choices).toEqual([picked('initiate-ability', 'wis')]);
+
+    // The followed feat's answer changes: Update of the follower follows it, over the answer it held.
+    const changed = await take(initiate, [picked('spellcasting-ability', 'cha')]);
+    const again = await update(await resaved(changed), ref(changed, robes));
+    expect(jump(again)).toMatchObject({ id: jump(held).id, freeUsePoolId: jump(held).freeUsePoolId, attack: 2 });
+    expect(again.build.features.find(feature => feature.source.catalogId === robes.id)!.choices).toEqual([picked('initiate-ability', 'cha')]);
+  });
+
+  test('Update keeps the ability a follower gave while the feat it follows is not on the sheet', async () => {
+    const { load, option, levelUp, take, spell, update, resaved, ref } = await world();
+    await levelUp('Wizard', 4);
+    const robes = await option('Adept of the Red Robes');
+    const held = await take(robes, [picked('spellcasting-ability', 'wis')]);
+    const before = spell(held, 'Jump');
+    expect(before.dc).toBeDefined();
+    await load(false);
+    const next = await update(await resaved(held), ref(held, robes));
+    expect(spell(next, 'Jump')).toMatchObject({ id: before.id, ability: 'wis', dc: before.dc, attack: before.attack });
   });
 });
 

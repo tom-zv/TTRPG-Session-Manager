@@ -5,9 +5,12 @@ import type { DnD5eEntityDetails } from "./entity.js";
  * Armor Class applies, a rule in place of hit points, "Medium or Small". Each is the whole line and
  * stands in place of the number on the stat block. It is text for reading only; rolls, encounters
  * and budgets use the numbers. A stat without a text shows its number.
+ *
+ * `gear` and `summonedBy` stand for no number: they name the creature's items and the spell that calls
+ * it, as {@item} and {@spell} references. A host that does not link them prints `gear` as words.
  */
 export const PRINTED_STATS = [
-  "ac", "hp", "speed", "size", "initiative", "abilities", "cr", "proficiencyBonus", "gear",
+  "ac", "hp", "speed", "size", "initiative", "abilities", "cr", "proficiencyBonus", "gear", "summonedBy",
 ] as const;
 export type PrintedStat = typeof PRINTED_STATS[number];
 export type PrintedDetails = Partial<Record<PrintedStat, string>>;
@@ -23,7 +26,7 @@ export type PrintedBlock = Nullable<Pick<DnD5eEntityDetails,
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 
-/** The field an editor changes for each stat. Gear has no field, so its text never goes stale. */
+/** The field an editor changes for each stat. Gear and the summoning spell have none, so theirs never go stale. */
 const FIELDS: Record<PrintedStat, (block: PrintedBlock) => unknown> = {
   ac: block => block.ac,
   hp: block => [block.hp, block.hpFormula ?? ""],
@@ -34,6 +37,7 @@ const FIELDS: Record<PrintedStat, (block: PrintedBlock) => unknown> = {
   cr: block => block.cr ?? "",
   proficiencyBonus: block => block.cr ?? "",
   gear: () => "",
+  summonedBy: () => "",
 };
 
 /**

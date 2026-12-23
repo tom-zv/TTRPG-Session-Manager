@@ -63,3 +63,9 @@ test("a rename onto a name another record already uses leaves the tags alone, so
   const elsewhere: RenamedRecord = { ...onto, others: [{ name: "Lamp", source: "PHB" }] };
   expect(renameTags("{@item Lantern|homebrew}", elsewhere)).toBe("{@item Lamp|homebrew}");
 });
+
+test("a rename leaves the rule and condition tags of the same text alone", () => {
+  const shield: RenamedRecord = { tag: "item", from: { name: "Shield", source: "XPHB" }, to: { name: "Buckler", source: "XPHB" }, others: [] };
+  expect(renameTags("{@item Shield|XPHB} {@rule Shield|XPHB|term} {@rule Don or Doff a Shield|XPHB|action} {@condition shield|XPHB}", shield))
+    .toBe("{@item Buckler|XPHB} {@rule Shield|XPHB|term} {@rule Don or Doff a Shield|XPHB|action} {@condition shield|XPHB}");
+});

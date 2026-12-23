@@ -658,6 +658,45 @@ describe("The { reference menu in a spell's higher levels", () => {
   });
 });
 
+// The order of the book, then the app's own notes. `inDocumentOrder` returns the nodes as the page has them.
+const inDocumentOrder = (nodes: HTMLElement[]) =>
+  [...nodes].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+
+describe("Spell page order", () => {
+  test("the printed entry comes first, then the spell lists, tags, origin and usage", async () => {
+    serveSpells([fireball], { casters: { [fireball.id]: ["Lich"] } });
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const page = within(await card("Fireball"));
+    const order = [
+      page.getByRole("heading", { level: 2, name: "Fireball" }),
+      page.getByText("XPHB, page 241"),
+      page.getByText("Casting Time"),
+      await page.findByText("A bright streak flashes from you."),
+      page.getByRole("heading", { level: 3, name: "Using a Higher-Level Spell Slot" }),
+      page.getByText("Spell lists · Sorcerer, Wizard"),
+      page.getByText("Fire damage · Dexterity save"),
+      page.getByTestId("provenance-note"),
+      await page.findByText("Lich"),
+    ];
+    expect(inDocumentOrder(order)).toEqual(order);
+  });
+
+  test.each(["fine", "coarse"] as const)("editing keeps the reading order (%s pointer)", async pointer => {
+    installMatchMedia(1280, { pointer });
+    serveSpells([fireball]);
+    renderAsGm(`/compendium?spell=${fireball.id}`);
+    const fields = await startEditing("Fireball");
+    const order = [
+      fields.getByRole("heading", { level: 2 }),
+      fields.getByText("Casting Time"),
+      fields.getAllByText("A bright streak flashes from you.")[0],
+      fields.getByRole("heading", { level: 3, name: "Using a Higher-Level Spell Slot" }),
+      fields.getByText("Classes"),
+    ];
+    expect(inDocumentOrder(order)).toEqual(order);
+  });
+});
+
 describe("List states", () => {
   const player = testUser({ id: 2, username: "player", isGm: false });
   const renderAsPlayer = (route: string) =>

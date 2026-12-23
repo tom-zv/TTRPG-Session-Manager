@@ -3,6 +3,7 @@ import type { PcFeature, PcFeatureId, PcPoolId } from "shared/DTO/pcSheets/types
 import { stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { pcFeatureNumbers } from "shared/domain/encounters/dnd5e/pcFeatureValues.js";
 import { pcExpertTools } from "shared/domain/encounters/dnd5e/pcTraining.js";
+import { PC_FEAT_DICE } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { FiArrowLeft, FiCheck, FiChevronDown, FiChevronRight, FiEye, FiMove, FiSearch, FiSliders } from "react-icons/fi";
 import { jsonDragType } from "src/utils/dragPayload.js";
 import { useDragSource } from "src/hooks/useDragSource.js";
@@ -57,7 +58,7 @@ function TrainingSection() {
   const { sheet } = usePcSheetAdapter();
   const headingId = useId();
   const { training } = sheet.build;
-  const expert = pcExpertTools(sheet.build);
+  const expert = pcExpertTools(sheet.build, sheet.inventory.items);
   const rows: [string, string[]][] = [
     ["Armor", training.armor], ["Weapons", training.weapons], ["Tools", training.tools.map(tool => expert.has(tool) ? `${tool} (Expertise)` : tool)], ["Languages", training.languages],
   ];
@@ -264,7 +265,8 @@ export function AcquiredReader({ layout, focusFeatureId, onSelect, toolbarAction
   const details = (catalog?.useDetails ?? (() => undefined))(owners);
   const sourceEntries = featureEntries(sheet, details?.options);
   // A projected maneuver inherits its parent's dice for grouping, but doesn't spend the catalog pool.
-  const superiority = new Set<PcPoolId>(sheet.build.pools.filter(pool => pool.resourceKey === "superiority-dice").map(pool => pool.id));
+  const superiority = new Set<PcPoolId>(sheet.build.pools
+    .filter(pool => pool.resourceKey === "superiority-dice" || PC_FEAT_DICE.has(pool.resourceKey ?? "")).map(pool => pool.id));
   const entries = sourceEntries.map(entry => {
     if (entry.parentId && entry.feature.poolIds?.length && superiority.size) {
       entry = { ...entry, feature: { ...entry.feature, poolIds: entry.feature.poolIds.filter(id => !superiority.has(id)) } };

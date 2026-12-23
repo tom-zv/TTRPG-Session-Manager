@@ -18,6 +18,8 @@ import {
   type ImportCommand,
   type RunContext,
 } from "./cli.js";
+import type { TextLinks } from "src/imports/5etools/convert/text-renderer.js";
+import { readTextLinks } from "./links.js";
 import { readAllSpells } from "./spells.js";
 
 export interface ItemOptions extends CommonOptions {
@@ -35,8 +37,8 @@ Usage:
   npm run import:5etools:items -- [options]
   npm run import:5etools:items -- --file <items.json> --base <items-base.json> --variants <magicvariants.json> [options]
 
-Without --file, reads data/${MIRROR_FILES.join(", data/")} from one commit and records it, and the spell
-files for references to spells the selection leaves out.
+Without --file, reads data/${MIRROR_FILES.join(", data/")} from one commit and records it, and the spell,
+rules and bestiary files for what the texts mention.
 With --file, the three files must come from the same 5etools commit. Keep them out of git.
 
 Items:
@@ -68,7 +70,7 @@ interface Input {
 }
 
 async function runItemImport(options: ItemOptions, context: RunContext): Promise<boolean> {
-  const { inputs, commit, spells } = await loadInputs(options, context);
+  const { inputs, commit, spells, links } = await loadInputs(options, context);
   const [items, base, variants] = inputs;
   // One revision for the three files: the upstream commit, else a hash of all three inputs.
   const inputHash = createHash("sha256").update(inputs.map(input => input.sha256).join("\n")).digest("hex");
@@ -77,7 +79,7 @@ async function runItemImport(options: ItemOptions, context: RunContext): Promise
   console.log(`Source revision: ${commit ? `commit ${commit}` : `no --revision; input hash ${inputHash}`}`);
   for (const input of inputs) console.log(`  ${input.path}  sha256 ${input.sha256}`);
 
-  const plan = buildItemImportPlan({ items: items.json, base: base.json, variants: variants.json }, { filter: context.filter, spells });
+  const plan = buildItemImportPlan({ items: items.json, base: base.json, variants: variants.json }, { filter: context.filter, spells, links });
   printPlan(plan, options.verbose);
 
   if (options.dryRun) {
@@ -103,7 +105,7 @@ async function runItemImport(options: ItemOptions, context: RunContext): Promise
 
 async function loadInputs(
   options: ItemOptions, context: RunContext,
-): Promise<{ inputs: [Input, Input, Input]; commit?: string; spells?: unknown[] }> {
+): Promise<{ inputs: [Input, Input, Input]; commit?: string; spells?: unknown[]; links?: TextLinks }> {
   const files = [options.file, options.base, options.variants];
   if (files.some(Boolean)) {
     if (!files.every(Boolean)) throw new Error("--file, --base and --variants go together.");
@@ -120,7 +122,10 @@ async function loadInputs(
     const filePath = mirror.pathOf(file);
     return toInput(filePath, await fs.readFile(filePath, "utf8"));
   }));
-  return { inputs: inputs as [Input, Input, Input], commit: mirror.revision, spells: await readAllSpells(mirror) };
+  return {
+    inputs: inputs as [Input, Input, Input], commit: mirror.revision,
+    spells: await readAllSpells(mirror), links: await readTextLinks(mirror, context.filter),
+  };
 }
 
 function toInput(filePath: string, text: string): Input {

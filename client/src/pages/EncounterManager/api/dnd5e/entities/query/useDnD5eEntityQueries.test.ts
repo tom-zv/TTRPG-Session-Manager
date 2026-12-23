@@ -8,6 +8,7 @@ import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
 import { useArchiveCampaign } from "src/api/query/useCampaignQueries.js";
 import { MY_CHARACTER_KEYS } from "src/pages/Compendium/api/query/myCharacterKeys.js";
+import { useCreatureResolver } from "src/pages/Compendium/hooks/useCreatureResolver.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderHookWithProviders, renderWithProviders, testUser } from "src/test/render.js";
@@ -19,7 +20,9 @@ import {
   refreshReleasedPcTemplates,
 } from "src/pages/EncounterManager/services/dnd5e/entityTemplateCache.js";
 import { ENTITY_KEYS } from "./keys.js";
-import { useDeleteDnD5eEntity, useDnD5eEntity, useDnD5eEntitySummaries, useUpdateDnD5eEntity } from "./useDnD5eEntityQueries.js";
+import {
+  useCreateDnD5eEntity, useDeleteDnD5eEntity, useDnD5eEntity, useDnD5eEntitySummaries, useSetEntityCampaigns, useSetEntityVisibility, useUpdateDnD5eEntity,
+} from "./useDnD5eEntityQueries.js";
 
 const bram: DnD5eEntityDetails = {
   templateId: 11,
@@ -75,6 +78,49 @@ describe("entity mutations and assigned-PC caches", () => {
     await act(() => result.current.mutateAsync({ id: bram.templateId, campaignId: CAMPAIGN_ID }));
 
     await waitFor(() => expect(isMarkedForRefresh(queryClient)).toEqual([true, true, true]));
+  });
+});
+
+describe("creature links in a text the GM reads", () => {
+  const gm = testUser({ id: 1, isGm: true });
+  const vex = { ...bram, name: "Vex", role: "creature" as const };
+  const summary: DnD5eEntitySummary = {
+    templateId: vex.templateId, name: "Vex", role: "creature", hp: 33, size: "medium", featuredNpc: false, source: "homebrew", imported: false, locallyEdited: false,
+  };
+  const refs = [{ name: "Vex" }];
+  const viewer = { userId: 1, isGm: true, campaignId: null };
+
+  test("read again after the GM creates, renames, hides, lists or deletes a creature", async () => {
+    let entity: object | null = null;
+    server.use(
+      http.post("/api/dnd5e/entities/resolve", () => json({ results: [{ ref: refs[0]!, entity }] })),
+      http.post("/api/dnd5e/entities", () => json({ insertId: vex.templateId, entity: vex, summary }, 201)),
+      http.put("/api/dnd5e/entities/:id", () => json({ entity: { ...vex, name: "Vexa" } })),
+      http.put("/api/dnd5e/entities/:id/visibility", () => json({ entity: summary })),
+      http.put("/api/dnd5e/entities/:id/campaigns", () => json({ entity: summary })),
+      http.delete("/api/dnd5e/entities/:id", () => json({ success: true })),
+    );
+    const { result } = renderHookWithProviders(() => ({
+      find: useCreatureResolver(refs), create: useCreateDnD5eEntity(), update: useUpdateDnD5eEntity(),
+      hide: useSetEntityVisibility(), list: useSetEntityCampaigns(), remove: useDeleteDnD5eEntity(),
+    }), { user: gm });
+    const found = () => result.current.find(refs[0]!);
+    await waitFor(() => expect(found()).toBeNull());
+
+    const id = vex.templateId;
+    const identity = { templateId: id, name: "Vex", role: "creature", size: "medium", source: "homebrew" };
+    const writes: Array<[object | null, () => Promise<unknown>]> = [
+      [identity, () => result.current.create.mutateAsync({ entity: vex, placement: { campaignIds: null, hidden: false }, viewer })],
+      [{ ...identity, hidden: true }, () => result.current.hide.mutateAsync({ id, viewer, change: { scope: "library", hidden: true } })],
+      [null, () => result.current.update.mutateAsync({ id, data: { name: "Vexa" }, campaignId: null })],
+      [identity, () => result.current.list.mutateAsync({ id, viewer, campaignIds: null })],
+      [null, () => result.current.remove.mutateAsync({ id, campaignId: null })],
+    ];
+    for (const [next, write] of writes) {
+      entity = next;
+      await act(write);
+      await waitFor(() => expect(found()).toEqual(next));
+    }
   });
 });
 

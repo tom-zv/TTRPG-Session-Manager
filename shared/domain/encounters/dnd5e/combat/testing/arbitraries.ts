@@ -16,9 +16,9 @@ export const STEP_KINDS = [
   "applyEffect", "applyEffect", "applyEffect", "removeEffect", "endConcentration", "endConcentration", "resolveSave", "resolveSave",
   "group", "join", "split", "park", "deploy", "editName", "addCreature", "removeCreature",
   "nextTurn", "nextTurn",
-  // Played by the harness, which needs the history of the run: corrections, and two linked sequences
-  // that reach a queued save and a buried timed source, which a random walk almost never meets.
-  "undo", "redo", "rewind", "saveMacro", "sourceMacro",
+  // Played by the harness, which needs the history of the run: corrections, and linked sequences that reach a
+  // queued save, a buried timed source and a turn that asked for damage, which a random walk almost never meets.
+  "undo", "redo", "rewind", "saveMacro", "sourceMacro", "linkedHit", "noDamage",
 ] as const;
 /** `reminder` is not in the walk above: only the property that asks for it writes, edits and stops them. */
 export type StepKind = (typeof STEP_KINDS)[number] | "reminder";
@@ -55,15 +55,15 @@ export interface ResolvedStep {
 
 const pick = <T>(rows: readonly T[], n: number): T | undefined => rows.length ? rows[n % rows.length] : undefined;
 
-/** Hand-written presets covering clocks, repeat saves, concentration and a source-bound end. */
+/** Hand-written presets covering clocks, repeat saves, concentration, a source-bound end and damage that falls due. */
 export const PRESETS: EffectPreset[] = [
-  { name: "Marker" },
+  { name: "Marker", damageTiming: { anchor: "target", boundary: "start" } },
   { name: "Bless", concentration: true, duration: { kind: "rounds", count: 3, anchor: "source", boundary: "start" } },
   { name: "Held", conditions: [{ name: "paralyzed" }], duration: { kind: "rounds", count: 5, anchor: "target", boundary: "end" },
     saves: [{ ability: "wis", dc: { kind: "fixed", value: 13 }, anchor: "target", boundary: "end",
       onSuccess: "endRecipient", onFailure: "continue" }] },
   { name: "Grappled", conditions: [{ name: "grappled" }], endsWhen: ["sourceDead"] },
-  { name: "Dazed", conditions: [{ name: "stunned" }], duration: { kind: "nextTurn", anchor: "source", boundary: "end" } },
+  { name: "Dazed", damageTiming: { anchor: "source", boundary: "end" }, conditions: [{ name: "stunned" }], duration: { kind: "nextTurn", anchor: "source", boundary: "end" } },
   { name: "Spiked", concentration: true, conditions: [{ name: "restrained" }],
     saves: [{ ability: "str", dc: { kind: "fixed", value: 11 }, anchor: "target", boundary: "start",
       onSuccess: "endApplication", onFailure: "manual" }] },
@@ -162,7 +162,8 @@ export function resolveStep(state: DnD5eEncounterState, step: Step, nextTemplate
         ? { type: "edit", id: current.id, revision: current.revision, plan } : { type: "create", id: schedule.nextId, plan } });
     }
     case "removeCreature": return target && single({ type: "removeEntity", values: { instanceId: target.instanceId } });
-    case "undo": case "redo": case "rewind": case "saveMacro": case "sourceMacro": return null;
+    case "undo": case "redo": case "rewind": case "saveMacro": case "sourceMacro":
+    case "linkedHit": case "noDamage": return null;
     case "nextTurn": {
       const board = rosterState(state);
       const slot = currentSlot(board);

@@ -189,6 +189,7 @@ const feature = object<PcFeature>({
   combatManeuver: optional(flag),
   choices: featureChoices,
   timing: optional(timing), actionLabel: optional(shortText), paragraphs, sourceParagraphs: optional(paragraphs), poolIds: optional(list(poolId)), pinned: optional(flag),
+  itemRowId: optional(rowId),
 });
 const spellCount = integer(1, 100);
 const allowance = {

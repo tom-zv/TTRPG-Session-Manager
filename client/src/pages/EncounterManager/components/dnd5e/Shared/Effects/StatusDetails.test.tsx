@@ -484,7 +484,7 @@ test("a form open on an effect is closed, with nothing of the creature left, whe
     const members = snapshot.entityStates.filter(m => !m.inReserve && !(hide && m.instanceId === 4))
       .map(m => m.instanceId === 4 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 4" } : m);
     return { viewer: { isGm: false, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
-      open: vi.fn(), ...answers(snapshot), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
+      open: vi.fn(), ...answers(snapshot), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, begun: () => false,
         actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
   };
   const member = snapshot.entityStates.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
@@ -518,7 +518,7 @@ function draftBoard(snapshot: ReturnType<typeof fight>, hidden: number[], gm = f
   const members = snapshot.entityStates.filter(m => !m.inReserve && !hidden.includes(m.instanceId))
     .map(m => m.instanceId === 8 ? { ...m, name: "Warlock Vex", privateLabel: "Lookout 8" } : m);
   return { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined,
-    open: vi.fn(), ...answers(snapshot), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined,
+    open: vi.fn(), ...answers(snapshot), targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, begun: () => false,
       actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
 }
 const SELECTED = /Warlock Vex|Lookout 8|Unavailable|Replace concentration|\b8\b/;
@@ -669,7 +669,7 @@ describe.each([
     const member = members.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
     const viewer = { isGm: gm, userId: 2, campaignId: 1 };
     const board = { viewer, effects: snapshot.effects, members, selected: undefined, open: vi.fn(),
-      targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+      targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, begun: () => false, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
     return { snapshot, members, member, viewer, board };
   };
   const text = () => document.body.innerHTML;
@@ -736,7 +736,7 @@ describe("a publicly renamed source's preset name", () => {
     const members = publicSnake(snapshot.entityStates.filter(m => !m.inReserve));
     const member = members.find(m => m.instanceId === 7)! as unknown as DnD5eEntity;
     const board = { viewer: { isGm: gm, userId: 2, campaignId: 1 }, effects: snapshot.effects, members, selected: undefined, open: vi.fn(),
-      targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
+      targets: { members, version: 3, seen: { version: 3, play: 3 }, phase: "running", draft: undefined, begun: () => false, actions: { effects: { apply: vi.fn() } } } } as unknown as Board;
     return { board, member, members, snapshot };
   };
 
@@ -1036,29 +1036,67 @@ test("Restore gives back one condition and leaves another stopped one stopped", 
   expect(requests()).toMatchObject([{ requestedEvents: [{ values: { type: "recipient", recipientId: 2, overrides: { suppress: ["blinded"] } } }] }]);
 });
 
-test("Undo beside the result opens the console's own review of exactly that action, and its answer is said in place", async () => {
+/** An effect was ended and can be taken back. The log leaves out what was undone unless it is asked for. */
+async function ended(review: boolean, press?: (undo: HTMLElement) => void) {
   const snapshot = frightened(gaze, cry);
   const { user } = await board(snapshot, true, false);
   let effective = true;
   const row = (version: number, summary: string, isEffective = true) => ({ operationId: `op-${version}`, version, round: 1, createdAt: encounter.createdAt, actorUserId: 1, source: "gm",
     summary, affected: [], results: [], isEffective, reversal: null,
-    correction: { ok: true, preview: { kind: "undo", encounterId: 7, runId: "fight", version: effective ? 4 : 5, targets: [{ operationId: `op-${version}`, expectedLastReversalId: null }] } } });
-  server.use(http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version: effective ? 4 : 5, phase: "running", runId: "fight", nextCursor: null,
-    entries: [row(4, "Dread gaze ended", effective), row(3, "Older")] })));
+    correction: { ok: true, review, outcomes: [{ kind: "effect", instanceId: 1, name: "Scout", subject: "Dread gaze", before: false, after: true }],
+      preview: { kind: isEffective ? "undo" : "redo", anchorOperationId: `op-${version}`, encounterId: 7, runId: "fight", version: effective ? 4 : 5, targets: [{ operationId: `op-${version}`, expectedLastReversalId: null }] } } });
+  server.use(http.get("/api/dnd5e/encounters/7/history", ({ request }) => json({ encounterId: 7, version: effective ? 4 : 5, phase: "running", runId: "fight", nextCursor: null,
+    entries: [row(4, "Dread gaze ended", effective), row(3, "Older")].filter(({ isEffective }) => isEffective || request.url.includes("undone=show")), undone: { count: effective ? 0 : 1, last: null } })),
+  http.get("/api/dnd5e/encounters/7/history/op-4", () => json({ encounterId: 7, runId: "fight", version: 5, entry: row(4, "Dread gaze ended", false), lastReversalId: "op-5", input: null })));
   const view = await openAt(user);
   await user.click(cause("Dread gaze from Seren").getByRole("button", { name: "End here" }));
   await accept(snapshot);
-  await user.click(await view.findByRole("button", { name: "Undo" }));
-  const review = within(screen.getByRole("dialog", { name: "Undo activity" }));
-  expect(review.getByText(/Dread gaze ended/)).toBeInTheDocument();
-  expect(review.queryByText(/Older/)).toBeNull();
-  await user.click(review.getByRole("button", { name: "Confirm undo" }));
-  expect(requests()).toHaveLength(2);
-  effective = false;
-  changeBoard(5, snapshot.effects, snapshot.effects!);
-  await act(async () => socket().ack("encounter:request", { success: true }));
+  const undo = await view.findByRole("button", { name: review ? "Review undo" : "Undo" });
+  await (press ? press(undo) : user.click(undo));
+  const applied = async () => {
+    effective = false;
+    changeBoard(5, snapshot.effects, snapshot.effects!);
+    await act(async () => socket().ack("encounter:request", { success: true }));
+  };
+  return { user, view, applied };
+}
+
+test("Undo beside the result takes back exactly that action at once, and says so when a read shows it", async () => {
+  const { view, applied } = await ended(false);
+  await waitFor(() => expect(requests()).toHaveLength(2));
+  expect(requests()[1]).toMatchObject({ requestedEvents: [{ type: "history", values: { targets: [{ operationId: "op-4" }] } }] });
+  expect(view.queryByText(/Undone/)).toBeNull();
+  await applied();
   await view.findByText("Undone. The previous state is back.");
   expect(view.queryByRole("button", { name: "Undo" })).toBeNull();
+  // The button is gone, and the keyboard is still in the form.
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  expect(dialog).not.toHaveFocus();
+});
+
+test("Undo beside the result takes no keyboard that is elsewhere", async () => {
+  let other: HTMLElement;
+  const { view, applied } = await ended(false, undo => {
+    other = screen.getAllByRole("button", { name: "End here" })[0];
+    other.focus();
+    fireEvent.click(undo);
+  });
+  expect(other!).toHaveFocus();
+  await applied();
+  await view.findByText("Undone. The previous state is back.");
+});
+
+test("Undo beside the result opens its review in the tray, which the window would cover", async () => {
+  const { user, applied } = await ended(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const tray = within(await screen.findByRole("region", { name: "Activity" }));
+  expect(requests()).toHaveLength(1);
+  expect(tray.getByText("Scout · Dread gaze")).toBeInTheDocument();
+  await user.click(tray.getByRole("button", { name: "Undo action" }));
+  await waitFor(() => expect(requests()).toHaveLength(2));
+  await applied();
+  expect(await screen.findByText("Undone · Dread gaze ended")).toBeInTheDocument();
 });
 
 test("a player is asked and told only about what they are shown", async () => {
@@ -1148,4 +1186,30 @@ test("a question about a concentration does not return by itself with the concen
   if (go) await user.click(go);
   changeBoard(5, next, snapshot.effects!);
   expect(screen.queryByRole("group", { name: /^End Seren/ })).toBeNull();
+});
+
+test("a player sees nothing of an effect's damage: no timing, no turn, no notice when either changes", async () => {
+  const snapshot = fight();
+  apply(snapshot, { ...flash, preset: { ...flash.preset, damageTiming: { anchor: "source", boundary: "end" } } });
+  const [app] = snapshot.effects!.applications;
+  const due = (state: EffectsState): EffectsState => ({ ...state, nextId: state.nextId + 1, dueDamage: [{ id: state.nextId, applicationId: app.id, boundary: "end",
+    instanceId: 0, turn: { round: 1, slotId: "actor:0", slotType: "normal", generation: 9, occurrence: 1 }, recipients: app.recipients.map(({ id }) => id) }] as unknown as EffectsState["dueDamage"] });
+  snapshot.effects = due(snapshot.effects!);
+  const { user, queryClient } = await board(snapshot, false);
+  const damage = /damage|due\b|timing/i;
+  expect(document.body.innerHTML).not.toMatch(/damage due/i);
+  await user.click(screen.getAllByRole("button", { name: /Blinded from Flash/ })[0]);
+  const dialog = () => screen.getByRole("dialog");
+  await user.click(within(dialog()).getByRole("button", { name: /^More for/ }));
+  expect(dialog()).not.toHaveTextContent(damage);
+  await user.click(within(dialog()).getByRole("button", { name: "Edit tracking" }));
+  expect(dialog()).not.toHaveTextContent(/damage timing/i);
+  // The GM changes only the timing while the player's form is open.
+  const next = structuredClone(snapshot);
+  next.version++;
+  next.effects!.applications[0].snapshot.damageTiming = { anchor: "target", boundary: "start" };
+  next.effects!.applications[0].revision++;
+  await act(async () => queryClient.setQueryData(ENCOUNTER_KEYS.state(7), { encounterState: next }));
+  await waitFor(() => expect(dialog()).toHaveTextContent("The effects shown here are the same."));
+  expect(dialog()).not.toHaveTextContent(/Flash changed/);
 });

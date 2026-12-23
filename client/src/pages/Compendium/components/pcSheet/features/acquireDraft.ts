@@ -8,7 +8,7 @@ import {
   pcTrainingOwnerIds, pcTrainingOwners,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcPriorRanks, pcTrainingMark, pcWithOptionMarks } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
-import { PC_BRANCH_CHOICE, pcAdoptsHeld, pcBranchChoices, pcAskedAnswers, pcRepeatedNames, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
+import { isPcBranchChoice, PC_BRANCH_CHOICE, pcAdoptsHeld, pcBranchChoices, pcAskedAnswers, pcRepeatedNames, pcSelectedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
 import { PC_LINEAGE_DEPTH, pcSelectedLineages, pcSpeciesLineageIds } from "shared/domain/encounters/dnd5e/pcAcquire/lineage.js";
 import { pcSettledOriginTexts } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcOriginPackageIds } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
@@ -402,7 +402,12 @@ function planAcquire(
       .filter(choice => !isPcOriginKind(option.kind) || (choice.kind === "manual" || !(choice.kind === "spell" && (choice.filter.known || choice.key.includes("-expanded-")))));
     // A package or lineage drafted here decides which choices are asked (14b): the questions are read again with it.
     const first = reachedWith();
-    const drafted = choicesFromDrafts(first, typed).choices;
+    const answeredHere = choicesFromDrafts(first, typed);
+    // A stored answer the player emptied is gone at the save: it must not hold an alternative or a name in this preview.
+    const cleared = new Set((feature?.choices ?? []).map(answer => answer.key).filter(key => typed[key]?.dirty
+      && !answeredHere.errors[key] && !answeredHere.choices.some(answer => answer.key === key)
+      && first.some(choice => choice.key === key && (isPcBranchChoice(key) || choice.kind === "manual"))));
+    const drafted = [...answeredHere.choices, ...[...cleared].filter(isPcBranchChoice).map(key => ({ key, selections: [] }))];
     const lineages = option.kind === "species" ? draftedLineages(option, id, drafted) : undefined;
     const reached = drafted.length > 0 || lineages ? reachedWith(drafted, lineages) : first;
     // A species plan reads its lineage's detail, which names the species grants it replaces. Whether its increases and its
@@ -420,7 +425,8 @@ function planAcquire(
     // unanswered choice is asked fresh.
     const stored = (feature?.choices ?? []).filter(entry => !reached.some(choice => choice.key === entry.key && !isAnswered(choice) && !(choice.kind === "manual" && choice.training)));
     const { choices: given, errors } = choicesFromDrafts(reached, typed);
-    const selections = given.length > 0 ? pcAskedAnswers(option, answersMerged(feature?.choices ?? [], given)) : undefined;
+    const kept = (feature?.choices ?? []).filter(answer => !cleared.has(answer.key));
+    const selections = given.length > 0 || cleared.size > 0 ? pcAskedAnswers(option, answersMerged(kept, given)) : undefined;
     // A substitute kept after its trigger went is asked again, as a row to look at, though it is answered (09-R3).
     const { review } = askedSubstitutes(option, { build, classId, featureId, characterLevel, options: catalog.options, selections, lineages, taking: !taken }, reached);
     const asked = reached.filter(choice => !item.only && !followed.has(choice.key)).filter(choice => fresh || item.editing || !isAnswered(choice) || review.includes(choice.key));

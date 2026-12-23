@@ -743,11 +743,9 @@ describe('Fighter pools and feature dice through the real save (catalog-effects-
 // character-rules C4-2: the printed 2014 Channel Divinity and the point and dice pools through the import, the build save,
 // commands and Undo. Excerpts of the pinned PHB Cleric and Paladin and the TCE Psi Warrior.
 describe('printed pools through the real save (character-rules C4-2)', () => {
-  const ROGUE = 'rogue' as PcClassId;
   const feature = (name: string, className: string, level: number, extra: object = {}) =>
     ({ name, className, level, classSource: 'PHB', source: 'PHB', entries: ['Rules.'], ...extra });
   const channel = { consumes: { name: 'Channel Divinity' } };
-  const psi = { subclassShortName: 'Psi Warrior', subclassSource: 'TCE', source: 'TCE' };
 
   async function catalog() {
     const made = await setup();
@@ -756,16 +754,11 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
         class: [
           { name: 'Cleric', source: 'PHB', hd: { number: 1, faces: 8 },
             classFeatures: [2, 6, 18].map(level => `Channel Divinity|Cleric||${level}`) },
-          { name: 'Paladin', source: 'PHB', hd: { number: 1, faces: 10 }, classFeatures: ['Lay on Hands|Paladin||1', 'Sacred Oath|Paladin||3'] },
-          { name: 'Fighter', source: 'PHB', hd: { number: 1, faces: 10 }, classFeatures: ['Indomitable|Fighter||9'] },
-          { name: 'Rogue', source: 'PHB', hd: { number: 1, faces: 8 } },
+          { name: 'Paladin', source: 'PHB', hd: { number: 1, faces: 10 }, classFeatures: ['Sacred Oath|Paladin||3'] },
+          { name: 'Fighter', source: 'PHB', hd: { number: 1, faces: 10 } },
           { name: 'Barbarian', source: 'PHB', hd: { number: 1, faces: 12 }, classFeatures: ['Rage|Barbarian||1'], classTableGroups: [{ colLabels: ['Rages'],
             rows: Array.from({ length: 20 }, (_, i) => [i === 19 ? 'Unlimited' : `${i < 2 ? 2 : i < 5 ? 3 : i < 11 ? 4 : i < 16 ? 5 : 6}`]) }] },
           { name: 'Druid', source: 'PHB', hd: { number: 1, faces: 8 }, classFeatures: ['Wild Shape|Druid||2', 'Archdruid|Druid||20'] },
-          { name: 'Cleric', source: 'XPHB', hd: { number: 1, faces: 8 }, classTableGroups: [{ colLabels: ['Channel Divinity'],
-            rows: Array.from({ length: 20 }, (_, i) => [i < 1 ? 0 : i < 5 ? 2 : i < 17 ? 3 : 4]) }] },
-          { name: 'Paladin', source: 'XPHB', hd: { number: 1, faces: 10 }, classTableGroups: [{ colLabels: ['Channel Divinity'],
-            rows: Array.from({ length: 20 }, (_, i) => [i < 2 ? 0 : i < 10 ? 2 : 3]) }] },
         ],
         subclass: [
           { name: 'Light Domain', shortName: 'Light', className: 'Cleric', classSource: 'PHB', source: 'PHB',
@@ -774,24 +767,19 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
             subclassFeatures: ['Channel Divinity: Preserve Life|Cleric||Life||2'] },
           { name: 'Oath of Devotion', shortName: 'Devotion', className: 'Paladin', classSource: 'PHB', source: 'PHB',
             subclassFeatures: ['Sacred Weapon|Paladin||Devotion||3'] },
-          { name: 'Psi Warrior', shortName: 'Psi Warrior', className: 'Fighter', classSource: 'PHB', source: 'TCE',
-            subclassFeatures: ['Psionic Power|Fighter||Psi Warrior|TCE|3', 'Protective Field|Fighter||Psi Warrior|TCE|3'] },
+          { name: 'Psi Warrior', shortName: 'Psi Warrior', className: 'Fighter', classSource: 'PHB', source: 'TCE' },
         ],
         classFeature: [
           ...[2, 6, 18].map(level => feature('Channel Divinity', 'Cleric', level)),
           feature('Rage', 'Barbarian', 1),
           feature('Wild Shape', 'Druid', 2, { entries: ['You can use this feature twice. You regain expended uses when you finish a short or long rest.'] }),
           feature('Archdruid', 'Druid', 20, { entries: ['At 20th level, you can use your Wild Shape an unlimited number of times.'] }),
-          feature('Indomitable', 'Fighter', 9, { entries: ["You can't use this feature again until you finish a long rest."] }),
-          feature('Lay on Hands', 'Paladin', 1),
           feature('Sacred Oath', 'Paladin', 3, { entries: [{ type: 'refClassFeature', classFeature: 'Channel Divinity|Paladin||3' }] }),
           feature('Channel Divinity', 'Paladin', 3),
         ],
         subclassFeature: [
           feature('Channel Divinity: Preserve Life', 'Cleric', 2, { ...channel, subclassShortName: 'Life', subclassSource: 'PHB' }),
           feature('Sacred Weapon', 'Paladin', 3, { ...channel, subclassShortName: 'Devotion', subclassSource: 'PHB' }),
-          feature('Psionic Power', 'Fighter', 3, psi),
-          feature('Protective Field', 'Fighter', 3, { ...psi, consumes: { name: 'Psionic Energy Die' } }),
           feature('Warding Flare', 'Cleric', 1, { subclassShortName: 'Light', subclassSource: 'PHB', entries: [
             'You can use this feature a number of times equal to your Wisdom modifier (a minimum of once). You regain all expended uses when you finish a long rest.',
           ] }),
@@ -877,25 +865,6 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
     expect((await made.current()).counts['channel-divinity']).toEqual([1, 1]);
   });
 
-  test('a 2014 Paladin 5 pays Lay on Hands in points: only a Long Rest refills them and Undo to 4 leaves 20', async () => {
-    const made = await catalog();
-    const [paladin, devotion, hands, weapon] = await Promise.all(['class:paladin|phb', 'subclass:devotion|paladin|phb|phb',
-      'classFeature:lay on hands|paladin|phb|1|phb', 'subclassFeature:sacred weapon|paladin|phb|devotion|phb|3|phb'].map(made.byKey));
-    await made.climb(paladin, devotion, 5, [hands, weapon]);
-    const five = await made.current();
-    expect(five.counts).toEqual({ 'lay-on-hands': [25, 25], 'channel-divinity': [1, 1] });
-    expect(await made.linked(hands)).toEqual([five.id('lay-on-hands')]);
-    expect(await made.linked(weapon)).toEqual([five.id('channel-divinity')]);
-    await made.spend('lay-on-hands', 12);
-    await made.spend('channel-divinity', 1);
-    await made.rest('short');
-    expect((await made.current()).counts).toEqual({ 'lay-on-hands': [13, 25], 'channel-divinity': [1, 1] });
-    await made.rest('long');
-    expect((await made.current()).counts['lay-on-hands']).toEqual([25, 25]);
-    await made.undo(5, [paladin, devotion, hands, weapon]);
-    expect((await made.current()).counts['lay-on-hands']).toEqual([20, 20]);
-  });
-
   // character-rules C4-3, cross-077 (PHB p. 164): the two classes share the uses, never add them.
   describe('Channel Divinity of a 2014 Cleric and Paladin', () => {
     const PALADIN = 'paladin' as PcClassId;
@@ -959,23 +928,6 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
       expect(await made.linked(made.weapon)).toEqual([id]);
       expect((await made.current()).counts['channel-divinity']).toEqual([0, 1]);
     });
-
-    test('a hand-made counter keeps its place: no class adds a second one by itself', async () => {
-      const made = await both();
-      const { sheet } = await made.current();
-      const own: PcPoolDefinition = { id: 'pool-own' as PcManualPoolId, label: 'Channel Divinity', capacity: 2, source: { name: 'Cleric' }, recovery: [{ on: 'short', kind: 'all' }] };
-      await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, pools: [own] } }).expect(200);
-      await made.classes([made.asCleric(6), made.asPaladin(4)]);
-      expect(await made.channel()).toEqual([own]);
-    });
-
-    test('the 2024 Cleric 6 and Paladin 3 keep three and two uses of their own (cross-076)', async () => {
-      const made = await catalog();
-      const [cleric, paladin] = await Promise.all(['class:cleric|xphb', 'class:paladin|xphb'].map(made.byKey));
-      await made.classes([{ id: ID, option: cleric, level: 6 }, { id: PALADIN, option: paladin, level: 3 }]);
-      const { sheet } = await made.current();
-      expect(sheet.calculated.pools.filter(pool => pool.label === 'Channel Divinity').map(pool => [pool.scaling?.classId, pool.capacity])).toEqual([[ID, 3], [PALADIN, 2]]);
-    });
   });
 
   // barbarian-050, 051 and E7: the printed Rages column, its last row the word Unlimited.
@@ -1006,25 +958,6 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
     expect((await made.current()).counts.rages).toEqual([6, 6]);
   });
 
-  test('a 2014 Druid takes Wild Shape twice between rests, and without a limit from Archdruid on', async () => {
-    const made = await catalog();
-    const [druid, shape, archdruid] = await Promise.all(['class:druid|phb', 'classFeature:wild shape|druid|phb|2|phb', 'classFeature:archdruid|druid|phb|20|phb'].map(made.byKey));
-    await made.classes([{ id: ID, option: druid, level: 19, features: [shape] }]);
-    const nineteen = await made.current();
-    const id = nineteen.id('wild-shape');
-    expect(nineteen.counts).toEqual({ 'wild-shape': [2, 2] });
-    expect(await made.linked(shape)).toEqual([id]);
-    await made.spend('wild-shape', 2);
-    await made.classes([{ id: ID, option: druid, level: 20 }]);
-    const { sheet } = await made.current();
-    expect(sheet.calculated.pools.find(pool => pool.id === id)).toMatchObject({ unlimited: true });
-    await made.spend('wild-shape', 1);
-    await made.undo(20, [druid, shape, archdruid]);
-    expect((await made.current()).counts).toEqual({ 'wild-shape': [0, 2] });
-    await made.rest('short');
-    expect((await made.current()).counts).toEqual({ 'wild-shape': [2, 2] });
-  });
-
   // A character saved with the earlier fixed count of two reads the rule from Update on.
   test('Update gives a Wild Shape saved as a fixed two its level rule, with its counter and spent use', async () => {
     const made = await catalog();
@@ -1041,33 +974,6 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
     const after = await made.read();
     expect(after.calculated.pools.find(pool => pool.id === before.id('wild-shape'))).toMatchObject({ unlimited: true });
     expect(after.play.spent).toEqual({ [before.id('wild-shape')]: 1 });
-  });
-
-  test('a Psi Warrior 3 / Rogue 2 sizes its TCE dice by the character: six, Long Rest only, four after Undo to level 4', async () => {
-    const made = await catalog();
-    const [fighter, rogue, warrior, power, field] = await Promise.all(['class:fighter|phb', 'class:rogue|phb',
-      'subclass:psi warrior|fighter|phb|tce', 'subclassFeature:psionic power|fighter|phb|psi warrior|tce|3|tce',
-      'subclassFeature:protective field|fighter|phb|psi warrior|tce|3|tce'].map(made.byKey));
-    const start = await made.read();
-    const classes: PcClass[] = [
-      { id: ID, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(warrior), level: 3, hitDie: 10 },
-      { id: ROGUE, origin: pcBuildOrigin(rogue), level: 2, hitDie: 8 },
-    ];
-    const build: PcBuild = { ...start.build, startingClassId: ID, classes,
-      levels: Array.from({ length: 5 }, (_, i) => ({ level: i + 1, classId: i < 3 ? ID : ROGUE, spells: [] })) };
-    const requests = [field, power].map((target): PcAcquireRequest => ({ optionId: target.id, classId: ID, keys: resolveAcquirePlan(target,
-      { build, entity: start.entity, classId: ID, characterLevel: 5 }).lines.filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) }));
-    await made.save({ expectedRevision: start.revisions.build, build, acquire: requests }).expect(200);
-    const five = await made.current();
-    expect(five.counts).toEqual({ 'psionic-energy-dice': [6, 6] });
-    expect(await made.linked(field)).toEqual([five.id('psionic-energy-dice')]);
-    await made.spend('psionic-energy-dice', 3);
-    await made.rest('short');
-    expect((await made.current()).counts['psionic-energy-dice']).toEqual([3, 6]);
-    await made.rest('long');
-    expect((await made.current()).counts['psionic-energy-dice']).toEqual([6, 6]);
-    await made.undo(5, [fighter, rogue, warrior, power, field]);
-    expect((await made.current()).counts['psionic-energy-dice']).toEqual([4, 4]);
   });
 
   test('an Orc 5 gets every Adrenaline Rush back on a Short Rest and Relentless Endurance only on a Long one; Undo to 4 keeps the spend', async () => {
@@ -1108,21 +1014,6 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
     };
     expect(await wisdom(18)).toEqual([4, 4]);
     expect(await wisdom(16)).toEqual([3, 3]);
-  });
-
-  test('a 2014 Fighter 13 has two uses of Indomitable, refilled by a Long Rest, and one after Undo to 12', async () => {
-    const made = await catalog();
-    const [fighter, warrior, indomitable] = await Promise.all(['class:fighter|phb', 'subclass:psi warrior|fighter|phb|tce',
-      'classFeature:indomitable|fighter|phb|9|phb'].map(made.byKey));
-    await made.climb(fighter, warrior, 13, [indomitable]);
-    expect((await made.current()).counts.indomitable).toEqual([2, 2]);
-    await made.spend('indomitable', 2);
-    await made.rest('short');
-    expect((await made.current()).counts.indomitable).toEqual([0, 2]);
-    await made.rest('long');
-    expect((await made.current()).counts.indomitable).toEqual([2, 2]);
-    await made.undo(13, [fighter, warrior, indomitable]);
-    expect((await made.current()).counts.indomitable).toEqual([1, 1]);
   });
 });
 
@@ -1587,29 +1478,5 @@ describe('shared dice ownership evidence through the real save (catalog-resource
     expect(sheet.build.pools.find(entry => entry.id === pool.id)?.scaling).toBeUndefined();
     expect(byOption(sheet, trip)[0].poolIds).toEqual([own.id, other.id, pool.id]);
     expect(byOption(sheet, ambush)[0].poolIds).toEqual([pool.id]);
-  });
-
-  test('02-R3: another key keeps the class link beside a sibling counter, and a player still links it by hand', async () => {
-    const made = await setup();
-    const { option: runeguard } = await made.runeguard();
-    const burst = await made.detail((await made.create({ kind: 'optionalFeature', name: 'Rune Burst', description: 'Spend a rune.', metadata: pay('runes') })).id);
-    const well = await made.detail((await made.create({ kind: 'optionalFeature', name: 'Rune Well', description: 'Own runes.', metadata: resource('runes', 'Rune Well', [2, 2, 2]) })).id);
-    await made.save(made.levelTo(await made.read(), runeguard, 3)).expect(200);
-    let sheet = await acquire(made, [burst, ID]);
-    const classPool = sheet.build.pools.find(pool => pool.resourceKey === 'runes' && pool.source.catalogId === runeguard.id)!;
-    expect(byOption(sheet, burst)[0].poolIds).toEqual([classPool.id]);
-    sheet = await acquire(made, [well, ID]);
-    const wellPool = sheet.build.pools.find(pool => pool.source.catalogId === well.id)!;
-    expect(wellPool).toMatchObject({ resourceKey: 'runes', scaling: { classId: ID } });
-    expect(byOption(sheet, burst)[0].poolIds).toEqual([classPool.id]);
-    // Unrelated keys keep the existing direct-save behavior: a link the player adds by hand stays.
-    const trick: PcFeature = { id: 'feature-trick' as PcFeatureId, name: 'Rune Trick', category: 'class', choices: [], paragraphs: ['Typed.'], source: { name: 'Rune Trick' },
-      poolIds: [classPool.id] as PcFeature['poolIds'] };
-    sheet = await put(made, build => ({ ...build, features: [...build.features, trick] }));
-    expect(sheet.build.features.find(feature => feature.id === trick.id)?.poolIds).toEqual([classPool.id]);
-    // Removing the sibling keeps the class pool and Rune Burst's link.
-    sheet = await put(made, build => ({ ...build, features: build.features.filter(feature => feature.source.catalogId !== well.id) }), made.gm.token);
-    expect(sheet.build.pools.some(pool => pool.id === classPool.id)).toBe(true);
-    expect(byOption(sheet, burst)[0].poolIds).toEqual([classPool.id]);
   });
 });

@@ -31,9 +31,10 @@ async function setup() {
 async function option(name: string, extra: {
   kind?: PcCatalogKind; source?: string; level?: number; families?: string[]; hidden?: boolean;
   key?: string; officialName?: string; rules?: unknown; prerequisites?: unknown; choices?: unknown[]; edition?: PcCatalogEdition | null;
+  repeatable?: boolean;
 } = {}) {
   const content = {
-    sections: [], metadata: {}, choices: extra.choices ?? [],
+    sections: [], metadata: extra.repeatable ? { repeatable: true } : {}, choices: extra.choices ?? [],
     prerequisites: extra.prerequisites, prerequisiteRules: extra.rules,
   };
   const [result] = await dnd5ePool.execute<ResultSetHeader>(
@@ -342,4 +343,20 @@ test("Eldritch Adept marks every invocation with a prerequisite for a character 
   for (const allowed of [ask(adept, warlock), ask(adept), ask(other, fighter)]) {
     expect(await preview(allowed)).toMatchObject({ total: 2, unmetHidden: false });
   }
+});
+
+// XPHB Lessons of the First Ones: "Each time you do so, choose a different Origin feat." Skilled is repeatable itself.
+test("the feat another take of a repeatable invocation gave is marked, a repeatable feat too", async () => {
+  const { preview } = await setup();
+  const choices = [{ kind: "feat", key: "feat", label: "Feat", count: 1, filter: { families: [] } }];
+  const lessons = await option("Lessons", { kind: "optionalFeature", repeatable: true, choices });
+  const skilled = await option("Skilled", { repeatable: true });
+  await option("Tough");
+  const request = { choice: { owner: "feature:second", optionId: lessons, key: "feat" }, picks: [
+    { owner: "feature:first", optionId: lessons, key: "feat", targetId: skilled },
+  ] };
+  expect((await preview(request)).takenIds).toEqual([skilled]);
+  // Its own pick, and a first take, mark nothing.
+  expect((await preview({ ...request, picks: [{ ...request.picks[0], owner: "feature:second" }] })).takenIds).toBeUndefined();
+  expect((await preview({ ...request, picks: [] })).takenIds).toBeUndefined();
 });

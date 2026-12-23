@@ -1,3 +1,4 @@
+import { Suspense, use } from "react";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { BrowserRouter, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { describe, expect, test, vi } from "vitest";
@@ -247,4 +248,47 @@ test("an installed effect link follows history and switching sections removes on
   await act(async () => result.current.navigate(-1));
   expect(result.current.url.section).toBe("effects");
   expect(result.current.address).toBe("/compendium?keep=1&effect=42");
+});
+
+/**
+ * The router shows a new address in a transition, which a busy page finishes late. Here the gate holds
+ * back every address in edit mode, as a slow render does.
+ */
+describe("edit mode left before the address that opened it is shown", () => {
+  async function renderBehindGate() {
+    window.history.replaceState(null, "", "/compendium?entity=1");
+    let open = () => {};
+    const gate = new Promise<void>(resolve => { open = resolve; });
+    const Gate = () => {
+      if (useLocation().search.includes("edit=1")) use(gate);
+      return null;
+    };
+    const { result } = renderHook(() => useCompendiumUrl(true), {
+      wrapper: ({ children }) => <BrowserRouter>{children}<Suspense><Gate /></Suspense></BrowserRouter>,
+    });
+    await act(async () => result.current.editRecord("entities", { target: 1, from: null }));
+    expect(result.current.edits.entities).not.toBeNull();
+    return { result, open: () => act(async () => open()) };
+  }
+
+  test("a save that ends first keeps the editor closed and its address goes", async () => {
+    const { result, open } = await renderBehindGate();
+    await act(async () => result.current.endEdit("entities", 1));
+    await open();
+    expect(result.current.edits.entities).toBeNull();
+    expect(result.current.selection.entities).toBe(1);
+    expect(window.location.search).toBe("?entity=1");
+  });
+
+  test("an editor still open stays open, and Back leaves it", async () => {
+    const { result, open } = await renderBehindGate();
+    await open();
+    expect(result.current.edits.entities).toEqual({ target: 1, from: null });
+    expect(window.location.search).toBe("?entity=1&edit=1");
+
+    window.history.back();
+    await waitFor(() => expect(result.current.edits.entities).toBeNull());
+    window.history.forward();
+    await waitFor(() => expect(result.current.edits.entities).toEqual({ target: 1, from: null }));
+  });
 });

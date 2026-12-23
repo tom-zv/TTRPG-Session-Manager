@@ -1,4 +1,5 @@
 import { PRINTED_DETAIL_LENGTH, type PrintedDetails } from "shared/domain/encounters/dnd5e/printedDetails.js";
+import { fitsReferenceTag, formatReferenceTag, stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import { xpForCr } from "shared/domain/encounters/dnd5e/combat/budgetRules.js";
 import type { FiveEToolsMonster } from "./types.js";
 import { SIZE_NAMES } from "./constants.js";
@@ -9,7 +10,8 @@ import { asArray, asNumber, asString, fitField, isRecord, titleCase } from "./pr
 import { render5eToolsText } from "./text-renderer.js";
 
 // The stat block's lines as the book words them, where the stored number says less. They go into a
-// field of plain words, so a reference to an item or a spell is its name.
+// field of plain words, so a reference to an item or a spell is its name. Gear and the summoning spell
+// alone keep theirs, which the Compendium page links.
 
 const words = (text: string) => render5eToolsText(text).trim();
 const signed = (value: number) => value < 0 ? String(value) : `+${value}`;
@@ -26,6 +28,7 @@ export function printedDetails(monster: FiveEToolsMonster, warnings: string[]): 
     ["cr", crLine(monster.cr)],
     ["proficiencyBonus", proficiencyLine(monster)],
     ["gear", gearLine(monster.gear)],
+    ["summonedBy", summonerLine(monster.summonedBySpell)],
   ];
   const printed = lines.flatMap(([stat, line]) => line ? [[stat, fitField(line, PRINTED_DETAIL_LENGTH, `printed ${stat}`, warnings)]] : []);
   return printed.length > 0 ? Object.fromEntries(printed) as PrintedDetails : undefined;
@@ -144,16 +147,31 @@ function proficiencyLine(monster: FiveEToolsMonster): string | undefined {
   return note === signed(proficiencyBonus(monster.cr)) ? undefined : words(note);
 }
 
+/** "{@item Chain Shirt|XPHB}, {@item Dagger|XPHB|Daggers} (10)": each item opens under its printed words. */
 function gearLine(value: unknown): string | undefined {
-  return asArray(value).flatMap(entry => {
-    const item = isRecord(entry) ? asString(entry.item) : asString(entry);
-    const name = isRecord(entry) && asString(entry.displayName) || (item && itemName(item.split("|")[0]));
-    if (!name) return [];
+  const line = asArray(value).flatMap(entry => {
+    const [item = "", source = ""] = ((isRecord(entry) ? asString(entry.item) : asString(entry)) ?? "").split("|");
+    const printed = isRecord(entry) ? asString(entry.displayName) : undefined;
     const quantity = isRecord(entry) ? asNumber(entry.quantity) ?? 1 : 1;
-    if (quantity <= 1) return [words(name)];
-    return [`${words(isRecord(entry) && entry.displayName ? name : `${name}s`)} (${quantity})`];
-  }).join(", ") || undefined;
+    const name = itemName(item.trim());
+    const shown = words(printed || (name && quantity > 1 ? `${name}s` : name));
+    if (!shown) return [];
+    const linked = name && [name, source, shown].every(fitsReferenceTag) ? referenceTo("item", name, source, shown) : shown;
+    return [quantity > 1 ? `${linked} (${quantity})` : linked];
+  }).join(", ");
+  // Cutting a tag short would leave its braces on the page.
+  return (line.length > PRINTED_DETAIL_LENGTH ? stripInlineTags(line) : line) || undefined;
 }
+
+/** The spell a summoned creature belongs to. The stat block does not print it, its spell does. */
+function summonerLine(value: unknown): string | undefined {
+  const [name = "", source = ""] = (asString(value) ?? "").split("|").map(part => part.trim());
+  return name && [name, source].every(fitsReferenceTag) ? referenceTo("spell", name, source) : undefined;
+}
+
+const referenceTo = (type: "item" | "spell", name: string, source: string, display = name) => formatReferenceTag({
+  type, name, ...(source.trim() ? { source: source.trim().toUpperCase() } : {}), ...(display !== name ? { display } : {}),
+});
 
 const itemName = (name: string) => name.replace(/(^|[\s(-])([a-z]+)/g, (_match, before: string, word: string) =>
   before + (word === "of" ? word : word.charAt(0).toUpperCase() + word.slice(1)));

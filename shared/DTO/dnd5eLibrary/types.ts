@@ -65,3 +65,41 @@ export interface VocabularyTermInput {
 }
 
 export type VocabularyTermUpdateInput = VocabularyTermInput & { code?: string };
+
+/** The kinds of printed rule the glossary holds (dnd5e.rules_glossary). A `term` is a Rules Glossary entry of no other kind. */
+export const RULE_KINDS = [
+  "condition", "status", "action", "skill", "sense", "hazard", "itemProperty", "itemMastery", "term",
+] as const;
+export type RuleKind = (typeof RULE_KINDS)[number];
+
+/** A mention of a printed rule: without a source it means the revised printing, else the only one stored. */
+export interface RuleRef {
+  kind: RuleKind;
+  name: string;
+  source?: string;
+}
+
+/** One rule as one book prints it. Read only: the 5etools import is its only writer. */
+export interface RuleDefinition {
+  kind: RuleKind;
+  name: string;
+  source: string;
+  /** An action's time or a skill's ability. */
+  detail?: string;
+  page?: number;
+  /** Rich text blocks (shared/domain/dnd5e/richText.ts). */
+  body: string;
+}
+
+export const RULE_RESOLVE_LIMIT = 100;
+export const RULE_LIMITS = { name: 64, source: 32, detail: 64 } as const;
+
+/** POST /api/dnd5e/rules/resolve */
+export interface RuleResolveRequest {
+  refs: RuleRef[];
+}
+
+/** One entry per reference, in order. Null: no such printing is stored. */
+export interface RuleResolveResult {
+  results: Array<{ ref: RuleRef; rule: RuleDefinition | null }>;
+}

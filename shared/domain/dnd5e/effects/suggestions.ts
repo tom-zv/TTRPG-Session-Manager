@@ -118,7 +118,7 @@ export function pcEffectSources({ build, calculated, inventory, catalogStates }:
 
   // The calculated sheet already applied per-effect carried/equipped/attuned requirements.
   // For items without structured effects use the same default requirement.
-  const active = new Set([...calculated.itemModifiers, ...calculated.itemSpells].map(item => item.rowId));
+  const active = new Set([...calculated.itemModifiers.filter(item => item.featureId === undefined), ...calculated.itemSpells].map(item => item.rowId));
   const abilities = new Set([...classAbilities.values(),
     ...visibleSources.map(source => source.ability)].filter(ability => ability !== undefined));
   const ability = abilities.size === 1 ? [...abilities][0] : undefined;

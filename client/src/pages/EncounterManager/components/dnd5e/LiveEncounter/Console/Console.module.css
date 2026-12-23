@@ -183,8 +183,8 @@
   line-height: 1.32;
 }
 
-/* The open editor stands above the tray on the right. The tools that link to effects and saves make room for it. */
-[data-tools][data-draft] .body:is([data-tab="Effects"], [data-tab="Pending"], [data-tab="Review"]) {
+/* The open editor stands above the tray on the right. The tools that link to effects, saves and drafts make room for it. */
+[data-tools][data-draft] .body:is([data-tab="Activity"], [data-tab="Effects"], [data-tab="Pending"], [data-tab="Review"]) {
   left: 0;
   transform: none;
 }
@@ -397,4 +397,13 @@
 /* A disabled tool takes no hover tint, as in the study. */
 [data-tools] .bar button:disabled:hover {
   background: transparent;
+}
+
+/* An effect's damage is due. */
+.due {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: #f5c888;
 }

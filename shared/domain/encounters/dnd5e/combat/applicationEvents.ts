@@ -26,7 +26,8 @@ export type ApplicationIntent = ManualEffect
   | { type: "resolve"; resolutions: SaveResolution[] };
 
 export type EffectSlice = Omit<EffectsState, "version" | "nextId">;
-export type EffectKeys = Record<keyof EffectSlice, number[]>;
+/** The lists of linked damage are named only by records that changed them. */
+export type EffectKeys = { [K in keyof EffectSlice]: number[] };
 
 export type GraphReplay = {
   keys: EffectKeys;
@@ -34,7 +35,7 @@ export type GraphReplay = {
   nextId: number;
   affectedIds: number[];
   references: number[];
-} & ({ kind: "manual" | "placement" | "preset" | "hit" }
+} & ({ kind: "manual" | "placement" | "preset" | "hit" | "settlement" }
   | { kind: "resolution"; results: SaveResult[] }
   // Older journals lack the separate visibility scope of explicit turn choices.
   | { kind: "turn"; results: SaveResult[]; explicitIds?: number[] });
@@ -61,6 +62,8 @@ export function effectSlice(state: EffectsState, keys: EffectKeys): EffectSlice 
     pending: select(state.pending, keys.pending),
     manualConcentration: select(state.manualConcentration, keys.manualConcentration),
     fallenProne: select(state.fallenProne, keys.fallenProne),
+    ...(keys.dueDamage && { dueDamage: select(state.dueDamage ?? [], keys.dueDamage) }),
+    ...(keys.settlements && { settlements: select(state.settlements ?? [], keys.settlements) }),
   };
 }
 
@@ -72,6 +75,8 @@ export function replaceEffects(state: EffectsState, keys: EffectKeys, resolved: 
     return [...rows.filter(row => !replaced.has(identity(row))), ...structuredClone(values)]
       .sort((a, b) => identity(a) - identity(b));
   }
+  const dueDamage = replace(state.dueDamage ?? [], keys.dueDamage ?? [], resolved.dueDamage ?? []);
+  const settlements = replace(state.settlements ?? [], keys.settlements ?? [], resolved.settlements ?? []);
   return {
     version: 1, nextId: Math.max(state.nextId, nextId),
     applications: replace(state.applications, keys.applications, resolved.applications),
@@ -79,6 +84,8 @@ export function replaceEffects(state: EffectsState, keys: EffectKeys, resolved: 
     pending: replace(state.pending, keys.pending, resolved.pending),
     manualConcentration: replace(state.manualConcentration, keys.manualConcentration, resolved.manualConcentration),
     fallenProne: replace(state.fallenProne, keys.fallenProne, resolved.fallenProne),
+    ...(dueDamage.length && { dueDamage }),
+    ...(settlements.length && { settlements }),
   };
 }
 

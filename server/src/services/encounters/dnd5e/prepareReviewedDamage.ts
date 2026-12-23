@@ -1,5 +1,6 @@
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { linkedRecipients } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { type EncounterViewer, isInPlay, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
@@ -8,6 +9,9 @@ import actionModel from "src/api/encounters/history/actionModel.js";
 import type { SqlExecutor } from "src/db.js";
 import { readDamageDefenses } from "./damageDefenses.js";
 import { prepareDamageRequest, type PreparedDamage } from "./damageRequest.js";
+
+/** Said of a link whatever is wrong with it, so that it names nobody. */
+export const LINK_REFUSED = "This damage is no longer due as shown. Review it and try again.";
 
 const participant = ({ instanceId, templateId }: DnD5eEntityState) => ({ instanceId, templateId });
 
@@ -63,6 +67,10 @@ export async function prepareReviewedDamage(
     throw new ConflictError("Combat changed. Review the hit and try again.");
   }
 
+  // Linked damage is the GM's. A player hears no more than for any other hit that does not fit.
+  if (request.link && !viewer.isGm) throw new ConflictError("The hit changed. Review it and try again.");
+  if (request.link && !linkedRecipients(state.effects, state, request.link, targetIds)) throw new ConflictError(LINK_REFUSED);
+
   const facts = await readDamageDefenses(db, state.entityStates, { ...viewer, campaignId: campaign.id }, targetIds);
   const prepared = prepareDamageRequest(request, {
     encounterId: state.id, runId, source,
@@ -70,5 +78,6 @@ export async function prepareReviewedDamage(
   });
   // Naming the recipient or the question could disclose a defense.
   if (!prepared) throw new ConflictError("The hit changed. Review it and try again.");
+  if (request.link && !prepared.hits.length) throw new ConflictError("Nobody takes damage from this hit. Change it, or record no damage this time.");
   return prepared;
 }

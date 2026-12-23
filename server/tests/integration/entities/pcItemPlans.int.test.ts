@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test, vi } from 'vitest';
-import type { PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from 'shared/DTO/pcCatalog/types.js';
 import type { PcAcquireRequest, PcBuild, PcClassId, PcFeatureChoice, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { pcAcquireChoices } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { dnd5ePool } from 'src/db.js';
@@ -18,7 +18,7 @@ const CLIENT = '../../../../client/src/pages/Compendium/components/pcSheet';
 
 type Preview = {
   loading: boolean; invalid: boolean; requests: PcAcquireRequest[]; build: PcBuild;
-  nodes: { id: string; option: PcCatalogOptionDetail; errors: Record<string, string> }[];
+  nodes: { id: string; option: PcCatalogOptionDetail; errors: Record<string, string>; reached: PcCatalogChoice[] }[];
 };
 type FeatureId = PcSheet['build']['features'][number]['id'];
 type Answers = [PcCatalogOptionDetail, PcFeatureChoice[]][];
@@ -38,7 +38,12 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
     await Promise.all((rows as { id: number }[]).map(async ({ id }) => options.set(id, await made.detail(id))));
   };
   await readAll();
-  const named = (name: string) => [...options.values()].find(option => option.name === name)!;
+  /** `kind`: for a name that two options have, as a subclass and the feature that introduces it do. */
+  const named = (name: string, kind?: PcCatalogKind) => {
+    const found = [...options.values()].filter(option => option.name === name && (!kind || option.kind === kind));
+    if (found.length !== 1) throw new Error(`${found.length} options named "${name}": ${found.map(option => option.kind).join(', ')}.`);
+    return found[0];
+  };
   const featureOf = (sheet: PcSheet, name: string) => sheet.build.features.find(feature => feature.name === name)!;
   /** What the client previews for these options with these answers, on the build as `change` leaves it. `change`: what a Level stop asks of it. */
   const preview = async (items: { option: PcCatalogOptionDetail; featureId?: string }[] | 'change', answers: Answers = [], change = (build: PcBuild) => build) => {
@@ -53,7 +58,7 @@ async function world(first: Parameters<typeof pinnedWorld>[0] = records(), earli
     for (let step = 0; step < 4; step += 1) {
       for (const node of run().nodes) {
         const given = answers.find(([option]) => option.id === node.option.id)?.[1] ?? [];
-        choices[node.id] = Object.fromEntries(given.map(({ key, selections }) => [key, selections[0].key !== 'manual' ? { picks: selections, dirty: true }
+        choices[node.id] = Object.fromEntries(given.map(({ key, selections }) => [key, selections[0]?.key !== 'manual' ? { picks: selections, dirty: true }
           : { picks: [], text: selections[0].label, dirty: true }]));
       }
     }
@@ -153,9 +158,25 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('it
     expect(known(await read())).toEqual(START);
   });
 
+  test('a plan cleared in Edit choices frees its item for another plan in the same save', async () => {
+    const { named, level, preview, save, read, known, featureOf } = await world();
+    const feature = named('Replicate Magic Item');
+    const sheet = await level(named('Artificer'), 2, [[feature, FOUR]]);
+    const moved = plan(1, 'bag-of-holding');
+    const cleared = { key: 'branch.item-plan-4', selections: [] };
+    const { final } = await preview([{ option: feature, featureId: featureOf(sheet, feature.name).id }], [[feature, [...moved, cleared]]]);
+    const offered = final.nodes[0].reached.flatMap(choice => choice.key === 'branch.item-plan-1' && choice.kind === 'proficiency' ? choice.values.map(({ value }) => value) : []);
+    expect(offered).toContain('bag-of-holding');
+    const changed = new Set([...moved, cleared].map(answer => answer.key));
+    await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, features: sheet.build.features.map(entry => entry.name !== feature.name ? entry
+      : { ...entry, choices: [...entry.choices.filter(choice => !changed.has(choice.key)), ...moved] }) } }).expect(200);
+    const after = known(await read());
+    expect([after['item-plan-1'], after['item-plan-4']]).toEqual(['Bag of Holding', undefined]);
+  });
+
   test('come with one more Armor plan at Armorer 9, which goes with that level', async () => {
     const { named, level, take, known, featureOf, offers, undo, options } = await world();
-    const [artificer, armorer, feature, improved] = [named('Artificer'), named('Armorer'), named('Replicate Magic Item'), named('Improved Armorer')];
+    const [artificer, armorer, feature, improved] = [named('Artificer'), named('Armorer', 'subclass'), named('Replicate Magic Item'), named('Improved Armorer')];
     await level(artificer, 2, [[feature, FOUR]]);
     let sheet = await level(artificer, 9, [[feature, plan(5, 'shield-1')], [improved, plan('armor', 'common-item', 'Cast-Off Armor')]], armorer);
     expect(known(sheet, improved.name)).toEqual({ 'item-plan-armor': START['item-plan-2'], 'item-plan-armor-common-item': 'Cast-Off Armor' });

@@ -7,6 +7,8 @@ import { asArray, asString, isRecord } from "./primitives.js";
 import type { PcCatalogImportPlan } from "./pc-catalog-converter.js";
 import type { FiveEToolsEntityImportPayload } from "./types.js";
 import type { SourceFilter } from "./source-filter.js";
+import { RULE_TAGS, type RuleRecord } from "./rules-converter.js";
+import type { CreatureLookup, RuleLookup, TextLinks } from "./text-renderer.js";
 
 // A reference to a record the import leaves out moves to the record upstream says replaces it. Only a
 // `reprintedAs` chain counts: a namesake in another book is no proof. The printed words stay as the
@@ -28,11 +30,36 @@ const sourceOf = (record: Record<string, unknown>): string =>
 
 const recordKey = (name: string, source: string) => `${itemAliasKey(name)}|${source.trim().toLowerCase()}`;
 
+/** The reprint a `reprintedAs` entry names. A tag says which kind it is; without one it is the record's own. */
+const reprintUid = (reprint: unknown, tag: string): string | undefined => typeof reprint === "string" ? reprint
+  : isRecord(reprint) && (reprint.tag ?? tag) === tag ? asString(reprint.uid) : undefined;
+
+const uidKey = (uid: string): string => {
+  const [name = "", source = ""] = uid.split("|");
+  return recordKey(name, source);
+};
+
+/** The one kept record the reprint chain of a left-out one ends at, or undefined for none or several. */
+function followReprints<T extends object>(start: T, reprintsOf: (record: T) => T[], keeps: (record: T) => boolean): T | undefined {
+  const ends = new Set<T>();
+  const seen = new Set<T>();
+  const follow = (record: T) => {
+    if (seen.has(record)) return;
+    seen.add(record);
+    for (const target of reprintsOf(record)) {
+      if (keeps(target)) ends.add(target);
+      else follow(target);
+    }
+  };
+  follow(start);
+  return ends.size === 1 ? [...ends][0] : undefined;
+}
+
 /**
  * One kind's records as upstream writes them (spells, or items with groups, base items and magic
  * variants), and the run's source filter.
  */
-export function buildReplacementLookup(kind: keyof Replacements, records: readonly unknown[], filter: SourceFilter): ReplacementLookup {
+export function buildReplacementLookup(kind: "spell" | "item", records: readonly unknown[], filter: SourceFilter): ReplacementLookup {
   const byKey = new Map<string, Record<string, unknown>>();
   for (const record of records) {
     if (!isRecord(record)) continue;
@@ -47,25 +74,12 @@ export function buildReplacementLookup(kind: keyof Replacements, records: readon
     if (!source && (kind !== "spell" || keptNames.has(itemAliasKey(name)))) return undefined;
     const start = byKey.get(recordKey(name, source || "PHB"));
     if (!start || !filter.reject(start)) return undefined;
-    const ends = new Map<string, Replacement>();
-    const seen = new Set<Record<string, unknown>>();
-    const follow = (record: Record<string, unknown>) => {
-      if (seen.has(record)) return;
-      seen.add(record);
-      for (const reprint of asArray(record.reprintedAs)) {
-        // A tag says which kind the reprint is; without one it is the record's own.
-        const uid = typeof reprint === "string" ? reprint
-          : isRecord(reprint) && (reprint.tag ?? kind) === kind ? asString(reprint.uid) : undefined;
-        const [targetName = "", targetSource = ""] = uid?.split("|") ?? [];
-        const key = recordKey(targetName, targetSource);
-        const target = byKey.get(key);
-        if (!target) continue;
-        if (filter.reject(target)) follow(target);
-        else ends.set(key, { name: asString(target.name) ?? "", source: sourceOf(target) });
-      }
-    };
-    follow(start);
-    return ends.size === 1 ? [...ends.values()][0] : undefined;
+    const target = followReprints(start, record => asArray(record.reprintedAs).flatMap(reprint => {
+      const uid = reprintUid(reprint, kind);
+      const next = uid && byKey.get(uidKey(uid));
+      return next ? [next] : [];
+    }), record => !filter.reject(record));
+    return target && { name: asString(target.name) ?? "", source: sourceOf(target) };
   };
 }
 
@@ -77,9 +91,96 @@ export const itemReplacementRecords = (items: unknown, base: unknown, variants: 
   ...asArray(isRecord(variants) ? variants.magicvariant : undefined),
 ];
 
-export interface Replacements {
+/** Where references to left-out records move, and what the other mentions of descriptive text open. */
+export interface Replacements extends TextLinks {
   spell?: ReplacementLookup;
   item?: ReplacementLookup;
+}
+
+const REVISED_BOOKS = new Set(["xphb", "xdmg", "xmm"]);
+
+// Section labels of 5etools' own quick reference that name exactly one glossary entry. Checked one by one;
+// any other label stays plain.
+const QUICKREF_TERMS: ReadonlyMap<string, string> = new Map([
+  ["difficult terrain", "difficult terrain"],
+  ["cover", "cover"], ["half cover", "cover"], ["three-quarters cover", "cover"], ["total cover", "cover"],
+  ["bright light", "bright light"], ["dim light", "dim light"],
+  ["lightly obscured", "lightly obscured"], ["heavily obscured", "heavily obscured"],
+]);
+
+/**
+ * The printing a rule mention opens. A named book is that printing, or the kept one its reprints lead to.
+ * Without a book it is the revised printing, else the only one kept. A mention that reaches no rule the
+ * glossary holds is undefined and stays words. The glossary is one catalog, so a run over single books
+ * (`only`) still links the rules a whole import keeps.
+ */
+export function buildRuleLookup(records: readonly RuleRecord[], filter: SourceFilter): RuleLookup {
+  const { reject } = filter.wholeCatalog;
+  const keyed = (kind: string, code: string, source: string) => `${kind}|${recordKey(code, source)}`;
+  const byKey = new Map(records.map(record => [keyed(record.kind, record.code, record.source), record]));
+  const keeps = (record: RuleRecord) => record.glossary && !reject(record.raw);
+  const kept = new Map<string, RuleRecord[]>();
+  for (const record of records.filter(keeps)) {
+    const key = keyed(record.kind, record.code, "");
+    kept.set(key, [...kept.get(key) ?? [], record]);
+  }
+  const reprints = (record: RuleRecord) => asArray(record.raw.reprintedAs).flatMap(reprint => {
+    const uid = reprintUid(reprint, record.tag);
+    const next = uid && byKey.get(`${record.kind}|${uidKey(uid)}`);
+    return next ? [next] : [];
+  });
+  const find = (kind: string, code: string, source: string): RuleRecord | undefined => {
+    if (source) {
+      const named = byKey.get(keyed(kind, code, source));
+      return !named || keeps(named) ? named : followReprints(named, reprints, keeps);
+    }
+    const printings = kept.get(keyed(kind, code, "")) ?? [];
+    const revised = printings.filter(record => REVISED_BOOKS.has(record.source.toLowerCase()));
+    const fits = revised.length > 0 ? revised : printings;
+    return fits.length === 1 ? fits[0] : undefined;
+  };
+  return (tag, body) => {
+    const [name = "", source = "", ...rest] = body.split("|").map(part => part.trim());
+    if (tag === "quickref") {
+      // {@quickref section|book|chapter|heading|display}
+      const term = source ? undefined : QUICKREF_TERMS.get((rest[2] || name).toLowerCase());
+      return term ? find("term", term, "") : undefined;
+    }
+    const kind = RULE_TAGS[tag];
+    return kind && name ? find(kind, name, source) : undefined;
+  };
+}
+
+/**
+ * The creature a mention opens, from every bestiary record. A named book is that printing, or the kept one
+ * its reprints lead to. Without a book it is the revised printing of that name, else the 2014 Monster
+ * Manual's creature, which upstream means then: itself, or its reprint. A namesake in another book is no
+ * proof, so the mention stays words. A run over single books links what a whole import keeps, as for rules.
+ */
+export function buildCreatureLookup(records: readonly unknown[], filter: SourceFilter): CreatureLookup {
+  const { reject } = filter.wholeCatalog;
+  const byKey = new Map<string, Record<string, unknown>>();
+  for (const record of records) {
+    const name = isRecord(record) ? asString(record.name) : undefined;
+    if (name && isRecord(record)) byKey.set(recordKey(name, sourceOf(record)), record);
+  }
+  const keeps = (record: Record<string, unknown>) => !reject(record);
+  const reprints = (record: Record<string, unknown>) => asArray(record.reprintedAs).flatMap(reprint => {
+    const uid = reprintUid(reprint, "creature");
+    const next = uid && byKey.get(uidKey(uid));
+    return next ? [next] : [];
+  });
+  const printing = (name: string, source: string) => {
+    const named = byKey.get(recordKey(name, source));
+    return !named || keeps(named) ? named : followReprints(named, reprints, keeps);
+  };
+  return body => {
+    const [name = "", source = ""] = body.split("|").map(part => part.trim());
+    if (!name) return undefined;
+    const revised = source ? [] : [...REVISED_BOOKS].map(book => byKey.get(recordKey(name, book))).filter(record => record !== undefined).filter(keeps);
+    const target = revised.length === 1 ? revised[0] : printing(name, source || "MM");
+    return target && { name: asString(target.name) ?? "", source: sourceOf(target) };
+  };
 }
 
 const TAG = /\{@(?:spell|item) [^{}]*\}/g;
@@ -123,8 +224,12 @@ export function replaceCreatureReferences(
 ): FiveEToolsEntityImportPayload["entity"] {
   const text = (value: string) => replaceReferenceTags(value, replacements);
   const described = <T extends { description: string }>(entry: T): T => ({ ...entry, description: text(entry.description) });
+  const { gear, summonedBy } = entity.printed_details ?? {};
   return {
     ...entity,
+    ...(entity.printed_details ? { printed_details: {
+      ...entity.printed_details, ...(gear ? { gear: text(gear) } : {}), ...(summonedBy ? { summonedBy: text(summonedBy) } : {}),
+    } } : {}),
     traits: entity.traits?.map(described),
     actions: entity.actions?.map(described),
     legendary_header: entity.legendary_header?.map(text),

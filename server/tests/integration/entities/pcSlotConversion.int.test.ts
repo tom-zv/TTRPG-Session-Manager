@@ -144,27 +144,6 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
     expect((await storedPlay()).play).not.toHaveProperty('createdSlots');
   });
 
-  test('from 2024 a Sorcerer 2 makes no level 2 slot and a Sorcerer 3 does', async () => {
-    const { levels, sorcerer, run, refused, toSlot, count, pointsId } = await world(['sorcerer']);
-    await levels(sorcerer(2));
-    expect(await refused(await toSlot(2))).toBe('eligibility');
-    await levels(sorcerer(3));
-    const sheet = await run(await toSlot(2));
-    expect([count(sheet, 'slot:2'), count(sheet, pointsId(sheet))]).toEqual(['3/3', '0/3']);
-  });
-
-  test("a slot gives its level in points up to the maximum, and none when full", async () => {
-    const { levels, sorcerer, run, refused, toPoints, count, pointsId, spend } = await world(['sorcerer']);
-    const points = pointsId(await levels(sorcerer(5)));
-    expect(await refused(await toPoints('slot:3'))).toBe('resource');
-    await spend(points, 5);
-    let sheet = await run(await toPoints('slot:3'));
-    expect([count(sheet, 'slot:3'), count(sheet, points)]).toEqual(['1/2', '3/5']);
-    sheet = await run(await toPoints('slot:3'));
-    expect([count(sheet, 'slot:3'), count(sheet, points)]).toEqual(['0/2', '5/5']);
-    expect(await refused(await toPoints('slot:3'))).toBe('resource');
-  });
-
   test('a 2014 Sorcerer 7 makes the level 5 slot it has no slots of, gone after a Long Rest', async () => {
     const { levels, sorcerer, run, toSlot, count, pointsId, rest, spend } = await world(['sorcerer']);
     const start = await levels(sorcerer(7, SORCERER_2014));

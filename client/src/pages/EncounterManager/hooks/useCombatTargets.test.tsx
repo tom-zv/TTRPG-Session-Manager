@@ -108,7 +108,7 @@ test.each(["phase", "scope"])("a new %s ends both drafts, also when it moves the
 function trio(gm = true) {
   const all = [0, 1, 2].map(instanceId => entity({ instanceId, templateId: 1, maxHp: 10, currentHp: 5 }));
   const view = renderHook(({ away }: { away: number[] }) => useCombatTargets({
-    ...(gm ? { gm: { campaignId: 1, encounterId: 1, runId: "r", options: [], sidePanelElement: null, turnName: "", advancing: false, partyRevision: 0, retryRun: () => {} } }
+    ...(gm ? { gm: { campaignId: 1, encounterId: 1, runId: "r", options: [], sidePanelElement: null, turnName: "", advancing: false, partyRevision: 0, retryRun: () => {}, graves: [], linked: () => undefined, nameOf: String } }
       : { player: { turnName: "" } }),
     scope: "board", phase: "running", members: all.filter(member => !away.includes(member.instanceId)) as never,
     seen: { version: 5 + away.length, play: 5 }, actionSource: { kind: "unknown" }, heading: { current: null },
@@ -181,4 +181,27 @@ test.each(["open", "set aside"])("a player's draft that is %s forgets at once wh
   act(() => target().removeLost(0));
   act(() => target().toggle(1));
   expect(target()).toMatchObject({ ids: [0, 1], missing: [] });
+});
+
+test("the hit of an effect keeps its turn when the board is taken away in doubt, and never pushes out a draft with changes", async () => {
+  const heading = { current: null };
+  const turn = (dueId: number) => ({ applicationId: 1, dueId, name: "Burn", origin: { instanceId: 0, trigger: document.body } });
+  const app = { id: 1, source: 0, snapshot: { name: "Burn" }, recipients: [] };
+  const gm = { options: [{ key: "0", label: "Seren", source: { kind: "combatant", instanceId: 0 } }], graves: [], runId: "run", turnName: "Seren",
+    nameOf: () => "Seren", linked: () => ({ now: { app, due: null, open: [{ id: 2, instanceId: 0 }], settled: [] }, settled: [] }) } as never;
+  const { result } = renderHook(() => useCombatTargets({
+    gm, scope: "board", phase: "running", members, seen: { version: 5, play: 5 }, actionSource: { kind: "unknown" }, heading, lastSendUnconfirmed: () => true,
+  }));
+  act(() => { result.current.beginLinked(turn(1)); });
+  act(() => result.current.enter("6"));
+  act(() => { result.current.beginLinked(turn(2)); });
+  act(() => result.current.enter("7"));
+  let begun = true;
+  act(() => { begun = result.current.beginLinked(turn(3)); });
+  expect(begun).toBe(false);
+  expect(result.current.draft).toMatchObject({ input: "7", link: { dueId: 2 } });
+  expect(result.current.held).toMatchObject({ input: "6", link: { dueId: 1 } });
+  await act(() => result.current.submit(async () => false));
+  act(() => result.current.retire());
+  expect(result.current.draft).toMatchObject({ input: "7", unconfirmed: true, link: { dueId: 2 }, sentTo: [0] });
 });

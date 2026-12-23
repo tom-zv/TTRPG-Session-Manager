@@ -815,6 +815,20 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
       ])("a saved %s from %s", (name, book, walk) => {
         expect(at(10, build([], { species: { name, ...(book ? { book } : {}) } }), [heavy(15)], { walk: 25 })).toEqual({ walk });
       });
+
+      // MTF's Duergar is a PHB dwarf under its own name and MPMM's prints no such trait. A homebrew name that only holds a
+      // word does not count.
+      test.each([
+        ["Duergar", "MTF", 25], ["Duergar", undefined, 25], ["Duergar", "MPMM", 15], ["Duergar", "Homebrew", 15],
+        ["Duergar Raider", undefined, 15], ["Dwarfish", undefined, 15],
+      ])("a species %s from %s", (name, book, walk) => {
+        expect(at(10, build([], { species: { name, ...(book ? { book } : {}) } }), [heavy(15)], { walk: 25 })).toEqual({ walk });
+      });
+
+      test.each([["Hill", 15], ["Hill Dwarf", 25], ["Mountain Dwarf", 25], ["Duergar", 25], ["Sea Dwarf", 15]])(
+        "a lineage %s typed on a build with no species", (lineage, walk) => {
+          expect(at(10, build([], { lineage }), [heavy(15)], { walk: 25 })).toEqual({ walk });
+        });
     });
 
     test("a malformed bonus grants nothing", () => {
@@ -861,4 +875,21 @@ test("nothing is prepared before the class has slots or cantrips, and at least o
     spellSources: [{ id: "oaths" as PcSpellSourceId, classId, origin, spells: [] }] }, { ...entity, abilityScores: { ...entity.abilityScores, cha: 6 } })
     .calculated.spellPreparation[0].limit;
   expect([limit(1), limit(2)]).toEqual([0, 1]);
+});
+
+// PHB invocations such as Thief of Five Fates print no ability of their own: the Warlock casts them with Charisma.
+test("a spell of a feature's own source takes the casting ability of the feature's class", () => {
+  const warlock = pcClass("Warlock", 2);
+  const feature = (classId?: PcClass["id"]): PcFeature => ({
+    id: "invocation" as PcFeature["id"], name: "Invocation", category: "class", choices: [], paragraphs: [], ...(classId ? { classId } : {}),
+    source: { name: "Invocation" },
+  });
+  const build = (classId?: PcClass["id"]): PcBuild => ({
+    ...initialPcBuild(entity), classes: [warlock], features: [feature(classId)],
+    spellSources: [{ id: "own" as PcSpellSourceId, featureId: "invocation" as PcFeature["id"], origin: { name: "Invocation" },
+      spells: [{ id: "bane" as PcSpellId, name: "Bane", level: 1, availability: "alwaysPrepared" }] }],
+  });
+  // Charisma 14 and Proficiency Bonus +2.
+  expect(calculatePcSheet(entity, build(warlock.id), initialPcPlayState()).spells[0]).toMatchObject({ ability: "cha", dc: 12, attack: 4 });
+  expect(calculatePcSheet(entity, build(), initialPcPlayState()).spells[0].dc).toBeUndefined();
 });

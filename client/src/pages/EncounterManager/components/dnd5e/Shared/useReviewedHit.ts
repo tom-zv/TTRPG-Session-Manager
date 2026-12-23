@@ -1,11 +1,10 @@
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
-import { damageDefenseKey } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { subscribePcSheetUpdates } from "src/services/SocketService/pcSheetUpdates.js";
 import { useDamagePreview } from "../../../api/dnd5e/encounters/query/useDamagePreview.js";
 import type { CombatTargets } from "../../../hooks/useCombatTargets.js";
-import { calculateHit, calculateTableHit, type DamageEdits, type Hit } from "./damageDraft.js";
+import { calculateHit, calculateTableHit, factsKey, type DamageEdits, type Hit } from "./damageDraft.js";
 import type { DamagePreviewInput } from "../../../api/dnd5e/encounters/query/useDamagePreview.js";
 
 /** What a player's review rests on. The server decides which targets they may see defenses for. */
@@ -68,14 +67,19 @@ export function useReviewedHit(targets: CombatTargets, player?: PlayerReview) {
       : calculateHit(usable, draft.input, draft.damage ?? {}, actionSource, guardedDamageTargetId);
   const checking = !fresh || missing.length > 0;
   if (hit && (checking || lostFinals(hit, draft?.damage).length)) hit.request = undefined;
+  // A hit of an effect says which turn it answers. Once that is gone, or nobody would take damage, there is no such hit.
+  if (hit?.request && draft?.link) {
+    const { applicationId, dueId } = draft.link;
+    hit.request = targets.linked?.now && hit.rows.some(({ result }) => result.status === "damage")
+      ? { ...hit.request, link: { applicationId, dueId } } : undefined;
+  }
   const snapshot = preview.status === "ready" ? preview.preview : undefined;
   const { facts, changed } = useMemo(() => {
     const facts: Record<number, string> = {};
     const changed: number[] = [];
     for (const entry of snapshot?.recipients ?? []) {
       const id = entry.recipient.instanceId;
-      const rules = entry.facts.status === "known" ? entry.facts.defenses.map(damageDefenseKey).sort() : entry.facts.status;
-      facts[id] = JSON.stringify([entry.recipient.templateId, rules]);
+      facts[id] = factsKey(entry);
       const prior = draft?.reviewedFacts?.[id];
       if (prior && prior !== facts[id]) changed.push(id);
     }

@@ -36,6 +36,8 @@ type SpellCardProps = {
   error?: string;
   variant?: "full" | "compact";
   renderSpell?: SpellTokenRenderer;
+  /** The record's origin sentence, read after the printed entry. */
+  provenance?: React.ReactNode;
   /** Extra content below the card, such as the GM's "Cast by" list. */
   footer?: React.ReactNode;
   /** Small control in the header's corner, e.g. the GM's options menu. */
@@ -53,6 +55,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
   error,
   variant = "full",
   renderSpell,
+  provenance,
   footer,
   headerAction,
   headingId,
@@ -63,6 +66,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
   // A compact card is a preview, which never edits.
   const editing = useSpellEdit() !== null && !compact && spell !== undefined;
   const HeadingTag = compact ? "h3" : "h2";
+  const SubheadingTag = compact ? "h4" : "h3";
   // A compact card is a preview: its other mentions stay plain text, so previews never nest.
   const texts = [spell?.description, spell?.higherLevels];
   const renderItem = useItemLinks(texts, { enabled: !compact && !editing });
@@ -160,16 +164,12 @@ export const SpellCard: React.FC<SpellCardProps> = ({
 
           {spell.higherLevels && (
             <section className={styles.higherLevels}>
-              <h4>{higherLevelsHeading}</h4>
+              <SubheadingTag>{higherLevelsHeading}</SubheadingTag>
               <RichText text={spell.higherLevels} renderSpell={renderSpell} renderItem={renderItem} renderReference={renderReference} />
             </section>
           )}
 
-          {!compact && summary.classes.length > 0 && (
-            <ul className={styles.chips} aria-label="Classes">
-              {summary.classes.map(className => <li key={className}>{className}</li>)}
-            </ul>
-          )}
+          {!compact && summary.classes.length > 0 && <p className={styles.spellLists}>Spell lists · {summary.classes.join(", ")}</p>}
 
           {!compact && (spell.damageTypes.length > 0 || spell.saves.length > 0 || spell.conditions.length > 0) && (
             <p className={styles.tags}>
@@ -183,6 +183,7 @@ export const SpellCard: React.FC<SpellCardProps> = ({
         </>
       )}
 
+      {provenance}
       {!editing && !compact && spell && <RelatedEffects kind="spell" id={spell.id} name={spell.name} concentration={spell.concentration} />}
       {footer}
     </article>

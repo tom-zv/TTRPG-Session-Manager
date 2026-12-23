@@ -105,6 +105,13 @@ export type DnD5eEntitySize = string;
 /** Where a record stands against its import: untouched, edited in the app, or authored in the app. */
 export type EntityOrigin = "imported" | "edited" | "homebrew";
 
+/** Where the book says a creature lives, what it hoards and its group, as upstream codes ("planar, abyss"). */
+export interface EntityClassification {
+  habitat?: string[];
+  treasure?: string[];
+  group?: string[];
+}
+
 export interface DnD5eEntityDetails extends CoreEntity {
   /** Effective encounter glyph. Never a portrait URL. */
   iconKey?: string;
@@ -149,6 +156,8 @@ export interface DnD5eEntityDetails extends CoreEntity {
   source: string;
   /** Read-only provenance; writes ignore it. */
   page?: number;
+  /** Compendium and GM reads of an imported entity; writes ignore it and copies have none. */
+  classification?: EntityClassification;
   /** Has an import identity, so a 5etools re-import matches this row. */
   imported: boolean;
   /** An imported entity saved in the app. Re-imports skip it unless forced. */

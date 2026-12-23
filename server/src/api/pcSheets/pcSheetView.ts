@@ -7,6 +7,7 @@ import type {
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { PC_ATTUNEMENT_MARK, PC_EFFECT_MARK, pcFollowPreparation, projectPcSheet } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_ITEM_PICK_MARK } from "shared/domain/encounters/dnd5e/pcItemPicks.js";
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isPcOriginText, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
@@ -103,7 +104,7 @@ export async function linkScope(connection: PoolConnection, build: PcBuild | nul
 function hiddenOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
   const kept = (origin.applied ?? []).filter(mark => mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_EFFECT_MARK)).map(pcPlainMark);
   const group = origin.catalogId !== undefined && scope.vitalGroups.get(origin.catalogId);
-  if (group && kept.some(mark => ["effect.hp=", "effect.armorBonus=", "effect.speedBonus="].some(prefix => mark.startsWith(prefix)))) kept.push(group);
+  if (group && kept.some(mark => ["effect.hp=", "effect.armorBonus=", "effect.speedBonus=", PC_ITEM_PICK_MARK].some(prefix => mark.startsWith(prefix)))) kept.push(group);
   return kept.length > 0 ? { ...typedOrigin(origin), applied: kept } : typedOrigin(origin);
 }
 

@@ -3,7 +3,8 @@ import { prepareBestiary } from "../convert/bestiary.js";
 import { transform5eToolsMonster } from "../convert/monster-converter.js";
 import { buildItemImportPlan } from "../convert/item-converter.js";
 import { buildPcCatalogImportPlan, type PcCatalogInputs } from "../convert/pc-catalog-converter.js";
-import { buildReplacementLookup, itemReplacementRecords, replaceOptionReferences } from "../convert/replacements.js";
+import { buildCreatureLookup, buildReplacementLookup, buildRuleLookup, itemReplacementRecords, replaceOptionReferences } from "../convert/replacements.js";
+import { readRuleRecords, RULE_FILES } from "../convert/rules-converter.js";
 import { createSourceFilter, type SourceFilter } from "../convert/source-filter.js";
 import { buildSpellClassLookup, transform5eToolsSpell } from "../convert/spell-converter.js";
 import type { Files } from "./inputs.js";
@@ -40,10 +41,13 @@ export function kindFiles(files: Files, kind: Kind): string[] {
 
 const LEGENDARY_GROUPS = "bestiary/legendarygroups.json";
 
+/** The files the rule links and the glossary are read from. */
+export const ruleRecords = (files: Files) => readRuleRecords(new Map(RULE_FILES.map(name => [name, files.get(name)])));
+
 /** Every path the four imports can read, from the index files present. The legendary groups are text for
- *  the creatures that name them, not records of a kind. */
+ *  the creatures that name them and the rules are what texts link to, not records of a kind. */
 export const requiredFiles = (files: Files): string[] =>
-  [...new Set([...KINDS.flatMap(kind => kindFiles(files, kind)), "spells/index.json", "bestiary/index.json", "class/index.json", LEGENDARY_GROUPS])];
+  [...new Set([...KINDS.flatMap(kind => kindFiles(files, kind)), "spells/index.json", "bestiary/index.json", "class/index.json", LEGENDARY_GROUPS, ...RULE_FILES])];
 
 export interface RawRecord {
   file: string;
@@ -87,9 +91,13 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
     spell: buildReplacementLookup("spell", allSpells(), filter),
     item: buildReplacementLookup("item", itemReplacementRecords(file("items.json"), file("items-base.json"), file("magicvariants.json")), filter),
   });
+  const linksOf = () => ({
+    rule: buildRuleLookup(ruleRecords(files), filter),
+    creature: buildCreatureLookup(rawRecords(files, "creature").map(entry => entry.record), filter),
+  });
   if (kind === "spell") {
     const lookup = buildSpellClassLookup(file("generated/gendata-spell-source-lookup.json"));
-    const replacements = replacementsOf();
+    const replacements = { ...replacementsOf(), ...linksOf() };
     for (const { record } of rawRecords(files, kind)) {
       const id = `${str(record.name)}|${str(record.source)}`;
       const reason = filter.reject(record);
@@ -106,7 +114,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
     const prepared = prepareBestiary(raw, filter, file("bestiary/template.json"), file(LEGENDARY_GROUPS));
     prepared.excluded.forEach(entry => result.excluded.push({ id: entry.label, reason: entry.reason }));
     [...prepared.failures, ...prepared.templateFailures, ...prepared.groups.missing, ...prepared.groups.empty].forEach(entry => issue(entry.label, entry.message));
-    const replacements = replacementsOf();
+    const replacements = { ...replacementsOf(), ...linksOf() };
     for (const record of prepared.monsters) {
       const out = transform5eToolsMonster(record, replacements);
       const id = `${record.name}|${record.source}`;
@@ -115,7 +123,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
     }
   } else if (kind === "item") {
     const plan = buildItemImportPlan({ items: file("items.json"), base: file("items-base.json"), variants: file("magicvariants.json") } as
-      Parameters<typeof buildItemImportPlan>[0], { filter, spells: allSpells() });
+      Parameters<typeof buildItemImportPlan>[0], { filter, spells: allSpells(), links: linksOf() });
     plan.excluded.forEach(entry => result.excluded.push({ id: entry.label, reason: entry.message }));
     for (const list of ["failures", "unresolved", "cyclic", "unsupported"] as const) {
       plan[list].forEach(entry => issue(entry.label, `${list}: ${entry.message}`));

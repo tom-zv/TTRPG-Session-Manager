@@ -8,6 +8,7 @@ import {
 } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolvePreset } from "src/api/compendium/effects/effectResolution.js";
 import type { EffectsState, PendingEffect } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { linkedRecipients, settleDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { RosterMember, RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
@@ -27,8 +28,8 @@ import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
-import type { PreparedDamage } from "./damageRequest.js";
-import { prepareReviewedDamage } from "./prepareReviewedDamage.js";
+import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
+import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
 import { BaseRequestExecutor } from "../requestExecutor.js";
 import { prepareReversal } from "./history/commitReversal.js";
 import { isPrivateRestore } from "shared/domain/encounters/dnd5e/combat/restore.js";
@@ -87,12 +88,15 @@ export function changedIds<T extends number | string | { id: number | string }>(
 /** One sparse diff for both canonical replay and the journal's reversible slices. */
 export function effectDelta(previous: EffectsState, next: EffectsState) {
     if (previous === next) return null;
+    const dueDamage = changedIds(previous.dueDamage ?? [], next.dueDamage ?? []);
+    const settlements = changedIds(previous.settlements ?? [], next.settlements ?? []);
     const keys: EffectKeys = {
         applications: changedIds(previous.applications, next.applications),
         legacy: changedIds(previous.legacy, next.legacy),
         pending: changedIds(previous.pending, next.pending),
         manualConcentration: changedIds(previous.manualConcentration, next.manualConcentration),
         fallenProne: changedIds(previous.fallenProne, next.fallenProne),
+        ...(dueDamage.length && { dueDamage }), ...(settlements.length && { settlements }),
     };
     if (Object.values(keys).every(ids => !ids.length) && previous.nextId === next.nextId) return null;
     return { keys, before: effectSlice(previous, keys), after: effectSlice(next, keys), nextId: next.nextId };
@@ -116,6 +120,7 @@ export function effectReplay(previous: EffectsState, next: EffectsState, command
     }
     for (const side of [before, after]) {
         for (const entry of side.legacy) affected.add(entry.instanceId);
+        for (const entry of side.settlements ?? []) affected.add(entry.instanceId);
         for (const app of side.applications) {
             if (typeof app.source === "number") references.add(app.source);
             for (const id of effectAnchors(app.snapshot)) references.add(id);
@@ -134,7 +139,7 @@ export function effectReplay(previous: EffectsState, next: EffectsState, command
     }
     // Explicit applications, including library picks, share the manual correction
     // checks. The resolved application itself records the installed revision.
-    return { kind: command ? "manual" : "placement", keys, resolved: after, nextId,
+    return { kind: command?.type === "noDamage" ? "settlement" : command ? "manual" : "placement", keys, resolved: after, nextId,
         affectedIds: [...affected], references: [...references] };
 }
 
@@ -210,6 +215,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** The accepted review. Private: the operation carries only the damage it causes. */
     reviewedDamage?: PreparedDamage;
     private reviewer?: UserDB;
+    /** Checks a reviewed hit against the locked board. A test without a database replaces it. */
+    prepareDamage = prepareReviewedDamage;
     /** The encounter's own campaign, locked with the board. */
     campaign?: { id: number; active: boolean };
     transaction?: SqlExecutor;
@@ -256,6 +263,8 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (effect) {
             if (events.length !== 1) throw new Error("Change effects in a separate request");
             const command = effect.values;
+            // Turned away before anything is looked up, so the answer says nothing about what is due.
+            if (command.type === "noDamage" && !this.isGm) this.authorizeEvent(effect, user);
             const replaces = "replaces" in command ? command.replaces : undefined;
             // A correction can restore an earlier revision. A different edit can
             // then reuse that revision number, so absolute edits need both guards.
@@ -384,7 +393,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if (!this.transaction || !this.campaign) throw new Error("Reviewed damage requires a locked encounter");
             this.authorizeEvent(review, user);
             this.reviewer = user;
-            this.reviewedDamage = await prepareReviewedDamage(
+            this.reviewedDamage = await this.prepareDamage(
                 this.transaction, this.state, { userId: user.id, isGm: this.isGm }, this.campaign, review.values);
         }
         if (composition) {
@@ -722,8 +731,12 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     private applyReviewedDamage(): DnD5eEncounterEvent[] {
         const { reviewedDamage, reviewer } = this;
         if (!reviewedDamage || !reviewer) throw new Error("Missing reviewed damage");
-        const { actionSource, guardedDamageTargetId } = reviewedDamage.history;
-        return reviewedDamage.hits.flatMap(({ targetId, amount }) => {
+        const { actionSource, guardedDamageTargetId, link } = reviewedDamage.history;
+        const outcomes = settledOutcomes(reviewedDamage);
+        // Read before the hit, which can end the effect it comes from.
+        const recipients = link && linkedRecipients(this.state.effects, this.state, link, [...outcomes.keys()]);
+        if (link && !recipients) throw new Error(LINK_REFUSED);
+        const applied = reviewedDamage.hits.flatMap(({ targetId, amount }) => {
             const hit: DnD5eEncounterEvent = { type: "damage", values: {
                 targetId, amount, source: targetId === guardedDamageTargetId ? { kind: "unknown" } : actionSource,
             } };
@@ -731,6 +744,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.authorizeEvent(hit, reviewer);
             return this.applyValidatedEvent(hit);
         });
+        const effects = this.state.effects;
+        if (link && recipients && effects) {
+            const values = effectReplay(effects, settleDamage(effects, link, this.state.currentRound,
+                recipients.map(recipient => ({ recipient, outcome: outcomes.get(recipient.instanceId)! }))));
+            if (values) this.applyEffects({ ...values, kind: "settlement" }, applied);
+        }
+        return applied;
     }
 
     private concentrationToReplace(command: ApplicationIntent) {
@@ -749,6 +769,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         const available = (id: number) => board.entityStates.some(row => row.instanceId === id &&
             !row.inGrave && (board.phase === "setup" || !row.inReserve));
         if (!values || (command.type === "apply" && !values.resolved.applications.some(app => app.id === effects.nextId))) {
+            if (command.type === "noDamage") throw new Error(LINK_REFUSED);
             throw new Error("Effect unavailable. Refresh the encounter and try again.");
         }
         if (command.type === "apply" || command.type === "edit" || command.type === "recipient") {

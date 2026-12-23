@@ -19,6 +19,7 @@ import {
   type ImportCommand,
   type RunContext,
 } from "./cli.js";
+import { readTextLinks } from "./links.js";
 import { readAllSpells } from "./spells.js";
 
 export interface EntityOptions extends CommonOptions {
@@ -153,6 +154,7 @@ async function loadMonsters(options: EntityOptions, context: RunContext): Promis
   const replacements: Replacements = {
     spell: buildReplacementLookup("spell", await readAllSpells(mirror), context.filter),
     item: buildReplacementLookup("item", itemReplacementRecords(items, base, variants), context.filter),
+    ...await readTextLinks(mirror, context.filter, bestiary.monsters),
   };
   return { ...bestiary, replacements };
 }

@@ -34,6 +34,25 @@ const cases: { type: string; valid: DnD5eEncounterEvent; invalid: [string, DnD5e
     ["portions that do not add up", event("reviewDamage", { ...reviewed, expression: "5 + 8" })],
     ["an unknown field beside the values", event("reviewDamage", reviewed, { note: "x" })],
   ] },
+  { type: "reviewDamage for a turn", valid: event("reviewDamage", { ...reviewed, link: { applicationId: 1, dueId: 4 } }), invalid: [
+    ["a link without its turn", event("reviewDamage", { ...reviewed, link: { applicationId: 1 } })],
+    ["a turn that is no number", event("reviewDamage", { ...reviewed, link: { applicationId: 1, dueId: "4" } })],
+    ["an unknown field in the link", event("reviewDamage", { ...reviewed, link: { applicationId: 1, dueId: 4, recipientIds: [1] } })],
+    ["an empty link", event("reviewDamage", { ...reviewed, link: null })],
+  ] },
+  { type: "reviewDamage of an effect without timing", valid: event("reviewDamage", { ...reviewed, link: { applicationId: 1, dueId: null } }), invalid: [
+    ["no effect", event("reviewDamage", { ...reviewed, link: { applicationId: null, dueId: null } })],
+  ] },
+  { type: "no damage this time", valid: event("effect", { type: "noDamage", dueId: 4, recipientIds: [2, 3] }), invalid: [
+    ["nobody", event("effect", { type: "noDamage", dueId: 4, recipientIds: [] })],
+    ["the same recipient twice", event("effect", { type: "noDamage", dueId: 4, recipientIds: [2, 2] })],
+    ["no turn", event("effect", { type: "noDamage", dueId: null, recipientIds: [2] })],
+    ["an outcome of the client's own", event("effect", { type: "noDamage", dueId: 4, recipientIds: [2], outcome: "hit" })],
+  ] },
+  { type: "damage timing", valid: event("effect", { type: "edit", applicationId: 1, revision: 1, overrides: { damageTiming: null } }), invalid: [
+    ["an unknown boundary", event("effect", { type: "edit", applicationId: 1, revision: 1, overrides: { damageTiming: { anchor: "source", boundary: "middle" } } })],
+    ["one recipient's own timing", event("effect", { type: "recipient", applicationId: 1, revision: 1, recipientId: 2, overrides: { damageTiming: null } })],
+  ] },
   { type: "damage from a group", valid: event("damage", { targetId: 1, amount: 3, source: { kind: "group", groupId: 1 } }), invalid: [
     ["a group source without a group", event("damage", { targetId: 1, amount: 3, source: { kind: "group" } })],
     ["a group source that also names a member", event("damage", { targetId: 1, amount: 3, source: { kind: "group", groupId: 1, instanceId: 2 } })],

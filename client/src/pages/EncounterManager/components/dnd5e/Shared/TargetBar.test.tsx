@@ -835,7 +835,7 @@ test("P09-R6 · a committed hit with a lost reply reaches the editor as a change
   server.use(http.get("/api/dnd5e/encounters/7/history", () => json({
     encounterId: 7, version: 10, phase: "running", runId: fightId, nextCursor: null, entries: [{
       operationId: "op-10", version: 10, round: 1, createdAt: encounter.createdAt, actorUserId: 1, source: "gm",
-      summary: "5 damage", affected: [{ instanceId: 0, name: "Seren" }], isEffective: true, reversal: null, correction: null,
+      summary: "5 damage", affected: [{ instanceId: 0, name: "Seren" }], results: [], isEffective: true, reversal: null, correction: null,
     }],
   })));
   await lose();

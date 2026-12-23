@@ -92,6 +92,8 @@ export type DnD5eInventoryItemLink = {
  */
 export type DnD5eInventoryItemRules = {
   category?: ItemCategory;
+  /** The catalog's name, for an item with neither effects nor a weapon's attack. */
+  name?: string;
   requiresAttunement?: true;
   effects?: ItemEffect[];
   /** The Strength score armor asks for, or it slows its wearer. */

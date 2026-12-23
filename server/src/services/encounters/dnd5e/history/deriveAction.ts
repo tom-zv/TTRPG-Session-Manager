@@ -84,6 +84,13 @@ function linkedMembers(app: EffectApplication) {
   return ids;
 }
 
+/** Recipient rows that an effect gained or lost. */
+function changedMembers(before: readonly EffectApplication[], after: readonly EffectApplication[]) {
+  const rows = (apps: readonly EffectApplication[]) => new Set(apps.flatMap(app => app.recipients.map(recipient => recipient.id)));
+  const old = rows(before), now = rows(after);
+  return [...old].filter(id => !now.has(id)).concat([...now].filter(id => !old.has(id)));
+}
+
 function groupOf(board: RosterState, id: number) {
   return board.roster.groups.find(group => group.memberIds.includes(id));
 }
@@ -209,12 +216,14 @@ function observeEndings(event: DnD5eEncounterEvent, before: RosterState, after: 
   }
 }
 
-/** What a recipient waits for: its clock, if one runs, and the boundaries its saves are asked at. */
+/** What a recipient waits for: its clock, if one runs, and the boundaries its saves and its damage are asked at. */
 function recipientTiming(app: EffectApplication, recipient: EffectApplication["recipients"][number]) {
   const { overrides, dormant } = recipient;
   const clock = recipient.clock === undefined ? app.clock : recipient.clock;
   const saves = (overrides.saves ?? app.snapshot.saves).map(({ anchor, boundary }) =>
     ({ boundary, anchor: anchor === "source" ? app.source : anchor === "target" ? recipient.instanceId : anchor.instanceId }));
+  const damage = app.snapshot.damageTiming;
+  if (damage) saves.push({ boundary: damage.boundary, anchor: damage.anchor === "source" ? app.source : recipient.instanceId });
   return { clock: clock ? { ...clock, duration: overrides.duration ?? app.snapshot.duration } : null, saves, dormant: !!dormant };
 }
 
@@ -325,6 +334,15 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
         if (typeof source === "number") write.add(`linkEdit:pendingMember:${source}`);
         if (prompt.status === "due") write.add("linkEdit:due");
       }
+      // As a check does, a turn that asked for damage rests on the effect. Whoever settles it rests on the turn.
+      for (const id of keys.dueDamage ?? []) write.add(`dueDamage:${id}`);
+      for (const due of resolved.dueDamage ?? []) read.add(`application:${due.applicationId}`);
+      for (const { id, dueId, recipientId } of resolved.settlements ?? []) {
+        // The recipient's place in the effect, never the effect itself, which the hit leaves as it is.
+        read.add(`linkEdit:member:${recipientId}`);
+        if (dueId !== null) read.add(`dueDamage:${dueId}`);
+        write.add(dueId === null ? `settled:free:${id}` : `settled:${dueId}:${recipientId}`);
+      }
       for (const id of keys.legacy) write.add(`legacy:${id}`);
       for (const id of keys.manualConcentration) {
         read.add("linkEdit:pending:0");
@@ -362,6 +380,7 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
           read.add(`concentration:${app.source}`);
         }
       }
+      for (const id of changedMembers(previous, resolved.applications)) write.add(`linkEdit:member:${id}`);
       const board = rosterState(state);
       for (const app of [...previous, ...resolved.applications]) {
         linkKeys(app, board, write);
@@ -386,6 +405,8 @@ function dependencies(event: DnD5eEncounterEvent, state: DnD5eEncounterState, re
             const anchor = save.anchor === "source" ? app.source : save.anchor === "target" ? r.instanceId : save.anchor.instanceId;
             write.add(timingKey(anchor, save.boundary));
           }
+          const damage = app.snapshot.damageTiming;
+          if (damage) write.add(timingKey(damage.anchor === "source" ? app.source : r.instanceId, damage.boundary));
           if (!affectedIds.includes(r.instanceId)) continue;
           write.add(`recipient:${r.id}`);
           // Only causes of incapacitation (including unconsciousness) interact

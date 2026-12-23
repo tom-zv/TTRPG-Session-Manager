@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatReferenceTag, parseInlineTags, parseRichTextBlocks, stripInlineTags, type ReferenceToken } from "./richText.js";
+import { formatReferenceTag, importedAsWords, parseInlineTags, parseRichTextBlocks, stripInlineTags, type ReferenceToken } from "./richText.js";
 
 const tableOf = (text: string) => {
   const block = parseRichTextBlocks(text).find(b => b.type === "table");
@@ -42,6 +42,9 @@ describe("reference tags", () => {
     ["{@option Runeguard|HB|class}", { type: "option", name: "Runeguard", source: "HB", kind: "class" }],
     ["{@option Alert||feat|a watchful eye}", { type: "option", name: "Alert", kind: "feat", display: "a watchful eye" }],
     ["{@option Alert}", { type: "option", name: "Alert" }],
+    ["{@rule Dodge|XPHB|action}", { type: "rule", name: "Dodge", source: "XPHB", kind: "action" }],
+    ["{@rule Cone [Area of Effect]|XPHB|term|cones}", { type: "rule", name: "Cone [Area of Effect]", source: "XPHB", kind: "term", display: "cones" }],
+    ["{@rule Dodge||action}", { type: "rule", name: "Dodge", kind: "action" }],
   ])("%s parses and is written back the same", (tag, token) => {
     expect(parseInlineTags(`See ${tag}.`)).toEqual([{ type: "text", text: "See " }, token, { type: "text", text: "." }]);
     expect(formatReferenceTag(token)).toBe(tag);
@@ -52,6 +55,8 @@ describe("reference tags", () => {
     ["a tag without a name", "a {@creature } b {@option |HB|class} c", "a  b class c"],
     ["an unknown tag", "{@deity Torm|Forgotten Realms|the Loyal Fury}", "the Loyal Fury"],
     ["an option tag with an unknown kind", "{@option Alert|XPHB|a feat}", "a feat"],
+    ["a rule tag with an unknown kind", "{@rule Dodge|XPHB|spell|dodging}", "dodging"],
+    ["a rule tag without a kind", "{@rule Dodge|XPHB}", "Dodge"],
   ])("%s stays plain text", (_case, text, shown) => {
     expect(parseInlineTags(text)).toEqual([{ type: "text", text: shown }]);
   });
@@ -59,4 +64,16 @@ describe("reference tags", () => {
   test("creature and condition tags saved before they were links read as they did", () => {
     expect(stripInlineTags("{@creature goblin|MM|goblins} and {@condition Prone|XPHB} or {@condition prone}")).toBe("goblins and Prone or prone");
   });
+});
+
+test("importedAsWords writes out what an import linked and keeps every other tag", () => {
+  const text = "{@rule Dodge|XPHB|action|Dodges} or {@condition prone|XPHB|Prone}; {@condition prone}, {@spell Light|XPHB}, {@rule Dodge|XPHB}";
+  expect(importedAsWords(text)).toBe("Dodges or Prone; {@condition prone}, {@spell Light|XPHB}, {@rule Dodge|XPHB}");
+  const wolves = "two {@creature Wolf|XMM|wolves} fall {@condition prone|XPHB}";
+  expect(importedAsWords(wolves)).toBe("two wolves fall prone");
+  expect(importedAsWords(wolves, { creatures: false })).toBe("two {@creature Wolf|XMM|wolves} fall prone");
+});
+
+test("a rule mention keeps its pipes in one table cell", () => {
+  expect(tableOf("| a | b |\n| {@rule Dodge|XPHB|action|dodge} | c |").rows).toEqual([["{@rule Dodge|XPHB|action|dodge}", "c"]]);
 });

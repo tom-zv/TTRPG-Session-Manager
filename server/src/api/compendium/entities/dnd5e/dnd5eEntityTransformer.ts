@@ -1,3 +1,4 @@
+import type { EntityIdentity } from "shared/domain/dnd5e/references.js";
 import { catalogFields } from "./catalogTransformer.js";
 import { DnD5eEntityUpdateDB, DnD5eEntityWriteDB, DnD5eEntitySummaryDB, DnD5eEntityDB, EntitySpellcastingDB } from "./types.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary, EntityOrigin, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
@@ -88,7 +89,17 @@ const originOf = (db: DnD5eEntityDB | DnD5eEntitySummaryDB): EntityOrigin =>
   !db.imported ? "homebrew" : db.locally_edited ? "edited" : "imported";
 
 export function gmEntity(db: DnD5eEntityDB): DnD5eEntityDetails {
-  return { ...dnd5eEntityDbToDomain(db), ...catalogFields(db) };
+  return { ...dnd5eEntityDbToDomain(db), ...catalogFields(db), ...classificationOf(db) };
+}
+
+/** Habitat, treasure and group, in alphabetical order. Never part of what a player's encounter reads. */
+function classificationOf({ classification_tags: tags }: DnD5eEntityDB): Pick<DnD5eEntityDetails, "classification"> {
+  if (!tags?.length) return {};
+  const of = (type: string) => tags.filter(tag => tag.type === type).map(({ tag }) => tag).sort();
+  const [habitat, treasure, group] = [of("environment"), of("treasure"), of("group")];
+  return { classification: {
+    ...(habitat.length ? { habitat } : {}), ...(treasure.length ? { treasure } : {}), ...(group.length ? { group } : {}),
+  } };
 }
 
 /** Encounter templates carry public art inputs. Player composition still decides which copies may draw them. */
@@ -159,12 +170,25 @@ export function dnd5eEntitySummaryDbToDomain(db: DnD5eEntitySummaryDB, viewer?: 
   };
 }
 
+/** What a mention shows of an entity; `hidden` for GM answers only. */
+export function dnd5eEntityIdentity(db: DnD5eEntitySummaryDB, viewer: { isGm: boolean }): EntityIdentity {
+  return {
+    templateId: db.id,
+    name: db.name,
+    role: db.role,
+    creatureType: db.creature_type ?? undefined,
+    size: db.size,
+    source: db.source,
+    ...(viewer.isGm && db.scope?.hidden ? { hidden: true } : {}),
+  };
+}
+
 /**
  * What a player browsing the Compendium may read of an entity: its reference sheet, without the
  * GM's template settings or who runs it. Inventories have their own read.
  */
 export function dnd5eEntityDbToReference(db: DnD5eEntityDB): DnD5eEntityDetails {
-  const reference = dnd5eEntityDbToDomain(db);
+  const reference = { ...dnd5eEntityDbToDomain(db), ...classificationOf(db) };
   delete reference.controllerUserIds;
   delete reference.controllerRevision;
   delete reference.settings;

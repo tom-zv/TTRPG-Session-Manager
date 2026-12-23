@@ -1,5 +1,6 @@
 import { http, HttpResponse, type JsonBodyType } from "msw";
-import { BUILT_IN_VOCABULARY, type VocabularyKind, type VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
+import { BUILT_IN_VOCABULARY, type RuleResolveRequest, type VocabularyKind, type VocabularyTerm } from "shared/DTO/dnd5eLibrary/types.js";
+import type { EntityResolveRequest } from "shared/domain/dnd5e/references.js";
 
 /** The built-in terms as the server seeds them (code, capitalized label, seeded position). */
 export const builtInTermRows = (): VocabularyTerm[] =>
@@ -10,12 +11,21 @@ export const builtInTermRows = (): VocabularyTerm[] =>
 
 /**
  * Default handlers shared by every client test. Keep this near-empty: tests declare the requests they
- * expect with `server.use(http.get("/api/...", () => json(...)))`. The two library lists are the
- * exception: every Compendium editor reads them on mount, and a test that cares serves its own.
+ * expect with `server.use(http.get("/api/...", () => json(...)))`. The two library lists,
+ * the printed rules and the creature links are the exception: every Compendium editor reads the lists on mount,
+ * and every text that names a condition or a creature asks for it. A test that cares serves its own.
  */
 export const handlers = [
   http.get("/api/dnd5e/vocabulary", () => HttpResponse.json({ terms: builtInTermRows() })),
   http.get("/api/dnd5e/sources", () => HttpResponse.json({ sources: [] })),
+  http.post("/api/dnd5e/rules/resolve", async ({ request }) => {
+    const { refs } = await request.json() as RuleResolveRequest;
+    return HttpResponse.json({ results: refs.map(ref => ({ ref: { ...ref }, rule: null })) });
+  }),
+  http.post("/api/dnd5e/entities/resolve", async ({ request }) => {
+    const { refs } = await request.json() as EntityResolveRequest;
+    return HttpResponse.json({ results: refs.map(ref => ({ ref: { ...ref }, entity: null })) });
+  }),
 ];
 
 /** A JSON success response. */

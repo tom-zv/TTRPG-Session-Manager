@@ -7,7 +7,7 @@ import type {
   EntityScopeResult,
   UpdateEntityRequest,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
-import type { RenameResult } from "shared/domain/dnd5e/references.js";
+import type { EntityRef, EntityResolveResult, RenameResult } from "shared/domain/dnd5e/references.js";
 import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from "shared/domain/compendiumScope.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntitySettings } from "shared/domain/encounters/dnd5e/settings.js";
@@ -44,6 +44,15 @@ class DnD5eEntityApi {
    */
   static async getEntitySummaries(campaignId: number | null, signal?: AbortSignal): Promise<DnD5eEntitySummary[]> {
     return EntityApi.getEntitySummaries('dnd5e', campaignId, signal);
+  }
+
+  /** One creature this viewer may see in the campaign, or null, per reference and in order (at most ENTITY_RESOLVE_LIMIT per call). */
+  static resolve(campaignId: number | null, refs: EntityRef[], signal?: AbortSignal): Promise<EntityResolveResult> {
+    return requestJson<EntityResolveResult>(
+      inCampaign("/api/dnd5e/entities/resolve", campaignId),
+      "Failed to look up the creatures",
+      { method: "POST", body: JSON.stringify({ refs }), signal },
+    );
   }
 
   /**

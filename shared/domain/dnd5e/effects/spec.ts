@@ -53,6 +53,12 @@ function duration(value: unknown) {
 }
 
 const ruleKeys = ["duration", "concentration", "saves", "conditions", "endsWhen", "reminders", "reference"];
+/** Without null, which only an edit may use to switch it off. */
+function damageTiming(value: unknown) {
+  return record(value) && only(value, ["anchor", "boundary"]) && (value.anchor === "source" || value.anchor === "target")
+    && (value.boundary === "start" || value.boundary === "end");
+}
+
 const endings = ["sourceDead", "sourceIncapacitated", "sourceConcentrationEnds"];
 
 function invalidRule(input: Fields, override = false): string | undefined {
@@ -79,7 +85,7 @@ function validGraph({ conditions = [] }: EffectRules) {
 
 export function validateEffectPreset(input: unknown): WriteValidation<EffectPreset> {
   const labels = ["category", "glyph", "tint", "description"];
-  if (!record(input) || !only(input, ["name", ...labels, "sources", "variants", ...ruleKeys])) {
+  if (!record(input) || !only(input, ["name", ...labels, "sources", "variants", "damageTiming", ...ruleKeys])) {
     return invalid("", "Expected an effect preset.");
   }
   if (!text(input.name)) return invalid("name", "Enter a name.");
@@ -90,7 +96,7 @@ export function validateEffectPreset(input: unknown): WriteValidation<EffectPres
     && only(s, ["candidateId", "disambiguator", "reference"]) && text(s.candidateId)
     && (s.disambiguator === undefined || text(s.disambiguator))
     && (s.reference === undefined || text(s.reference)))) return invalid("sources", "Invalid source identity.");
-  const issue = invalidRule(input);
+  const issue = input.damageTiming !== undefined && !damageTiming(input.damageTiming) ? "damageTiming" : invalidRule(input);
   if (issue) return invalid(issue, "Invalid effect rule.");
   const keys = new Set<string>();
   if (input.variants !== undefined && !list(input.variants, variant => {
@@ -127,14 +133,14 @@ export function resolveEffectSnapshot(
   const { variants, ...preset } = result.value;
   const variant = variants?.find(v => v.key === variantKey);
   if (variantKey !== undefined && !variant) return invalid("variantKey", "Unknown variant.");
-  if (!record(overrides) || !only(overrides, [...ruleKeys, "suppress"])) {
+  if (!record(overrides) || !only(overrides, [...ruleKeys, "suppress", "damageTiming"])) {
     return invalid("overrides", "Expected effect rule overrides.");
   }
-  const issue = invalidRule(overrides, true);
+  const issue = overrides.damageTiming != null && !damageTiming(overrides.damageTiming) ? "damageTiming" : invalidRule(overrides, true);
   if (issue) return invalid(`overrides.${issue}`, "Invalid override.");
   const { suppress = [], ...changes } = overrides as EffectOverrides;
   const { duration: clock = { kind: "manual" }, conditions = [], concentration = false,
-    saves = [], sources = [], reference, ...details } = {
+    saves = [], sources = [], reference, damageTiming: damage, ...details } = {
       ...definedFields(preset), ...definedFields(variant?.rules ?? {}), ...definedFields(changes),
     };
   const implications = conditionImplications(conditions);
@@ -150,6 +156,7 @@ export function resolveEffectSnapshot(
   const snapshot: EffectSnapshot = {
     ...details, sources, conditions, concentration, saves: resolved, suppress, implications,
     ...(reference && { reference }),
+    ...(damage && { damageTiming: damage }),
     ...(variant && { variant: { key: variant.key, name: variant.name } }),
     duration: clock.kind === "minutes" ? { ...clock, kind: "rounds", count: clock.count * 10 } : clock,
   };

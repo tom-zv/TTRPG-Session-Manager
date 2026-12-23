@@ -1,6 +1,6 @@
 import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { FiveEToolsMonster } from "./types.js";
-import { ALIGNMENT_NAMES, MONSTER_TEXT_OPTIONS, SIZE_NAMES } from "./constants.js";
+import { ALIGNMENT_NAMES, SIZE_NAMES } from "./constants.js";
 import { asArray, asNumber, asString, fitField, isRecord, parseFirstNumber, titleCase, unique } from "./primitives.js";
 import { render5eToolsText, renderEntry, type RenderOptions } from "./text-renderer.js";
 
@@ -183,8 +183,8 @@ export function normalizeLegendaryActionCount(monster: FiveEToolsMonster, legend
  * The lines above the legendary actions. The card prints the count itself only without a header, so a
  * lair count brings the base count along: "Legendary Action Uses: 3 (4 in Lair)".
  */
-export function normalizeLegendaryHeader(monster: FiveEToolsMonster, count: number): string[] | undefined {
-  const header = normalizeStringArray(monster.legendaryHeader, MONSTER_TEXT_OPTIONS) ?? [];
+export function normalizeLegendaryHeader(monster: FiveEToolsMonster, count: number, text: RenderOptions): string[] | undefined {
+  const header = normalizeStringArray(monster.legendaryHeader, text) ?? [];
   const inLair = asNumber(monster.legendaryActionsLair);
   if (inLair !== undefined) {
     const where = render5eToolsText(asString(monster.legendaryActionsLairCondition) ?? "in Lair");

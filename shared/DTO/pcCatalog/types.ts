@@ -420,6 +420,25 @@ export interface PcCatalogSlotConversion {
 /** Scores that are all needed together. */
 export type PcAbilityMinimums = Partial<Record<PcAbility, number>>;
 
+/** What an infusion or a rune does for the character while the picked item is in use (`pcItemPicks.ts`). */
+export interface PcCatalogItemPick {
+  /** An infusion counts while its item is worn or wielded, a rune while it is carried. An item bears one of each by print. */
+  bond: "infusion" | "rune";
+  /** The kinds of item it can go on. `object`: anything worn or held. */
+  items: ("armor" | "shield" | "weapon" | "ammunitionWeapon" | "thrownWeapon" | "rodStaffWand" | "object")[];
+  /** The item then requires attunement. Shown as a note alone. */
+  attunement?: true;
+  /** `weapon`: attack and damage rolls with the item. `raised`: the amount from that level of the owning class on. */
+  bonus?: { to: "armorClass" | "weapon" | "spellAttack"; amount: number; raised?: { level: number; amount: number } };
+  /** Feet added to the walking speed. */
+  speed?: number;
+  /** A magic melee weapon that is part of the item, which its wearer is proficient with. */
+  attack?: { name: string; count: number; sides: number; type: string; range?: string; properties?: string[]; notes?: string };
+  /** Doubled proficiency bonus for checks with every tool the character is proficient with. */
+  toolExpertise?: true;
+  resistances?: string[];
+}
+
 export interface PcCatalogMetadata {
   hitDie?: PcCatalogDice;
   /** Full dice at each class level, starting with level one. */
@@ -492,6 +511,8 @@ export interface PcCatalogMetadata {
   speedBonus?: { amount: number; modes: Array<"walk" | "climb" | "swim">; when?: "noHeavyArmor" | "armor"; branches?: PcCatalogBranch[] };
   /** Proficiency in the `to` save instead of a held one in `from`, while its alternative is held. */
   saveSwaps?: Array<{ from: PcAbility; to: PcAbility; branch: PcCatalogBranch }>;
+  /** The effect belongs to one item of the character's Gear, which the player picks on the feature (`PcFeature.itemRowId`). */
+  itemPick?: PcCatalogItemPick;
   /** Rules for the attacks of equipped weapons, by ID. */
   weaponRules?: PcWeaponRule[];
   /** Unarmed strikes and natural attacks, by ID. */

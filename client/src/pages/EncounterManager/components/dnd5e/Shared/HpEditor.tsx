@@ -6,7 +6,9 @@ import { NO_ANSWER_NOTICE } from "../../../hooks/useGenericLiveEncounter.js";
 import { AmountField } from "./AmountField.js";
 import { parseAmount } from "./amount.js";
 import { DamageFields } from "./DamageFields.js";
-import { departedNotice, DraftRecovery, NOT_SENT_NOTICE } from "./DraftRecovery.js";
+import { DraftRecovery, lostNotice, NOT_SENT_NOTICE } from "./DraftRecovery.js";
+import { effectSkips, HitOrigin, linkEnded, recordedHit } from "./LinkedHit.js";
+import { reopenedNoun, ReopenedNotes } from "./ReopenedNotes.js";
 import { MemberShortcuts } from "./MemberShortcuts.js";
 import { useReviewedHit } from "./useReviewedHit.js";
 import { isExactAction, isTempAction, planVitals, vitalsKey, type Vitals, type VitalsAction, type VitalsRow } from "./vitalsDraft.js";
@@ -39,7 +41,11 @@ const help: Partial<Record<HpAction, string>> = {
 const vitalsText = ({ currentHp, maxHp, tempHp }: Vitals) => `${currentHp}/${maxHp} HP${tempHp ? ` + ${tempHp} temp` : ""}`;
 
 /** The GM's one editor for Damage, Heal, Temporary HP and the exact corrections. Only its submit button sends. */
-export function HpEditor({ targets, action, aside }: { targets: CombatTargets; action: HpAction; aside?: ReactNode }) {
+export function HpEditor({ targets, action, aside, cancel = targets.cancel }: {
+  targets: CombatTargets; action: HpAction; aside?: ReactNode;
+  /** Where Cancel leads when that is not the board. */
+  cancel?: () => void;
+}) {
   const { ids, missing, draft, members, actions, actionSource, gm, sourceOption } = targets;
   const field = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -55,6 +61,13 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
       field.current?.select();
     } else if (view === "adjust") form.current?.querySelector<HTMLElement>("[data-done]")?.focus({ preventScroll: true });
   }, [view, action]);
+  // The effect view this hit was begun in gives the keyboard back to its opener after it is gone. This comes right after that.
+  const linked = !!draft?.link;
+  useEffect(() => {
+    if (!linked) return;
+    const arrive = setTimeout(() => (field.current ?? form.current?.querySelector<HTMLElement>("[data-done]"))?.focus({ preventScroll: true }), 0);
+    return () => clearTimeout(arrive);
+  }, [linked]);
   // A recovery button leaves with the problem it solved, and the choice for a last target with the answer it asked for.
   // The keyboard goes on from the amount.
   const again = draft?.action === "damage" ? members.filter(({ instanceId: id }) =>
@@ -77,7 +90,7 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
   const amount = damage ? parseAmount(draft.input) : plan!.amount;
   const credited = !exact && !(action === "setTempHp" && amount === 0);
   const turned = draft.turn !== undefined && draft.turn !== targets.turn;
-  const creditElsewhere = turned && credited && !!sourceOption && sourceOption.key !== targets.defaultSource?.key;
+  const creditElsewhere = turned && credited && !draft.link && !!sourceOption && sourceOption.key !== targets.defaultSource?.key;
   const stale = exact && targets.outdated;
   const review = stale || !!draft.failed || missing.length > 0;
   const reviewing = !!plan && !!plan.risky.length && !plan.confirmed;
@@ -103,7 +116,9 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
     const again = !!draft.lapsed?.includes(id) && !!row && (row.protect || row.risky);
     if (!(was && vitalsKey(was) !== vitalsKey(member)) && !again) return [];
     const result = hit?.rows.find(entry => entry.id === id)?.result;
-    const dealt = result?.status === "damage" ? result.amount : undefined;
+    // Whoever the board has a record for takes nothing more from this hit.
+    const told = targets.linked?.settled.some(row => row.instanceId === id);
+    const dealt = !told && result?.status === "damage" ? result.amount : undefined;
     const after = dealt === undefined ? undefined : Math.max(0, member.currentHp - Math.max(0, dealt - member.tempHp));
     return [`${targetName(member)} · ${was ? `${vitalsText(was)} → ` : ""}${vitalsText(member)}${after !== undefined && hit?.valid ? ` · After hit ${after} HP` : ""}${again ? " · Your choice was cleared, choose again" : ""}`];
   });
@@ -133,13 +148,32 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
     {(preview.status === "ready" || preview.status === "failed" && !["access", "session", "run"].includes(preview.reason)) &&
       <button type="button" className={styles.secondary} onClick={preview.refresh}>Refresh defenses</button>}
   </div>;
-  const recovery = review && !draft.pending && <div role="alert" className={styles.alert} onClick={recover}>
-    {draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE : missing.length ? departedNotice(targets, targetName)
+  const recorded = recordedHit(targets);
+  const over = !draft.failed && linkEnded(targets);
+  // Nothing is left to enter or to send, so only what was recorded is shown.
+  if (recorded?.whole) return <div role="region" aria-label="Recorded hit" className={`${styles.hp} ${styles.result}`}>
+    <header className={styles.head}><h2>{titles[action]}</h2></header>
+    <HitOrigin targets={targets} />
+    <div role="status" className={styles.recorded}><b>Already recorded</b> {recorded.text}</div>
+    <div><button type="button" className={styles.secondary} autoFocus onClick={targets.cancel}>Close</button></div>
+  </div>;
+  const leave = draft.reopened ? targets.abandon : targets.cancel;
+  const reviewLabel = !missing.length ? "Use current board" : draft.link ? `Review ${name}` : "Remove unavailable";
+  const recovery = over ? <div role="alert" className={styles.alert}>
+    {over}{" "}<button type="button" className={styles.secondary} onClick={leave}>Close</button>
+  </div> : review && !draft.pending && <div role="alert" className={styles.alert} onClick={recover}>
+    {draft.unconfirmed ? NO_ANSWER_NOTICE : draft.unsent ? NOT_SENT_NOTICE : missing.length ? lostNotice(targets, targetName)
       : stale ? "Board changed. Review targets before applying."
       : "Action failed. Review before retrying."}{" "}
     {draft.unconfirmed ? <DraftRecovery targets={targets} />
-      : <button type="button" className={styles.secondary} onClick={targets.review}>{missing.length ? "Remove unavailable" : "Use current board"}</button>}
+      : draft.link && !ids.length ? <button type="button" className={styles.secondary} onClick={leave}>Close</button>
+      : <button type="button" className={styles.secondary} onClick={targets.review}>{reviewLabel}</button>}
   </div>;
+
+  const skipped = damage && !review ? effectSkips(targets, hit, draft.input) : undefined;
+  /** Nobody takes anything, so the turn is settled without a hit. */
+  const settleNothing = () => void targets.submit(() => actions.effects.apply(targets.version, { type: "noDamage",
+    dueId: draft.link!.dueId!, recipientIds: skipped!.nobody!.map(({ id }) => id) }));
 
   function send() {
     void targets.submit((memberIds, expectedVersion) => {
@@ -178,6 +212,7 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
       <header className={styles.head}>
         <h2 aria-live="polite">{searching ? "Source for this action" : before ? recipients.length > 1 ? "Damage by target" : "Adjust damage" : titles[action]}{" "}
           {view === "form" && <span title={name}>{name}</span>}</h2>
+        {view === "form" && draft.reopened && <small className={styles.reopened}>Original {reopenedNoun(action)} undone</small>}
         {view === "form" && (damage || temp) && <button type="button" className={styles.more} disabled={draft.pending}
           aria-label={damage ? "Damage options" : "Temporary HP options"} aria-expanded={options} onClick={() => setOptions(open => !open)}>•••</button>}
       </header>
@@ -196,7 +231,8 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
       {searching && gm && <SourcePicker targets={targets} close={closeSearch} />}
 
       {view === "form" && <>
-        {(turned || moved.length > 0) && <div className={styles.changeNote} role="status">
+        {(turned || moved.length > 0 || draft.link?.moved) && <div className={styles.changeNote} role="status">
+          {draft.link?.moved && <div>{draft.link.name} comes from somebody else now. Check the source.</div>}
           {turned && <div>{draft.turnName === gm?.turnName ? "Turn changed." : `Turn moved${draft.turnName ? ` from ${draft.turnName}` : ""} to ${gm?.turnName || "the next turn"}.`}{credited && sourceOption ? ` Keeping ${sourceOption.label}.` : ""}</div>}
           {moved.length > 2 ? <details><summary>{moved.length} targets changed HP · Details</summary>{moved.map(line => <div key={line}>{line}</div>)}</details>
             : moved.map(line => <div key={line}>{line}</div>)}
@@ -212,8 +248,10 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
             {sourceOption?.label ?? "Unavailable"}<span aria-hidden="true">⌄</span>
           </button>
         </div>}
+        {draft.reopened && <ReopenedNotes targets={targets} noun={reopenedNoun(action)} credited={credited} />}
+        {draft.link && <HitOrigin targets={targets} />}
         {lostSource}
-        {credited && actionSource.kind === "unknown" && <p className={styles.note}>Choose an attacker or leave unattributed.</p>}
+        {credited && !draft.link && actionSource.kind === "unknown" && <p className={styles.note}>Choose an attacker or leave unattributed.</p>}
         <label className={styles.amount}>
           <span>{damage ? draft.damage?.resolved ? "Already-resolved damage" : "Rolled damage" : amountLabels[action]}</span>
           <AmountField brief aria-label="Target amount" ref={field} amount={amount} placeholder="Amount or expression" value={draft.input}
@@ -241,7 +279,7 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
             <MemberShortcuts targets={targets} />
             <select aria-label="Add recipient" value="" disabled={draft.pending} onChange={event => targets.toggle(Number(event.target.value))}>
               <option value="" disabled>Add target…</option>
-              {members.filter(m => !ids.includes(m.instanceId)).map(member =>
+              {members.filter(m => !ids.includes(m.instanceId) && targets.allows(m.instanceId)).map(member =>
                 <option key={member.instanceId} value={member.instanceId}>{targetName(member)}</option>)}
             </select>
           </div>
@@ -250,12 +288,16 @@ export function HpEditor({ targets, action, aside }: { targets: CombatTargets; a
               aria-label={`Remove ${targetName(member)} from targets`} onClick={() => targets.toggle(member.instanceId)}>{targetName(member)} ×</button>)}
           </div>
         </details>
+        {skipped?.text && <p className={styles.warning} aria-live="polite">{skipped.text}</p>}
+        {skipped?.nobody && <div className={styles.alert}>Nobody takes damage from this hit.{" "}
+          <button type="button" className={styles.secondary} disabled={targets.paused || !!draft.pending || missing.length > 0} onClick={event => { if (event.detail < 2) settleNothing(); }}>
+            Record no damage · {skipped.nobody.map(({ instanceId }) => gm!.nameOf(instanceId)).join(", ")}</button></div>}
         <div className={styles.bottom}>
           {hint && <p className={styles.warning} aria-live="polite">{hint}{!reviewing && !!plan?.risky.length && " Check the consequences above. Confirm to apply."}</p>}
           <button type="submit" className={styles.primary} disabled={invalid} onClick={preventSecondPress}>
             {submitLabel()}{damage && !creditElsewhere && <KeyHint keys={["↵"]} variant="button" />}
           </button>
-          <button type="button" className={styles.secondary} disabled={draft.pending} onClick={targets.cancel}>Cancel</button>
+          <button type="button" className={styles.secondary} disabled={draft.pending} onClick={event => { if (event.detail < 2) cancel(); }}>Cancel</button>
           {aside}
         </div>
       </>}

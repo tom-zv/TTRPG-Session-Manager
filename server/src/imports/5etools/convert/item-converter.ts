@@ -18,7 +18,7 @@ import {
 } from "shared/domain/dnd5e/item.js";
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
-import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks } from "./text-renderer.js";
+import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
 import { reviewedPassives, reviewedSpells, reviewSpell, wornSpeeds } from "./item-effect-exceptions.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
@@ -92,7 +92,7 @@ export interface ItemImportPlan {
   };
 }
 
-// Descriptions keep spell and item tags, like spell and monster text (DESCRIPTION_TEXT_OPTIONS).
+// Descriptions keep spell and item tags, like spell and monster text (DESCRIPTION_TEXT_OPTIONS), and rule and creature links.
 // Rules fields (dice, charges, recharge) keep only spell tags, as before item links.
 const ITEM_TEXT_OPTIONS = { keepTags: ["spell"] } as const;
 const DEFAULT_REF_SOURCE = "DMG";
@@ -132,6 +132,8 @@ export interface ItemImportPlanOptions {
   filter?: SourceFilter;
   /** The spell files' records, so references to left-out spells can move. Without them those stay. */
   spells?: readonly unknown[];
+  /** Links the rule, condition and creature mentions of descriptions. Without it they are plain words. */
+  links?: TextLinks;
 }
 
 export function buildItemImportPlan(sources: FiveEToolsItemSources, options: ItemImportPlanOptions = {}): ItemImportPlan {
@@ -162,6 +164,7 @@ export function buildItemImportPlan(sources: FiveEToolsItemSources, options: Ite
   const replacements: Replacements = options.filter ? {
     item: buildReplacementLookup("item", itemReplacementRecords(itemsJson, baseJson, variantsJson), options.filter),
     ...(options.spells ? { spell: buildReplacementLookup("spell", options.spells, options.filter) } : {}),
+    ...options.links,
   } : {};
   const state: PlanState = { plan, lookups: buildLookups(baseJson, plan.failures), filter: options.filter, replacements };
 
@@ -664,15 +667,16 @@ function buildDetails(
   effectKey: string,
 ): ItemDetails {
   const entries = [...expandItemEntries(state, record, asArray(record.entries)), ...asArray(record.additionalEntries)];
-  const description = renderSpellEntries(entries, warnings);
+  const description = renderSpellEntries(entries, warnings, state.replacements);
   // Effects are judged on the prose alone, without the footnotes, nested tables and lines added for the reader.
   const rules = renderEntryBlocks(entries, { text: DESCRIPTION_TEXT_OPTIONS, label: { keepTags: ["spell"] }, warnings: [] });
-  if (/\{@(?!(?:spell|item)(?:\s|\}))/i.test(description)) unsupported("Description has unrendered inline markup.");
+  if (/\{@(?!(?:spell|item|creature|rule|condition)(?:\s|\}))/i.test(description)) unsupported("Description has unrendered inline markup.");
   const qualifiers: string[] = [];
   const properties = asArray(record.property).map(property => propertyName(state, record, property, unsupported, qualifiers));
   const mastery = asArray(record.mastery).map(value => masteryName(state, value, unsupported, qualifiers));
   const bundle = state.lookups.bundles.get(uidOf(record));
-  const facts = Object.values(printedFacts(record, description, bundle));
+  // Read without links, whose tags would hide a fact the prose states.
+  const facts = Object.values(printedFacts(record, renderSpellEntries(entries, []), bundle));
   const fullDescription = [description, ...qualifiers, ...facts].filter(Boolean).join("\n\n");
   const text = (value: unknown) => {
     const raw = asString(value);
@@ -734,7 +738,7 @@ function propertyName(state: PlanState, record: UpstreamRecord, value: unknown, 
     return abbreviation;
   }
   const detail = propertyDetail(name, record);
-  return withNote(detail ? `${name} (${detail})` : name, value, qualifiers);
+  return withNote(state, detail ? `${name} (${detail})` : name, value, qualifiers);
 }
 
 function masteryName(state: PlanState, value: unknown, unsupported: (message: string) => void, qualifiers: string[]): string | undefined {
@@ -743,16 +747,16 @@ function masteryName(state: PlanState, value: unknown, unsupported: (message: st
   const [name = "", source = "PHB"] = uid.split("|");
   const known = state.lookups.masteries.get(`${name}|${source}`.toLowerCase());
   if (!known) unsupported(`Weapon mastery "${uid}" has no entry in items-base.json.`);
-  return withNote(known ?? name, value, qualifiers);
+  return withNote(state, known ?? name, value, qualifiers);
 }
 
 // Keep short qualifiers with the label and move longer ones into the description.
-function withNote(name: string, value: unknown, qualifiers: string[]): string {
+function withNote(state: PlanState, name: string, value: unknown, qualifiers: string[]): string {
   const note = isRecord(value) ? asString(value.note) : undefined;
   if (!note) return name;
   const display = `${name} (${render5eToolsText(note)})`;
   if (display.length <= ITEM_LIMITS.shortText) return display;
-  qualifiers.push(`**${name}.** ${render5eToolsText(note, DESCRIPTION_TEXT_OPTIONS)}`);
+  qualifiers.push(`**${name}.** ${render5eToolsText(note, { ...DESCRIPTION_TEXT_OPTIONS, links: state.replacements })}`);
   return name;
 }
 

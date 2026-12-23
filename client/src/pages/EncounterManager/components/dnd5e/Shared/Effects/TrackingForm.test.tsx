@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { changeEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
@@ -64,7 +64,7 @@ function edited() {
   const show = (effects: EffectsState, version = 3, hidden?: number | null) => {
     const seen = members.filter(m => m.instanceId !== hidden);
     return <TrackingForm app={effects.applications[0]} send={send} cancel={vi.fn()} board={{ targets: { members: seen, version, seen: { version, play: version } },
-      members: seen, effects, viewer: { isGm: hidden === undefined, userId: 1, campaignId: 1 } } as unknown as Board} />;
+      members: seen, basis: { entities: seen }, effects, viewer: { isGm: hidden === undefined, userId: 1, campaignId: 1 } } as unknown as Board} />;
   };
   return { roster, apply, breath, send, show, user: userEvent.setup() };
 }
@@ -135,4 +135,95 @@ test.each([true, false])("a player's replacement names nothing and lasts for one
   await user.click(screen.getByRole("button", { name: "Replace concentration" }));
   await user.click(saveButton());
   expect(send).toHaveBeenCalledWith({ type: "edit", applicationId: 1, revision: 1, overrides: { concentration: true }, concentration: "replace" });
+});
+
+const timing = () => screen.getByLabelText(/^Damage timing/);
+
+test("a damage timing is only ever chosen by the GM: another edit sends none, and choosing the one it has sends none either", async () => {
+  const { breath, send, show, user } = edited();
+  render(show(breath));
+  expect(timing()).toHaveDisplayValue("No timing");
+  await user.type(screen.getByLabelText("Reference"), "page 9");
+  await user.selectOptions(timing(), "End of Dragon’s turn");
+  await user.selectOptions(timing(), "No timing");
+  await user.click(saveButton());
+  expect(send.mock.lastCall![0]).toMatchObject({ type: "edit", overrides: { reference: "page 9" } });
+  expect(send.mock.lastCall![0].overrides.damageTiming).toBeUndefined();
+});
+
+test("a timing is set, kept by another edit, and switched off", async () => {
+  const { roster, breath, send, show, user } = edited();
+  const view = render(show(breath));
+  await user.selectOptions(timing(), "Start of each target’s turn");
+  await user.click(saveButton());
+  const command = send.mock.lastCall![0];
+  expect(command).toMatchObject({ overrides: { damageTiming: { anchor: "target", boundary: "start" } } });
+  const next = changeEffects(breath, roster, command)!;
+  expect(next.applications[0].snapshot.damageTiming).toEqual({ anchor: "target", boundary: "start" });
+  view.unmount();
+  const again = render(show(next));
+  expect(timing()).toHaveDisplayValue("Start of each target’s turn");
+  await user.type(screen.getByLabelText("Reference"), "page 9");
+  await user.click(saveButton());
+  const kept = changeEffects(next, roster, send.mock.lastCall![0])!;
+  expect(kept.applications[0].snapshot.damageTiming).toEqual({ anchor: "target", boundary: "start" });
+  again.unmount();
+  render(show(kept));
+  await user.selectOptions(timing(), "No timing");
+  await user.click(saveButton());
+  expect(send.mock.lastCall![0]).toMatchObject({ overrides: { damageTiming: null } });
+  expect(changeEffects(kept, roster, send.mock.lastCall![0])!.applications[0].snapshot.damageTiming).toBeUndefined();
+});
+
+test("without a creature as source only the targets' own turns can be chosen, and a player is offered nothing", async () => {
+  const { breath, show, user } = edited();
+  const view = render(show(breath));
+  await user.selectOptions(timing(), "End of Dragon’s turn");
+  await user.click(screen.getByRole("button", { name: "Set manual tracking" }));
+  expect(timing()).toHaveDisplayValue("No timing");
+  expect(screen.getByRole("option", { name: "End of the source’s turn" })).toBeDisabled();
+  expect(screen.getByRole("option", { name: "End of each target’s turn" })).toBeEnabled();
+  view.unmount();
+  render(show(breath, 3, null));
+  expect(screen.queryByLabelText(/^Damage timing/)).toBeNull();
+});
+
+describe("an effect with a damage timing on its source's turn", () => {
+  const anchored = () => {
+    const { roster, breath, ...rest } = edited();
+    const [app] = breath.applications;
+    return { ...rest, roster, app, timed: changeEffects(breath, roster, { type: "edit", applicationId: app.id, revision: app.revision,
+      overrides: { damageTiming: { anchor: "source", boundary: "start" } } })! };
+  };
+
+  test.each([["the button", "manual"], ["Manual", "manual"], ["Environment", "environment"]])(
+    "is taken off its source by a player through %s, with no word of the timing in the form or the request", async (way, source) => {
+      const { roster, timed, send, show, user } = anchored();
+      render(show(timed, 3, null));
+      if (way === "the button") await user.click(screen.getByRole("button", { name: "Set manual tracking" }));
+      else await user.selectOptions(screen.getByLabelText("Application source"), way);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.body).not.toHaveTextContent(/timing.*damage|damage timing/i);
+      await user.click(saveButton());
+      const command = send.mock.lastCall![0];
+      expect(command).toMatchObject({ type: "edit", source });
+      expect(command.overrides).not.toHaveProperty("damageTiming");
+      expect(changeEffects(timed, roster, command)!.applications[0].snapshot).not.toHaveProperty("damageTiming");
+    });
+
+  test("shows the GM No timing once the source is no combatant, and its own again when one is back", async () => {
+    const { timed, send, show, user } = anchored();
+    render(show(timed));
+    const source = screen.getByLabelText("Application source");
+    expect(timing()).toHaveDisplayValue("Start of Dragon’s turn");
+    await user.selectOptions(timing(), "End of Dragon’s turn");
+    await user.selectOptions(source, "Environment");
+    expect(timing()).toHaveDisplayValue("No timing");
+    await user.selectOptions(source, "Seren");
+    expect(timing()).toHaveDisplayValue("End of Seren’s turn");
+    await user.selectOptions(source, "Environment");
+    await user.click(saveButton());
+    expect(send.mock.lastCall![0]).toMatchObject({ source: "environment" });
+    expect(send.mock.lastCall![0].overrides).not.toHaveProperty("damageTiming");
+  });
 });

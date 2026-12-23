@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { DamageDefense } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
-import { prepareDamageRequest } from "./damageRequest.js";
+import { prepareDamageRequest, settledOutcomes } from "./damageRequest.js";
 
 const fire = { damageType: "fire", kind: "resistance" } as const;
 const shadow = { ...fire, conditionNote: "In shadow" };
@@ -148,4 +148,22 @@ test("vulnerability cannot overflow the last hit even when the submitted roll fi
   } satisfies DamageRequest);
   expect(prepareDamageRequest(hit(1_073_741_823), current)?.hits[1]).toEqual(damage(1, 2_147_483_646));
   expect(prepareDamageRequest(hit(1_073_741_824), current)).toBeNull();
+});
+
+test("a linked hit settles real and prevented damage, never a typed, chosen or rounded zero", () => {
+  const rolled = (amount: number, recipients: DamageRequest["recipients"]) => {
+    const command = { ...base, mode: "rolled", expression: String(amount), portions: [{ amount, damageType: "fire" }], recipients } as DamageRequest;
+    return [...settledOutcomes(prepareDamageRequest(command, { ...preview, recipients: recipients.map(({ recipient, facts }) => ({ recipient, facts })) })!)];
+  };
+  const immune = known(2, [{ ...fire, kind: "immunity" }]);
+  const hit = (amount: number) => ({ kind: "hit", amount, source: base.actionSource });
+  expect(rolled(6, [{ ...scout, share: "full" }, { ...guard, share: "half" }, { ...immune, share: "full" }]))
+    .toEqual([[0, hit(6)], [1, hit(1)], [2, { kind: "prevented" }]]);
+  // Resistance takes the only point. Half of one point is nothing to begin with.
+  expect(rolled(1, [{ ...guard, share: "full" }, { ...scout, share: "half" }])).toEqual([[1, { kind: "prevented" }]]);
+  expect(rolled(6, [{ ...scout, share: "zero" }, { ...immune, share: "full", finalAmount: 0 }, { ...guard, share: "full", finalAmount: 2 }]))
+    .toEqual([[1, hit(2)]]);
+  expect(rolled(0, [{ ...immune, share: "full" }])).toEqual([]);
+  const guarded = prepareDamageRequest({ ...split, guardedDamageTargetId: 0 }, preview)!;
+  expect(settledOutcomes(guarded).get(0)).toEqual({ kind: "hit", amount: 14, source: { kind: "unknown" } });
 });

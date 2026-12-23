@@ -86,27 +86,26 @@
   font-size: var(--fs-md);
 }
 
-.higherLevels h4 {
+/* Prose keeps a readable measure; tables take the reader's width and scroll inside their own wrap.
+   While editing, the open source takes the same measure, so focus and blur rewrap nothing.
+   Compact cards are not capped; :where keeps the specificity of the plain selectors. */
+:where(.spellCard:not(.compact)) .description :is(p, ul, textarea),
+:where(.spellCard:not(.compact)) .higherLevels :is(p, ul, textarea) {
+  max-width: 70ch;
+}
+
+/* h3 on a full page, h4 in a compact card: the same look. */
+.higherLevels :is(h3, h4) {
   margin: 0 0 0.35rem;
   font-size: var(--fs-md);
   font-style: italic;
   color: var(--text-primary);
 }
 
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  list-style: none;
+.spellLists {
   margin: 0;
-  padding: 0;
-}
-
-.chips li {
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-color);
   font-size: var(--fs-sm);
   color: var(--text-secondary);
 }

@@ -276,13 +276,13 @@ export const ownerFeature = (build: PcBuild, owner: PcOriginRef | undefined) =>
 
 /**
  * Costs, counters, per-class-level maximum HP and dice by class level (`featureDice`, catalog-effects-gaps 04, and an unarmed strike's) and attacks
- * per action by class level count only toward one class, so they need an unambiguous owner.
+ * per action by class level, and an infusion's bonus that rises with one, count only toward one class, so they need an unambiguous owner.
  */
 export const followsOneClass = ({ metadata, choices }: PcCatalogOptionDetail) =>
   metadata.spellSuggestions?.some(spell => spell.spellGrant?.terms && spell.spellGrant.levelBasis === "classLevel")
   || choices.some(choice => choice.kind === "spell" && choice.spellGrant?.terms && choice.spellGrant.levelBasis === "classLevel")
   || !!metadata.consumes?.length || !!metadata.resources?.length || metadata.hitPointBonus?.by === "class" || !!metadata.featureDice?.length || (metadata.featureValues?.some(pcValueFollowsClass) ?? false) || !!metadata.attacksByLevel?.length || !!metadata.slotConversion
-  || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false);
+  || (metadata.unarmedRules?.some(pcUnarmedDieFollowsClass) ?? false) || !!metadata.itemPick?.bonus?.raised;
 
 /** A class option that grants or asks for spells: what it grants waits on the level of the class that owns it. */
 export const pcHoldsClassSpells = ({ kind, metadata, choices }: PcCatalogOptionDetail) =>

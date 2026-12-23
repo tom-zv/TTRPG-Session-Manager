@@ -78,9 +78,17 @@ export const fightsAsMonk = (
   rule: keyof typeof MONK_WEAPONS, rows: readonly PcInventoryRow[], unarmored: boolean, dedicated?: PcInventoryRowId,
 ): boolean => unarmored && heldWeapons(rows).every(row => row.rowId === dedicated || MONK_WEAPONS[rule](row));
 
-/** One melee weapon in one hand. A row of several is a pair in hand, unless it is a supply to throw. */
+/** A PHB Net has no damage, so no weapon rules, and is still a weapon in hand. */
+const isInHand = (row: PcInventoryRow): boolean =>
+  !!row.equipped && (row.rules?.weapon !== undefined || row.rules?.category === "melee weapon" || row.rules?.category === "ranged weapon");
+
+/**
+ * One melee weapon in one hand. A row of several is a pair in hand, unless it is a supply to throw: Light ones are the two of
+ * two-weapon fighting. A PHB Lance takes two hands on foot (its Special property), and the sheet does not know who is mounted.
+ */
 const isDueling = (row: PcInventoryRow, rows: readonly PcInventoryRow[]): boolean =>
-  isMelee(row) && !pcWeaponHas(row, "two-handed") && heldWeapons(rows).length === 1 && (row.quantity === 1 || pcWeaponHas(row, "thrown"));
+  isMelee(row) && !pcWeaponHas(row, "two-handed") && !(pcWeaponHas(row, "special") && /\blance\b/i.test(itemName(row)))
+  && rows.filter(isInHand).length === 1 && (row.quantity === 1 || (pcWeaponHas(row, "thrown") && !pcWeaponHas(row, "light")));
 
 /** The average of "2d6". Damage in other words counts as more than any die, so nothing replaces it. */
 function averageRoll(dice: string | undefined): number {
@@ -96,6 +104,8 @@ export interface PcWeaponMarkEffect {
   /** Charisma competes with the weapon's usual abilities. */
   charisma?: boolean;
   proficient?: boolean;
+  /** An infusion makes the weapon magic for a holder who may use Intelligence with one: it competes with the ability used. */
+  magicIntelligence?: boolean;
   /** Added to the attack roll and to the damage. */
   extra?: number;
   /** The weapon counts as a Monk weapon now: its usual abilities compete, and `die` replaces the weapon's own dice (`own`). */
@@ -109,12 +119,12 @@ export interface PcWeaponMarkEffect {
  * stores itself and which may not be usual just now (a Monk in armor). Other stored dice than the weapon's own stay too.
  */
 export function pcMarkedWeaponAttack(
-  attack: PcAttack, { charisma, proficient, extra, monk }: PcWeaponMarkEffect, usual: readonly PcAbility[], abilities: Record<PcAbility, number>,
+  attack: PcAttack, { charisma, proficient, magicIntelligence, extra, monk }: PcWeaponMarkEffect, usual: readonly PcAbility[], abilities: Record<PcAbility, number>,
 ): PcAttack {
   const { roll } = attack;
   if (roll.kind !== "attack") return attack;
   const stored = roll.ability;
-  const offered = charisma ? [...usual, "cha" as const] : monk ? usual : [];
+  const offered = [...charisma || monk ? usual : [], ...charisma ? ["cha" as const] : [], ...magicIntelligence ? ["int" as const] : []];
   const ability = offered.length > 0 && (offered.includes(stored) || stored === "str" || stored === "dex")
     ? offered.reduce((best, candidate) => abilities[candidate] > abilities[best] ? candidate : best, stored) : stored;
   return {
@@ -171,7 +181,8 @@ export function pcWeaponUse(
   const higher = (dice: string | undefined) => martialArtsDie !== undefined && (martialArtsDie + 1) / 2 > averageRoll(dice);
   const damageDice = row.rules?.weapon?.damage;
   const die = higher(damageDice?.dice) ? martialArtsDie : undefined;
-  const twoHanded = die && higher(damageDice?.versatileDice) ? undefined : damageDice?.versatileDice;
+  // A die as big as the two-handed one leaves nothing for a second hand to add.
+  const twoHanded = die && (die + 1) / 2 >= averageRoll(damageDice?.versatileDice) ? undefined : damageDice?.versatileDice;
   return {
     abilities, properties, ...(die ? { die } : {}),
     attack: rules.has("archery") && isRanged(row) ? 2 : 0,

@@ -1,5 +1,5 @@
 import type {
-  Dnd5eSource, SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm,
+  Dnd5eSource, RuleRef, RuleResolveResult, SourceCreateInput, SourceUpdateInput, VocabularyKind, VocabularyTerm,
   VocabularyTermInput, VocabularyTermUpdateInput,
 } from "shared/DTO/dnd5eLibrary/types.js";
 import { readFailure, requestJson } from "src/api/request.js";
@@ -13,6 +13,7 @@ export class LibraryHttpError extends Error {
 }
 
 const sourcesRoot = "/api/dnd5e/sources";
+const rulesRoot = "/api/dnd5e/rules";
 const vocabularyRoot = "/api/dnd5e/vocabulary";
 
 async function failure(response: Response, fallback: string): Promise<LibraryHttpError> {
@@ -42,6 +43,9 @@ export const LibraryApi = {
     (await request<{ source: Dnd5eSource }>(`${sourcesRoot}/${part(code)}`, "Failed to save the source", { method: "PUT", body: input })).source,
   deleteSource: (code: string) =>
     request<void>(`${sourcesRoot}/${part(code)}`, "Failed to delete the source", { method: "DELETE" }),
+
+  resolveRules: (refs: readonly RuleRef[], signal?: AbortSignal) =>
+    request<RuleResolveResult>(`${rulesRoot}/resolve`, "Failed to load the rules text", { method: "POST", body: { refs }, signal }),
 
   listTerms: async (signal?: AbortSignal) =>
     (await request<{ terms: VocabularyTerm[] }>(vocabularyRoot, "Failed to load the custom lists", { signal })).terms,

@@ -1,4 +1,4 @@
-import { parseRichTextBlocks } from "shared/domain/dnd5e/richText.js";
+import { importedAsWords, parseRichTextBlocks, stripInlineTags } from "shared/domain/dnd5e/richText.js";
 import type {
   ConditionImmunity,
   DamageModifier,
@@ -120,6 +120,10 @@ export const formatCr = (entity: DnD5eEntityDetails): string => entity.printedDe
 export const formatSpeedLine = (entity: DnD5eEntityDetails): string =>
   entity.printedDetails?.speed ?? formatSpeeds(entity.speeds);
 
+/** The speed line in the books' order, walking first. A stored record keeps its speeds in no useful order. */
+export const formatPrintedSpeedLine = ({ speeds, printedDetails }: DnD5eEntityDetails): string =>
+  printedDetails?.speed ?? formatSpeeds(speeds?.walk === undefined ? speeds : { walk: speeds.walk, ...speeds });
+
 export const formatHp = (entity: DnD5eEntityDetails): string =>
   entity.printedDetails?.hp ?? formatHpNumbers(entity);
 
@@ -170,8 +174,11 @@ const formatRecordEntries = (record: Record<string, string> | undefined): string
 
 export type EntityInfoLine = { label: string; items: string[] };
 
-/** The stat block's label/value lines. The ability table shows the six standard saves. */
-export const buildEntityInfoLines = (entity: DnD5eEntityDetails): EntityInfoLine[] => {
+/**
+ * The stat block's label/value lines. The ability table shows the six standard saves. Gear is words,
+ * unless the host links its {@item} references (`gearLinks`).
+ */
+export const buildEntityInfoLines = (entity: DnD5eEntityDetails, { gearLinks = false } = {}): EntityInfoLine[] => {
   const senses = [
     ...(entity.senses ?? []),
     ...(entity.passivePerception ? [`passive Perception ${entity.passivePerception}`] : []),
@@ -189,7 +196,7 @@ export const buildEntityInfoLines = (entity: DnD5eEntityDetails): EntityInfoLine
     { label: "Resistances", items: entity.resistances?.map(formatDamageModifier) ?? [] },
     { label: "Immunities", items: entity.immunities?.map(formatDamageModifier) ?? [] },
     { label: "Condition Immunities", items: entity.conditionImmunities?.map(formatConditionImmunity) ?? [] },
-    { label: "Gear", items: gear ? [gear] : [] },
+    { label: "Gear", items: gear ? [gearLinks ? gear : stripInlineTags(gear)] : [] },
     { label: "Senses", items: senses },
     { label: "Languages", items: entity.languages ?? [] },
     { label: "Proficiency Bonus", items: proficiencyBonus ? [proficiencyBonus] : [] },
@@ -400,19 +407,30 @@ const getOrdinalSuffix = (num: number): string => {
  */
 export const WIDE_CARD_MIN_SECTION_CHARS = 500;
 
-/** Characters of text across the stat block's sections: entry names, descriptions and spell names. */
+/**
+ * A text of the stat block as a card in a fight prints it: the mentions an import wrote are words. A
+ * creature that somebody names in a hand-written block stays a link, and its tag looks the same, so the
+ * block's origin tells them apart.
+ */
+export const cardText = ({ origin }: Pick<DnD5eEntityDetails, "origin">, text: string): string =>
+  importedAsWords(text, { creatures: origin === "imported" });
+
+/**
+ * Characters of text across the stat block's sections: entry names, descriptions and spell names.
+ * Imported mentions count as the words the card prints, not as their longer tags.
+ */
 const entitySectionTextLength = (entity: DnD5eEntityDetails): number =>
   buildEntitySections(entity).reduce(
     (total, section) =>
       total +
       section.entries.reduce((sum, entry) => {
-        if (entry.kind !== "spellcasting") return sum + entry.name.length + entry.description.length;
+        if (entry.kind !== "spellcasting") return sum + entry.name.length + cardText(entity, entry.description).length;
         const { name, descriptions = [], levels = [], frequencyGroups = [] } = entry.spellcasting;
         const spells = [...levels, ...frequencyGroups].flatMap(group => group.spells);
         return (
           sum +
           name.length +
-          descriptions.reduce((length, text) => length + text.length, 0) +
+          descriptions.reduce((length, text) => length + cardText(entity, text).length, 0) +
           spells.reduce((length, spell) => length + spell.name.length + 2, 0)
         );
       }, 0),

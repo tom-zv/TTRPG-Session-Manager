@@ -1,6 +1,7 @@
 import { RelatedEffects } from "../effects/RelatedEffects.js";
 import React from "react";
 import type { Item, ItemLink, ItemMemberRelation } from "shared/domain/dnd5e/item.js";
+import { fitsReferenceTag, formatReferenceTag } from "shared/domain/dnd5e/richText.js";
 import { useItemMembers } from "../../api/query/useItemQueries.js";
 import type { ItemViewer } from "../../api/query/itemKeys.js";
 import { useVocabulary } from "../../api/query/useLibrary.js";
@@ -49,6 +50,8 @@ type ItemCardProps = {
   notice?: React.ReactNode;
   /** Edit mode: puts the title in the editor's toolbar row. */
   renderEditHeading?: (title: React.ReactNode) => React.ReactNode;
+  /** The record's origin sentence, read after the printed entry. */
+  provenance?: React.ReactNode;
   /** Extra content below the card, such as the GM's "Used by" panel. */
   footer?: React.ReactNode;
 };
@@ -59,13 +62,26 @@ const RELATION_TITLES: Record<ItemMemberRelation, string> = {
   pack_content: "Contents",
 };
 
-type StatLine = { key: string; label: string; text: string };
+type StatLine = {
+  key: string;
+  label: string;
+  text: string;
+  /** `text` with each name mentioning its rule; the page reads this, the editor reads `text`. */
+  mentions?: string;
+};
+
+/** Property and mastery names as mentions of their rules. A name a tag cannot hold stays words. */
+const ruleMentions = (kind: "itemProperty" | "itemMastery", names: readonly string[]) => names.map(name => {
+  // "Two-Handed (unless mounted)" opens the rule of "Two-Handed".
+  const rule = name.replace(/\s*\(.*\)$/, "");
+  return fitsReferenceTag(name) ? formatReferenceTag({ type: "rule", kind, name: rule, display: name }) : name;
+}).join(", ");
 
 /** The stats that apply, as the sheet reads them. Keys are the editor's stat keys (`model/fields.ts`). */
 const statLines = (item: Item): StatLine[] => {
   const { details } = item;
   const lines: StatLine[] = [];
-  const add = (key: string, label: string, text: string) => lines.push({ key, label, text });
+  const add = (key: string, label: string, text: string, mentions?: string) => lines.push({ key, label, text, mentions });
   if (item.valueCp !== undefined) add("valueCp", "Value", formatItemValue(item.valueCp));
   if (item.weightLb !== undefined) add("weightLb", "Weight", formatItemWeight(item.weightLb));
   if (details.damage) {
@@ -87,8 +103,8 @@ const statLines = (item: Item): StatLine[] => {
   if (details.charges !== undefined) add("charges", "Charges", String(details.charges));
   const recharge = formatRecharge(details);
   if (recharge) add("recharge", "Recharge", recharge);
-  if (details.properties?.length) add("properties", "Properties", details.properties.join(", "));
-  if (details.mastery?.length) add("mastery", "Mastery", details.mastery.join(", "));
+  if (details.properties?.length) add("properties", "Properties", details.properties.join(", "), ruleMentions("itemProperty", details.properties));
+  if (details.mastery?.length) add("mastery", "Mastery", details.mastery.join(", "), ruleMentions("itemMastery", details.mastery));
   return lines;
 };
 
@@ -98,19 +114,20 @@ const statLines = (item: Item): StatLine[] => {
  * Inside an `ItemEditor` the same page is the edit surface, rendered from the draft: in the `live`
  * presentation its values are inputs, in `targets` each opens its editor (`editor/ItemSheetFields`).
  */
-export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, headerAction, notice, renderEditHeading, footer }) => {
+export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, headerAction, notice, renderEditHeading, provenance, footer }) => {
   const { details } = item;
   const edit = useItemEdit();
   const editing = edit !== null;
   const headingId = `item-heading-${item.id}`;
   const attunement = formatAttunement(item);
   const renderItem = useItemLinks([details.description]);
-  const renderReference = useReferenceLinks([details.description]);
+  const stats = statLines(item);
+  // While editing the names are fields, so only the page looks their rules up.
+  const renderReference = useReferenceLinks([details.description, ...(editing ? [] : stats.map(line => line.mentions))]);
   const linkButton = (link: ItemLink) => (
     <button type="button" className={styles.itemLink} onClick={() => onSelect(link.id)}>{formatItemLink(link)}</button>
   );
 
-  const stats = statLines(item);
   // Registered categories and rarities read as their labels once the terms load.
   useVocabulary();
   const subtitle = [
@@ -152,6 +169,10 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
         </p>
       )}
 
+      {editing ? <ItemDescriptionField /> : details.description && (
+        <RichText text={details.description} renderSpell={renderSpellLink} renderItem={renderItem} renderReference={renderReference} className={styles.description} />
+      )}
+
       {editing ? (
         (item.family || item.kind === "concrete" || item.base) && (
           <dl className={styles.relations}>
@@ -183,17 +204,13 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
 
       {editing ? <ItemStatsField lines={stats} /> : stats.length > 0 && (
         <dl className={styles.stats}>
-          {stats.map(({ key, label, text }) => (
+          {stats.map(({ key, label, text, mentions }) => (
             <div key={key}>
               <dt>{label}</dt>
-              <dd>{text}</dd>
+              <dd>{mentions ? <RichText text={mentions} inline renderReference={renderReference} /> : text}</dd>
             </div>
           ))}
         </dl>
-      )}
-
-      {editing ? <ItemDescriptionField /> : details.description && (
-        <RichText text={details.description} renderSpell={renderSpellLink} renderItem={renderItem} renderReference={renderReference} className={styles.description} />
       )}
 
       {editing ? <ItemSpellsField /> : details.spells && details.spells.length > 0 && (
@@ -228,6 +245,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ item, viewer, onSelect, head
 
       {/* A new item has no members yet. */}
       {item.id > 0 && <ItemMembers item={item} viewer={viewer} onSelect={onSelect} />}
+      {provenance}
       {!editing && <RelatedEffects kind="item" id={item.id} name={item.name} />}
       {footer}
     </article>

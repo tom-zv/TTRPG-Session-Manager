@@ -11,7 +11,7 @@ const TEXTS: Record<keyof ReferencingIds, string[]> = {
     "SELECT entity_id AS id, description AS text FROM dnd5e.entity_actions WHERE entity_id IN (?)",
     `SELECT sc.entity_id AS id, d.description AS text FROM dnd5e.entity_spellcasting_descriptions d
      JOIN dnd5e.entity_spellcasting sc ON sc.id = d.spellcasting_id WHERE sc.entity_id IN (?)`,
-    "SELECT id, legendary_header AS text FROM dnd5e.entities WHERE id IN (?)",
+    "SELECT id, JSON_ARRAY(legendary_header, printed_details) AS text FROM dnd5e.entities WHERE id IN (?)",
   ],
   items: ["SELECT id, details->'$.description' AS text FROM dnd5e.items WHERE id IN (?)"],
   options: ["SELECT id, content AS text FROM dnd5e.pc_catalog_options WHERE id IN (?)"],

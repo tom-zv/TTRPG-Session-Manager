@@ -82,8 +82,12 @@ const DIE_BY_LEVEL = {
   monk2014: [[17, 10], [11, 8], [5, 6], [1, 4]],
   bardicDamage: [[15, 12], [10, 10], [5, 8], [1, 6]],
 } as const;
-const dieAt = (rule: keyof typeof DIE_BY_LEVEL, rules: PcUnarmedRules): number | undefined =>
-  DIE_BY_LEVEL[rule].find(([level]) => (rules.get(rule) ?? 0) >= level)?.[1];
+const dieAt = (rule: keyof typeof DIE_BY_LEVEL, rules: PcUnarmedRules): number | undefined => {
+  const held = rules.get(rule);
+  // Martial Arts prints its first die itself, so a holder without a Monk level has it. Bardic Damage uses the Bard's die.
+  const at = held === undefined ? 0 : rule === "bardicDamage" ? held : Math.max(1, held);
+  return DIE_BY_LEVEL[rule].find(([level]) => at >= level)?.[1];
+};
 
 /** A Monk rule's Martial Arts die at a level of its class. */
 export const pcMartialArtsDieAt = (rule: "monk2024" | "monk2014", level: number): number | undefined =>

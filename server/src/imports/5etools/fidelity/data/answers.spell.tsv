@@ -32,7 +32,7 @@
 0030	S	t:6.c7862b35+6.82833053~when you cast	yes
 0031	S	h:a3802c75~at higher levels	yes
 0032	B	pin	as printed	with the record	not-kept-on-purpose
-@Linked Glyphs|AitFR-AVT	b2b16406
+@Linked Glyphs|AitFR-AVT	eb9988f9
 0033	S	v:name	linked glyphs
 0034	S	d:kind	level 3 abjuration
 0035	S	d:casting	1 hour
@@ -60,12 +60,12 @@
 0057	S	t:6.97645086+6.3668393f~you create and	yes
 0058	S	t:6.c7862b35+6.6dc0abfc~when you cast	yes
 0059	S	h:ff5ad5cc+36705b23+a3802c75~alarm glyph spell	yes
-0060	B	r:skill:1.039c1ef9:phb:1.039c1ef9~skill investigation	link	words only	the app has no link of this kind
-0061	B	r:status:1.46543136:phb:1.46543136~status concentration	link	words only	the app has no link of this kind
+0060	S	r:skill:1.039c1ef9:phb:1.039c1ef9~skill investigation	link
+0061	S	r:status:1.46543136:phb:1.46543136~status concentration	link
 0062	B	t:2.4f2e5424~aitfr fcd	yes	no	one citation per record
 0063	B	pin	as printed	with the record	not-kept-on-purpose
 0064	D	pin	as printed	with the record	Glyph is invisible, no creature gains the condition. Raw index tag retained.
-@Summon Dinosaur|AU	48358191
+@Summon Dinosaur|AU	e64cc411
 0065	S	v:name	summon dinosaur
 0066	S	d:kind	level 6 conjuration
 0067	S	d:casting	action
@@ -82,12 +82,12 @@
 0078	S	t:6.5b4ce111+6.60062837~the creature is	yes
 0079	S	t:6.20c854ac+6.75167236~use the spell	yes
 0080	S	h:a3802c75~using a higher	yes
-0081	B	r:creature:2.8f24066f:au:2.8f24066f~creature dinosaur spirit	link	words only	stays readable words: imports keep only spell and item links
-0082	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
-0083	B	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link	words only	the app has no link of this kind
-0084	B	r:action:1.232c53d0:xphb:1.232c53d0~action dodge	link	words only	the app has no link of this kind
+0081	S	r:creature:2.8f24066f:au:2.8f24066f~creature dinosaur spirit	link
+0082	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
+0083	S	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link
+0084	S	r:action:1.232c53d0:xphb:1.232c53d0~action dodge	link
 0085	B	pin	as printed	with the record	not-kept-on-purpose
-@Transfix|AU	042a02d2
+@Transfix|AU	92373355
 0086	S	v:name	transfix
 0087	S	d:kind	level 7 enchantment
 0088	S	d:casting	action
@@ -107,12 +107,12 @@
 0102	S	t:6.bb44643d+6.db360fa3~until the spell	yes
 0103	S	t:12.ddbfc10a~the damage increases	yes
 0104	S	h:a3802c75~using a higher	yes
-0105	B	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
-0106	B	r:condition:1.65a493eb:xphb:1.65a493eb~condition incapacitated	link	words only	stays readable words: imports keep only spell and item links
-0107	B	r:action:2.8af622ca:xphb:2.7a78a93b~action opportunity attacks	link	words only	the app has no link of this kind
-0108	B	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	the app has no link of this kind
+0105	S	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link
+0106	S	r:condition:1.65a493eb:xphb:1.65a493eb~condition incapacitated	link
+0107	S	r:action:2.8af622ca:xphb:2.7a78a93b~action opportunity attacks	link
+0108	S	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link
 0109	B	pin	as printed	with the record	not-kept-on-purpose
-@Reality Break|EGW	09537c80
+@Reality Break|EGW	a399e177
 0110	S	v:name	reality break
 0111	S	d:kind	level 8 conjuration
 0112	S	d:casting	action
@@ -128,9 +128,9 @@
 0122	S	t:6.b65bc792+6.0f9f0fb6~you shatter the	yes
 0123	S	t:6.8e526805+6.093efe5e~at the end	yes
 0124	M				summary of the table; no stored field holds it
-0125	B	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
-0126	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
-0127	B	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link	words only	stays readable words: imports keep only spell and item links
+0125	S	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link
+0126	S	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link
+0127	S	r:condition:1.a2734825:phb:1.a2734825~condition blinded	link
 0128	B	pin	as printed	with the record	not-kept-on-purpose
 @Create Magen|IDRotF	e88c239a
 0129	S	v:name	create magen
@@ -182,7 +182,7 @@
 0173	B	t:1.e5e82de3~scag	yes	no	one citation per record
 0174	M				paraphrase; no passage of the book can be picked for it mechanically
 0175	B	pin	as printed	with the record	not-kept-on-purpose
-@Chaos Nova|WoW	894945f9
+@Chaos Nova|WoW	40b5ac11
 0176	S	v:name	chaos nova
 0177	S	d:kind	level 4 evocation
 0178	S	d:casting	action
@@ -192,10 +192,10 @@
 0182	M				paraphrase; no passage of the book can be picked for it mechanically
 0183	S	t:32.ed6394b3~each creature of	yes
 0184	S	t:6.4c8e9a08+6.f7a73bf9~chaos energy bursts	yes
-0185	B	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	the app has no link of this kind
-0186	B	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
+0185	S	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link
+0186	S	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link
 0187	S	d:tags:damage,condition,save	damage force; condition stunned; save wisdom
-@Consume Soul|WoW	fdbf35c9
+@Consume Soul|WoW	d0919439
 0188	S	v:name	consume soul
 0189	S	d:kind	level 1 necromancy
 0190	S	d:casting	action
@@ -208,9 +208,9 @@
 0197	S	t:6.a5d007fa+6.fb69c9a0~you drain the	yes
 0198	S	t:12.abc4c3fc~the damage increases	yes
 0199	S	h:a3802c75~using a higher	yes
-0200	B	r:variantrule:3.1c1ca3a0:xphb:3.1c1ca3a0~variantrule temporary hit points	link	words only	the app has no link of this kind
+0200	S	r:variantrule:3.1c1ca3a0:xphb:3.1c1ca3a0~variantrule temporary hit points	link
 0201	B	pin	as printed	with the record	not-kept-on-purpose
-@Divine Shield|WoW	5110cd9a
+@Divine Shield|WoW	3b45c62b
 0202	S	v:name	divine shield
 0203	S	d:kind	level 4 abjuration
 0204	S	d:casting	reaction which you take when you take damage
@@ -220,10 +220,10 @@
 0208	S	t:17.8b57e7d5~you have immunity	yes
 0209	S	t:25.e1055e69~for the duration	yes
 0210	S	t:6.82a09aa3+6.838f73df~you have immunity	yes
-0211	B	r:variantrule:1.66200697:xphb:1.66200697~variantrule immunity	link	words only	the app has no link of this kind
-0212	B	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	the app has no link of this kind
+0211	S	r:variantrule:1.66200697:xphb:1.66200697~variantrule immunity	link
+0212	S	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link
 0213	B	pin	as printed	with the record	not-kept-on-purpose
-@Eye Beam|WoW	7e0cbedc
+@Eye Beam|WoW	a6a0f209
 0214	S	v:name	eye beam
 0215	S	d:kind	level 2 evocation
 0216	S	d:casting	action
@@ -236,10 +236,10 @@
 0223	S	t:6.0bcff055+6.692cb155~you concentrate your	yes
 0224	S	t:12.6bc1c64a~the damage increases	yes
 0225	S	h:a3802c75~using a higher	yes
-0226	B	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	the app has no link of this kind
-0227	B	r:variantrule:4.68bfdb95:xphb:1.dd404b6a~variantrule cone	link	words only	the app has no link of this kind
+0226	S	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link
+0227	S	r:variantrule:4.68bfdb95:xphb:1.dd404b6a~variantrule cone	link
 0228	S	d:tags:damage,save	damage force; save dexterity
-@Feral Prowl|WoW	034d04ba
+@Feral Prowl|WoW	30d32c14
 0229	S	v:name	feral prowl
 0230	S	d:kind	level 2 transmutation
 0231	S	d:casting	bonus action
@@ -250,9 +250,9 @@
 0236	M				paraphrase; no passage of the book can be picked for it mechanically
 0237	S	t:7.66bdb230+6.59fe822f~you shape shift	yes
 0238	B	r:classfeature:2.fb562338:xphb:2.fb562338~classfeature wild shape	link	words only	stays readable words: imports keep only spell and item links
-0239	B	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	stays readable words: imports keep only spell and item links
+0239	S	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link
 0240	S	d:tags:condition	condition invisible
-@Lay Waste|WoW	16c9b06a
+@Lay Waste|WoW	bbe3e0a2
 0241	S	v:name	lay waste
 0242	S	d:kind	level 7 evocation
 0243	S	d:casting	action
@@ -264,9 +264,9 @@
 0249	S	t:16.7cea09f2~you then teleport	yes
 0250	S	t:6.2f55e1cc+6.692cb155~you draw a	yes
 0251	S	t:6.176b6ed9+6.410bff5a~you then teleport	yes
-0252	B	r:variantrule:4.64db1512:xphb:1.17db1627~variantrule line	link	words only	the app has no link of this kind
+0252	S	r:variantrule:4.64db1512:xphb:1.17db1627~variantrule line	link
 0253	S	d:tags:damage,save	damage fire; save dexterity
-@Starfall|WoW	bbd7ac6f
+@Starfall|WoW	eaa1b9ed
 0254	S	v:name	starfall
 0255	S	d:kind	level 4 evocation
 0256	S	d:casting	action
@@ -278,7 +278,7 @@
 0262	S	t:33.8227bb01~until the start	yes
 0263	S	t:6.8b2b71d3+6.692cb155~you call down	yes
 0264	S	t:6.28e11ef1+6.8fbd9e4d~until the start	yes
-0265	B	r:variantrule:4.86dba81a:xphb:1.ad1ebfef~variantrule cylinder	link	words only	the app has no link of this kind
+0265	S	r:variantrule:4.86dba81a:xphb:1.ad1ebfef~variantrule cylinder	link
 0266	B	r:class:1.8ea7321f:wow:1.8ea7321f~class druid	link	words only	stays readable words: imports keep only spell and item links
 0267	S	d:tags:damage,save	damage radiant; save dexterity
 @Chaos Bolt|XGE	46324446
@@ -309,7 +309,7 @@
 0292	S	tr:5bf15c2d~8 thunder	yes
 0293	B	t:1.42080dd3~ggr	yes	no	one citation per record
 0294	B	pin	as printed	with the record	not-kept-on-purpose
-@Earth Tremor|XGE	4f3e7325
+@Earth Tremor|XGE	2baabba2
 0295	S	v:name	earth tremor
 0296	S	d:kind	level 1 evocation
 0297	S	d:casting	action
@@ -323,12 +323,12 @@
 0305	S	t:6.75d0b04b+6.ede2779e~you cause a	yes
 0306	S	t:6.c7862b35+6.b51d2fa0~when you cast	yes
 0307	S	h:a3802c75~at higher levels	yes
-0308	B	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link	words only	stays readable words: imports keep only spell and item links
-0309	B	r:quickref:2.1bd5ff04:phb:2.1bd5ff04~quickref difficult terrain	link	words only	the app has no link of this kind
+0308	S	r:condition:1.6dd99a25:phb:1.6dd99a25~condition prone	link
+0309	S	r:quickref:2.1bd5ff04:phb:2.1bd5ff04~quickref difficult terrain	link
 0310	B	t:1.d9b792ba~eepc	yes	no	one citation per record
 0311	B	pin	as printed	with the record	not-kept-on-purpose
 0312	B	pin	as printed	with the record	not-kept-on-purpose
-@Find Greater Steed|XGE	023356ea
+@Find Greater Steed|XGE	45dcef83
 0313	S	v:name	find greater steed
 0314	S	d:kind	level 4 conjuration
 0315	S	d:casting	10 minutes
@@ -350,12 +350,12 @@
 0331	S	t:6.5196b849+6.380add36~you can't have	yes
 0332	S	t:6.6c5ae36c+6.a8286cda~whenever the mount	yes
 0333	S	h:70dabbf3~dragonnel steeds	yes
-0334	B	r:creature:1.ea743552:mm:1.ea743552~creature griffon	link	words only	stays readable words: imports keep only spell and item links
-0335	B	r:creature:1.ddcd9a9f:mm:1.ddcd9a9f~creature pegasus	link	words only	stays readable words: imports keep only spell and item links
-0336	B	r:creature:1.7d411c14:mm:1.7d411c14~creature peryton	link	words only	stays readable words: imports keep only spell and item links
-0337	B	r:creature:2.2d41cf9d:mm:2.2d41cf9d~creature dire wolf	link	words only	stays readable words: imports keep only spell and item links
-0338	B	r:creature:1.67befcc3:mm:1.67befcc3~creature rhinoceros	link	words only	stays readable words: imports keep only spell and item links
-0339	B	r:creature:3.0668d9da:mm:3.0668d9da~creature saber toothed tiger	link	words only	stays readable words: imports keep only spell and item links
+0334	S	r:creature:1.ea743552:mm:1.ea743552~creature griffon	link
+0335	S	r:creature:1.ddcd9a9f:mm:1.ddcd9a9f~creature pegasus	link
+0336	S	r:creature:1.7d411c14:mm:1.7d411c14~creature peryton	link
+0337	S	r:creature:2.2d41cf9d:mm:2.2d41cf9d~creature dire wolf	link
+0338	S	r:creature:1.67befcc3:mm:1.67befcc3~creature rhinoceros	link
+0339	S	r:creature:3.0668d9da:mm:3.0668d9da~creature saber toothed tiger	link
 0340	M				cannot see default-printing
 0341	B	r:creature:7.4ee4f3d4:mm:7.4ee4f3d4~creature dragonnel ftd in	link	absent	stays readable words: imports keep only spell and item links
 0342	M				no selector
@@ -373,7 +373,7 @@
 0353	S	t:18.c4f3abc3~you teleport each	yes
 0354	S	t:6.889e02de+6.cae95ad0~the air quivers	yes
 0355	B	pin	as printed	with the record	not-kept-on-purpose
-@Summon Lesser Demons|XGE	abce7d6c
+@Summon Lesser Demons|XGE	43b31d66
 0356	S	v:name	summon lesser demons
 0357	S	d:kind	level 3 conjuration
 0358	S	d:casting	action
@@ -398,11 +398,11 @@
 0377	M				no selector
 0378	M				no selector
 0379	M				no selector
-0380	B	r:creature:1.0a7976b7:mm:1.0a7976b7~creature manes	link	words only	stays readable words: imports keep only spell and item links
-0381	B	r:creature:1.de1a5bc1:mm:1.eac40e8d~creature dretches	link	words only	stays readable words: imports keep only spell and item links
+0380	S	r:creature:1.0a7976b7:mm:1.0a7976b7~creature manes	link
+0381	S	r:creature:1.de1a5bc1:mm:1.eac40e8d~creature dretches	link
 0382	B	pin	as printed	with the record	not-kept-on-purpose
 0383	B	pin	as printed	with the record	not-kept-on-purpose
-@Augury|XPHB	f005d4f2
+@Augury|XPHB	c939ed79
 0384	S	v:name	augury
 0385	S	d:kind	level 2 divination
 0386	S	d:classes	cleric druid wizard
@@ -423,10 +423,10 @@
 0401	S	tr:d07905b7~weal and woe	yes
 0402	S	tr:ad81a663~indifference neither good	yes
 0403	S	v:ritual	true
-0404	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0404	S	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link
 0405	B	pin	as printed	with the record	not-kept-on-purpose
 0406	B	pin	as printed	with the record	not-kept-on-purpose
-@Awaken|XPHB	99ebb3b0
+@Awaken|XPHB	49ead4a2
 0407	S	v:name	awaken
 0408	S	d:kind	level 5 transmutation
 0409	S	d:classes	bard druid
@@ -442,12 +442,12 @@
 0419	S	t:6.be1b566a+6.600f6a02~the awakened target	yes
 0420	M				no selector
 0421	M				no selector
-0422	B	r:creature:2.063c38c3:xmm:2.063c38c3~creature awakened shrub	link	words only	stays readable words: imports keep only spell and item links
-0423	B	r:creature:2.c20dfa45:xmm:2.c20dfa45~creature awakened tree	link	words only	stays readable words: imports keep only spell and item links
+0422	S	r:creature:2.063c38c3:xmm:2.063c38c3~creature awakened shrub	link
+0423	S	r:creature:2.c20dfa45:xmm:2.c20dfa45~creature awakened tree	link
 0424	B	r:book:2.9e34a445:xmm:2.9e34a445~book monster manual	link	words only	the app has no link of this kind
-0425	B	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
+0425	S	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link
 0426	B	pin	as printed	with the record	not-kept-on-purpose
-@Clairvoyance|XPHB	9c65a5df
+@Clairvoyance|XPHB	942bfc93
 0427	S	v:name	clairvoyance
 0428	S	d:kind	level 3 divination
 0429	S	d:classes	bard cleric sorcerer wizard
@@ -462,10 +462,10 @@
 0438	S	t:6.6c2a84e9+6.cb447852~you create an	yes
 0439	S	t:6.9cf71711+6.96d5dcb9~when you cast	yes
 0440	S	t:6.ddc8b4e5+6.10efc934~a creature that	yes
-0441	B	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	stays readable words: imports keep only spell and item links
-0442	B	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	the app has no link of this kind
+0441	S	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link
+0442	S	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link
 0443	S	r:spell:2.4d85cbfb:xphb:2.4d85cbfb~spell see invisibility	link
-0444	B	r:sense:1.723dd35e:xphb:1.723dd35e~sense truesight	link	words only	the app has no link of this kind
+0444	S	r:sense:1.723dd35e:xphb:1.723dd35e~sense truesight	link
 0445	B	pin	as printed	with the record	not-kept-on-purpose
 0446	B	pin	as printed	with the record	not-kept-on-purpose
 @Cordon of Arrows|XPHB	0d0950d0
@@ -485,7 +485,7 @@
 0460	S	t:6.4bc32afb+6.0316ec57~the amount of	yes
 0461	S	h:a3802c75~using a higher	yes
 0462	B	pin	as printed	with the record	not-kept-on-purpose
-@Delayed Blast Fireball|XPHB	bd6253f5
+@Delayed Blast Fireball|XPHB	83a077e3
 0463	S	v:name	delayed blast fireball
 0464	S	d:kind	level 7 evocation
 0465	S	d:classes	sorcerer wizard
@@ -505,10 +505,10 @@
 0479	S	t:6.4bec6f33+6.bf92774e~when the bead	yes
 0480	S	t:6.eb13f9ad+6.fe16e478~the base damage	yes
 0481	S	h:a3802c75~using a higher	yes
-0482	B	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	the app has no link of this kind
-0483	B	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link	words only	the app has no link of this kind
+0482	S	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link
+0483	S	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link
 0484	B	pin	as printed	with the record	not-kept-on-purpose
-@Dragon's Breath|XPHB	49d63819
+@Dragon's Breath|XPHB	237e3c33
 0485	S	v:name	dragon's breath
 0486	S	d:kind	level 2 transmutation
 0487	M				summary of the header; no stored field holds it
@@ -522,8 +522,8 @@
 0495	S	t:6.68656789+6.692cb155~you touch one	yes
 0496	S	t:12.6ac1c4b7~the damage increases	yes
 0497	S	h:a3802c75~using a higher	yes
-0498	B	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link	words only	the app has no link of this kind
-0499	B	r:variantrule:4.68bfdb95:xphb:1.dd404b6a~variantrule cone	link	words only	the app has no link of this kind
+0498	S	r:action:1.e4eb258c:xphb:1.e4eb258c~action magic	link
+0499	S	r:variantrule:4.68bfdb95:xphb:1.dd404b6a~variantrule cone	link
 0500	B	pin	as printed	with the record	not-kept-on-purpose
 @Etherealness|XPHB	c11f1a48
 0501	S	v:name	etherealness
@@ -546,7 +546,7 @@
 0518	S	t:6.ca3d4a65+6.111f7b0f~you can target	yes
 0519	S	h:a3802c75~using a higher	yes
 0520	B	pin	as printed	with the record	not-kept-on-purpose
-@Fabricate|XPHB	ce65f6ca
+@Fabricate|XPHB	2f837e7b
 0521	S	v:name	fabricate
 0522	S	d:kind	level 4 transmutation
 0523	M				summary of the header; no stored field holds it
@@ -560,10 +560,10 @@
 0531	S	t:6.97835c39+6.4c89f7d1~you convert raw	yes
 0532	S	t:6.24610930+6.ae70bb69~choose raw materials	yes
 0533	S	t:6.dc417c97+6.fdf073e7~creatures and magic	yes
-0534	B	r:variantrule:4.02149c17:xphb:1.6b91d120~variantrule cube	link	words only	the app has no link of this kind
+0534	S	r:variantrule:4.02149c17:xphb:1.6b91d120~variantrule cube	link
 0535	S	r:item:2.8469fbc0:xphb:2.8469fbc0~item artisan's tools	link
 0536	B	pin	as printed	with the record	not-kept-on-purpose
-@Fire Bolt|XPHB	0165f334
+@Fire Bolt|XPHB	d3e787ef
 0537	S	v:name	fire bolt
 0538	S	d:kind	evocation cantrip
 0539	M				summary of the header; no stored field holds it
@@ -577,12 +577,12 @@
 0547	S	t:6.3ebceb92+6.11f3430b~you hurl a	yes
 0548	S	t:6.cf183679+6.6d53fc5a~the damage increases	yes
 0549	S	h:536ad5fe~cantrip upgrade	yes
-0550	B	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link	words only	the app has no link of this kind
+0550	S	r:hazard:1.9580b830:xphb:1.9580b830~hazard burning	link
 0551	B	pin	as printed	with the record	not-kept-on-purpose
 0552	S	d:tag:alias	firebolt
 0553	M				paraphrase; no passage of the book can be picked for it mechanically
 0554	B	pin	as printed	with the record	not-kept-on-purpose
-@Hallow|XPHB	399495f2
+@Hallow|XPHB	2c6cfb10
 0555	S	v:name	hallow
 0556	S	d:kind	level 5 abjuration
 0557	S	d:classes	cleric
@@ -619,14 +619,14 @@
 0588	S	n:6.50dd5173+6.405de405~creatures of any	2
 0589	S	li:10:1.0dae0e2f~courage	yes
 0590	S	h:a7860711+d232840e+0dae0e2f+e8ecdfea+30da2927+fe64ddbe+0a5858d6+cd3e9607+15b72700+b773918c+34352caa+afe4cf71~hallowed ward extra	yes
-0591	B	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	stays readable words: imports keep only spell and item links
-0592	B	r:condition:1.293e41c7:xphb:1.293e41c7~condition frightened	link	words only	stays readable words: imports keep only spell and item links
-0593	B	r:variantrule:1.e8ecdfea:xphb:1.e8ecdfea~variantrule darkness	link	words only	the app has no link of this kind
-0594	B	r:variantrule:1.b5df2b27:xphb:1.b5df2b27~variantrule dead	link	words only	the app has no link of this kind
-0595	B	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link	words only	the app has no link of this kind
-0596	B	r:variantrule:1.afe4cf71:xphb:1.afe4cf71~variantrule vulnerability	link	words only	the app has no link of this kind
+0591	S	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link
+0592	S	r:condition:1.293e41c7:xphb:1.293e41c7~condition frightened	link
+0593	S	r:variantrule:1.e8ecdfea:xphb:1.e8ecdfea~variantrule darkness	link
+0594	S	r:variantrule:1.b5df2b27:xphb:1.b5df2b27~variantrule dead	link
+0595	S	r:variantrule:1.15b72700:xphb:1.15b72700~variantrule resistance	link
+0596	S	r:variantrule:1.afe4cf71:xphb:1.afe4cf71~variantrule vulnerability	link
 0597	B	pin	as printed	with the record	not-kept-on-purpose
-@Hallucinatory Terrain|XPHB	ceab54ce
+@Hallucinatory Terrain|XPHB	bfb905fb
 0598	S	v:name	hallucinatory terrain
 0599	S	d:kind	level 4 illusion
 0600	S	d:classes	bard druid warlock wizard
@@ -639,11 +639,11 @@
 0607	S	t:31.a55f95c8~if the difference	yes
 0608	S	t:6.4ba544a2+6.fae4393b~you make natural	yes
 0609	S	t:6.6c09e2c1+6.1dfd4601~the tactile characteristics	yes
-0610	B	r:variantrule:4.02149c17:xphb:1.6b91d120~variantrule cube	link	words only	the app has no link of this kind
-0611	B	r:action:1.ee4a05ee:xphb:1.ee4a05ee~action study	link	words only	the app has no link of this kind
-0612	B	r:skill:1.039c1ef9:xphb:1.039c1ef9~skill investigation	link	words only	the app has no link of this kind
+0610	S	r:variantrule:4.02149c17:xphb:1.6b91d120~variantrule cube	link
+0611	S	r:action:1.ee4a05ee:xphb:1.ee4a05ee~action study	link
+0612	S	r:skill:1.039c1ef9:xphb:1.039c1ef9~skill investigation	link
 0613	B	pin	as printed	with the record	not-kept-on-purpose
-@Illusory Script|XPHB	c5b40398
+@Illusory Script|XPHB	e0644d8d
 0614	S	v:name	illusory script
 0615	S	d:kind	level 1 illusion
 0616	S	d:classes	bard warlock wizard
@@ -660,9 +660,9 @@
 0627	S	t:6.afcacb60+6.d985b893~if the spell	yes
 0628	S	t:10.1e54ec77~a creature that	yes
 0629	S	v:ritual	true
-0630	B	r:sense:1.723dd35e:xphb:1.723dd35e~sense truesight	link	words only	the app has no link of this kind
+0630	S	r:sense:1.723dd35e:xphb:1.723dd35e~sense truesight	link
 0631	B	pin	as printed	with the record	not-kept-on-purpose
-@Mass Cure Wounds|XPHB	623ac0dd
+@Mass Cure Wounds|XPHB	eee4a734
 0632	S	v:name	mass cure wounds
 0633	S	d:kind	level 5 abjuration
 0634	S	d:classes	bard cleric druid
@@ -676,10 +676,10 @@
 0642	S	t:6.11f1eabb+6.84f281a1~a wave of	yes
 0643	S	t:12.dd553b39~the healing increases	yes
 0644	S	h:a3802c75~using a higher	yes
-0645	B	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	the app has no link of this kind
-0646	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
+0645	S	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link
+0646	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
 0647	B	pin	as printed	with the record	not-kept-on-purpose
-@Maze|XPHB	6a16d9e2
+@Maze|XPHB	bbedf62f
 0648	S	v:name	maze
 0649	S	d:kind	level 8 conjuration
 0650	S	d:classes	wizard
@@ -692,11 +692,11 @@
 0657	S	t:6.aaa9caa1+6.2ec81cb1~you banish a	yes
 0658	S	t:6.d9c7d768+6.f326a096~the target can	yes
 0659	S	t:6.70e0f376+6.6602366a~when the spell	yes
-0660	B	r:action:1.ee4a05ee:xphb:1.ee4a05ee~action study	link	words only	the app has no link of this kind
-0661	B	r:skill:1.039c1ef9:xphb:1.039c1ef9~skill investigation	link	words only	the app has no link of this kind
+0660	S	r:action:1.ee4a05ee:xphb:1.ee4a05ee~action study	link
+0661	S	r:skill:1.039c1ef9:xphb:1.039c1ef9~skill investigation	link
 0662	B	pin	as printed	with the record	not-kept-on-purpose
 0663	B	pin	as printed	with the record	not-kept-on-purpose
-@Pass without Trace|XPHB	6828bb93
+@Pass without Trace|XPHB	7bdc8dd7
 0664	S	v:name	pass without trace
 0665	S	d:kind	level 2 abjuration
 0666	S	d:classes	druid ranger
@@ -707,10 +707,10 @@
 0671	S	t:13.e84e3616~you radiate a	yes
 0672	S	t:22.93770613~while in the	yes
 0673	S	t:6.1b82f11e+6.78aabec2~you radiate a	yes
-0674	B	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link	words only	the app has no link of this kind
-0675	B	r:skill:1.3752237c:xphb:1.3752237c~skill stealth	link	words only	the app has no link of this kind
+0674	S	r:variantrule:4.72a38638:xphb:1.0ebe89d1~variantrule emanation	link
+0675	S	r:skill:1.3752237c:xphb:1.3752237c~skill stealth	link
 0676	B	pin	as printed	with the record	not-kept-on-purpose
-@Plant Growth|XPHB	7d37ae54
+@Plant Growth|XPHB	e98df19e
 0677	S	v:name	plant growth
 0678	S	d:kind	level 3 transmutation
 0679	S	d:classes	bard druid ranger
@@ -726,7 +726,7 @@
 0689	S	t:6.2d99fdee+6.7ee39f74~choose a point	yes
 0690	S	t:7.a89a5242+6.f0284917~all plants in	yes
 0691	S	h:0386ae30+ba3a873c~overgrowth enrichment	yes
-0692	B	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	the app has no link of this kind
+0692	S	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link
 0693	B	pin	as printed	with the record	not-kept-on-purpose
 @Reincarnate|XPHB	c0d89538
 0694	S	v:name	reincarnate
@@ -764,7 +764,7 @@
 0726	B	r:race:1.a01df6a5:xphb:1.a01df6a5~race orc	link	words only	stays readable words: imports keep only spell and item links
 0727	B	r:race:1.479c4ead:xphb:1.479c4ead~race tiefling	link	words only	stays readable words: imports keep only spell and item links
 0728	B	pin	as printed	with the record	not-kept-on-purpose
-@Scrying|XPHB	52d47113
+@Scrying|XPHB	dd31dacb
 0729	S	v:name	scrying
 0730	S	d:kind	level 5 divination
 0731	S	d:classes	bard cleric druid warlock wizard
@@ -790,9 +790,9 @@
 0751	S	tr:baae5b13~picture or other	yes
 0752	S	tr:9f132a27~garment or other	yes
 0753	S	tr:d2e1c311~body part lock	yes
-0754	B	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	stays readable words: imports keep only spell and item links
+0754	S	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link
 0755	B	pin	as printed	with the record	not-kept-on-purpose
-@Simulacrum|XPHB	f1c6c47d
+@Simulacrum|XPHB	80b777ef
 0756	S	v:name	simulacrum
 0757	S	d:kind	level 7 illusion
 0758	S	d:classes	wizard
@@ -810,11 +810,11 @@
 0770	S	t:6.73dad5ad+6.6e835029~the simulacrum is	yes
 0771	S	t:6.d9144b8d+6.f898c34a~if the simulacrum	yes
 0772	S	t:6.8a8fe70e+6.31b2028e~the simulacrum lasts	yes
-0773	B	r:variantrule:2.089a0a79:xphb:2.8ec87b30~variantrule hit point	link	words only	the app has no link of this kind
-0774	B	r:variantrule:2.d9d74e80:xphb:1.cdd4f17e~variantrule friendly	link	words only	the app has no link of this kind
-0775	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
+0773	S	r:variantrule:2.089a0a79:xphb:2.8ec87b30~variantrule hit point	link
+0774	S	r:variantrule:2.d9d74e80:xphb:1.cdd4f17e~variantrule friendly	link
+0775	S	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link
 0776	B	pin	as printed	with the record	not-kept-on-purpose
-@Staggering Smite|XPHB	503d98b9
+@Staggering Smite|XPHB	80d1937a
 0777	S	v:name	staggering smite
 0778	S	d:kind	level 4 enchantment
 0779	S	d:casting	bonus action which you take immediately after hitting a creature with a melee weapon or an unarmed strike
@@ -827,9 +827,9 @@
 0786	S	t:6.04561540+6.f7a73bf9~the target takes	yes
 0787	S	t:6.0b72bd56+6.0116e931~the extra damage	yes
 0788	S	h:a3802c75~using a higher	yes
-0789	B	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link	words only	stays readable words: imports keep only spell and item links
+0789	S	r:condition:1.67a830a4:xphb:1.67a830a4~condition stunned	link
 0790	B	pin	as printed	with the record	not-kept-on-purpose
-@Summon Undead|XPHB	176dd3f0
+@Summon Undead|XPHB	b552ba2d
 0791	S	v:name	summon undead
 0792	S	d:kind	level 3 necromancy
 0793	S	d:casting	action
@@ -845,10 +845,10 @@
 0803	S	t:6.5b4ce111+6.60062837~the creature is	yes
 0804	S	t:6.20c854ac+6.75167236~use the spell	yes
 0805	S	h:a3802c75~using a higher	yes
-0806	B	r:creature:2.c43d5551:xphb:2.c43d5551~creature undead spirit	link	words only	stays readable words: imports keep only spell and item links
-0807	B	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link	words only	the app has no link of this kind
-0808	B	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link	words only	the app has no link of this kind
-0809	B	r:action:1.232c53d0:xphb:1.232c53d0~action dodge	link	words only	the app has no link of this kind
+0806	S	r:creature:2.c43d5551:xphb:2.c43d5551~creature undead spirit	link
+0807	S	r:variantrule:2.089a0a79:xphb:2.089a0a79~variantrule hit points	link
+0808	S	r:variantrule:1.79694fef:xphb:1.79694fef~variantrule initiative	link
+0809	S	r:action:1.232c53d0:xphb:1.232c53d0~action dodge	link
 0810	B	pin	as printed	with the record	not-kept-on-purpose
 @Tree Stride|XPHB	d28c4cf9
 0811	S	v:name	tree stride
@@ -865,7 +865,7 @@
 0822	S	t:6.7943d341+6.7179bf27~you gain the	yes
 0823	S	t:6.d6e6add5+6.333e80c2~you can use	yes
 0824	B	pin	as printed	with the record	not-kept-on-purpose
-@Unseen Servant|XPHB	74755abb
+@Unseen Servant|XPHB	b3df8d3e
 0825	S	v:name	unseen servant
 0826	S	d:kind	level 1 conjuration
 0827	S	d:classes	bard warlock wizard
@@ -881,12 +881,12 @@
 0837	S	t:6.d390d10e+6.ae7e657a~once on each	yes
 0838	S	t:6.cb2b2d23+6.85272f7f~if you command	yes
 0839	S	v:ritual	true
-0840	B	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	stays readable words: imports keep only spell and item links
-0841	B	r:variantrule:2.089a0a79:xphb:2.8ec87b30~variantrule hit point	link	words only	the app has no link of this kind
-0842	B	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link	words only	the app has no link of this kind
+0840	S	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link
+0841	S	r:variantrule:2.089a0a79:xphb:2.8ec87b30~variantrule hit point	link
+0842	S	r:variantrule:2.a601953e:xphb:2.a601953e~variantrule bonus action	link
 0843	B	pin	as printed	with the record	not-kept-on-purpose
 0844	B	pin	as printed	with the record	not-kept-on-purpose
-@Wall of Force|XPHB	4bdeb623
+@Wall of Force|XPHB	995378f3
 0845	S	v:name	wall of force
 0846	S	d:kind	level 5 evocation
 0847	S	d:classes	wizard
@@ -900,11 +900,11 @@
 0855	M				paraphrase; no passage of the book can be picked for it mechanically
 0856	S	t:6.64d95939+6.dcae8c14~an invisible wall	yes
 0857	S	t:6.b37d95b5+6.42a40035~nothing can physically	yes
-0858	B	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link	words only	stays readable words: imports keep only spell and item links
+0858	S	r:condition:1.9625c290:xphb:1.9625c290~condition invisible	link
 0859	S	r:spell:2.bb879cd7:xphb:2.bb879cd7~spell dispel magic	link
 0860	S	r:spell:1.97499792:xphb:1.97499792~spell disintegrate	link
 0861	B	pin	as printed	with the record	not-kept-on-purpose
-@Zone of Truth|XPHB	cc8a25de
+@Zone of Truth|XPHB	c2a8cf6c
 0862	S	v:name	zone of truth
 0863	S	d:kind	level 2 enchantment
 0864	S	d:classes	bard cleric paladin
@@ -917,5 +917,5 @@
 0871	M				paraphrase; no passage of the book can be picked for it mechanically
 0872	S	t:6.309b3536+6.ba35b00c~you create a	yes
 0873	S	t:6.c278a890+6.799df865~an affected creature	yes
-0874	B	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link	words only	the app has no link of this kind
+0874	S	r:variantrule:4.09ebb9af:xphb:1.afd98518~variantrule sphere	link
 0875	B	pin	as printed	with the record	not-kept-on-purpose

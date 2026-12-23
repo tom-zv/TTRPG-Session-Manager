@@ -368,3 +368,16 @@
     min-height: var(--control-h-lg);
   }
 }
+
+/* The one answer of a question that ends nothing. */
+.line .primary {
+  padding: 7px 10px;
+  border-color: #5081da;
+  background: #3269c8;
+  color: #fff;
+  font-weight: 600;
+}
+
+.line .primary:hover:not(:disabled) {
+  background: #417bdb;
+}

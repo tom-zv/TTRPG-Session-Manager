@@ -4,7 +4,7 @@ import type { PcCatalogMetadata, PcCatalogOptionDetail } from "shared/DTO/pcCata
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcOriginRef, PcManualPoolId, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { type PcAcquireContext, pcCatalogOrigin, pcOwningClassId } from "./origins.js";
 import { pcWithOptionMarks } from "./marks.js";
-import { pcWithFeatureMarks } from "./pools.js";
+import { linkCosts, pcCostPools, pcWithFeatureMarks } from "./pools.js";
 import { resolveAcquirePlan } from "./plan.js";
 import { detachRemovedClasses, refreshPcOrigin, withoutFeature } from "./refresh.js";
 import { applyAcquireLines } from "./apply.js";
@@ -224,6 +224,44 @@ describe("feature dice and the Fighter pools (catalog-effects-gaps 04)", () => {
 
 // catalog-resource-costs 02 (design §3): a one-die cost borrows the single Superiority or Psionic Energy Dice pool that a
 // still-held feature grants on the same class instance. Ownership comes from the provider, never from a borrower.
+// PHB p168 Martial Adept and TCE p41 Superior Technique: "one superiority die ... used to fuel your maneuvers".
+describe("a maneuver learned from a feat", () => {
+  const die = (id: number, key: string) => option(id, "feat", key, { metadata: {
+    resources: [{ key, label: key, capacity: { kind: "fixed" as const, amount: 1 }, recovery: [{ on: "short" as const, kind: "all" as const }] }],
+  } });
+  const riposte = option(862, "optionalFeature", "Riposte", { families: ["MV:B"], metadata: { consumes: [{ resourceKey: "superiority-dice", amount: 1 }] } });
+  const learned = (build: PcBuild): PcBuild => {
+    const parent = build.features[0];
+    const child: PcFeature = { id: "feature-riposte" as PcFeatureId, name: riposte.name, category: "feat", choices: [], paragraphs: [],
+      source: pcWithFeatureMarks(pcCatalogOrigin(riposte), riposte), from: { ref: `feature:${parent.id}`, choice: "maneuvers" } };
+    return { ...build, features: [...build.features, child] };
+  };
+
+  test.each([[860, "martial-adept-die"], [861, "superior-technique-die"]])("spends that feat's die (%i)", (id, key) => {
+    const taken = learned(acquire(die(id, key), withClass()).build);
+    const [pool] = taken.pools;
+    expect([...pcCostPools(taken, taken.features[1])]).toEqual([[pool.id, "superiority-dice"]]);
+    expect(linkCosts(null, taken).features[1].poolIds).toEqual([pool.id]);
+    // Without the feat's counter there is nothing to spend, and a maneuver of no such feat takes nobody's die.
+    expect([...pcCostPools({ ...taken, pools: [] }, taken.features[1])]).toEqual([]);
+    expect([...pcCostPools(taken, { ...taken.features[1], from: undefined })]).toEqual([]);
+  });
+});
+
+// PHB p80 Shadow Arts costs 2 ki; a 2024 Monk holds those as Focus Points.
+describe("a Ki cost on a Monk with Focus Points", () => {
+  test("finds the Focus Points", () => {
+    // The class gives the points, as the Monk does.
+    const focus = { ...runeguard, metadata: {
+      resources: [{ key: "focus-points", label: "Focus Points", capacity: { kind: "fixed" as const, amount: 3 }, recovery: [{ on: "short" as const, kind: "all" as const }] }],
+    } };
+    const arts = option(871, "subclassFeature", "Shadow Arts", { metadata: { consumes: [{ resourceKey: "ki-points", amount: 2 }] } });
+    const held = acquire(focus, withClass(), { classId: ID }).build;
+    const taken = acquire(arts, held, { classId: ID }).build;
+    expect(taken.features.at(-1)!.poolIds).toEqual([taken.pools[0].id]);
+  });
+});
+
 describe("shared dice owned by a granting feature (catalog-resource-costs 02)", () => {
   const FIGHTER = "fighter" as PcClassId;
   const SECOND = "fighter-2" as PcClassId;
@@ -792,5 +830,13 @@ describe("one pool across classes (2014 Channel Divinity, character-rules C4-3)"
     const other = { ...paladin, metadata: channel([0, 0, 2], false) };
     expect(resolveAcquirePlan(other, input).lines.find(line => line.kind === "pool")).not.toHaveProperty("unticked");
     expect(uses(take(own, other, PALADIN))).toEqual([2, 2]);
+  });
+
+  test("a counter typed by hand keeps its place: neither class adds a second one by itself", () => {
+    const own: PcPoolDefinition = { id: "pool-own" as PcManualPoolId, label: "Channel Divinity", capacity: 2, source: { name: "Cleric" }, recovery: [{ on: "short", kind: "all" }] };
+    const build = { ...builds(of(cleric, CLERIC, 6), of(paladin, PALADIN, 4)), pools: [own] };
+    for (const [detail, classId] of [[cleric, CLERIC], [paladin, PALADIN]] as const) {
+      expect(resolveAcquirePlan(detail, { build, characterLevel: 10, classId }).lines.filter(line => line.kind === "pool")).toMatchObject([{ unticked: "choice" }]);
+    }
   });
 });

@@ -25,6 +25,8 @@ const monster = (name: string, hp: number) => ({
   action: [{ name: "Bite", entries: [`{@atk mw} {@hit 3} to hit. {@h}5 piercing damage.`] }],
 });
 
+const rule = (name: string) => ({ name, source: "XPHB", entries: [`${name} rules.`] });
+
 function synthetic(): Files {
   const table = { type: "table", colLabels: ["d4", "Effect"], rows: [["1", "Sparks"], ["2", "Smoke"]] };
   return new Map(Object.entries({
@@ -37,7 +39,15 @@ function synthetic(): Files {
     "bestiary/legendarygroups.json": { legendaryGroup: [] },
     "bestiary/bestiary-xmm.json": { monster: [monster("Test Wolf", 22), monster("Test Boar", 30)] },
     "items.json": { item: [{ name: "Test Rope", source: "XPHB", type: "G|XPHB", rarity: "none", weight: 5 }], itemGroup: [] },
-    "items-base.json": { baseitem: [] },
+    "items-base.json": { baseitem: [], itemProperty: [{ abbreviation: "F", name: "Finesse", source: "XPHB", entries: ["Either."] }], itemMastery: [rule("Topple")] },
+    "conditionsdiseases.json": {
+      condition: [rule("Prone"), { ...rule("Prone"), source: "PHB", reprintedAs: ["Prone|XPHB"] }], status: [rule("Concentration")],
+    },
+    "actions.json": { action: [rule("Dodge")] },
+    "skills.json": { skill: [rule("Stealth")] },
+    "senses.json": { sense: [rule("Darkvision")] },
+    "trapshazards.json": { hazard: [rule("Burning")] },
+    "variantrules.json": { variantrule: [{ ...rule("Bright Light"), ruleType: "C" }] },
     "magicvariants.json": { magicvariant: [] },
     "class/index.json": {},
     "races.json": { race: [], subrace: [] },
@@ -281,5 +291,32 @@ describe("references moved to a reprint", () => {
     expect(predecessors("item", "Net", "XPHB")).toEqual([{ name: "net", source: "phb" }]);
     expect(predecessors("item", "Left", "XPHB")).toEqual([]);
     expect(predecessors("item", "Right", "XPHB")).toEqual([]);
+  });
+});
+
+describe("references to a core rule", () => {
+  it("open the stored printing, and stand for the left-out one they were moved from", () => {
+    const files = synthetic();
+    (files.get("spells/spells-xge.json") as Record<string, Records>).spell[0].entries = ["{@condition prone|PHB} or {@action Dodge}, {@itemProperty F|XPHB|Finesse}, {@quickref bright light||2}."];
+    const corpus = convertAll(files);
+    expect(findLinks(files, corpus).filter(link => link.record === "Test Bolt|XGE").map(link => [link.field, link.status, link.opens])).toEqual([
+      ["description {@condition}", "ok", "condition Prone|XPHB"], ["description {@rule}", "ok", "action Dodge|XPHB"],
+      ["description {@rule}", "ok", "itemProperty Finesse|XPHB"], ["description {@rule}", "ok", "term Bright Light|XPHB"],
+    ]);
+    const subject = { ...view("spell", corpus.spell.default.rows.find(row => row.id === "Test Bolt|XGE")!.out), predecessors: findPredecessors(files) };
+    const read = (tag: string, name: string, source: string) => evaluate(subject, `r:${tag}:${phrase(name)}:${source}:${phrase(name)}`);
+    expect(read("condition", "prone", "phb")).toBe("link");
+    expect(read("action", "dodge", "xphb")).toBe("link");
+    expect(read("action", "dodge", "phb")).toBe("other printing");
+    expect(read("itemproperty", "f", "xphb")).toBe("link");
+    expect(read("quickref", "bright light", "phb")).toBe("link");
+    expect(read("skill", "dodge", "xphb")).toBe("words only");
+  });
+
+  it("report a rule the glossary does not hold", () => {
+    const files = synthetic();
+    const corpus = convertAll(files);
+    corpus.spell.default.rows[0]!.out.description = "{@rule Hide|XPHB|action}";
+    expect(findLinks(files, corpus).find(link => link.name === "Hide")).toMatchObject({ status: "broken", opens: "" });
   });
 });

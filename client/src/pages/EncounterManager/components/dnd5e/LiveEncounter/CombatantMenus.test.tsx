@@ -3,8 +3,10 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
+import type { ReactNode } from "react";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { useAuth } from "src/app/contexts/AuthContext.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
@@ -46,6 +48,9 @@ const fight = () => state(9, {
 const socket = () => fakeSocket("/encounter");
 afterEach(() => resetFakeSockets());
 
+/** The board opens once the user is known, as behind `ProtectedRoute`. Earlier it would join, show the fight and join again. */
+const SignedIn = ({ children }: { children: ReactNode }) => useAuth().currentUser ? children : null;
+
 function board(snapshot = fight(), isGm = true, width = 1440, userId = isGm ? 1 : 2) {
   installLayoutApis();
   installMatchMedia(width);
@@ -64,10 +69,10 @@ function board(snapshot = fight(), isGm = true, width = 1440, userId = isGm ? 1 
   socket().autoAck("encounter:leave", () => ({ success: true }));
   socket().autoAck("encounter:request", () => ({ success: true }));
   const { queryClient, unmount } = renderWithProviders(
-    <KeyboardShortcutsProvider>
+    <SignedIn><KeyboardShortcutsProvider>
       <LiveEncounter system="dnd5e" campaignId={1} encounterId={snapshot.id} isGm={isGm}
         playerBoard={isGm ? undefined : { details: encounter }} />
-    </KeyboardShortcutsProvider>,
+    </KeyboardShortcutsProvider></SignedIn>,
     { route: isGm ? `/encounter-manager/1/${snapshot.id}` : "/encounter-manager/1", campaigns: [campaign],
       user: testUser({ id: userId, isGm }) },
   );

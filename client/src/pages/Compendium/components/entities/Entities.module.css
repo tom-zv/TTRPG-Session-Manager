@@ -404,6 +404,15 @@
   margin-top: 0.5rem;
 }
 
+/* Habitat, treasure and group: a quiet line after the printed text, like a spell's lists. */
+.classification {
+  margin: 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-color);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
 /* Inventory: a manual list after the stat block, on PCs and featured NPCs. It folds like Traits
    and actions (.sheetMore). */
 .inventory {

@@ -473,7 +473,7 @@ function MobileActivity({ controller, userId, close }: ViewProps & { userId: num
   return <Dialog isOpen title="Activity" className={styles.drawer} onClose={close}>
     {failed ? <p>Activity unavailable. <Button onClick={retry}>Retry</Button></p>
       : !entries ? <p role="status">Loading activity…</p> : <>
-        <Activity entries={entries} isGm={false} busy={busy} review={writable ? setReview : undefined} />
+        <Activity entries={entries} busy={busy} review={writable ? setReview : undefined} />
         {hasOlder && <Button disabled={busy} onClick={loadOlder}>Load older</Button>}
       </>}
     {review && actions && version !== undefined && <ReversalPanel review={review}

@@ -4,6 +4,7 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
+import { pcItemPicks } from "./pcItemPicks.js";
 import { itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects, type PcArmorWearer } from "./pcItemEffects.js";
 import { PC_XP_THRESHOLDS } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
@@ -258,7 +259,7 @@ export function pcArmorFormulas(
     } else if (entry.shield === "forbidden" && shield) {
       reason = "A shield is equipped.";
     }
-    let items = entry.id === build.armor.selectedId && selectedItems ? selectedItems : projectItemEffects(worn).modifiers;
+    let items = entry.id === build.armor.selectedId && selectedItems ? selectedItems : projectItemEffects(worn, pcItemPicks(build, worn)).modifiers;
     if (reason) {
       const total = pcFallbackArmorClass(items, worn, modifiers.dex, wearer) + pcArmorBonus(build, worn, effects);
       return { ...entry, total, eligible: false, reason };

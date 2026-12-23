@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { transform5eToolsMonster } from "./monster-converter.js";
-import { buildReplacementLookup, type Replacements } from "./replacements.js";
+import { buildCreatureLookup, buildReplacementLookup, type Replacements } from "./replacements.js";
 import { createSourceFilter } from "./source-filter.js";
 
 // Targets written from the pinned records (commit 01b77a4f) before the converter followed them.
@@ -86,5 +86,45 @@ describe("creature references to left-out records", () => {
   test("without lookups, as for --file, every reference stays", () => {
     const entity = convert({ trait: [entry("{@item wand of wonder} and {@spell branding smite}")] }, {});
     expect(entity.traits?.[0]?.description).toBe("{@item wand of wonder|DMG} and {@spell branding smite}");
+  });
+});
+
+describe("the creature a mention opens", () => {
+  // From the pinned bestiary, except the cycle, the fork and the rename chain's middle.
+  const creatures = [
+    kept("Mammoth", "XMM"), reprint("Mammoth", "MM", "Mammoth|XMM"),
+    reprint("Goblin", "MM", "Goblin Warrior|XMM"), kept("Goblin Warrior", "XMM"),
+    kept("Bestial Spirit", "XPHB"), reprint("Bestial Spirit", "TCE", "Bestial Spirit|XPHB"),
+    reprint("Drow", "MM", "Drow|XPHB"), kept("Drow", "ZZZ"),
+    kept("Flumph", "MM"), kept("Mary Greymalkin", "LLK"),
+    reprint("Old Imp", "VGM", "New Imp|MTF"), reprint("New Imp", "MTF", "Imp|XMM"), kept("Imp", "XMM"),
+    reprint("Ouro", "MM", "Boros|DMG"), reprint("Boros", "DMG", "Ouro|MM"),
+    { name: "Twin", source: "MM", reprintedAs: ["Imp|XMM", "Mammoth|XMM"] },
+  ];
+  const linked = (raw: string, using = filter) =>
+    convert({ trait: [entry(raw)] }, { creature: buildCreatureLookup(creatures, using) }).traits?.[0]?.description;
+
+  test.each([
+    ["a named printing the import keeps", "{@creature bestial spirit|XPHB}", "{@creature Bestial Spirit|XPHB|bestial spirit}"],
+    ["a named printing, by its reprint", "{@creature Bestial Spirit|TCE}", "{@creature Bestial Spirit|XPHB}"],
+    ["a chain of reprints", "{@creature Old Imp|VGM}", "{@creature Imp|XMM|Old Imp}"],
+    ["no book: the revised printing", "{@creature mammoth}", "{@creature Mammoth|XMM|mammoth}"],
+    ["no book: the reprint under another name", "{@creature goblin||goblins}", "{@creature Goblin Warrior|XMM|goblins}"],
+    ["another book, as named", "{@creature Mary Greymalkin|LLK}", "{@creature Mary Greymalkin|LLK}"],
+  ])("is %s", (_case, raw, stored) => expect(linked(raw)).toBe(stored));
+
+  test.each([
+    ["only a namesake in another book", "{@creature drow}", "drow"],
+    ["a left-out creature nothing replaces", "{@creature flumph||flumphs}", "flumphs"],
+    ["an unknown creature", "{@creature Nobody|XMM}", "Nobody"],
+    ["reprints in a circle", "{@creature Ouro}", "Ouro"],
+    ["two replacements", "{@creature Twin}", "Twin"],
+  ])("is none for %s", (_case, raw, stored) => expect(linked(raw)).toBe(stored));
+
+  test("follows the selection of a whole import", () => {
+    const everything = createSourceFilter({ exclude: [], includeReprinted: true });
+    expect(linked("{@creature goblin}, {@creature mammoth}, {@creature mammoth|MM}", everything))
+      .toBe("{@creature Goblin|MM|goblin}, {@creature Mammoth|XMM|mammoth}, {@creature Mammoth|MM|mammoth}");
+    expect(linked("{@creature mammoth}", createSourceFilter({ only: ["VGM"] }))).toBe("{@creature Mammoth|XMM|mammoth}");
   });
 });

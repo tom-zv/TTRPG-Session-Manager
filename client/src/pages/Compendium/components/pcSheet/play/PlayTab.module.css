@@ -1035,6 +1035,27 @@
   background: color-mix(in srgb, var(--bg-tertiary) 45%, transparent);
 }
 
+.itemPick {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-xs);
+}
+
+.itemPick p {
+  margin: 0;
+}
+
+.itemPick select {
+  max-width: 100%;
+  min-height: var(--control-h);
+}
+
+@media (pointer: coarse) {
+  .itemPick select {
+    min-height: var(--control-h-lg);
+  }
+}
+
 .featurePreviewFooter {
   position: sticky;
   bottom: -0.85rem;

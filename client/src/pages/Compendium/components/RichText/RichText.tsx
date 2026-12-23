@@ -9,7 +9,7 @@ import styles from "./RichText.module.css";
 
 export type SpellTokenRenderer = (token: Extract<InlineToken, { type: "spell" }>, key: string) => React.ReactNode;
 export type ItemTokenRenderer = (token: Extract<InlineToken, { type: "item" }>, key: string) => React.ReactNode;
-export type LinkedRecordToken = Extract<InlineToken, { type: "option" | "creature" | "condition" }>;
+export type LinkedRecordToken = Extract<InlineToken, { type: "option" | "creature" | "condition" | "rule" }>;
 export type ReferenceTokenRenderer = (token: LinkedRecordToken, key: string) => React.ReactNode;
 
 type Renderers = {
@@ -19,7 +19,7 @@ type Renderers = {
   renderSpell?: SpellTokenRenderer;
   /** How {@item} mentions render; plain text by default. */
   renderItem?: ItemTokenRenderer;
-  /** How {@option}, {@creature} and {@condition} mentions render; plain text by default. */
+  /** How {@option}, {@creature}, {@condition} and {@rule} mentions render; plain text by default. */
   renderReference?: ReferenceTokenRenderer;
 };
 

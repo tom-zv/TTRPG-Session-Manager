@@ -1,0 +1,126 @@
+/* An effect's damage in the overflow of the cause view, after 10-linked-damage. */
+.root {
+  margin: 4px 0 12px;
+  font-size: var(--fs-sm);
+}
+
+.root p {
+  margin-top: 4px;
+  color: #b6c6dc;
+}
+
+.root b {
+  font-weight: 600;
+}
+
+.root small {
+  color: #b6c6dc;
+}
+
+.root .time {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid #725b3a;
+  border-radius: 5px;
+  background: #453828;
+  color: #f5c888;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.root .warm {
+  color: #f5c888;
+}
+
+.good {
+  color: #91dfc4;
+}
+
+.box {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #354760;
+  border-radius: 8px;
+  background: #151f2c;
+}
+
+.list {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.list > div {
+  padding-block: 4px;
+}
+
+.which {
+  display: block;
+  margin-top: 12px;
+  color: #b6c6dc;
+  font-size: var(--fs-xs);
+}
+
+.which select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border: 1px solid #516680;
+  border-radius: 6px;
+  background: #151f2c;
+  color: #eef4fe;
+  font-size: var(--fs-sm);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 9px;
+  margin-top: 10px;
+}
+
+.actions .primary {
+  padding: 7px 10px;
+  border-color: #5081da;
+  background: #3269c8;
+  color: #fff;
+  font-weight: 600;
+}
+
+.actions .primary:hover:not(:disabled) {
+  background: #417bdb;
+}
+
+.actions .link {
+  padding: 4px 0;
+  color: #b3d6ff;
+  font-weight: 500;
+}
+
+.actions .link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+  .which select {
+    min-height: var(--control-h-lg);
+  }
+}

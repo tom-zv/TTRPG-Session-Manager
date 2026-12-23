@@ -1,3 +1,4 @@
+import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import type { EffectOverrides, EffectSnapshot } from "shared/DTO/effects/types.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { SlotId } from "./rosterTypes.js";
@@ -61,6 +62,34 @@ export interface PendingEffect {
   status: "due" | "deferred";
 }
 
+/** A turn that asked for damage from an effect. Its ID tells two turns of one round apart. It goes with its effect. */
+export interface DueDamage {
+  id: number;
+  applicationId: number;
+  /** Whose turn it was. */
+  instanceId: number;
+  turn: SaveTurn;
+  boundary: "start" | "end";
+  /** That combatant was in the grave, so only its former position passed. */
+  former?: true;
+  /** Recipient rows of the application, as they stood then. */
+  recipients: number[];
+}
+
+/** What came of one hit for one recipient. Only Reset clears it, so that its HP can be put back after the effect ended. */
+export interface DamageSettlement {
+  id: number;
+  applicationId: number;
+  /** Null for a hit of an effect without timing. Such a hit settles nothing. */
+  dueId: number | null;
+  recipientId: number;
+  instanceId: number;
+  /** The first ID of those settled together. */
+  hitId: number;
+  round: number;
+  outcome: { kind: "hit"; amount: number; source: CombatEventSource } | { kind: "prevented" } | { kind: "none" };
+}
+
 export interface LegacyCondition {
   id: number;
   instanceId: number;
@@ -78,4 +107,7 @@ export interface EffectsState {
   manualConcentration: number[];
   /** Falling is a transition. Standing up clears this independently of its cause. */
   fallenProne: number[];
+  /** Both are left out while empty. Boards and records from before they existed lack them. */
+  dueDamage?: DueDamage[];
+  settlements?: DamageSettlement[];
 }

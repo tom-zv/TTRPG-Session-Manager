@@ -352,3 +352,75 @@ test("1557 · A player's shared hit is credited only as they chose, themselves i
     expect(combatants.filter(row => row.damageDealt).map(row => [row.name, row.damageDealt])).toEqual([["Mira", 12]]);
   }
 });
+
+test("1586 · A credit correction leaves HP alone, an Undo leaves a later heal of somebody else, and only a confirmed rewind takes back both", async () => {
+  const t = await fight({ apart: true });
+  const heal = (targetId: number, amount: number): DnD5eEncounterEvent => ({ type: "heal", values: { targetId, amount, source: member(ORIN) } });
+  const page = async () => (await t.activity()).entries;
+  const at = async (version: number) => (await page()).find(entry => entry.version === version)!;
+  await t.gm.send(hit(ORIN, 9, member(GOBLIN_1)));
+  const early = t.gm.state.version;
+  await t.gm.send(hit(CAPTAIN, 5, member(GOBLIN_1)));
+  const rook = t.gm.state.version;
+  await t.gm.send(heal(ORIN, 4));
+  const later = t.gm.state.version;
+  const before = await t.hp();
+  expect(await t.corrected((await at(rook)).results[0].event!.id, member(MIRA))).toMatchObject({ sourceName: "Mira" });
+  expect(await t.hp()).toEqual(before);
+
+  // One press, for that hit alone.
+  expect(await at(rook)).toMatchObject({ correction: { ok: true, review: false, outcomes: [{ kind: "hp", instanceId: CAPTAIN, before: 13, after: 18 }] } });
+  await t.reverse(rook);
+  expect((await t.hp()).slice(ORIN, GOBLIN_1)).toEqual([22, 18]);
+  expect((await at(later)).isEffective).toBe(true);
+
+  // The heal rests on the earlier hit. It is named, and nothing is taken back until both are agreed to.
+  expect((await at(early)).correction).toEqual({ ok: false, reason: "dependency", blockerId: (await at(later)).operationId });
+  const { body } = await t.send("get", `${t.path}/history/${(await at(early)).operationId}/rewind-preview`, undefined, t.host.token).expect(200);
+  const plan = body as { ok: true; preview: object; actions: { version: number }[]; outcomes: object[] };
+  expect(plan.actions.map(action => action.version)).toEqual([early, later]);
+  expect(plan.outcomes).toMatchObject([{ kind: "hp", instanceId: ORIN, before: 22, after: 27 }]);
+  const version = t.gm.state.version;
+  await t.gm.send({ type: "history", values: plan.preview as never });
+  expect(t.gm.state.version).toBe(version + 1);
+  expect((await t.hp()).slice(ORIN, GOBLIN_1)).toEqual([27, 18]);
+});
+
+test("1595 · A replacement counts once and anew, and the original comes back with the credit and exclusion it had, in either order of two Redos", async () => {
+  const t = await fight({ apart: true });
+  await t.gm.send(hit(CAPTAIN, 8, member(GOBLIN_1)));
+  const original = t.gm.state.version;
+  const [{ id }] = (await t.stats()).events;
+  const patch = (body: object) => asToken(createHttpAgent().patch(`/api/dnd5e${t.path}/combat-events/${id}`), t.host.token).send(body);
+  await patch({ source: member(MIRA), isVoided: true }).expect(200);
+  const excluded = await t.stats();
+  await t.reverse(original);
+  await patch({ source: member(ORIN) }).expect(404);
+  // What the GM's draft sends: another amount, for whoever it names, without the exclusion.
+  await t.gm.send(hit(CAPTAIN, 5, member(ORIN)));
+  const replacement = t.gm.state.version;
+  expect(await t.dealt()).toEqual({ Orin: 5 });
+  expect((await t.stats()).combatants.find(row => row.name === "Captain")?.damageTaken).toBe(5);
+  expect((await t.hp())[CAPTAIN]).toBe(13);
+  const offer = async (version: number) => (await t.activity()).entries.find(entry => entry.version === version)!.correction;
+  expect(await offer(original)).toMatchObject({ ok: false, reason: "dependency" });
+
+  await t.reverse(replacement);
+  await t.reverse(original);
+  expect((await t.stats()).events).toEqual(excluded.events);
+  expect(await t.dealt()).toEqual({});
+  expect((await t.hp())[CAPTAIN]).toBe(10);
+  expect(await offer(replacement)).toMatchObject({ ok: false, reason: "dependency" });
+
+  // A second hit on somebody else rests on neither.
+  await t.gm.send(hit(ORIN, 3, member(GOBLIN_2)));
+  const apart = t.gm.state.version;
+  const both = await t.stats();
+  for (const order of [[original, apart], [apart, original]]) {
+    for (const version of order) await t.reverse(version);
+    expect((await t.hp()).slice(ORIN, GOBLIN_1)).toEqual([27, 18]);
+    for (const version of order) await t.reverse(version);
+    expect(await t.stats()).toEqual(both);
+    expect((await t.hp()).slice(ORIN, GOBLIN_1)).toEqual([24, 10]);
+  }
+});

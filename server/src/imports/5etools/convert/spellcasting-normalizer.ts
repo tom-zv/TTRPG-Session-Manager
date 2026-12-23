@@ -11,7 +11,7 @@ import {
 } from "shared/domain/encounters/dnd5e/entity.js";
 import { ABILITY_NAMES, MONSTER_TEXT_OPTIONS } from "./constants.js";
 import { asArray, asNumber, asString, fitField, isRecord, uniqueBy } from "./primitives.js";
-import { render5eToolsText, renderEntryList } from "./text-renderer.js";
+import { render5eToolsText, renderEntryList, type RenderOptions } from "./text-renderer.js";
 
 // 5etools spellcasting keys that hold a plain spell list.
 const LIST_FREQUENCIES = ["constant", "will", "ritual"] as const satisfies readonly SpellFrequency[];
@@ -53,12 +53,12 @@ const DISPLAY_AS: Record<string, SpellcastingDisplay> = {
 const SPELL_NAME_MAX = 64;
 const SPELL_NOTE_MAX = 512;
 
-export function normalizeSpellcasting(value: unknown, warnings: string[]): EntitySpellcastingDB[] {
+export function normalizeSpellcasting(value: unknown, warnings: string[], text: RenderOptions = MONSTER_TEXT_OPTIONS): EntitySpellcastingDB[] {
   return asArray(value).filter(isRecord).map((spellcasting, index) => {
     const rawDescriptions = [
-      ...renderEntryList(spellcasting.headerEntries, MONSTER_TEXT_OPTIONS),
-      ...renderEntryList(spellcasting.entries, MONSTER_TEXT_OPTIONS),
-      ...renderEntryList(spellcasting.footerEntries, MONSTER_TEXT_OPTIONS),
+      ...renderEntryList(spellcasting.headerEntries, text),
+      ...renderEntryList(spellcasting.entries, text),
+      ...renderEntryList(spellcasting.footerEntries, text),
     ];
     const descriptionText = rawDescriptions.join(" ");
     const name = render5eToolsText(asString(spellcasting.name) ?? "Spellcasting");

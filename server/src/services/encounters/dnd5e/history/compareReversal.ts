@@ -1,0 +1,321 @@
+import type { Consequences, HistoryOutcome, OutcomeKind } from "shared/DTO/encounterHistory.js";
+import { recipientEffect } from "shared/domain/encounters/dnd5e/combat/applications.js";
+import type { EffectApplication, EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
+import { sameValue, type RestoredState } from "shared/domain/encounters/dnd5e/combat/restore.js";
+import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
+import type { RosterState } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import { currentSlot, turnSlots } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
+import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { isEntityEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import { playerIdentities, publicIdentities, publicIdentityOf, type IdentityProfile } from "shared/domain/encounters/dnd5e/publicIdentity.js";
+import { effectNameFor, hpDisplayFor, isVisibleTo, type NamedCombatant } from "shared/domain/encounters/dnd5e/view.js";
+import type { ActionRecord } from "./actionRecord.js";
+
+interface Comparison {
+  before: RestoredState;
+  after: RestoredState;
+  /** The actions the reversal covers. */
+  targets: readonly ActionRecord[];
+  viewer: { userId: number | undefined; isGm: boolean };
+  profiles: ReadonlyMap<number, IdentityProfile>;
+  /** The name this viewer knows a combatant by. */
+  nameOf: (member: DnD5eEntityState) => string;
+}
+
+/** Everyone an action was recorded for, with or without a result. Never who only made it. */
+export function recipientsOf(action: ActionRecord): Set<number> {
+  const recipients = new Set(action.reviewedDamage?.outcomes.map(result => result.targetId));
+  for (const event of action.appliedEvents) {
+    if (isEntityEvent(event)) recipients.add(event.values.targetId);
+    if (event.type === "removeEntity") recipients.add(event.values.instanceId);
+    if (event.type === "effectChange") for (const id of event.values.affectedIds) recipients.add(id);
+  }
+  for (const change of action.changes) if (change.scope === "entity") recipients.add(change.instanceId);
+  return recipients;
+}
+
+/** What may change without a look. Two of these at once are more than a simple correction. */
+const SIMPLE: Partial<Record<OutcomeKind, string>> = {
+  hp: "vitals", tempHp: "vitals", reaction: "reaction", effect: "effect", label: "label", identity: "identity", publicName: "identity",
+};
+
+/** Fields that follow from another change, or that nobody reads. */
+const FOLLOWS = new Set<keyof DnD5eEntityState>(["burial", "copyNumber", "group", "displayNameSource", "affiliationSource"]);
+
+/** A stored board can list its fields in any order. */
+const ORDER: readonly string[] = ["currentHp", "maxHp", "tempHp", "deathSaveSuccesses", "deathSaveFailures", "reactionUsed", "isConcentrating"];
+const rank = (key: string) => (ORDER.indexOf(key) + ORDER.length + 1) % (ORDER.length + 1);
+
+const lifeOf = (member: DnD5eEntityState) =>
+  member.inGrave ? "grave" : member.deathSaveFailures >= 3 ? "dead" : member.currentHp <= 0 ? "down" : "up";
+const givenName = ({ displayName, displayNameSource }: DnD5eEntityState) =>
+  displayNameSource === "automatic" ? undefined : displayName?.trim() || undefined;
+
+/** The public name as the GM reads it, also of someone players cannot see. */
+function publicNameOf(member: DnD5eEntityState, profile: IdentityProfile | undefined) {
+  const name = member.displayName?.trim() || profile?.name || "";
+  return publicIdentityOf(member, profile).disguised ? `${name} (disguised)` : name;
+}
+
+const without = <T extends object>(row: T | undefined, ...keys: (keyof T & string)[]) =>
+  Object.fromEntries(Object.entries(row ?? {}).filter(([key]) => !(keys as string[]).includes(key)));
+
+/** Everything a reversal puts back, without the counters it leaves alone and the hits that settle nothing. */
+const restorable = (board: RestoredState) => ({
+  ...without(board, "version", "turnGeneration", "nextInstanceId"),
+  roster: without(board.roster, "nextGroupId", "lastCopyNumber"),
+  effects: without(board.effects, "nextId", "settlements"),
+  schedule: without(board.schedule, "nextId", "edits"),
+  settlements: (board.effects?.settlements ?? []).filter(row => row.dueId !== null),
+});
+
+/**
+ * The board before and after a reversal, as one list of what differs. Nothing reads the text of an action for it.
+ * The GM gets everything. A player is told only of combatants in sight, with the numbers their board shows, and
+ * nothing of what is the GM's: reminders, damage that is owed, labels, sides, disguises and settings.
+ * It needs a review unless one recipient on record gets back its HP, its reaction, one plain effect or its label.
+ * For the GM, no outcomes means that nothing changes. A change without a line of its own is told as one that has no name.
+ */
+export function compareReversal({ before, after, targets, viewer, profiles, nameOf }: Comparison): Consequences {
+  const outcomes: HistoryOutcome[] = [];
+  const old = new Map(before.entityStates.map(member => [member.instanceId, member]));
+  const next = new Map(after.entityStates.map(member => [member.instanceId, member]));
+  const member = (id: number) => next.get(id) ?? old.get(id);
+  const inSight = (id: number) => {
+    const seen = [old.get(id), next.get(id)].filter(row => row !== undefined);
+    return seen.length > 0 && seen.every(row => isVisibleTo(viewer, row));
+  };
+  const name = (id: number) => {
+    const row = member(id);
+    return row ? nameOf(row) : "";
+  };
+  function add(kind: OutcomeKind, id: number, was: HistoryOutcome["before"], is: HistoryOutcome["after"], subject?: string) {
+    if (inSight(id)) outcomes.push({ kind, instanceId: id, name: name(id), ...(subject !== undefined && { subject }), before: was, after: is });
+  }
+
+  const shownBefore = publicIdentities(before.entityStates, profiles);
+  const shownAfter = publicIdentities(after.entityStates, profiles);
+  for (const id of new Set([...old.keys(), ...next.keys()])) {
+    const was = old.get(id), is = next.get(id);
+    const place = (row: DnD5eEntityState | undefined) => !row ? null : row.inReserve ? "reserve" : "play";
+    if (place(was) !== place(is)) add("combatant", id, place(was), place(is));
+    if (!was || !is) continue;
+    const changed = new Set((Object.keys({ ...was, ...is }) as (keyof DnD5eEntityState)[])
+      .filter(key => !FOLLOWS.has(key) && !sameValue(was[key], is[key])).sort((a, b) => rank(a) - rank(b)));
+    const hp = hpDisplayFor(viewer, { role: profiles.get(is.templateId)?.role ?? "creature" }, before.settings);
+    for (const key of changed) {
+      switch (key) {
+        case "currentHp": if (hp === "exact") add("hp", id, was.currentHp, is.currentHp); break;
+        case "maxHp": if (hp === "exact") add("maxHp", id, was.maxHp, is.maxHp); break;
+        case "tempHp": if (hp === "exact") add("tempHp", id, was.tempHp, is.tempHp); break;
+        case "reactionUsed": add("reaction", id, was.reactionUsed, is.reactionUsed); break;
+        case "isConcentrating": add("concentration", id, was.isConcentrating, is.isConcentrating); break;
+        case "exhaustion": add("exhaustion", id, was.exhaustion ?? 0, is.exhaustion ?? 0); break;
+        case "initiative": case "initiativeEntered":
+          if (key === "initiative" || !changed.has("initiative")) {
+            add("initiative", id, was.initiativeEntered === false ? null : was.initiative, is.initiativeEntered === false ? null : is.initiative);
+          }
+          break;
+        case "deathSaveSuccesses": case "deathSaveFailures":
+          if (key === "deathSaveSuccesses" || !changed.has("deathSaveSuccesses")) {
+            if (hp === "exact") add("deathSaves", id, `${was.deathSaveSuccesses}/${was.deathSaveFailures}`, `${is.deathSaveSuccesses}/${is.deathSaveFailures}`);
+          }
+          break;
+        case "privateLabel": if (viewer.isGm) add("label", id, was.privateLabel ?? null, is.privateLabel ?? null); break;
+        case "affiliation": if (viewer.isGm) add("side", id, was.affiliation ?? null, is.affiliation ?? null); break;
+        // Told by their own lines below, or by the place above.
+        case "inGrave": case "inReserve": case "hidden": case "displayName": case "publicIdentity": break;
+        case "conditions": if (!before.effects) add("effect", id, true, true, "Conditions"); break;
+        default: add("other", id, null, null);
+      }
+    }
+    const life = [lifeOf(was), lifeOf(is)] as const;
+    if (life[0] !== life[1] && (hp !== "hidden" || life.includes("grave"))) add("life", id, ...life);
+    const renamed = givenName(was) !== givenName(is);
+    if (viewer.isGm && (renamed || (["hidden", "displayName", "publicIdentity"] as const).some(key => changed.has(key)))) {
+      const seen = shownBefore.get(id), shown = shownAfter.get(id);
+      // Players learn something once it comes into view, once its disguise goes, or once its given name changes.
+      const news = !!shown && (!seen || (seen.disguised && !shown.disguised) || renamed);
+      if (news || !sameValue(seen, shown)) {
+        // The two names can be the same: a creature keeps its given name when its disguise goes.
+        const creature = seen?.disguised && shown && !shown.disguised ? profiles.get(is.templateId)?.name : undefined;
+        add(news ? "reveal" : "identity", id, seen?.name ?? null, shown?.name ?? null, creature);
+      }
+      // The lines above are about what players see. Out of their sight the name and the disguise are still the GM's to know.
+      const profile = profiles.get(is.templateId);
+      if (!shown && (renamed || publicIdentityOf(was, profile).disguised !== publicIdentityOf(is, profile).disguised)) {
+        add("publicName", id, publicNameOf(was, profile), publicNameOf(is, profile));
+      }
+    }
+  }
+
+  const effects = compareEffects(before, after, targets);
+  const identities = viewer.isGm ? undefined : playerIdentities(before, profiles);
+  const combatantOf = (id: number): NamedCombatant | undefined => {
+    const row = member(id);
+    return row && { ...row, name: profiles.get(row.templateId)?.name ?? "", identity: identities?.get(id) };
+  };
+  const effectName = (app: EffectApplication | undefined) => app ? effectNameFor(viewer, app, combatantOf) : "";
+  for (const { id, app, subject, was, is } of effects.changes) add("effect", id, was, is, subject ?? effectName(app));
+  for (const { id, app, was, is } of effects.checks) add("check", id, was, is, effectName(app));
+  if (viewer.isGm) {
+    for (const { id, app, was, is } of compareOwed(before, after)) add("damage", id, was, is, effectName(app));
+    outcomes.push(...compareReminders(before, after));
+    outcomes.push(...compareSettings(before, after));
+  }
+  outcomes.push(...compareTurn(rosterState(before), rosterState(after), outcomes, id => inSight(id) ? name(id) : null));
+  if (viewer.isGm && !outcomes.length && !sameValue(restorable(before), restorable(after))) {
+    outcomes.push({ kind: "other", instanceId: null, name: "", before: null, after: null });
+  }
+
+  const [action] = targets;
+  const recipients = recipientsOf(action);
+  const family = outcomes[0] && SIMPLE[outcomes[0].kind];
+  const simple = targets.length === 1 && recipients.size === 1 && !!before.effects && !!action.occurrence && !effects.holds &&
+    outcomes.every(({ kind, instanceId }) => SIMPLE[kind] !== undefined && SIMPLE[kind] === family && recipients.has(instanceId!)) &&
+    outcomes.filter(({ kind }) => kind === "effect").length <= 1;
+  return { review: !simple, outcomes };
+}
+
+interface EffectRow { id: number; app?: EffectApplication; subject?: string; was: boolean; is: boolean }
+
+/** Only the effects that the actions wrote. `holds` says that one of them carries more than its own text. */
+function compareEffects(before: RestoredState, after: RestoredState, targets: readonly ActionRecord[]) {
+  const changes: EffectRow[] = [], checks: EffectRow[] = [];
+  let holds = false;
+  const slices = targets.flatMap(action => action.changes.flatMap(change => change.scope === "effects" ? change.keys : []));
+  if (!slices.length || !before.effects || !after.effects) return { changes, checks, holds };
+  const [old, next] = [before.effects, after.effects];
+  const turned = !sameValue(rosterState(before).roster.schedule.occurrence, rosterState(after).roster.schedule.occurrence);
+  const written = new Set(slices.flatMap(keys => keys.applications));
+  const find = (state: EffectsState, id: number) => state.applications.find(app => app.id === id);
+  for (const appId of written) {
+    const was = find(old, appId), is = find(next, appId);
+    const rows = (app?: EffectApplication) => new Map(app?.recipients.map(row => [row.id, row]));
+    const a = rows(was), b = rows(is);
+    for (const recipientId of new Set([...a.keys(), ...b.keys()])) {
+      const x = a.get(recipientId), y = b.get(recipientId);
+      const plain = (app: EffectApplication, row: typeof x) => ({ ...app.snapshot, source: app.source, overrides: row!.overrides });
+      const differs = !x || !y || !sameValue(plain(was!, x), plain(is!, y)) || !!x.dormant !== !!y.dormant;
+      // A turn moves every clock. Its own line says that.
+      const clock = !differs && !turned && !(sameValue(was!.clock, is!.clock) && sameValue(x.clock, y.clock));
+      if (!differs && !clock) continue;
+      changes.push({ id: (y ?? x)!.instanceId, app: is ?? was, was: !!x && !x.dormant, is: !!y && !y.dormant });
+      for (const [app, row] of [[was, x], [is, y]] as const) {
+        if (!app || !row) continue;
+        const rules = recipientEffect(app, row);
+        holds ||= rules.concentration || rules.saves.length > 0 || !!rules.reminders?.length ||
+          !!app.snapshot.damageTiming || app.boundTo !== undefined;
+      }
+    }
+  }
+  for (const id of new Set(slices.flatMap(keys => keys.legacy))) {
+    const was = old.legacy.find(row => row.id === id), is = next.legacy.find(row => row.id === id);
+    const row = is ?? was;
+    if (row && !sameValue(was?.condition, is?.condition)) {
+      changes.push({ id: row.instanceId, subject: row.condition.name, was: !!was, is: !!is });
+    }
+  }
+  for (const id of new Set(slices.flatMap(keys => keys.fallenProne))) {
+    const was = old.fallenProne.includes(id), is = next.fallenProne.includes(id);
+    if (was !== is) changes.push({ id, subject: "Prone", was, is });
+  }
+  for (const id of new Set(slices.flatMap(keys => keys.pending))) {
+    const was = old.pending.find(row => row.id === id), is = next.pending.find(row => row.id === id);
+    const row = is ?? was;
+    if (row && (!was || !is || was.status !== is.status || !sameValue(was.save, is.save))) {
+      checks.push({ id: row.instanceId, app: find(is ? next : old, row.applicationId) ?? find(old, row.applicationId), was: !!was, is: !!is });
+    }
+  }
+  return { changes, checks, holds };
+}
+
+/** Who is owed damage from a turn, by turn and recipient. */
+function owed(state: RestoredState) {
+  const rows = new Map<string, { id: number; app: EffectApplication }>();
+  for (const due of state.effects?.dueDamage ?? []) {
+    const link = linkedDamage(state.effects, state, { applicationId: due.applicationId, dueId: due.id });
+    for (const recipient of link?.open ?? []) rows.set(`${due.id}:${recipient.id}`, { id: recipient.instanceId, app: link!.app });
+  }
+  return rows;
+}
+
+/** Who has an answer to such a turn, wherever they are by now. */
+const answered = (state: RestoredState) => new Map((state.effects?.settlements ?? []).flatMap(row =>
+  row.dueId === null ? [] : [[`${row.dueId}:${row.recipientId}`, row] as const]));
+
+function compareOwed(before: RestoredState, after: RestoredState): EffectRow[] {
+  const was = owed(before), is = owed(after);
+  const a = answered(before), b = answered(after);
+  // Someone in reserve or in the Grave is owed it again as well, and gets it once they are back.
+  for (const [rows, state, answers, others] of [[was, before, a, b], [is, after, b, a]] as const) {
+    for (const [key, { applicationId, dueId, recipientId, instanceId }] of others) {
+      const link = answers.has(key) ? null : linkedDamage(state.effects, state, { applicationId, dueId });
+      if (link?.app.recipients.some(({ id }) => id === recipientId)) rows.set(key, { id: instanceId, app: link.app });
+    }
+  }
+  return [...new Set([...was.keys(), ...is.keys()])].filter(key => was.has(key) !== is.has(key))
+    .map(key => ({ ...(is.get(key) ?? was.get(key))!, was: was.has(key), is: is.has(key) }));
+}
+
+function compareReminders(before: RestoredState, after: RestoredState): HistoryOutcome[] {
+  const old = scheduleOf(before), next = scheduleOf(after);
+  if (sameValue([old.reminders, old.due, old.done], [next.reminders, next.due, next.done])) return [];
+  const rows = new Map<string, HistoryOutcome>();
+  const line = (key: string, text: string) => {
+    const row = rows.get(key) ?? { kind: "reminder" as const, instanceId: null, name: text, before: null, after: null };
+    row.name = text;
+    rows.set(key, row);
+    return row;
+  };
+  for (const [side, schedule] of [["before", old], ["after", next]] as const) {
+    for (const item of schedule.due) line(item.id, item.text)[side] = item.settled || schedule.done.includes(item.id) ? "done" : "pending";
+    for (const { revision, text, id } of schedule.reminders) {
+      // An edit is the same reminder with other words or another time.
+      line(`plan:${id}`, text)[side] = `scheduled:${revision}`;
+    }
+  }
+  return [...rows.values()].filter(row => row.before !== row.after).map(row => ({
+    ...row, before: String(row.before ?? "").startsWith("scheduled") ? "scheduled" : row.before,
+    after: String(row.after ?? "").startsWith("scheduled") ? "scheduled" : row.after,
+  }));
+}
+
+function compareSettings({ settings: old }: RestoredState, { settings: next }: RestoredState): HistoryOutcome[] {
+  if (sameValue(old, next)) return [];
+  const row = { kind: "settings" as const, instanceId: null };
+  const [was, is] = [old.visibility.monsterHp, next.visibility.monsterHp];
+  // The one setting that shows or takes something from players.
+  const rows: HistoryOutcome[] = was === is ? [] : [{ ...row, name: "Creature HP for players", before: was, after: is }];
+  const rest = ({ visibility: { monsterHp: _shown, ...visibility }, ...settings }: typeof old) => ({ ...settings, visibility });
+  if (!sameValue(rest(old), rest(next))) rows.push({ ...row, name: "Encounter settings", before: null, after: null });
+  return rows;
+}
+
+function compareTurn(before: RosterState, after: RosterState, known: readonly HistoryOutcome[], nameOf: (id: number) => string | null) {
+  const rows: HistoryOutcome[] = [];
+  const row = { instanceId: null, name: "" };
+  const turn = (state: RosterState) => {
+    const slot = currentSlot(state);
+    return { id: state.roster.schedule.occurrence?.id, slot: slot?.id, round: state.currentRound,
+      text: [`Round ${state.currentRound}`, slot?.memberIds.map(nameOf).filter(name => name !== null).join(", ")].filter(Boolean).join(" · ") };
+  };
+  const was = turn(before), is = turn(after);
+  if (was.id !== is.id || was.slot !== is.slot || was.round !== is.round) {
+    rows.push({ ...row, kind: "turn", before: was.text, after: is.text });
+  }
+  const slots = (state: RosterState) => turnSlots(state).map(slot => slot.id);
+  const [a, b] = [slots(before), slots(after)];
+  const moved = !sameValue(a.filter(id => b.includes(id)), b.filter(id => a.includes(id)));
+  const kept = ({ roster: { groups, extraTurns, blanksLast } }: RosterState) =>
+    [groups, extraTurns?.map(({ at: _place, ...turn }) => turn) ?? [], blanksLast];
+  const queue = ({ roster: { schedule: { actNext, remaining, away } } }: RosterState) => [actNext, remaining, away];
+  // Who still has a turn follows from a turn or from someone coming or going.
+  const explained = rows.length > 0 || known.some(({ kind }) => kind === "life" || kind === "combatant");
+  if (moved || !sameValue(kept(before), kept(after)) || (!explained && !sameValue(queue(before), queue(after)))) {
+    rows.push({ ...row, kind: "order", before: null, after: null });
+  }
+  return rows;
+}

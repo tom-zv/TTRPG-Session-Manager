@@ -7,6 +7,6 @@ import { EffectBoard, type Board } from "src/pages/EncounterManager/components/d
 export function BadgesWithView({ board: base, ...badges }: { board: Board } & ComponentProps<typeof StatusBadges>) {
   const [managing, setManaging] = useState<Board["managing"]>();
   const board: Board = { ...base, managing, closeManaging: () => setManaging(undefined),
-    manage: (instanceId, trigger, first) => setManaging(last => ({ instanceId, trigger, first, opening: (last?.opening ?? 0) + 1 })) };
+    manage: (instanceId, trigger, first, app) => setManaging(last => ({ instanceId, trigger, first, app, opening: (last?.opening ?? 0) + 1 })) };
   return <EffectBoard value={board}><StatusBadges {...badges} /><CauseDialog board={board} /></EffectBoard>;
 }

@@ -1,10 +1,13 @@
 import { expect, test } from 'vitest';
+import type { Spell } from 'shared/domain/dnd5e/spell.js';
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { CreateEntityResponse, EntityOfficialResult } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import { disguisedDetails } from 'shared/domain/encounters/dnd5e/publicIdentity.js';
 import { import5eToolsEntities } from 'src/imports/5etools/5eToolsEntityImportService.js';
+import { dnd5ePool } from 'src/db.js';
 import type { FiveEToolsMonster } from 'src/imports/5etools/convert/types.js';
 import { createCampaign, createGm, createPlayer } from '../../support/factories.js';
+import { createCompendium } from '../../support/compendium.js';
 import { asToken, createHttpAgent } from '../../support/http.js';
 
 const path = '/api/dnd5e/entities';
@@ -17,12 +20,17 @@ const spirit: FiveEToolsMonster = {
   initiative: 0,
   pbNote: 'equals your Proficiency Bonus',
   gear: ['spear|xphb'],
+  summonedBySpell: 'Summon Beast|XPHB',
+  environment: ['planar, feywild', 'forest'],
+  treasure: ['implements'],
   trait: [{ name: 'Pack Tactics', entries: ['It hunts in packs.'] }],
 };
 const printed = {
   ac: "11 + the spell's level", hp: '30 + 5 for each spell level above 2', speed: '30 ft., Fly 60 ft. (Air only)',
-  size: 'Medium or Small', initiative: '+0 (10)', proficiencyBonus: 'equals your Proficiency Bonus', gear: 'Spear',
+  size: 'Medium or Small', initiative: '+0 (10)', proficiencyBonus: 'equals your Proficiency Bonus', gear: '{@item Spear|XPHB}',
+  summonedBy: '{@spell Summon Beast|XPHB}',
 };
+const classification = { habitat: ['forest', 'planar, feywild'], treasure: ['implements'] };
 const without = (...stats: Array<keyof typeof printed>) =>
   Object.fromEntries(Object.entries(printed).filter(([stat]) => !(stats as string[]).includes(stat)));
 
@@ -52,6 +60,59 @@ test('an import stores the printed lines beside unchanged numbers, and repeats w
   // Upstream prints a plain number now: the old line goes with it.
   expect(await run({}, { ...spirit, ac: [13] })).toMatchObject({ status: 'updated', entityId: id });
   expect((await read(id)).printedDetails).toEqual(without('ac'));
+});
+
+test('a creature imported before gear and summoner were references gets them once, and saves them back as they were', async () => {
+  const { read, put, run, imported } = await setup();
+  const id = await imported();
+  await dnd5ePool.execute(`UPDATE entities SET
+    printed_details = JSON_REMOVE(JSON_SET(printed_details, '$.gear', 'Spear'), '$.summonedBy'),
+    official = JSON_REMOVE(JSON_SET(official, '$.printedDetails.gear', 'Spear'), '$.printedDetails.summonedBy') WHERE id = ?`, [id]);
+  expect((await read(id)).printedDetails).toEqual({ ...without('summonedBy'), gear: 'Spear' });
+  expect(await run()).toMatchObject({ status: 'updated' });
+  expect(await run()).toMatchObject({ status: 'unchanged' });
+
+  const sheet = await read(id);
+  expect(sheet.printedDetails).toEqual(printed);
+  expect(await put(id, sheet)).toMatchObject({ printedDetails: printed, classification });
+});
+
+test('habitat and treasure read with the stat block, change with no write, and stay with the original', async () => {
+  const { http, gm, send, read, put, imported } = await setup();
+  const player = await createPlayer();
+  const campaign = await createCampaign(gm.user, { members: [player.user] });
+  const id = await imported();
+  expect((await put(id, { ac: 14, classification: { habitat: ['desert'] } })).classification).toEqual(classification);
+  const copy = (await send('post', `/${id}/duplicate`).expect(201)).body as CreateEntityResponse;
+  expect(await read(copy.entity.templateId)).not.toHaveProperty('classification');
+
+  const page = (await asToken(http.get(`${path}/${id}?campaignId=${campaign.id}`), player.token).expect(200)).body as { entity: DnD5eEntityDetails };
+  expect(page.entity.classification).toEqual(classification);
+  // What a player's encounter reads says nothing of them.
+  const batch = (await asToken(http.post(`${path}/batch`), player.token).send({ entityIds: [id] }).expect(200)).body as { entities: DnD5eEntityDetails[] };
+  expect(batch.entities).toEqual([expect.objectContaining({ templateId: id, ac: 14 })]);
+  expect(batch.entities[0]).not.toHaveProperty('classification');
+});
+
+test('renaming an item or a spell repairs the gear and the summoner that name it, and the item knows its creature', async () => {
+  const { send, campaign, createItem, itemInput, createEntity } = await createCompendium();
+  const spell = {
+    name: 'Call Moss', source: 'homebrew', level: 2, school: 'conjuration', ritual: false, concentration: false, range: '90 feet',
+    castingTime: '1 action', castingUnit: 'action', components: { v: true, s: true, m: false }, materialConsumed: false, duration: '1 hour',
+    description: 'Moss comes.', classes: [], damageTypes: [], saves: [], conditions: [], aliases: [],
+  };
+  const net = await createItem('Moss Net');
+  const call = ((await send('post', '/spells', { ...spell, placement: { campaignIds: null, hidden: false } }).expect(201)).body as { spell: Spell }).spell;
+  const { templateId } = await createEntity('Moss Spirit', { printedDetails: {
+    ac: '12 (Moss Net)', gear: '{@item Moss Net|homebrew|Moss Nets} (2), {@item Spear|XPHB}', summonedBy: '{@spell Call Moss|homebrew}',
+  } });
+  expect((await send('get', `/items/${net.id}/usage?campaignId=${campaign.id}`).expect(200)).body).toMatchObject({ entities: [{ id: templateId }] });
+
+  expect((await send('put', `/items/${net.id}`, itemInput('Moss Web')).expect(200)).body).toMatchObject({ renamed: { entities: 1, total: 1 } });
+  expect((await send('put', `/spells/${call.id}`, { ...spell, name: 'Beckon Moss' }).expect(200)).body).toMatchObject({ renamed: { entities: 1, total: 1 } });
+  expect(((await send('get', `/entities/${templateId}`).expect(200)).body as { entity: DnD5eEntityDetails }).entity.printedDetails).toEqual({
+    ac: '12 (Moss Net)', gear: '{@item Moss Web|homebrew|Moss Nets} (2), {@item Spear|XPHB}', summonedBy: '{@spell Beckon Moss|homebrew}',
+  });
 });
 
 test.each([

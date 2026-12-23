@@ -152,6 +152,20 @@ async function getEntitySummaries<T extends SystemType>(
   }
 }
 
+/** Entities with these names in the read's campaign, hidden ones included; player characters never. */
+async function getAvailableEntitiesByName<T extends SystemType>(
+  system: T,
+  campaignId: number | null,
+  names: string[]
+): Promise<EntitySummaryDB<T>[]> {
+  switch (system) {
+    case "dnd5e":
+      return (await dnd5eModel.getAvailableEntitiesByName(campaignId, names)) as EntitySummaryDB<T>[];
+    default:
+      throw new ValidationError(`Unsupported system: ${String(system)}`);
+  }
+}
+
 async function getBrowsableEntityById<T extends SystemType>(
   system: T,
   viewer: EntityViewer,
@@ -308,6 +322,7 @@ export default {
   getEntityById,
   getEntitiesByIds,
   getEntitySummaries,
+  getAvailableEntitiesByName,
   getBrowsableEntityById,
   getEntitySummaryById,
   getPartyCharacterSummaries,

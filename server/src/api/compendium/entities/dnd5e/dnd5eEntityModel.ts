@@ -74,6 +74,8 @@ const ENTITY_SELECT = `
     e.passive_perception, e.languages,
     e.legendary_action_count, e.legendary_header,
     ${PROVENANCE_SELECT},
+    (SELECT JSON_ARRAYAGG(JSON_OBJECT('type', t.tag_type, 'tag', t.tag)) FROM dnd5e.entity_tags t
+      WHERE t.entity_id = e.id AND t.tag_type IN ('environment', 'treasure', 'group')) AS classification_tags,
     c.controller_revision, ${CONTROLLER_IDS_SELECT} AS controller_user_ids
   FROM core.entities c
   JOIN dnd5e.entities e ON c.id = e.id`;
@@ -582,6 +584,20 @@ async function getEntitySummaries(viewer: EntityViewer): Promise<DnD5eEntitySumm
   return rows.map(mapScopedSummary);
 }
 
+/**
+ * Entities with these names that the read's campaign has, player characters aside. For a player too it
+ * includes the hidden ones, each with its state (`scope`): the caller must not pass those on.
+ */
+async function getAvailableEntitiesByName(campaignId: number | null, names: string[]): Promise<DnD5eEntitySummaryDB[]> {
+  if (names.length === 0) return [];
+  const [rows] = await dnd5ePool.query<RowDataPacket[]>(
+    `${SCOPED_SUMMARY_SELECT}
+     WHERE c.name IN (?) AND e.role <> 'pc' AND e.deleted_at IS NULL AND ${entityVisibleTo({ isGm: true, campaignId })}`,
+    [campaignId, names]
+  );
+  return rows.map(mapScopedSummary);
+}
+
 /** One summary as the viewer browses it, or null when it is not available to them there. */
 async function getEntitySummaryById(
   viewer: EntityViewer,
@@ -708,6 +724,7 @@ export default {
   getEntitySummaries,
   getBrowsableEntityById,
   getEntitySummaryById,
+  getAvailableEntitiesByName,
   getVisibleEntityIds,
   getPartyCharacterSummaries,
   getPartyCharacterById,

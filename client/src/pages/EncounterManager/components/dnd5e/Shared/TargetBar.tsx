@@ -21,7 +21,7 @@ export function TargetToggle({ targets, member, tile }: { targets: CombatTargets
     <button type="button" className={styles.toggle} role="checkbox" aria-checked={checked}
       data-visible={!!targets.draft || targets.selected.length > 0 || undefined}
       aria-label={`${targets.draft ? "Target" : "Select"}${tile ? " tile" : ""} ${board && !board.viewer.isGm ? member.displayName || member.name : targetName(member)}`}
-      disabled={targets.draft?.pending}
+      disabled={targets.draft?.pending || !targets.allows(member.instanceId)}
       onClick={event => targets.toggle(member.instanceId, event.shiftKey)}>
       {checked ? "✓" : "○"}
     </button>
@@ -41,9 +41,9 @@ export function draftKind(draft: CombatTargets["draft"]) {
 }
 
 /** "Damage · 3 targets", or the one it is for. Whoever left the board no longer counts. */
-function draftName({ action, ids, effect }: NonNullable<CombatTargets["draft"]>, members: DnD5eEntity[]) {
+function draftName({ action, ids, effect, link }: NonNullable<CombatTargets["draft"]>, members: DnD5eEntity[]) {
   const left = members.filter(member => ids.includes(member.instanceId));
-  const name = pickedName(effect);
+  const name = link?.name ?? pickedName(effect);
   return `${draftTitles[action]}${name ? ` · ${name}` : ""} · ${left.length === 1 ? targetName(left[0]) : targetCount(left.length)}`;
 }
 
@@ -58,6 +58,13 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
   const editor = useRef<HTMLDivElement>(null);
   const { nomination, held } = targets;
   const effect = draft?.action === "effect" ? board?.editor : undefined;
+  /** A hit begun from an effect goes back to it, with the effect's menu open, and one reopened from Activity goes back there. */
+  const cancel = () => {
+    if (draft?.reopened) return targets.abandon();
+    const link = draft?.link;
+    targets.cancel();
+    if (link?.origin) board?.manage(link.origin.instanceId, link.origin.trigger, link.origin.first, link.applicationId);
+  };
   const dismiss = () => targets.dismiss(effect);
   useLayoutEffect(() => {
     if (!targets.gm || !running) return;
@@ -74,7 +81,8 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
         !event.target.closest('[data-roster-member], [data-turn-group], [data-encounter-lifecycle], [data-board-hold], [role="dialog"], dialog')) {
         event.preventDefault();
         event.stopPropagation();
-        dismiss();
+        // The second press of a double-click was for the control that opened this draft.
+        if (event.detail < 2) dismiss();
       }
     }
     document.addEventListener("click", capture, true);
@@ -85,13 +93,13 @@ export function TargetBar({ targets, running }: { targets: CombatTargets; runnin
     onClick={() => targets.dismiss(effect, true)}>Set aside</button>;
   const form = board && draft?.action === "effect" ? <StatusPicker key={draft.opening} board={board} targets={targets} aside={setAside} />
     : !draft || !gm || draft.action === "effect" ? null
-    : isHpAction(draft.action) ? <HpEditor key={draft.opening} targets={targets} action={draft.action} aside={setAside} />
+    : isHpAction(draft.action) ? <HpEditor key={draft.opening} targets={targets} action={draft.action} aside={setAside} cancel={cancel} />
     : <RosterEditor targets={targets} action={draft.action} />;
   const overlay = <div className={styles.overlay} ref={editor} onKeyDown={event => {
     preventRepeatedEnter(event);
     if (event.key === "Escape") {
       event.stopPropagation();
-      if (!event.repeat) dismiss();
+      if (!event.repeat) (draft?.link && !draft.dirty && !draft.failed && !draft.pending ? cancel : dismiss)();
     }
   }}>
     {form}

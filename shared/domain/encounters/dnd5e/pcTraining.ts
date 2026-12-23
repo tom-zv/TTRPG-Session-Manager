@@ -1,5 +1,6 @@
 import type { PcCatalogChoice, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcInventoryRow, PcSkill } from "shared/DTO/pcSheets/types.js";
+import { pcItemPickToolExpertise } from "./pcItemPicks.js";
 import { PC_LIMITS, PC_SKILL_ABILITIES, pcEffectMark } from "./pcSheet.js";
 import { pcEffectOwners } from "./pcVitals.js";
 import { ABILITY_KEYS } from "./playerCharacter.js";
@@ -134,10 +135,10 @@ export function pcHoldsTraining(build: PcBuild, category: PcTrainingCategory, ke
 
 /**
  * The tools of the character's list a check doubles Proficiency Bonus for: the ones raised by name, or every one of them
- * while a held owner says so (`effect.toolExpertise`).
+ * while a held owner (`effect.toolExpertise`) or a carried item's rune says so.
  */
-export function pcExpertTools(build: PcBuild): Set<string> {
-  const all = pcEffectOwners(build).some(({ origin }) => origin.applied?.includes(pcEffectMark("toolExpertise", "all")));
+export function pcExpertTools(build: PcBuild, rows: readonly PcInventoryRow[]): Set<string> {
+  const all = pcItemPickToolExpertise(build, rows) || pcEffectOwners(build).some(({ origin }) => origin.applied?.includes(pcEffectMark("toolExpertise", "all")));
   const raised = new Set(build.toolExpertise?.map(name => pcTrainingIdentity("tool", name)));
   return new Set(build.training.tools.filter(name => all || raised.has(pcTrainingIdentity("tool", name))));
 }

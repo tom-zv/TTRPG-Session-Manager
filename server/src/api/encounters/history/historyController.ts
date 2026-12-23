@@ -20,20 +20,29 @@ function uuid(value: unknown): string {
 
 async function getHistory(req: Request, res: Response, next: NextFunction) {
   try {
-    const { limit, runId, beforeVersion } = req.query;
+    const { limit, runId, beforeVersion, undone } = req.query;
     const size = limit === undefined ? 30 : parseId(limit, "page size");
     if (size > 100) throw new ValidationError("Page size exceeds 100");
     const cursor = runId === undefined && beforeVersion === undefined ? undefined : {
       runId: uuid(runId), beforeVersion: parseId(beforeVersion, "history version"),
     };
-    res.json(await historyService.getHistory(scope(req), size, cursor));
+    if (undone !== undefined && undone !== "hide" && undone !== "show") throw new ValidationError("Invalid undone filter");
+    res.json(await historyService.getHistory(scope(req), size, cursor, undone));
   } catch (error) { next(error); }
 }
 
-async function previewRewind(req: Request, res: Response, next: NextFunction) {
+async function previewGroup(req: Request, res: Response, next: NextFunction) {
   try {
-    res.json(await historyService.previewRewind(scope(req), uuid(req.params.operationId)));
+    const { kind = "rewind" } = req.query;
+    if (kind !== "rewind" && kind !== "redo") throw new ValidationError("Invalid correction");
+    res.json(await historyService.previewGroup(scope(req), uuid(req.params.operationId), kind));
   } catch (error) { next(error); }
 }
 
-export default { getHistory, previewRewind };
+async function getAction(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await historyService.getAction(scope(req), uuid(req.params.operationId)));
+  } catch (error) { next(error); }
+}
+
+export default { getHistory, previewGroup, getAction };

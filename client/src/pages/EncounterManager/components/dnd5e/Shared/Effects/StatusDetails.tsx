@@ -18,9 +18,10 @@ import { NO_ANSWER_NOTICE } from "../../../../hooks/useGenericLiveEncounter.js";
 import { useBoardHeld } from "../BoardHold.js";
 import { CreatureMark } from "../DnD5eEntityRow/CreatureMark.js";
 import {
-  causeGroups, clockOf, clockText, describe, effectKey, endingOf, isActive, needsConsent, references, remainingCauses, savesText,
-  shownRecipients, sourceName, type Cause, type CauseGroup,
+  causeGroups, clockOf, clockText, damageTurns, describe, effectKey, endingOf, isActive, isPlainCondition, needsConsent, references, remainingCauses, savesText,
+  shownRecipients, sourceName, turnText, type Cause, type CauseGroup, type DamageTurn,
 } from "./causes.js";
+import { DueTag, EffectDamage } from "./EffectDamage.js";
 import { titleCase } from "./effectText.js";
 import { saveTexts, type SaveText } from "../../LiveEncounter/Console/saveRows.js";
 import { TrackingForm } from "./TrackingForm.js";
@@ -36,6 +37,8 @@ type DetailsProps = {
   board: Board; member: DnD5eEntity; close: () => void;
   /** The condition or effect that was pressed. */
   first?: string;
+  /** The effect whose overflow is open from the start. */
+  app?: number;
   /** Where the keyboard begins: the condition that is shown. */
   start?: RefObject<HTMLElement | null>;
 };
@@ -46,6 +49,7 @@ type Layer =
   | { kind: "panel"; app: number; part: "targets" | "more" }
   | { kind: "form"; app: number; recipient?: number }
   | { kind: "confirm"; app: number; recipient?: number }
+  | { kind: "confirm"; app: number; due: number }
   | { kind: "confirm"; concentration: true };
 
 /** Everything here acts at once, so nothing is offered while the board waits for a newer one. */
@@ -116,12 +120,14 @@ function rights(board: Board, app: EffectApplication, may: boolean) {
 /** The effects this panel showed at the last review that now show something else or are gone. */
 function changedEffects(board: Board, instanceId: number, before?: EffectsState) {
   const { viewer, members, effects } = board;
+  // When damage is due is the GM's own note.
+  const rules = ({ damageTiming, ...rest }: EffectSnapshot) => viewer.isGm ? { ...rest, damageTiming } : rest;
   const seen = (id: unknown) => viewer.isGm || members.some(m => m.instanceId === id);
   const shown = (app: EffectApplication) => app.recipients.some(r => r.instanceId === instanceId
     || (app.source === instanceId && seen(r.instanceId))) || (viewer.isGm && references(app, instanceId));
   // Compare only what the viewer is shown, so a change to a creature they cannot see is not announced.
   const content = ({ source, snapshot, clock, recipients }: EffectApplication) => hashKey([JSON.parse(JSON.stringify(
-    { source, snapshot, clock, recipients: recipients.filter(r => seen(r.instanceId)) },
+    { source, snapshot: rules(snapshot), clock, recipients: recipients.filter(r => seen(r.instanceId)) },
     (key, value: unknown) => (key === "source" || key === "instanceId") && typeof value === "number" && !seen(value) ? null : value))]);
   const label = (app: EffectApplication) => shownEffectName(viewer, members, app);
   const changed: string[] = [];
@@ -152,7 +158,7 @@ function BoardChanged({ changed, ended, proceed }: ReturnType<typeof changedEffe
 const GroupIcon = ({ group, size }: { group: Pick<CauseGroup, "condition" | "glyph" | "tint">; size: number }) =>
   group.condition ? <ConditionIcon code={group.condition} size={size} tone="ivory" decorative /> : <EffectIcon glyph={group.glyph} tint={group.tint} />;
 
-export function StatusDetails({ board: current, member, first, start, close }: DetailsProps) {
+export function StatusDetails({ board: current, member, first, app: opened, start, close }: DetailsProps) {
   // While the board is read again nobody may act. A draft waits on the last one, and nothing is sent from it.
   const [kept, setKept] = useState(current.targets);
   if (current.targets && current.targets.version !== kept?.version) setKept(current.targets);
@@ -171,7 +177,7 @@ export function StatusDetails({ board: current, member, first, start, close }: D
   const [done, setDone] = useState<Said & { command?: ApplicationIntent }>();
   const groups = causeGroups(board, instanceId);
   const [picked, setPicked] = useState(() => first ?? groups[0]?.key);
-  const [stack, setLayers] = useState<Layer[]>([]);
+  const [stack, setLayers] = useState<Layer[]>(opened === undefined ? [] : [{ kind: "panel", app: opened, part: "more" }]);
 
   const writable = targets?.actions && targets.phase !== "ended";
   const targetable = !!writable && targets.members.some(m => m.instanceId === instanceId);
@@ -182,8 +188,14 @@ export function StatusDetails({ board: current, member, first, start, close }: D
   const mayEnd = manual || effects?.applications.some(app => app.source === instanceId && app.recipients.some(r => linked(app, r))
     && (viewer.isGm || app.recipients.every(r => targets?.members.some(m => m.instanceId === r.instanceId))));
   // A step belongs to an effect. It goes when the effect, its recipient or the right to change it goes.
+  const damaging = viewer.isGm && !!writable && targets.phase === "running";
+  const turnOf = (id: number, due: number) => {
+    const app = application(id);
+    return app && damageTurns(board, app).find(turn => turn.due.id === due && turn.open.length > 0);
+  };
   const stands = (layer: Layer) => {
     if ("concentration" in layer) return targetable && !!mayEnd;
+    if ("due" in layer) return damaging && !!turnOf(layer.app, layer.due);
     const app = application(layer.app);
     if (!app || layer.kind === "panel") return !!app;
     const { editable, removable, whole } = rights(board, app, may(app));
@@ -196,11 +208,11 @@ export function StatusDetails({ board: current, member, first, start, close }: D
     setLayers(layers);
     // The board took away what a draft or a question was about. One's own send does so too, and says what it did.
     const lost = stack.find((layer): layer is Exclude<Layer, { kind: "panel" }> => layer.kind !== "panel" && !layers.includes(layer));
-    if (lost && status !== "sending") {
+    if (lost && status !== "sending" && status !== "unconfirmed") {
       const old = "app" in lost && reviewed.effects?.applications.find(({ id }) => id === lost.app);
       const name = old && shownEffectName(viewer, members, old), now = "app" in lost && application(lost.app);
-      const why = name && !now ? `${name} is no longer here`
-        : name && now && lost.recipient !== undefined && !now.recipients.some(({ id }) => id === lost.recipient) ? `${name} is no longer on that target`
+      const why = "due" in lost && now ? "That hit is no longer due" : name && !now ? `${name} is no longer here`
+        : name && now && "recipient" in lost && lost.recipient !== undefined && !now.recipients.some(({ id }) => id === lost.recipient) ? `${name} is no longer on that target`
           : "concentration" in lost && targetable ? `${who} is no longer concentrating` : "You can no longer change this";
       setDone({ text: `${why}, so what you had open was closed.` });
     }
@@ -293,7 +305,8 @@ export function StatusDetails({ board: current, member, first, start, close }: D
     && shownEffectName(viewer, members, other) === shownEffectName(viewer, members, app) && sourceName(board, other) === sourceName(board, app));
 
   const confirming = (layer: Extract<Layer, { kind: "confirm" }>, app?: EffectApplication): ReactNode => {
-    const recipient = app && "app" in layer ? app.recipients.find(({ id }) => id === layer.recipient) : undefined;
+    if (app && "due" in layer) return skipping(app, turnOf(app.id, layer.due)!);
+    const recipient = app && "recipient" in layer ? app.recipients.find(({ id }) => id === layer.recipient) : undefined;
     const command: ApplicationIntent = app ? { type: "remove", applicationId: app.id, revision: app.revision, ...(recipient && { recipientId: recipient.id }) }
       : { type: "endConcentration", instanceId };
     const ending = endingOf(board, command);
@@ -307,6 +320,15 @@ export function StatusDetails({ board: current, member, first, start, close }: D
       {others.map(({ id, name: other, from }) => <p key={id}>{app ? "Also ends " : "Ends "}{other} on {from.join(", ")}.</p>)}
       {!!ending?.released.length && app && <p>Ends {ending.released.join("’s and ")}’s concentration.</p>}
       {!ending && <p role="alert">This cannot be ended on the current board.</p>}
+    </Confirm>;
+  };
+  /** The question before a turn is settled without a hit. */
+  const skipping = (app: EffectApplication, { due, open: owed }: DamageTurn) => {
+    const names = owed.map(r => describe(board, r.instanceId)).join(" and ");
+    return <Confirm title="No damage this time?" label="Record no damage" ends={false} disabled={busy} cancel={() => shut("confirm")} confirm={() => send(
+      { type: "noDamage", dueId: due.id, recipientIds: owed.map(({ id }) => id) }, { text: `No damage recorded for ${names} · ${turnText(board, due)}.` })}>
+      <p>{shownEffectName(viewer, members, app)} · {turnText(board, due)}</p><p><b>{names}</b></p>
+      <p>Clears this reminder for the remaining targets. HP and statistics stay unchanged.</p>
     </Confirm>;
   };
   /** The conditions an effect gives this combatant now. */
@@ -341,6 +363,7 @@ export function StatusDetails({ board: current, member, first, start, close }: D
           <b>{name}</b><small>from {sourceName(board, app)}</small>
         </div>
         <div className={styles.info}>{stopped ? `No longer gives ${stopped} here` : clockText(board, app, recipient, effect)}
+          {damaging && part !== "more" && damageTurns(board, app).some(({ open: owed }) => owed.length) && <> <DueTag /></>}
           {last && <span className={styles.dot} role="img" aria-label="Last round" title="Last round" />}
           {(recipient ? linked(app, recipient) : app.recipients.some(r => linked(app, r))) && " · Concentration"}</div>
         {saves.length > 0 && <div className={styles.info}>{saves.join(" · ")}</div>}
@@ -369,6 +392,12 @@ export function StatusDetails({ board: current, member, first, start, close }: D
       </div>}
       {part === "more" && <div className={styles.details}>
         <Rules board={board} app={app} recipient={recipient} effect={effect} />
+        {damaging && !isPlainCondition(app) && <EffectDamage board={board} app={app} skip={turn => open({ kind: "confirm", app: app.id, due: turn.due.id })}
+          begin={(link, when) => {
+            // The hit is entered on the board, so the view makes way for it.
+            if (board.managing && board.hit({ ...link, name: shownEffectName(viewer, members, app) + (twin(app, among) ? ` · #${app.id}` : ""), when,
+              origin: { instanceId, first: shown?.key, trigger: board.managing.trigger } })) close();
+          }} />}
         <div className={styles.line}>
           {/* Restart stays where it is, so the second half of a double-click would send it again. */}
           {whole && editButton(undefined, "Edit tracking")}
@@ -466,7 +495,13 @@ export function StatusDetails({ board: current, member, first, start, close }: D
       </>}
       <div className={styles.note} data-updated={!!done || undefined}>
         <span role="status">{undo?.undone ? "Undone. The previous state is back." : done ? [done.text, ...still ?? []].join(" ") : hint}</span>
-        {undo?.run && <Act className={styles.link} onClick={undo.run}>Undo</Act>}
+        {undo?.run && <Act className={styles.link} onClick={event => {
+          // It goes with the effect's return. Whoever has the keyboard on it keeps it in here.
+          if (event.currentTarget === document.activeElement) root.current?.focus();
+          undo.run!();
+          // The review opens in Activity, behind this.
+          if (undo.review) close();
+        }}>{undo.review ? "Review undo" : "Undo"}</Act>}
       </div>
       {linksHere && <p className={styles.warning}>Before removing this combatant, reassign the source or turn, switch to manual tracking or end the effect.</p>}
       {(manual || mayEnd || onOthers.length > 0) && <section className={styles.side} data-section="effect:Concentrating|Concentrating">
@@ -504,26 +539,26 @@ function Rules({ board, app, recipient, effect }: { board: Board; app: EffectApp
 }
 
 /** The question before an end that reaches others. It reads the board shown, so it always names what would end now. */
-function Confirm({ title, label, disabled, cancel, confirm, children }: {
-  title: string; label: string; disabled: boolean; cancel: () => void; confirm: () => void; children: ReactNode;
+function Confirm({ title, label, ends = true, disabled, cancel, confirm, children }: {
+  title: string; label: string; ends?: boolean; disabled: boolean; cancel: () => void; confirm: () => void; children: ReactNode;
 }) {
   const keep = useRef<HTMLButtonElement>(null);
   const from = useRef(typeof document === "undefined" ? null : document.activeElement);
-  useEffect(() => {
-    const opener = from.current;
+  const group = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const opener = from.current, asked = group.current;
     keep.current?.focus();
     keep.current?.scrollIntoView?.({ block: "nearest" });
+    // Before the question is taken out, or the keyboard would be on nothing and the effect's first control would take it.
     return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) setTimeout(() => {
-        if (document.activeElement === document.body) opener.focus({ preventScroll: true });
-      }, 0);
+      if (opener instanceof HTMLElement && asked?.contains(document.activeElement)) opener.focus({ preventScroll: true });
     };
   }, []);
-  return <div className={styles.details} role="group" aria-label={title}>
+  return <div ref={group} className={styles.details} role="group" aria-label={title}>
     <b className={styles.amber}>{title}</b>
     {children}
     <div className={styles.line}>
-      <Act className={`${styles.secondary} ${styles.red}`} disabled={disabled} onClick={event => { if (event.detail < 2) confirm(); }}>{label}</Act>
+      <Act className={ends ? `${styles.secondary} ${styles.red}` : styles.primary} disabled={disabled} onClick={event => { if (event.detail < 2) confirm(); }}>{label}</Act>
       <button type="button" ref={keep} onClick={cancel}>Cancel</button>
     </div>
   </div>;

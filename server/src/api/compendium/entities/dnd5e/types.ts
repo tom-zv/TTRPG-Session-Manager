@@ -99,6 +99,8 @@ export interface DnD5eEntityDB extends CoreEntityDB {
   // Provenance (ENTITY_SELECT). `source` is writable; the rest is written by the importer and the server.
   source: string;
   page?: number | null;
+  /** Habitat, treasure and group, written by the importer. */
+  classification_tags?: Array<{ type: "environment" | "treasure" | "group"; tag: string }> | null;
   imported: number | boolean;
   locally_edited: number | boolean;
   import_revision?: string | null;
@@ -107,7 +109,7 @@ export interface DnD5eEntityDB extends CoreEntityDB {
 }
 
 /** Selected by every entity and summary read; never taken from a request body. */
-export type ProvenanceColumn = "source" | "page" | "imported" | "locally_edited" | "import_revision" | "deleted_at" | "derived_from_id";
+export type ProvenanceColumn = "source" | "page" | "classification_tags" | "imported" | "locally_edited" | "import_revision" | "deleted_at" | "derived_from_id";
 
 type NullableWriteColumn =
   | "image_url" | "creature_type" | "type_tags" | "cr" | "hp_formula" | "printed_details" | "speeds" | "saves" | "skills"

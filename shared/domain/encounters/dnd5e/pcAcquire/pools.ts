@@ -1,6 +1,6 @@
 import type { PcCatalogOptionDetail, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcOrigin, PcPoolDefinition, PcPoolId, PcPoolSharer } from "shared/DTO/pcSheets/types.js";
-import { pcSpellResourcePool } from "../pcSpellGrants.js";
+import { paysFor, pcSpellResourcePool } from "../pcSpellGrants.js";
 import { hasArcaneRecovery, poolClasses, poolClassUses } from "../pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
 import { CONSUMES, PC_AWARD_MARK, PC_SUBCLASS_MARK, pcWithOptionMarks, UNLINKED } from "./marks.js";
@@ -108,6 +108,9 @@ const SHARED_DICE: ReadonlySet<string> = new Set(["superiority-dice", "psionic-e
  * provides them only on a class of exactly that subclass. Superiority Dice follow the class across copies (D1).
  */
 const SUBCLASS_DICE: ReadonlySet<string> = new Set(["psionic-energy-dice"]);
+
+/** The one superiority die Martial Adept and Superior Technique give, under their own keys. */
+export const PC_FEAT_DICE: ReadonlySet<string> = new Set(["martial-adept-die", "superior-technique-die"]);
 
 export function pcWithFeatureMarks(origin: PcOrigin, detail: PcCatalogOptionDetail): PcOrigin {
   const source = pcWithOptionMarks(origin, detail);
@@ -258,8 +261,13 @@ export function pcCostPools(build: PcBuild, feature: PcFeature): Map<PcPoolId, s
     }
     if (entry && !fitsSubclass(feature, entry, key)) continue;
     // Exactly one candidate within the owner: two providers on one class wait until the player resolves them.
-    const matches = build.pools.filter(pool => pool.resourceKey === key && pool.source.catalogId !== undefined
+    let matches = build.pools.filter(pool => paysFor(pool.resourceKey, key) && pool.source.catalogId !== undefined
       && (entry ? ownedByClass(build, entry, pool, feature.id) : species === pool.source.catalogId));
+    // A maneuver learned from a feat, with no Superiority Dice to reach, spends the die that feat gives.
+    if (!matches.length && key === "superiority-dice") {
+      const parent = build.features.find(candidate => `feature:${candidate.id}` === feature.from?.ref);
+      matches = build.pools.filter(pool => PC_FEAT_DICE.has(pool.resourceKey ?? "") && parent?.poolIds?.includes(pool.id));
+    }
     if (matches.length === 1) ids.set(matches[0].id, key);
   }
   return ids;

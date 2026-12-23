@@ -3,7 +3,7 @@ import { getDamageRules } from "src/api/compendium/entities/dnd5e/dnd5eEntityMod
 import { readRowsWithRulesByEntity } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import type { DamageModifierDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { PcSheetViewer } from "src/api/pcSheets/pcSheetAccess.js";
-import { hasSheetScope } from "src/api/pcSheets/pcSheetModel.js";
+import { hasSheetScope, readPcBuilds } from "src/api/pcSheets/pcSheetModel.js";
 import { damageDefenses, type RecipientDefenses } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { isInPlay } from "shared/domain/encounters/dnd5e/view.js";
@@ -43,9 +43,11 @@ export async function readDamageDefenses(
   // Read together, so a catalog change during the hit reaches every character who carries the item or none.
   const pcs = [...stored].flatMap(([id, { role }]) => (role === "pc" ? [id] : []));
   const gear = await readRowsWithRulesByEntity(db, pcs, { isGm: true, campaignId: viewer.campaignId });
+  // An infusion or rune on an item is in the build.
+  const builds = await readPcBuilds(db, pcs);
   const defenses = new Map([...stored].map(([id, rules]) => [id, damageDefenses({
     resistances: toDomain(rules.resistances), immunities: toDomain(rules.immunities), vulnerabilities: toDomain(rules.vulnerabilities),
-  }, gear.get(id) ?? [])]));
+  }, gear.get(id) ?? [], builds.get(id))]));
 
   return targetIds.map(targetId => {
     const templateId = templateOf(targetId);

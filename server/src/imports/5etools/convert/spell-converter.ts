@@ -3,7 +3,7 @@ import type { SpellCastingUnit, SpellSchool } from "shared/domain/dnd5e/spell.js
 import { SPELL_CASTING_UNITS } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, fitField, isRecord, unique } from "./primitives.js";
 import { replaceReferenceTags, type Replacements } from "./replacements.js";
-import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type RenderOptions } from "./text-renderer.js";
+import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type RenderOptions, type TextLinks } from "./text-renderer.js";
 
 export type FiveEToolsSpell = Record<string, unknown>;
 
@@ -160,8 +160,8 @@ export function transform5eToolsSpell(
     material_cost_cp: components.costCp ?? null,
     material_consumed: components.consumed,
     duration: fitField(normalizeDuration(durations, warnings), 64, "duration", warnings),
-    description: moved([components.royalty ? ROYALTY : "", renderSpellEntries(spell.entries, warnings)].filter(Boolean).join("\n\n")),
-    higher_levels: moved(renderHigherLevels(spell.entriesHigherLevel, warnings)) || null,
+    description: moved([components.royalty ? ROYALTY : "", renderSpellEntries(spell.entries, warnings, replacements)].filter(Boolean).join("\n\n")),
+    higher_levels: moved(renderHigherLevels(spell.entriesHigherLevel, warnings, replacements)) || null,
   };
 
   return { spell: row, tags: buildSpellTags(spell, row, classLookup, warnings), warnings };
@@ -304,14 +304,14 @@ function pluralize(unit: string, amount: number): string {
 
 
 // 5etools entries -> rich text blocks, as `renderEntryBlocks` writes them.
-export function renderSpellEntries(value: unknown, warnings: string[]): string {
-  return renderEntryBlocks(value, { text: SPELL_TEXT_OPTIONS, label: LABEL_TEXT_OPTIONS, warnings, complete: true, keepListLead: true });
+export function renderSpellEntries(value: unknown, warnings: string[], links?: TextLinks): string {
+  return renderEntryBlocks(value, { text: { ...SPELL_TEXT_OPTIONS, links }, label: LABEL_TEXT_OPTIONS, warnings, complete: true, keepListLead: true });
 }
 
 // The heading ("Using a Higher-Level Spell Slot" / "Cantrip Upgrade") is dropped; the display supplies it by level.
-function renderHigherLevels(value: unknown, warnings: string[]): string {
+function renderHigherLevels(value: unknown, warnings: string[], links?: TextLinks): string {
   return asArray(value)
-    .map(entry => isRecord(entry) && entry.entries !== undefined ? renderSpellEntries(entry.entries, warnings) : renderSpellEntries([entry], warnings))
+    .map(entry => isRecord(entry) && entry.entries !== undefined ? renderSpellEntries(entry.entries, warnings, links) : renderSpellEntries([entry], warnings, links))
     .filter(Boolean)
     .join("\n\n");
 }

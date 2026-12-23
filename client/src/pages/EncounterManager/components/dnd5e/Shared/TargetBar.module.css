@@ -601,6 +601,63 @@
   color: #aec1d4;
 }
 
+.hp .reopened {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: #b5c5da;
+}
+
+.hp .gold {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  color: #f0cd94;
+}
+
+/* The credit the GM corrected before, from the study 08-corrections. */
+.hp .creditNote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+  padding: 9px 15px;
+  border: 1px solid #385674;
+  border-radius: 6px;
+  background: #203852;
+  color: #c2e3ff;
+  font-size: var(--fs-sm);
+}
+
+.hp .creditNote button {
+  flex: none;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid #567697;
+  border-radius: 6px;
+  background: transparent;
+  color: #d3e9ff;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.hp .done,
+.hp .recorded {
+  margin-bottom: 8px;
+  font-size: var(--fs-sm);
+  color: #91dfc4;
+}
+
+.hp .recorded {
+  padding: 10px 12px;
+  border-left: 2px solid #91dfc4;
+  border-radius: 3px;
+  background: #1c3837;
+}
+
+.result {
+  padding-bottom: 15px;
+}
+
 .hp .amount {
   display: block;
   margin-top: 8px;

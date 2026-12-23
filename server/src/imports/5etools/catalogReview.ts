@@ -4,6 +4,7 @@ import { catalogIcons } from "shared/domain/encounters/dnd5e/catalogIcons.js";
 import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import type { UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { dnd5eEntityWriteDbToOfficial } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
+import { importedAsWords } from "shared/domain/dnd5e/richText.js";
 import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { EntityProvenanceWrite } from "./5eToolsEntityImportModel.js";
 import { sha256 } from "./fidelity/digest.js";
@@ -34,13 +35,13 @@ export function statBlockHash(block: UpdateEntityRequest): string {
   }));
 }
 
-/** The texts of a stat block that a role may cite. */
+/** The texts of a stat block that a role may cite, as printed: a link the import adds is no other text. */
 export function citations(block: UpdateEntityRequest) {
   return new Set([
-    ...[...(block.actions ?? []), ...(block.traits ?? [])].flatMap(entry => [entry.name, entry.description]),
+    ...[...(block.actions ?? []), ...(block.traits ?? [])].flatMap(entry => [entry.name, importedAsWords(entry.description)]),
     ...Object.entries(block.speeds ?? {}).map(([mode, speed]) => `${mode} ${speed}`),
     ...(block.spellcasting ?? []).flatMap(casting => [
-      ...casting.descriptions,
+      ...casting.descriptions.map(text => importedAsWords(text)),
       ...[...(casting.levels ?? []), ...(casting.frequencyGroups ?? [])].flatMap(group => group.spells.map(spell => spell.name)),
     ]),
   ]);

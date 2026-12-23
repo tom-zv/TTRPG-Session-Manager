@@ -3,7 +3,7 @@ import { bearerHeaders } from "src/api/requestHeaders.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { CatalogPatch } from "shared/domain/encounters/dnd5e/catalog.js";
 import { PREP_KEYS } from "../../encounters/prepApi.js";
-import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import DnD5eEntityApi from '../dnd5eEntityApi.js';
 import type { CreateEntityRequest, UpdateEntityRequest } from 'shared/domain/encounters/dnd5e/entityValidation.js';
 import type { CompendiumCampaigns, CompendiumPlacement, CompendiumVisibilityInput } from 'shared/domain/compendiumScope.js';
@@ -51,6 +51,12 @@ export function useDnD5eEntitySummaries(campaignId: number | null, options?: { e
 // Writes carry the viewer and campaign they were submitted in, so an answer that arrives after a
 // campaign switch lands in the list it belongs to.
 
+/** A write can change which creature a text's mention names, or whether it names one. A first read may predate it, so it starts again. */
+function refreshCreatureLinks(queryClient: QueryClient): void {
+  void queryClient.cancelQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
+  void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
+}
+
 export function useCreateDnD5eEntity() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -62,6 +68,7 @@ export function useCreateDnD5eEntity() {
     onSuccess: (data, { viewer }) => {
       updateTemplateCache(queryClient, data.entity);
       addCreatedSummary(queryClient, viewer, data.summary);
+      refreshCreatureLinks(queryClient);
       refreshUsage(queryClient);
       void refreshSources(queryClient);
     },
@@ -77,6 +84,7 @@ export function useUpdateDnD5eEntity() {
     onSuccess: ({ entity, renamed }) => {
       updateTemplateCache(queryClient, entity);
       refreshUsage(queryClient);
+      refreshCreatureLinks(queryClient);
       void refreshAfterRename(queryClient, renamed);
       void refreshSources(queryClient);
     },
@@ -101,7 +109,7 @@ export function useResetDnD5eEntity() {
       updateTemplateCache(queryClient, entity);
       refreshUsage(queryClient);
       void refreshAfterRename(queryClient, renamed);
-      void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
+      refreshCreatureLinks(queryClient);
       void refreshSources(queryClient);
     },
   });
@@ -119,7 +127,7 @@ export function useDeleteDnD5eEntity() {
       removeTemplateCache(queryClient, id);
       refreshUsage(queryClient);
       void refreshSources(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ENTITY_CATALOG_KEYS.all });
+      refreshCreatureLinks(queryClient);
     },
   });
 }
@@ -139,6 +147,7 @@ function useScopeWrite<Variables extends ScopeWrite>(
       reconcileScopeWrite(queryClient, viewer, id, entity, write.hasOverlap());
       // Creatures that use a record are listed among the entities in the GM's campaign.
       refreshUsage(queryClient);
+      refreshCreatureLinks(queryClient);
     },
     onSettled: (_answer, _error, _variables, write) => write?.finish(),
   });

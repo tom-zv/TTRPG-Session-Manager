@@ -1,4 +1,5 @@
 import { Link, Navigate } from "react-router-dom";
+import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { HeaderArt, HeaderShield } from "./HeaderArt.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { PlayerPreferences } from "./PlayerPreferences.js";
@@ -35,6 +36,7 @@ import { EncounterCampaignId } from "../Shared/DnD5eEntityRow/PartyMemberToggle.
 import styles from "./LiveEncounterView.module.css";
 import linkStyles from "../Shared/SelectionLink.module.css";
 import layoutStyles from "../../shared/EncounterLayout.module.css";
+import { reopeningOn } from "../Shared/Effects/reopening.js";
 import { draftKind, TargetBar } from "../Shared/TargetBar.js";
 import { OpenMySheet, PlayerActions, PublicSummary } from "../Shared/PlayerActions/PlayerActions.js";
 import { PlayerBar, useOutsideLeave, useSecondPress } from "../Shared/PlayerActions/PlayerDraftParts.js";
@@ -264,6 +266,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
       pendingSeen={controller.pendingSeen}
       marks={gmBoard ? { Schedule: <ScheduleMark userId={currentUser.id} encounterId={encounterId} />,
         Notes: <NotesMark userId={currentUser.id} campaignId={campaignId} encounterId={encounterId} /> } : undefined}
+      damageDue={gmBoard && isRunning && !!controller.board?.effects?.dueDamage?.some(({ id, applicationId }) =>
+        linkedDamage(controller.board!.effects, controller.board!, { applicationId, dueId: id })?.open.length)}
       show={found?.place === "reserve" ? { tab: "Reserves", count: found.count } : found?.place === "grave" ? { tab: "Grave", count: found.count } : undefined}
       pendingCount={isRunning ? controller.saves.stored.length + controller.dueReminders.length : 0}
       toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
@@ -302,8 +306,9 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
         Reserves: gmBoard && isRunning && !isHistory && actions && encounter && <Reserves encounter={encounter} disabled={!isWritable}
           apply={(version, command) => actions.roster.apply(version, command)} />,
       }}
-      find={desk.search} undoing={controller.undoing} reviewTurn={handleNextTurn.request} version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
-        ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} />
+      find={desk.search} undoing={controller.undoing} reopening={gmBoard && isRunning && !isHistory ? reopeningOn(effectBoard) : undefined} abandoned={gmBoard ? targets?.abandoned : undefined} reviewTurn={handleNextTurn.request} version={encounter?.version} confirm={isRunning && isWritable && !controller.observer && actions
+        ? preview => actions.history.confirm(preview) : undefined} unanswered={lastSendUnconfirmed} unsent={controller.lastSendUnsent}
+      now={gmBoard && isRunning && encounter ? [`Round ${encounter.currentRound}`, controller.turnLabel && `${controller.turnLabel}’s turn`].filter(Boolean).join(" · ") : undefined} />
   );
   // With several characters the button names where it goes.
   // It counts the characters the player controls, not the sheets they may open, and a lone Grave sheet says so.

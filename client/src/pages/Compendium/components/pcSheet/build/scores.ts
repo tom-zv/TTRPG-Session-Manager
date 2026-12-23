@@ -1,6 +1,6 @@
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcOrigin, PcOriginScores } from "shared/DTO/pcSheets/types.js";
-import { pcCappedPoints } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import type { PcAbility, PcBuild, PcFeatureChoice, PcOrigin, PcOriginScores } from "shared/DTO/pcSheets/types.js";
+import { pcAppliedIncreases } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { PC_POINT_BUY_BUDGET, PC_POINT_BUY_MAX, PC_POINT_BUY_MIN, PC_STANDARD_ARRAY, pointBuyCost } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 
@@ -129,31 +129,13 @@ export const placedScores = (draft: ScoresDraft): Scores | undefined =>
 export const finalScores = (base: Scores, increases: Scores): Scores =>
   mapScores(ability => Math.min(30, Math.max(1, base[ability] + increases[ability])));
 
-const abilityOf = (value: string | undefined): PcAbility | undefined => ABILITY_KEYS.find(key => key === value?.trim().toLowerCase().slice(0, 3));
-
-/** Adds what one origin's `applied` marks stand for, read from its catalog option (unread: nothing). */
-function addMarkedIncreases(increases: Scores, origin: PcOrigin, option: PcCatalogOptionDetail | undefined) {
+/**
+ * Adds what one origin's `applied` marks stand for, by its stored answers' weights and else as its catalog option reads
+ * them (unread: nothing).
+ */
+function addMarkedIncreases(increases: Scores, origin: PcOrigin, answers: readonly PcFeatureChoice[], option: PcCatalogOptionDetail | undefined) {
   if (!option) return;
-  const marks = origin.applied ?? [];
-  for (const mark of marks) {
-    const fixed = /^fixed\.(\w+)$/.exec(mark);
-    if (fixed) {
-      const ability = abilityOf(fixed[1]);
-      if (ability) increases[ability] += pcCappedPoints(marks, ability)
-        ?? (option.metadata.abilityIncreases ?? []).reduce((sum, entry) => abilityOf(entry.ability) === ability ? sum + entry.amount : sum, 0);
-      continue;
-    }
-    const picked = /^choice\.(.+)\.(\w+)$/.exec(mark);
-    const ability = abilityOf(picked?.[2]);
-    const choice = picked ? option.choices.find(entry => entry.key === picked[1]) : undefined;
-    if (!ability || !picked || !choice) continue;
-    if (choice.kind === "ability") increases[ability] += choice.amount ?? 1;
-    else if (choice.kind === "weightedAbility") {
-      const ofChoice = marks.filter(entry => entry.startsWith(`choice.${picked[1]}.`));
-      const weights = choice.distributions.find(distribution => distribution.length === ofChoice.length) ?? [];
-      increases[ability] += weights[ofChoice.indexOf(mark)] ?? 1;
-    }
-  }
+  for (const { ability, amount } of pcAppliedIncreases(origin, answers, option)) increases[ability] += amount;
 }
 
 /**
@@ -164,18 +146,19 @@ function addMarkedIncreases(increases: Scores, origin: PcOrigin, option: PcCatal
  * A background's custom increases are counted once, from the background itself (they have no mark).
  */
 export function heldIncreases(build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>): { increases: Scores; needed: number[] } {
-  const origins: (PcOrigin | undefined)[] = [
-    build.species, build.background,
-    ...build.classes.flatMap(entry => [entry.origin, entry.subclass]),
-    ...build.features.map(feature => feature.source),
+  // A feature keeps its answers on itself, an origin of the build on the origin.
+  const origins: [PcOrigin | undefined, PcFeatureChoice[] | undefined][] = [
+    ...[build.species, build.background, ...build.classes.flatMap(entry => [entry.origin, entry.subclass])]
+      .map((origin): [PcOrigin | undefined, PcFeatureChoice[] | undefined] => [origin, origin?.choices]),
+    ...build.features.map((feature): [PcOrigin, PcFeatureChoice[]] => [feature.source, feature.choices]),
   ];
   const increases = { ...NO_INCREASES };
   for (const { ability, amount } of build.background?.custom?.abilities ?? []) increases[ability] += amount;
   const needed: number[] = [];
-  for (const origin of origins) {
+  for (const [origin, answers] of origins) {
     if (!origin?.applied?.some(mark => mark.startsWith("fixed.") || mark.startsWith("choice.")) || origin.catalogId === undefined) continue;
     needed.push(origin.catalogId);
-    addMarkedIncreases(increases, origin, options.get(origin.catalogId));
+    addMarkedIncreases(increases, origin, answers ?? [], options.get(origin.catalogId));
   }
   return { increases, needed: [...new Set(needed)] };
 }
@@ -189,6 +172,6 @@ export function backgroundIncreases(build: PcBuild, options: ReadonlyMap<number,
   const background = build.background;
   if (!background) return increases;
   for (const { ability, amount } of background.custom?.abilities ?? []) increases[ability] += amount;
-  if (background.catalogId !== undefined) addMarkedIncreases(increases, background, options.get(background.catalogId));
+  if (background.catalogId !== undefined) addMarkedIncreases(increases, background, background.choices ?? [], options.get(background.catalogId));
   return increases;
 }

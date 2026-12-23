@@ -167,9 +167,10 @@ function validManualRules(rules: EffectRules) {
     !rules.saves?.some(save => save.dc.kind !== "manual" && save.dc.kind !== "fixed");
 }
 
-function validOverrides(value: unknown, fromPreset = false) {
+/** The damage timing is the whole effect's, so no single recipient has its own. */
+function validOverrides(value: unknown, fromPreset = false, whole = false) {
   if (value === undefined) return true;
-  if (!record(value)) return false;
+  if (!record(value) || (!whole && "damageTiming" in value)) return false;
   // A suppression can refer to an inherited condition. Validate that link on the locked application.
   const { suppress, ...rules } = value;
   if (suppress !== undefined && (!Array.isArray(suppress) || !suppress.every(isStandardCondition))) return false;
@@ -205,7 +206,7 @@ function validEffect(command: Record<string, unknown>) {
   const application = rosterId(applicationId) && rosterId(revision);
   const validSource = source === "manual" || source === "environment" || rosterId(source);
   const fromPreset = command.type === "preset";
-  if (!validOverrides(overrides, fromPreset) || (refresh !== undefined && typeof refresh !== "boolean") ||
+  if (!validOverrides(overrides, fromPreset, command.type !== "recipient") || (refresh !== undefined && typeof refresh !== "boolean") ||
       (concentration !== undefined && concentration !== "replace" && concentration !== "without" &&
         concentration !== "cancel")) return false;
   switch (command.type) {
@@ -249,6 +250,7 @@ function validEffect(command: Record<string, unknown>) {
       return only("instanceId", "level", "confirmed") && rosterId(command.instanceId) &&
         id(command.level) && command.level <= PC_LIMITS.exhaustion &&
         (command.confirmed === true || (command.confirmed === undefined && command.level < PC_LIMITS.exhaustion));
+    case "noDamage": return only("dueId", "recipientIds") && rosterId(command.dueId) && rosterIds(command.recipientIds);
     case "stand": case "endConcentration": return only("instanceId") && rosterId(command.instanceId);
     case "removeLegacy": return only("id") && rosterId(command.id);
     default: return false;

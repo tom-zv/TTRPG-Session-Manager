@@ -27,6 +27,7 @@ import {
   type ImportCommand,
   type RunContext,
 } from "./cli.js";
+import { readTextLinks } from "./links.js";
 
 export interface SpellOptions extends CommonOptions {
   file?: string;
@@ -42,7 +43,7 @@ Usage:
   npm run import:5etools:spells -- --file <spells-xphb.json> [--classes <lookup.json>] [options]
 
 Without --file, imports every kept book in data/spells/index.json, with class lists from
-data/${CLASS_LOOKUP_FILE}.
+data/${CLASS_LOOKUP_FILE}. Also reads the item, rules and bestiary files its texts mention.
 
 Spells:
   --file <file>            Import one spell file.
@@ -137,6 +138,7 @@ async function loadSpells(options: SpellOptions, context: RunContext): Promise<L
   const replacements: Replacements = {
     spell: buildReplacementLookup("spell", await readAllSpells(mirror), context.filter),
     item: buildReplacementLookup("item", itemReplacementRecords(items, base, variants), context.filter),
+    ...await readTextLinks(mirror, context.filter),
   };
   return {
     replacements,

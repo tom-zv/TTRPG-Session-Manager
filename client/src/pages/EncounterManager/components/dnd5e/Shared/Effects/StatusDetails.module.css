@@ -42,6 +42,18 @@
   flex-wrap: wrap;
 }
 
+.timing {
+  padding: 12px;
+  border: 1px solid #354760;
+  border-radius: 8px;
+  background: #151f2c;
+}
+
+.panel .timing p {
+  margin-top: 6px;
+  color: #b6c6dc;
+}
+
 .panel label {
   min-width: 0;
   color: #b0bfd2;

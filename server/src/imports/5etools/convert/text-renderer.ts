@@ -1,12 +1,28 @@
 import { ABILITY_NAMES } from "./constants.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
-import { formatTableRow } from "shared/domain/dnd5e/richText.js";
+import type { RuleKind } from "shared/DTO/dnd5eLibrary/types.js";
+import { fitsReferenceTag, formatReferenceTag, formatTableRow } from "shared/domain/dnd5e/richText.js";
+
+/** The stored rule a tag ("condition", "action", …) with this body opens, or undefined when it stays words. */
+export type RuleLookup = (tag: string, body: string) => { kind: RuleKind; name: string; source: string } | undefined;
+
+/** The stored creature a mention opens, by the body of its tag, or undefined when it stays words. */
+export type CreatureLookup = (body: string) => { name: string; source: string } | undefined;
+
+/** What the mentions of descriptive text open. A kind without a lookup stays words. */
+export interface TextLinks {
+  rule?: RuleLookup;
+  creature?: CreatureLookup;
+}
 
 export interface RenderOptions {
   // Tags written back in canonical form instead of rendered, e.g. ["spell"] -> "{@spell Fireball|XPHB}".
   keepTags?: readonly string[];
   // Tags around other tags resolve too. Only option text asks for it: stored spell and item text stays as it is.
   nested?: boolean;
+  // Rule, condition and creature tags become links to the printing these find, around the words they would
+  // read as. Only descriptive text asks for it: names, lead-ins, triggers and rule fields stay words.
+  links?: TextLinks;
 }
 
 // Descriptive text: spell and item references stay tags so the app can link them.
@@ -33,16 +49,17 @@ const TAG = /\{@([a-zA-Z0-9]+)(?: ([^{}]*?))?\}/g;
 const HELD = /\uE000(\d+)\uE000/g;
 
 // Innermost first, until none is left: "{@note see {@spell Light}}" reads "see {@spell Light}".
-function resolveTags(value: string, keepTags: readonly string[], nested: boolean): string {
+function resolveTags(value: string, { keepTags = [], nested = false, links }: RenderOptions): string {
   const held: string[] = [];
   const restore = (text: string): string => text.replace(HELD, (_match, index: string) => restore(held[Number(index)] ?? ""));
   let text = value;
   let previous: string;
   do {
     previous = text;
-    text = text.replace(TAG, (_match, tag: string, body = "") => keepTags.includes(tag.toLowerCase())
-      ? `\uE000${held.push(keepTag(tag, body)) - 1}\uE000`
-      : renderTag(tag, body));
+    text = text.replace(TAG, (_match, tag: string, body = "") => {
+      const kept = keepTags.includes(tag.toLowerCase()) ? keepTag(tag, body) : links && linkTag(tag, body, links);
+      return kept === undefined ? renderTag(tag, body) : `\uE000${held.push(kept) - 1}\uE000`;
+    });
   } while (nested && text !== previous);
   return restore(text);
 }
@@ -54,7 +71,7 @@ export function render5eToolsText(value: string, options: RenderOptions = {}): s
       const min = recharge?.trim();
       return `(Recharge ${min ? `${min}-6` : "6"})`;
     });
-  return resolveTags(text, options.keepTags ?? [], options.nested === true)
+  return resolveTags(text, options)
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:)])/g, "$1")
     .replace(/\(\s+/g, "(")
@@ -279,6 +296,20 @@ function keepTag(tag: string, body: string): string {
   if (source || hasDisplay) parts.push(source);
   if (hasDisplay) parts.push(display);
   return `{@${kind} ${parts.join("|")}}`;
+}
+
+// "{@action Dodge}" -> "{@rule Dodge|XPHB|action}"; "{@condition Prone|XPHB}" -> "{@condition prone|XPHB|Prone}",
+// as a condition is named by its vocabulary code; "{@creature goblin||goblins}" -> "{@creature Goblin Warrior|XMM|goblins}".
+function linkTag(tag: string, body: string, { rule, creature }: TextLinks): string | undefined {
+  const opened = tag.toLowerCase() === "creature" ? undefined : rule?.(tag.toLowerCase(), body);
+  const target = opened ?? (tag.toLowerCase() === "creature" ? creature?.(body) : undefined);
+  const words = target && renderTag(tag, body);
+  // Words that hold a kept tag, or a character of the format, cannot stand inside another tag.
+  if (!target || !words || /\uE000/.test(words) || !fitsReferenceTag(words + target.name)) return undefined;
+  const name = opened?.kind === "condition" ? target.name.toLowerCase() : target.name;
+  const reference = { name, source: target.source, ...(words === name ? {} : { display: words }) };
+  if (!opened) return formatReferenceTag({ type: "creature", ...reference });
+  return formatReferenceTag(opened.kind === "condition" ? { type: "condition", ...reference } : { type: "rule", kind: opened.kind, ...reference });
 }
 
 function renderTag(tag: string, body: string): string {

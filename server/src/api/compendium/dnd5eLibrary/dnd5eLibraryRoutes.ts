@@ -23,6 +23,11 @@ sourceRoutes.post("/", requireGm, libraryJson, trimBodyStrings, controller.creat
 sourceRoutes.put("/:code", requireGm, libraryJson, trimBodyStrings, controller.updateSource);
 sourceRoutes.delete("/:code", requireGm, controller.deleteSource);
 
+/** Published rules, the same for every signed-in user: they name no campaign record. */
+export const ruleRoutes = express.Router();
+ruleRoutes.use(userAuth());
+ruleRoutes.post("/resolve", libraryJson, controller.resolveRules);
+
 export const vocabularyRoutes = express.Router();
 vocabularyRoutes.use(userAuth());
 vocabularyRoutes.get("/", controller.listTerms);

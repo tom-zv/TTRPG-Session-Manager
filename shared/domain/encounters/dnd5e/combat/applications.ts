@@ -3,6 +3,7 @@ import { conditionEndings, type StandardCondition } from "shared/domain/dnd5e/ef
 import { resolveEffectSnapshot } from "shared/domain/dnd5e/effects/spec.js";
 import type { DnD5eCombatCondition } from "../entity.js";
 import type { ApplicationSource, EffectApplication, EffectRecipient, EffectsState } from "./effectsState.js";
+import { linkedDamage, settleDamage } from "./linkedDamage.js";
 import type { RosterState } from "./rosterTypes.js";
 import { isExtraTurn } from "./turnSlots.js";
 import {
@@ -40,6 +41,8 @@ export type EffectChange =
   | (ApplicationEdit & { type: "recipient"; recipientId: number; overrides: EffectOverrides; refresh?: boolean })
   | (ApplicationEdit & { type: "suppress"; recipientId: number; condition: StandardCondition })
   | (ApplicationEdit & { type: "remove"; recipientId?: number })
+  /** Closes a missed turn for these recipient rows without a hit. */
+  | { type: "noDamage"; dueId: number; recipientIds: number[] }
   | { type: "endConcentration"; instanceId: number }
   | { type: "stand"; instanceId: number }
   | { type: "removeLegacy"; id: number };
@@ -228,6 +231,7 @@ function releaseBound(state: EffectsState, before: EffectsState) {
 export function prune(state: EffectsState, before: EffectsState) {
   releaseBound(state, before);
   state.applications = state.applications.filter(app => app.recipients.length);
+  if (state.dueDamage) state.dueDamage = state.dueDamage.filter(due => state.applications.some(app => app.id === due.applicationId));
   state.pending = state.pending.filter(prompt => {
     const app = state.applications.find(a => a.id === prompt.applicationId);
     if (prompt.reason === "concentration" && prompt.applicationId === 0) {
@@ -275,10 +279,17 @@ function transitions(before: EffectsState, draft: EffectsState, board: RosterSta
   return draft;
 }
 
+/** Without a combatant as its source an effect has no source turn to ask for damage at. A timing the change itself names
+ * is left for `configureRecipient` to refuse. */
+function dropSourceTiming({ source, snapshot }: EffectApplication, named?: EffectOverrides) {
+  if (typeof source !== "number" && snapshot.damageTiming?.anchor === "source" && !named?.damageTiming) delete snapshot.damageTiming;
+}
+
 function configureRecipient(app: EffectApplication, recipient: EffectRecipient, context?: EffectContext) {
   const resolved = resolveEdit(app.snapshot, recipient.overrides, context);
   // A fixed DC can be independent of a caster, but a source turn cannot.
-  if (!resolved || (typeof app.source !== "number" && resolved.saves.some(save => save.anchor === "source"))) return null;
+  if (!resolved || (typeof app.source !== "number" && (resolved.damageTiming?.anchor === "source" ||
+    resolved.saves.some(save => save.anchor === "source")))) return null;
   if (recipient.overrides.saves) recipient.overrides.saves = fixedSaves(resolved.saves);
   return resolved;
 }
@@ -313,9 +324,9 @@ function configureClocks(app: EffectApplication, board: RosterState, refresh: bo
 /** The combatants whose turns this application counts, apart from each target's own. */
 export function timingAnchors(app: EffectApplication, everyTurn = false) {
   const ids = new Set<number>();
-  for (const { duration, saves = [] } of [app.snapshot, ...app.recipients.map(r => r.overrides)]) {
+  for (const { duration, saves = [], damageTiming } of [app.snapshot, ...app.recipients.map(r => r.overrides)]) {
     const timed = duration && duration.kind !== "manual" && (!everyTurn || countsEveryTurn(duration));
-    for (const { anchor } of timed ? [...saves, duration] : saves) {
+    for (const { anchor } of [...saves, ...(damageTiming ? [damageTiming] : []), ...(timed ? [duration] : [])]) {
       const id = anchor === "source" ? app.source : anchor === "target" ? undefined : anchor.instanceId;
       if (typeof id === "number") ids.add(id);
     }
@@ -421,10 +432,19 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
       recipients: targets.map(target => ({ id: draft.nextId++, instanceId: target.instanceId,
         overrides: structuredClone(definedOverrides(target.overrides ?? {})) })),
     };
+    dropSourceTiming(app, overrides);
     if (!configureClocks(app, board, true, context)) return null;
     if (!concentrationChoice(draft, app, available, change.concentration)) return null;
     bindConcentration(draft, app);
     draft.applications.push(app);
+  } else if (change.type === "noDamage") {
+    const due = state.dueDamage?.find(item => item.id === change.dueId);
+    const link = due && { applicationId: due.applicationId, dueId: due.id };
+    const open = link && linkedDamage(state, board, link)?.open;
+    const recipients = change.recipientIds.map(id => open?.find(recipient => recipient.id === id));
+    if (!link || board.phase !== "running" || !recipients.length || !recipients.every(recipient => recipient !== undefined) ||
+      new Set(change.recipientIds).size !== recipients.length) return null;
+    return settleDamage(state, link, board.currentRound, recipients.map(recipient => ({ recipient, outcome: { kind: "none" } })));
   } else if (change.type === "endConcentration") {
     if (!projectEffects(state, change.instanceId).isConcentrating) return null;
     endConcentration(draft, change.instanceId);
@@ -451,6 +471,7 @@ export function changeEffects(state: EffectsState, board: RosterState, change: E
         }
         app.source = change.source;
       }
+      dropSourceTiming(app, change.overrides);
       if (!configureClocks(app, board, !!(change.refresh || change.overrides?.duration))) return null;
       if (!concentrationChoice(draft, app, available, change.concentration)) return null;
       if (change.source !== undefined || change.overrides?.endsWhen) bindConcentration(draft, app);

@@ -1,9 +1,10 @@
 import React, { useContext } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { EntityIdentity } from "shared/domain/dnd5e/references.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import DnD5eEntityApi from "src/pages/EncounterManager/api/dnd5e/entities/dnd5eEntityApi.js";
 import {
-  ABILITY_KEYS, ABILITY_LABELS, calcMod, formatAc, formatCr, formatCreatureSummary, formatHp, formatSignedNumber, formatSpeedLine, titleCase,
+  ABILITY_KEYS, ABILITY_LABELS, calcMod, formatAc, formatCr, formatCreatureSummary, formatHp, formatPrintedSpeedLine, formatSignedNumber, titleCase,
 } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
 import { capitalize } from "src/utils/text.js";
 import { entityTemplateQuery } from "src/pages/EncounterManager/services/dnd5e/entityTemplateLoader.js";
@@ -28,7 +29,7 @@ const creatureQuery = (queryClient: QueryClient, viewer: ItemViewer, visit: Refe
     staleTime: Infinity,
   });
 
-type CreatureLinkProps = { viewer: ItemViewer; creature: DnD5eEntitySummary; children: React.ReactNode };
+type CreatureLinkProps = { viewer: ItemViewer; creature: EntityIdentity; children: React.ReactNode };
 
 /** A creature mention with a preview (see ReferencePreview). */
 export const CreatureLink: React.FC<CreatureLinkProps> = ({ viewer, creature, children }) => {
@@ -48,7 +49,7 @@ export const CreatureLink: React.FC<CreatureLinkProps> = ({ viewer, creature, ch
 };
 
 /** The stat line only; the whole stat block is on the creature's page. */
-const CreaturePreview: React.FC<{ query: CreatureQuery; creature: DnD5eEntitySummary }> = ({ query: options, creature }) => {
+const CreaturePreview: React.FC<{ query: CreatureQuery; creature: EntityIdentity }> = ({ query: options, creature }) => {
   const query = useQuery(options);
   const entity = query.data;
   return (
@@ -59,13 +60,13 @@ const CreaturePreview: React.FC<{ query: CreatureQuery; creature: DnD5eEntitySum
       name={entity?.name ?? creature.name}
       subtitle={entity ? formatCreatureSummary(entity) : `${capitalize(creature.size)} ${titleCase(creature.creatureType || creature.role)}`}
       source={entity?.source ?? creature.source}
-      hidden={creature.gm?.hidden}
+      hidden={creature.hidden}
       query={query}
     >
       {entity && (
         <>
           <p className={styles.facts}><strong>AC</strong> {formatAc(entity)} · <strong>HP</strong> {formatHp(entity)}{entity.cr && <> · <strong>CR</strong> {formatCr(entity)}</>}</p>
-          <p className={styles.facts}><strong>Speed</strong> {formatSpeedLine(entity)}</p>
+          <p className={styles.facts}><strong>Speed</strong> {formatPrintedSpeedLine(entity)}</p>
           <p className={styles.facts}>
             {entity.printedDetails?.abilities ? <><strong>Abilities</strong> {entity.printedDetails.abilities}</> : ABILITY_KEYS.map(ability => `${ABILITY_LABELS[ability]} ${formatSignedNumber(calcMod(entity.abilityScores[ability]))}`).join(" · ")}
           </p>

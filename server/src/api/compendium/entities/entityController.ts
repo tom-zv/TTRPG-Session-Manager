@@ -6,6 +6,7 @@ import { parseEntityId, parseId } from "src/api/requestParams.js";
 import { isSupportedSystem } from "shared/domain/encounters/coreEncounter.js";
 import {
   validateDnD5eEntityWrite,
+  validateEntityResolve,
   ENTITY_LIMITS,
   type CreateEntityResponse,
   type DuplicateEntityBody,
@@ -13,6 +14,7 @@ import {
   type EntityScopeResult,
 } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { validateCampaignsInput, validatePlacement, validateVisibilityInput } from "shared/domain/compendiumScope.js";
+import type { EntityResolveResult } from "shared/domain/dnd5e/references.js";
 import type { AuthRequest } from "src/middleware/userAuth.js";
 import { readDuplicateBody, viewerOf } from "../compendiumRequest.js";
 import { validateExpectedRevision, validateInventory, validateInventoryAppend } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -27,6 +29,7 @@ import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import {
   dnd5eEntityToWriteDb,
   dnd5eEntitySummaryDbToDomain,
+  dnd5eEntityIdentity,
   dnd5eEntityDbToDomain, gmEntity, playerTemplate,
   dnd5eEntityDbToReference,
 } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
@@ -115,6 +118,27 @@ async function getEntitySummaries(
     
     res.status(200).json({ entities: transformedSummaries });
     
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** POST /entities/resolve?campaignId=: the entity each reference names, or null (see EntityResolveResult). */
+async function resolveEntities(req: Request, res: Response, next: NextFunction) {
+  const { system } = req.params as { system?: string };
+
+  try {
+    if (!isSupportedSystem(system)) {
+      throw new ValidationError("Unsupported system.");
+    }
+    const viewer = await viewerOf(req);
+    const request = validateEntityResolve(req.body);
+    if (!request.ok) throw new ValidationError("Invalid references.", request.issues);
+    const resolved = await entityService.resolveEntities(system, viewer, request.value.refs);
+    const answer: EntityResolveResult = {
+      results: resolved.map(({ ref, row }) => ({ ref, entity: row && dnd5eEntityIdentity(row, viewer) })),
+    };
+    res.status(200).json(answer);
   } catch (error) {
     next(error);
   }
@@ -508,6 +532,7 @@ export default {
   getEntityById,
   getEntitiesByIds,
   getEntitySummaries,
+  resolveEntities,
   getMyEntitySummaries,
   getMyEntityById,
   createMyEntity,

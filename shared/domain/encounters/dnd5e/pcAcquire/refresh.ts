@@ -16,7 +16,7 @@ import {
   withoutSubmittedSharedLinks,
 } from "./pools.js";
 import { resolveAcquirePlan } from "./plan.js";
-import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, pcGivenBranch, pcGivenCopy, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
+import { bindSpell, castingAbility, castsBySubclassName, grantedSpell, isCaster, ownSource, PC_INITIATE_ABILITY, pcGivenBranch, pcGivenCopy, selectedCastingChoice, spellLine, withoutSubclass, withRules } from "./casting.js";
 import { pcSelectedBranches } from "./branches.js";
 import { pcGoingClassFeatures } from "./classReplacements.js";
 import { pcPicksNowGranted, pcReconcileSpellGrants, protectedSpell, withPicksAsGrants } from "./grants.js";
@@ -69,7 +69,9 @@ function refreshedPcOrigin(build: PcBuild, ref: PcOriginRef, option: PcCatalogOp
   const offers = new Map(lines.flatMap(({ key, apply }) => apply?.kind === "spell" ? [[spellLine(key, apply.spell), apply.spell] as const] : []));
   const ability = castingAbility(option, selections, selectedCastingChoice(option, pcSelectedBranches(option, selections)));
   // The spells and ability of a feat's slot come from other held feats, which are not read here: they stay as they are.
-  const fromOthers = option.metadata.featSpellSlot !== undefined;
+  const fromOthers = option.metadata.featSpellSlot !== undefined
+    // A follower with no answer: the feat it follows is not held or not shown, so what it gave stays until answered.
+    || (option.choices.some(choice => choice.key === PC_INITIATE_ABILITY) && !selections.some(answer => answer.key === PC_INITIATE_ABILITY));
   let next = updated;
   const retained = new Map<string, string>();
   const spellSources = updated.spellSources.map(source => {

@@ -310,7 +310,7 @@ test("a failed first read is not repeated on its own, and Retry loading turn bri
 
 const hitRow = (summary: string, version: number, name: string) => ({
   operationId: summary, version, round: 1, createdAt: encounter.createdAt, actorUserId: 1, source: "gm", summary,
-  affected: [{ instanceId: 0, name }], isEffective: true, reversal: null, correction: null,
+  affected: [{ instanceId: 0, name }], isEffective: true, results: [], reversal: null, correction: null,
 });
 
 test.each([1440, 390])("a join left behind by a dropped connection and a lost end of turn both leave End My Turn usable at %ipx", async width => {

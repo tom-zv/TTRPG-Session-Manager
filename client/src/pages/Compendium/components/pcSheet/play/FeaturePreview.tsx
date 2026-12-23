@@ -4,6 +4,7 @@ import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.
 import { Button } from "src/components/Button/Button.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
 import { usePcSheetAdapter } from "../adapter.js";
+import { ItemPick } from "./ItemPick.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
 import { useCloseSheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
@@ -78,6 +79,7 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
   return (
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
+      <ItemPick feature={feature} editable={linked} />
       {full ? (
         <>
           {counters.length > 0 && (
@@ -123,7 +125,7 @@ function previewSource(feature: PcFeature): string | undefined {
   return source || undefined;
 }
 
-/** Preview content for an acquired feature (surfaces U5). Previews never change the character. */
+/** Preview content for an acquired feature (surfaces U5). Play's previews never change the character. */
 export function FeaturePreview({ feature, onOpenInFeatures }: FeaturePreviewProps) {
   const close = useCloseSheetPreview();
   const source = previewSource(feature);

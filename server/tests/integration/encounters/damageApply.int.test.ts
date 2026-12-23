@@ -1,23 +1,25 @@
 import { reviewed } from "../../fixtures/lifecycle.js";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { EncounterCombatStats } from "shared/DTO/combatStats.js";
-import type { EncounterHistory } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, HistoryAction } from "shared/DTO/encounterHistory.js";
 import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damagePreview.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import { upsertCatalogEffect } from "src/api/compendium/effects/effectService.js";
 import campaignService from "src/api/campaigns/campaignService.js";
 import snapshots from "src/api/encounters/dnd5e/dnd5eEncounterSnapshotsModel.js";
 import encounterService from "src/api/encounters/encounterService.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
-import { dnd5ePool } from "src/db.js";
+import { dnd5ePool, withTransaction } from "src/db.js";
 import { loadEncounterEngine } from "src/services/encounters/encounterSystems.js";
-import { addEntity, damage, encounterRequest, removeEntity } from "../../fixtures/encounters.js";
+import { addEntity, damage, encounterRequest, removeEntity, turnRequest } from "../../fixtures/encounters.js";
 import { createCampaign, createGm, createPlayer } from "../../support/factories.js";
 import { asToken, createHttpAgent } from "../../support/http.js";
 import { scriptedEncounterClient } from "../../support/scriptedEncounterClient.js";
-import { emitWithAck, startSocketServer } from "../../support/socket.js";
+import { closeSocketServers, emitWithAck, startSocketServer } from "../../support/socket.js";
 
 const start: DnD5eEncounterEvent = { type: "startCombat", values: {} };
 const hidden = (targetId: number, value: boolean): DnD5eEncounterEvent => ({ type: "setHidden", values: { targetId, hidden: value } });
@@ -119,7 +121,7 @@ async function table() {
     await settled();
   }
   return {
-    http, host, member, viewer, campaign, id, board, gm, player, join, control, combatant, edit, preview, review, request, submit, refused, correct,
+    http, host, member, viewer, campaign, id, board, gm, player, join, control, combatant, edit, preview, review, request, submit, refused, settled, correct,
     broadcasts, hp, journal, stats, activity, everything, opening,
     templates: { mira, scout, guard, hound, orin },
   };
@@ -155,7 +157,8 @@ test("a player's hit takes half of a known 14 and an agreed 6 as it stands, and 
     const page = await t.activity(account);
     expect(page.entries[0].summary.match(/\d+/g)).toEqual(["7", "6", "0"]);
     expect(page.entries[0].affected.map(row => row.name)).toEqual(["Mira", "Guard", "Scout"]);
-    expect(JSON.stringify(page.entries)).not.toMatch(/expression|settled|share|defenses|outcomes/);
+    // The GM alone reads what a correction would change, which is on the board already.
+    expect(JSON.stringify(page.entries)).not.toMatch(account === t.host ? /expression|settled|share|defenses/ : /expression|settled|share|defenses|outcomes/);
   }
 
   const before = await t.everything();
@@ -411,4 +414,297 @@ test("a reviewed hit replays as the same events, board and statistics as the amo
   const actions = await t.journal();
   expect(actions[2]).not.toHaveProperty("reviewedDamage");
   expect(actions.at(-1)).toHaveProperty("reviewedDamage");
+});
+
+describe("Damage a turn asked for", () => {
+  const plainRoll = (amount: number) => roll(String(amount), { amount, damageType: null });
+  const noLonger = /^This damage is no longer due as shown/;
+
+  /** The scout burns Guard and Orin at the end of its turns, and has just had one. */
+  async function burned(damageTiming: object | null = { anchor: "source", boundary: "end" }, source = SCOUT) {
+    const t = await table();
+    await t.gm.send({ type: "effect", values: { type: "apply", source, targets: [{ instanceId: GUARD }, { instanceId: ORIN }],
+      preset: { name: "Ember", ...(damageTiming && { damageTiming }) } } as never });
+    const run = (await actionModel.currentRun(t.id, dnd5ePool))!.runId;
+    const advance = async (controllerUserIds: number[], controllerRevision: number) => {
+      await t.gm.send(turnRequest(t.gm.state, run, [{ controllerUserIds, controllerRevision }]));
+      await t.gm.waitForVersion((await snapshots.getSnapshot(t.id))!.version);
+    };
+    await advance([t.member.user.id], 1);
+    await advance([], 0);
+    const effects = t.gm.state.effects!;
+    const [app] = effects.applications;
+    const link = { applicationId: app.id, dueId: effects.dueDamage?.[0].id ?? null };
+    const hit = async (answers: Record<number, Answer>, amount = 6) =>
+      ({ ...await t.review(t.host, SCOUT, plainRoll(amount), answers), link }) as DamageRequest;
+    const open = async () => {
+      const board = (await snapshots.getSnapshot(t.id))!;
+      return linkedDamage(board.effects, board, link)?.open.map(row => row.instanceId);
+    };
+    const skip = (...ids: number[]) => encounterRequest([{ type: "effect", values: { type: "noDamage", dueId: link.dueId!,
+      recipientIds: app.recipients.filter(row => ids.includes(row.instanceId)).map(row => row.id) } }], { encounterId: t.id });
+    /** The server stops and another takes over from what is stored. */
+    async function restart(account = t.host) {
+      await closeSocketServers();
+      const server = await startSocketServer();
+      return scriptedEncounterClient(await server.connect("/encounter", account.token), t.id, account.user.username);
+    }
+    const credits = async () => (await t.stats()).events.map(row => [row.sourceName, row.targetName, row.rawAmount]);
+    return { ...t, app, link, hit, open, skip, restart, credits };
+  }
+
+  test("is refused whole once a second tab has answered for one of two, and goes through for the other on its own", async () => {
+    const t = await burned();
+    expect(await t.open()).toEqual([GUARD, ORIN]);
+    const held = await t.hit({ [ORIN]: { share: "half" }, [GUARD]: {} });
+    const tab = await t.join(t.host);
+    expect(await t.submit(tab, t.request(await t.hit({ [GUARD]: {} }, 4)))).toEqual({ success: true });
+    await t.settled();
+    expect(await t.hp()).toEqual([40, 40, 34, 40, 40]);
+    await t.refused(t.gm, held, noLonger);
+
+    expect(await t.submit(t.gm, t.request(await t.hit({ [ORIN]: { share: "half" } })))).toEqual({ success: true });
+    await t.settled();
+    expect(await t.hp()).toEqual([40, 40, 34, 40, 37]);
+    expect(await t.open()).toEqual([]);
+    expect(await t.credits()).toEqual([["Scout", "Guard", 4], ["Scout", "Orin", 3]]);
+    // Only a hit that names the turn answers it. Any other hit is as it always was.
+    const ordinary = await t.review(t.host, SCOUT, plainRoll(5), { [GUARD]: {} });
+    expect(await t.submit(t.gm, t.request(ordinary))).toEqual({ success: true });
+    expect(await t.hp()).toEqual([40, 40, 29, 40, 37]);
+    await t.settled();
+    expect(t.player.state).toEqual(t.gm.state);
+    expect(t.gm.state).toEqual(await snapshots.getSnapshot(t.id));
+  });
+
+  test("lands once when its reply is lost, whoever asks again and however, with one concentration check", async () => {
+    const t = await burned();
+    await t.gm.send({ type: "effect", values: { type: "apply", source: GUARD, targets: [{ instanceId: HOUND }], preset: { name: "Ward", concentration: true } } });
+    const command = await t.hit({ [GUARD]: {}, [ORIN]: { share: "half" } });
+    const request = t.request(command);
+    expect(await t.submit(t.gm, request)).toEqual({ success: true });
+    const [board, , stats] = await t.everything();
+    expect(await t.submit(t.gm, request)).toEqual({ success: true });
+    await t.refused(t.gm, command, noLonger);
+
+    const fresh = await t.restart();
+    // The new server does not know the request, only what is recorded.
+    expect(await t.submit(fresh, request)).toEqual({ success: false, error: expect.stringMatching(noLonger) });
+    expect(await t.submit(fresh, t.request(command))).toEqual({ success: false, error: expect.stringMatching(noLonger) });
+    expect(await snapshots.getSnapshot(t.id)).toEqual(board);
+    expect(await t.stats()).toEqual(stats);
+    expect(fresh.state.effects!.pending).toHaveLength(1);
+    expect(fresh.state.effects!.settlements).toMatchObject([
+      { instanceId: GUARD, outcome: { kind: "hit", amount: 6, source: { kind: "combatant", instanceId: SCOUT } } },
+      { instanceId: ORIN, outcome: { kind: "hit", amount: 3 } },
+    ]);
+    expect(await t.credits()).toEqual([["Scout", "Guard", 6], ["Scout", "Orin", 3]]);
+    await fresh.send(damage(GUARD, 1));
+    expect(await t.hp()).toEqual([40, 40, 31, 40, 37]);
+  });
+
+  test("leaves a chosen zero owed, and refuses a hit that reaches nobody", async () => {
+    const t = await burned();
+    await t.refused(t.gm, await t.hit({ [GUARD]: { share: "zero" }, [ORIN]: { finalAmount: 0 } }), /^Nobody takes damage/);
+    expect(await t.submit(t.gm, t.request(await t.hit({ [GUARD]: { share: "zero" }, [ORIN]: {} })))).toEqual({ success: true });
+    expect(await t.open()).toEqual([GUARD]);
+    // One point of fire is all resisted. With nobody else hit there is no hit, and the turn stays open.
+    const fire = { ...await t.review(t.host, SCOUT, roll("1", { amount: 1, damageType: "fire" }), { [GUARD]: {} }), link: t.link };
+    await t.refused(t.gm, fire, /^Nobody takes damage/);
+    expect(await t.submit(t.gm, t.skip(GUARD))).toEqual({ success: true });
+    expect(await t.submit(t.gm, t.skip(GUARD))).toMatchObject({ success: false, error: expect.stringMatching(noLonger) });
+    expect(await t.open()).toEqual([]);
+    expect(await t.credits()).toEqual([["Scout", "Orin", 6]]);
+  });
+
+  test("records what defenses took in full beside a hit, and Undo and Redo take and bring back both", async () => {
+    const t = await burned();
+    const fire = { ...await t.review(t.host, SCOUT, roll("1", { amount: 1, damageType: "fire" }), { [GUARD]: {}, [ORIN]: {} }), link: t.link };
+    expect(await t.submit(t.gm, t.request(fire))).toEqual({ success: true });
+    await t.settled();
+    const { version, effects } = (await snapshots.getSnapshot(t.id))!;
+    expect(effects!.settlements).toMatchObject([
+      { instanceId: GUARD, outcome: { kind: "prevented" } }, { instanceId: ORIN, outcome: { kind: "hit", amount: 1 } }]);
+    expect(await t.open()).toEqual([]);
+    expect(await t.credits()).toEqual([["Scout", "Orin", 1]]);
+    await t.correct(t.gm, t.host, version);
+    expect(await t.open()).toEqual([GUARD, ORIN]);
+    await t.correct(t.gm, t.host, version);
+    expect(await t.open()).toEqual([]);
+  });
+
+  test("cannot be answered once the fight has ended", async () => {
+    const t = await burned();
+    await t.gm.send(await reviewed(t.id, "endCombat"));
+    const before = await t.everything();
+    expect(await t.submit(t.gm, t.skip(GUARD))).toMatchObject({ success: false });
+    expect(await t.everything()).toEqual(before);
+  });
+
+  test("is the GM's alone: a player's link, skip and timing are refused in words that tell nothing", async () => {
+    const t = await burned();
+    const before = await t.everything();
+    const { source, actionSource, link } = await t.hit({ [GUARD]: {} });
+    const own = await t.review(t.member, SCOUT, resolved(6), { [GUARD]: { settledAmount: 6 } });
+    expect([own.source, own.actionSource]).toEqual([source, actionSource]);
+    for (const dueId of [link!.dueId, 999, null]) {
+      await t.refused(t.player, { ...own, link: { ...link, dueId } }, /^The hit changed\. Review it and try again\.$/);
+    }
+    const answers = [];
+    for (const dueId of [t.link.dueId!, 999]) {
+      answers.push(await t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "noDamage", dueId, recipientIds: [1] } }], { encounterId: t.id })));
+    }
+    expect(answers[0]).toMatchObject({ success: false });
+    expect(answers[0]).toEqual(answers[1]);
+    expect(await t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "edit", applicationId: t.app.id, revision: t.app.revision,
+      overrides: { damageTiming: null } } }], { encounterId: t.id, baseVersion: t.player.state.version }))).toMatchObject({ success: false });
+    expect(await t.everything()).toEqual(before);
+  });
+
+  test.each([
+    ["Set manual tracking", { source: "manual", overrides: { duration: { kind: "manual" }, saves: [], concentration: false } }],
+    ["Manual", { source: "manual", overrides: {} }],
+    ["Environment", { source: "environment", overrides: {} }],
+  ])("lets a player take the source off their effect with %s, which ends its timing, and Undo brings both back", async (_, values) => {
+    const t = await burned({ anchor: "source", boundary: "end" }, MIRA);
+    const effects = async () => (await snapshots.getSnapshot(t.id))!.effects!;
+    const before = await effects();
+    const edit = async (change: object) => {
+      const { applications: [{ id, revision }] } = await effects();
+      const { version } = (await snapshots.getSnapshot(t.id))!;
+      return t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "edit", applicationId: id, revision, ...change } as never }],
+        { encounterId: t.id, baseVersion: version }));
+    };
+    // Anything else a player changes leaves the timing alone.
+    expect(await edit({ overrides: { reference: "page 9" } })).toEqual({ success: true });
+    const noted = await effects();
+    expect(noted.applications[0].snapshot).toMatchObject({ reference: "page 9", damageTiming: { anchor: "source", boundary: "end" } });
+
+    expect(await edit(values)).toEqual({ success: true });
+    await t.settled();
+    const taken = (await snapshots.getSnapshot(t.id))!.version;
+    const loose = await effects();
+    expect(loose.applications[0].source).toBe(values.source);
+    expect(loose.applications[0].snapshot).not.toHaveProperty("damageTiming");
+    expect(loose.dueDamage).toEqual(before.dueDamage);
+    await t.correct(t.player, t.member, taken);
+    expect((await effects()).applications).toEqual(noted.applications);
+    await t.correct(t.player, t.member, taken);
+    expect((await effects()).applications).toEqual(loose.applications);
+    // A timing on a source it does not have is still no edit.
+    expect(await t.submit(t.gm, encounterRequest([{ type: "effect", values: { type: "edit", applicationId: t.app.id, revision: loose.applications[0].revision,
+      overrides: { damageTiming: { anchor: "source", boundary: "end" } } } }], { encounterId: t.id }))).toMatchObject({ success: false });
+  });
+
+  test("applies a player's saved effect without its timing on the source's turn when no combatant is its source", async () => {
+    const t = await table();
+    const presetId = await withTransaction(dnd5ePool, db => upsertCatalogEffect(db, { importKey: "pack:ember", importRevision: "v1",
+      preset: { name: "Ember", damageTiming: { anchor: "source", boundary: "end" } } }));
+    const versions = [];
+    for (const source of ["manual", "environment", MIRA] as const) {
+      expect(await t.submit(t.player, encounterRequest([{ type: "effect", values: { type: "preset", source, presetId, revision: 1,
+        targets: [{ instanceId: GUARD }] } }], { encounterId: t.id, baseVersion: (await snapshots.getSnapshot(t.id))!.version }))).toEqual({ success: true });
+      versions.push((await snapshots.getSnapshot(t.id))!.effects!.applications.at(-1)!.snapshot.damageTiming);
+    }
+    expect(versions).toEqual([undefined, undefined, { anchor: "source", boundary: "end" }]);
+  });
+
+  test("shows players an ordinary hit and nothing of a turn without damage, and the GM can take both back", async () => {
+    const t = await burned();
+    const asked = t.gm.state.version;
+    expect(await t.submit(t.gm, t.skip(ORIN))).toEqual({ success: true });
+    const skipped = (await snapshots.getSnapshot(t.id))!.version;
+    expect(await t.submit(t.gm, t.request(await t.hit({ [GUARD]: {} })))).toEqual({ success: true });
+    await t.settled();
+    const row = async (account: Account, version: number) => (await t.activity(account)).entries.find(entry => entry.version === version);
+    // The turn that asked for it reads as any other.
+    for (const account of [t.host, t.member, t.viewer]) expect((await row(account, asked))!.summary).toBe("Turn advanced");
+    expect(await row(t.host, skipped)).toMatchObject({ summary: "No damage this time", affected: [{ name: "Orin" }] });
+    for (const account of [t.member, t.viewer]) {
+      expect(await row(account, skipped)).toBeUndefined();
+      expect(JSON.stringify(await t.activity(account))).not.toMatch(/No damage this time|dueId|settlement|damageTiming/);
+    }
+    const [mine, theirs] = [await row(t.host, skipped + 1), await row(t.member, skipped + 1)];
+    expect(theirs!.summary).toBe(mine!.summary);
+    expect(mine!.summary).not.toMatch(/Effects/);
+    expect(mine!.affected.map(entry => entry.name)).toEqual(["Guard"]);
+
+    await t.correct(t.gm, t.host, skipped + 1);
+    expect(await t.open()).toEqual([GUARD]);
+    await t.gm.send(damage(HOUND, 2));
+    await t.correct(t.gm, t.host, skipped + 1);
+    expect([await t.open(), await t.hp()]).toEqual([[], [40, 40, 32, 38, 40]]);
+    expect(await t.credits()).toEqual(expect.arrayContaining([["Scout", "Guard", 6]]));
+    await t.correct(t.gm, t.host, skipped);
+    expect(await t.open()).toEqual([ORIN]);
+  });
+
+  test("of an effect without timing can be recorded again and again, and is forgotten with the fight", async () => {
+    const t = await burned(null);
+    expect(t.link.dueId).toBeNull();
+    for (const amount of [3, 5]) expect(await t.submit(t.gm, t.request(await t.hit({ [ORIN]: {} }, amount)))).toEqual({ success: true });
+    expect(await t.hp()).toEqual([40, 40, 36, 40, 32]);
+    expect((await snapshots.getSnapshot(t.id))!.effects!.settlements).toMatchObject([
+      { dueId: null, outcome: { amount: 3 } }, { dueId: null, outcome: { amount: 5 } }]);
+    await t.settled();
+    await t.gm.send({ type: "effect", values: { type: "edit", applicationId: t.app.id, revision: t.app.revision,
+      overrides: { damageTiming: { anchor: "source", boundary: "end" } } } });
+    // With a timing, only a turn can ask.
+    await t.refused(t.gm, await t.hit({ [ORIN]: {} }), noLonger);
+    await t.gm.send(await reviewed(t.id, "resetEncounter"));
+    expect((await snapshots.getSnapshot(t.id))!.effects ?? {}).not.toHaveProperty("settlements");
+  });
+});
+
+test("1579 · Undo and edit reads back exactly what was entered for 9 and 5 at Half, and the replacement asks for one check on the HP it really takes", async () => {
+  const t = await table();
+  await t.gm.send({ type: "effect", values: { type: "apply", source: GUARD, targets: [{ instanceId: SCOUT }], preset: { name: "Ward", concentration: true } } });
+  const nine = roll("9 + 5", { amount: 9, damageType: "slashing" }, { amount: 5, damageType: "fire" });
+  const sent = await t.review(t.host, MIRA, nine, { [HOUND]: { share: "half" }, [GUARD]: { share: "half" }, [SCOUT]: { share: "zero" } }, [HOUND, GUARD, SCOUT]);
+  expect(await t.submit(t.gm, t.request(sent))).toEqual({ success: true });
+  await t.settled();
+  const { version } = t.gm.state;
+  // 4 and 2 for the hound. The guard resists the fire, so 4 and 1, of which 2 temporary HP take their part.
+  expect(await t.hp()).toEqual([40, 40, 33, 34, 40]);
+  const checks = async () => (await snapshots.getSnapshot(t.id))!.effects!.pending.length;
+  expect(await checks()).toBe(1);
+
+  const { operationId } = (await t.activity(t.host)).entries.find(entry => entry.version === version)!;
+  const read = async () => (await asToken(t.http.get(`/api/dnd5e/encounters/${t.id}/history/${operationId}`), t.host.token).expect(200)).body as HistoryAction;
+  expect((await read()).input).toEqual({ type: "damage", request: sent });
+  await t.correct(t.gm, t.host, version);
+  expect(await t.hp()).toEqual([40, 40, 36, 40, 40]);
+  expect(await checks()).toBe(0);
+  // The same request is good once more on the board after the Undo, and counts as one hit.
+  expect(await read()).toMatchObject({ entry: { isEffective: false }, input: { request: sent } });
+  expect(await t.submit(t.gm, t.request(sent))).toEqual({ success: true });
+  expect(await t.hp()).toEqual([40, 40, 33, 34, 40]);
+  expect(await checks()).toBe(1);
+  expect((await t.stats()).events).toMatchObject([{ targetName: "Hound", effectiveAmount: 6 }, { targetName: "Guard", rawAmount: 5, tempHpAbsorbed: 2, effectiveAmount: 3 }]);
+
+  // The check that was passed since stands in the way of its hit, and comes back after it, never before.
+  await t.settled();
+  const again = t.gm.state.version;
+  const [due] = (await snapshots.getSnapshot(t.id))!.effects!.pending;
+  await t.gm.send({ type: "effect", values: { type: "resolve", pendingId: due.id, revision: due.revision, outcome: "success" } } as DnD5eEncounterEvent);
+  await t.settled();
+  const passed = t.gm.state.version;
+  const offer = async (at: number) => (await asToken(t.http.get(`/api/dnd5e/encounters/${t.id}/history?undone=show`), t.host.token).expect(200)).body.entries
+    .find((entry: { version: number }) => entry.version === at).correction as { ok: boolean; reason?: string; preview: never };
+  const reverse = async (at: number) => { await t.gm.send({ type: "history", values: (await offer(at)).preview }); await t.settled(); };
+  expect(await offer(again)).toMatchObject({ ok: false, reason: "dependency" });
+  await reverse(passed);
+  expect(await checks()).toBe(1);
+  await reverse(again);
+  expect(await offer(passed)).toMatchObject({ ok: false, reason: "dependency" });
+  await reverse(again);
+  expect(await checks()).toBe(1);
+  await reverse(passed);
+  expect(await checks()).toBe(0);
+  await reverse(passed);
+  await reverse(again);
+
+  // Gear that changed after the draft was opened refuses it, and nothing is applied.
+  await t.edit(t.templates.hound, { resistances: [{ damageType: "slashing" }] });
+  await t.refused(t.gm, sent, /./);
 });

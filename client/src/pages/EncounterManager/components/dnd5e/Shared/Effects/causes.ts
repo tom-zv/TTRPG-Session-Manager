@@ -2,7 +2,9 @@ import type { EffectSnapshot } from "shared/DTO/effects/types.js";
 import { isStandardCondition, type StandardCondition } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { effectAnchors, type ApplicationIntent } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { activeConditions, linked, projectEffects, recipientEffect, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
-import type { EffectApplication, EffectRecipient, EffectsState, LegacyCondition } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { DamageSettlement, DueDamage, EffectApplication, EffectRecipient, EffectsState, LegacyCondition } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { linkedDamage, type LinkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
+import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
 import { durationText, saveText, titleCase, type TurnOwners } from "./effectText.js";
@@ -165,3 +167,28 @@ export const needsConsent = (ending: Ending | undefined): ending is Ending =>
 
 /** The combatant the cause view is about, or undefined once this viewer is no longer shown it. */
 export const managedMember = (board: Board, id: number): DnD5eEntity | undefined => known(board, id);
+
+/** A plain condition is only that. It deals no damage that could be followed. */
+export const isPlainCondition = ({ snapshot: { name, conditions, damageTiming } }: EffectApplication) =>
+  !damageTiming && isStandardCondition(name.toLowerCase()) && conditions.every(condition => condition.name === name.toLowerCase());
+
+export type DamageTurn = LinkedDamage & { due: DueDamage };
+
+/** The turns that asked for an effect's damage, newest first. One with nobody to show stays out until somebody returns. */
+export function damageTurns({ effects, basis }: Board, app: EffectApplication): DamageTurn[] {
+  return (effects?.dueDamage ?? []).filter(due => due.applicationId === app.id).sort((a, b) => b.id - a.id).flatMap(due => {
+    const found = linkedDamage(effects, { entityStates: basis?.entities ?? [] }, { applicationId: app.id, dueId: due.id });
+    return found && (found.open.length || found.settled.length) ? [{ ...found, due }] : [];
+  });
+}
+
+/** "Round 2 · Start of Seren’s turn" */
+export const turnText = (board: Reader, { boundary, turn, instanceId, former }: DueDamage) =>
+  `Round ${turn.round} · ${boundary === "start" ? "Start" : "End"} of ${describe(board, instanceId)}’s ${former ? "former" : isExtraTurn(turn.slotId) ? "extra" : ""} turn`.replace("  ", " ");
+
+/** The last hit of an effect that has no timing. */
+export function lastFreeHit({ effects }: Board, app: EffectApplication): DamageSettlement[] {
+  const hits = (effects?.settlements ?? []).filter(row => row.applicationId === app.id && row.dueId === null);
+  const last = Math.max(...hits.map(row => row.hitId));
+  return hits.filter(row => row.hitId === last);
+}

@@ -3,6 +3,7 @@ import {
 } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { changeEffects, reconcileEffects, type EffectChange } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
+import { linkedDamage, linkedRecipients, settleDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { EffectOverrides, EffectPreset } from "shared/DTO/effects/types.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { replayRosterChange, rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
@@ -751,7 +752,8 @@ function fight(count = 4, initiatives: number[] = []) {
       result = afterDamage(effects, targetId, amount, after.entityStates[targetId].currentHp === 0);
     }
     const values = effectReplay(effects, result);
-    return values ? record(event, { type: "effectChange", values }) : record(event);
+    if (!values) return record(event);
+    return record(event, { type: "effectChange", values: event.type === "nextTurn" ? { ...values, kind: "turn", results: [], explicitIds: [] } : values });
   }
   function change(command: EffectChange) {
     const effects = context.state.effects!;
@@ -1836,5 +1838,170 @@ describe("a correction never leaves a reminder behind", () => {
       asGm({ type: "create", id: 4, plan: plan(20) });
       expect(previewReversal(context, "redo", passed.operationId)).toEqual({ ok: false, reason: "reminder" });
     });
+  });
+});
+
+describe("A turn that asked for damage", () => {
+  const ember = (anchor: "source" | "target"): EffectPreset => ({ name: "Ember", damageTiming: { anchor, boundary: "end" } });
+
+  test("can be taken back by the player who ended it, and asks again when the turn is played again", () => {
+    const { context, apply, play, preview, commit } = fight();
+    apply(ember("source"), 0, 1);
+    context.viewer = player;
+    const turn = play(next);
+    expect(turn.appliedEvents.map(event => event.type)).toEqual(["nextTurn", "effectChange"]);
+    const [asked] = context.state.effects!.dueDamage!;
+    expect(asked).toMatchObject({ instanceId: 0, boundary: "end", turn: { round: 1 } });
+    commit(preview("undo", turn));
+    expect(context.state.effects).not.toHaveProperty("dueDamage");
+    commit(preview("redo", turn));
+    expect(context.state.effects!.dueDamage).toEqual([asked]);
+    commit(preview("undo", turn));
+    play(next);
+    expect(context.state.effects!.dueDamage).toMatchObject([{ ...asked, id: expect.any(Number), turn: { slotId: asked.turn.slotId } }]);
+    expect(context.state.effects!.dueDamage![0].id).not.toBe(asked.id);
+  });
+
+  test("keeps an earlier change of the timing from being undone beneath it, and a removed effect from skipping it", () => {
+    const game = fight();
+    const cast = game.apply({ name: "Ember" }, 0, 1);
+    const [app] = game.context.state.effects!.applications;
+    const timed = game.change({ type: "edit", applicationId: app.id, revision: app.revision, overrides: { damageTiming: ember("source").damageTiming } });
+    const turn = game.play(next);
+    expect(blockerOf(game, "undo", timed)).toBe(turn.operationId);
+    expect(blockerOf(game, "undo", cast)).toBe(timed.operationId);
+    const removed = game.remove("Ember");
+    expect(game.context.state.effects).not.toHaveProperty("dueDamage");
+    expect(blockerOf(game, "undo", turn)).toBe(removed.operationId);
+    game.commit(game.preview("undo", removed));
+    expect(game.context.state.effects!.dueDamage).toHaveLength(1);
+    game.commit(game.preview("redo", removed));
+    // The source acts again: with the effect back, that turn would be missing.
+    const later = game.turns(4);
+    expect(blockerOf(game, "undo", removed)).toBe(later.operationId);
+  });
+
+  test("rests on the effect as it was then, like a check of that turn", () => {
+    const game = fight();
+    game.apply(ember("source"), 0, 1);
+    const [app] = game.context.state.effects!.applications;
+    const noted = game.change({ type: "edit", applicationId: app.id, revision: app.revision, overrides: { reference: "page 9" } });
+    const turn = game.play(next);
+    expect(blockerOf(game, "undo", noted)).toBe(turn.operationId);
+  });
+
+  test("of a dead source or of a target counts as one an effect waits for", () => {
+    const game = fight(3);
+    game.apply(ember("target"), 0, 1);
+    const removed = game.remove("Ember");
+    game.turns(1);
+    expect(blockerOf(game, "undo", removed)).toBeUndefined();
+    const passing = game.turns(1);
+    expect(blockerOf(game, "undo", removed)).toBe(passing.operationId);
+  });
+});
+
+describe("Damage recorded for a turn", () => {
+  /** Combatant 0 burned 1 and 2 with an effect, and its turn has passed. */
+  function burned() {
+    const game = fight();
+    const { context, change, play } = game;
+    const cast = change({ type: "apply", source: 0, targets: [{ instanceId: 1 }, { instanceId: 2 }],
+      preset: { name: "Ember", damageTiming: { anchor: "source", boundary: "end" } } });
+    const turn = play(next);
+    const [app] = context.state.effects!.applications;
+    const link = { applicationId: app.id, dueId: context.state.effects!.dueDamage![0].id };
+    const open = () => linkedDamage(context.state.effects, context.state, link)?.open.map(row => row.instanceId);
+    /** The hit and its settlement in one action, as the server records it. */
+    function hit(amount: number, ...targets: number[]) {
+      const state = context.state;
+      const rows = linkedRecipients(state.effects, state, link, targets)!;
+      const settled = settleDamage(state.effects!, link, state.currentRound, rows.map(recipient =>
+        ({ recipient, outcome: { kind: "hit", amount, source: { kind: "combatant", instanceId: 0 } } })));
+      return game.record(...targets.map(id => damage(id, amount)),
+        { type: "effectChange", values: { ...effectReplay(state.effects!, settled)!, kind: "settlement" } });
+    }
+    const skip = (...ids: number[]) => change({ type: "noDamage", dueId: link.dueId,
+      recipientIds: app.recipients.filter(row => ids.includes(row.instanceId)).map(row => row.id) });
+    const hp = () => context.state.entityStates.map(row => row.currentHp);
+    const undo = (action: ActionRecord) => game.commit(game.preview("undo", action));
+    const redo = (action: ActionRecord) => game.commit(game.preview("redo", action));
+    return { ...game, cast, turn, app, link, open, hit, skip, hp, undo, redo };
+  }
+
+  test("goes with its hit on Undo and comes back with it on Redo, also after something else", () => {
+    const game = burned();
+    const hit = game.hit(3, 1);
+    expect([game.hp(), game.open()]).toEqual([[10, 7, 10, 10], [2]]);
+    game.undo(hit);
+    expect([game.hp(), game.open()]).toEqual([[10, 10, 10, 10], [1, 2]]);
+    game.record(damage(3, 2));
+    const other = game.skip(2);
+    game.redo(hit);
+    expect([game.hp(), game.open()]).toEqual([[10, 7, 10, 8], []]);
+    game.undo(other);
+    expect(game.open()).toEqual([2]);
+  });
+
+  test.each(["hit", "skip"] as const)("cannot come back over the %s that took its place", kind => {
+    const game = burned();
+    const first = game.hit(3, 1, 2);
+    game.undo(first);
+    const second = kind === "hit" ? game.hit(1, 2) : game.skip(2);
+    expect(blockerOf(game, "redo", first)).toBe(second.operationId);
+    game.undo(second);
+    game.redo(first);
+    expect(game.open()).toEqual([]);
+    // Nor can the replacement, over the first.
+    expect(blockerOf(game, "redo", second)).toBe(first.operationId);
+  });
+
+  test("keeps its turn from being undone beneath it, and lets the turn go once it is taken back", () => {
+    const game = burned();
+    const skipped = game.skip(1, 2);
+    expect(blockerOf(game, "undo", game.turn)).toBe(skipped.operationId);
+    game.undo(skipped);
+    game.undo(game.turn);
+    expect(game.context.state.effects).not.toHaveProperty("dueDamage");
+    expect(blockerOf(game, "redo", skipped)).toBe(game.turn.operationId);
+  });
+
+  test("gives HP back after turns have moved on and after its effect has ended, and then stays undone", () => {
+    const game = burned();
+    const hit = game.hit(3, 1, 2);
+    game.turns(3);
+    game.undo(hit);
+    expect([game.hp(), game.open()]).toEqual([[10, 10, 10, 10], [1, 2]]);
+    game.redo(hit);
+    const removed = game.remove("Ember");
+    game.undo(hit);
+    expect(game.hp()).toEqual([10, 10, 10, 10]);
+    expect(blockerOf(game, "redo", hit)).toBe(removed.operationId);
+    game.undo(removed);
+    game.redo(hit);
+    expect([game.hp(), game.open()]).toEqual([[10, 7, 7, 10], []]);
+  });
+
+  test("does not return for a recipient who has left the effect, but does for one who stayed", () => {
+    const game = burned();
+    const mine = game.hit(3, 1);
+    const theirs = game.hit(2, 2);
+    game.undo(theirs);
+    game.undo(mine);
+    const left = game.change({ type: "remove", applicationId: game.app.id, revision: game.app.revision, recipientId: game.app.recipients[0].id });
+    expect(blockerOf(game, "redo", mine)).toBe(left.operationId);
+    game.redo(theirs);
+    expect([game.hp(), game.open()]).toEqual([[10, 10, 8, 10], []]);
+  });
+
+  test("leaves the effect free to be edited and that edit undone", () => {
+    const game = burned();
+    const edited = game.change({ type: "edit", applicationId: game.app.id, revision: game.app.revision, overrides: { concentration: false } });
+    const hit = game.hit(3, 1);
+    game.undo(edited);
+    game.undo(hit);
+    game.redo(edited);
+    game.redo(hit);
+    expect(game.open()).toEqual([2]);
   });
 });

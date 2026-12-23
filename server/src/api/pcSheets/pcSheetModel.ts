@@ -80,6 +80,18 @@ export async function readPcSheetRow(db: SqlExecutor, entityId: number, lock = f
   };
 }
 
+/** The stored builds of several characters, by entity ID. One without a build has no key. Takes no locks. */
+export async function readPcBuilds(db: SqlExecutor, entityIds: readonly number[]): Promise<Map<number, PcBuild>> {
+  if (entityIds.length === 0) return new Map();
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT entity_id, build FROM dnd5e.pc_sheets WHERE build IS NOT NULL AND entity_id IN (${entityIds.map(() => "?").join(", ")})`, [...entityIds]
+  );
+  return new Map(rows.flatMap(row => {
+    const build = readJsonColumn<PcBuild>(row.build);
+    return build ? [[row.entity_id as number, build] as const] : [];
+  }));
+}
+
 /** readPcSheetRow FOR UPDATE: call after locking the character's dnd5e.entities row. */
 export const lockPcSheetRow = (connection: SqlExecutor, entityId: number): Promise<PcSheetRow> =>
   readPcSheetRow(connection, entityId, true);

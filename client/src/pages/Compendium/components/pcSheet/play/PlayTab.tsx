@@ -236,7 +236,7 @@ function defenseRows(sheet: PcSheet): FactRow[] {
 
 const trainingRows = (sheet: PcSheet): FactRow[] => {
   const { training } = sheet.build;
-  const expert = pcExpertTools(sheet.build);
+  const expert = pcExpertTools(sheet.build, sheet.inventory.items);
   return [
     { label: "Armor", values: training.armor },
     { label: "Weapons", values: training.weapons },

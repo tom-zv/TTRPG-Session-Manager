@@ -222,13 +222,14 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     targets: targets.map(action => ({ operationId: action.operationId, expectedLastReversalId: action.lastReversalId })),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
-  return { ok: true as const, preview, restore, statistics };
+  return { ok: true as const, preview, restore, statistics, targets, restored };
 }
 
-/** Read-only eligibility and suffix preview. Never return restore slices to a history reader. */
+/** Read-only eligibility and suffix preview. The actions and the board it would leave are for `compareReversal`.
+ * Never return them, or a restore slice, to a history reader. */
 export function previewReversal(context: ReversalContext, kind: ActionReversal["kind"], operationId: string) {
   const result = evaluate(context, kind, operationId);
-  return result.ok ? { ok: true as const, preview: result.preview } : result;
+  return result.ok ? { ok: true as const, preview: result.preview, targets: result.targets, restored: result.restored } : result;
 }
 
 /** Recompute under the write locks. Never accept a patch or a partial suffix from the requester. */

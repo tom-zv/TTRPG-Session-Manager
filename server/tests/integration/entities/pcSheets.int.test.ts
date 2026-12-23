@@ -293,6 +293,18 @@ describe('catalog vitals in the sheet and stat block', () => {
 });
 
 describe('the build owns the stat-block fields it shares with the entity', () => {
+  test('a skill raised only by half proficiency is on the stat block too, with the sheet\'s number', async () => {
+    const { owner, read, saveBuild, legacy, allowLevels } = await setup();
+    await allowLevels();
+    const { build: base, revisions } = await read();
+    const build: PcBuild = { ...wizard(base), jackOfAllTrades: true };
+    const saved = (await saveBuild(owner.token, { expectedRevision: revisions.build, build, entity: { hp: 24 } }).expect(200)).body as PcSheet;
+    const { skills } = await legacy();
+    expect(saved.calculated.skills.arcana).toMatchObject({ rank: 'half' });
+    expect(Object.keys(skills!)).toHaveLength(Object.keys(saved.calculated.skills).length);
+    expect(Number(skills!.arcana)).toBe(saved.calculated.skills.arcana.total);
+  });
+
   test('a build save writes them through, and legacy saves of them update the build and its revision', async () => {
     const { http, gm, owner, campaign, id, read, saveBuild, legacy, editStatBlock, allowLevels } = await setup();
     await allowLevels();

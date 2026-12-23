@@ -530,6 +530,32 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     });
   });
 
+  // TCE p20-23 and p44-45: the item each goes on, "requires attunement", and the numbers of its text.
+  test("the infusions and runes that belong to one item, and no other record", () => {
+    const ruled = [...rows].flatMap(([key, { kind, name, content: { metadata, choices } }]) => {
+      if (!metadata.itemPick) return [];
+      expect(validatePcCatalogOption({ kind, name, description: "Rules.", metadata, choices } as never)).toMatchObject({ ok: true });
+      const { bond, items, attunement, bonus, speed, attack, toolExpertise, resistances } = metadata.itemPick;
+      return [[key.replace("optionalFeature:", ""), [
+        `${bond} on ${items.join("/")}`, attunement && "attuned", bonus && `+${bonus.amount} ${bonus.to}${bonus.raised ? `, +${bonus.raised.amount} from ${bonus.raised.level}` : ""}`,
+        speed && `${speed} ft.`, attack && `${attack.name} ${attack.count}d${attack.sides} ${attack.type} ${attack.range}`,
+        toolExpertise && "tools", resistances?.join(),
+      ].filter(Boolean).join("; ")]];
+    });
+    expect(Object.fromEntries(ruled)).toEqual({
+      "enhanced defense|tce": "infusion on armor/shield; +1 armorClass, +2 from 10",
+      "enhanced weapon|tce": "infusion on weapon; +1 weapon, +2 from 10",
+      "enhanced arcane focus|tce": "infusion on rodStaffWand; attuned; +1 spellAttack, +2 from 10",
+      "repeating shot|tce": "infusion on ammunitionWeapon; attuned; +1 weapon",
+      "radiant weapon|tce": "infusion on weapon; attuned; +1 weapon",
+      "returning weapon|tce": "infusion on thrownWeapon; +1 weapon",
+      "repulsion shield|tce": "infusion on shield; attuned; +1 armorClass",
+      "arcane propulsion armor|tce": "infusion on armor; attuned; 5 ft.; Gauntlets 1d8 force 20/60 ft.",
+      "fire rune|tce": "rune on object; tools",
+      "hill rune|tce": "rune on object; poison",
+    });
+  });
+
   test("the unarmed strikes and natural attacks, and no other record", () => {
     const ruled = [...rows].flatMap(([key, { content: { metadata } }]) => metadata.unarmedRules ? [[key, metadata.unarmedRules.join()]] : []);
     expect(Object.fromEntries(ruled)).toEqual({

@@ -104,6 +104,8 @@ export interface FeatureBenefit {
   walking?: ReadonlyArray<"climb" | "swim">;
   /** A permanent bonus to speeds the character has. */
   speedBonus?: NonNullable<PcCatalogMetadata["speedBonus"]>;
+  /** The effect belongs to one item the player picks from Gear. */
+  itemPick?: NonNullable<PcCatalogMetadata["itemPick"]>;
   /** Rules for the attacks of equipped weapons. */
   weaponRules?: NonNullable<PcCatalogMetadata["weaponRules"]>;
   /** Unarmed strikes and natural attacks. */
@@ -143,6 +145,11 @@ const artisanTools = (...tools: FixedTraining[]): FeatureBenefit => ({
     label: `Another artisan's tool instead of ${entry.label}`, from: ["anyArtisansTool"],
   })),
 });
+
+type ItemPick = NonNullable<PcCatalogMetadata["itemPick"]>;
+const infusion = (items: ItemPick["items"], gives: Omit<ItemPick, "bond" | "items">): FeatureBenefit => ({ itemPick: { bond: "infusion", items, ...gives } });
+/** "The bonus increases to +2 when you reach 10th level in this class." */
+const PLUS_TWO_FROM_TEN = { amount: 1, raised: { level: 10, amount: 2 } } as const;
 
 const MARTIAL = fixed("weapon", "Martial");
 /** EFA Artillerist's "Martial Ranged weapons": the 2024 martial ranged weapons of the pinned items (items-base.json). */
@@ -695,6 +702,23 @@ export const FEATURE_BENEFITS: Readonly<Record<string, FeatureBenefit>> = {
   "classFeature:dedicated weapon|monk|phb|2|tce": { weaponRules: ["dedicatedWeapon"] },
   // XGE p57: the spellcasting focus and the bow and crossbow forms stay text.
   "optionalFeature:improved pact weapon|xge": { weaponRules: ["improvedPactWeapon"] },
+
+  // ─── Infusions and runes that belong to one item (C6c-6) ──────────────────────────────────
+  // TCE p20-23. Cover, charges, the ignored Loading property and the return to the hand stay text.
+  "optionalFeature:enhanced defense|tce": infusion(["armor", "shield"], { bonus: { to: "armorClass", ...PLUS_TWO_FROM_TEN } }),
+  "optionalFeature:enhanced weapon|tce": infusion(["weapon"], { bonus: { to: "weapon", ...PLUS_TWO_FROM_TEN } }),
+  "optionalFeature:enhanced arcane focus|tce": infusion(["rodStaffWand"], { attunement: true, bonus: { to: "spellAttack", ...PLUS_TWO_FROM_TEN } }),
+  "optionalFeature:repeating shot|tce": infusion(["ammunitionWeapon"], { attunement: true, bonus: { to: "weapon", amount: 1 } }),
+  "optionalFeature:radiant weapon|tce": infusion(["weapon"], { attunement: true, bonus: { to: "weapon", amount: 1 } }),
+  "optionalFeature:returning weapon|tce": infusion(["thrownWeapon"], { bonus: { to: "weapon", amount: 1 } }),
+  "optionalFeature:repulsion shield|tce": infusion(["shield"], { attunement: true, bonus: { to: "armorClass", amount: 1 } }),
+  "optionalFeature:arcane propulsion armor|tce": infusion(["armor"], {
+    attunement: true, speed: 5,
+    attack: { name: "Gauntlets", count: 1, sides: 8, type: "force", range: "20/60 ft.", properties: ["Thrown"], notes: "Only with a hand that holds nothing. A thrown gauntlet returns at once" },
+  }),
+  // TCE p44-45: "While wearing or carrying an object inscribed with this rune". The advantage and the invoked use stay text.
+  "optionalFeature:fire rune|tce": { itemPick: { bond: "rune", items: ["object"], toolExpertise: true } },
+  "optionalFeature:hill rune|tce": { itemPick: { bond: "rune", items: ["object"], resistances: ["poison"] } },
 
   // ─── Unarmed strikes and natural attacks (C7d) ───────────────────────────────────────────
   "classFeature:martial arts die|monk|xphb|1|xphb": unarmed("monk2024"),

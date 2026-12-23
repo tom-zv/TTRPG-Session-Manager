@@ -538,12 +538,8 @@ const SpellDetail: React.FC<SpellDetailProps> = ({ summary, listed, selectedId, 
       renderSpell={renderSpell}
       headingId={`spell-heading-${entry.id}`}
       headerAction={actions && spell ? <ActionMenu label={`Options for ${spell.name}`} items={spellMenu(spell, actions)} /> : undefined}
-      notice={spell ? (
-        <>
-          <ProvenanceNote origin={spell.origin ?? "homebrew"} source={spell.source} formerly={spell.formerly} />
-          {actions?.visibilityNotice(spell)}
-        </>
-      ) : undefined}
+      notice={spell ? actions?.visibilityNotice(spell) : undefined}
+      provenance={spell ? <ProvenanceNote origin={spell.origin ?? "homebrew"} source={spell.source} formerly={spell.formerly} /> : undefined}
       footer={actions ? <SpellUsagePanel spellId={entry.id} isActive={isActive} /> : undefined}
     />
   );

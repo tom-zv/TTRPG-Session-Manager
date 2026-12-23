@@ -20,6 +20,7 @@ import { ITEM_LISTS, apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
+import type { RuleResolveRequest } from "shared/DTO/dnd5eLibrary/types.js";
 import type { DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import type { DnD5eInventory } from "shared/domain/encounters/dnd5e/inventory.js";
@@ -551,6 +552,84 @@ describe("Item controls by role", () => {
 
     expect(await screen.findByRole("toolbar", { name: "Editing" })).toBeVisible();
     expect(sheet().getByRole("note")).toHaveTextContent("Specific items made from it keep their current text.");
+  });
+});
+
+// The order of the book, then the app's own notes. `inDocumentOrder` returns the nodes as the page has them.
+const inDocumentOrder = (nodes: HTMLElement[]) =>
+  [...nodes].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+
+const hammer = item(20, "Stone Hammer", {
+  source: "XDMG", page: 256, category: "melee weapon", rarity: "very rare", requiresAttunement: true,
+  aliases: ["Thrower"], base: link(longswordXphb),
+  details: {
+    description: "It can be {@rule Thrown||itemProperty|hurled}.",
+    properties: ["Thrown", "Two-Handed (unless mounted)", "Barbed"],
+    mastery: ["Sap"],
+    spells: [{ name: "Light", source: "XPHB" }],
+    effects: [{ kind: "armorClass", mode: "bonus", value: 1 }],
+  },
+});
+
+describe("Item page order and rules", () => {
+  test("the printed entry comes before the facts, and the origin follows it all", async () => {
+    serveCatalog([...CATALOG, hammer]);
+    renderAs(gm, `/compendium?item=${hammer.id}`);
+    const page = within(await card("Stone Hammer"));
+    const order = [
+      page.getByRole("heading", { level: 2, name: "Stone Hammer" }),
+      page.getByText("XDMG, page 256"),
+      page.getByText("Also called Thrower"),
+      page.getByText(/It can be/),
+      page.getByText("Base item"),
+      page.getByText("Properties"),
+      page.getByRole("heading", { name: "Spells" }),
+      page.getByRole("heading", { name: "Effects" }),
+      page.getByTestId("provenance-note"),
+    ];
+    expect(inDocumentOrder(order)).toEqual(order);
+  });
+
+  test("editing keeps the reading order", async () => {
+    serveCatalog([...CATALOG, hammer]);
+    renderAs(gm, `/compendium?item=${hammer.id}`);
+    const fields = await startEditing("Stone Hammer");
+    const order = [
+      fields.getByRole("heading", { level: 2 }),
+      fields.getAllByText(/It can be/)[0],
+      fields.getByText("Base item"),
+      fields.getByText("Properties"),
+      fields.getByText("Spells"),
+      fields.getByText("Effects"),
+    ];
+    expect(inDocumentOrder(order)).toEqual(order);
+  });
+
+  test("a property and a mastery open their rules from one lookup; without a stored rule a name stays words", async () => {
+    const user = userEvent.setup();
+    const asked: string[][] = [];
+    const stored = ["Thrown", "Two-Handed", "Sap"];
+    server.use(http.post("/api/dnd5e/rules/resolve", async ({ request }) => {
+      const { refs } = (await request.json()) as RuleResolveRequest;
+      asked.push(refs.map(ref => `${ref.kind}|${ref.name}`));
+      return json({
+        results: refs.map(ref => {
+          const name = stored.find(known => known.toLowerCase() === ref.name.toLowerCase());
+          return { ref, rule: name ? { kind: ref.kind, name, source: "XPHB", body: `The ${name} rule.` } : null };
+        }),
+      });
+    }));
+    serveCatalog([...CATALOG, hammer]);
+    renderAs(player, `/compendium?item=${hammer.id}`);
+    const page = within(await card("Stone Hammer"));
+
+    await user.click(await page.findByRole("button", { name: "Two-Handed (unless mounted)" }));
+    expect(await screen.findByRole("dialog", { name: "Two-Handed" })).toHaveTextContent("The Two-Handed rule.");
+    await user.keyboard("{Escape}");
+    for (const name of ["hurled", "Thrown", "Sap"]) expect(page.getByRole("button", { name })).toBeVisible();
+    expect(page.queryByRole("button", { name: "Barbed" })).not.toBeInTheDocument();
+    expect(page.getByText("Barbed", { exact: false })).toBeVisible();
+    expect(asked).toEqual([["itemMastery|Sap", "itemProperty|Barbed", "itemProperty|Thrown", "itemProperty|Two-Handed"]]);
   });
 });
 

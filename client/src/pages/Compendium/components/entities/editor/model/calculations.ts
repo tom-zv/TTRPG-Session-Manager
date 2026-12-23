@@ -20,6 +20,9 @@ export const DEFAULT_ABILITY_SCORES: Record<AbilityKey, number> = {
 export const calcPassivePerception = (wisScore: number): number =>
   10 + calcMod(wisScore);
 
+/** Whether the rating is one that gives a proficiency bonus: "1/8", not "Unknown" or none. */
+export const isRatedCr = (cr?: string | null): boolean => parseChallengeRating(cr ?? "") !== undefined;
+
 export const getProficiencyBonusForCr = (cr?: string | null): number => {
   const parsedCr = parseChallengeRating(cr ?? "");
   if (parsedCr == null) return 2;

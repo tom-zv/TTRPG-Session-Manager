@@ -3,11 +3,14 @@ import type { DamageEdits } from "../components/dnd5e/Shared/damageDraft.js";
 import type { Editor } from "../components/dnd5e/Shared/Effects/useEffectPicker.js";
 import type { SourceOption } from "../components/dnd5e/LiveEncounter/TurnDock.js";
 import { parseAmount } from "../components/dnd5e/Shared/amount.js";
-import { hasLapsed, vitalsKey, vitalsOf, type Vitals, type VitalsChoice, type VitalsChoices } from "../components/dnd5e/Shared/vitalsDraft.js";
+import type { ReopenedInput } from "../components/dnd5e/Shared/reopenDraft.js";
+import { hasLapsed, isTempAction, vitalsKey, vitalsOf, type Vitals, type VitalsChoice, type VitalsChoices } from "../components/dnd5e/Shared/vitalsDraft.js";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 import { portionShare } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import type { BoardSeen } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import type { ApplicationSource, DamageSettlement } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import type { DamageLink, LinkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterActions } from "../services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
@@ -18,7 +21,34 @@ type Selection = { ids: number[]; anchor?: number };
 type BoardSelection = Selection & { selecting?: boolean };
 /** An adjustment's way back: the edits, who was left out of a heal, and whose amount was still asked for. */
 export type Before = DamageEdits & { choices?: VitalsChoices; again?: number[] };
+/** The effect a hit comes from and the turn it answers. The hit reaches nobody that this one does not still ask for. */
+export type HitLink = DamageLink & {
+  name: string;
+  /** The turn in words, absent for a hit at any time. */
+  when?: string;
+  /** Who the effect came from when that was last looked at. */
+  from: ApplicationSource;
+  /** It came from somebody else while the hit was being entered. */
+  moved?: true;
+  /** Where in the effects it was opened, which Cancel goes back to. One that was reopened from Activity goes back there. */
+  origin?: { instanceId: number; first?: string; trigger: HTMLElement };
+};
+/** The recorded action that a draft replaces. It was undone for that, and stays undone unless the GM restores it. */
+export type Reopened = {
+  operationId: string;
+  title: string;
+  /** How much of it was left out of the statistics. The replacement counts anew. */
+  excluded?: "all" | "some";
+  /** Who had the credit for each result when it was undone, without the one who only hit themselves. */
+  credits: { source: CombatEventSource; name: string }[];
+  /** Who was recorded to have done it. */
+  source?: CombatEventSource;
+};
+/** What the board says of a link. `now` is null once its effect or turn is gone. What was recorded outlives both. */
+export type LinkStatus = { now: LinkedDamage | null; settled: DamageSettlement[] };
 type Draft = Selection & {
+  link?: HitLink;
+  reopened?: Reopened;
   /** Tells one opening from the next, so a swap or a new draft starts its own editor. */
   opening: number;
   /** Who left the board while it was open or set aside. A return never chooses them again: only `review` clears this. */
@@ -72,6 +102,8 @@ type Draft = Selection & {
   failed?: boolean;
   /** It failed without an answer, so it may have applied. */
   unconfirmed?: boolean;
+  /** Whom that send was for, whoever is chosen since. */
+  sentTo?: number[];
   /** It never left: there was no connection. Nothing reached the server. */
   unsent?: boolean;
   /** How many server states had been read when it failed. A later one shows the board after it. */
@@ -87,6 +119,11 @@ type Options = {
     encounterId: number;
     runId: string | null | undefined;
     options: SourceOption[];
+    /** The dead, who are still credited for what an effect of theirs does. */
+    graves: SourceOption[];
+    /** Undefined while there is no board to ask. */
+    linked: (link: DamageLink) => LinkStatus | undefined;
+    nameOf: (instanceId: number) => string;
     sidePanelElement: HTMLElement | null;
     turnName: string;
     advancing: boolean;
@@ -119,8 +156,25 @@ type Options = {
 
 const empty: BoardSelection = { ids: [] };
 
+/** A key held since before the keyboard was given back was meant for what is gone now. Only a new press counts. */
+function ignoreHeldKey(event: KeyboardEvent) {
+  if (!event.repeat) document.removeEventListener("keydown", ignoreHeldKey, true);
+  else if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
+
 const populated = (draft: Draft, effect?: Editor) => !!(draft.dirty || draft.failed || draft.nominated
   || draft.action === "effect" && (effect?.pick || effect?.search || effect?.unusable));
+
+const sameLink = (draft: Draft | undefined, { applicationId, dueId }: DamageLink) =>
+  draft?.link?.applicationId === applicationId && draft.link.dueId === dueId;
+/** Whom a hit of an effect is credited to. */
+const creditOf = (source: ApplicationSource): CombatEventSource => typeof source === "number" ? { kind: "combatant", instanceId: source }
+  : { kind: source === "environment" ? source : "unknown" };
+const sameCredit = (a: CombatEventSource | undefined, b: CombatEventSource) => a?.kind === b.kind
+  && (a.kind !== "combatant" || b.kind === "combatant" && a.instanceId === b.instanceId);
 
 /** Work on hit points and effects can be set aside. A roster edit is finished or canceled where it stands. */
 const holdable = ({ action }: Draft) => !["group", "split", "hide", "reveal"].includes(action);
@@ -201,13 +255,13 @@ export const withoutSuggestion = (editor: Editor): Editor => editor.pick?.sugges
 function bare(draft: Draft | undefined): Draft | undefined {
   if (!draft || draft.pending) return draft;
   if (!draft.unconfirmed) return undefined;
-  const { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was } = draft;
+  const { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened } = draft;
   // Clearing temporary HP is a choice about the balance too.
   const lost = ids.filter(id => draft.choices?.[id]?.use || action === "setTempHp" && parseAmount(input, true) === 0
     || draft.damage?.answers?.[id]?.hit.facts.status === "known" && draft.damage.answers[id].finalAmount !== undefined);
   const again = joined(draft.again, lost);
   const before = draft.before && entered({ ...draft.before, choices: skips(draft.before.choices) });
-  const kept: Draft = { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was,
+  const kept: Draft = { action, opening, ids, left, seen, input, table, source, turn, since, onAccepted, roller, anchor, fromHeal, basis, single, listed, was, link, sentTo, reopened,
     dirty: true, failed: true, unconfirmed: true, again, damage: entered(draft.damage), choices: skips(draft.choices),
     before: before && draft.before && (Object.keys(before) as (keyof Before)[]).every(key => before[key] === draft.before![key]) ? draft.before : before,
     effect: draft.effect && withoutSuggestion(draft.effect) };
@@ -231,6 +285,10 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const [draft, setDraft] = useState<Draft>();
   const [held, setHeld] = useState<Draft>();
   const [next, nominate] = useState<number>();
+  // An action is being undone to be edited. The place for its draft is kept free until it is there.
+  const [reserved, reserve] = useState(false);
+  // The last reopened draft that was canceled. Its action is still undone, which Activity says.
+  const [abandoned, setAbandoned] = useState<Reopened & { count: number }>();
   // A reaction mark in flight, or one whose reply was lost and whose board has not been read since.
   const [reaction, setReaction] = useState<{ id: number; pending: boolean; since: number }>();
   const nomination = gm?.options.find(option => option.source.kind === "combatant" && option.source.instanceId === next);
@@ -248,6 +306,8 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     setHeld(undefined);
     setReaction(undefined);
     nominate(undefined);
+    reserve(false);
+    setAbandoned(undefined);
   } else if (turn !== undefined && previous.turn !== turn) {
     setPrevious({ scope, phase, turn });
     setBoard(empty);
@@ -257,14 +317,29 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   }
 
   const hpNow = () => new Map(members?.map(member => [member.instanceId, vitalsOf(member)]));
+  /** In play, and for a hit of an effect still owed it. An effect that is gone asks for nobody, so its hit stays as it was entered. */
+  const mayHit = ({ link }: Pick<Draft, "link">, id: number) => {
+    const now = link && gm?.linked(link)?.now;
+    return eligible.has(id) && (!now || now.open.some(recipient => recipient.instanceId === id));
+  };
+  /** The hit goes on being credited to whoever its effect comes from, unless the GM chose somebody. */
+  const credited = (value: Draft | undefined): Draft | undefined => {
+    const now = value?.link && !value.pending ? gm?.linked(value.link)?.now : undefined;
+    if (!value?.link || !now || now.app.source === value.link.from) return value;
+    const follows = sameCredit(value.source, creditOf(value.link.from));
+    return { ...value, link: { ...value.link, from: now.app.source, moved: true }, ...(follows && { source: creditOf(now.app.source),
+      damage: value.damage && { ...value.damage, answers: undefined } }) };
+  };
   // Whoever leaves the board leaves the draft, and what was entered for them goes along. A sent draft waits for its answer.
   const departing = (value: Draft | undefined): Draft | undefined => {
     if (!members || !value || value.pending) return value;
     const { was } = value;
-    const gone = [...new Set([...value.ids, ...value.listed ?? [], ...was?.ids ?? []])].filter(id => !eligible.has(id));
+    // What answered for them can be this very hit, so one without a reply keeps everyone until it is reviewed.
+    const away = (id: number) => value.unconfirmed ? !eligible.has(id) : !mayHit(value, id);
+    const gone = [...new Set([...value.ids, ...value.listed ?? [], ...was?.ids ?? []])].filter(away);
     if (!gone.length) return value;
-    const here = (ids: number[]) => ids.filter(id => eligible.has(id));
-    const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(id => !eligible.has(id)));
+    const here = (ids: number[]) => ids.filter(id => !away(id));
+    const lost = ({ ids, left }: Pick<Draft, "ids" | "left">) => joined(left, ids.filter(away));
     const stay = <T,>(entries: Map<number, T> | undefined) => entries && new Map([...entries].filter(([id]) => !gone.includes(id)));
     return { ...value, ids: here(value.ids), left: lost(value), listed: value.listed && here(value.listed),
       was: was && { ...was, ids: here(was.ids), left: lost(was), listed: was.listed && here(was.listed) },
@@ -275,7 +350,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   };
   // A choice about one recipient's balance ends when that balance changes, also while its draft is held.
   const settled = (opened: Draft | undefined): Draft | undefined => {
-    const value = departing(opened);
+    const value = credited(departing(opened));
     if (!value?.choices || value.pending) return value;
     const gone = Object.entries(value.choices).filter(([id, choice]) => {
       const member = eligible.get(Number(id));
@@ -316,6 +391,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     if (!element) return;
     trigger.current = null;
     if (!active) return;
+    document.addEventListener("keydown", ignoreHeldKey, true);
     if (element.isConnected) element.focus();
     if (!element.isConnected || document.activeElement === document.body) heading.current?.focus();
   }, [active, draft, heading]);
@@ -338,7 +414,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   const replace = (next: number[], anchor = next.at(-1)) => {
     if (draft?.pending) return;
     // A player removes the slot of someone who left before choosing them again.
-    const selection = { ids: [...new Set(next)].filter(id => gm || !draft?.left?.includes(id)), anchor };
+    const selection = { ids: [...new Set(next)].filter(id => gm ? !draft || mayHit(draft, id) : !draft?.left?.includes(id)), anchor };
     if (!draft) {
       setBoard({ ...selection, selecting: board.selecting && selection.ids.length > 0 });
       return;
@@ -355,7 +431,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     });
   };
   const toggle = (id: number, range = false, additive = true, visible?: number[]) => {
-    if (!eligible.has(id)) return;
+    if (!mayHit(draft ?? {}, id)) return;
     const order = visible?.filter(key => eligible.has(key)) ?? [...eligible.keys()];
     const start = order.findIndex(key => key === current.anchor);
     const end = order.indexOf(id);
@@ -371,7 +447,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
   /** `initialSource` is a player's own default for this one action. A GM's comes from the nomination. */
   function begin(action: Action, rowId?: number, input = "", opened = seen, onAccepted?: () => void,
     initialSource?: CombatEventSource) {
-    if (draft || (rowId !== undefined && !eligible.has(rowId))) return;
+    if (draft || reserved || (rowId !== undefined && !eligible.has(rowId))) return;
     const initial = rowId !== undefined ? [rowId] : [...selected];
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     arriving.current = true;
@@ -384,6 +460,72 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       people: eligible, hp: hpNow(), typed: hpNow(),
       source: ordinary ? nomination?.source ?? actionSource : gm && action === "setCurrentHp" ? actionSource : initialSource,
       guard: nomination ? undefined : guardedDamageTargetId, roller: initial[0], seen: opened, ids: initial, anchor: rowId ?? initial.at(-1) });
+  }
+
+  /**
+   * Opens the hit of an effect for everyone it is still owed by, or brings back the one already begun for that turn.
+   * An open draft is set aside for it. Answers false when there is no room for that.
+   */
+  function beginLinked(link: Omit<HitLink, "from">, effect?: Editor): boolean {
+    const now = gm?.linked(link)?.now;
+    if (!now?.open.length || draft?.pending || reserved) return false;
+    if (draft && sameLink(draft, link)) {
+      // A new opening of the same draft, so its editor takes the keyboard.
+      setDraft({ ...draft, opening: ++openings.current });
+      return true;
+    }
+    if (sameLink(held, link)) {
+      if (draft) swap(effect);
+      else resume();
+      return true;
+    }
+    if (draft && populated(draft, effect)) {
+      if (held || !holdable(draft)) return false;
+      setHeld(park(draft, effect));
+    }
+    const recipients = now.open.map(recipient => recipient.instanceId).filter(id => eligible.has(id));
+    trigger.current = link.origin?.trigger ?? heading.current;
+    arriving.current = true;
+    setDraft({ opening: ++openings.current, action: "damage", input: "", turn, turnName: gm?.turnName, people: eligible, hp: hpNow(), typed: hpNow(),
+      link: { ...link, from: now.app.source }, source: creditOf(now.app.source), seen, ids: recipients, anchor: recipients.at(-1) });
+    return true;
+  }
+
+  /** Why an undone action could not be opened as a draft, asked before it is undone and again when it was. */
+  function noRoom(link: DamageLink | undefined, effect?: Editor): string | undefined {
+    if (draft?.pending) return "The open draft is being applied.";
+    if (link && (sameLink(draft, link) || sameLink(held, link))) return "A hit for this effect and turn is open already.";
+    if (draft && populated(draft, effect) && (held || !holdable(draft))) {
+      return held ? "Two drafts have changes. Finish or cancel one of them first." : "Finish or cancel the open draft first.";
+    }
+    return undefined;
+  }
+
+  /**
+   * Opens an action that was just undone with everything it was entered with, on the board as it is now. A queued next
+   * source stays queued. Answers why it did not open.
+   */
+  function reopen({ action, input, recipients, source: recorded, guard, damage, reviewedFacts, link }: ReopenedInput, about: Reopened,
+    words?: Pick<HitLink, "name" | "when">, effect?: Editor): string | undefined {
+    reserve(false);
+    const now = link && gm?.linked(link)?.now;
+    const chosen = recipients.map(({ instanceId }) => instanceId);
+    const here = recipients.filter(({ instanceId, templateId }) => eligible.get(instanceId)?.templateId === templateId && mayHit({ link: now ? { ...link!, name: "", from: now.app.source } : undefined }, instanceId))
+      .map(({ instanceId }) => instanceId);
+    if (link && (!now || !here.length)) return "The effect or its turn asks for no damage any more.";
+    const full = noRoom(link, effect);
+    if (full) return full;
+    if (draft && populated(draft, effect)) setHeld(park(draft, effect));
+    trigger.current = heading.current;
+    arriving.current = true;
+    const left = chosen.filter(id => !here.includes(id));
+    setDraft({ opening: ++openings.current, action, input, dirty: true, reopened: about, turn, turnName: gm?.turnName,
+      people: eligible, hp: hpNow(), typed: hpNow(), source: recorded ?? actionSource, guard, damage, reviewedFacts,
+      // It replaced their balance before, and that balance is back. Any other one is asked about.
+      ...(isTempAction(action) && { choices: Object.fromEntries(here.map(id => [id, { at: vitalsKey(eligible.get(id)!), use: true }])) }),
+      ...(link && now && { link: { ...link, name: words?.name ?? now.app.snapshot.name, when: words?.when, from: now.app.source } }),
+      seen, ids: here, ...(left.length && { left }), anchor: here.at(-1) });
+    return undefined;
   }
 
   // Work that nothing in play has touched since is sent for the board as it is now. Anything else keeps the
@@ -402,7 +544,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     } catch { /* stays false */ }
     if (applied && currentDraft.current === pending) draft.onAccepted?.();
     const outcome = applied ? undefined : settle(!!lastSendUnconfirmed?.());
-    setDraft(value => value !== pending ? value : outcome ? { ...draft, failed: true, ...outcome } : undefined);
+    setDraft(value => value !== pending ? value : outcome ? { ...draft, failed: true, sentTo: ids, ...outcome } : undefined);
   }
 
   /**
@@ -467,7 +609,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
 
   /** Exchanges the open draft with the held one. An untouched one closes instead of taking the place. */
   function swap(effect?: Editor) {
-    if (!draft || draft.pending || !held) return;
+    if (!draft || draft.pending || !held || reserved) return;
     setHeld(populated(draft, effect) ? park(draft, effect) : undefined);
     trigger.current = held.origin ?? heading.current;
     arriving.current = true;
@@ -482,13 +624,31 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       // Whoever left is no change of the hit being adjusted.
       ...(latest.before && latest.basis === basisOf(latest) && { basis: basisOf({ ...latest, left }) }) });
   });
+  function resume() {
+    if (draft || !held || reserved) return;
+    trigger.current = held.origin?.isConnected ? held.origin : heading.current;
+    arriving.current = true;
+    setDraft(held);
+    setHeld(undefined);
+  }
+  // The caster is offered for what their effect does, also from the Grave.
+  const caster = draft?.link && gm?.graves.find(({ source }) => sameCredit(source, creditOf(draft.link!.from)));
+  const seenGm = gm && caster ? { ...gm, options: [...gm.options, caster] } : gm;
   const source = draft?.source ?? actionSource;
   const sourceKey = source.kind === "group" ? `group-${source.groupId}`
     : source.kind === "combatant" ? String(source.instanceId) : source.kind;
-  const sourceOption = gm?.options.find(option => option.key === sourceKey);
+  const sourceOption = seenGm?.options.find(option => option.key === sourceKey);
   const defaultSource = gm?.options.find(option => option.source === actionSource || JSON.stringify(option.source) === JSON.stringify(actionSource));
   return {
-    turn, gm, paused, held, dismiss, swap, back, removeLost, resumeButton, dropRecipients,
+    turn, gm: seenGm, paused, held, beginLinked, reopen, reserve, noRoom, abandoned,
+    /** What the board says of the effect the open hit comes from. */
+    linked: draft?.link && gm?.linked(draft.link),
+    /** This draft can be for that combatant. */
+    allows: (id: number) => mayHit(draft ?? {}, id),
+    /** The hit of this effect and turn that was begun and not applied. */
+    begun: (link: DamageLink) => sameLink(draft, link) || sameLink(held, link),
+    /** Neither place for a draft is free for another one. */
+    full: (effect?: Editor) => !!draft && populated(draft, effect) && (!!held || !holdable(draft)), dismiss, swap, back, removeLost, resumeButton, dropRecipients,
     /** Opens the choice of recipients on a copy that Escape gives back. */
     chooseRecipients: () => change(({ was, ids, left, listed, dirty }) => was ? undefined : { was: { ids, left, listed, dirty }, listed: joined(listed, ids) }),
     keepRecipients: () => change(({ was, ids }) => was && ids.length ? { was: undefined } : undefined),
@@ -513,14 +673,7 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       setBoard({ ids: next, anchor: id, selecting: next.length > 0 });
     },
     nomination, nominate, sourceOption, defaultSource,
-    resume: () => {
-      if (!draft && held) {
-        trigger.current = held.origin?.isConnected ? held.origin : heading.current;
-        arriving.current = true;
-        setDraft(held);
-        setHeld(undefined);
-      }
-    },
+    resume,
     scope: `${scope}/${phase}`, phase, members: members ?? [], selected, ids, draft, missing,
     /** The missing recipients, as they were when the targets were last chosen. */
     departed: missing.flatMap(id => draft?.people?.get(id) ?? []),
@@ -599,7 +752,8 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
     /** Another roll or another source. What was answered on the old one goes. An amount agreed at the table does not depend on who hit. */
     restart: (patch: Partial<Pick<Draft, "input" | "source" | "damage" | "guard" | "table">>) => change(latest => {
       const { answers = {}, ...damage } = { ...latest.damage, ...patch.damage };
-      return { dirty: true, blocked: false, ...patch, ...(patch.input !== undefined && { single: undefined }), damage: { ...damage, answers: patch.input !== undefined ? {}
+      return { dirty: true, blocked: false, ...patch, ...(patch.input !== undefined && { single: undefined }),
+        ...(patch.source && latest.link?.moved && { link: { ...latest.link, moved: undefined } }), damage: { ...damage, answers: patch.input !== undefined ? {}
         : Object.fromEntries(Object.entries(answers).filter(([, { hit }]) => hit.mode === "settled")) } };
     }),
     /** What everyone else takes will do for whoever had an amount that could not be kept. */
@@ -613,6 +767,14 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       if (!draft) setBoard(empty);
       else if (!draft.pending) setDraft(undefined);
     },
+    /** Discards a reopened draft. Its action stays undone, and the keyboard goes to what can restore it. */
+    abandon: () => {
+      if (!draft?.reopened || draft.pending) return;
+      const { reopened } = draft;
+      trigger.current = null;
+      setAbandoned(last => ({ ...reopened, count: (last?.count ?? 0) + 1 }));
+      setDraft(undefined);
+    },
     mark,
     /** Absent, or the mark in flight, or one waiting for the board to be read again after a lost reply. */
     reaction: marking && { id: marking.id, reading: !marking.pending, failed: !marking.pending && readFailed },
@@ -625,7 +787,9 @@ export function useCombatTargets({ gm, player, scope, active = true, turn, phase
       if (!draft || draft.pending) return;
       // A hit that may have applied waits for the next read, then for the GM to look at Activity.
       if (draft.unconfirmed && (paused || !(syncs > (draft.since ?? Infinity)))) return;
-      setDraft(alone({ ...draft, failed: false, unconfirmed: false, unsent: false, left: undefined, seen, ids: ids.filter(id => eligible.has(id)),
+      setDraft(alone({ ...draft, failed: false, unconfirmed: false, unsent: false, left: undefined, seen,
+        // A hit that ended its own effect leaves nobody it is owed by, but what it recorded still stands.
+        ids: ids.filter(id => mayHit(draft, id) && !(draft.link && gm?.linked(draft.link)?.settled.some(row => row.instanceId === id))),
         was: draft.was && { ...draft.was, left: undefined } }));
     },
   };

@@ -4,6 +4,7 @@ import { defenseText, type RecipientDefenses } from "./damageDefenses.js";
 import { MAX_DAMAGE_RECIPIENTS, type DamagePreview } from "./damagePreview.js";
 import type { DamagePortion, DamageRuling } from "./damageResolution.js";
 import type { DamageHit } from "./damageReview.js";
+import type { DamageLink } from "./linkedDamage.js";
 
 type Member = DamageHit["recipient"];
 type Share = Extract<DamageHit, { mode: "rolled" }>["share"];
@@ -26,7 +27,10 @@ type Source =
   | { source: Member; actionSource: Extract<CombatEventSource, { kind: "combatant" }>; guardedDamageTargetId?: number };
 
 /** Private input to a single action. A table-only hit needs no invented roll. */
-export type DamageRequest = Pick<DamagePreview, "encounterId" | "runId"> & Source & (
+export type DamageRequest = Pick<DamagePreview, "encounterId" | "runId"> & Source & {
+  /** GM only. The hit settles this for every recipient it reaches, or is refused whole. */
+  link?: DamageLink;
+} & (
   | { mode: "rolled"; expression: string; portions: readonly DamagePortion[]; recipients: readonly (Adjudicated | Table)[] }
   | { mode: "resolved"; expression: string; amount: number; recipients: readonly (Known | Table)[] }
   | { mode: "settled"; recipients: readonly Table[] }
@@ -111,10 +115,14 @@ function validRoll(portions: unknown, expression: string): boolean {
   return total === parseAmount(expression, true);
 }
 
+const validLink = (value: unknown) => fields(value, ["applicationId", "dueId"]) && id(value.applicationId) &&
+  (value.dueId === null || id(value.dueId));
+
 /** Validate the wire shape only. Apply must still review every answer against fresh facts. */
 export function isDamageRequest(value: unknown): value is DamageRequest {
   const required = ["encounterId", "runId", "source", "actionSource", "mode", "recipients"];
-  if (!fields(value, required, ["guardedDamageTargetId", "expression", "portions", "amount"])
+  if (!fields(value, required, ["guardedDamageTargetId", "expression", "portions", "amount", "link"])
+    || ("link" in value && !validLink(value.link))
     || !id(value.encounterId) || value.encounterId === 0 || !validSource(value)
     || (value.runId !== null && (typeof value.runId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value.runId)))) {
     return false;

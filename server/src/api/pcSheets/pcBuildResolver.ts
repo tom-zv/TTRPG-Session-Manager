@@ -95,13 +95,15 @@ function spellFits(filter: Extract<PcCatalogChoice, { kind: "spell" }>["filter"]
 /**
  * Why a new answer to a group's question, or the text that completes one, cannot be taken: the question or the alternative
  * opens at a later level, or another question with the same list has that answer or names the same thing.
+ * `whole`: `answers` is the owner's whole list (Edit choices), so a stored answer it leaves out is cleared and takes nothing.
  */
 function groupAnswerIssue(
-  option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], stored: readonly PcFeatureChoice[], total: number, classLevel: number | undefined,
+  option: PcCatalogOptionDetail, answers: readonly PcFeatureChoice[], stored: readonly PcFeatureChoice[], total: number, classLevel: number | undefined, whole = false,
 ): { at: number; field: string; message: string } | undefined {
   if (!option.metadata.groups?.length) return undefined;
-  const selected = pcSelectedBranches(option, answers, stored);
-  const repeated = pcRepeatedNames(option, [...answers, ...stored.filter(old => !answers.some(answer => answer.key === old.key))]);
+  const kept = whole ? [] : stored;
+  const selected = pcSelectedBranches(option, answers, kept);
+  const repeated = pcRepeatedNames(option, [...answers, ...kept.filter(old => !answers.some(answer => answer.key === old.key))]);
   for (const [at, answer] of answers.entries()) {
     const picked = answer.selections[0];
     if (!picked) continue;
@@ -972,7 +974,7 @@ export class BuildResolver {
     const detail = await this.require(catalogId, `${path}.source.catalogId`);
     const held = sameSource ? previous.choices : [];
     const resolved = await this.choices(detail, choices, held, `${path}.choices`, build, undefined, feature.classId);
-    const refused = groupAnswerIssue(detail, resolved, held, Math.max(1, pcTotalLevel(build)), build.classes.find(entry => entry.id === feature.classId)?.level);
+    const refused = groupAnswerIssue(detail, resolved, held, Math.max(1, pcTotalLevel(build)), build.classes.find(entry => entry.id === feature.classId)?.level, true);
     if (refused) throw buildIssue(`${path}.choices.${refused.at}.${refused.field}`, refused.message);
     return sameSource
       ? { ...withFeatureText(feature, previous), source: previous.source, choices: resolved }
@@ -1029,15 +1031,20 @@ export class BuildResolver {
    */
   async withFollowedAbility(option: PcCatalogOptionDetail, build: PcBuild, featureId: PcFeature["id"] | undefined, choices: PcFeatureChoice[]): Promise<PcFeatureChoice[]> {
     const question = option.choices.find(choice => choice.key === PC_INITIATE_ABILITY);
-    if (question?.kind !== "ability" || choices.some(choice => choice.key === question.key)) return choices;
+    if (question?.kind !== "ability") return choices;
+    const held = choices.find(choice => choice.key === question.key)?.selections[0]?.key;
     const options = new Map<number, PcCatalogOptionDetail>();
     for (const id of pcHeldFeatSources(option, build)) {
       const detail = await this.option(id);
       if (detail) options.set(id, detail);
     }
     const abilities = pcInitiateAbilities(option, { build, options, featureId, selections: choices, characterLevel: 1 });
-    const value = abilities?.size === 1 ? question.values.find(entry => abilities.has(entry.value)) : undefined;
-    return value ? [...choices, { key: question.key, selections: [{ key: value.value, label: value.label }] }] : choices;
+    // An answer the followed feats still allow stays; with several allowed, the player chooses.
+    const value = abilities?.size === 1 && (held === undefined || !abilities.has(held))
+      ? question.values.find(entry => abilities.has(entry.value)) : undefined;
+    return value
+      ? [...choices.filter(choice => choice.key !== question.key), { key: question.key, selections: [{ key: value.value, label: value.label }] }]
+      : choices;
   }
 
   /**

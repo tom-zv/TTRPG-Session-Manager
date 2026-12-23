@@ -11,6 +11,7 @@ import type { PartyRecord } from "../Shared/Prep/usePartyAdditions.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { DnD5eEncounterDetails } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { CombatEventSource } from "shared/DTO/combatStats.js";
+import type { HistoryEntry } from "shared/DTO/encounterHistory.js";
 import {
   type ActingContext,
   controlsEntity,
@@ -23,10 +24,12 @@ import {
   turnAccess,
   turnRunId,
 } from "shared/domain/encounters/dnd5e/view.js";
+import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import type { ApplicationIntent, SaveResolution } from "shared/domain/encounters/dnd5e/combat/applicationEvents.js";
 import { boardSeen, forecastReminders, pendingReminders, playVersion, scheduleOf, type ReminderAnswer, type ScheduleCommand } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import { useImmunityFeedback } from "../Shared/Effects/immunity.js";
 import { saveRows } from "./Console/saveRows.js";
+import { isImmediate } from "./Console/useCorrections.js";
 import { pendingForTurn } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import type { SlotId, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
@@ -223,19 +226,23 @@ export function useLiveEncounterController({
   const participates = hasControlledCombatant(acting, allEntities ?? []);
   const history = useHistory({ userId: viewer.userId ?? 0, campaignId, encounterId },
     viewer.userId !== undefined && (isHistory ? boardReady && phase === "ended" && playerBoard.runId !== undefined
-      : isRunning && (isGm || participates)));
+      : isRunning && (isGm || participates)), undefined, isGm ? "hide" : undefined);
   const run = history.first;
   // One known action, taken back from where it was made. The console reviews and sends it, as it does its own.
-  const [undoing, setUndoing] = useState<{ version: number; count: number }>();
+  const [undoing, setUndoing] = useState<{ entry: HistoryEntry; count: number }>();
+  // The rows above leave out what was undone, which is just what has to be known about this one.
+  const made = useHistory({ userId: viewer.userId ?? 0, campaignId, encounterId }, isGm && isRunning && !!ownEffect, undefined, isGm ? "show" : undefined);
   /** What Activity says about an effect command of this page. Undefined while it is not known for certain. */
   const undoOf = (command: ApplicationIntent) => {
     if (!isGm || ownEffect?.command !== command) return undefined;
-    const entry = history.entries?.find(row => row.version === ownEffect.version);
+    const entry = made.entries?.find(row => row.version === ownEffect.version);
     if (!entry) return undefined;
     return {
       undone: !entry.isEffective,
-      run: entry.isEffective && entry.correction?.ok && run?.version === encounter?.version && isWritable && !history.busy
-        ? () => setUndoing(last => ({ version: entry.version, count: (last?.count ?? 0) + 1 })) : undefined,
+      /** What it would change is shown in Activity first. */
+      review: !isImmediate(entry),
+      run: entry.isEffective && entry.correction?.ok && made.first?.version === encounter?.version && isWritable && !made.busy
+        ? () => setUndoing(last => ({ entry, count: (last?.count ?? 0) + 1 })) : undefined,
     };
   };
   // A first history read identifies this visit. Only a replacement run expires its drafts.
@@ -549,6 +556,15 @@ export function useLiveEncounterController({
   const combatTargets = useCombatTargets({
     gm: { campaignId, encounterId, runId: run?.runId, sidePanelElement, advancing, retryRun: history.retry,
       partyRevision: partyQuery.dataUpdatedAt, automation: encounter?.settings.automation,
+      graves: graveEntities.map((entity): SourceOption => ({
+        key: String(entity.instanceId), label: memberName(entity), source: { kind: "combatant", instanceId: entity.instanceId },
+      })),
+      linked: link => boardResolved ? { now: linkedDamage(encounter.effects, { entityStates: encounter.entities }, link),
+        settled: link.dueId === null ? [] : encounter.effects?.settlements?.filter(row => row.dueId === link.dueId) ?? [] } : undefined,
+      nameOf: id => {
+        const entity = allEntities?.find(member => member.instanceId === id);
+        return entity ? memberName(entity) : "Unavailable combatant";
+      },
       options: sourceOptions.slice(1), turnName: active?.label ?? "" },
     scope: boardScope,
     active: sheetRoute.boardActive,
@@ -1056,7 +1072,7 @@ export function useLiveEncounterController({
     /** Everything the notice over the bar says has been read. The work itself stays. */
     pendingSeen: () => { reminders.dismiss(); checkNotice.dismiss(); },
     dismissNotice: () => { reminders.dismiss(); checkNotice.dismiss(); turnReview.dismissMoved(); },
-    turnOwner, changeSchedule, dueReminders, reminderNotice: reminders.notice && reminders.notice.version <= version ? reminders.notice : undefined, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
+    turnOwner, changeSchedule, dueReminders, reminderNotice: reminders.notice && reminders.notice.version <= version ? reminders.notice : undefined, board, lastOperation, feedbackTurnVersion, hasActiveSlot: !!active, turnLabel: active?.label, activeMembers: active?.members ?? [], activeTurn: turnRef(active), nextTurn: turnRef(next), visibleEntities, orderedEntities, graveEntities,
     activeEntity, activeTurnIndex, activeIds: active?.members.map(member => member.instanceId) ?? [], activeEntityName, nextEntityName: next?.label, nextMembers: next?.members ?? [],
     deathAnnouncement, immunityWarning,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,

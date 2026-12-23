@@ -13,13 +13,14 @@ import { isPrintedStat, PRINTED_DETAIL_LENGTH, type PrintedDetails } from "./pri
 import { validateEntitySettingsPatch } from "./settings.js";
 import type { WriteIssue, WriteValidation } from "../../writeValidation.js";
 import type { CompendiumPlacement } from "../../compendiumScope.js";
+import { ENTITY_RESOLVE_LIMIT, type EntityRef, type EntityResolveRequest } from "../../dnd5e/references.js";
 import { BUILT_IN_VOCABULARY } from "shared/DTO/dnd5eLibrary/types.js";
 
 /**
  * Provenance the importer and the server own: a write never sets them. `source` is the exception: the
  * GM names it (a new code registers a homebrew source), and a create without one stores 'homebrew'.
  */
-export type EntityProvenanceField = "source" | "page" | "imported" | "locallyEdited" | "origin" | "derivedFromId" | "importRevision";
+export type EntityProvenanceField = "source" | "page" | "classification" | "imported" | "locallyEdited" | "origin" | "derivedFromId" | "importRevision";
 export type DnD5eEntityWrite = Omit<DnD5eEntityDetails, "iconKey" | "catalog" | "templateId" | "createdAt" | "controllerUserIds" | "controllerRevision" | EntityProvenanceField>
   & { source?: string };
 export type CreateEntityRequest = DnD5eEntityWrite;
@@ -423,4 +424,26 @@ function deduplicateSenses(senses: string[]): string[] {
     }
   }
   return senses.filter((_, index) => !duplicates.has(index));
+}
+
+/** The body of POST /entities/resolve, its names and sources trimmed. */
+export function validateEntityResolve(input: unknown): WriteValidation<EntityResolveRequest> {
+  const issue = (path: string, message: string) => ({ ok: false as const, issues: [{ path, message }] });
+  if (!isPlainObject(input) || !Array.isArray(input.refs)) return issue("refs", "List the creatures to look up.");
+  if (input.refs.length > ENTITY_RESOLVE_LIMIT) return issue("refs", `Look up at most ${ENTITY_RESOLVE_LIMIT} creatures at once.`);
+  const text = (value: unknown, limit: number) => {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    return trimmed && trimmed.length <= limit ? trimmed : undefined;
+  };
+  const refs: EntityRef[] = [];
+  for (const [index, ref] of input.refs.entries()) {
+    const given = isPlainObject(ref) ? ref : {};
+    const name = text(given.name, ENTITY_LIMITS.name);
+    const source = text(given.source, ENTITY_LIMITS.source);
+    if (name === undefined || (given.source !== undefined && source === undefined)) {
+      return issue(`refs.${index}`, "Name a creature and optionally its book.");
+    }
+    refs.push({ name, ...(source === undefined ? {} : { source }) });
+  }
+  return { ok: true, value: { refs } };
 }

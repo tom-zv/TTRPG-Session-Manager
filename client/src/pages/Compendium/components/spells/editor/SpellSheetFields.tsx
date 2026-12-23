@@ -197,7 +197,7 @@ export const SpellDescriptionField: React.FC = () => (
 /** The higher-levels text under its heading, which follows the level as in view mode. */
 export const SpellHigherLevelsField: React.FC<{ heading: string }> = ({ heading }) => (
   <section className={styles.higherLevels} aria-label={heading}>
-    <h4>{heading}</h4>
+    <h3>{heading}</h3>
     <LiveSourceText
       id={HIGHER_LEVELS_FIELD.id}
       label={heading}

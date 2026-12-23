@@ -68,6 +68,8 @@ export interface SourceFilter {
   /** The first reprint (lower-case name|source) from a kept source, whether or not reprints are kept. */
   keptReprint(record: Record<string, unknown>): string | undefined;
   describe(): string;
+  /** The same selection without `only`: what a whole import keeps, also while this run imports single books. */
+  readonly wholeCatalog: SourceFilter;
 }
 
 export function createSourceFilter(options: SourceSelectionOptions = {}): SourceFilter {
@@ -89,6 +91,9 @@ export function createSourceFilter(options: SourceSelectionOptions = {}): Source
   };
 
   return {
+    get wholeCatalog() {
+      return only ? createSourceFilter({ ...options, only: undefined }) : this;
+    },
     keepsSource: source => !sourceReason(source),
     reject(record) {
       const bySource = sourceReason(sourceOf(record));

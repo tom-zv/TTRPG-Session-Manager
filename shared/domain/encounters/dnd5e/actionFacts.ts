@@ -7,7 +7,7 @@
  * that holds it is worded as expected on both sides, and nothing else in the action is left that
  * could change its damage. Anything unfamiliar stays text.
  */
-import { inlineTokenText, parseInlineTags } from "../../dnd5e/richText.js";
+import { importedAsWords, inlineTokenText, parseInlineTags } from "../../dnd5e/richText.js";
 import { DAMAGE_TYPES } from "./entityValidation.js";
 import type { ABILITY_KEYS } from "./playerCharacter.js";
 
@@ -356,7 +356,27 @@ function leftoverRisk(text: string, shown: string, claimed: ActionDamage[]): boo
   return changesDamage(rest) || changesDamage(shown);
 }
 
-export function readActionFacts({ name, text: source }: { name: string; text: string }): ActionFacts {
+/** The facts, with every span in the text as given: a rule or creature mention is read as the words it shows. */
+export function readActionFacts({ name, text }: { name: string; text: string }): ActionFacts {
+  const mentions: Array<{ end: number; removed: number }> = [];
+  let removed = 0;
+  const words = importedAsWords(text, { onWords: (at, tagLength, wordsLength) => {
+    const end = at - removed + wordsLength;
+    removed += tagLength - wordsLength;
+    mentions.push({ end, removed });
+  } });
+  const facts = readWords({ name, text: words });
+  if (mentions.length === 0) return facts;
+  const place = (index: number) => index + (mentions.filter(mention => mention.end <= index).at(-1)?.removed ?? 0);
+  const placed = <T extends { span: TextSpan }>(fact: T): T => ({ ...fact, span: { start: place(fact.span.start), end: place(fact.span.end) } });
+  return {
+    saves: facts.saves.map(save => ({ ...placed(save), damage: placed(save.damage) })),
+    ...(facts.attack ? { attack: placed(facts.attack) } : {}),
+    ...(facts.hit ? { hit: { ...placed(facts.hit), alternatives: facts.hit.alternatives.map(placed) } } : {}),
+  };
+}
+
+function readWords({ name, text: source }: { name: string; text: string }): ActionFacts {
   const facts: ActionFacts = { saves: [] };
   if (/^\s*multiattack/i.test(name)) return facts;
   const { text, shown } = maskReferences(source);

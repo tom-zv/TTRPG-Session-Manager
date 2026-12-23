@@ -280,7 +280,7 @@ export function useFollowedEntityLink(isActive: boolean): string | null {
 export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { key: locationKey } = useLocation();
+  const { key: locationKey, state: locationState } = useLocation();
   const navigationType = useNavigationType();
   const entries = useHistoryEntries(locationKey);
   const urlKey = isActive ? ownedParamsKey(searchParams) : null;
@@ -288,12 +288,16 @@ export function useCompendiumUrl(isActive: boolean, guard?: CompendiumLeaveGuard
     const location = isActive ? readLocation(searchParams) : null;
     return location ? adopt(INITIAL_STATE, location) : INITIAL_STATE;
   });
-  // The URL last adopted. Adopt only when the URL changes, never by comparing it with state: a
+  // The URL last seen. Adopt only when the URL changes, never by comparing it with state: a
   // selection updates state at once, and the effect below writes it to the URL afterwards.
+  // The router shows an address in a transition, so one written here can arrive after state has moved
+  // on (edit mode opened and saved meanwhile). It is not adopted, or it would undo that; the effect
+  // below replaces it. Back, Forward and a reload to the same entry are followed like any link.
   const [seenKey, setSeenKey] = useState<string | null>(urlKey);
   if (urlKey !== null && urlKey !== seenKey) {
     setSeenKey(urlKey);
-    const location = readLocation(searchParams);
+    const ownWrite = navigationType !== "POP" && isOwnWrite(locationState);
+    const location = ownWrite ? null : readLocation(searchParams);
     // Leaving unsaved work waits for the guard, which asks the user: in the effect, never in render.
     const hold = location !== null && ((guard?.guarded === true && leavesEntitySheet(state, location))
       || (guard?.kept === true && replacesEntitySheet(state, location)));

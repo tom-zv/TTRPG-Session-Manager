@@ -3,6 +3,7 @@ import type { DamagePreview } from "shared/domain/encounters/dnd5e/combat/damage
 import { isDamageRequest, type DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import { damageRulingChoices, portionShare, type DamagePortion, type DamageRuling } from "shared/domain/encounters/dnd5e/combat/damageResolution.js";
 import { retainDamageAnswers, reviewDamage, type DamageHit, type DamageReview } from "shared/domain/encounters/dnd5e/combat/damageReview.js";
+import { damageDefenseKey } from "shared/domain/encounters/dnd5e/combat/damageDefenses.js";
 import { parseAmount } from "./amount.js";
 
 export type Share = "full" | "half" | "zero";
@@ -22,6 +23,18 @@ function stillAsked(rulings: readonly DamageRuling[] | undefined, hit: DamageHit
   const choices = damageRulingChoices({ ...hit, targetId: hit.recipient.instanceId, defenses: hit.facts.defenses });
   const kept = rulings.filter(({ damageType, outcome }) => choices.get(damageType.trim().toLowerCase())?.has(outcome));
   return kept.length ? { rulings: kept } : {};
+}
+
+/** Who was hit and what protects them. A draft that was entered on others is asked about again. */
+export const factsKey = ({ recipient, facts }: Pick<DamageHit, "recipient" | "facts">) =>
+  JSON.stringify([recipient.templateId, facts.status === "known" ? facts.defenses.map(damageDefenseKey).sort() : facts.status]);
+
+/** What a target was answered with before, on the hit as it is now. */
+function kept(previous: DamageReview, hit: DamageHit): Omit<DamageReview, "hit"> {
+  // A player's amount from the table rests on no defenses. Reopened by the GM, it is the final one on those read now.
+  if (hit.mode === "rolled" && previous.hit.facts.status === "settled" && previous.finalAmount !== undefined) return { finalAmount: previous.finalAmount };
+  // What was agreed at the table does not depend on who hit.
+  return retainDamageAnswers(hit.mode === "settled" ? { ...previous, hit: { ...previous.hit, source: hit.source } } : previous, hit);
 }
 
 type Calculated = ReturnType<typeof calculateRolledHit>;
@@ -58,8 +71,7 @@ function calculateRolledHit(preview: DamagePreview, expression: string, edits: D
       : { ...participants, mode: "rolled", portions, share };
     const previous = edits.answers?.[id];
     const answers = hit.mode === "settled" && share === "zero" ? { settledAmount: 0 }
-      // What was agreed at the table does not depend on who hit.
-      : previous ? retainDamageAnswers(hit.mode === "settled" ? { ...previous, hit: { ...previous.hit, source } } : previous, hit) : stillAsked(edits.rulings?.[id], hit);
+      : previous ? kept(previous, hit) : stillAsked(edits.rulings?.[id], hit);
     const review = { hit, ...answers };
     const result = reviewDamage(review, hit);
     const questions = reviewDamage({ hit }, hit);

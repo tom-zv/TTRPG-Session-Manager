@@ -45,7 +45,7 @@ test.each(["reset", "new run", "new hit"])("an older page racing a %s restarts a
   let cursor: string | undefined;
   server.use(http.get(url, ({ request }) => {
     const params = new URL(request.url).searchParams;
-    if (params.size) {
+    if (params.has("beforeVersion")) {
       cursor = params.get("runId") + "/" + params.get("beforeVersion");
       changed = true;
       return race === "reset" ? apiError(409, "Reset")
@@ -68,7 +68,7 @@ test("a GM correction cancels pagination and loss of access hides all previously
   const older = Promise.withResolvers<void>();
   server.use(http.get(url, async ({ request }) => {
     if (denied) return apiError(404, "Unavailable");
-    if (new URL(request.url).search) {
+    if (new URL(request.url).searchParams.has("beforeVersion")) {
       pending = request.signal;
       await older.promise;
       return json({ ...page("Earlier hit"), nextCursor: null });
@@ -90,7 +90,7 @@ test("a GM correction cancels pagination and loss of access hides all previously
   expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
   expect(pending?.aborted).toBe(true);
   expect(screen.queryByText(/Earlier hit|Healing/)).toBeNull();
-  const cached = queryClient.getQueryData(ENCOUNTER_KEYS.history(scope.userId, scope.campaignId, scope.encounterId));
+  const cached = queryClient.getQueryData(ENCOUNTER_KEYS.historyRows(scope.userId, scope.campaignId, scope.encounterId, "hide"));
   expect(JSON.stringify(cached) ?? "").not.toContain("Healing 4");
   denied = false;
   await user.click(screen.getByRole("button", { name: "Retry" }));

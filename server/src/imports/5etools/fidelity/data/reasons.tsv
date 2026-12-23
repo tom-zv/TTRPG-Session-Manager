@@ -56,3 +56,5 @@
 55	part of a class table, which the option page does not have
 56	no line for it on the option page; the allowed sizes are kept, and some books also print it as a trait
 57	the Monk's Unarmored Movement by level counts in the sheet's speed; the option page has no class table and its text points to that table
+58	opens the printed core rule (rules_glossary); a mention outside those rules stays words
+59	opens the stored creature; a name, spell note or a creature nothing proves stays words
