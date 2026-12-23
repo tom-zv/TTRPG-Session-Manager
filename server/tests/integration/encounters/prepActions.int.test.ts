@@ -253,6 +253,44 @@ test("Elara finishes once before the archers, interrupted deployment waits, and 
   await check(2, 16, 12);
 });
 
+test("New scouts arrive in a running fight as one entry, act next once behind the queue, and undo leaves the board as it was", async () => {
+  const { gm, player, guard, archer, prep, roster, start, stored, journal, correct, advance, refuse } = await table();
+  await prep.add(gm.state.version, [{ templateId: guard, displayName: "Elara", initiative: 10 }, { templateId: guard, initiative: 6 },
+    { templateId: guard, initiative: 7, inReserve: true }]);
+  await start();
+  const peer = await player();
+  await gm.send(roster(deploy([2], "actNext")));
+  const before = await stored();
+  const entries = (await journal()).length;
+  const scouts = (actNext: "actor:0" | "actor:2") => ({ templateId: archer, quantity: 2, hidden: true, initiative: "roll" as const,
+    group: { kind: "new" as const, name: "Archers" }, actNext });
+  // Elara is acting, but the guard already waits behind that turn.
+  await refuse(gm, roster({ type: "add", ...scouts("actor:0") }));
+  await refuse(gm, roster({ type: "add", ...scouts("actor:2") }, before.version - 1));
+  expect(await stored()).toEqual(before);
+  await prep.add(before.version, [scouts("actor:2"), { templateId: archer, quantity: 2, inReserve: true }]);
+  const added = await stored();
+  const { id, memberIds, initiative } = added.roster.groups[0];
+  expect(memberIds).toEqual([3, 4]);
+  expect(added.entityStates.slice(3).map(row => [row.hidden, row.inReserve, row.initiativeEntered]))
+    .toEqual([[true, false, true], [true, false, true], [false, true, false], [false, true, false]]);
+  expect(added.roster.schedule.actNext).toEqual(["actor:2", `group:${id}`]);
+  expect(currentSlot(added)?.id).toBe("actor:0");
+  expect(await journal()).toHaveLength(entries + 1);
+  await peer.waitForVersion(added.version);
+  expect(peer.state).toEqual(added);
+  await advance();
+  await advance();
+  expect([currentSlot(await stored())?.id, scheduledSuccessor(await stored())?.id]).toEqual([`group:${id}`, "actor:1"]);
+  await correct((await stored()).version);
+  await correct((await stored()).version - 2);
+  await correct(added.version);
+  const undone = await stored();
+  expect([undone.entityStates, undone.roster.schedule.actNext, undone.roster.groups]).toEqual([before.entityStates, before.roster.schedule.actNext, []]);
+  await correct(added.version);
+  expect((await stored()).entityStates.map(row => row.initiative).slice(3, 5)).toEqual([initiative, initiative]);
+});
+
 test("Ordered deployments activate staged Sleep once, preserve old Unconscious and suspend clocks on parking", async () => {
   const { gm, player, guard, archer, prep, roster, start, stored, correct, advance, refuse } = await table();
   await prep.add(gm.state.version, [
@@ -449,4 +487,23 @@ test.each(["addEntity", "roster", "prep"] as const)("someone new in an emptied f
   expect(await board()).toEqual([1, undefined, ["Mark"]]);
   await correct(added.version);
   expect(await board()).toEqual([1, "actor:3", []]);
+});
+
+test("two rolls added to an emptied fight start one turn, the higher, and the lower still acts this round", async () => {
+  const { gm, guard, archer, prep, start, stored, history, correct } = await table();
+  await prep.add(gm.state.version, [22, 17].map(initiative => ({ templateId: guard, initiative })));
+  await start();
+  for (const targetId of [1, 0]) await gm.send({ type: "moveToGrave", values: { targetId } });
+  const { turnGeneration } = await stored();
+  await prep.add(gm.state.version, [12, 18].map(initiative => ({ templateId: archer, initiative, privateLabel: "Late" })));
+  const board = await stored();
+  expect([board.currentRound, currentSlot(board)?.id, board.roster.schedule.remaining, board.turnGeneration - turnGeneration])
+    .toEqual([1, "actor:3", ["actor:2"], 1]);
+  expect(gm.state).toEqual(board);
+  const added = (await history()).entries.find(entry => entry.version === gm.state.version)!;
+  expect(added.summary).toBe("2 combatants added");
+  await correct(added.version);
+  expect(currentSlot(await stored())).toBeUndefined();
+  await correct(added.version);
+  expect((await stored()).roster.schedule).toEqual(board.roster.schedule);
 });

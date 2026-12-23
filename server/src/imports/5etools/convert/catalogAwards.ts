@@ -7,13 +7,14 @@ import { isRecord } from "./primitives.js";
 type MasteryChoice = Extract<PcCatalogChoice, { mastery?: true }>;
 
 /** Reference vocabulary only. The same kinds are available to every owner. */
-export function masteryKinds(itemsBase: unknown): PcCatalogValue[] {
+export function masteryKinds(itemsBase: unknown, meleeOnly = false): PcCatalogValue[] {
   if (!isRecord(itemsBase) || !Array.isArray(itemsBase.baseitem)) return [];
   const kinds = new Map<string, PcCatalogValue>();
   for (const item of itemsBase.baseitem) {
     if (!isRecord(item) || item.source !== "XPHB" || typeof item.name !== "string" ||
         (item.weaponCategory !== "simple" && item.weaponCategory !== "martial") ||
         (item.rarity !== undefined && item.rarity !== "none") ||
+        (meleeOnly && (typeof item.type !== "string" || item.type.split("|")[0] !== "M")) ||
         !Array.isArray(item.mastery) || !item.mastery.some(entry => typeof entry === "string" && entry.trim())) continue;
     const name = item.name.trim();
     if (!name) continue;
@@ -25,13 +26,20 @@ export function masteryKinds(itemsBase: unknown): PcCatalogValue[] {
 }
 
 /** Append to existing choices. Reject a bad progression as a whole, including its earlier levels. */
-export function masteryAwards(key: string, raw: UpstreamRecord, values: PcCatalogValue[]): {
+/**
+ * Classes whose Weapon Mastery prints melee weapons only: Barbarian (XPHB p. 52), and the WoW Shaman, which copies it
+ * (WoW p. 59). Fighter prints any weapon; Paladin, Ranger and Rogue any they are proficient with.
+ */
+const MELEE_MASTERY: ReadonlySet<string> = new Set(["class:barbarian|xphb", "class:shaman|wow"]);
+
+export function masteryAwards(key: string, raw: UpstreamRecord, every: PcCatalogValue[], melee = every): {
   choices: MasteryChoice[];
   diagnostic?: string;
 } {
   const feat = key === "feat:weapon master|xphb";
   const totals = raw.itemMasteriesProgression;
   if (!feat && (!key.startsWith("class:") || totals === undefined)) return { choices: [] };
+  const values = MELEE_MASTERY.has(key) ? melee : every;
   const missing = { choices: [], diagnostic: "Missing or insufficient weapon mastery vocabulary." };
   if (!values.length || values.length > 100) return missing;
   const base = { kind: "proficiency", mastery: true, label: "Weapon Mastery", values } as const;

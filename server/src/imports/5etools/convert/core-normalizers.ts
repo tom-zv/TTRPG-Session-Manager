@@ -1,7 +1,7 @@
 import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { FiveEToolsMonster } from "./types.js";
-import { ALIGNMENT_NAMES, SIZE_NAMES } from "./constants.js";
-import { asArray, asNumber, asString, fitField, isRecord, parseFirstNumber, unique } from "./primitives.js";
+import { ALIGNMENT_NAMES, MONSTER_TEXT_OPTIONS, SIZE_NAMES } from "./constants.js";
+import { asArray, asNumber, asString, fitField, isRecord, parseFirstNumber, titleCase, unique } from "./primitives.js";
 import { render5eToolsText, renderEntry, type RenderOptions } from "./text-renderer.js";
 
 export function normalizeImageUrl(monster: FiveEToolsMonster, warnings: string[]): string | undefined {
@@ -11,9 +11,14 @@ export function normalizeImageUrl(monster: FiveEToolsMonster, warnings: string[]
 
 export function normalizeCreatureType(value: unknown): string | undefined {
   if (typeof value === "string") return value.toLowerCase();
-  if (isRecord(value)) return asString(value.type)?.toLowerCase();
-  return undefined;
+  if (!isRecord(value)) return undefined;
+  // A summon's type is its caster's choice: "celestial, fiend or undead".
+  const choices = isRecord(value.type) ? asArray(value.type.choose).flatMap(choice => asString(choice)?.toLowerCase() ?? []) : [];
+  return choices.length > 0 ? joinChoices(choices) : asString(value.type)?.toLowerCase();
 }
+
+const joinChoices = (choices: string[]) =>
+  choices.length < 2 ? choices.join("") : `${choices.slice(0, -1).join(", ")} or ${choices.at(-1)}`;
 
 export function normalizeTypeTags(value: unknown): string[] | undefined {
   if (!isRecord(value)) return undefined;
@@ -95,6 +100,16 @@ export function normalizeSize(value: unknown): DnD5eEntityDB["size"] {
   return SIZE_NAMES[first.toUpperCase()] ?? first.toLowerCase() as DnD5eEntityDB["size"];
 }
 
+// dnd5e.entities.alignment
+const ALIGNMENT_LENGTH = 64;
+
+/** The printed alignment line: "typically neutral evil", "chaotic good (chaotic evil when fully possessed)". */
+export function printedAlignment(monster: FiveEToolsMonster, warnings: string[]): string {
+  const prefix = asString(monster.alignmentPrefix)?.trim().toLowerCase();
+  const alignment = normalizeAlignment(monster.alignment);
+  return fitField(prefix ? `${prefix} ${alignment}` : alignment, ALIGNMENT_LENGTH, "alignment", warnings);
+}
+
 export function normalizeAlignment(value: unknown): string {
   if (!value) return "unaligned";
 
@@ -109,8 +124,10 @@ export function normalizeAlignment(value: unknown): string {
 
   if (isRecord(value)) {
     const chance = asNumber(value.chance);
-    const alignment = normalizeAlignment(value.alignment);
-    return chance !== undefined ? `${alignment} (${chance}%)` : alignment;
+    const special = asString(value.special);
+    const alignment = special ? render5eToolsText(special) : normalizeAlignment(value.alignment);
+    const note = chance !== undefined ? `${chance}%` : render5eToolsText(asString(value.note) ?? "");
+    return note ? `${alignment} (${note})` : alignment;
   }
 
   if (typeof value === "string") return ALIGNMENT_NAMES[value] ?? value.toLowerCase();
@@ -121,9 +138,14 @@ export function normalizeAlignment(value: unknown): string {
 export function normalizeStringRecord(value: unknown): Record<string, string> | undefined {
   if (!isRecord(value)) return undefined;
 
-  const entries = Object.entries(value)
-    .map(([key, recordValue]) => [key, asString(recordValue) ?? String(recordValue)] as const)
-    .filter(([, recordValue]) => recordValue !== "undefined");
+  const entries = Object.entries(value).flatMap(([key, recordValue]): Array<[string, string]> => {
+    const text = asString(recordValue);
+    if (text !== undefined) return [[key, render5eToolsText(text)]];
+    // "Deception +5, Perception +4, plus one of the following: Arcana +7, History +7, ..."
+    return asArray(recordValue).flatMap((choice): Array<[string, string]> => isRecord(choice) && isRecord(choice.oneOf)
+      ? [["plus one of the following", Object.entries(choice.oneOf).map(([name, bonus]) => `${titleCase(name)} ${String(bonus)}`).join(", ")]]
+      : []);
+  });
 
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
@@ -141,10 +163,24 @@ export function normalizeStringArray(value: unknown, options: RenderOptions = {}
   return values.length > 0 ? values : undefined;
 }
 
+// Uses outside the lair. The lair's own count is a line of the header.
 export function normalizeLegendaryActionCount(monster: FiveEToolsMonster, legendaryActions: unknown[]): number {
   return asNumber(monster.legendaryActions)
-    ?? asNumber(monster.legendaryActionsLair)
-    ?? (legendaryActions.length > 0 ? 3 : 0);
+    ?? (legendaryActions.length > 0 || monster.legendaryActionsLair !== undefined ? 3 : 0);
+}
+
+/**
+ * The lines above the legendary actions. The card prints the count itself only without a header, so a
+ * lair count brings the base count along: "Legendary Action Uses: 3 (4 in Lair)".
+ */
+export function normalizeLegendaryHeader(monster: FiveEToolsMonster, count: number): string[] | undefined {
+  const header = normalizeStringArray(monster.legendaryHeader, MONSTER_TEXT_OPTIONS) ?? [];
+  const inLair = asNumber(monster.legendaryActionsLair);
+  if (inLair !== undefined) {
+    const where = render5eToolsText(asString(monster.legendaryActionsLairCondition) ?? "in Lair");
+    header.unshift(`Legendary Action Uses: ${count} (${inLair} ${where})`);
+  }
+  return header.length > 0 ? header : undefined;
 }
 
 function extractAc(value: unknown): number | undefined {

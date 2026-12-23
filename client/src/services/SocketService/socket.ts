@@ -1,4 +1,5 @@
 import { io, Socket } from 'socket.io-client';
+import { reportSessionRefused } from 'src/api/sessionRefused.js';
 
 // Socket instance cache, with the session token each socket authenticated with.
 const socketInstances: Record<string, Socket> = {};
@@ -40,12 +41,14 @@ export const getSocket = (namespace: string = '/'): Socket => {
   //   console.log(`Socket connected to namespace: ${namespace}`);
   // });
 
-  // socket.on('disconnect', (reason) => {
-  //   console.log(`Socket disconnected from namespace ${namespace}:`, reason);
-  // });
+  // The server itself closes a socket only when its session has ended.
+  socket.on('disconnect', (reason) => {
+    if (reason === 'io server disconnect') reportSessionRefused();
+  });
 
   socket.on('connect_error', (error) => {
     console.error(`Socket connection error for namespace ${namespace}:`, error);
+    if (error.message === 'Auth error: invalid token') reportSessionRefused();
   });
 
   // Store instance in cache

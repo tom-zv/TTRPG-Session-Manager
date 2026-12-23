@@ -7,6 +7,7 @@ import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId
 import { PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
 import { pcHitPointBonus, pcOwedHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
@@ -41,6 +42,7 @@ import {
   packageSpellsTaken, RefusedLines, summaryGist, tickRow, twinRows, typedTwins, useStandardPreview, withoutReplacedTwins, withPackageChoices,
 } from "../build/stopLines.js";
 import { ClassRulesFields } from "./ClassRulesFields.js";
+import { ABILITY_NAMES } from "../play/AbilitiesAndSkills.js";
 import styles from "./LevelUp.module.css";
 
 /** Every decision of one level-up, in one object, so a host can keep it across a conflict or a step change. */
@@ -98,6 +100,13 @@ const answered = (draft: ChoiceDraft | undefined) =>
 const average = (faces: number) => Math.floor(faces / 2) + 1;
 /** Above this many, the open choices from earlier levels wait behind one row. */
 const EARLIER_SHOWN = 3;
+
+/** "Strength 13 or Dexterity 13": any one side is enough, every ability within it is needed. */
+const shortText = ({ unmet }: PcUnmetRequirement) => unmet.map(minimums =>
+  Object.entries(minimums).map(([ability, minimum]) => `${ABILITY_NAMES[ability as PcAbility]} ${minimum}`).join(" and ")).join(" or ");
+const classesShort = (short: readonly PcUnmetRequirement[]) => short.map(entry => `${entry.name} needs ${shortText(entry)}`).join(", ");
+const multiclassClass = (option: PcCatalogOptionDetail): PcMulticlassClass =>
+  ({ catalogId: option.id, name: option.name, requirements: option.metadata.multiclassRequirements });
 
 /** The names the build gives the options it links by ID. */
 function linkedName(build: PcBuild, optionId: number): string | undefined {
@@ -422,6 +431,38 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     setPicker(null);
   };
 
+  // Multiclass requirements and a subclass's species restriction are marked, never enforced. Scores are the sheet's
+  // own, items included. A class or species that is typed, hidden or not yet read is unknown.
+  const linkedIds = [
+    ...previous.classes.flatMap(entry => entry.origin.catalogId ?? []),
+    ...(state.newClass?.origin.catalogId === undefined ? [] : [state.newClass.origin.catalogId]),
+    ...(previous.species?.catalogId === undefined ? [] : [previous.species.catalogId]),
+    ...(state.subclass?.catalogId === undefined ? [] : [state.subclass.catalogId]),
+  ];
+  const judged = (catalog?.useDetails ?? noDetails)(linkedIds).options;
+  const finalScores = Object.fromEntries(Object.entries(sheet.calculated.abilities).map(([key, { score }]) => [key, score])) as Record<PcAbility, number>;
+  const heldClasses = previous.classes.map((entry): PcMulticlassClass => {
+    const option = judged.get(entry.origin.catalogId ?? -1);
+    return option ? multiclassClass(option) : { catalogId: entry.origin.catalogId, name: entry.origin.name };
+  });
+  const incoming = state.newClass && judged.get(state.newClass.origin.catalogId ?? -1);
+  const short = unmetMulticlassRequirements(finalScores, heldClasses, incoming && multiclassClass(incoming));
+  const species = judged.get(previous.species?.catalogId ?? -1);
+  const speciesShort = (option: PcCatalogOptionDetail | undefined) => {
+    const required = option?.metadata.requiredSpecies;
+    if (!required || !species || [species.name, species.parent?.name].some(name => name !== undefined && required.includes(name))) return undefined;
+    return `${required[0]} only, unless the DM allows it`;
+  };
+  const subclassShort = speciesShort(judged.get(state.subclass?.catalogId ?? -1));
+  const heldShort = unmetMulticlassRequirements(finalScores, heldClasses);
+  const classPrerequisites = {
+    notice: heldShort.length > 0 ? `Prerequisite not met for another class: ${classesShort(heldShort)}` : undefined,
+    unmet: (option: PcCatalogOptionDetail) => {
+      const own = unmetMulticlassRequirements(finalScores, heldClasses, multiclassClass(option)).find(entry => entry.catalogId === option.id);
+      return own && `needs ${shortText(own)}`;
+    },
+  };
+
   // Classes the character has are taken from their radios, so the chooser offers only other classes.
   const heldCatalogIds = new Set(previous.classes.flatMap(entry => entry.origin.catalogId ?? []));
   const outsidePicker = typeof picker === "object" && picker !== null ? picker : undefined;
@@ -432,6 +473,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
       title={outsidePicker ? `Pick another ${outsidePicker.kind === "feat" ? "feat" : "option"}: ${outsidePicker.label}` : picker === "feat" ? "Choose a feat" : picker === "subclass" ? `Choose ${chosen?.origin.name ?? ""} subclass` : firstLevel ? "Choose a class" : "Take this level in another class"}
       filter={outsidePicker ? { kind: outsidePicker.kind === "feat" ? "feat" : undefined } : picker === "feat" ? { kind: "feat" } : picker === "subclass" ? { kind: "subclass", parentId: chosen?.origin.catalogId } : { kind: "class" }}
       excludeIds={picker === "class" ? heldCatalogIds : undefined}
+      prerequisites={picker === "class" ? (firstLevel ? undefined : classPrerequisites) : picker === "subclass" ? { unmet: speciesShort } : undefined}
       // Independent additions are judged on the pending build; class and subclass browsing stay unassigned.
       assignment={outsidePicker || picker === "feat" ? eligibilityDraft(preview.build) : undefined}
       onClose={closePicker}
@@ -562,6 +604,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     label: firstLevel ? "Class" : `Class for level ${newLevel}`,
     state: ready ? "done" : "open",
     answer: classAnswer,
+    unmet: state.newClass && short.length > 0 ? `Prerequisite not met: ${classesShort(short)}` : undefined,
     actions: classAction,
     workspace: (
       <>
@@ -623,6 +666,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
               {state.newClass ? "Choose a different class…" : "Take this level in another class…"}
             </Button>
             {!state.newClass && <span className={styles.muted}>Multiclassing: the level starts a new class at 1.</span>}
+            {!state.newClass && short.length > 0 && <span className={styles.unmet}>Prerequisite not met: {classesShort(short)}</span>}
           </div>
         )}
         {inWorkspace("class")}
@@ -673,6 +717,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     label: chosen ? `Subclass · arrives at ${chosen.origin.name} ${chosen.level + 1}` : "Subclass",
     state: state.subclass ? "done" : "open",
     answer: state.subclass?.name ?? "Not chosen",
+    unmet: subclassShort && `Prerequisite not met: ${subclassShort}`,
     actions: (
       <>
         {catalog && <Button size="sm" variant="secondary" onClick={() => openPicker("subclass")}>{state.subclass ? "Change…" : "Choose…"}</Button>}

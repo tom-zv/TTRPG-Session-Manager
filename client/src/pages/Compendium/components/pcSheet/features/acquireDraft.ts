@@ -17,12 +17,13 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
 import { pcAcquireEntity } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcAbilityIssue } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { pcAddedScaling } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import { pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { pcDisplacedFeatures, pcWithoutDisplacedBranches } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
 import { pcWithoutReleasedTraining } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
-import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { poolCapacity, poolUnlimited } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { isPcMasteryChoice, pcMasteryOwnerIds, pcMasteryTaken } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import { pcTypedAnswer, pcTypedLines } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import {
@@ -32,7 +33,8 @@ import { newLocalId } from "./buildChanges.js";
 import type { AcquirePreviewBase } from "./useAcquirePreview.js";
 import { askedSubstitutes, choicesFromDrafts, draftsFromChoices, type ChoiceDrafts } from "./ChoiceFields.js";
 import type { Pick } from "./choosers/draft.js";
-import { castingText, scalingFor, scalingText } from "./rulesText.js";
+import { UNLIMITED_USES } from "../play/counterText.js";
+import { castingText, scalingText } from "./rulesText.js";
 
 // What acquiring catalog options will do, for the preview and the save. The same rules the server runs
 // (resolveAcquirePlan, applyAcquireLines) are applied to a copy of the build, so a feature granted by a
@@ -242,10 +244,11 @@ function planAcquire(
 
   const capacityText = (line: PcAcquireLine, option: PcCatalogOptionDetail, classId: PcClassId | undefined): string | undefined => {
     if (line.apply?.kind !== "pool") return undefined;
-    const scaling = scalingFor(line.apply.resource, classId ?? pcOwningClassId(option, build));
+    const scaling = pcAddedScaling(build, line.apply.resource, classId ?? pcOwningClassId(option, build));
     const { proficiency, abilities } = calculatePcSheet({ ...base.entity, ...entity }, build, initialPcPlayState());
     const modifiers = Object.fromEntries(Object.entries(abilities).map(([key, value]) => [key, value.modifier])) as Parameters<typeof poolCapacity>[1]["modifiers"];
     const capacity = poolCapacity({ capacity: 0, scaling }, { classes: build.classes, characterLevel, proficiency, modifiers });
+    if (poolUnlimited({ scaling }, { classes: build.classes, characterLevel })) return `${UNLIMITED_USES} uses · ${scalingText(scaling, build.classes)}`;
     return `${capacity} ${capacity === 1 ? "use" : "uses"} · ${scalingText(scaling, build.classes)}`;
   };
 
@@ -261,7 +264,7 @@ function planAcquire(
     // A pick without its link is hidden from the viewer. It reads as the player's own text, so here it may only lose `from`.
     const goneUnread = was.incomplete || held.features.some(entry => entry.from && entry.source.catalogId === undefined
       && !next.features.some(kept => kept.id === entry.id && kept.from));
-    if (was.identities.size === 0 && !goneUnread) return { build: next };
+    if (was.certain.size === 0 && !goneUnread) return { build: next };
     for (const ownerId of pcTrainingOwnerIds(next)) {
       needed.add(ownerId);
       if (!catalog.options.has(ownerId) && !catalog.failed.has(ownerId)) loading = true;
@@ -269,8 +272,8 @@ function planAcquire(
     const claims = pcTrainingClaims(next, catalog.options);
     const ranks = pcPriorRanks(pcTrainingOwners(held).map(owner => owner.origin));
     return {
-      build: pcWithoutReleasedTraining(next, was.identities, claims.incomplete ? undefined : claims.identities, ranks),
-      ...(goneUnread || claims.incomplete ? { unsure: identity => !claims.identities.has(identity) && (goneUnread || was.identities.has(identity)) } : {}),
+      build: pcWithoutReleasedTraining(next, was.certain, claims.incomplete ? undefined : claims.identities, ranks),
+      ...(goneUnread || claims.incomplete ? { unsure: identity => !claims.identities.has(identity) && (goneUnread || was.certain.has(identity)) } : {}),
     };
   };
 

@@ -79,6 +79,10 @@ export interface CampaignMemberDTO {
   addedAt: string;
 }
 
+/** POST /api/campaigns/:id/members/:userId/password-reset. The password is in this answer only. */
+export interface MemberPasswordResetResponse {
+  temporaryPassword: string;
+}
 export interface CampaignMembersResponse {
   members: CampaignMemberDTO[];
 }

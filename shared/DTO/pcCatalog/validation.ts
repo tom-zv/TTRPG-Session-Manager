@@ -10,7 +10,7 @@ import type { OptionRef, OptionResolveRequest } from "shared/domain/dnd5e/refere
 import type { WriteIssue, WriteValidation } from "shared/domain/writeValidation.js";
 import { pcSharedDailyListKey, pcSpellAllowanceKey } from "./spellGrants.js";
 import {
-  PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcCatalogMetadata,
+  PC_CATALOG_KINDS, type PcCatalogBranch, type PcCatalogCampaigns, type PcCatalogChoiceInput, type PcCatalogCreateInput, type PcCatalogDuplicateInput, type PcAbilityMinimums, type PcCatalogMetadata,
   type PcCatalogOptionInput, type PcCatalogProficiency, type PcCatalogReferenceInput,
   type PcCatalogSectionInput, type PcCatalogSpellFilter, type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcCatalogSpellList, type PcCatalogSuggestion,
   type PcCatalogTextSuggestion, type PcCatalogValue, type PcCatalogVisibilityInput,
@@ -70,6 +70,10 @@ const label = text(PC_CATALOG_LIMITS.name);
 const source = text(PC_CATALOG_LIMITS.source);
 const paragraph = text(PC_CATALOG_LIMITS.text);
 const ability = oneOf(...ABILITY_KEYS);
+const minimum = optional(integer(1, 30));
+const minimumShape = object<PcAbilityMinimums>({ str: minimum, dex: minimum, con: minimum, int: minimum, wis: minimum, cha: minimum });
+const abilityMinimums: Check = (value, path) => minimumShape(value, path)
+  ?? (Object.keys(value as object).length ? undefined : issue(path, "Name an ability."));
 const skill = oneOf(...Object.keys(PC_SKILL_ABILITIES));
 const flag = oneOf(true, false);
 const count = integer(1, PC_CATALOG_LIMITS.entries);
@@ -173,6 +177,8 @@ const metadata = object<PcCatalogMetadata>({
   spellcasting: optional(catalogSpellcasting),
   resources: optional(list(checkPcCatalogResource)),
   primaryAbilities: optional(list(ability)),
+  multiclassRequirements: optional(list(abilityMinimums, 1)),
+  requiredSpecies: optional(list(label, 1)),
   owes: optional(list(oneOf("abilities", "feat"), 1)),
   grantedPackages: optional(list(ruleId, 1)),
 });

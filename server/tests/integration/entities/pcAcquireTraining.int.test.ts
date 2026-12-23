@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import type { PcCatalogOptionDetail, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
+import type { PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from 'shared/DTO/pcCatalog/types.js';
 import type { PcBuild, PcFeatureChoice, PcFeatureId, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { pcTrainingKey } from 'shared/domain/encounters/dnd5e/pcTraining.js';
 import { createHttpAgent } from '../../support/http.js';
-import { ID, setup } from '../../support/pcAcquireSetup.js';
+import { catalogIds, ID, setup } from '../../support/pcAcquireSetup.js';
 
 describe('training by destination (02)', () => {
   /** The keys a client ticks after its preview: every line the plan can apply. */
@@ -665,7 +665,7 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     expect(tools(last)).toEqual(['Drum', 'Lute']);
 
     const released = await cleared(made, last, { training: { ...last.build.training, tools: ['Drum'] }, toolExpertise: ['Drum'] });
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'prior.training:tool.lute']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'own.training:choice.expert.tool:drum.expertise', 'prior.training:tool.lute']);
     expect(released.build.background?.choices).toEqual(both.build.background?.choices);
     expect(released.build.toolExpertise).toEqual(['Drum']);
     expect(tools(released)).toEqual(['Drum']);
@@ -706,7 +706,8 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     const own = await edit(made, blank, { training: { ...blank.build.training, tools: ['Drum'] } });
     const taken = await take(made, option, own, { expert: drum });
     expect(taken.build.toolExpertise).toEqual(['Drum']);
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute', 'prior.training:choice.expert.tool:drum']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute',
+      'own.training:choice.expert.tool:drum.expertise', 'prior.training:choice.expert.tool:drum']);
 
     const released = await cleared(made, taken, {});
     expect(tools(released)).toEqual(['Drum', 'Lute']);
@@ -766,7 +767,7 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     expect(await marks(made)).toEqual([note, 'claim.skill:arcana', 'fixed.str', 'grant.lute=tool:lute']);
     // Loreborn adds Drum and finds Arcana claimed by the background: both are its own too.
     const both = await acquire(made, species, released, { ...released.build, species: pcBuildOrigin(species) });
-    expect(both.build.species?.applied ?? []).toEqual([]);
+    expect(both.build.species?.applied).toEqual(['own.training:tool.drum', 'own.skill:arcana']);
     expect(tools(both)).toEqual(['Drum', 'Lute']);
 
     const withoutBackground = await clear(made, 'background', option, species);
@@ -787,7 +788,7 @@ describe('a partial background retake judges each contribution (Q39, 02-R20–R2
     const again = await acquire(made, option, released, released.build, [pick('expert', arcana)]);
     expect(again.build.skills.arcana?.rank).toBe('expertise');
     expect(again.build.background?.choices).toEqual([pick('expert', arcana)]);
-    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute']);
+    expect(await marks(made)).toEqual([note, 'fixed.str', 'grant.lute=tool:lute', 'own.skill:choice.expert.skill:arcana.expertise']);
     expect((await clear(made, 'background', option)).build.skills.arcana?.rank ?? 'none').toBe('none');
   });
 });
@@ -916,5 +917,277 @@ describe('a feature\'s typed training answer through the real save (09-R2)', () 
     const before = await stored();
     expect((await add([pick(['horn', 'Horn'], ['viol', 'Viol'], ['lute', 'Lute'])])).status).toBe(400);
     expect(await stored()).toEqual(before);
+  });
+});
+
+describe('a value typed by hand that a later record also gives (C13d)', () => {
+  type Made = Awaited<ReturnType<typeof setup>>;
+  const MEDIUM: PcCatalogProficiency = { kind: 'armor', value: 'medium', label: 'Medium' };
+  const HEAVY: PcCatalogProficiency = { kind: 'armor', value: 'heavy', label: 'Heavy' };
+  const armor = (sheet: PcSheet) => sheet.build.training.armor;
+  const marksOf = async (made: Made, name: string) =>
+    (await made.stored())?.build.features.find(feature => feature.name === name)?.source.applied ?? [];
+  const giving = (made: Made, name: string, ...proficiencies: PcCatalogProficiency[]) =>
+    made.create({ kind: 'feat', name, description: `${name}.`, metadata: { proficiencies } });
+  const reissue = (made: Made, optionId: number, ...proficiencies: PcCatalogProficiency[]) => made.edit(optionId, { metadata: { proficiencies } });
+  /** The feat with every line its preview ticks. */
+  const take = async (made: Made, optionId: number) => {
+    const [option, sheet] = [await made.detail(optionId), await made.read()];
+    const keys = resolveAcquirePlan(option, { build: sheet.build, entity: sheet.entity, characterLevel: 1 }).lines
+      .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await made.save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [{ optionId, keys }] }, made.owner.token).expect(200);
+  };
+  const type = async (made: Made, change: (build: PcBuild) => Partial<PcBuild>) => {
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, ...change(sheet.build) } }, made.owner.token).expect(200);
+  };
+  const typeArmor = (made: Made, ...values: string[]) =>
+    type(made, build => ({ training: { ...build.training, armor: [...build.training.armor, ...values] } }));
+  /** Update in Features, with the added lines the player ticks. */
+  const update = async (made: Made, optionId: number, ...ticked: string[]) => {
+    const sheet = await made.read();
+    const feature = sheet.build.features.find(entry => entry.source.catalogId === optionId)!;
+    await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: sheet.revisions.build },
+      ...(ticked.length ? { keys: ticked.map(key => `${optionId}:${key}`) } : {}) }).expect(200);
+  };
+  const remove = async (made: Made, name: string) => {
+    await type(made, build => ({ features: build.features.filter(feature => feature.name !== name) }));
+    return made.read();
+  };
+
+  test.each([['Update, then removal', true], ['removal without Update', false]])('Medium armor typed before the record gave it stays: %s', async (_, updated) => {
+    const made = await setup();
+    const { id } = await giving(made, 'Drilled');
+    await take(made, id);
+    await typeArmor(made, 'Medium');
+    await reissue(made, id, MEDIUM);
+    if (updated) await update(made, id);
+    expect(armor(await remove(made, 'Drilled'))).toEqual(['Medium']);
+  });
+
+  test.each([['with', true], ['without', false]])('Undo of the level that gave the feature keeps the typed Medium armor, %s Update', async (_, updated) => {
+    const made = await setup();
+    const drill = await made.create({ kind: 'classFeature', name: 'Drill', description: 'Drill.', level: 2 });
+    const vanguard = await made.create({ kind: 'class', name: 'Vanguard', description: 'Leads.', metadata: { hitDie: { count: 1, faces: 10 } },
+      references: [{ relation: 'progression', optionId: drill.id, level: 2 }] });
+    await made.save(made.levelTo(await made.read(), await made.detail(vanguard.id), 2)).expect(200);
+    await typeArmor(made, 'Medium');
+    await reissue(made, drill.id, MEDIUM);
+    if (updated) await update(made, drill.id);
+    const sheet = await made.read();
+    const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 2 },
+      new Map([[drill.id, await made.detail(drill.id)], [vanguard.id, await made.detail(vanguard.id)]]));
+    expect(undo.build.features).toEqual([]);
+    expect(undo.build.training.armor).toEqual(['Medium']);
+    expect(undo.removes.filter(row => row.what === 'training')).toEqual([]);
+    await made.save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }).expect(200);
+    expect(armor(await made.read())).toEqual(['Medium']);
+  });
+
+  describe('a feature Update adds to its class', () => {
+    /** A level 2 class whose later record grants a feature that gives Medium armor, added with Update after `before`. */
+    const drilled = async (made: Made, before: () => Promise<unknown>) => {
+      const vanguard = await made.create({ kind: 'class', name: 'Vanguard', description: 'Leads.', metadata: { hitDie: { count: 1, faces: 10 } } });
+      await made.save(made.levelTo(await made.read(), await made.detail(vanguard.id), 2)).expect(200);
+      await before();
+      const drill = await made.create({ kind: 'classFeature', name: 'Drill', description: 'Drill.', level: 2, metadata: { proficiencies: [MEDIUM] } });
+      await made.edit(vanguard.id, { references: [{ relation: 'progression', optionId: drill.id, level: 2 }] });
+      const sheet = await made.read();
+      await made.command({ kind: 'refreshOrigin', originRef: `class:${sheet.build.classes[0].id}`, expected: { build: sheet.revisions.build },
+        keys: [`${vanguard.id}:feature:${drill.id}`] }).expect(200);
+      expect((await made.read()).build.features.map(feature => feature.name)).toContain('Drill');
+      return { drill, vanguard };
+    };
+
+    test('leaves typed Medium armor in place when it is removed', async () => {
+      const made = await setup();
+      await drilled(made, () => typeArmor(made, 'Medium'));
+      expect(await marksOf(made, 'Drill')).toContain('prior.training:armor.medium');
+      expect(armor(await remove(made, 'Drill'))).toEqual(['Medium']);
+    });
+
+    test('leaves Medium armor typed after Update in place when it is removed', async () => {
+      const made = await setup();
+      await drilled(made, async () => {});
+      await typeArmor(made, 'Medium');
+      expect(armor(await remove(made, 'Drill'))).toEqual(['Medium']);
+    });
+
+    test('leaves typed Medium armor in place when its level is undone', async () => {
+      const made = await setup();
+      const { drill, vanguard } = await drilled(made, () => typeArmor(made, 'Medium'));
+      const sheet = await made.read();
+      const undo = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 2 },
+        new Map([[drill.id, await made.detail(drill.id)], [vanguard.id, await made.detail(vanguard.id)]]));
+      expect(undo.build.features).toEqual([]);
+      await made.save({ expectedRevision: sheet.revisions.build, build: undo.build, entity: undo.entity }).expect(200);
+      expect(armor(await made.read())).toEqual(['Medium']);
+    });
+
+    test('shares Medium armor another feature gave, which goes with the last of them', async () => {
+      const made = await setup();
+      const { drill } = await drilled(made, async () => take(made, (await giving(made, 'Trained', MEDIUM)).id));
+      await made.edit(drill.id, { description: 'Reworded.' });
+      expect(armor(await remove(made, 'Trained'))).toEqual(['Medium']);
+      expect(armor(await remove(made, 'Drill'))).toEqual([]);
+    });
+  });
+
+  test('Medium armor the player ticked at Update goes with the feature, also after the record changes again', async () => {
+    const made = await setup();
+    const { id } = await giving(made, 'Drilled', HEAVY);
+    await take(made, id);
+    await reissue(made, id, HEAVY, MEDIUM);
+    await update(made, id, 'training:armor.medium');
+    expect(armor(await made.read())).toEqual(['Heavy', 'Medium']);
+    expect(await marksOf(made, 'Drilled')).toEqual(['own.training:armor.heavy', 'own.training:armor.medium']);
+    await made.edit(id, { description: 'Reworded.' });
+    expect(armor(await remove(made, 'Drilled'))).toEqual([]);
+  });
+
+  test('Medium armor left out at Update and typed afterwards stays', async () => {
+    const made = await setup();
+    const { id } = await giving(made, 'Drilled');
+    await take(made, id);
+    await reissue(made, id, MEDIUM);
+    await update(made, id);
+    expect(await marksOf(made, 'Drilled')).toEqual(['prior.training:armor.medium']);
+    await typeArmor(made, 'Medium');
+    expect(armor(await remove(made, 'Drilled'))).toEqual(['Medium']);
+  });
+
+  test.each([
+    ['Drilled', 'Trained', true], ['Trained', 'Drilled', true], ['Drilled', 'Trained', false], ['Trained', 'Drilled', false],
+  ])('typed Medium armor stays when two features that give it go, %s before %s (Update: %s)', async (first, second, updated) => {
+    const made = await setup();
+    const { id } = await giving(made, 'Drilled');
+    await take(made, id);
+    await typeArmor(made, 'Medium');
+    await reissue(made, id, MEDIUM);
+    await take(made, (await giving(made, 'Trained', MEDIUM)).id);
+    if (updated) await update(made, id);
+    expect(armor(await remove(made, first))).toEqual(['Medium']);
+    expect(armor(await remove(made, second))).toEqual(['Medium']);
+  });
+
+  test.each([['named', { ...MEDIUM, grantId: 'armor-medium' }], ['unnamed', MEDIUM]])('Medium armor a second feature gave (%s grant) is claimed by the updated one and goes with the last', async (_, grant) => {
+    const made = await setup();
+    const { id } = await giving(made, 'Drilled');
+    await take(made, id);
+    await take(made, (await giving(made, 'Trained', grant)).id);
+    await reissue(made, id, grant);
+    await update(made, id);
+    expect(armor(await remove(made, 'Trained'))).toEqual(['Medium']);
+    expect(armor(await remove(made, 'Drilled'))).toEqual([]);
+  });
+
+  test('a grant whose ID the record renames stays the owner\'s through Update and a later change', async () => {
+    const made = await setup();
+    const { id } = await giving(made, 'Drilled', { ...MEDIUM, grantId: 'armor-medium' });
+    await take(made, id);
+    await reissue(made, id, { ...MEDIUM, grantId: 'medium' });
+    await update(made, id);
+    expect(armor(await made.read())).toEqual(['Medium']);
+    await made.edit(id, { description: 'Reworded.' });
+    expect(armor(await remove(made, 'Drilled'))).toEqual([]);
+  });
+
+  test('a fixed grant that replaces the pick which gave the training is the owner\'s', async () => {
+    const made = await setup();
+    const lute = { key: 'tool-1', selections: [{ key: 'tool:lute', label: 'Lute' }] };
+    const { id } = await made.create({ kind: 'feat', name: 'Tuneful', description: 'Plays.', choices: [
+      { key: 'tool-1', label: 'An instrument', kind: 'proficiency', count: 1, values: [{ value: 'tool:lute', label: 'Lute', category: 'tool' }] },
+    ] });
+    const first = await made.read();
+    await made.save({ expectedRevision: 0, build: first.build, acquire: [
+      { optionId: id, selections: [lute], keys: [`${id}:feature:${id}`, `${id}:training:choice.tool-1.tool:lute`] },
+    ] }, made.owner.token).expect(200);
+    await made.edit(id, { choices: [], metadata: { proficiencies: [{ kind: 'tool', value: 'lute', label: 'Lute' }] } });
+    await update(made, id);
+    expect((await made.read()).build.training.tools).toEqual(['Lute']);
+    expect((await remove(made, 'Tuneful')).build.training.tools).toEqual([]);
+  });
+
+  test('a Half rank the ticked line raised comes back after the record changes again', async () => {
+    const made = await setup();
+    const insight: PcCatalogProficiency = { kind: 'skill', value: 'insight', label: 'Insight' };
+    const { id } = await giving(made, 'Attentive');
+    await take(made, id);
+    await type(made, () => ({ skills: { insight: { rank: 'half' } } }));
+    await reissue(made, id, insight);
+    await update(made, id, 'skill:insight');
+    expect((await made.read()).build.skills.insight?.rank).toBe('proficient');
+    await made.edit(id, { description: 'Reworded.' });
+    expect((await remove(made, 'Attentive')).build.skills.insight?.rank).toBe('half');
+  });
+
+  test.each([true, false])('typed Expertise the record gives later stays, on a fixed skill and on a pick (Update: %s)', async updated => {
+    const made = await setup();
+    const choice = (rank?: 'expertise') => [{ key: 'skill-1', label: 'A skill', kind: 'proficiency' as const, count: 1,
+      values: [{ value: 'skill:arcana', label: 'Arcana', category: 'skill' as const, ...(rank ? { rank } : {}) }] }];
+    const { id } = await made.create({ kind: 'feat', name: 'Quiet', description: 'Quiet.', choices: choice(),
+      metadata: { proficiencies: [{ kind: 'skill', value: 'stealth', label: 'Stealth' }] } });
+    const first = await made.read();
+    await made.save({ expectedRevision: 0, build: first.build, acquire: [{ optionId: id,
+      selections: [{ key: 'skill-1', selections: [{ key: 'skill:arcana', label: 'Arcana' }] }],
+      keys: [`${id}:feature:${id}`, `${id}:skill:stealth`, `${id}:skill:choice.skill-1.skill:arcana`] }] }, made.owner.token).expect(200);
+    await type(made, () => ({ skills: { stealth: { rank: 'expertise' }, arcana: { rank: 'expertise' } } }));
+    await made.edit(id, { choices: choice('expertise'), metadata: { proficiencies: [{ kind: 'skill', value: 'stealth', label: 'Stealth', rank: 'expertise' }] } });
+    if (updated) await update(made, id);
+    const { skills } = (await remove(made, 'Quiet')).build;
+    expect([skills.stealth?.rank, skills.arcana?.rank]).toEqual(['expertise', 'expertise']);
+  });
+
+  test('a new choice answered with a skill the player typed leaves the skill the player\'s', async () => {
+    const made = await setup();
+    const { id } = await giving(made, 'Attentive');
+    await take(made, id);
+    await type(made, () => ({ skills: { insight: { rank: 'proficient' } } }));
+    await made.edit(id, { choices: [{ key: 'skill-1', label: 'A skill', kind: 'skill', count: 1, values: [{ value: 'insight', label: 'Insight' }] }] });
+    await update(made, id);
+    const sheet = await made.read();
+    await made.save({ expectedRevision: sheet.revisions.build, build: sheet.build, acquire: [{ optionId: id, featureId: sheet.build.features[0].id,
+      selections: [{ key: 'skill-1', selections: [{ key: 'insight', label: 'Insight' }] }], keys: [] }] }, made.owner.token).expect(200);
+    expect((await made.read()).build.features[0].choices).toHaveLength(1);
+    expect((await remove(made, 'Attentive')).build.skills.insight?.rank).toBe('proficient');
+  });
+
+  test('a hidden feature that changed keeps the typed Medium armor at its removal and tells the player nothing', async () => {
+    const made = await setup();
+    const { id } = await giving(made, 'Drilled');
+    await take(made, id);
+    await typeArmor(made, 'Medium');
+    await reissue(made, id, MEDIUM);
+    await made.hide(id);
+    const seen = await made.read();
+    expect(seen.build.features[0].source).toEqual({ name: 'Drilled', book: 'homebrew' });
+    expect(seen.catalogStates?.[`feature:${seen.build.features[0].id}`]).toBe('current');
+    const left = await remove(made, 'Drilled');
+    expect(armor(left)).toEqual(['Medium']);
+    expect(catalogIds(left)).toEqual([]);
+  });
+
+  test.each([true, false])('a typed language and fire resistance stay when the background that gives them later goes, as the preview says (Update: %s)', async updated => {
+    const made = await setup();
+    const elvish: PcCatalogProficiency = { kind: 'language', value: 'elvish', label: 'Elvish' };
+    const giant: PcCatalogProficiency = { kind: 'language', value: 'giant', label: 'Giant' };
+    const { id } = await made.create({ kind: 'background', name: 'Emberborn', description: 'Ember.', metadata: { proficiencies: [giant] } });
+    const first = await made.read();
+    const linked = { ...first.build, background: pcBuildOrigin(await made.detail(id)), training: { ...first.build.training, languages: ['Elvish'] } };
+    await made.save({ expectedRevision: 0, build: linked, entity: { resistances: [{ damageType: 'fire' }] },
+      acquire: [{ optionId: id, keys: [`${id}:training:language.giant`] }] }, made.owner.token).expect(200);
+    await made.edit(id, { metadata: { proficiencies: [giant, elvish], defenses: [{ category: 'resistances', value: 'fire', grantId: 'resistances-fire' }] } });
+    if (updated) {
+      const { revisions } = await made.read();
+      await made.command({ kind: 'refreshOrigin', originRef: 'background', expected: { build: revisions.build }, keys: [`${id}:defense:resistances-fire`] }).expect(200);
+    }
+    const sheet = await made.read();
+    const plan = resolveChangePlan(sheet, { kind: 'background' }, new Map([[id, await made.detail(id)]]));
+    expect(plan.removes.filter(row => row.what === 'training').map(row => row.label)).toEqual(['Giant']);
+    await made.save({ expectedRevision: sheet.revisions.build, build: plan.build, entity: plan.entity }, made.owner.token).expect(200);
+    const after = await made.read();
+    expect(after.build.training.languages).toEqual(['Elvish']);
+    expect(after.build.training).toEqual(plan.build.training);
+    expect(after.entity.resistances).toEqual([{ damageType: 'fire', conditionNote: null }]);
   });
 });

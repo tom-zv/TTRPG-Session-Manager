@@ -3,12 +3,18 @@ import { readFile } from "node:fs/promises";
 import { buildPcCatalogImportPlan, type PcCatalogImportPlan } from "src/imports/5etools/convert/pc-catalog-converter.js";
 import { COMMON_USAGE, printExclusions, printList, type CommonOptions, type ImportCommand, type RunContext } from "./cli.js";
 import { isRecord } from "src/imports/5etools/convert/primitives.js";
+import { buildReplacementLookup, itemReplacementRecords, replaceOptionReferences, type Replacements } from "src/imports/5etools/convert/replacements.js";
+import type { SourceFilter } from "src/imports/5etools/convert/source-filter.js";
+import type { FiveEToolsMirror } from "src/imports/5etools/5eToolsMirror.js";
+import { readAllSpells } from "./spells.js";
 
 const INDEX = "class/index.json";
 const OPTION_FILES = ["races.json", "backgrounds.json", "feats.json", "optionalfeatures.json"];
 /** The items an `any…` tool key picks from: instruments and artisan's tools are in the first, gaming sets and kits in the second.
  * A local data directory may lack either; the keys that need a missing file then stay typed text. */
 const ITEM_FILES = ["items-base.json", "items.json"];
+/** With the item files, what an item reference in an option's text can name. */
+const VARIANT_FILE = "magicvariants.json";
 
 export const pcCatalogCommand: ImportCommand<CommonOptions> = {
   usage: `npm run import:5etools -- --only pc-catalog [options]\n${COMMON_USAGE}`,
@@ -35,19 +41,16 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
     : await Promise.all(files.map(readLocal));
   const [itemsBase, items] = await Promise.all(ITEM_FILES.map(async file => mirror.revision
     ? mirror.readJson(file)
-    : readLocal(file).catch((error: unknown) => {
-      if (isRecord(error) && error.code === "ENOENT") return undefined;
-      throw error;
-    })));
+    : readLocal(file).catch(absent)));
   const revision = mirror.revision ?? createHash("sha256").update(
     [INDEX, ...files, ...ITEM_FILES.filter(file => hashes.has(file))].map(file => `${file}\0${hashes.get(file)}\n`).join(""),
   ).digest("hex");
   console.log(`Source revision: ${mirror.revision ? "commit" : "input hash"} ${revision}`);
 
-  const plan = buildPcCatalogImportPlan({
+  const plan = replaceOptionReferences(buildPcCatalogImportPlan({
     races, backgrounds, feats, optionalFeatures, itemsBase, items,
     classFiles: classFiles.map((file, index) => ({ file, data: classes[index] })),
-  }, context.filter);
+  }, context.filter), await readReplacements(mirror, context.filter, itemsBase, items));
   printPlan(plan, options.verbose);
   if (options.dryRun) {
     console.log("Dry run: nothing was written.");
@@ -64,6 +67,30 @@ async function runPcCatalogImport(options: CommonOptions, context: RunContext): 
   console.log(`Inserted: ${result.inserted}; updated: ${result.updated}; unchanged: ${result.unchanged}; skipped: ${result.skipped}; failed: ${result.failed.length}.`);
   printList(result.failed.map(({ key, message }) => `  ${key}: ${message}`), options.verbose, "write failures");
   return !result.failed.length && !plan.invalid.length;
+}
+
+/** A file a local data folder does not have reads as undefined. A mirror run never comes here. */
+function absent(error: unknown): undefined {
+  const cause = error instanceof Error && isRecord(error.cause) ? error.cause : error;
+  if (isRecord(cause) && cause.code === "ENOENT") return undefined;
+  throw error;
+}
+
+/**
+ * The lookups for references to left-out records. Like the item files of a local folder, they are not
+ * part of the printed revision. A local folder that lacks a file leaves that kind's references.
+ */
+async function readReplacements(
+  mirror: FiveEToolsMirror, filter: SourceFilter, itemsBase: unknown, items: unknown,
+): Promise<Replacements> {
+  const optional = <T>(read: Promise<T>) => mirror.revision ? read : read.catch(absent);
+  const [variants, spells] = await Promise.all([optional(mirror.readJson(VARIANT_FILE)), optional(readAllSpells(mirror))]);
+  return {
+    spell: spells && buildReplacementLookup("spell", spells, filter),
+    item: items && itemsBase && variants
+      ? buildReplacementLookup("item", itemReplacementRecords(items, itemsBase, variants), filter)
+      : undefined,
+  };
 }
 
 function printPlan(plan: PcCatalogImportPlan, verbose: boolean): void {

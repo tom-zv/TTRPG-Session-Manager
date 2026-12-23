@@ -151,9 +151,10 @@ export const checkPcSpellcasting: Check = (value, path) => {
     return issue(`${path}.fixedUnlocks`, "Combine picks for the same class and spell level.");
   }
 };
-const capacityRule = (extra: Record<string, Check> = {}) => taggedVariant<PcCatalogResource["capacity"]["kind"]>("kind", {
+const capacityRule = (extra: Record<string, Check> = {}, table: Record<string, Check> = {}) => taggedVariant<PcCatalogResource["capacity"]["kind"]>("kind", {
   fixed: object({ kind: choices("fixed"), amount, ...extra }),
-  table: object({ kind: choices("table"), by: choices("classLevel", "characterLevel"), table: progressionTable, ...extra }),
+  table: object({ kind: choices("table"), by: choices("classLevel", "characterLevel"), table: progressionTable, acrossClasses: optional(confirmed),
+    unlimitedFrom: optional(integer(1, PC_LIMITS.level)), ...extra, ...table }),
   formula: object({
     kind: choices("formula"), by: choices("classLevel", "characterLevel", "proficiency"), factor,
     plus: optional(combatBonus), ability: optional(ability), minimum: optional(combatTotal), ...extra,
@@ -293,7 +294,7 @@ const build = object<PcBuild>({
   }),
   features: list(feature), spellSources: list(spellSource),
   pools: list(object<PcPoolDefinition>({
-    id: manualPoolId, label, capacity: amount, scaling: optional(capacityRule({ classId: optional(id) })),
+    id: manualPoolId, label, capacity: amount, scaling: optional(capacityRule({ classId: optional(id) }, { sharers: optional(list(object({ classId: id, table: progressionTable }), PC_LIMITS.level)) })),
     source: origin, resourceKey: optional(id), recovery: list(recovery), pinned: optional(flag),
   })),
   attacks: list(attack), skills: modifierMap(Object.keys(PC_SKILL_ABILITIES)), saves: modifierMap(ABILITY_KEYS),

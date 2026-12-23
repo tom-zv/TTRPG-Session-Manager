@@ -285,7 +285,15 @@ export interface PcCatalogResource {
   label: string;
   capacity:
     | { kind: "fixed"; amount: number }
-    | { kind: "table"; by: "classLevel" | "characterLevel"; table: PcProgressionTable }
+    | {
+        kind: "table";
+        by: "classLevel" | "characterLevel";
+        table: PcProgressionTable;
+        /** Classes whose resource of the same key also says so fill one pool of the largest maximum (2014 Channel Divinity). */
+        acrossClasses?: true;
+        /** The level from which the uses have no limit (2014 Rage at 20). The table keeps the last number below it. */
+        unlimitedFrom?: number;
+      }
     | {
         /** floor(level or proficiency × factor) + plus + ability modifier, at least `minimum` (default 0). */
         kind: "formula";
@@ -302,6 +310,9 @@ export interface PcCatalogDice {
   count: number;
   faces: 4 | 6 | 8 | 10 | 12 | 20;
 }
+
+/** Scores that are all needed together. */
+export type PcAbilityMinimums = Partial<Record<PcAbility, number>>;
 
 export interface PcCatalogMetadata {
   hitDie?: PcCatalogDice;
@@ -347,6 +358,13 @@ export interface PcCatalogMetadata {
   spellcasting?: PcCatalogSpellcastingRules;
   resources?: PcCatalogResource[];
   primaryAbilities?: PcAbility[];
+  /**
+   * What multiclassing asks of this class, going in or out: one of these sets of ability minimums. Absent: unknown,
+   * nothing is marked.
+   */
+  multiclassRequirements?: PcAbilityMinimums[];
+  /** The species that may take this option, by name, lineages included; a reviewed restriction, marked and never enforced. */
+  requiredSpecies?: string[];
   /**
    * A background only: what its book prints none of, ability increases or a feat, so the 2024 rules have it ask for them.
    * A printed feat this catalog leaves out is not owed.

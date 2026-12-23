@@ -48,7 +48,7 @@ export const EMPTY_ENTITY_FILTERS: EntityFilterState = {
 const SIZE_ORDER: readonly DnD5eEntitySize[] = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
 
 /** A CR as a number: "0", "1/8", "1/2", "10". Missing or unparseable is null. */
-function parseCr(cr: string | undefined): number | null {
+function parseCr(cr: string | null | undefined): number | null {
   const value = cr?.trim();
   if (!value) return null;
   const fraction = /^(\d+)\s*\/\s*(\d+)$/.exec(value);
@@ -59,7 +59,12 @@ function parseCr(cr: string | undefined): number | null {
   return /^\d+(\.\d+)?$/.test(value) ? Number(value) : null;
 }
 
-const matchesView = (entity: DnD5eEntitySummary, view: EntityView): boolean => {
+/** What filtering and sorting read: a Compendium summary, or a template the encounter picker may add. */
+export type EntityBrowseFields =
+  Pick<DnD5eEntitySummary, "templateId" | "name" | "role" | "hp" | "size" | "featuredNpc" | "source" | "imported" | "locallyEdited">
+  & { cr?: string | null; creatureType?: string | null };
+
+const matchesView = (entity: EntityBrowseFields, view: EntityView): boolean => {
   switch (view) {
     case "all": return true;
     case "pcs": return entity.role === "pc";
@@ -70,7 +75,7 @@ const matchesView = (entity: DnD5eEntitySummary, view: EntityView): boolean => {
 };
 
 /** Every active filter must match. A missing or unparseable CR is excluded only while a CR bound is set. */
-export function filterEntities(entities: readonly DnD5eEntitySummary[], filters: EntityFilterState): DnD5eEntitySummary[] {
+export function filterEntities<Entity extends EntityBrowseFields>(entities: readonly Entity[], filters: EntityFilterState): Entity[] {
   const search = filters.search.trim().toLowerCase();
   const min = parseCr(filters.crMin);
   const max = parseCr(filters.crMax);
@@ -93,11 +98,11 @@ export function filterEntities(entities: readonly DnD5eEntitySummary[], filters:
   });
 }
 
-const byName = (a: DnD5eEntitySummary, b: DnD5eEntitySummary) =>
+const byName = (a: EntityBrowseFields, b: EntityBrowseFields) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.templateId - b.templateId;
 
 /** Sorted copy. Missing CR sorts last in either direction; name, then template ID, break ties. */
-export function sortEntities(entities: readonly DnD5eEntitySummary[], sort: EntitySort): DnD5eEntitySummary[] {
+export function sortEntities<Entity extends EntityBrowseFields>(entities: readonly Entity[], sort: EntitySort): Entity[] {
   const sorted = [...entities];
   switch (sort) {
     case "name":
@@ -126,7 +131,7 @@ export function sortEntities(entities: readonly DnD5eEntitySummary[], sort: Enti
 export type EntityFilterOptions = { creatureTypes: string[]; sizes: DnD5eEntitySize[]; crs: string[]; sources: string[] };
 
 /** Filter choices from the loaded index: creature types by name, sizes small to large, CRs by value. */
-export function collectEntityFilterOptions(entities: readonly DnD5eEntitySummary[]): EntityFilterOptions {
+export function collectEntityFilterOptions(entities: readonly EntityBrowseFields[]): EntityFilterOptions {
   const creatureTypes = new Map<string, string>();
   const sizes = new Set<DnD5eEntitySize>();
   const crs = new Map<number, string>();

@@ -78,6 +78,37 @@ export function initiateWithSlot(
     && filter.classes?.length === 1 && filter.classes[0].toLowerCase() === INITIATE_LISTS.get(key);
 }
 
+// PHB p. 51: at 18 the bard takes two more spells from any class, of a level they can cast, or cantrips. Upstream
+// leaves that filter empty where levels 10 and 14 name theirs.
+const MAGICAL_SECRETS_18 = JSON.stringify([{ choose: "" }, { choose: "" }]);
+
+// PHB p. 170: one cantrip that requires an attack roll, from the chosen class's list. Read from the pinned spell
+// files at level 0 with `spellAttack`, on that class's lists (spell source lookup). A name is left out when any
+// printing of it asks for a save instead (Poison Spray), since a name filter cannot tell printings apart. The Cleric
+// list has no such cantrip, so that package stays a typed answer.
+const SPELL_SNIPER_CANTRIPS: Record<string, string[]> = {
+  Bard: ["Starry Wisp"],
+  Druid: ["Magic Stone", "Primal Savagery", "Produce Flame", "Starry Wisp", "Thorn Whip", "Wrath"],
+  Sorcerer: ["Booming Blade", "Chill Touch", "Fire Bolt", "Green-Flame Blade", "Ray of Frost", "Shocking Grasp", "Sorcerous Burst"],
+  Warlock: ["Booming Blade", "Chill Touch", "Eldritch Blast", "Green-Flame Blade", "Magic Stone"],
+  Wizard: ["Booming Blade", "Chill Touch", "Fire Bolt", "Green-Flame Blade", "Ray of Frost", "Shocking Grasp"],
+};
+
+/** Filters for reviewed spell prompts whose upstream expression cannot say what the book prints. */
+export function reviewedSpellFilter(
+  key: string, mode: PcCatalogSuggestion["mode"], atLevel: string, expression: unknown, unlock: unknown,
+): PcCatalogSpellFilter | undefined {
+  if (mode !== "known" || typeof expression !== "string") return undefined;
+  if (key === "class:bard|phb" && atLevel === "18" && expression === "" && JSON.stringify(unlock) === MAGICAL_SECRETS_18) {
+    return { levels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] };
+  }
+  if (key === "feat:spell sniper|phb" && atLevel === "_") {
+    const list = /^level=0\|class=([A-Za-z]+)\|spell attack=m;r;o$/.exec(expression)?.[1];
+    const names = list && SPELL_SNIPER_CANTRIPS[list];
+    if (names) return { levels: [0], names };
+  }
+}
+
 export const SCHOOL_CODES = new Map<string, NonNullable<PcCatalogSpellFilter["schools"]>[number]>([
   ["A", "abjuration"], ["C", "conjuration"], ["D", "divination"], ["E", "enchantment"],
   ["V", "evocation"], ["I", "illusion"], ["N", "necromancy"], ["T", "transmutation"],

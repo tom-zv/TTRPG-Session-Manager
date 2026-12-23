@@ -128,6 +128,16 @@ export interface TiePlace {
   before?: SlotId | null;
 }
 
+/** The new turn acts once after the last one queued, then takes its normal place. Older records have no such mark. */
+export interface InsertPlace {
+  insert?: true;
+}
+
+/** More of the same addition follows. Where nobody was left to act, no turn starts before the last of them is there. */
+export interface BatchPlace {
+  more?: true;
+}
+
 /** The whole order that turns coming back into play leave, with their place in a tie decided when it was
  * recorded. Without it they come last at their count, as every older record has them. */
 export interface ArrivalPlace {
@@ -149,7 +159,7 @@ export interface RegroupPlace {
 /** Deterministic domain edits after template, carry, permission and request validation. */
 export type RosterChange =
   | { type: "add"; member: Omit<DnD5eEntityState, "instanceId">; name: string; partyMember: boolean;
-      inReserve?: boolean; initiativeEntered?: boolean } & TiePlace
+      inReserve?: boolean; initiativeEntered?: boolean } & TiePlace & InsertPlace & BatchPlace
   | { type: "remove"; instanceId: number }
   | { type: "bury"; instanceId: number } & DeparturePlace
   | { type: "restore"; instanceId: number } & ArrivalPlace
@@ -163,7 +173,7 @@ export type RosterChange =
   /** A second turn each round, for this encounter only. */
   | { type: "addTurn"; instanceId: number; initiative: number | null } & TiePlace
   | { type: "removeTurn"; instanceId: number }
-  | { type: "group"; memberIds: number[]; name: string; rollerId: number } & RegroupPlace
+  | { type: "group"; memberIds: number[]; name: string; rollerId: number } & RegroupPlace & InsertPlace
   | { type: "join"; memberIds: number[]; groupId: number } & RegroupPlace
   | { type: "split"; memberIds: number[] } & RegroupPlace
   | { type: "editGroup"; groupId: number; name?: string; rollerId?: number; memberIds?: number[];

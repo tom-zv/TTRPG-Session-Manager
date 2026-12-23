@@ -4,302 +4,187 @@ L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another s
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	trinket	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:astral drifter|aag
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	link grant	magic initiate	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	traveler's clothes	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:athlete|mot
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:augen trust (spy)|egw
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	crowbar	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	crowbar	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:azorius functionary|ggr
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate acolyte|bgdia
 L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	holy symbol	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	holy symbol	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	book	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate charlatan|bgdia
 L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Disguise kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Forgery kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	disguise kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate criminal|bgdia
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	crowbar	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	crowbar	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate entertainer|bgdia
 L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Disguise kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	costume clothes	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate folk hero|bgdia
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	iron pot	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	shovel	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shovel	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	iron pot	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate guild artisan|bgdia
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate hermit|bgdia
 L	equipmentSuggestions	blanket	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	herbalism kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	map or scroll case	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Herbalism kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Map or Scroll Case	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	blanket	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	herbalism kit	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate noble|bgdia
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	signet ring	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	signet ring	phb	broken		1	left-out book; no kept reprint
 @background:baldur's gate outlander|bgdia
 L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	staff	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	staff	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	hunting trap	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate sage|bgdia
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate sailor|bgdia
 L	equipmentSuggestions	club	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	silk rope (50 feet)	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	trinket	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Navigator's tools	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	club	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	silk rope (50 feet)	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate soldier|bgdia
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	dice set	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	playing card set	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	dagger	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	dice set	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	playing card set	phb	broken		1	left-out book, kept under another name
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:baldur's gate urchin|bgdia
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Disguise kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Thieves' tools	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:boros legionnaire|ggr
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:celebrity adventurer's scion|ai
 L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Disguise kit	phb	broken		2	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:city watch|scag
 L	equipmentSuggestions	horn	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	manacles	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	horn	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	manacles	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:clan crafter|scag
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	link mention	guild artisan	phb	broken		1	left-out book; no kept namesake
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:cloistered scholar|scag
 L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		2	left-out book, kept under another source
 L	equipmentSuggestions	robes	phb	broken		1	left-out book, kept under another name
 L	link mention	sage	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	robes	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	pouch	phb	broken		2	left-out book, kept under another source
-L	sections {@item}	book	phb	broken		1	left-out book, kept under another source
 @background:cobalt scholar (sage)|egw
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:courtier|scag
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	link mention	guild artisan	phb	broken		1	left-out book; no kept namesake
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:dimir operative|ggr
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	Disguise kit	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
 @background:faceless|bgdia
 L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Disguise kit	phb	broken		2	left-out book, kept under another source
-L	sections {@item}	costume clothes	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:faction agent|scag
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	link mention	acolyte	phb	broken		1	left-out book, kept under the same name
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:failed merchant|ai
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	merchant's scale	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	merchant's scale	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:far traveler|scag
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:feylost|wbtw
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Traveler's Clothes	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:fisher|gos
 L	equipmentSuggestions	fishing tackle	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	net	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	Fishing tackle	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	net	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:gambler|ai
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:gate warden|sato
 L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	book	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	Trinket	PHB	broken		1	left-out book, kept under another source
 @background:giant foundling|bgg
 L	equipmentSuggestions	backpack	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	backpack	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:golgari agent|ggr
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	poisoner's kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Poisoner's kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	poisoner's kit	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:grinner|egw
 L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	disguise kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:gruul anarch|ggr
 L	equipmentSuggestions	herbalism kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Herbalism kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	hunting trap	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	herbalism kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:inheritor|scag
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	link mention	folk hero	phb	broken		1	left-out book; no kept namesake
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:izzet engineer|ggr
 L	equipmentSuggestions	block and tackle	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	hammer	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	hammer	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	block and tackle	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:knight of solamnia|dsotdq
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	playing card set	phb	broken		1	left-out book, kept under another name
@@ -309,16 +194,11 @@ L	link mention	bard	phb	broken		1	left-out book, kept under the same name
 L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
 L	link mention	fighter	phb	broken		1	left-out book, kept under the same name
 L	link mention	paladin	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	playing card set	phb	broken		1	left-out book, kept under another name
 L	sections {@item}	common clothes	PHB	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	Trinket	PHB	broken		1	left-out book, kept under another source
 @background:knight of the order|scag
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:lorehold student|scc
 L	equipmentSuggestions	hammer	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	hooded lantern	phb	broken		1	left-out book, kept under another source
@@ -330,67 +210,41 @@ L	link mention	barbarian	phb	broken		1	left-out book, kept under the same name
 L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
 L	link mention	paladin	phb	broken		1	left-out book, kept under the same name
 L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	Ink (1-ounce bottle)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
 L	sections {@item}	hammer	PHB	broken		1	left-out book; no kept reprint
-L	sections {@item}	hooded lantern	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	tinderbox	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @background:luxonborn (acolyte)|egw
 L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	holy symbol	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	holy symbol	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	book	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:mage of high sorcery|dsotdq
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @background:marine|gos
 L	equipmentSuggestions	dagger	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	dagger	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:mercenary veteran|scag
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:myriad operative (criminal)|egw
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	crowbar	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	crowbar	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:orzhov representative|ggr
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:plaintiff|ai
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
 @background:planar philosopher|sato
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	PHB	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	Trinket	PHB	broken		1	left-out book, kept under another source
 @background:prismari student|scc
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
@@ -399,10 +253,6 @@ L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
 L	link mention	fighter	phb	broken		1	left-out book, kept under the same name
 L	link mention	monk	phb	broken		1	left-out book, kept under the same name
 L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	Ink (1-ounce bottle)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @background:quandrix student|scc
 L	equipmentSuggestions	abacus	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
@@ -410,11 +260,7 @@ L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another s
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
 L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	Ink (1-ounce bottle)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
 L	sections {@item}	abacus	PHB	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @background:rakdos cultist|ggr
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
@@ -422,24 +268,15 @@ L	equipmentSuggestions	hooded lantern	phb	broken		1	left-out book, kept under an
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	tinderbox	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	torch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	costume clothes	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	hooded lantern	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	tinderbox	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	torch	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:revelry pirate (sailor)|egw
 L	equipmentSuggestions	club	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	silk rope (50 feet)	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	trinket	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Navigator's tools	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	club	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	silk rope (50 feet)	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:rewarded|bmt
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
@@ -448,19 +285,10 @@ L	equipmentSuggestions	signet ring	phb	broken		1	left-out book; no kept reprint
 L	link grant	lucky	phb	broken		1	left-out book, kept under the same name
 L	link grant	magic initiate	phb	broken		1	left-out book, kept under the same name
 L	link grant	skilled	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	gaming set	PHB	broken		1	reprinted, kept under the same name
 L	sections {@item}	signet ring	PHB	broken		1	left-out book; no kept reprint
-L	sections {@item}	fine clothes	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	playing card set	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	three-dragon ante set	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	Deck of Many Things	DMG	broken		2	reprinted, kept under the same name
 @background:rival intern|ai
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:ruined|bmt
 L	equipmentSuggestions	hourglass	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
@@ -471,28 +299,18 @@ L	link grant	alert	phb	broken		1	left-out book, kept under the same name
 L	link grant	skilled	phb	broken		1	left-out book, kept under the same name
 L	link grant	tough	phb	broken		1	left-out book, kept under the same name
 L	sections {@item}	hourglass	PHB	broken		1	left-out book; no kept reprint
-L	sections {@item}	manacles	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	hunting trap	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	gaming set	PHB	broken		1	reprinted, kept under the same name
-L	sections {@item}	traveler's clothes	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	Deck of Many Things	DMG	broken		2	reprinted, kept under the same name
 @background:rune carver|bgg
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	whetstone	phb	broken		1	left-out book; no kept reprint
 L	sections {@item}	whetstone	phb	broken		1	left-out book; no kept reprint
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:selesnya initiate|ggr
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	healer's kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	robes	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	healer's kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	robes	phb	broken		1	left-out book, kept under another name
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:shipwright|gos
 L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	carpenter's tools	phb	broken		1	left-out book, kept under another source
@@ -500,23 +318,12 @@ L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept un
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Carpenter's tools	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	carpenter's tools	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	book	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:silverquill student|scc
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
 L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	Ink (1-ounce bottle)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @background:simic scientist|ggr
 L	equipmentSuggestions	acid (vial)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	book	phb	broken		1	left-out book, kept under another source
@@ -526,51 +333,32 @@ L	equipmentSuggestions	ink pen	phb	broken		1	left-out book, kept under another s
 L	equipmentSuggestions	oil (flask)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	book	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	ink pen	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	oil (flask)	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	acid (vial)	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:smuggler|gos
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:urban bounty hunter|scag
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	link mention	criminal	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	thieves' tools	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:uthgardt tribe member|scag
 L	equipmentSuggestions	hunting trap	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	link mention	outlander	phb	broken		1	left-out book; no kept namesake
-L	sections {@item}	hunting trap	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:variant city watch (investigator)|scag
 L	equipmentSuggestions	horn	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	manacles	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	link mention	soldier	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	horn	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	manacles	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:volstrucker agent|egw
 L	equipmentSuggestions	common clothes	phb	broken		1	left-out book; no kept reprint
 L	equipmentSuggestions	poisoner's kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Poisoner's kit	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	common clothes	phb	broken		1	left-out book; no kept reprint
-L	sections {@item}	poisoner's kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:waterdhavian noble|scag
 L	equipmentSuggestions	fine clothes	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	signet ring	phb	broken		1	left-out book; no kept reprint
 L	link mention	noble	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	fine clothes	phb	broken		1	left-out book, kept under another source
 L	sections {@item}	signet ring	phb	broken		1	left-out book; no kept reprint
 @background:wildspacer|aag
 L	equipmentSuggestions	club	phb	broken		1	left-out book, kept under another source
@@ -579,20 +367,10 @@ L	equipmentSuggestions	hempen rope (50 feet)	phb	broken		1	left-out book, kept u
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	traveler's clothes	phb	broken		1	left-out book, kept under another source
 L	link grant	tough	phb	broken		1	left-out book, kept under the same name
-L	sections {@item}	Navigator's tools	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	club	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	traveler's clothes	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	grappling hook	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	Hempen Rope (50 feet)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:witchlight hand|wbtw
 L	equipmentSuggestions	costume clothes	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	disguise kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Disguise kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	disguise kit	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	costume clothes	phb	broken		1	left-out book, kept under another name
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
 @background:witherbloom student|scc
 L	equipmentSuggestions	herbalism kit	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	ink (1-ounce bottle)	phb	broken		1	left-out book, kept under another name
@@ -602,14 +380,6 @@ L	equipmentSuggestions	pouch	phb	broken		1	left-out book, kept under another sou
 L	link mention	cleric	phb	broken		1	left-out book, kept under the same name
 L	link mention	wizard	phb	broken		1	left-out book, kept under the same name
 L	spellSuggestions	wither and bloom	scc	broken		1	reprinted, kept under another source
-L	sections {@item}	Herbalism kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	Ink (1-ounce bottle)	PHB	broken		1	left-out book, kept under another name
-L	sections {@item}	ink pen	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	iron pot	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	herbalism kit	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	pouch	phb	broken		1	left-out book, kept under another source
-L	sections {@spell}	Wither and Bloom	SCC	broken		1	reprinted, kept under another source
-L	sections {@item}	trinket	phb	broken		1	left-out book, kept under another source
 @class:mystic|uathemysticclass
 L	equipmentSuggestions	crossbow bolts (20)	phb	broken		1	left-out book, kept under another name
 L	equipmentSuggestions	explorer's pack	phb	broken		1	left-out book, kept under another source
@@ -619,8 +389,6 @@ L	equipmentSuggestions	mace	phb	broken		1	left-out book, kept under another sour
 L	equipmentSuggestions	scholar's pack	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	spear	phb	broken		1	left-out book, kept under another source
 L	equipmentSuggestions	studded leather armor	phb	broken		1	left-out book, kept under another source
-@classFeature:spellcasting|spellcaster sidekick|tce|1|tce
-L	sections {@item}	musical instrument	PHB	broken		1	left-out book, kept under another source
 @lineage:aasimar; necrotic shroud|aasimar|mpmm|mpmm
 L	link parent	aasimar	mpmm	broken		1	reprinted, kept under the same name, unreachable
 @lineage:aasimar; radiant consumption|aasimar|mpmm|mpmm
@@ -691,99 +459,23 @@ L	link parent	half-elf	phb	broken		1	left-out book, kept under another name, unr
 L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
 @lineage:variant; infernal legacy|tiefling|phb|scag
 L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
-@lineage:variant; moon elf or sun elf descent; elf weapon training|half-elf|phb|scag
-L	sections {@item}	longsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortbow	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	longbow	phb	broken		1	reprinted, kept under the same name
 @lineage:variant; moon elf or sun elf descent|half-elf|phb|scag
 L	link parent	half-elf	phb	broken		1	left-out book, kept under another name, unreachable
-L	sections {@item}	longsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortbow	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	longbow	phb	broken		1	reprinted, kept under the same name
 @lineage:variant; winged|tiefling|phb|scag
 L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
-@lineage:variant; wood elf descent; elf weapon training|half-elf|phb|scag
-L	sections {@item}	longsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortbow	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	longbow	phb	broken		1	reprinted, kept under the same name
 @lineage:variant; wood elf descent|half-elf|phb|scag
 L	link parent	half-elf	phb	broken		1	left-out book, kept under another name, unreachable
-L	sections {@item}	longsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortsword	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	shortbow	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	longbow	phb	broken		1	reprinted, kept under the same name
 @lineage:zariel|tiefling|phb|mtf
 L	link parent	tiefling	phb	broken		1	left-out book, kept under the same name, unreachable
 L	spellSuggestions	branding smite	PHB	broken		1	left-out book, kept under another name
-L	sections {@spell}	branding smite		broken		1	unsourced, left-out book, kept under another name
 @optionalFeature:arcane propulsion armor|tce
 L	link mention	artificer	tce	broken		1	reprinted, kept under the same name
-@optionalFeature:improved pact weapon|xge
-L	sections {@item}	shortbow	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	longbow	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	light crossbow	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	heavy crossbow	phb	broken		1	reprinted, kept under the same name
 @optionalFeature:radiant weapon|tce
 L	link mention	artificer	tce	broken		1	reprinted, kept under the same name
-@optionalFeature:replicate magic item|tce
-L	sections {@item}	Alchemy jug	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Bag of holding	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Cap of water breathing	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Goggles of night	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Rope of climbing	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Sending stones	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Wand of magic detection	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Wand of secrets	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Boots of elvenkind	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Cloak of elvenkind	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Cloak of the manta ray	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Eyes of charming	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Gloves of thievery	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Lantern of revealing	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Pipes of haunting	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Ring of water walking	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Boots of striding and springing	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Boots of the Winterlands	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Bracers of archery	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Brooch of shielding	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Cloak of protection	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Eyes of the eagle	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Gauntlets of ogre power	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Gloves of missile snaring	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Gloves of swimming and climbing	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Hat of disguise	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Headband of intellect	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Helm of telepathy	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Medallion of thoughts	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Necklace of adaptation	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Periapt of wound closure	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Pipes of the sewers	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Quiver of Ehlonna	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Ring of jumping	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Ring of mind shielding	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Slippers of spider climbing	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Winged boots	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Amulet of health	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Belt of hill giant strength	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Boots of levitation	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Boots of speed	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Bracers of defense	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Cloak of the bat	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Dimensional shackles	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Gem of seeing	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Horn of blasting	DMG	broken		1	reprinted, kept under the same name
-L	sections {@item}	Ring of free action	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Ring of protection	DMG	broken		1	left-out book, kept under another source
-L	sections {@item}	Ring of the ram	DMG	broken		1	reprinted, kept under the same name
 @optionalFeature:resistant armor|tce
 L	link mention	artificer	tce	broken		1	reprinted, kept under the same name
 @optionalFeature:superior technique|tce
 L	link mention	fighter	phb	broken		1	left-out book, kept under the same name
-@species:satyr|mpmm
-L	sections {@item}	musical instrument	PHB	broken		1	left-out book, kept under another source
 @subclass:aberrant mind|sorcerer|xphb|tce
 L	spellSuggestions	mind sliver	tce	broken		1	reprinted, kept under another source
 L	spellSuggestions	summon aberration	TCE	broken		1	reprinted, kept under another source
@@ -811,7 +503,6 @@ L	link parent	graviturgy	egw	broken		1	superseded subclass parent
 L	link parent	kensei	xge	broken		1	superseded subclass parent
 @subclassFeature:alchemical savant|artificer|tce|alchemist|tce|5|tce
 L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	alchemist's supplies	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:alchemist spells|artificer|tce|alchemist|tce|3|tce
 L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:alchemist|artificer|tce|alchemist|tce|3|tce
@@ -828,19 +519,16 @@ L	link parent	creation	tce	broken		1	superseded subclass parent
 L	link parent	chronurgy	egw	broken		1	superseded subclass parent
 @subclassFeature:arcane armor|artificer|tce|armorer|tce|3|tce
 L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	smith's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:arcane deflection|wizard|phb|war|xge|2|xge
 L	link parent	war	xge	broken		1	superseded subclass parent
 @subclassFeature:arcane firearm|artificer|tce|artillerist|tce|5|tce
 L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	woodcarver's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:arcane jolt|artificer|tce|battle smith|tce|9|tce
 L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:archer|druid|phb|stars|tce|2|tce
 L	link parent	stars	tce	broken		1	reprinted; no kept namesake
 @subclassFeature:armor model|artificer|tce|armorer|tce|3|tce
 L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	smith's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:armor modifications|artificer|tce|armorer|tce|9|tce
 L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:armor of hexes|warlock|phb|hexblade|xge|10|xge
@@ -879,7 +567,6 @@ L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
 L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:battle smith spells|artificer|tce|battle smith|tce|3|tce
 L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
-L	sections {@spell}	branding smite		broken		1	unsourced, left-out book, kept under another name
 @subclassFeature:battle smith|artificer|tce|battle smith|tce|3|tce
 L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:battlerager armor|barbarian|phb|battlerager|scag|3|scag
@@ -906,20 +593,16 @@ L	link parent	drakewarden	ftd	broken		1	superseded subclass parent
 L	link parent	celestial	xge	broken		1	reprinted; no kept namesake
 @subclassFeature:bonus proficiencies|bard|phb|swords|xge|3|xge
 L	link parent	swords	xge	broken		1	superseded subclass parent
-L	sections {@item}	scimitar	phb	broken		1	reprinted, kept under the same name
 @subclassFeature:bonus proficiencies|cleric|phb|order|tce|1|tce
 L	link parent	order	tce	broken		1	superseded subclass parent
 @subclassFeature:bonus proficiencies|cleric|phb|twilight|tce|1|tce
 L	link parent	twilight	tce	broken		1	superseded subclass parent
 @subclassFeature:bonus proficiencies|fighter|phb|rune knight|tce|3|tce
 L	link parent	rune knight	tce	broken		1	superseded subclass parent
-L	sections {@item}	smith's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:bonus proficiencies|monk|phb|drunken master|xge|3|xge
 L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
-L	sections {@item}	brewer's supplies	phb	broken		1	left-out book, kept under another source
 @subclassFeature:bonus proficiency|cleric|phb|forge|xge|1|xge
 L	link parent	forge	xge	broken		1	superseded subclass parent
-L	sections {@item}	smith's tools	phb	broken		1	left-out book, kept under another source
 @subclassFeature:bonus proficiency|fighter|phb|cavalier|xge|3|xge
 L	link parent	cavalier	xge	broken		1	superseded subclass parent
 @subclassFeature:bonus proficiency|fighter|phb|samurai|xge|3|xge
@@ -956,7 +639,6 @@ L	link parent	redemption	xge	broken		1	superseded subclass parent
 L	link parent	watchers	tce	broken		1	superseded subclass parent
 @subclassFeature:chemical mastery|artificer|tce|alchemist|tce|15|tce
 L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	alchemist's supplies	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:chronal shift|wizard|phb|chronurgy|egw|2|egw
 L	link parent	chronurgy	egw	broken		1	superseded subclass parent
 @subclassFeature:circle spells|druid|phb|spores|tce|2|tce
@@ -967,7 +649,6 @@ L	link parent	wildfire	tce	broken		1	superseded subclass parent
 L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
 @subclassFeature:clockwork magic|sorcerer|phb|clockwork soul|tce|1|tce
 L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
-L	sections {@spell}	summon construct	TCE	broken		1	reprinted, kept under another source
 @subclassFeature:college of creation|bard|phb|creation|tce|3|tce
 L	link parent	creation	tce	broken		1	superseded subclass parent
 @subclassFeature:college of eloquence|bard|phb|eloquence|tce|3|tce
@@ -1048,8 +729,6 @@ L	link parent	echo knight	egw	broken		1	superseded subclass parent
 L	link parent	echo knight	egw	broken		1	superseded subclass parent
 @subclassFeature:eldritch cannon|artificer|tce|artillerist|tce|3|tce
 L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	woodcarver's tools	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	smith's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:elegant courtier|fighter|phb|samurai|xge|7|xge
 L	link parent	samurai	xge	broken		1	superseded subclass parent
 @subclassFeature:elegant maneuver|rogue|phb|swashbuckler|xge|13|xge
@@ -1082,7 +761,6 @@ L	link parent	crown	scag	broken		1	superseded subclass parent
 L	link parent	peace	tce	broken		1	superseded subclass parent
 @subclassFeature:experimental elixir|artificer|tce|alchemist|tce|3|tce
 L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	alchemist's supplies	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:explosive cannon|artificer|tce|artillerist|tce|9|tce
 L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:extra attack|artificer|tce|armorer|tce|5|tce
@@ -1111,7 +789,6 @@ L	link parent	divine soul	xge	broken		1	superseded subclass parent
 L	link parent	cavalier	xge	broken		1	superseded subclass parent
 @subclassFeature:fey reinforcements|ranger|phb|fey wanderer|tce|11|tce
 L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
-L	sections {@spell}	summon fey	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:fey wanderer magic|ranger|phb|fey wanderer|tce|3|tce
 L	link parent	fey wanderer	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:fey wanderer|ranger|phb|fey wanderer|tce|3|tce
@@ -1208,7 +885,6 @@ L	link parent	monster slayer	xge	broken		1	superseded subclass parent
 L	link parent	peace	tce	broken		1	superseded subclass parent
 @subclassFeature:implements of mercy|monk|phb|mercy|tce|3|tce
 L	link parent	mercy	tce	broken		1	reprinted; no kept namesake
-L	sections {@item}	herbalism kit	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:improved defender|artificer|tce|battle smith|tce|15|tce
 L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:indestructible life|warlock|phb|undying|scag|14|scag
@@ -1273,9 +949,6 @@ L	link parent	swashbuckler	xge	broken		1	reprinted, kept under the same name
 L	link parent	hexblade	xge	broken		1	superseded subclass parent
 @subclassFeature:master of intrigue|rogue|phb|mastermind|xge|3|xge
 L	link parent	mastermind	xge	broken		1	superseded subclass parent
-L	sections {@item}	disguise kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	forgery kit	phb	broken		1	left-out book, kept under another source
-L	sections {@item}	gaming set	PHB	broken		1	reprinted, kept under the same name
 @subclassFeature:master of runes|fighter|phb|rune knight|tce|15|tce
 L	link parent	rune knight	tce	broken		1	superseded subclass parent
 @subclassFeature:master of tactics|rogue|phb|mastermind|xge|3|xge
@@ -1356,8 +1029,6 @@ L	link parent	beast	tce	broken		1	superseded subclass parent
 L	link parent	giant	bgg	broken		1	superseded subclass parent
 @subclassFeature:path of the kensei|monk|phb|kensei|xge|3|xge
 L	link parent	kensei	xge	broken		1	superseded subclass parent
-L	sections {@item}	calligrapher's supplies	phb	broken		1	reprinted, kept under the same name
-L	sections {@item}	painter's supplies	phb	broken		1	reprinted, kept under the same name
 @subclassFeature:path of the storm herald|barbarian|phb|storm herald|xge|3|xge
 L	link parent	storm herald	xge	broken		1	superseded subclass parent
 @subclassFeature:path of the zealot|barbarian|phb|zealot|xge|3|xge
@@ -1400,8 +1071,6 @@ L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
 L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
 @subclassFeature:psionic spells|sorcerer|phb|aberrant mind|tce|1|tce
 L	link parent	aberrant mind	tce	broken		1	reprinted; same name kept
-L	sections {@spell}	mind sliver	tce	broken		1	reprinted, kept under another source
-L	sections {@spell}	summon aberration	TCE	broken		1	reprinted, kept under another source
 @subclassFeature:psionic strike|fighter|phb|psi warrior|tce|3|tce
 L	link parent	psi warrior	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:psychic blades|bard|phb|whispers|xge|3|xge
@@ -1440,7 +1109,6 @@ L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
 L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:restorative reagents|artificer|tce|alchemist|tce|9|tce
 L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	alchemist's supplies	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:restore balance|sorcerer|phb|clockwork soul|tce|1|tce
 L	link parent	clockwork soul	tce	broken		1	reprinted; same name kept
 @subclassFeature:restriction—dwarves only|barbarian|phb|battlerager|scag|3|scag
@@ -1505,7 +1173,6 @@ L	link parent	mastermind	xge	broken		1	superseded subclass parent
 L	link parent	forge	xge	broken		1	superseded subclass parent
 @subclassFeature:soulknife|rogue|phb|soulknife|tce|3|tce
 L	link parent	soulknife	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	thieves' tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:spectral defense|ranger|phb|horizon walker|xge|15|xge
 L	link parent	horizon walker	xge	broken		1	superseded subclass parent
 @subclassFeature:speech of the woods|druid|phb|shepherd|xge|2|xge
@@ -1528,7 +1195,6 @@ L	link parent	stars	tce	broken		1	reprinted; no kept namesake
 L	link parent	inquisitive	xge	broken		1	superseded subclass parent
 @subclassFeature:steel defender|artificer|tce|battle smith|tce|3|tce
 L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	smith's tools	PHB	broken		2	left-out book, kept under another source
 @subclassFeature:steps of night|cleric|phb|twilight|tce|6|tce
 L	link parent	twilight	tce	broken		1	superseded subclass parent
 @subclassFeature:storm aura|barbarian|phb|storm herald|xge|3|xge
@@ -1591,10 +1257,6 @@ L	link parent	crown	scag	broken		1	superseded subclass parent
 L	link parent	watchers	tce	broken		1	superseded subclass parent
 @subclassFeature:tentacle of the deeps|warlock|phb|fathomless|tce|1|tce
 L	link parent	fathomless	tce	broken		1	superseded subclass parent
-@subclassFeature:the fathomless|warlock|xphb|fathomless|tce|3|tce
-L	sections {@spell}	summon elemental	tce	broken		1	reprinted, kept under another source
-@subclassFeature:the hexblade|warlock|xphb|hexblade|xge|3|xge
-L	sections {@spell}	branding smite		broken		1	unsourced, left-out book, kept under another name
 @subclassFeature:thunder gauntlets|artificer|tce|armorer|tce|3|tce
 L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
 @subclassFeature:tipsy sway|monk|phb|drunken master|xge|6|xge
@@ -1603,20 +1265,12 @@ L	link parent	drunken master	xge	broken		1	reprinted; no kept namesake
 L	link parent	samurai	xge	broken		1	superseded subclass parent
 @subclassFeature:tool proficiency|artificer|tce|alchemist|tce|3|tce
 L	link parent	alchemist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	alchemist's supplies	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:tool proficiency|artificer|tce|artillerist|tce|3|tce
 L	link parent	artillerist	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	woodcarver's tools	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:tool proficiency|artificer|tce|battle smith|tce|3|tce
 L	link parent	battle smith	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	smith's tools	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:tools of the trade|artificer|tce|armorer|tce|3|tce
 L	link parent	armorer	tce	broken		1	reprinted, kept under the same name
-L	sections {@item}	smith's tools	PHB	broken		1	left-out book, kept under another source
-L	sections {@item}	artisan's tools	PHB	broken		1	left-out book, kept under another source
 @subclassFeature:touch of death|monk|phb|long death|scag|3|scag
 L	link parent	long death	scag	broken		1	superseded subclass parent
 @subclassFeature:touch of the long death|monk|phb|long death|scag|17|scag
@@ -1717,32 +1371,34 @@ L	link parent	whispers	xge	broken		1	superseded subclass parent
 L	link parent	swarmkeeper	tce	broken		1	superseded subclass parent
 @subclassFeature:zealous presence|barbarian|phb|zealot|xge|10|xge
 L	link parent	zealot	xge	broken		1	reprinted; no kept namesake
-=AAG	23	391e785e
+=AAG	33	437e1a2e
 =ABH	75	c9b34166
-=AI	1	bf90e139
+=AI	12	7028a95b
 =AU	491	9663b7fd
-=BGDIA	23	005ab8a5
+=BGDIA	68	495206f4
 =BGG	59	fe2dbcd6
-=BMT	6	6610ce1b
+=BMT	21	6d7dd55f
 =DSotDQ	78	69ee840b
 =EFA	1108	a99926bc
-=EGW	87	01310063
+=EGW	109	a3d3bc6e
 =ERLW	3	ae31e891
 =FRHoF	627	68a940fa
 =FTD	28	c26c8196
-=GGR	287	98e4e293
+=GGR	319	0cbbdf4b
+=GoS	14	9299f0a5
 =LFL	102	2b66845b
-=MOT	6	cd2f479b
-=MPMM	118	d0e1e4d7
-=MTF	53	2c179061
+=MOT	8	0d516ffd
+=MPMM	119	8cdf43fb
+=MTF	54	2acc076c
 =PL	49	a0d4c261
 =RHW	349	b1d020cd
-=SatO	25	0539ad7f
-=SCAG	123	6131f13a
-=SCC	156	731b662b
+=SatO	32	906b1ad8
+=SCAG	168	eda5985f
+=SCC	182	a048a5bf
 =TCE	735	86030ac3
+=ToA	5	0080d3b4
 =UATheMysticClass	119	8331ce3d
-=WBtW	15	fe4de780
+=WBtW	21	f1556aef
 =WoW	1407	101d6aa0
 =XGE	423	4e1e7c31
 =XPHB	2615	a12eb595

@@ -114,6 +114,8 @@ function planPool(sheet: PcSheet, command: Extract<PcSheetCommand, { poolId: PcP
   if (!isPcInteger(amount, kind === "correctPool" ? 0 : 1)) return invalid("amount", "Expected a bounded whole number.");
   const pool = sheet.calculated.pools.find(entry => entry.id === poolId);
   if (!pool) return conflict("resource", "The pool is unavailable.", "play");
+  // Nothing is counted while the uses have no limit: a payment succeeds and the stored count stays.
+  if (pool.unlimited) return { change: {} };
   let count: number;
   switch (kind) {
     case "spendPool":

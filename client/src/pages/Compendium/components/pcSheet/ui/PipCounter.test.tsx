@@ -5,6 +5,7 @@ import type { PcCommandOutcome } from "../adapter.js";
 import { poolCounter } from "../play/ResourceCounter.js";
 import { NERIS_IDS, nerisVoss } from "../testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet } from "../testSupport/renderSheet.js";
+import { GmReaderContext } from "./gmReader.js";
 import { PipCounter } from "./PipCounter.js";
 
 const label = "Pact Magic";
@@ -140,4 +141,18 @@ test("presses on one counter are each shown at once and sent in order, each from
   expect(recorder.runs.map(run => run.expected)).toEqual([
     { build: 3, play: 12 }, { build: 3, play: 13 }, { build: 3, play: 14 },
   ]);
+});
+
+test("uses without a limit read Unlimited, with nothing to press or type, also for the GM reader", () => {
+  const read = () => ({ current: 6, capacity: 6, unlimited: true as const });
+  renderSheet(
+    <>
+      <PipCounter {...binding} label={label} read={read} />
+      <GmReaderContext value={true}><PipCounter {...binding} label="Rages" detail="Long rest" read={read} /></GmReaderContext>
+    </>,
+    { sheet: nerisVoss },
+  );
+  expect(remaining()).toHaveTextContent(/^Unlimited$/);
+  expect(screen.getByRole("status", { name: "Rages remaining" })).toHaveTextContent(/^Unlimited$/);
+  expect(screen.queryAllByRole("button")).toEqual([]);
 });

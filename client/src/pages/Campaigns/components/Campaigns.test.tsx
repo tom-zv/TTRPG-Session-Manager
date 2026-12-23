@@ -74,6 +74,33 @@ const players = () => within(screen.getByRole("region", { name: "Ashes players" 
 // Each character chip, without the last item, which holds the picker.
 const partyNames = () => party().getAllByRole("listitem").filter(item => !within(item).queryByRole("combobox")).map(item => item.textContent);
 
+describe("resetting a player's password", () => {
+  test("asks first, then shows the temporary password until the dialog closes", async () => {
+    const user = userEvent.setup();
+    const resets: string[] = [];
+    server.use(http.post("/api/campaigns/:id/members/:userId/password-reset", ({ params }) => {
+      resets.push(`${params.id}/${params.userId}`);
+      return json({ temporaryPassword: "abcd-efgh-jkmn" });
+    }));
+    renderWithProviders(<Campaigns />, { user: gm, campaigns: [ashes] });
+    const open = await screen.findByRole("button", { name: "Reset bram-player’s password" });
+
+    await user.click(open);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(resets).toEqual([]);
+
+    await user.click(open);
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    expect(await screen.findByRole("status", { name: "Temporary password" })).toHaveTextContent("abcd-efgh-jkmn");
+    expect(resets).toEqual(["11/2"]);
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByText("abcd-efgh-jkmn")).toBeNull();
+    await user.click(open);
+    expect(screen.getByRole("button", { name: "Reset password" })).toBeInTheDocument();
+  });
+});
+
 describe("campaign party", () => {
   test("the party lists each character with who runs it, and changes apart from the roster", async () => {
     const user = userEvent.setup();

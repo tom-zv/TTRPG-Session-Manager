@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcFeature, PcSheet } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcFeature, PcInventoryRow, PcSheet } from "shared/DTO/pcSheets/types.js";
 import { pcCatalogOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import type { LeaveGuard } from "../../../hooks/useCompendiumUrl.js";
@@ -232,6 +232,70 @@ describe("the Level stop takes a level as the dialog did", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].build.classes).toMatchObject([{ id: RUNE_IDS.classId, level: 4 }]);
+  });
+
+  test("a multiclass requirement is marked in the chooser and on the row, and a belt that meets it clears the mark", async () => {
+    const barbarian: PcCatalogOptionDetail = {
+      ...runeguard, id: 8800, name: "Barbarian", references: [], metadata: { hitDie: { count: 1, faces: 12 }, multiclassRequirements: [{ str: 13 }] },
+    };
+    const belt: PcInventoryRow = {
+      rowId: "belt", name: "Belt of Giant Strength", quantity: 1, equipped: true,
+      rules: { effects: [{ kind: "abilityScore", ability: "str", mode: "set", value: 21 }] },
+    };
+    const user = userEvent.setup();
+    for (const [items, short] of [[[], true], [[belt], false], [[], true]] as const) {
+      const sheet = ready();
+      const view = renderBuild(
+        { sheet: reprojectSheet(sheet, { entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, str: 12 } }, inventory: [...items] }) },
+        [...runeguardCatalog(), barbarian],
+      );
+      const stop = await openStop(user);
+      const classRow = stop.getByRole("button", { name: "Class for level 4" });
+      await user.click(stop.getByRole("button", { name: "Change class…" }));
+      const picker = within(await stop.findByRole("region", { name: "Take this level in another class" }));
+      const option = await picker.findByRole("option", { name: /^Barbarian\b/ });
+      if (short) await waitFor(() => expect(option).toHaveTextContent("Prerequisite not met: needs Strength 13"));
+      else expect(option).not.toHaveTextContent("Prerequisite");
+      await user.click(option);
+      await user.click(await picker.findByRole("button", { name: "Select Barbarian" }));
+      await waitFor(() => expect(classRow).toHaveAccessibleDescription(/Barbarian 1 \(new class\)/));
+      expect(stop.queryByText("Prerequisite not met: Barbarian needs Strength 13") !== null).toBe(short);
+      if (short) expect(classRow).toHaveAccessibleDescription(/Prerequisite not met: Barbarian needs Strength 13$/);
+      view.unmount();
+    }
+  });
+
+  test("a current class short of its own requirement is said beside the other-class button, without a pick", async () => {
+    const short: PcCatalogOptionDetail = { ...runeguard, metadata: { ...runeguard.metadata, multiclassRequirements: [{ str: 13 }, { dex: 13 }] } };
+    const user = userEvent.setup();
+    const sheet = ready();
+    renderBuild(
+      { sheet: reprojectSheet(sheet, { entity: { ...sheet.entity, abilityScores: { ...sheet.entity.abilityScores, str: 12, dex: 12 } } }) },
+      [short, ...runeguardCatalog().slice(1)],
+    );
+    const stop = await openStop(user);
+    await focusOn(user, stop, "Class for level 4");
+    expect(await stop.findByText("Prerequisite not met: Runeguard needs Strength 13 or Dexterity 13")).toBeVisible();
+    expect(stop.getByRole("button", { name: "Take this level in another class…" })).toBeEnabled();
+  });
+
+  test.each([["Elf", true], ["Dwarf", false]])("a subclass for dwarves only is marked for a %s: %s", async (name, short) => {
+    const species = catalogOption({ id: 8801, kind: "species", name, source: "XPHB", origin: "imported" });
+    const restricted = { ...stonebound, metadata: { requiredSpecies: ["Dwarf"] } };
+    const user = userEvent.setup();
+    const sheet = ready();
+    renderBuild(
+      { sheet: reprojectSheet(sheet, { build: { ...sheet.build, species: { name, catalogId: species.id, catalogRevision: 1, choices: [] } } }) },
+      [...withSubclass().filter(option => option.id !== stonebound.id), restricted, species],
+    );
+    const stop = await openStop(user);
+    await user.click(stop.getByRole("button", { name: "Choose…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose Runeguard subclass" }));
+    const option = await picker.findByRole("option", { name: /^Stonebound\b/ });
+    if (short) await waitFor(() => expect(option).toHaveTextContent("Prerequisite not met: Dwarf only, unless the DM allows it"));
+    await user.click(option);
+    await user.click(await picker.findByRole("button", { name: "Select Stonebound" }));
+    expect(subclassRow(stop).queryByText("Prerequisite not met: Dwarf only, unless the DM allows it") !== null).toBe(short);
   });
 
   test("the other-class chooser leaves out a class the character has; its radio takes the level back", async () => {

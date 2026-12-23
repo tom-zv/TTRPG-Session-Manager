@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   useAudioItemControls,
@@ -41,6 +41,7 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
     nextTrack,
     previousTrack,
     setVolume,
+    toggleMute,
     duration,
     position,
     seekToPosition,
@@ -48,8 +49,6 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
   const { toggleAudioItem } = useAudioItemControls();
   const { revealCurrentTrack } = usePlaylistPanel();
   const [showRemaining, setShowRemaining] = useState(false);
-  // The level to return to on unmute; a drag to 0 does not overwrite it.
-  const volumeBeforeMute = useRef(1);
 
   // Fetch the current collection data using React Query
   const { data: currentCollection } = useGetCollectionById(
@@ -76,21 +75,10 @@ const PlayBar: React.FC<PlayBarProps> = React.memo(({ className = '' }) => {
   }, [currentCollection, toggleAudioItem]);
 
   const handleVolumeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const volume = parseFloat(e.target.value);
-    if (volume > 0) volumeBeforeMute.current = volume;
-    setVolume(volume);
+    setVolume(parseFloat(e.target.value));
   }, [setVolume]);
 
   const isMuted = playlistVolume === 0;
-  const toggleMute = useCallback(() => {
-    if (isMuted) {
-      setVolume(volumeBeforeMute.current || 1);
-    } else {
-      volumeBeforeMute.current = playlistVolume;
-      setVolume(0);
-    }
-  }, [isMuted, playlistVolume, setVolume]);
-
   const isSoundManagerActive = useLocation().pathname === '/sound-manager';
 
   useKeyboardShortcuts({

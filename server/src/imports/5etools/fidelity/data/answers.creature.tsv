@@ -1,4 +1,4 @@
-@K'thriss Drow'b|AI	71d9a013
+@K'thriss Drow'b|AI	6a36403c
 0001	S	v:name	k'thriss drow'b
 0002	S	d:cite	ai 202
 0003	S	v:size	medium
@@ -112,7 +112,7 @@
 0111	S	t:1.480ec3fc+7.2c7ad45a~sickle	yes
 0112	S	o::280772fe+480ec3fc~multiattack sickle	yes
 0113	S	so:trait+action	yes
-@Tyreus, Illusionist|AitFR-FCD	ba8aa353
+@Tyreus, Illusionist|AitFR-FCD	c8aa50c4
 0114	S	v:name	tyreus illusionist
 0115	S	d:cite	aitfr fcd 11
 0116	S	v:size	medium
@@ -135,7 +135,7 @@
 0133	S	v:skills.deception	+8
 0134	S	v:skills.history	+10
 0135	S	v:skills.perception	+7
-0136	L	def:resistances:damage_type:damage	yes	no	untyped-resistance-skipped
+0136	S	t:5.b1fa9044~damage resistances from spells	yes
 0137	S	def:resistances:damage_type:bludgeoning:nonmagical	yes
 0138	S	def:resistances:damage_type:piercing:nonmagical	yes
 0139	S	def:resistances:damage_type:slashing:nonmagical	yes
@@ -261,7 +261,7 @@
 0259	S	t:5.1fb52a9a+9.aa873e9a~cast spell costs	yes
 0260	S	o::aecd9b55+4c715e7b+1fb52a9a~scrutinize cast cantrip	yes
 0261	S	so:trait+action+legendary	yes
-@Plant Spirit|AU	5c743041
+@Plant Spirit|AU	2b3c64ae
 0262	S	v:name	plant spirit
 0263	S	d:cite	au 44
 0264	S	v:size	large
@@ -319,11 +319,11 @@
 0316	S	so:trait+action+bonus action	yes
 0317	M				paraphrase; no passage of the book can be picked for it mechanically
 0318	M				paraphrase; no passage of the book can be picked for it mechanically
-@Vestige Companion|AU	de485bb2
+@Vestige Companion|AU	ef38387a
 0319	S	v:name	vestige companion
 0320	S	d:cite	au 14
 0321	S	v:size	small
-0322	L	v:creature_type	celestial or fiend or undead	(none)	type-choice-dropped
+0322	D	v:creature_type	celestial or fiend or undead	celestial fiend or undead	same three choices, joined with a comma and one "or"
 0323	S	v:alignment	neutral
 0324	L	ac:4.95081a5e~+ your charisma	13 with its qualifier	10 without its qualifier	ac-formula-default-10
 0325	L	v:hp_formula	4 + four times your warlock level d6 per warlock level	4 + four times your warlock level the vestige has a number of hit dice d6s equal to your warlock level	hp-average-1
@@ -384,12 +384,12 @@
 0380	S	o::df0088f2~divine power 1	yes
 0381	S	so:trait+action+bonus action	yes
 0382	S	t:15.e0084c7d~1d6 + 3	yes
-@Vampirate|BAM	cd6e84dd
+@Vampirate|BAM	04787199
 0383	S	v:name	vampirate
 0384	S	d:cite	bam 62
 0385	S	v:size	medium
 0386	S	v:creature_type	undead
-0387	L	v:alignment	typically lawful evil	lawful evil	alignment-prefix-dropped
+0387	S	v:alignment	typically lawful evil
 0388	L	ac:2.f6b039e9~natural armor	14 with its qualifier	14 without its qualifier	ac-source-dropped
 0389	S	v:hp	42
 0390	S	v:hp_formula	5d8 + 20
@@ -446,7 +446,7 @@
 0441	S	t:2.30024029+7.3764a7fd~light crossbow	yes
 0442	S	o::3704b547+30024029~energy drain light	yes
 0443	S	so:trait+action	yes
-@Burney the Barber|BGDIA	5e2594f1
+@Burney the Barber|BGDIA	469e259a
 0444	S	v:name	burney the barber
 0445	S	d:cite	bgdia 129
 0446	S	v:size	gargantuan
@@ -805,7 +805,7 @@
 0796	S	t:2.25a12c0b+8.021b583d~cunning action	yes
 0797	S	o::51ea99f0+25a12c0b~change shape cunning	yes
 0798	S	so:trait+action+bonus action	yes
-@Euryale|BMT	417594ee
+@Euryale|BMT	688bc669
 0799	S	v:name	euryale
 0800	S	d:cite	bmt 189
 0801	S	v:size	medium
@@ -944,12 +944,12 @@
 0934	S	t:5.6603e390+5.b18c9733~venomous strike costs	yes
 0935	S	o::184b0014+6603e390~move venomous strike	yes
 0936	S	so:trait+action+bonus action+legendary	yes
-@Werevulture|BMT	9936c70b
+@Werevulture|BMT	d7a83c41
 0937	S	v:name	werevulture
 0938	S	d:cite	bmt 184
 0939	S	v:size	medium
 0940	S	v:creature_type	fiend
-0941	L	v:alignment	typically chaotic evil	chaotic evil	alignment-prefix-dropped
+0941	S	v:alignment	typically chaotic evil
 0942	S	ac:	12
 0943	S	v:hp	75
 0944	S	v:hp_formula	10d8 + 30
@@ -1323,12 +1323,12 @@
 1309	S	t:2.51ea99f0+6.67e01d71+6.bdc3d616~change shape	yes
 1310	S	o::51ea99f0~change shape	yes
 1311	S	so:trait+action+bonus action	yes
-@Slayer|CoA	bc3b313c
+@Slayer|CoA	853ad263
 1312	S	v:name	slayer
 1313	S	d:cite	coa 30
 1314	S	v:size	medium
 1315	S	v:creature_type	fiend
-1316	L	v:alignment	host's alignment	unaligned	alignment-special-as-unaligned
+1316	S	v:alignment	host's alignment
 1317	L	ac:2.f6b039e9~natural armor	19 with its qualifier	19 without its qualifier	ac-source-dropped
 1318	S	v:hp	136
 1319	S	v:hp_formula	16d8 + 64
@@ -1448,7 +1448,7 @@
 1432	S	t:1.803cd2bb+7.ea5ead14~dagger	yes
 1433	S	t:1.803cd2bb+5.bec9c2f7~dagger	yes
 1434	S	o::10f08435+803cd2bb~claws requires alter	yes
-1435	L	so:trait+action	yes	no	spellcasting-under-own-heading
+1435	B	so:trait+action	yes	no	spellcasting-under-own-heading
 @Sangzor|CoS	ea35ae17
 1436	S	v:name	sangzor
 1437	S	d:cite	cos 160
@@ -1619,12 +1619,12 @@
 1600	S	t:4.33090a67+9.38f5b179~desolate drain recharge	yes
 1601	S	o::353dd39b+33090a67~swarm of bites	yes
 1602	S	so:trait+action	yes
-@Merrow Extortionist|DoSI	6af8ab6e
+@Merrow Extortionist|DoSI	c01f7049
 1603	S	v:name	merrow extortionist
 1604	D	v:source	dosi	dosi	DOUBT page supplied as 0
 1605	S	v:size	large
 1606	S	v:creature_type	monstrosity
-1607	L	v:alignment	typically chaotic evil	chaotic evil	alignment-prefix-dropped
+1607	S	v:alignment	typically chaotic evil
 1608	L	ac:2.f6b039e9~natural armor	13 with its qualifier	13 without its qualifier	ac-source-dropped
 1609	S	v:hp	30
 1610	S	v:hp_formula	4d10 + 8
@@ -1799,13 +1799,13 @@
 1777	S	t:2.a0809a39+5.a4630f09~rotting touch	yes
 1778	S	o::280772fe+a0809a39~multiattack rotting touch	yes
 1779	S	so:trait+action	yes
-@Bol'bara|EGW	0fc93fe7
+@Bol'bara|EGW	6a46f29e
 1780	S	v:name	bol'bara
 1781	S	d:cite	egw 261
 1782	S	v:size	small
 1783	S	v:creature_type	humanoid
 1784	S	has:type_tags:1.9bbf3f8e~goblinoid	yes
-1785	L	v:alignment	chaotic good chaotic evil when fully possessed	chaotic good	alignment-note-dropped
+1785	S	v:alignment	chaotic good chaotic evil when fully possessed
 1786	L	r:item:2.3a9d9fb9:phb:2.3a9d9fb9~item leather armor	link	absent	ac-source-dropped
 1787	L	ac:2.3a9d9fb9~leather armor	13 with its qualifier	13 without its qualifier	ac-source-dropped
 1788	M				cannot see link-ac-source-text
@@ -1974,7 +1974,7 @@
 1950	S	t:4.7d30f3cd+9.3523b65b~shell defense recharge	yes
 1951	S	o::b4624bcf+7d30f3cd~bite shell defense	yes
 1952	S	so:trait+action	yes
-@Inspired|ERLW	3fe537ee
+@Inspired|ERLW	c58bf67e
 1953	S	v:name	inspired
 1954	S	d:cite	erlw 294
 1955	S	v:size	medium
@@ -2007,9 +2007,9 @@
 1982	S	v:cr	2
 1983	S	d:xp	xp 450
 1984	L	v:proficiency_bonus	+2	(none)	pb-not-shown
-1985	L	e::6.48200d69~form inspired quori	yes	no	variant-box-not-imported
-1986	L	e::6.d197a75d~form inspired quori	yes	no	variant-box-not-imported
-1987	L	e::6.2b94c32f~form inspired quori	yes	no	variant-box-not-imported
+1985	B	e::6.48200d69~form inspired quori	yes	no	name of an upstream version; the box itself is a trait
+1986	B	e::6.d197a75d~form inspired quori	yes	no	name of an upstream version; the box itself is a trait
+1987	B	e::6.2b94c32f~form inspired quori	yes	no	name of an upstream version; the box itself is a trait
 1988	S	sec:trait	yes
 1989	S	e:trait:2.514628c1~dual mind	yes
 1990	S	t:2.514628c1+8.ad7ed214~dual mind	yes
@@ -2056,25 +2056,25 @@
 2031	S	t:3.71869cdc+5.1fb978d5~vicious mockery cantrip	yes
 2032	S	o::280772fe+e1ecd4c8+71869cdc~multiattack crysteel dagger	yes
 2033	M				paraphrase
-2034	L	t:2.c65bd6fd~quori vessel	yes	no	variant-box-not-imported
-2035	L	t:8.d5e1564c+6.bbbaf0d7~quori vessel the	yes	no	variant-box-not-imported
-2036	L	t:2.c65bd6fd+1.4476931a~quori vessel	yes	no	variant-box-not-imported
-2037	L	t:2.c65bd6fd+1.4476931a+3.9225bdbe~quori vessel	yes	no	variant-box-not-imported
-2038	L	r:spell:1.00d6400d:phb:1.00d6400d~spell suggestion	link	absent	variant-box-not-imported
-2039	L	t:15.41fcff66~the inspired can	yes	no	variant-box-not-imported
-2040	L	t:3.9225bdbe+9.7fed2a89~suggestion 3 day	yes	no	variant-box-not-imported
-2041	L	t:2.c65bd6fd+1.098e0386~quori vessel	yes	no	variant-box-not-imported
-2042	L	t:2.c65bd6fd+1.098e0386+3.6d2170ab~quori vessel	yes	no	variant-box-not-imported
-2043	L	r:status:1.f7372cda:phb:1.f7372cda~status surprised	link	absent	variant-box-not-imported
-2044	L	t:5.86359cfd~the inspired can't	yes	no	variant-box-not-imported
-2045	L	t:2.c65bd6fd+1.098e0386+4.59552e55~quori vessel	yes	no	variant-box-not-imported
-2046	L	r:spell:2.ef6aefe2:phb:2.ef6aefe2~spell arcane eye	link	absent	variant-box-not-imported
-2047	L	t:12.6b76169b~the inspired can	yes	no	variant-box-not-imported
-2048	L	t:2.c65bd6fd+1.7a8af4b8~quori vessel	yes	no	variant-box-not-imported
-2049	L	t:2.c65bd6fd+1.7a8af4b8+3.c4aaf9ae~quori vessel	yes	no	variant-box-not-imported
-2050	L	r:spell:1.cd3e9607:phb:1.cd3e9607~spell fear	link	absent	variant-box-not-imported
-2051	L	t:15.0dedf950~the inspired can	yes	no	variant-box-not-imported
-2052	L	t:3.c4aaf9ae+9.7fed2a89~fear 1 day	yes	no	variant-box-not-imported
+2034	S	t:2.c65bd6fd~quori vessel	yes
+2035	S	t:8.d5e1564c+6.bbbaf0d7~quori vessel the	yes
+2036	S	t:2.c65bd6fd+1.4476931a~quori vessel	yes
+2037	S	t:2.c65bd6fd+1.4476931a+3.9225bdbe~quori vessel	yes
+2038	S	r:spell:1.00d6400d:phb:1.00d6400d~spell suggestion	link
+2039	S	t:15.41fcff66~the inspired can	yes
+2040	S	t:3.9225bdbe+9.7fed2a89~suggestion 3 day	yes
+2041	S	t:2.c65bd6fd+1.098e0386~quori vessel	yes
+2042	S	t:2.c65bd6fd+1.098e0386+3.6d2170ab~quori vessel	yes
+2043	L	r:status:1.f7372cda:phb:1.f7372cda~status surprised	link	words only	condition-creature-links-flattened
+2044	S	t:5.86359cfd~the inspired can't	yes
+2045	S	t:2.c65bd6fd+1.098e0386+4.59552e55~quori vessel	yes
+2046	S	r:spell:2.ef6aefe2:phb:2.ef6aefe2~spell arcane eye	link
+2047	S	t:12.6b76169b~the inspired can	yes
+2048	S	t:2.c65bd6fd+1.7a8af4b8~quori vessel	yes
+2049	S	t:2.c65bd6fd+1.7a8af4b8+3.c4aaf9ae~quori vessel	yes
+2050	S	r:spell:1.cd3e9607:phb:1.cd3e9607~spell fear	link
+2051	S	t:15.0dedf950~the inspired can	yes
+2052	S	t:3.c4aaf9ae+9.7fed2a89~fear 1 day	yes
 2053	M				no selector
 2054	M				no selector
 @Magewright|ERLW	9bc2e0c5
@@ -2124,8 +2124,8 @@
 2098	S	t:1.803cd2bb+9.923e7b99~dagger	yes
 2099	S	t:1.803cd2bb+7.780704be~dagger	yes
 2100	S	o::803cd2bb~dagger	yes
-2101	L	so:trait+action	yes	no	spellcasting-under-own-heading
-@Warrior|ESK	5a9b0527
+2101	B	so:trait+action	yes	no	spellcasting-under-own-heading
+@Warrior|ESK	23a84cc7
 2102	S	v:name	warrior
 2103	S	d:cite	esk 63
 2104	S	v:size	medium
@@ -2151,7 +2151,7 @@
 2124	S	v:passive_perception	13
 2125	B	pin	as printed	with the record	not-kept-on-purpose
 2126	B	pin	as printed	with the record	not-kept-on-purpose
-2127	L	e::2.b7a902c2~level 1	yes	no	sidekick-level-dropped
+2127	S	e::2.b7a902c2~level 1	yes
 2128	S	sec:trait	yes
 2129	S	e:trait:2.7d73d977~martial role	yes
 2130	S	t:2.7d73d977+11.0187989f~martial role	yes
@@ -2353,13 +2353,13 @@
 2324	S	t:2.2643c425+9.2ae023bb~encasing rust	yes
 2325	S	o::2643c425~encasing rust	yes
 2326	S	so:trait+action+bonus action	yes
-@Black Greatwyrm|FTD	f0ffdd95
+@Black Greatwyrm|FTD	3d80b032
 2327	S	v:name	black greatwyrm
 2328	S	d:cite	ftd 168
 2329	S	v:size	gargantuan
 2330	S	v:creature_type	dragon
 2331	S	has:type_tags:1.6cf96311~chromatic	yes
-2332	L	v:alignment	typically chaotic evil	chaotic evil	alignment-prefix-dropped
+2332	S	v:alignment	typically chaotic evil
 2333	L	ac:2.f6b039e9~natural armor	22 with its qualifier	22 without its qualifier	ac-source-dropped
 2334	S	v:hp	533
 2335	S	v:hp_formula	26d20 + 260
@@ -2470,7 +2470,7 @@
 2440	S	t:5.f1c7b79e+9.bd2e1585~arcane spear costs	yes
 2441	S	o::4595b8fd+57f06e95+f1c7b79e~attack wing attack	yes
 2442	S	sec:mythic	yes
-2443	L	t:2.29777920+6.cba74e84+6.d9b57433~mythic actions	yes	no	mythic-header-not-imported
+2443	S	t:2.29777920+6.cba74e84+6.d9b57433~mythic actions	yes
 2444	S	e:mythic:1.b4624bcf~bite	yes
 2445	S	t:1.b4624bcf+6.24bcb235~bite	yes
 2446	S	t:1.b4624bcf+6.24bcb235~bite	yes
@@ -2482,46 +2482,46 @@
 2452	S	t:5.a87e7cae+5.cc7f46b3~chromatic flare costs	yes
 2453	S	t:5.a87e7cae~chromatic flare costs	yes
 2454	M				paraphrase
-2455	L	t:2.b765a803~customizing dragons	yes	no	variant-box-not-imported
+2455	S	t:2.b765a803~customizing dragons	yes
 2456	M				paraphrase
-2457	L	t:2.b765a803+1.bb953498~customizing dragons	yes	no	variant-box-not-imported
+2457	S	t:2.b765a803+1.bb953498~customizing dragons	yes
 2458	M				paraphrase
-2459	L	t:2.b765a803+1.6556dc9f~customizing dragons	yes	no	variant-box-not-imported
-2460	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	absent	variant-box-not-imported
-2461	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	absent	variant-box-not-imported
+2459	S	t:2.b765a803+1.6556dc9f~customizing dragons	yes
+2460	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	condition-creature-links-flattened
+2461	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	condition-creature-links-flattened
 2462	M				paraphrase
-2463	L	t:2.b765a803+1.74f5d6ce~customizing dragons	yes	no	variant-box-not-imported
-2464	L	t:7.7666f75c~dragons as innate	yes	no	variant-box-not-imported
-2465	L	t:2.b765a803+4.1e0d802c~customizing dragons	yes	no	variant-box-not-imported
+2463	S	t:2.b765a803+1.74f5d6ce~customizing dragons	yes
+2464	S	t:7.7666f75c~dragons as innate	yes
+2465	S	t:2.b765a803+4.1e0d802c~customizing dragons	yes
 2466	M				paraphrase
-2467	L	ln:5	yes	no	variant-box-not-imported
+2467	S	ln:5	yes
 2468	M				paraphrase
-2469	L	t:13.4bab396a~the dragon is	yes	no	variant-box-not-imported
-2470	L	t:15.b67dc79a~the dragon doesn't	yes	no	variant-box-not-imported
+2469	S	t:13.4bab396a~the dragon is	yes
+2470	S	t:15.b67dc79a~the dragon doesn't	yes
 2471	M				paraphrase
-2472	L	t:14.359fdd51~impersonating characters or	yes	no	variant-box-not-imported
-2473	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	absent	variant-box-not-imported
-2474	L	t:19.9696aaa2~a creature that	yes	no	variant-box-not-imported
-2475	L	t:1.8d90c9d7+8.988cae3b~mimicry	yes	no	variant-box-not-imported
+2472	S	t:14.359fdd51~impersonating characters or	yes
+2473	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	condition-creature-links-flattened
+2474	S	t:19.9696aaa2~a creature that	yes
+2475	S	t:1.8d90c9d7+8.988cae3b~mimicry	yes
 2476	M				paraphrase
 2477	M				paraphrase
-2478	L	t:1.00c0a96b+9.cac59280~rejuvenation	yes	no	variant-box-not-imported
+2478	S	t:1.00c0a96b+9.cac59280~rejuvenation	yes
 2479	M				paraphrase
-2480	L	t:1.00c0a96b+9.e64c9393~rejuvenation	yes	no	variant-box-not-imported
-2481	L	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes	no	variant-box-not-imported
+2480	S	t:1.00c0a96b+9.e64c9393~rejuvenation	yes
+2481	S	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes
 2482	M				paraphrase
-2483	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	absent	variant-box-not-imported
-2484	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	absent	variant-box-not-imported
-2485	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	absent	variant-box-not-imported
+2483	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
+2484	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	condition-creature-links-flattened
+2485	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
 2486	L	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	variant-box-not-imported
-2487	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	absent	variant-box-not-imported
+2487	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	condition-creature-links-flattened
 2488	M				paraphrase
 2489	M				paraphrase
-2490	L	t:19.2de35328~the dragon can	yes	no	variant-box-not-imported
-2491	L	t:1.dc38888c+9.64f6e152~tunneler	yes	no	variant-box-not-imported
+2490	S	t:19.2de35328~the dragon can	yes
+2491	S	t:1.dc38888c+9.64f6e152~tunneler	yes
 2492	M				no selector
 2493	M				no selector
-@Drake Companion|FTD	30bd9c44
+@Drake Companion|FTD	e6566a49
 2494	S	v:name	drake companion
 2495	S	d:cite	ftd 15
 2496	S	v:size	small
@@ -2537,7 +2537,7 @@
 2506	S	v:ability_scores.wis	14
 2507	M				summary of the save; no stored field holds it
 2508	S	v:ability_scores.cha	8
-2509	L	def:immunities:damage_type:determined	yes	no	untyped-resistance-skipped
+2509	S	t:9.e714004f~damage immunities determined	yes
 2510	S	has:senses:3.2fb1382d~darkvision 60 ft	yes
 2511	S	has:languages:1.4cc59c0e~draconic	yes
 2512	S	v:passive_perception	12
@@ -2562,12 +2562,12 @@
 2531	S	t:2.cfe89e6a+9.4b3d3a2c~infused strikes	yes
 2532	S	o::cfe89e6a~infused strikes	yes
 2533	S	so:trait+action+reaction	yes
-@Moonstone Dragon Wyrmling|FTD	3be31529
+@Moonstone Dragon Wyrmling|FTD	1d65cf83
 2534	S	v:name	moonstone dragon wyrmling
 2535	S	d:cite	ftd 213
 2536	S	v:size	medium
 2537	S	v:creature_type	dragon
-2538	L	v:alignment	typically neutral	neutral	alignment-prefix-dropped
+2538	S	v:alignment	typically neutral
 2539	L	ac:2.f6b039e9~natural armor	17 with its qualifier	17 without its qualifier	ac-source-dropped
 2540	S	v:hp	39
 2541	S	v:hp_formula	6d8 + 12
@@ -2625,49 +2625,49 @@
 2593	S	t:2.403a6aee+4.a094814f~moonlight breath	yes
 2594	S	o::b4624bcf+78df637e~bite breath weapon	yes
 2595	M				paraphrase
-2596	L	t:2.b765a803~customizing dragons	yes	no	variant-box-not-imported
+2596	S	t:2.b765a803~customizing dragons	yes
 2597	M				paraphrase
-2598	L	t:2.b765a803+1.bb953498~customizing dragons	yes	no	variant-box-not-imported
+2598	S	t:2.b765a803+1.bb953498~customizing dragons	yes
 2599	M				paraphrase
-2600	L	t:2.b765a803+1.6556dc9f~customizing dragons	yes	no	variant-box-not-imported
-2601	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	absent	variant-box-not-imported
-2602	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	absent	variant-box-not-imported
+2600	S	t:2.b765a803+1.6556dc9f~customizing dragons	yes
+2601	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	condition-creature-links-flattened
+2602	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	condition-creature-links-flattened
 2603	M				paraphrase
-2604	L	t:2.b765a803+1.74f5d6ce~customizing dragons	yes	no	variant-box-not-imported
-2605	L	t:7.7666f75c~dragons as innate	yes	no	variant-box-not-imported
-2606	L	t:2.b765a803+4.1e0d802c~customizing dragons	yes	no	variant-box-not-imported
+2604	S	t:2.b765a803+1.74f5d6ce~customizing dragons	yes
+2605	S	t:7.7666f75c~dragons as innate	yes
+2606	S	t:2.b765a803+4.1e0d802c~customizing dragons	yes
 2607	M				paraphrase
-2608	L	ln:4	yes	no	variant-box-not-imported
+2608	S	ln:4	yes
 2609	M				paraphrase
-2610	L	t:13.4bab396a~the dragon is	yes	no	variant-box-not-imported
-2611	L	t:15.b67dc79a~the dragon doesn't	yes	no	variant-box-not-imported
+2610	S	t:13.4bab396a~the dragon is	yes
+2611	S	t:15.b67dc79a~the dragon doesn't	yes
 2612	M				paraphrase
-2613	L	t:14.359fdd51~impersonating characters or	yes	no	variant-box-not-imported
-2614	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	absent	variant-box-not-imported
-2615	L	t:19.e47aaded~a creature that	yes	no	variant-box-not-imported
-2616	L	t:1.8d90c9d7+8.aa24b5cc~mimicry	yes	no	variant-box-not-imported
+2613	S	t:14.359fdd51~impersonating characters or	yes
+2614	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	condition-creature-links-flattened
+2615	S	t:19.e47aaded~a creature that	yes
+2616	S	t:1.8d90c9d7+8.aa24b5cc~mimicry	yes
 2617	M				paraphrase
 2618	M				paraphrase
-2619	L	t:1.00c0a96b+9.cac59280~rejuvenation	yes	no	variant-box-not-imported
+2619	S	t:1.00c0a96b+9.cac59280~rejuvenation	yes
 2620	M				paraphrase
-2621	L	t:1.00c0a96b+9.e64c9393~rejuvenation	yes	no	variant-box-not-imported
-2622	L	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes	no	variant-box-not-imported
+2621	S	t:1.00c0a96b+9.e64c9393~rejuvenation	yes
+2622	S	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes
 2623	M				paraphrase
 2624	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	variant-box-not-imported
 2625	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	variant-box-not-imported
 2626	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	variant-box-not-imported
-2627	L	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	absent	variant-box-not-imported
-2628	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	absent	variant-box-not-imported
+2627	L	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	condition-creature-links-flattened
+2628	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	condition-creature-links-flattened
 2629	M				paraphrase
 2630	M				no selector
 2631	M				no selector
-@Sapphire Greatwyrm|FTD	c371c374
+@Sapphire Greatwyrm|FTD	817c1655
 2632	S	v:name	sapphire greatwyrm
 2633	S	d:cite	ftd 201
 2634	S	v:size	gargantuan
 2635	S	v:creature_type	dragon
 2636	S	has:type_tags:1.5b0cb25c~gem	yes
-2637	L	v:alignment	typically neutral	neutral	alignment-prefix-dropped
+2637	S	v:alignment	typically neutral
 2638	L	ac:2.f6b039e9~natural armor	21 with its qualifier	21 without its qualifier	ac-source-dropped
 2639	S	v:hp	507
 2640	S	v:hp_formula	26d20 + 234
@@ -2806,45 +2806,45 @@
 2773	S	t:5.2aa7b557+4.a094814f~psychic beam costs	yes
 2774	S	o::48250562+709171d0+2aa7b557~claw psionics costs	yes
 2775	M				paraphrase
-2776	L	t:2.b765a803~customizing dragons	yes	no	variant-box-not-imported
+2776	S	t:2.b765a803~customizing dragons	yes
 2777	M				paraphrase
-2778	L	t:2.b765a803+1.bb953498~customizing dragons	yes	no	variant-box-not-imported
+2778	S	t:2.b765a803+1.bb953498~customizing dragons	yes
 2779	M				paraphrase
-2780	L	t:2.b765a803+1.6556dc9f~customizing dragons	yes	no	variant-box-not-imported
-2781	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	absent	variant-box-not-imported
-2782	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	absent	variant-box-not-imported
+2780	S	t:2.b765a803+1.6556dc9f~customizing dragons	yes
+2781	L	r:skill:1.20fdb97a:phb:1.20fdb97a~skill perception	link	words only	condition-creature-links-flattened
+2782	L	r:skill:1.3752237c:phb:1.3752237c~skill stealth	link	words only	condition-creature-links-flattened
 2783	M				paraphrase
-2784	L	t:2.b765a803+4.1e0d802c~customizing dragons	yes	no	variant-box-not-imported
+2784	S	t:2.b765a803+4.1e0d802c~customizing dragons	yes
 2785	M				paraphrase
-2786	L	ln:6	yes	no	variant-box-not-imported
+2786	S	ln:6	yes
 2787	M				paraphrase
-2788	L	t:29.ac9a90d6~you can decide	yes	no	variant-box-not-imported
+2788	S	t:29.ac9a90d6~you can decide	yes
 2789	M				paraphrase
-2790	L	t:32.294b3956~in a new	yes	no	variant-box-not-imported
+2790	S	t:32.294b3956~in a new	yes
 2791	M				paraphrase
-2792	L	t:13.4bab396a~the dragon is	yes	no	variant-box-not-imported
-2793	L	t:15.b67dc79a~the dragon doesn't	yes	no	variant-box-not-imported
+2792	S	t:13.4bab396a~the dragon is	yes
+2793	S	t:15.b67dc79a~the dragon doesn't	yes
 2794	M				paraphrase
-2795	L	t:14.359fdd51~impersonating characters or	yes	no	variant-box-not-imported
-2796	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	absent	variant-box-not-imported
-2797	L	t:19.90756181~a creature that	yes	no	variant-box-not-imported
-2798	L	t:1.8d90c9d7+8.5f94bcd0~mimicry	yes	no	variant-box-not-imported
+2795	S	t:14.359fdd51~impersonating characters or	yes
+2796	L	r:skill:1.f5653b6b:phb:1.f5653b6b~skill insight	link	words only	condition-creature-links-flattened
+2797	S	t:19.90756181~a creature that	yes
+2798	S	t:1.8d90c9d7+8.5f94bcd0~mimicry	yes
 2799	M				paraphrase
 2800	M				paraphrase
-2801	L	t:1.00c0a96b+9.cac59280~rejuvenation	yes	no	variant-box-not-imported
+2801	S	t:1.00c0a96b+9.cac59280~rejuvenation	yes
 2802	M				paraphrase
-2803	L	t:1.00c0a96b+9.e64c9393~rejuvenation	yes	no	variant-box-not-imported
-2804	L	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes	no	variant-box-not-imported
+2803	S	t:1.00c0a96b+9.e64c9393~rejuvenation	yes
+2804	S	t:1.00c0a96b+8.03f84fa2~rejuvenation	yes
 2805	M				paraphrase
-2806	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	absent	variant-box-not-imported
-2807	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	absent	variant-box-not-imported
-2808	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	absent	variant-box-not-imported
+2806	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
+2807	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	condition-creature-links-flattened
+2808	L	r:sense:1.bb6ee8b5:phb:1.bb6ee8b5~sense blindsight	link	words only	condition-creature-links-flattened
 2809	L	r:sense:1.723dd35e:phb:1.723dd35e~sense truesight	link	words only	variant-box-not-imported
-2810	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	absent	variant-box-not-imported
+2810	L	r:sense:1.c4353b02:mm:1.c4353b02~sense tremorsense	link	words only	condition-creature-links-flattened
 2811	M				paraphrase
 2812	M				paraphrase
-2813	L	t:19.2de35328~the dragon can	yes	no	variant-box-not-imported
-2814	L	t:1.dc38888c+9.64f6e152~tunneler	yes	no	variant-box-not-imported
+2813	S	t:19.2de35328~the dragon can	yes
+2814	S	t:1.dc38888c+9.64f6e152~tunneler	yes
 2815	M				no selector
 2816	M				no selector
 @Precognitive Mage|GGR	e9f36974
@@ -2914,7 +2914,7 @@
 2880	S	e:reaction:4.46db5b1d~precognitive insight 3	yes
 2881	S	t:4.46db5b1d+6.004bfde3+6.b531c110~precognitive insight 3	yes
 2882	S	o::46db5b1d~precognitive insight 3	yes
-2883	L	so:trait+action+reaction	yes	no	spellcasting-under-own-heading
+2883	B	so:trait+action+reaction	yes	no	spellcasting-under-own-heading
 @Bullywug Royal|GoS	ff41c43b
 2884	S	v:name	bullywug royal
 2885	S	d:cite	gos 232
@@ -3174,7 +3174,7 @@
 3136	S	t:2.fa47d438+9.ef22520b~deflect missile	yes
 3137	S	o::fa47d438~deflect missile	yes
 3138	S	so:trait+action+reaction	yes
-@Prince Keleseth|ICC	51900190
+@Prince Keleseth|ICC	07c8ac0c
 3139	S	v:name	prince keleseth
 3140	S	d:cite	icc 53
 3141	S	v:size	medium
@@ -3277,7 +3277,7 @@
 3238	S	t:2.cf02de3f+7.d751a53a~sanguine drain	yes
 3239	S	o::cf02de3f~sanguine drain	yes
 3240	S	sec:legendary	yes
-3241	L	e:legendary:6.cc7ee764~4 uses under	yes	no	lair-legendary-count-as-base
+3241	S	t:9.a20e8e5c~4 uses under	yes
 3242	S	e:legendary:2.f5e28174~umbral strike	yes
 3243	B	r:variantrule:1.7b80c780:xphb:1.7b80c780~variantrule speed	link	words only	the app has no link of this kind
 3244	S	t:2.f5e28174+6.c4d8c6c3+6.8d11bb0c~umbral strike	yes
@@ -3390,7 +3390,7 @@
 3350	S	t:4.c401cb9d+9.7a103f44~mutated infection recharge	yes
 3351	S	o::c401cb9d~mutated infection recharge	yes
 3352	S	so:trait+action+bonus action	yes
-@Lynx Creatlach|IMR	04f8711e
+@Lynx Creatlach|IMR	951185a2
 3353	S	v:name	lynx creatlach
 3354	S	d:cite	imr 54
 3355	S	v:size	medium
@@ -3524,7 +3524,7 @@
 3482	S	t:1.6d072a8d+7.b05fdb6b~club	yes
 3483	S	t:1.6d072a8d+5.0602cc6a~club	yes
 3484	S	o::6d072a8d~club	yes
-3485	L	so:trait+action	yes	no	spellcasting-under-own-heading
+3485	B	so:trait+action	yes	no	spellcasting-under-own-heading
 @Gammon Xungoon|JttRC	d49f82bb
 3486	S	v:name	gammon xungoon
 3487	S	d:cite	jttrc 20
@@ -3623,7 +3623,7 @@
 3579	S	t:1.655b8990+5.b3a8f931~longsword	yes
 3580	S	o::280772fe+655b8990~multiattack longsword	yes
 3581	S	so:trait+action	yes
-@Charmayne Daymore|KftGV	a5eab8f8
+@Charmayne Daymore|KftGV	0eb1df90
 3582	S	v:name	charmayne daymore
 3583	S	d:cite	kftgv 159
 3584	S	v:size	medium
@@ -3705,9 +3705,9 @@
 3660	S	r:spell:1.df1e9ff3:phb:5.9c3aef46~spell 1 per day	link
 3661	S	sc:daily:1e:1.df1e9ff3:1.199b0936~1 per day	yes
 3662	S	sec:reaction	yes
-3663	L	t:1.1f62c71b+6.ebd62c5a+6.7413d910~reactions	yes	no	reaction-header-not-imported
-3664	L	t:1.1f62c71b+9.6734caae~reactions	yes	no	reaction-header-not-imported
-3665	L	t:1.1f62c71b+6.7413d910~reactions	yes	no	reaction-header-not-imported
+3663	S	t:1.1f62c71b+6.ebd62c5a+6.7413d910~reactions	yes
+3664	S	t:1.1f62c71b+9.6734caae~reactions	yes
+3665	S	t:1.1f62c71b+6.7413d910~reactions	yes
 3666	S	e:reaction:2.3c469d6a~elemental rebuke	yes
 3667	S	t:2.3c469d6a+6.5b57a2f5+6.051e6d3e~elemental rebuke	yes
 3668	S	t:2.3c469d6a+9.9d1fe626~elemental rebuke	yes
@@ -3723,12 +3723,12 @@
 3678	S	t:2.5e305e38+7.428a4916~fiery counterspell	yes
 3679	S	o::3c469d6a+5e305e38~elemental rebuke fiery	yes
 3680	S	so:trait+action+reaction	yes
-@Adult Oblex|MPMM	2b891a38
+@Adult Oblex|MPMM	55c76d28
 3681	S	v:name	adult oblex
 3682	S	d:cite	mpmm 198
 3683	S	v:size	medium
 3684	S	v:creature_type	ooze
-3685	L	v:alignment	typically lawful evil	lawful evil	alignment-prefix-dropped
+3685	S	v:alignment	typically lawful evil
 3686	S	ac:	14
 3687	S	v:hp	75
 3688	S	v:hp_formula	10d8 + 30
@@ -3832,13 +3832,13 @@
 3786	M				no passage can be tied to the statement
 3787	M				paraphrase; no passage of the book can be picked for it mechanically
 3788	M				paraphrase; no passage of the book can be picked for it mechanically
-@Molydeus|MPMM	bb5fd46b
+@Molydeus|MPMM	f21ac276
 3789	S	v:name	molydeus
 3790	S	d:cite	mpmm 184
 3791	S	v:size	huge
 3792	S	v:creature_type	fiend
 3793	S	has:type_tags:1.d09af988~demon	yes
-3794	L	v:alignment	typically chaotic evil	chaotic evil	alignment-prefix-dropped
+3794	S	v:alignment	typically chaotic evil
 3795	L	ac:2.f6b039e9~natural armor	19 with its qualifier	19 without its qualifier	ac-source-dropped
 3796	S	v:hp	216
 3797	S	v:hp_formula	16d12 + 112
@@ -3944,22 +3944,22 @@
 3897	S	t:6.c7345d50+4.706e26a3~cast a spell	yes
 3898	S	o::4595b8fd+184b0014+c7345d50~attack move cast	yes
 3899	M				paraphrase
-3900	L	t:2.80469805~demon summoning	yes	no	variant-box-not-imported
-3901	L	t:13.67255f43~demon summoning you	yes	no	variant-box-not-imported
-3902	L	t:2.80469805+4.0eaaa7a4~demon summoning	yes	no	variant-box-not-imported
-3903	L	r:creature:1.c2bdcb2c:mpmm:1.efc7268d~creature babaus	link	absent	variant-box-not-imported
-3904	L	r:creature:1.3fe30840:mm:1.c565e849~creature chasmes	link	absent	variant-box-not-imported
-3905	L	r:creature:1.5f172581:mm:1.5f172581~creature marilith	link	absent	variant-box-not-imported
+3900	S	t:2.80469805~demon summoning	yes
+3901	S	t:13.67255f43~demon summoning you	yes
+3902	S	t:2.80469805+4.0eaaa7a4~demon summoning	yes
+3903	L	r:creature:1.c2bdcb2c:mpmm:1.efc7268d~creature babaus	link	words only	condition-creature-links-flattened
+3904	L	r:creature:1.3fe30840:mm:1.c565e849~creature chasmes	link	words only	condition-creature-links-flattened
+3905	L	r:creature:1.5f172581:mm:1.5f172581~creature marilith	link	words only	condition-creature-links-flattened
 3906	L	t:21.b950a108~as an action	yes	no	variant-box-not-imported
 3907	L	t:21.b950a108~as an action	yes	no	variant-box-not-imported
-3908	L	t:4.0eaaa7a4+9.12a6805a~summon demon 1	yes	no	variant-box-not-imported
-3909	L	t:4.0eaaa7a4+9.184e9c02~summon demon 1	yes	no	variant-box-not-imported
-3910	L	t:4.0eaaa7a4+9.fd4d0ee5~summon demon 1	yes	no	variant-box-not-imported
-3911	L	t:4.0eaaa7a4+9.c6961ec4~summon demon 1	yes	no	variant-box-not-imported
-3912	L	t:4.0eaaa7a4+9.882496c2~summon demon 1	yes	no	variant-box-not-imported
+3908	S	t:4.0eaaa7a4+9.12a6805a~summon demon 1	yes
+3909	S	t:4.0eaaa7a4+9.184e9c02~summon demon 1	yes
+3910	S	t:4.0eaaa7a4+9.fd4d0ee5~summon demon 1	yes
+3911	S	t:4.0eaaa7a4+9.c6961ec4~summon demon 1	yes
+3912	S	t:4.0eaaa7a4+9.882496c2~summon demon 1	yes
 3913	M				no selector
 3914	M				no selector
-@Orcus|MPMM	55278a2d
+@Orcus|MPMM	966c0850
 3915	S	v:name	orcus
 3916	S	d:cite	mpmm 204
 3917	S	v:size	huge
@@ -4104,46 +4104,46 @@
 4056	S	t:5.7670500f+9.f83cb50a~creeping death costs	yes
 4057	S	o::4595b8fd+7670500f~attack creeping death	yes
 4058	M				no selector
-4059	L	sec:lair	yes	no	legendary-group-not-imported
+4059	S	sec:lair	yes
 4060	M				paraphrase
 4061	M				paraphrase
 4062	M				paraphrase
 4063	M				paraphrase
-4064	L	ln:3	yes	no	legendary-group-not-imported
+4064	S	ln:3	yes
 4065	M				paraphrase
 4066	S	r:spell:3.cd4f5b66:phb:3.cd4f5b66~spell power word kill	link
 4067	M				paraphrase
 4068	M				paraphrase
 4069	M				paraphrase
-4070	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	absent	legendary-group-not-imported
+4070	L	r:condition:1.756edf4c:phb:1.756edf4c~condition restrained	link	words only	condition-creature-links-flattened
 4071	M				paraphrase
 4072	M				paraphrase
 4073	M				paraphrase
 4074	M				paraphrase
 4075	M				paraphrase
-4076	L	r:creature:1.b14c976e:mm:1.3891e2a7~creature skeletons	link	absent	legendary-group-not-imported
-4077	L	r:creature:1.110302df:mm:1.73bd34c4~creature zombies	link	absent	legendary-group-not-imported
-4078	L	r:creature:1.943a1fb6:mm:1.1c80031f~creature ghouls	link	absent	legendary-group-not-imported
+4076	L	r:creature:1.b14c976e:mm:1.3891e2a7~creature skeletons	link	words only	condition-creature-links-flattened
+4077	L	r:creature:1.110302df:mm:1.73bd34c4~creature zombies	link	words only	condition-creature-links-flattened
+4078	L	r:creature:1.943a1fb6:mm:1.1c80031f~creature ghouls	link	words only	condition-creature-links-flattened
 4079	M				paraphrase
 4080	M				paraphrase
-4081	L	sec:regional	yes	no	legendary-group-not-imported
+4081	S	sec:regional	yes
 4082	M				paraphrase
 4083	M				paraphrase
-4084	M				cannot see legendary-group-not-imported
+4084	M				the list is in the section's text; no selector ties its length to one section
 4085	M				paraphrase
 4086	M				paraphrase
 4087	M				paraphrase
 4088	M				paraphrase
 4089	M				paraphrase
 4090	M				paraphrase
-4091	L	so:trait+action+legendary+lair+regional	yes	no	legendary-group-not-imported
-@Sibriex|MPMM	1efbeaee
+4091	S	so:trait+action+legendary+lair+regional	yes
+@Sibriex|MPMM	8634268c
 4092	S	v:name	sibriex
 4093	S	d:cite	mpmm 217
 4094	S	v:size	huge
 4095	S	v:creature_type	fiend
 4096	S	has:type_tags:1.d09af988~demon	yes
-4097	L	v:alignment	typically chaotic evil	chaotic evil	alignment-prefix-dropped
+4097	S	v:alignment	typically chaotic evil
 4098	L	ac:2.f6b039e9~natural armor	19 with its qualifier	19 without its qualifier	ac-source-dropped
 4099	S	v:hp	150
 4100	S	v:hp_formula	12d12 + 72
@@ -4249,60 +4249,60 @@
 4200	S	t:4.62c2d6a0+5.7af443a1~warp costs 2	yes
 4201	S	o::3d1aac5f+8c35cf3c+62c2d6a0~cast a spell	yes
 4202	M				paraphrase
-4203	L	t:2.3c06c567~flesh warping	yes	no	variant-box-not-imported
-4204	L	t:8.104f6354+6.453544ed~flesh warping creatures	yes	no	variant-box-not-imported
-4205	L	t:2.3c06c567+9.d9437e79~flesh warping	yes	no	variant-box-not-imported
-4206	L	t:2.3c06c567+9.97687a15~flesh warping	yes	no	variant-box-not-imported
-4207	L	t:2.3c06c567+9.44f26d3f~flesh warping	yes	no	variant-box-not-imported
-4208	L	t:2.3c06c567+9.9007df03~flesh warping	yes	no	variant-box-not-imported
-4209	L	tt:3c06c567~flesh warping flesh	yes	no	variant-box-not-imported
-4210	L	tc:b93d3653~d100 effect	yes	no	variant-box-not-imported
-4211	L	tl:20	yes	no	variant-box-not-imported
-4212	L	t:6.eb0bc6de+6.3f4c491a~the color of	yes	no	variant-box-not-imported
-4213	L	t:6.d3c1c102+6.2166d4dd~the target's eyes	yes	no	variant-box-not-imported
-4214	L	t:11.c43ad208~the target's hands	yes	no	variant-box-not-imported
-4215	L	t:6.3fa21083+6.d9f0f669~one of the	yes	no	variant-box-not-imported
-4216	L	t:17.35d048a5~one of the	yes	no	variant-box-not-imported
-4217	L	t:17.35d048a5~one of the	yes	no	variant-box-not-imported
-4218	L	t:6.da4b0096+6.ab8dc0ef~the target's eyes	yes	no	variant-box-not-imported
-4219	L	t:17.c13cf6ec~the target's eyes	yes	no	variant-box-not-imported
-4220	L	t:6.2fae1010+6.82706330~a pair of	yes	no	variant-box-not-imported
-4221	L	t:21.6931771d~a pair of	yes	no	variant-box-not-imported
-4222	L	r:condition:1.d718be73:phb:1.d718be73~condition deafened	link	absent	variant-box-not-imported
-4223	L	t:6.205da3b2+6.1b9db291~the target's ears	yes	no	variant-box-not-imported
-4224	L	t:9.8fbab31d~two of the	yes	no	variant-box-not-imported
-4225	L	t:9.8fbab31d~two of the	yes	no	variant-box-not-imported
-4226	L	t:7.031aada2+6.48826cd1~the target's skin	yes	no	variant-box-not-imported
-4227	L	t:26.85def3e3~the target's skin	yes	no	variant-box-not-imported
-4228	L	t:26.85def3e3~the target's skin	yes	no	variant-box-not-imported
+4203	S	t:2.3c06c567~flesh warping	yes
+4204	S	t:8.104f6354+6.453544ed~flesh warping creatures	yes
+4205	S	t:2.3c06c567+9.d9437e79~flesh warping	yes
+4206	S	t:2.3c06c567+9.97687a15~flesh warping	yes
+4207	S	t:2.3c06c567+9.44f26d3f~flesh warping	yes
+4208	S	t:2.3c06c567+9.9007df03~flesh warping	yes
+4209	S	tt:3c06c567~flesh warping flesh	yes
+4210	S	tc:b93d3653~d100 effect	yes
+4211	S	tl:20	yes
+4212	S	t:6.eb0bc6de+6.3f4c491a~the color of	yes
+4213	S	t:6.d3c1c102+6.2166d4dd~the target's eyes	yes
+4214	S	t:11.c43ad208~the target's hands	yes
+4215	S	t:6.3fa21083+6.d9f0f669~one of the	yes
+4216	S	t:17.35d048a5~one of the	yes
+4217	S	t:17.35d048a5~one of the	yes
+4218	S	t:6.da4b0096+6.ab8dc0ef~the target's eyes	yes
+4219	S	t:17.c13cf6ec~the target's eyes	yes
+4220	S	t:6.2fae1010+6.82706330~a pair of	yes
+4221	S	t:21.6931771d~a pair of	yes
+4222	L	r:condition:1.d718be73:phb:1.d718be73~condition deafened	link	words only	condition-creature-links-flattened
+4223	S	t:6.205da3b2+6.1b9db291~the target's ears	yes
+4224	S	t:9.8fbab31d~two of the	yes
+4225	S	t:9.8fbab31d~two of the	yes
+4226	S	t:7.031aada2+6.48826cd1~the target's skin	yes
+4227	S	t:26.85def3e3~the target's skin	yes
+4228	S	t:26.85def3e3~the target's skin	yes
 4229	M				paraphrase
-4230	L	t:6.51e58418+6.302ac20f~the target's arms	yes	no	variant-box-not-imported
-4231	L	t:6.2d0d7548+6.20b3d3a1~the target's arms	yes	no	variant-box-not-imported
-4232	L	t:16.eea5136a~the target's arms	yes	no	variant-box-not-imported
-4233	L	t:6.9238d13c+6.d9f0f669~the target's legs	yes	no	variant-box-not-imported
-4234	L	t:17.35d048a5~one of the	yes	no	variant-box-not-imported
-4235	L	t:6.d47e47cb+6.3992bab2~the target grows	yes	no	variant-box-not-imported
-4236	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	absent	variant-box-not-imported
-4237	L	t:6.2ede792a+6.b0021e52~the target's entire	yes	no	variant-box-not-imported
-4238	L	t:17.2128a4c7~the target's entire	yes	no	variant-box-not-imported
-4239	L	t:6.6d92c28a~the target swells	yes	no	variant-box-not-imported
-4240	L	t:9.488df041~the target becomes	yes	no	variant-box-not-imported
-4241	L	t:6.ac8c025e~the target's head	yes	no	variant-box-not-imported
-4242	L	t:6.7eccea1d+6.21f910b2~the target's ears	yes	no	variant-box-not-imported
-4243	L	t:13.594daa2d~the target's ears	yes	no	variant-box-not-imported
-4244	L	t:6.d607d11f+6.a4f757f8~the target's body	yes	no	variant-box-not-imported
-4245	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	absent	variant-box-not-imported
-4246	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	absent	variant-box-not-imported
-4247	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	absent	variant-box-not-imported
-4248	L	t:6.0cf4e658+6.8924c445~the target grows	yes	no	variant-box-not-imported
+4230	S	t:6.51e58418+6.302ac20f~the target's arms	yes
+4231	S	t:6.2d0d7548+6.20b3d3a1~the target's arms	yes
+4232	S	t:16.eea5136a~the target's arms	yes
+4233	S	t:6.9238d13c+6.d9f0f669~the target's legs	yes
+4234	S	t:17.35d048a5~one of the	yes
+4235	S	t:6.d47e47cb+6.3992bab2~the target grows	yes
+4236	L	r:sense:1.10eebda9:phb:1.10eebda9~sense darkvision	link	words only	condition-creature-links-flattened
+4237	S	t:6.2ede792a+6.b0021e52~the target's entire	yes
+4238	S	t:17.2128a4c7~the target's entire	yes
+4239	S	t:6.6d92c28a~the target swells	yes
+4240	S	t:9.488df041~the target becomes	yes
+4241	S	t:6.ac8c025e~the target's head	yes
+4242	S	t:6.7eccea1d+6.21f910b2~the target's ears	yes
+4243	S	t:13.594daa2d~the target's ears	yes
+4244	S	t:6.d607d11f+6.a4f757f8~the target's body	yes
+4245	L	r:condition:1.4508cb51:phb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
+4246	L	r:condition:1.293e41c7:phb:1.293e41c7~condition frightened	link	words only	condition-creature-links-flattened
+4247	L	r:condition:1.67a830a4:phb:1.67a830a4~condition stunned	link	words only	condition-creature-links-flattened
+4248	S	t:6.0cf4e658+6.8924c445~the target grows	yes
 4249	M				no selector
 4250	M				no selector
-@Cranium Rat Squeaker Swarm|MPP	ab5ee74d
+@Cranium Rat Squeaker Swarm|MPP	b8a1cf38
 4251	S	v:name	cranium rat squeaker swarm
 4252	S	d:cite	mpp 22
 4253	S	v:size	medium
 4254	M				no selector
-4255	L	v:alignment	typically neutral	neutral	alignment-prefix-dropped
+4255	S	v:alignment	typically neutral
 4256	S	ac:	12
 4257	S	v:hp	76
 4258	S	v:hp_formula	17d8
@@ -4378,12 +4378,12 @@
 4328	S	t:1.980f1e86+9.55d9614e~illumination	yes
 4329	S	o::980f1e86~illumination	yes
 4330	S	so:trait+action+bonus action	yes
-@Nonaton Modron|MPP	6ba87b70
+@Nonaton Modron|MPP	0ea19030
 4331	S	v:name	nonaton modron
 4332	S	d:cite	mpp 38
 4333	S	v:size	large
 4334	S	v:creature_type	construct
-4335	L	v:alignment	typically lawful neutral	lawful neutral	alignment-prefix-dropped
+4335	S	v:alignment	typically lawful neutral
 4336	L	ac:2.f6b039e9~natural armor	16 with its qualifier	16 without its qualifier	ac-source-dropped
 4337	S	v:hp	161
 4338	S	v:hp_formula	19d10 + 57
@@ -4751,7 +4751,7 @@
 4697	S	t:2.9e6da0c2+6.0343b953~eye ray	yes
 4698	S	o::9e6da0c2~eye ray	yes
 4699	S	so:trait+action+legendary	yes
-@Harkon Lukas|RHW	9ac4a084
+@Harkon Lukas|RHW	10656e16
 4700	S	v:name	harkon lukas
 4701	S	d:cite	rhw 124
 4702	S	v:size	medium
@@ -4869,25 +4869,25 @@
 4814	S	t:2.6da1d334+5.b4adf578~surprise bite	yes
 4815	S	o::c2fbc507+5aab3b2f+6da1d334~crushing insult pounce	yes
 4816	M				no selector
-4817	L	sec:regional	yes	no	legendary-group-not-imported
+4817	S	sec:regional	yes
 4818	M				paraphrase
-4819	L	ln:3	yes	no	legendary-group-not-imported
+4819	S	ln:3	yes
 4820	M				paraphrase
 4821	M				paraphrase
 4822	M				paraphrase
 4823	L	r:condition:1.4508cb51:xphb:1.4508cb51~condition charmed	link	words only	condition-creature-links-flattened
-4824	L	r:variantrule:2.8d0c1671:xphb:1.00919a8d~variantrule hostile	link	absent	legendary-group-not-imported
+4824	L	r:variantrule:2.8d0c1671:xphb:1.00919a8d~variantrule hostile	link	words only	condition-creature-links-flattened
 4825	M				paraphrase
 4826	M				paraphrase
 4827	M				paraphrase
-4828	L	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	absent	legendary-group-not-imported
+4828	L	r:condition:1.8f5e5a4c:xphb:1.8f5e5a4c~condition unconscious	link	words only	condition-creature-links-flattened
 4829	M				paraphrase
 4830	M				paraphrase
 4831	M				paraphrase
 4832	M				paraphrase
 4833	M				paraphrase
 4834	M				paraphrase
-4835	L	so:trait+action+bonus action+legendary+regional	yes	no	legendary-group-not-imported
+4835	S	so:trait+action+bonus action+legendary+regional	yes
 @Reanimated Companion|RHW	8b05d29f
 4836	S	v:name	reanimated companion
 4837	S	d:cite	rhw 15
@@ -5316,7 +5316,7 @@
 5254	L	v:proficiency_bonus	+2	(none)	pb-not-shown
 5255	B	e::2.5e47109d~isnamedcreature true	yes	no	not-kept-on-purpose
 5256	B	e::2.78ed98b8~isnpc true	yes	no	not-kept-on-purpose
-@Vecna the Archlich|VD	0e12347d
+@Vecna the Archlich|VD	d1ba7363
 5257	S	v:name	vecna the archlich
 5258	S	v:source	vd
 5259	S	v:size	medium
@@ -5460,9 +5460,9 @@
 5397	S	t:2.54d3d902+6.7ac541cc~vile teleport	yes
 5398	S	o::54d3d902~vile teleport	yes
 5399	S	sec:reaction	yes
-5400	L	t:1.1f62c71b+6.62a25fef+6.7413d910~reactions	yes	no	reaction-header-not-imported
-5401	L	t:1.1f62c71b+9.6734caae~reactions	yes	no	reaction-header-not-imported
-5402	L	t:1.1f62c71b+6.7413d910~reactions	yes	no	reaction-header-not-imported
+5400	S	t:1.1f62c71b+6.62a25fef+6.7413d910~reactions	yes
+5401	S	t:1.1f62c71b+9.6734caae~reactions	yes
+5402	S	t:1.1f62c71b+6.7413d910~reactions	yes
 5403	S	e:reaction:2.c4f5893f~dread counterspell	yes
 5404	S	t:2.c4f5893f+6.5cb12877+6.39a011e4~dread counterspell	yes
 5405	S	t:2.c4f5893f+9.eaa973dc~dread counterspell	yes
@@ -5652,8 +5652,8 @@
 5586	S	d:xp	xp 700
 5587	L	v:proficiency_bonus	+2	(none)	pb-not-shown
 5588	B	e::2.8711e0a2~shortname adept	yes	no	not-kept-on-purpose
-5589	L	e::3.e215c1e6~alias havia quickknife	yes	no	alias-dropped
-5590	L	e::3.ef32a801~alias mookie plush	yes	no	alias-dropped
+5589	B	e::3.e215c1e6~alias havia quickknife	yes	no	search alias; not part of the printed stat block
+5590	B	e::3.ef32a801~alias mookie plush	yes	no	search alias; not part of the printed stat block
 5591	S	sec:trait	yes
 5592	S	e:trait:2.b6838924~unarmored defense	yes
 5593	S	t:2.b6838924+6.99be8f19+6.99223fd2~unarmored defense	yes
@@ -5765,7 +5765,7 @@
 5698	S	t:2.908cdc4a+9.d60fbfb1~deadly leap	yes
 5699	S	o::b4624bcf+908cdc4a~bite deadly leap	yes
 5700	S	so:trait+action	yes
-@Aku'mai|WoW	2e7119ec
+@Aku'mai|WoW	aaa2e098
 5701	S	v:name	aku'mai
 5702	S	d:cite	wow 177
 5703	S	v:size	huge
@@ -5876,9 +5876,9 @@
 5808	S	o::b4624bcf+85fdafa3~bite quake cavern	yes
 5809	S	sec:mythic	yes
 5810	S	t:2.29777920+6.48bdcfb8+6.cee775b9~mythic actions	yes
-5811	M				cannot see mythic-header-not-imported
-5812	M				cannot see mythic-header-not-imported
-5813	M				cannot see mythic-header-not-imported
+5811	M				number not held: a stated number can change and the row still passes
+5812	M				number not held: a stated number can change and the row still passes
+5813	M				number not held: a stated number can change and the row still passes
 5814	S	e:mythic:2.9232c0fd~void body	yes
 5815	L	r:condition:1.4980c20d:xphb:1.4980c20d~condition exhaustion	link	words only	condition-creature-links-flattened
 5816	S	t:2.9232c0fd+6.a6dd88f0+6.2e65b792~void body	yes
@@ -5901,21 +5901,21 @@
 5833	S	so:trait+action+legendary+mythic	yes
 5834	M				paraphrase; no passage of the book can be picked for it mechanically
 5835	M				paraphrase
-@Bear Form|WoW	5fc62816
+@Bear Form|WoW	b2958814
 5836	S	v:name	bear form
 5837	S	d:cite	wow 24
 5838	S	v:size	large
-5839	L	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	absent	form-statblock-special
+5839	L	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	words only	condition-creature-links-flattened
 5840	L	v:creature_type	your creature type and alignment don't change requires circle forms	special	form-statblock-special
 5841	L	ac:4.808014a1~+ your wisdom	15 with its qualifier	10 with its qualifier	ac-formula-default-10
 5842	L	v:hp_formula	temporary 3 times your druid level	3 times your druid level	form-statblock-special
 5843	S	v:speeds.walk	30
-5844	L	t:11.1d4466d0~your strength and	yes	no	form-statblock-special
-5845	L	t:11.1d4466d0~your strength and	yes	no	form-statblock-special
-5846	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
-5847	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
-5848	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
-5849	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
+5844	S	t:11.1d4466d0~your strength and	yes
+5845	S	t:11.1d4466d0~your strength and	yes
+5846	S	t:8.fd9a5eb6~your constitution intelligence	yes
+5847	S	t:8.fd9a5eb6~your constitution intelligence	yes
+5848	S	t:8.fd9a5eb6~your constitution intelligence	yes
+5849	S	t:8.fd9a5eb6~your constitution intelligence	yes
 5850	S	has:senses:3.2fb1382d~darkvision 60 ft	yes
 5851	S	has:languages:4.30ece72d~your languages don't	yes
 5852	L	t:5.8bb6e622~your proficiency bonus	yes	no	pb-note-dropped
@@ -5951,21 +5951,21 @@
 5882	S	t:1.77bdc182+8.91519a87~growl	yes
 5883	S	o::77bdc182~growl	yes
 5884	S	so:action+bonus action+reaction	yes
-@Cat Form|WoW	448f907d
+@Cat Form|WoW	5cd55d4f
 5885	S	v:name	cat form
 5886	S	d:cite	wow 24
 5887	S	v:size	medium
-5888	L	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	absent	form-statblock-special
+5888	L	r:subclassfeature:2.80d0517e:xphb druid / moon level 3:2.80d0517e~subclassfeature circle forms	link	words only	condition-creature-links-flattened
 5889	L	v:creature_type	your creature type and alignment don't change requires circle forms	special	form-statblock-special
 5890	L	ac:4.808014a1~+ your wisdom	13 with its qualifier	10 with its qualifier	ac-formula-default-10
 5891	L	v:hp_formula	temporary 3 times your druid level	3 times your druid level	form-statblock-special
 5892	S	v:speeds.walk	40
-5893	L	t:11.1d4466d0~your strength and	yes	no	form-statblock-special
-5894	L	t:11.1d4466d0~your strength and	yes	no	form-statblock-special
-5895	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
-5896	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
-5897	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
-5898	L	t:8.fd9a5eb6~your constitution intelligence	yes	no	form-statblock-special
+5893	S	t:11.1d4466d0~your strength and	yes
+5894	S	t:11.1d4466d0~your strength and	yes
+5895	S	t:8.fd9a5eb6~your constitution intelligence	yes
+5896	S	t:8.fd9a5eb6~your constitution intelligence	yes
+5897	S	t:8.fd9a5eb6~your constitution intelligence	yes
+5898	S	t:8.fd9a5eb6~your constitution intelligence	yes
 5899	L	r:skill:1.3752237c:xphb:1.3752237c~skill stealth	link	words only	raw-tag-in-field
 5900	M				paraphrase
 5901	S	has:senses:3.2fb1382d~darkvision 60 ft	yes
@@ -6014,7 +6014,7 @@
 5944	S	t:1.92c6f843+9.256ff2eb~prowl	yes
 5945	S	o::280772fe+5aab3b2f+3a78fb00+92c6f843~multiattack pounce primal	yes
 5946	S	so:action	yes
-@Arch-hag|XMM	19713976
+@Arch-hag|XMM	91385cf8
 5947	S	v:name	arch hag
 5948	S	d:cite	xmm 21
 5949	S	v:size	large
@@ -6156,7 +6156,7 @@
 6085	S	r:spell:1.80226a5f:xphb:3.05dd4b6a~spell at will counterspell	link
 6086	S	sc:will::1.80226a5f:2.afdbf979~at will counterspell	yes
 6087	S	sec:legendary	yes
-6088	L	e:legendary:4.94c33f28~4 uses in	yes	no	lair-legendary-count-as-base
+6088	S	t:7.d80038d0~4 uses in	yes
 6089	S	e:legendary:2.5047f7ab~hag's swipe	yes
 6090	S	t:2.5047f7ab+7.67c87238~hag's swipe	yes
 6091	S	t:2.5047f7ab+7.67c87238~hag's swipe	yes
@@ -6167,18 +6167,18 @@
 6096	S	t:2.53e8e722+5.3a82be76~malicious magic	yes
 6097	S	o::5047f7ab+53e8e722~hag's swipe malicious	yes
 6098	M				no selector
-6099	L	sec:regional	yes	no	legendary-group-not-imported
+6099	S	sec:regional	yes
 6100	M				paraphrase
-6101	M				cannot see legendary-group-not-imported
+6101	M				the list is in the section's text; no selector ties its length to one section
 6102	M				paraphrase
-6103	L	r:action:1.9524fd78:xphb:1.9524fd78~action influence	link	absent	legendary-group-not-imported
+6103	L	r:action:1.9524fd78:xphb:1.9524fd78~action influence	link	words only	condition-creature-links-flattened
 6104	M				paraphrase
 6105	M				paraphrase
 6106	M				paraphrase
 6107	M				paraphrase
 6108	B	r:variantrule:2.6ec72b5b:xphb:2.6ec72b5b~variantrule long rest	link	words only	the app has no link of this kind
-6109	L	r:spell:1.5c65742b:xphb:1.5c65742b~spell confusion	link	absent	legendary-group-not-imported
-6110	L	r:status:1.46543136:xphb:1.46543136~status concentration	link	absent	legendary-group-not-imported
+6109	S	r:spell:1.5c65742b:xphb:1.5c65742b~spell confusion	link
+6110	L	r:status:1.46543136:xphb:1.46543136~status concentration	link	words only	condition-creature-links-flattened
 6111	M				paraphrase
 6112	M				paraphrase
 6113	M				paraphrase

@@ -270,3 +270,180 @@
 .rationale > span + span b { margin-top: 6px; }
 
 .head [data-tone] :is(svg, img) { width: 31px; height: 31px; }
+
+/* In the picker the reader fills a dialog pane, which brings the padding and has no pin over its corner. */
+.template {
+  padding: 0;
+  color: #cedaea;
+  line-height: 1.4;
+}
+
+.template .head {
+  gap: 13px;
+  margin-bottom: 14px;
+  padding: 0;
+}
+
+.template .title h2 {
+  margin: 0;
+  font: 600 var(--fs-head)/1.2 var(--enc-serif);
+  color: #eff4fb;
+  overflow-wrap: anywhere;
+}
+
+.template .title div {
+  margin-top: 4px;
+  color: #aebfd3;
+  font-size: var(--fs-sm);
+}
+
+/* The template belongs to no side yet, so its mark has no tone and takes the picker's gold. */
+.template .head > [data-creature-mark] {
+  inline-size: 43px;
+  block-size: 43px;
+  border: 1px solid #69583f;
+  border-radius: 8px;
+  background: #38332d;
+  color: #f1ca84;
+}
+
+.template .head > [data-creature-mark] :is(svg, img) {
+  width: 65%;
+  height: 65%;
+}
+
+.template .vitals {
+  align-items: center;
+  padding: 0;
+  color: #aebfd3;
+}
+
+.template .vitals b {
+  margin-left: 4px;
+  color: #fff;
+  font-weight: 700;
+}
+
+.template .inline {
+  display: contents;
+}
+
+.template .tactic {
+  padding: 4px 0;
+  border: 1px solid transparent;
+  color: #a2caff;
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+.template .tactic:hover {
+  text-decoration: underline;
+}
+
+.template .rationale {
+  position: static;
+  flex: 1 0 100%;
+  width: auto;
+  max-width: none;
+  margin: 5px 0 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: #24334a;
+  color: #d5e6f8;
+  box-shadow: none;
+}
+
+.template .rationale[hidden] {
+  display: none;
+}
+
+.template table {
+  width: 100%;
+  margin: 13px 0 0;
+  border-block: 1px solid #344354;
+  table-layout: auto;
+  line-height: 1.4;
+}
+
+.template th:first-child {
+  width: auto;
+}
+
+.template :is(th, td) {
+  padding: 3px 0;
+}
+
+.template td {
+  color: #eff4fb;
+  font-weight: 400;
+}
+
+.template :is(thead, tbody) th {
+  color: #aebfd3;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.template thead th {
+  padding-top: 9px;
+}
+
+/* The save row reads like the others here. The live reader tints it. */
+.template tbody tr:last-child :is(th, td) {
+  padding-bottom: 8px;
+}
+
+.template tbody tr:last-child td {
+  color: #eff4fb;
+  font-weight: 400;
+}
+
+.template tbody tr:last-child th {
+  color: #aebfd3;
+  font-weight: 500;
+}
+
+.template > div:not(.vitals, .head, .title),
+.template > section[data-entry] {
+  padding-inline: 0;
+}
+
+.template > table + div:not(.vitals, .head, .title),
+.template > div:not(.vitals, .head, .title) {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  color: #cedaea;
+  font-size: var(--fs-md);
+  line-height: 1.51;
+}
+
+.template > div:not(.vitals, .head, .title) b {
+  color: #fff;
+}
+
+.template > section[data-entry] {
+  padding-block: 16px 0;
+}
+
+.template > section[data-entry] > h4 {
+  margin: 0;
+  color: #ebc789;
+  font-size: var(--fs-lg);
+  line-height: 1.2;
+}
+
+.template > section[data-entry] p {
+  color: #cedaea;
+  line-height: 1.51;
+}
+
+.template > section[data-entry] p strong {
+  font-style: normal;
+}
+
+.template > section[data-entry] > div {
+  margin-top: 8px;
+}

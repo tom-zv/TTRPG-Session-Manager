@@ -34,6 +34,7 @@ function synthetic(): Files {
     "spells/spells-xge.json": { spell: [spell("Test Bolt", "XGE", ["A bolt that deals 6 damage.", table]), spell("Test Ward", "XGE", ["An older ward."])] },
     "bestiary/index.json": { XMM: "bestiary-xmm.json" },
     "bestiary/template.json": { monsterTemplate: [] },
+    "bestiary/legendarygroups.json": { legendaryGroup: [] },
     "bestiary/bestiary-xmm.json": { monster: [monster("Test Wolf", 22), monster("Test Boar", 30)] },
     "items.json": { item: [{ name: "Test Rope", source: "XPHB", type: "G|XPHB", rarity: "none", weight: 5 }], itemGroup: [] },
     "items-base.json": { baseitem: [] },

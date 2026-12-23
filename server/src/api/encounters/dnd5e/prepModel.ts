@@ -1,5 +1,6 @@
 import { chosen } from "shared/domain/encounters/dnd5e/catalog.js";
 import { catalogFields } from "src/api/compendium/entities/dnd5e/catalogTransformer.js";
+import { FEATURED_NPC_SQL } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import type { RowDataPacket } from "mysql2/promise";
 import type { PcBuild } from "shared/DTO/pcSheets/types.js";
@@ -17,6 +18,9 @@ interface PrepRow extends RowDataPacket, Pick<DnD5eEntityDB, "catalog" | "import
   hp_formula: string | null;
   cr: string | null;
   ability_scores: unknown;
+  creature_type: string | null;
+  size: string;
+  featured_npc: number;
   party_member: number;
   build: PcBuild | string | null;
 }
@@ -26,6 +30,7 @@ export async function readPrepTemplates(db: SqlExecutor, campaignId: number) {
   const available = entityVisibleTo({ isGm: true, campaignId });
   const [rows] = await db.execute<PrepRow[]>(
     `SELECT c.id, c.name, e.source, e.role, e.hp, e.hp_formula, e.cr, e.ability_scores,
+            e.creature_type, e.size, ${FEATURED_NPC_SQL} AS featured_npc,
             e.catalog, e.import_key, e.import_revision, e.locally_edited, e.derived_from_id,
             cp.entity_id IS NOT NULL AS party_member, ps.build
      FROM core.entities c
@@ -50,6 +55,11 @@ export async function readPrepTemplates(db: SqlExecutor, campaignId: number) {
       hp: row.hp,
       hpFormula: row.hp_formula,
       cr: row.cr,
+      creatureType: row.creature_type,
+      size: row.size,
+      featuredNpc: Boolean(row.featured_npc),
+      imported: row.import_key !== null,
+      locallyEdited: Boolean(row.locally_edited),
       dexterity: readJsonObjectColumn(row.ability_scores).dex,
       partyMember: Boolean(row.party_member),
     };

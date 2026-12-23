@@ -13,8 +13,8 @@ export const featureManualPools = (build: PcBuild, feature: PcFeature): PcPoolDe
 export function poolScaling(sheet: PcSheet, poolId: PcManualPoolId | undefined): ResourceScaling | undefined {
   const pool = sheet.build.pools.find(entry => entry.id === poolId);
   if (!pool?.scaling) return undefined;
-  const capacity = sheet.calculated.pools.find(entry => entry.id === pool.id)?.capacity ?? 0;
-  return { text: scalingText(pool.scaling, sheet.build.classes), capacity };
+  const view = sheet.calculated.pools.find(entry => entry.id === pool.id);
+  return { text: scalingText(pool.scaling, sheet.build.classes), capacity: view?.capacity ?? 0, ...(view?.unlimited ? { unlimited: true as const } : {}) };
 }
 
 /** Names of the other features and spells that spend this pool. */

@@ -25,10 +25,11 @@ interface Rules<B, C> {
 
 /**
  * A draft reviewed against the running board and sent once. Everything it promises was read from one
- * version, so a newer board with another outcome has to be looked at first. After a lost answer the board
+ * version, so a newer board with another outcome has to be looked at first. So do newer `templates`, for a draft
+ * that adds from them. After a lost answer the board
  * is read again: a draft it already holds is done, and any other starts over.
  */
-export function useBoardDraft<B extends { version: number }, C>({ board, offline, outcome, holds, moved, startOver, done, apply }: Rules<B, C>) {
+export function useBoardDraft<B extends { version: number; templates?: unknown }, C>({ board, offline, outcome, holds, moved, startOver, done, apply }: Rules<B, C>) {
   const live = useContext(EffectBoard);
   const [failed, setFailed] = useState(false);
   // The request that is out. Without an answer it may be saved, so the board is read again before anything else.
@@ -40,8 +41,9 @@ export function useBoardDraft<B extends { version: number }, C>({ board, offline
   if (offline && !away) setAway({ known: live?.reads.run !== undefined });
 
   const steady = !out && !offline && !away;
-  const changed = steady && seen.version !== board.version && JSON.stringify(outcome(seen)) !== JSON.stringify(outcome(board));
-  if (steady && seen.version !== board.version && !changed) setSeen(board);
+  const newer = seen.version !== board.version || seen.templates !== board.templates;
+  const changed = steady && newer && JSON.stringify(outcome(seen)) !== JSON.stringify(outcome(board));
+  if (steady && newer && !changed) setSeen(board);
 
   const same = away?.known && seen.version === board.version;
   const returned = away && !offline && !out;
@@ -81,6 +83,8 @@ export function useBoardDraft<B extends { version: number }, C>({ board, offline
 
   return {
     send, changed, failed, offline,
+    /** The board whose outcome the GM has seen. */
+    seen,
     /** Nothing can be sent now. */
     held: offline || !!out || changed,
     /** A request is out, with or without an answer. */
@@ -89,13 +93,21 @@ export function useBoardDraft<B extends { version: number }, C>({ board, offline
     readFailed: !!live?.reads.failed,
     readAgain: () => live?.reads.again(),
     accept: () => setSeen(board),
+    /** A host that keeps its choices goes on from the board shown, instead of opening a new draft on `startOver`.
+     * With the board last seen, a different outcome is still to be reviewed. */
+    restart: (from = board) => {
+      setOut(undefined);
+      setAway(undefined);
+      setFailed(false);
+      setSeen(from);
+    },
     /** The GM changed the draft, so an earlier refusal says nothing about it. */
     edited: () => setFailed(false),
   };
 }
 
 /** What stands between the draft and sending it, in the words every reviewed change of a running fight uses. */
-export function DraftDoubt({ draft, told }: { draft: Omit<ReturnType<typeof useBoardDraft>, "send">; told?: string }) {
+export function DraftDoubt({ draft, told }: { draft: Omit<ReturnType<typeof useBoardDraft>, "send" | "seen" | "restart">; told?: string }) {
   return <>
     {draft.changed && <p role="alert" className={styles.warning}>The board changed while this was open. Check the timing above.{" "}
       <button type="button" onClick={draft.accept}>Use this timing</button></p>}

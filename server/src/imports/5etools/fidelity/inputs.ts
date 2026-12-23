@@ -7,7 +7,8 @@ export const PINNED_REF = "01b77a4f43acd1de2822250d1046f1a4d83334ec";
 export const MIRROR_URL = `https://raw.githubusercontent.com/5etools-mirror-3/5etools-src/${PINNED_REF}/data`;
 
 export interface ManifestEntry {
-  /** "import": the import downloads it into the cache. "supplement": only this check reads it. */
+  /** The folder it is read from: the import's cache, or the supplements. The legendary groups stay a
+   *  supplement though the import reads them too, so the check runs before an import has cached them. */
   origin: "import" | "supplement";
   file: string;
   sha256: string;

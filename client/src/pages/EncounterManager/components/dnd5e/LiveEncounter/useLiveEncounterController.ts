@@ -237,14 +237,17 @@ export function useLiveEncounterController({
   // A player who may not deal damage (an observer, or outside the fight) gets no HP controls at all.
   const observer = isPlayerBoard && !isHistory && isRunning && boardReady && !participates && !unavailable;
   const hideHpActions = checkingRun || phase === "ended" || isPlayerBoard && (!isWritable || !isRunning || !boardReady || observer);
-  // Two openings can share the same board while an earlier add is awaiting acknowledgement.
-  const [picker, setPicker] = useState<{ board: NonNullable<typeof encounter>; scope: string }>();
+  // One opening keeps its ID while it is put aside, so its own answer closes it and no later one.
+  const openings = useRef(0);
+  const [picker, setPicker] = useState<{ id: number; board: NonNullable<typeof encounter>; scope: string; parked?: boolean }>();
   // A reset can arrive directly or as a setup snapshot after a missed End.
   if (picker && (picker.scope !== boardScope || phase === "ended" || (picker.board.phase === "running" && phase === "setup" && !isBootstrapping))) {
     setPicker(undefined);
   }
-  const openPicker = () => { if (canMutate && encounter) setPicker({ board: encounter, scope: boardScope }); };
-  const closePicker = () => setPicker(current => current === picker ? undefined : current);
+  // Opening it again brings back the picks it was put aside with.
+  const openPicker = () => { if (canMutate && encounter) setPicker(picker ? { ...picker, parked: false } : { id: ++openings.current, board: encounter, scope: boardScope }); };
+  const parkPicker = () => setPicker(current => current && { ...current, parked: true });
+  const closePicker = () => setPicker(current => current?.id === picker?.id ? undefined : current);
   // Everything below draws from this list, so a hidden entity never reaches a player's screen.
   const visibleEntities = useMemo(
     () => encounter?.entities.filter((entity) => !entity.inReserve && isVisibleTo(viewer, entity)) ?? [],
@@ -922,7 +925,7 @@ export function useLiveEncounterController({
             {
               id: "enc-add-entity",
               bindings: [{ key: "a" }],
-              label: "Add entity to encounter",
+              label: "Add combatants",
               section: "view" as const,
               // Setup has popups that are not modal, and "a" must not open search over one.
               action: () => {
@@ -981,7 +984,7 @@ export function useLiveEncounterController({
     restored, quickSheet, authorizedTemplateIds, forgetSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    pickerBoard: picker?.board, openPicker, closePicker,
+    pickerBoard: picker?.board, pickerId: picker?.id, pickerParked: !!picker?.parked, openPicker, closePicker, parkPicker,
     partyFailed: partyFailed && missingPartyMembers.length > 0,
     retryPartySync: needsPartySync ? reconnect : undefined,
     retryPartyLookup: partyError ? () => void partyQuery.refetch() : undefined,

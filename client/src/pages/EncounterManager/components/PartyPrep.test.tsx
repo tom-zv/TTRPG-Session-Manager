@@ -36,6 +36,8 @@ const aria = template(101, "Aria", "pc", 40);
 const cora = template(102, "Cora", "pc", 28);
 const goblin = template(103, "Goblin", "creature", 7);
 const TEMPLATES = [bram, aria, cora, goblin];
+/** The goblin as the picker lists it. */
+const offer = { ...goblin, partyMember: false, dexterity: 10, hpFormula: null, cr: "1/4", pcLevel: null, creatureType: "humanoid", featuredNpc: false };
 const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
   templateId: entity.templateId, name: entity.name, role: entity.role, hp: entity.hp, size: entity.size,
   featuredNpc: false, source: entity.source, imported: false, locallyEdited: false,
@@ -538,7 +540,7 @@ describe("opening initiative", () => {
 
   test("'a' does not open search over the blank-score confirmation, and does once it is dismissed", async () => {
     const user = await openInitiative();
-    const search = () => screen.queryByRole("dialog", { name: "Add Entity to Encounter" });
+    const search = () => screen.queryByRole("dialog", { name: "Add combatants" });
     await user.click(startButton());
     const ask = within(await screen.findByRole("alertdialog", { name: "Start with blank scores" }));
     await user.keyboard("a");
@@ -1206,11 +1208,11 @@ test("'a' opens search on the setup board, and not while a bottom popup is open 
   const user = userEvent.setup();
   fakeSocket("/encounter");
   server.use(http.get("/api/dnd5e/encounters/prep", () => json({
-    campaignId: ashes.id, templates: [{ ...goblin, partyMember: false, dexterity: 10, hpFormula: null }],
+    campaignId: ashes.id, templates: [offer],
   })), http.get("/api/dnd5e/encounters/library/notes/:id", () => json({ revision: 0, text: "" })));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
   await screen.findByRole("button", { name: "Add combatants" });
-  const search = () => screen.queryByRole("dialog", { name: "Add Entity to Encounter" });
+  const search = () => screen.queryByRole("dialog", { name: "Add combatants" });
   await user.click(screen.getByRole("button", { name: /^Reserves/ }));
   await user.keyboard("a");
   expect(search()).toBeNull();
@@ -1219,45 +1221,32 @@ test("'a' opens search on the setup board, and not while a bottom popup is open 
   expect(search()).toBeInTheDocument();
 });
 
-test("a late add success leaves a second same-version draft open for review and retry", async () => {
+test("an addition on its way keeps the picker open and read-only, and a refusal keeps the picks for one fresh try", async () => {
   const user = userEvent.setup();
   const socket = fakeSocket("/encounter");
-  server.use(http.get("/api/dnd5e/encounters/prep", () => json({
-    campaignId: ashes.id, templates: [{ ...goblin, partyMember: false, dexterity: 10, hpFormula: null }],
-  })));
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: ashes.id, templates: [offer] })));
   renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
-  const open = async () => {
-    await user.click(await screen.findByRole("button", { name: "Add combatants" }));
-    const picker = within(await screen.findByRole("dialog", { name: "Add Entity to Encounter" }));
-    await user.click(await picker.findByRole("button", { name: /Goblin/ }));
-  };
-  await open();
-  await user.click(screen.getByRole("button", { name: "Add 1 to encounter" }));
+  await user.click(await screen.findByRole("button", { name: /Add combatants/ }));
+  const picker = within(await screen.findByRole("dialog", { name: "Add combatants" }));
+  await user.click(await picker.findByRole("button", { name: /^Pick one Goblin/ }));
+  await user.click(picker.getByRole("button", { name: "Add 1 to roster" }));
   expect(requests()[0].requestedEvents[0].values.expectedVersion).toBe(3);
   await user.keyboard("{Escape}");
-  await open();
-  await user.type(screen.getByLabelText("Quantity"), "2");
-  await act(async () => {
-    socket.serverEmit("encounter:operation", {
-      encounterId: ambush.id, operationId: "first-add", version: 4, causedByRequestId: requests()[0].requestId,
-      createdAt: "2026-11-29T00:00:00.000Z",
-      appliedEvents: [{ type: "addEntity", values: { templateId: goblin.templateId, name: "Goblin", hp: 7 } }],
-    });
-    socket.ack("encounter:request", { success: true });
-  });
-  expect(screen.getByLabelText("Quantity")).toHaveValue(12);
-  const submit = screen.getByRole("button", { name: "Add 12 to encounter" });
-  expect(submit).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: /review current version/ }));
-  await user.click(submit);
-  expect(requests()[1].requestedEvents[0].values.expectedVersion).toBe(4);
+  const quantity = picker.getByRole("textbox", { name: /^Quantity for Goblin/ });
+  expect(quantity).toBeDisabled();
   await act(async () => socket.ack("encounter:request", { success: false, error: "Refused" }));
-  expect(screen.getByLabelText("Quantity")).toHaveValue(12);
-  expect(submit).toBeEnabled();
-  await user.click(submit);
-  expect(requests()[2].requestedEvents).toEqual(requests()[1].requestedEvents);
+  expect(await picker.findByText(/Nothing was added/)).toBeVisible();
+  // Another GM's goblin arrives. It changes nothing about these picks, which go out against the new roster.
+  await act(async () => socket.serverEmit("encounter:operation", {
+    encounterId: ambush.id, operationId: "other-add", version: 4, createdAt: "2026-11-29T00:00:00.000Z",
+    appliedEvents: [{ type: "addEntity", values: { templateId: goblin.templateId, name: "Goblin", hp: 7 } }],
+  }));
+  expect(quantity).toHaveValue("1");
+  expect(requests()).toHaveLength(1);
+  await user.click(picker.getByRole("button", { name: "Add 1 to roster" }));
+  expect(requests()[1].requestedEvents[0].values.expectedVersion).toBe(4);
   await act(async () => socket.ack("encounter:request", { success: true }));
-  expect(screen.queryByLabelText("Quantity")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add combatants" })).toBeNull());
 });
 
 test("a reserve-only setup can roll missing NPCs without rolling an entered zero or opening active turns", async () => {
@@ -1342,16 +1331,16 @@ describe("ordinary creation", () => {
 
   test("search and picks survive the party operation and submit against its settled version", async () => {
     server.use(http.get("/api/dnd5e/encounters/prep", () => json({
-      campaignId: ashes.id, templates: [{ ...goblin, partyMember: false, dexterity: 10, hpFormula: null }],
+      campaignId: ashes.id, templates: [offer],
     })));
     const { user } = await begin();
     await user.keyboard("{Enter}");
     await screen.findByText("Adding campaign party…");
     await user.click(screen.getByRole("button", { name: "Add combatants" }));
-    const search = await screen.findByLabelText("Search entities");
+    const search = await screen.findByLabelText("Search by name");
     await user.type(search, "gob");
-    await user.click(await within(screen.getByRole("dialog")).findByRole("button", { name: /Goblin/ }));
-    const submit = screen.getByRole("button", { name: "Add 1 to encounter" });
+    await user.click(await screen.findByRole("button", { name: /^Pick one Goblin/ }));
+    const submit = screen.getByRole("button", { name: "Add 1 to roster" });
     expect(submit).toBeDisabled();
     await act(async () => {
       const socket = fakeSocket("/encounter");

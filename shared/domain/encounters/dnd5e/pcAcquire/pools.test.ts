@@ -8,7 +8,8 @@ import { pcWithFeatureMarks } from "./pools.js";
 import { resolveAcquirePlan } from "./plan.js";
 import { detachRemovedClasses, refreshPcOrigin, withoutFeature } from "./refresh.js";
 import { applyAcquireLines } from "./apply.js";
-import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
+import { calculatePcSheet, initialPcPlayState, validatePcBuild } from "../pcSheet.js";
+import { resolveChangePlan } from "../pcChangePlan.js";
 import { pcFeatureDice, pcFeatureDiceMark, pcFeatureDiceTable } from "../pcFeatureDice.js";
 import { entity, option, runes, rules, runeguard, ID, classOf, withClass, acquire, fresh } from "./fixtures.testSupport.js";
 
@@ -326,6 +327,90 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     expect(named(changed, "Protective Field")[0].poolIds ?? []).toEqual([]);
   });
 
+  // C4-2-R1: the 2024 Fighter holds a copy of the TCE Psi Warrior whose features keep the 2014 record as their parent.
+  describe("a copied subclass awarding the original's features", () => {
+    const twin = option(886, "subclass", "Psi Warrior");
+    const heading = option(887, "subclassFeature", "Psi Warrior", { level: 3 });
+    const orphan = (detail: PcCatalogOptionDetail) => ({ ...detail, parent: undefined });
+    const award = (build: PcBuild, name: string, owner: string): PcBuild => ({ ...build, features: build.features.map(feature => feature.name === name && !feature.source.applied?.some(mark => mark.startsWith("award."))
+      ? { ...feature, source: { ...feature.source, applied: [...feature.source.applied ?? [], `award.${owner}`] } } : feature) });
+    /** Subclass, heading, dice, power: each awarded by the one before it. */
+    const held = (powers: PcCatalogOptionDetail, payer: PcCatalogOptionDetail, subclass = twin) => {
+      const base = builds(fighterOf(FIGHTER, subclass));
+      let build = award(take(heading, base, { classId: FIGHTER }), "Psi Warrior", `subclass:${FIGHTER}`);
+      build = award(take(powers, { ...build, features: build.features.map(feature => ({ ...feature, classId: FIGHTER })) }, { classId: FIGHTER }), "Psionic Power", `feature:${build.features[0].id}`);
+      return award(take(payer, build, { classId: FIGHTER }), "Protective Field", `feature:${named(build, "Psionic Power")[0].id}`);
+    };
+    const links = (build: PcBuild) => named(build, "Protective Field")[0].poolIds ?? [];
+
+    test.each([["with its 2014 parent", psiPower, field], ["without it", orphan(psiPower), orphan(field)]])("links on the next save %s", (_, powers, payer) => {
+      const stored = held(powers, payer);
+      expect(links(stored)).toEqual([]);
+      const saved = detachRemovedClasses(stored, stored, entity);
+      expect(links(saved)).toEqual([poolOf(saved, FIGHTER, "psionic-energy-dice").id]);
+      expect(detachRemovedClasses(saved, saved, entity)).toEqual(saved);
+    });
+
+    test("nothing the subclass did not award is taken for its own", () => {
+      const loose = take(field, held(psiPower, option(888, "subclassFeature", "Other", { level: 3 })), { classId: FIGHTER });
+      expect(links(detachRemovedClasses(loose, loose, entity))).toEqual([]);
+    });
+
+    test("another subclass on the class ends the evidence, also for a feature kept with the player's own text", () => {
+      const stored = held(psiPower, field);
+      const saved = detachRemovedClasses(stored, stored, entity);
+      const swapped = { ...saved, classes: saved.classes.map(entry => ({ ...entry, subclass: { name: soulknife.name, catalogId: soulknife.id, choices: [] } })) };
+      const changed = detachRemovedClasses(saved, swapped, entity);
+      const own = named(changed, "Protective Field")[0];
+      expect(own.poolIds ?? []).toEqual([]);
+      expect(own.source.applied).toEqual(["consumes.psionic-energy-dice", `subclass.${twin.id}`]);
+      // Later saves, once the change is stored, never adopt it.
+      expect(links(detachRemovedClasses(changed, changed, entity))).toEqual([]);
+    });
+
+    // C4-3-R1, R6, R7: the award names the class, so it must end with the subclass even while the power is elsewhere.
+    describe.each([["no class", undefined], ["another class", ROGUE]])("a power moved to %s by hand", (_, away) => {
+      const save = (before: PcBuild, after: PcBuild) => detachRemovedClasses(before, after, entity);
+      const move = (build: PcBuild, classId: PcClassId | undefined): PcBuild => ({ ...build, features: build.features.map(feature => feature.name === "Protective Field" ? { ...feature, classId } : feature) });
+      const swap = (build: PcBuild): PcBuild => ({ ...build, classes: build.classes.map(entry => entry.id === FIGHTER ? { ...entry, subclass: { name: soulknife.name, catalogId: soulknife.id, choices: [] } } : entry) });
+      const update = (build: PcBuild, detail: PcCatalogOptionDetail) => refreshPcOrigin(build, `feature:${named(build, "Protective Field")[0].id}`, detail)!;
+      const stored = (powers: PcCatalogOptionDetail, payer: PcCatalogOptionDetail, direct: boolean) => {
+        const build = held(powers, payer);
+        const own = direct ? { ...build, features: build.features.map(feature => feature.name === "Protective Field" ? { ...feature, source: { ...feature.source,
+          applied: feature.source.applied?.map(mark => mark.startsWith("award.") ? `award.subclass:${FIGHTER}` : mark) } } : feature) } : build;
+        const other = { ...own, classes: [...own.classes, classOf({ id: ROGUE, level: 3 })] };
+        return save(other, other);
+      };
+      const cases = [["with its 2014 parent", psiPower, field], ["without it", orphan(psiPower), orphan(field)]] as const;
+      const each = cases.flatMap(([label, powers, payer]) => [true, false].flatMap(direct => [true, false].map(updated => (
+        { label: `${label}, ${direct ? "awarded by the subclass" : "awarded through its heading"}${updated ? ", updated while away" : ""}`, powers, payer, direct, updated }))));
+
+      test.each(each)("pays again on its class: $label", ({ powers, payer, direct, updated }) => {
+        const start = stored(powers, payer, direct);
+        const gone = save(start, move(start, away));
+        const there = updated ? save(gone, update(gone, payer)) : gone;
+        const back = save(there, move(there, FIGHTER));
+        expect(links(save(back, back))).toEqual([poolOf(start, FIGHTER, "psionic-energy-dice").id]);
+      });
+
+      test.each(each)("never takes the dice of a subclass that came in between: $label", ({ powers, payer, direct, updated }) => {
+        const start = stored(powers, payer, direct);
+        const gone = save(start, move(start, away));
+        const there = updated ? save(gone, update(gone, payer)) : gone;
+        const changed = save(there, swap(there));
+        const back = save(changed, move(changed, FIGHTER));
+        for (const build of [back, save(back, back)]) {
+          expect(links(build)).toEqual([]);
+          expect(named(build, "Protective Field")[0].source.applied).not.toContain(`subclass.${soulknife.id}`);
+        }
+        // Moved in the same save as the change.
+        const both = save(start, move(swap(start), away));
+        const later = save(both, move(both, FIGHTER));
+        expect(named(save(later, later), "Protective Field")[0].source.applied).not.toContain(`subclass.${soulknife.id}`);
+      });
+    });
+  });
+
   test("two providers on one class suppress the automatic link until resolved; a player's own link stays", () => {
     const linked = pickManeuvers(take(superiority, builds(fighterOf(FIGHTER)), { classId: FIGHTER }), FIGHTER, ambush);
     const pool = poolOf(linked, FIGHTER);
@@ -578,5 +663,122 @@ describe("shared dice owned by a granting feature (catalog-resource-costs 02)", 
     expect(added.features.find(feature => feature.id === "feature-new")!.poolIds).toEqual([psi.id]);
     // An unchanged save keeps the held link.
     expect(detachRemovedClasses(build, build, entity)).toEqual(build);
+  });
+});
+
+describe("one pool across classes (2014 Channel Divinity, character-rules C4-3)", () => {
+  const CLERIC = "cleric" as PcClassId;
+  const PALADIN = "paladin" as PcClassId;
+  const channel = (table: number[], acrossClasses = true): PcCatalogMetadata => ({ resources: [{
+    key: "channel-divinity", label: "Channel Divinity", recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
+    capacity: { kind: "table", by: "classLevel", table, ...(acrossClasses ? { acrossClasses: true as const } : {}) },
+  }] });
+  const cleric = option(701, "class", "Cleric", { metadata: channel([0, 1, 1, 1, 1, 2]) });
+  const paladin = option(702, "class", "Paladin", { metadata: channel([0, 0, 1]) });
+  const turn = option(703, "classFeature", "Turn Undead", { metadata: { consumes: [{ resourceKey: "channel-divinity", amount: 1 }] } });
+  const catalog = new Map([cleric, paladin, turn].map(entry => [entry.id, entry]));
+  const of = (detail: PcCatalogOptionDetail, id: PcClassId, level: number) => classOf({ id, level, origin: { ...pcCatalogOrigin(detail), catalogId: detail.id, choices: [] } });
+  const builds = (...classes: PcClass[]) => withClass(classes[0], { classes, levels: classRecords(...classes) });
+  let made = 0;
+  const take = (build: PcBuild, detail: PcCatalogOptionDetail, classId: PcClassId) => {
+    const input = { build, entity, classId, characterLevel: build.classes.reduce((sum, entry) => sum + entry.level, 0) };
+    return applyAcquireLines(detail, input, resolveAcquirePlan(detail, input).lines, { options: catalog, spells: new Map(), newId: prefix => `${prefix}-${made += 1}` }).build;
+  };
+  const levelled = (build: PcBuild, levels: Record<string, number>): PcBuild => {
+    const classes = build.classes.map(entry => ({ ...entry, level: levels[entry.id] }));
+    return { ...build, classes, levels: classRecords(...classes) };
+  };
+  const uses = (build: PcBuild) => calculatePcSheet(entity, build, initialPcPlayState()).pools.filter(pool => pool.label === "Channel Divinity").map(pool => pool.capacity);
+  const both = () => take(take(take(builds(of(cleric, CLERIC, 6), of(paladin, PALADIN, 4)), cleric, CLERIC), paladin, PALADIN), turn, PALADIN);
+  const plan = (build: PcBuild, fromLevel: number) => resolveChangePlan({ build, entity, play: initialPcPlayState() }, { kind: "removeLevels", fromLevel }, catalog);
+
+  test("the second class joins, a replay adds nothing and the largest table counts", () => {
+    const build = both();
+    expect(build.pools).toHaveLength(1);
+    expect(uses(build)).toEqual([2]);
+    expect(uses(levelled(build, { cleric: 2, paladin: 4 }))).toEqual([1]);
+    expect(build.features[0].poolIds).toEqual([build.pools[0].id]);
+    expect(take(build, paladin, PALADIN).pools).toEqual(build.pools);
+    expect(validatePcBuild(build)).toEqual([]);
+    expect(validatePcBuild({ ...build, classes: build.classes.slice(0, 1), features: [] })).toContainEqual(expect.objectContaining({ field: "pools.scaling.sharers" }));
+  });
+
+  test("two pools saved before the classes shared one become one on Update of the second class, with the first's ID", () => {
+    const old = (detail: PcCatalogOptionDetail, table: number[]) => ({ ...detail, metadata: channel(table, false) });
+    const start = builds(of(cleric, CLERIC, 6), of(paladin, PALADIN, 4));
+    const apart = take(take(take(start, old(cleric, [0, 1, 1, 1, 1, 2]), CLERIC), old(paladin, [0, 0, 1]), PALADIN), turn, PALADIN);
+    expect(uses(apart)).toEqual([2, 1]);
+    const first = refreshPcOrigin(apart, `class:${CLERIC}`, cleric)!;
+    expect(uses(first)).toEqual([2, 1]);
+    const second = refreshPcOrigin(first, `class:${PALADIN}`, paladin)!;
+    expect(second.pools.map(pool => pool.id)).toEqual([apart.pools[0].id]);
+    expect(second.features[0].poolIds).toEqual([apart.pools[0].id]);
+    expect(uses(second)).toEqual([2]);
+    // Update again changes nothing; an option that stops sharing takes its class out.
+    expect(refreshPcOrigin(second, `class:${CLERIC}`, cleric)!.pools).toEqual(second.pools);
+    const apartAgain = refreshPcOrigin(second, `class:${PALADIN}`, old(paladin, [0, 0, 1]))!;
+    expect(apartAgain.pools[0].scaling).not.toHaveProperty("sharers");
+    const renewed = refreshPcOrigin(second, `class:${PALADIN}`, { ...paladin, metadata: channel([0, 0, 3]) })!;
+    expect(uses(renewed)).toEqual([3]);
+  });
+
+  test("Undo keeps the pool while a class still gives a use, hands it over with the class, and drops it with the last use", () => {
+    const build = both();
+    const [pool] = build.pools;
+    expect(plan(build, 7).build.pools).toMatchObject([{ id: pool.id, scaling: { classId: CLERIC } }]);
+    // The Cleric came second here, although its pool is the older one.
+    const reversed = { ...build, classes: [...build.classes].reverse() };
+    const swapped = { ...reversed, levels: classRecords(...reversed.classes), startingClassId: PALADIN };
+    const left = plan(swapped, 5);
+    expect(left.removes.filter(entry => entry.what === "pool")).toEqual([]);
+    expect(left.build.pools).toMatchObject([{ id: pool.id, scaling: { classId: PALADIN } }]);
+    // The save receives the stored source and settles it.
+    expect(left.build.pools[0].source).toEqual(pool.source);
+    const saved = detachRemovedClasses(swapped, { ...left.build, pools: [pool] }, entity);
+    expect(saved.pools).toMatchObject([{ id: pool.id, source: { name: "Paladin", catalogId: paladin.id }, scaling: { classId: PALADIN } }]);
+    expect(saved.features[0].poolIds).toEqual([pool.id]);
+    expect(uses(saved)).toEqual([1]);
+    expect(plan(swapped, 3).build.pools).toEqual([]);
+  });
+
+  // C4-3-R5: between the two halves of the move neither class gives a use.
+  test("moving a level between the two classes keeps the pool the gaining class still fills", () => {
+    const start = builds(of(cleric, CLERIC, 1), of(paladin, PALADIN, 3));
+    // No feature pays from it: one that does would hold the pool by itself (`keepConsumedPools`).
+    const build = { ...both(), classes: start.classes, levels: start.levels, features: [] };
+    const move = (level: number) => resolveChangePlan({ build, entity, play: initialPcPlayState() }, { kind: "class", level, toClassId: CLERIC }, catalog);
+    expect(uses(build)).toEqual([1]);
+    expect(move(4).build.classes.map(entry => entry.level)).toEqual([2, 2]);
+    expect(move(4).build.pools).toMatchObject([{ id: build.pools[0].id }]);
+    expect(move(4).removes.filter(entry => entry.what === "pool")).toEqual([]);
+  });
+
+  // C4-3-R2: nothing would hand such a pool over when the class goes, so a later save would be refused.
+  test("only a pool shared across classes can name sharers", () => {
+    const build = both();
+    const [pool] = build.pools;
+    const scaling = { ...pool.scaling! } as Extract<NonNullable<typeof pool.scaling>, { kind: "table" }>;
+    const refused = expect.objectContaining({ field: "pools.scaling.sharers" });
+    expect(validatePcBuild({ ...build, pools: [{ ...pool, scaling: { ...scaling, by: "characterLevel" } }] })).toContainEqual(refused);
+    delete scaling.acrossClasses;
+    expect(validatePcBuild({ ...build, pools: [{ ...pool, scaling }] })).toContainEqual(refused);
+  });
+
+  test("a class whose link is replaced leaves the pool to the other", () => {
+    const build = both();
+    const replaced = { ...build, classes: build.classes.map(entry => entry.id === CLERIC ? { ...entry, origin: { name: "Wizard", catalogId: 799, choices: [] } } : entry) };
+    expect(detachRemovedClasses(build, replaced, entity).pools).toMatchObject([{ id: build.pools[0].id, scaling: { classId: PALADIN } }]);
+  });
+
+  test("a pool made manual counts for both: the other class does not add one by itself", () => {
+    const own = take(builds(of(cleric, CLERIC, 6), of(paladin, PALADIN, 4)), cleric, CLERIC);
+    const manual = { ...own.pools[0], capacity: 2 };
+    delete manual.scaling;
+    const input = { build: { ...own, pools: [manual] }, characterLevel: 10, classId: PALADIN };
+    expect(resolveAcquirePlan(paladin, input).lines.filter(line => line.kind === "pool")).toMatchObject([{ unticked: "choice" }]);
+    // The 2024 option of the same key is another pool.
+    const other = { ...paladin, metadata: channel([0, 0, 2], false) };
+    expect(resolveAcquirePlan(other, input).lines.find(line => line.kind === "pool")).not.toHaveProperty("unticked");
+    expect(uses(take(own, other, PALADIN))).toEqual([2, 2]);
   });
 });

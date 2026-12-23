@@ -5,9 +5,11 @@ import { canRun, usePcSheetAdapter } from "../adapter.js";
 import { CommandNote } from "../CommandNote.js";
 import { GmReaderContext, swallowOrphanedTyping } from "../ui/gmReader.js";
 import { useCommand } from "../useCommand.js";
+import { counterText, usesLeft } from "./counterText.js";
 import styles from "./PlayTab.module.css";
 
-export type CounterValue = { current: number; capacity: number };
+/** `unlimited`: the uses have no limit now, so the count below is not shown and nothing is spent. */
+export type CounterValue = { current: number; capacity: number; unlimited?: true };
 
 /** How a counter reads its value and builds its commands from the current canonical sheet. */
 export type CounterBinding = {
@@ -52,7 +54,7 @@ export function chargeCounter(rowId: PcInventoryRowId): CounterBinding {
 }
 
 export const describeCounter = (label: string, value: CounterValue | undefined) =>
-  value ? `${label}: ${value.current} of ${value.capacity} left.` : `${label} is no longer available.`;
+  value ? `${label}: ${usesLeft(value)}.` : `${label} is no longer available.`;
 
 /**
  * The same spend or restore for a typed amount, or nothing when the counter cannot take exactly that amount any
@@ -106,8 +108,10 @@ function AmountEntry({ label, value, canSpend, canRestore, notice, onSend, onClo
  * Current/capacity with −/+ (surfaces U11). The displayed value always comes from the canonical
  * sheet; buttons are disabled at bounds, while pending and without the capability.
  */
-export function ResourceCounter({ label, detail, hideLabel, read, spend, restore }: ResourceCounterProps) {
+export function ResourceCounter({ label, detail, hideLabel, read, spend: spendOne, restore: restoreOne }: ResourceCounterProps) {
   const { sheet, context } = usePcSheetAdapter();
+  // Without a limit there is nothing to count: the word stands alone.
+  const [spend, restore] = read(sheet)?.unlimited ? [] : [spendOne, restoreOne];
   const command = useCommand();
   const spendRef = useRef<HTMLButtonElement>(null);
   const restoreRef = useRef<HTMLButtonElement>(null);
@@ -207,7 +211,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
           </button>
         ) : (
           <output className={styles.counterValue} aria-label={`${label} remaining`}>
-            {value ? `${value.current} / ${value.capacity}` : "—"}
+            {value ? counterText(value) : "—"}
           </output>
         )}
         {restore && (
@@ -223,7 +227,7 @@ export function ResourceCounter({ label, detail, hideLabel, read, spend, restore
           </button>
         )}
       </div>
-      {typing && value && <AmountEntry label={label} value={value} canSpend={!!spend && canSpend} canRestore={!!restore && canRestore} notice={refused} onSend={sendAmount} onClose={closeAmount} />}
+      {typing && value && (spend || restore) && <AmountEntry label={label} value={value} canSpend={!!spend && canSpend} canRestore={!!restore && canRestore} notice={refused} onSend={sendAmount} onClose={closeAmount} />}
       <CommandNote command={command} />
     </div>
   );

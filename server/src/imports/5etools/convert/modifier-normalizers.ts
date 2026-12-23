@@ -6,7 +6,13 @@ import { STANDARD_DAMAGE_TYPES } from "./constants.js";
 import { asString, fitField, isRecord, uniqueBy } from "./primitives.js";
 import { combineNotes, render5eToolsText, renderEntry } from "./text-renderer.js";
 
-export function normalizeDamageModifiers(value: unknown, fieldName: string, warnings: string[]): DamageModifierDB[] {
+/**
+ * The defenses against known damage types. A phrase that names none ("damage from spells") goes to
+ * `untyped`: a stored damage type must be a term of the vocabulary, and the combat tools offer it as one.
+ */
+export function normalizeDamageModifiers(
+  value: unknown, fieldName: string, warnings: string[], untyped: string[] = [],
+): DamageModifierDB[] {
   const modifiers: DamageModifierDB[] = [];
 
   const visit = (entry: unknown, inheritedNote?: string): void => {
@@ -16,7 +22,7 @@ export function normalizeDamageModifiers(value: unknown, fieldName: string, warn
     }
 
     if (typeof entry === "string") {
-      addDamageModifierText(modifiers, entry, inheritedNote, fieldName, warnings);
+      addDamageModifierText(modifiers, entry, inheritedNote, fieldName, warnings, untyped);
       return;
     }
 
@@ -28,7 +34,7 @@ export function normalizeDamageModifiers(value: unknown, fieldName: string, warn
     if (nested !== undefined) {
       visit(nested, note);
     } else if (entry.special !== undefined) {
-      addDamageModifierText(modifiers, renderEntry(entry.special), note, fieldName, warnings);
+      addDamageModifierText(modifiers, renderEntry(entry.special), note, fieldName, warnings, untyped);
     }
   };
 
@@ -68,7 +74,8 @@ function addDamageModifierText(
   value: string,
   inheritedNote: string | undefined,
   fieldName: string,
-  warnings: string[]
+  warnings: string[],
+  untyped: string[],
 ): void {
   const rendered = render5eToolsText(value).toLowerCase();
   const exact = rendered.replace(/\s+damage\b/g, "").trim();
@@ -80,7 +87,7 @@ function addDamageModifierText(
 
   const matchedTypes = Array.from(STANDARD_DAMAGE_TYPES).filter(type => new RegExp(`\\b${type}\\b`, "i").test(rendered));
   if (matchedTypes.length === 0) {
-    warnings.push(`Skipped ${fieldName} damage modifier "${rendered}" because it does not include a standard damage type.`);
+    untyped.push(inheritedNote ? `${rendered} (${inheritedNote})` : rendered);
     return;
   }
 

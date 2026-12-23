@@ -37,9 +37,9 @@ import { DnD5eEntityCard, PlayerDetails } from "../Shared/DnD5eEntityCard/DnD5eE
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
-import Dialog from "src/components/Dialog/Dialog.js";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
 import { Builder } from "../Shared/Prep/Builder.js";
+import { useLocate } from "./useLocate.js";
 import { SetupLibrary } from "../Shared/Prep/CompositionLibrary.js";
 import { QuickSheetPanel, type SheetPlace } from "./QuickSheet/QuickSheetPanel.js";
 import { SheetLossNotice, useSheetLoss } from "./SheetLossNotice.js";
@@ -116,7 +116,7 @@ const DesktopEncounter = ({ controller, visitName }: {
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
-    pickerBoard, openPicker, closePicker,
+    pickerBoard, pickerId, pickerParked, openPicker, closePicker, parkPicker,
     partyFailed, retryPartyLookup, retryPartySync, addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
   } = controller;
   const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
@@ -166,6 +166,9 @@ const DesktopEncounter = ({ controller, visitName }: {
     !(addingParty && encounter?.entities.length === 0) && !(isBootstrapping && !connectionLost) &&
     !controller.unavailable && !encounterEnded && !isHistory;
 
+  const shellRef = useRef<HTMLDivElement>(null);
+  const { found, locate } = useLocate(encounter, shellRef, handleSelectEntity);
+
   const statsButton = canViewStats && (
     <button type="button" className="btn btn-secondary" aria-keyshortcuts="s" title="Stats & Log (s)" onClick={openStats}>Stats &amp; Log</button>
   );
@@ -212,12 +215,14 @@ const DesktopEncounter = ({ controller, visitName }: {
       isPinned={effectiveIsPinned}
       onTogglePin={handleTogglePin}
       onSelectEntity={handleSelectEntity}
+      located={found?.place === "grave" ? found.count : undefined}
     />
   );
   const tools = currentUser && !encounterEnded && !hasDataError && (isRunning || phase === "ended") && (
     <Console key={`${currentUser.id}/${campaignId}/${encounterId}`} userId={currentUser.id}
       campaignId={campaignId} encounterId={encounterId} isGm={gmBoard}
       reveal={controller.activityRequest}
+      show={found?.place === "reserve" ? { tab: "Reserves", count: found.count } : found?.place === "grave" ? { tab: "Grave", count: found.count } : undefined}
       pendingCount={isRunning ? controller.saves.rows.length : 0}
       toolbarEnd={gmBoard && isRunning && <button type="button" aria-pressed={focusMode}
         onClick={() => setFocused(focusMode ? undefined : controller.boardScope)}><FiMaximize aria-hidden="true" />{focusMode ? "Exit focus" : "Focus"}</button>}
@@ -289,7 +294,6 @@ const DesktopEncounter = ({ controller, visitName }: {
     />
   );
 
-  const shellRef = useRef<HTMLDivElement>(null);
   useBoardFocus(gmBoard && sheetRoute.boardActive, encounterEnded, shellRef, headingRef);
 
   // Setup shows these in the roster panel, where they belong to what they are about.
@@ -328,7 +332,7 @@ const DesktopEncounter = ({ controller, visitName }: {
           <div className={layoutStyles.encounterHeaderActions}>
                 {isPlayerBoard && isRunning && !controller.unavailable && <span className={styles.round}>Round <b>{encounter?.currentRound}</b></span>}
             {canMutate && phase !== "ended" && encounter && actions && !prepShown && (
-              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add entity (a)" onClick={openPicker}>
+              <button type="button" className="btn btn-secondary" aria-keyshortcuts="a" title="Add combatants (a)" onClick={openPicker}>
                 + Add combatants
               </button>
             )}
@@ -457,6 +461,7 @@ const DesktopEncounter = ({ controller, visitName }: {
               <PrepWorkspace key={`${controller.boardScope}/${encounterId}`} encounter={encounter} name={name ?? ""} actions={actions}
                 userId={currentUser.id} campaignId={campaignId} editable={canMutate && !isBootstrapping} addingParty={addingParty}
                 additions={additions} unanswered={lastSendUnconfirmed}
+                showReserves={found?.place === "reserve" ? found.count : undefined}
                 addCombatants={openPicker} canAdd={canMutate} librarySlot={setLibrarySlot} banner={partyNotices}
                 playersSee={controller.selection?.status === "selected"
                   ? { id: controller.selection.encounter.id, name: controller.selection.encounter.name } : null} />
@@ -644,12 +649,10 @@ const DesktopEncounter = ({ controller, visitName }: {
           />
         )}
         {phase !== "ended" && !encounterEnded && pickerBoard && actions && isGm && currentUser && pickerBoard.id === encounterId && (
-          <Dialog isOpen title="Add Entity to Encounter" onClose={closePicker}>
-            <Builder prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
-              settlingParty={addingParty || !!retryPartySync}
-              disabled={!canMutate || isBootstrapping || !encounter} close={closePicker}
-              add={(version, picks) => actions.prep.add(version, picks)} unanswered={lastSendUnconfirmed} />
-          </Dialog>
+          <Builder key={pickerId} prep={actions.prep} campaignId={campaignId} userId={currentUser.id} encounter={encounter ?? pickerBoard}
+            parked={pickerParked} close={closePicker} park={parkPicker} locate={locate}
+            settlingParty={addingParty || !!retryPartySync} disabled={!canMutate || isBootstrapping || !encounter}
+            add={(version, picks) => actions.prep.add(version, picks)} />
         )}
       </div>
     </div>

@@ -1226,3 +1226,41 @@ describe("optional short-rest recovery", () => {
     } })).toMatchObject({ ok: false, issue: { reason: "resource" } });
   });
 });
+
+describe("uses without a limit (2014 Rage at 20, character-rules C4-3)", () => {
+  const rages = "rages" as PcManualPoolId;
+  const at = (level: number, spent: number) => {
+    const barbarian: PcClass = { id: "b" as PcClass["id"], origin: { name: "Barbarian" }, level, hitDie: 12 };
+    const source = "rage" as PcSpellSourceId;
+    return projection(["spendPool", "restorePool", "correctPool", "rest", "cast"], {
+      build: { ...initialPcBuild(entity), classes: [barbarian], pools: [{ id: rages, label: "Rages", capacity: 0, source: { name: "Barbarian" },
+        scaling: { kind: "table", by: "classLevel", table: [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6], unlimitedFrom: 20, classId: barbarian.id }, recovery: [{ on: "long", kind: "all" }] }],
+        spellSources: [{ id: source, origin: { name: "Rage" }, spells: [{ id: pactSpell, name: "Roar", level: 1, availability: "alwaysPrepared", freeUsePoolId: rages }] }] },
+      play: { ...initialPcPlayState(), spent: spent ? { [rages]: spent } : {} },
+    });
+  };
+  const expected = { build: 0, play: 0 };
+  const view = (sheet: PcSheet) => sheet.calculated.pools.find(pool => pool.id === rages)!;
+
+  test("level 19 counts six; level 20 counts nothing and keeps the stored count for a return to 19", () => {
+    expect(view(at(19, 2))).toMatchObject({ current: 4, capacity: 6, spent: 2 });
+    expect(view(at(19, 2))).not.toHaveProperty("unlimited");
+    const twenty = at(20, 6);
+    expect(view(twenty)).toMatchObject({ unlimited: true, current: 6, spent: 0 });
+    for (const [kind, amount] of [["spendPool", 1], ["spendPool", 30], ["restorePool", 2], ["correctPool", 0]] as const) {
+      expect(previewPcSheetCommand(twenty, { kind, poolId: rages, amount, expected })).toMatchObject({ ok: true, change: {} });
+    }
+    expect(previewPcSheetCommand(twenty, { kind: "spendPool", poolId: rages, amount: 0, expected })).toMatchObject({ ok: false });
+    expect(twenty.play.spent).toEqual({ [rages]: 6 });
+  });
+
+  test("at 20 it still pays for a spell, and a Long Rest gives back what was stored", () => {
+    expect(previewPcSheetCommand(at(19, 6), { kind: "cast", sourceId: "rage" as PcSpellSourceId, spellId: pactSpell, payment: { kind: "freeUse", poolId: rages }, expected }).ok).toBe(false);
+    expect(previewPcSheetCommand(at(20, 6), { kind: "cast", sourceId: "rage" as PcSpellSourceId, spellId: pactSpell, payment: { kind: "freeUse", poolId: rages }, expected }))
+      .toMatchObject({ ok: true, change: {} });
+    const rest = (kind: "short" | "long") => previewPcSheetCommand(at(20, 6), { kind: "rest", rest: { kind, completed: true }, expected } as PcSheetCommand);
+    expect(rest("long")).toMatchObject({ ok: true, change: { play: { spent: {} } } });
+    const short = rest("short");
+    expect(short.ok && (short.change.play ?? { spent: { [rages]: 6 } }).spent).toEqual({ [rages]: 6 });
+  });
+});

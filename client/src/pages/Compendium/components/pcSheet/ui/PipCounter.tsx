@@ -21,7 +21,7 @@ export function PipCounter({ maxPips = 8, inline = false, compact = false, ...pr
   const controls = useRef<HTMLDivElement>(null);
   const intended = useRef<{ button: HTMLButtonElement; index: number; sheet: PcSheet } | null>(null);
   const value = read(sheet);
-  const showPips = value && value.capacity > 0 && value.capacity <= maxPips;
+  const showPips = value && !value.unlimited && value.capacity > 0 && value.capacity <= maxPips;
   const spendCommand = showPips ? spend?.(sheet) : undefined;
   const restoreCommand = showPips ? restore?.(sheet) : undefined;
   const canSpend = !!spendCommand && canRun(context, spendCommand.kind) && !command.blocked;

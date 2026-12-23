@@ -26,7 +26,7 @@ export const BUILT_IN_VOCABULARY = {
   creatureSize: ["tiny", "small", "medium", "large", "huge", "gargantuan"],
   featureFamily: [
     "AI", "AS", "ED", "EI", "FS:B", "FS:F", "FS:P", "FS:R", "MM", "MV:B", "PB", "RN", "RP",
-    "G", "O", "FS", "EB", "D", "DG",
+    "G", "O", "FS", "EB", "D", "DG", "FS:DH",
   ],
 } as const;
 

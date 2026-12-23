@@ -105,6 +105,10 @@ export function usePlaylistModule() {
     playlistModule.updateVolume(volume);
   }, []);
 
+  const toggleMute = useCallback(() => {
+    playlistModule.toggleMute();
+  }, []);
+
   const seekToPosition = useCallback((time: number) => {
     playlistModule.seek(time);
     setPosition(time); // Optimistic UI update
@@ -149,6 +153,7 @@ export function usePlaylistModule() {
       nextTrack,
       previousTrack,
       setVolume,
+      toggleMute,
       seekToPosition,
     }),
     [
@@ -162,6 +167,7 @@ export function usePlaylistModule() {
       nextTrack,
       previousTrack,
       setVolume,
+      toggleMute,
       seekToPosition,
     ]
   );

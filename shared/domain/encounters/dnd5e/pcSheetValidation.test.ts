@@ -285,6 +285,14 @@ describe("PC sheet write decoding", () => {
     ["build.pools.0.scaling.table", { ...save, build: { ...build, pools: [{
       id: "ward", label: "Ward", source: { name: "Ward" }, capacity: 1, recovery: [], scaling: { kind: "table", by: "classLevel", table: [] },
     }] } }],
+    ["build.pools.0.scaling.unlimitedFrom", { ...save, build: { ...build, pools: [{
+      id: "ward", label: "Ward", source: { name: "Ward" }, capacity: 1, recovery: [],
+      scaling: { kind: "table", by: "classLevel", table: [1], classId: "wizard", unlimitedFrom: 21 },
+    }] } }],
+    ["build.pools.0.scaling.sharers.0.table", { ...save, build: { ...build, pools: [{
+      id: "ward", label: "Ward", source: { name: "Ward" }, capacity: 1, recovery: [],
+      scaling: { kind: "table", by: "classLevel", table: [1], classId: "wizard", acrossClasses: true, sharers: [{ classId: "cleric" }] },
+    }] } }],
     ["acquire.0.keys", { ...save, acquire: [{ optionId: 12 }] }],
     ["acquire.0.apply", { ...save, acquire: [{ optionId: 12, keys: [], apply: { kind: "hitDie", hitDie: 20 } }] }],
     ["build.classes.0.id", { ...save, build: { ...build, classes: [{ ...wizard, id: 17 }] } }],

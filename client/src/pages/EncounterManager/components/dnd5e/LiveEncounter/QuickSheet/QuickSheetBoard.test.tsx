@@ -16,6 +16,7 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
+import "src/test/preloadPrepSections.js";
 import { AppRoutes } from "src/app/router.js";
 import { usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";

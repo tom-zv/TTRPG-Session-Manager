@@ -1520,6 +1520,11 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "value": "light"
     }
    ],
+   "multiclassRequirements": [
+    {
+     "cha": 13
+    }
+   ],
    "multiclassProficiencies": [
     {
      "kind": "armor",
@@ -1897,6 +1902,12 @@ export const REAL_OPTIONS: PcRealOption[] = [
      "kind": "weapon",
      "label": "Simple",
      "value": "simple"
+    }
+   ],
+   "multiclassRequirements": [
+    {
+     "dex": 13,
+     "wis": 13
     }
    ],
    "unarmoredMovementByLevel": [
@@ -4985,6 +4996,12 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Bard",
       "page": 58,
+      "applied": [
+       "own.save:dex",
+       "own.save:cha",
+       "own.training:weapon.simple",
+       "own.training:armor.light"
+      ],
       "choices": [
        {
         "key": "starting-skill-1",
@@ -5156,6 +5173,10 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
     "book": "XPHB",
     "name": "Entertainer",
     "page": 180,
+    "applied": [
+     "own.skill:acrobatics",
+     "own.skill:performance"
+    ],
     "choices": [],
     "catalogId": 9001,
     "catalogRevision": 1
@@ -5440,6 +5461,11 @@ export const REAL_SHEETS: Record<"highElfHeld" | "highElfHidden" | "humanBard" |
       "book": "XPHB",
       "name": "Monk",
       "page": 100,
+      "applied": [
+       "own.save:str",
+       "own.save:dex",
+       "own.training:weapon.simple"
+      ],
       "choices": [
        {
         "key": "starting-skill-1",

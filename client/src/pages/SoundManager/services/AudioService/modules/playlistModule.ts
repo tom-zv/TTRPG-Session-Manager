@@ -2,7 +2,8 @@ import { Howl, HowlOptions } from "howler";
 import { AudioEventTypes, emit } from "../events.js";
 import { AudioCollection, AudioFile, isAudioFile } from "../../../types/AudioItem.js";
 import { resolveAudioSource } from "../utils/pathResolvers.js";
-import { getVolume, setVolume } from "../volumeStore.js";
+import { getAudibleVolume, getVolume, setVolume } from "../volumeStore.js";
+import { HowlFade } from "./howlFade.js";
 import {
   PendingStart,
   releaseHowl,
@@ -14,11 +15,27 @@ import {
 const SOURCE_ERROR_SKIP_MS = 100;
 const MEDIA_ERROR_SKIP_MS = 1500;
 
+const CROSSFADE_MS = 2000;
+/** Pause and stop. */
+const FADE_OUT_MS = 500;
+/** How long a replaced track plays on while its successor loads. After that it fades out anyway. */
+const MAX_HOLD_MS = 2000;
+
 /** One attempt to load one track. Only the load in `this.load` may touch module state. */
 type TrackLoad = {
   track: AudioFile;
-  howl: Howl | null;
-  state: "resolving" | "ready" | "failed";
+  sound: TrackSound | null;
+  failed: boolean;
+};
+
+type TrackSound = {
+  howl: Howl;
+  fade: HowlFade;
+  /**
+   * `starting` lasts from `play()` until Howler reports `play`. In that time Howler queues or drops
+   * other calls, so the sound is left alone until it is `sounding`.
+   */
+  phase: "loading" | "paused" | "starting" | "sounding";
 };
 
 const playableTracks = (collection: AudioCollection): AudioFile[] =>
@@ -28,6 +45,9 @@ const playableTracks = (collection: AudioCollection): AudioFile[] =>
  * Plays one playlist at a time, one track at a time. The loaded track is identified by playlist id
  * and file id; its index is derived from the current order, so edits to the playlist while it
  * plays (remove, reorder, add) leave the current track alone if it is still in the playlist.
+ *
+ * A track that is replaced or stopped while it sounds moves to `leaving`, where it fades out and is
+ * released. It no longer counts for any state the module reports.
  */
 export class PlaylistModule {
   private collectionId: number | null = null;
@@ -40,6 +60,11 @@ export class PlaylistModule {
   private skipTimer: ReturnType<typeof setTimeout> | null = null;
   /** A full pass of consecutive track failures stops the playlist. */
   private failuresInPass = 0;
+  /** Sounds on their way out. */
+  private leaving = new Set<TrackSound>();
+  /** The one in `leaving` that plays on until the next track starts. */
+  private held: TrackSound | null = null;
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Another playlist starts at `trackId` (or its first track). The loaded playlist with another
@@ -65,9 +90,9 @@ export class PlaylistModule {
     const first = trackId === undefined ? tracks[0] : tracks.find((track) => track.id === trackId);
     if (!first) return Promise.resolve("failed");
 
-    this.stopPlaylist();
     this.collectionId = collection.id;
     this.tracks = tracks;
+    this.trackId = null;
     this.failuresInPass = 0;
     emit(AudioEventTypes.PLAYLIST_CHANGE, { id: collection.id });
 
@@ -116,7 +141,15 @@ export class PlaylistModule {
     if (!this.playing) return;
     this.playing = false;
     this.clearSkip();
-    this.load?.howl?.pause();
+    this.fadeOutLeaving();
+    const sound = this.load?.sound;
+    // A sound that is still starting pauses once Howler reports it.
+    if (sound?.phase === "sounding") {
+      sound.fade.fadeTo(0, FADE_OUT_MS, () => {
+        this.pauseSound(sound);
+        emit(AudioEventTypes.PLAYLIST_STATE_CHANGE, false);
+      });
+    }
     this.settlePending("cancelled");
     emit(AudioEventTypes.PLAYLIST_STATE_CHANGE, false);
   }
@@ -124,7 +157,7 @@ export class PlaylistModule {
   resumePlaylist(): Promise<PlaybackResult> {
     if (this.playing || this.trackId === null) return Promise.resolve("cancelled");
     const load = this.load;
-    if (!load || load.state === "failed") {
+    if (!load || load.failed) {
       const track = this.tracks.find((candidate) => candidate.id === this.trackId);
       if (!track) return Promise.resolve("failed");
       this.failuresInPass = 0;
@@ -134,15 +167,23 @@ export class PlaylistModule {
     this.playing = true;
     const pending = this.replacePending();
     emit(AudioEventTypes.PLAYLIST_STATE_CHANGE, true);
-    // A track still resolving its source plays when it is ready.
-    load.howl?.play();
+    // A track that is still loading plays when it is ready.
+    const sound = load.sound;
+    if (sound?.phase === "paused") {
+      this.playSound(sound);
+    } else if (sound?.phase === "sounding") {
+      // It was still fading out.
+      sound.fade.fadeTo(1, FADE_OUT_MS);
+      this.settlePending("started");
+    }
     return pending.promise;
   }
 
-  /** Stop, unload and forget the playlist. */
+  /** Forget the playlist; what still sounds fades out. */
   stopPlaylist(): void {
     this.clearSkip();
-    this.releaseLoad();
+    this.dropLoad(false);
+    this.fadeOutLeaving();
     this.settlePending("cancelled");
     const wasLoaded = this.collectionId !== null;
     this.collectionId = null;
@@ -167,17 +208,25 @@ export class PlaylistModule {
   }
 
   seek(position: number): void {
-    this.load?.howl?.seek(position);
+    this.load?.sound?.howl.seek(position);
   }
 
-  /** The GM session ended. */
+  /** The GM session ended: unload every sound at once, without fades. */
   reset(): void {
     this.stopPlaylist();
+    for (const sound of [...this.leaving]) this.releaseSound(sound);
+  }
+
+  /** Silence the playlist, or return to its last audible volume. */
+  toggleMute(): void {
+    this.updateVolume(getVolume("playlist") === 0 ? getAudibleVolume("playlist") : 0);
   }
 
   updateVolume(volume: number): void {
     setVolume("playlist", volume);
-    this.load?.howl?.volume(getVolume("playlist"));
+    for (const sound of [this.load?.sound, ...this.leaving]) {
+      if (sound?.phase === "sounding") sound.fade.apply();
+    }
   }
 
   // State getters
@@ -200,12 +249,12 @@ export class PlaylistModule {
   }
 
   getCurrentPlaylistPosition(): number {
-    const howl = this.load?.howl;
+    const howl = this.load?.sound?.howl;
     return howl && howl.state() === "loaded" ? (howl.seek() as number) : 0;
   }
 
   getDuration(): number {
-    const howl = this.load?.howl;
+    const howl = this.load?.sound?.howl;
     return howl && howl.state() === "loaded" ? howl.duration() : 0;
   }
 
@@ -219,14 +268,17 @@ export class PlaylistModule {
     return this.startTrack(next, this.playing);
   }
 
-  /** Replace the loaded track. With `play` false the track loads paused. */
+  /**
+   * Replace the loaded track. With `play` false the track loads paused. A track that is playing plays
+   * on until the new one starts, then the two crossfade.
+   */
   private startTrack(track: AudioFile, play: true): Promise<StartResult>;
   private startTrack(track: AudioFile, play: boolean): Promise<PlaybackResult>;
   private startTrack(track: AudioFile, play: boolean): Promise<PlaybackResult> {
     this.clearSkip();
-    this.releaseLoad();
+    this.dropLoad(this.playing && play);
 
-    const load: TrackLoad = { track, howl: null, state: "resolving" };
+    const load: TrackLoad = { track, sound: null, failed: false };
     this.load = load;
     this.trackId = track.id;
     const wasPlaying = this.playing;
@@ -257,19 +309,22 @@ export class PlaylistModule {
 
     const options: HowlOptions = {
       src: [source],
-      volume: getVolume("playlist"),
+      volume: 0,
       html5: !!load.track.url,
       onplay: () => {
-        if (this.load !== load) return;
-        this.failuresInPass = 0;
-        this.settlePending("started");
+        if (this.load === load) this.soundStarted(sound);
       },
       onend: () => {
+        this.releaseSound(sound);
+        load.sound = null;
         if (this.load === load) void this.advance(1);
       },
       onload: () => {
+        if (this.load !== load) return;
+        sound.phase = "paused";
+        if (this.playing) this.playSound(sound);
         // Duration is known only now.
-        if (this.load === load) emit(AudioEventTypes.PLAYLIST_TRACK_CHANGE);
+        emit(AudioEventTypes.PLAYLIST_TRACK_CHANGE);
       },
       onloaderror: (_soundId, error) => {
         console.error(`Error loading track (${source}):`, error);
@@ -282,9 +337,33 @@ export class PlaylistModule {
     };
 
     const howl = new Howl(options);
-    load.howl = howl;
-    load.state = "ready";
-    if (this.playing) howl.play();
+    const sound: TrackSound = { howl, fade: new HowlFade(howl, () => getVolume("playlist")), phase: "loading" };
+    load.sound = sound;
+  }
+
+  /** Start or resume a loaded sound: from silence while another track is leaving, else at once. */
+  private playSound(sound: TrackSound): void {
+    sound.fade.setLevel(this.leaving.size > 0 ? 0 : 1);
+    sound.phase = "starting";
+    sound.howl.play();
+  }
+
+  private pauseSound(sound: TrackSound): void {
+    sound.howl.pause();
+    sound.phase = "paused";
+  }
+
+  /** Howler reports that the loaded track plays. */
+  private soundStarted(sound: TrackSound): void {
+    if (!this.playing) {
+      this.pauseSound(sound);
+      return;
+    }
+    sound.phase = "sounding";
+    this.failuresInPass = 0;
+    this.releaseHeld();
+    sound.fade.fadeTo(1, CROSSFADE_MS);
+    this.settlePending("started");
   }
 
   /**
@@ -292,10 +371,10 @@ export class PlaylistModule {
    * every track has failed in a row: then the playlist stops.
    */
   private trackFailed(load: TrackLoad, delayMs: number): void {
-    if (this.load !== load || load.state === "failed") return;
-    load.state = "failed";
-    if (load.howl) releaseHowl(load.howl);
-    load.howl = null;
+    if (this.load !== load || load.failed) return;
+    load.failed = true;
+    if (load.sound) this.releaseSound(load.sound);
+    load.sound = null;
     this.settlePending("failed");
     if (!this.playing) return;
 
@@ -312,10 +391,52 @@ export class PlaylistModule {
     }, delayMs);
   }
 
-  private releaseLoad(): void {
-    const load = this.load;
+  /** Give up the loaded track. If it sounds it leaves: with `hold` once the next track starts, else now. */
+  private dropLoad(hold: boolean): void {
+    const sound = this.load?.sound;
     this.load = null;
-    if (load?.howl) releaseHowl(load.howl);
+    if (!sound) return;
+    if (sound.phase !== "sounding") {
+      this.releaseSound(sound);
+      return;
+    }
+    this.leaving.add(sound);
+    if (!hold) {
+      this.fadeOut(sound, FADE_OUT_MS);
+      return;
+    }
+    this.releaseHeld();
+    this.held = sound;
+    this.holdTimer = setTimeout(() => this.releaseHeld(), MAX_HOLD_MS);
+  }
+
+  /** Let the held track fade out. */
+  private releaseHeld(): void {
+    const sound = this.held;
+    this.clearHold();
+    if (sound) this.fadeOut(sound, CROSSFADE_MS);
+  }
+
+  private fadeOutLeaving(): void {
+    this.clearHold();
+    for (const sound of this.leaving) this.fadeOut(sound, FADE_OUT_MS);
+  }
+
+  private fadeOut(sound: TrackSound, fullRangeMs: number): void {
+    sound.fade.fadeTo(0, fullRangeMs, () => this.releaseSound(sound));
+  }
+
+  private releaseSound(sound: TrackSound): void {
+    if (this.held === sound) this.clearHold();
+    this.leaving.delete(sound);
+    sound.fade.cancel();
+    releaseHowl(sound.howl);
+  }
+
+  private clearHold(): void {
+    this.held = null;
+    if (this.holdTimer !== null) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
   }
 
   private replacePending(): PendingStart {

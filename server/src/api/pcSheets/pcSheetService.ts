@@ -468,6 +468,8 @@ async function refreshOrigin(
     resolver.useStored(build);
     // A fixed grant the option no longer has goes with what it gave, even when no answer was dropped (15-R4).
     if (build && option) state = { ...state, build: await resolver.releasedObsoleteGrants(build, state.build, command.originRef, option) };
+    // What the earlier revision left open is settled now: a value typed before the option gave it stays the character's own.
+    if (build && option) state = await resolver.settleUpdated(build, state, command.originRef, option, dropped);
     if (build && option) state = resolver.refreshTraits(build, state, command.originRef, option);
     // A package's pick the refresh no longer names, as the catalog holds it now, goes by the removal rules, with the
     // points and training it gave; a hidden pick, an edited copy and an independent copy stay (14b-R1, R12).
@@ -487,6 +489,8 @@ async function refreshOrigin(
         ...(kind === "class" || kind === "subclass" ? { classId: id as PcClassId } : {}),
         ...(kind === "feature" ? { featureId: id as PcFeatureId } : {}),
       }, "");
+      // A feature the added lines granted records what the character held before it, as a save's does (C13d-R1).
+      state = await resolver.settleOwners(state);
     }
     // Refreshing the species or a lineage reconciles what the lineage replaces with the catalog as it is now; another
     // refresh only when it changed the chain, as a dropped nested pick does (14b-R9). Its released training goes.

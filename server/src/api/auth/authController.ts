@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import authService from "./authService.js";
 import { ValidationError } from "../HttpErrors.js";
+import { AuthRequest } from "src/middleware/userAuth.js";
 import { userSessionToDTO, userToDto } from "src/api/users/userTransformer.js";
 
 
@@ -71,8 +72,31 @@ export const registerUser = async (
   }
 };
 
+export const changePassword = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { currentPassword, newPassword } = req.body ?? {};
+
+    if (typeof currentPassword !== "string" || !currentPassword ||
+        typeof newPassword !== "string" || !newPassword) {
+      throw new ValidationError("Current and new password required");
+    }
+
+    const { userDb, sessionDb } = (req as AuthRequest).userSession!;
+    await authService.changePassword(userDb.id, sessionDb.token, currentPassword, newPassword);
+
+    res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   login,
   logout,
-  registerUser
+  registerUser,
+  changePassword
 };

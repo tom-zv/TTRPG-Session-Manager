@@ -29,7 +29,7 @@ async function setup() {
 test("Prep includes global imports and hidden local templates, excluding deleted and other campaigns' templates", async () => {
   const { http, gm, here, other, read, create } = await setup();
   const imported = await import5eToolsEntities([{
-    name: "Marsh Scout", source: "MM", cr: "1/4", dex: 15, hp: { average: 9, formula: "2d6 + 2" },
+    name: "Marsh Scout", source: "MM", size: ["S"], type: "humanoid", cr: "1/4", dex: 15, hp: { average: 9, formula: "2d6 + 2" },
   }], {});
   const id = imported.results[0].entityId;
   expect(id).toBeDefined();
@@ -40,7 +40,12 @@ test("Prep includes global imports and hidden local templates, excluding deleted
   expect(prep.templates.map(row => row.templateId)).toEqual([local, id]);
   expect(prep.templates[1]).toMatchObject({
     role: "creature", cr: "1/4", dexterity: 15, hp: 9, hpFormula: "2d6 + 2", source: "MM", partyMember: false,
+    creatureType: "humanoid", size: "small", featuredNpc: false, imported: true, locallyEdited: false,
   });
+  expect(prep.templates[0]).toMatchObject({ featuredNpc: false, imported: false });
+  await asToken(http.put(`/api/dnd5e/entities/${local}?campaignId=${here.id}`), gm.token)
+    .send({ data: { settings: { compendium: { featured: true } } } }).expect(200);
+  expect((await read()).templates[0]).toMatchObject({ templateId: local, featuredNpc: true });
   expect((await read(other.id)).templates.map(row => row.templateId)).toEqual([id, foreign]);
   await asToken(http.delete(`/api/dnd5e/entities/${local}?campaignId=${here.id}`), gm.token).expect(200);
   expect((await read()).templates.map(row => row.templateId)).toEqual([id]);

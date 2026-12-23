@@ -58,6 +58,8 @@ export type StopDecision = {
   heading?: string;
   answer?: ReactNode;
   note?: ReactNode;
+  /** What the answer falls short of, in words. Read out with the answer. */
+  unmet?: string;
   /** The row's buttons (Choose…, Change…). */
   actions?: ReactNode;
   /** Drawn in the decision's panel while this decision is in focus (`workspace` is the code name). A row with only a status to say has none: its row says it. */
@@ -200,6 +202,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
             const labelId = `${rowId(focus, decision.key)}-label`;
             const answerId = `${rowId(focus, decision.key)}-answer`;
             const stateId = `${rowId(focus, decision.key)}-state`;
+            const unmetId = `${rowId(focus, decision.key)}-unmet`;
             return [
               decision.heading && <li key={`${decision.key}:heading`}><h4 className={styles.sectionHeading}>{decision.heading}</h4></li>,
               <li key={decision.key} className={styles.decision} data-state={decision.state} data-focus={isFocused || undefined} aria-labelledby={labelId}>
@@ -209,7 +212,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
                   type="button"
                   className={styles.decisionMain}
                   aria-labelledby={labelId}
-                  aria-describedby={decision.answer !== undefined ? `${stateId} ${answerId}` : stateId}
+                  aria-describedby={[stateId, decision.answer !== undefined && answerId, decision.unmet !== undefined && unmetId].filter(Boolean).join(" ")}
                   disabled={changing !== undefined && !isFocused}
                   aria-current={isFocused || undefined}
                   aria-controls={isFocused && beside && decision.workspace != null ? workspaceId : undefined}
@@ -219,6 +222,7 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
                   <span id={stateId} className="visually-hidden">{STATES[decision.state].word}</span>
                   {decision.answer !== undefined && <span id={answerId} className={styles.decisionAnswer}>{decision.answer}</span>}
                   {decision.note !== undefined && <span className={styles.decisionNote}>{decision.note}</span>}
+                  {decision.unmet !== undefined && <span id={unmetId} className={styles.decisionNote}>{decision.unmet}</span>}
                 </button>
                 {decision.actions && <span className={styles.decisionActions}>{decision.actions}</span>}
                 {isFocused && beside && <FiChevronRight className={styles.decisionPointer} aria-hidden="true" />}

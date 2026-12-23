@@ -144,3 +144,55 @@ test("Hex can transfer during death saves without restarting the slot clock", ()
     expect(hex.reminders?.[0].text).toMatch(/0 HP.*death saves.*bonus action on a later turn.*concentration.*remaining time/i);
   }
 });
+
+function said(name: string, variantKey?: string) {
+  return apply(name, variantKey).reminders?.map(entry => entry.text).join(" ") ?? "";
+}
+
+test.each([
+  ["Animal Shapes", undefined, /first form's HP once.*revert as a Bonus Action.*that target only/i],
+  ["Armor of Agathys", undefined, /5 Temporary HP per slot level.*same amount of Cold/i],
+  ["Aura of Vitality", undefined, /start of each of your turns/i],
+  ["Bestow Curse", "slot-5-6", /Wisdom save at the start of each turn.*Dodge/i],
+  ["Blade Barrier", undefined, /once per turn.*entering.*6d10.*half/i],
+  ["Command", "drop", /holding and ends its turn/i],
+  ["Death Ward", undefined, /drop to 0 HP it drops to 1.*instant death/i],
+  ["Elemental Weapon", "fire", /\+1 to attacks and 1d4 extra Fire.*\+3 and 3d4/i],
+  ["Finger of Death", undefined, /only a Humanoid killed.*start of your next turn.*Zombie/i],
+  ["Fire Shield", "warm", /within 5 feet.*melee attack roll takes 2d8 Fire/i],
+  ["Flaming Sphere", undefined, /stops the sphere for the turn, even on a success.*ending a turn within 5 feet.*half/i],
+  ["Heroism", undefined, /start of its turns/i],
+  ["Polymorph", undefined, /gone.*remove what is left when the spell ends/i],
+  ["Magic Circle", "reversed", /can't willingly leave.*Disadvantage attacking those outside/i],
+  ["Shapechange", undefined, /first form's HP, granted once.*remove what is left/i],
+  ["Spirit Guardians", undefined, /halved Speed.*once per turn.*Wisdom save: 3d8/i],
+  ["Symbol", "activated", /once per turn.*10d10 Necrotic, half on success/i],
+  ["Vitriolic Sphere", undefined, /only after a failed save: 5d4/i],
+  ["Wall of Ice", undefined, /30 HP per 10-foot section.*frigid air.*5d6 Cold/i],
+  ["True Polymorph", "sustained", /^Until dispelled\. A creature made from an object is no longer controlled/i],
+  ["True Polymorph", "creature-into-object", /first hour it also ends if the target dies or is destroyed/i],
+  ["Tsunami", undefined, /at the end of that turn of yours it loses 50 feet/i],
+  ["Witch Bolt", undefined, /even after a miss.*leaves range or has Total Cover/i],
+])("%s reminds the table of the printed rule", (name, variant, expected) => {
+  expect(said(name, variant)).toMatch(expected);
+});
+
+test.each([["Animal Shapes", 14400], ["Antipathy/Sympathy", 144000], ["Awaken", 432000], ["Contingency", 144000],
+  ["Forbiddance", 14400], ["Geas", 432000]])(
+  "%s runs for its printed span", (name, count) => {
+    expect(apply(name).duration).toMatchObject({ kind: "rounds", count });
+  },
+);
+
+test("a burning web cube has no turn-start timer and leaves with the spell", () => {
+  const burning = apply("Web", "burning");
+  expect(burning).toMatchObject({
+    duration: { kind: "manual" }, concentration: false, endsWhen: ["sourceConcentrationEnds"], conditions: [],
+  });
+  expect(burning.reminders?.[0].text).toMatch(/caught fire.*burns away 1 round later.*starting its turn.*2d4 Fire/i);
+});
+
+test("unspent temporary HP from Heroism stay at the end while Polymorph's vanish", () => {
+  expect(said("Heroism")).not.toMatch(/remove|expiry|vanish/i);
+  expect(said("Polymorph")).toMatch(/remove what is left/i);
+});

@@ -54,6 +54,9 @@ function inputs() {
           { name: 'Rune Knight', source: 'TCE', className: 'Fighter', classSource: 'PHB', subclassShortName: 'Rune Knight', subclassSource: 'TCE', level: 3, entries: ['Rune Knights enhance their martial prowess.'] },
         ],
       } },
+      { file: 'class/class-wizard.json', data: {
+        class: [{ name: 'Wizard', source: 'XPHB', hd: { number: 1, faces: 6 }, proficiency: ['int', 'wis'], primaryAbility: [{ int: true }] }],
+      } },
       { file: 'class/class-monk.json', data: {
         class: [{ name: 'Monk', source: 'PHB', hd: { number: 1, faces: 8 }, proficiency: ['str', 'dex'],
           classFeatures: [{ classFeature: 'Monastic Tradition|Monk||3', gainSubclassFeature: true }] }],
@@ -265,6 +268,24 @@ describe('an unmet prerequisite never blocks a save (D4)', () => {
     build = w.classBuild(sheet, fighter, 7, champion, 10);
     sheet = await knight.save({ expectedRevision: sheet.revisions.build, build: { ...build, features: [...build.features, w.direct(hill, 7)] } }, token);
     expect(w.linked(await knight.read(token), hill)).toEqual(['direct']);
+  });
+});
+
+describe('an unmet multiclass requirement is read and never blocks a save (C8c)', () => {
+  test('Int 10 takes a Wizard level beside Fighter, as player, and keeps it through an unrelated save', async () => {
+    const w = await world();
+    const [fighter, wizard] = await Promise.all([w.detail('class', 'Fighter'), w.detail('class', 'Wizard')]);
+    expect(wizard.metadata.multiclassRequirements).toEqual([{ int: 13 }]);
+    const pc = await w.character('Ash');
+    let sheet = await pc.read();
+    sheet = await pc.save({ expectedRevision: sheet.revisions.build, build: w.classBuild(sheet, fighter, 1, undefined, 10) });
+    const second = 'c2' as PcClassId;
+    const build: PcBuild = { ...sheet.build,
+      classes: [...sheet.build.classes, { id: second, origin: pcBuildOrigin(wizard), level: 1, hitDie: 6 }],
+      levels: [...sheet.build.levels!, { level: 2, classId: second, hp: { method: 'average', value: 4 }, spells: [] }] };
+    sheet = await pc.save({ expectedRevision: sheet.revisions.build, build });
+    sheet = await pc.save({ expectedRevision: sheet.revisions.build, build: sheet.build, entity: { name: 'Ash Again' } });
+    expect(sheet.build.classes.map(entry => [entry.origin.name, entry.level])).toEqual([['Fighter', 1], ['Wizard', 1]]);
   });
 });
 

@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import collectionService from './collectionService.js';
 import fileService from '../files/fileService.js';
-import { collectionToDTO, audioFileToDTO, macroToDTO } from '../audioTransformer.js';
+import { collectionToDTO, collectionWithItemsToDTO } from '../audioTransformer.js';
 import { ValidationError } from 'src/api/HttpErrors.js';
 
 // Valid collection types - macros are now handled separately
@@ -29,50 +29,9 @@ const getAllCollections = async (
     }
     
     const includeFiles = req.query.includeFiles === 'true';
-    let collections;
-    
-   
-    if (includeFiles) {
-      collections = await collectionService.getAllCollectionsWithFiles(type);
-      
-      // Transform collections with their files/macros
-      collections = collections.map(collection => {
-        const collectionDTO = collectionToDTO(collection);
-        
-        if (type === 'sfx') {
-          // For SFX, merge files and macros into a unified items array
-          const fileItems = (collection.files ?? []).map(file => ({
-            ...audioFileToDTO(file),
-            itemType: 'file' as const
-          }));
-          const macroItems = (collection.macros ?? []).map(macro => ({
-            ...macroToDTO(macro),
-            itemType: 'macro' as const
-          }));
-          
-          const items = [...fileItems, ...macroItems].sort((a, b) => {
-            const posA = a.position ?? 0;
-            const posB = b.position ?? 0;
-            return posA - posB;
-          });
-          return {
-            ...collectionDTO,
-            items
-          };
-        } else {
-          // For other types, just use files as items
-          const items = (collection.files ?? []).map(file => audioFileToDTO(file));
-          return {
-            ...collectionDTO,
-            items
-          };
-        }
-      });
-      
-    } else {
-      collections = await collectionService.getAllCollections(type);
-      collections = collections.map(collection => collectionToDTO(collection));
-    }
+    const collections = includeFiles
+      ? (await collectionService.getAllCollectionsWithFiles(type)).map(collectionWithItemsToDTO)
+      : (await collectionService.getAllCollections(type)).map(collectionToDTO);
 
     res.status(200).json(collections);
   } catch (error) {
@@ -127,38 +86,8 @@ const getCollectionById = async (
     
     const includeFiles = req.query.includeFiles === 'true';
     if (includeFiles) {
-      const collectionWithFiles = await collectionService.getCollectionWithFiles(type, id);
-
-      if (type === 'sfx') {
-        // For SFX, merge files and macros into a unified items array, transforming to DTOs
-        const fileItems = (collectionWithFiles.files ?? []).map(file => ({
-          ...audioFileToDTO(file),
-          itemType: 'file' as const
-        }));
-        const macroItems = (collectionWithFiles.macros ?? []).map(macro => ({
-          ...macroToDTO(macro),
-          itemType: 'macro' as const
-        }));
-        
-        const items = [...fileItems, ...macroItems].sort((a, b) => {
-          const posA = a.position ?? 0;
-          const posB = b.position ?? 0;
-          return posA - posB;
-        });
-
-        // Build response object with only the desired properties
-        res.status(200).json({
-          ...collectionToDTO(collectionWithFiles),
-          items
-        });
-      } else {
-        // For other types, just use files as items, transforming to DTOs
-        const items = (collectionWithFiles.files ?? []).map(file => audioFileToDTO(file));
-        res.status(200).json({
-          ...collectionToDTO(collectionWithFiles),
-          items
-        });
-      }
+      const collection = await collectionService.getCollectionWithFiles(type, id);
+      res.status(200).json(collectionWithItemsToDTO(collection));
     } else {
       const collection = await collectionService.getCollectionById(type, id);
       res.status(200).json(collection);

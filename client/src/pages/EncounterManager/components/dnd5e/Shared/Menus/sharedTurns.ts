@@ -1,15 +1,13 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
 import { groupAt } from "shared/domain/encounters/dnd5e/combat/credit.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import { additionChanges, conflictText, possessive, resolveMembership, rollingModifier, sharedTurn, type MembershipRefusal, type MembershipRequest, type ModifierOption, type SharingFacts } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
-import { applyRosterChange } from "shared/domain/encounters/dnd5e/combat/roster.js";
+import { conflictText, possessive, resolveMembership, rollingModifier, sharedTurn, type MembershipRefusal, type MembershipRequest, type ModifierOption, type SharingFacts } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import { firstTurn } from "shared/domain/encounters/dnd5e/combat/turnForecast.js";
 import { slotEntered, turnSlots, turnStatus } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { RosterState, TurnGroup, TurnSlot } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import { tellApart } from "../turnText.js";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 
 /** What a roster asks to review. Nothing is sent before the GM confirms it. */
 export type SharedTurnRequest =
@@ -117,11 +115,20 @@ export function turnChanges(from: SharingBoard, after: RosterState, group: TurnG
   if (!next?.memberIds.length || !group.memberIds.length) return [];
   const last = next.memberIds.length === 1 ? from.members.get(next.memberIds[0]) : undefined;
   const name = last ? `${from.nameOf(last)}, the last in ${group.name},` : group.name;
+  return changeTexts(name, turnTerms(from.state, group, from.facts), turnTerms(after, next, from.facts));
+}
+
+/** What a shared turn rolls with and who its damage is credited to. */
+export interface TurnTerms { rolls?: ModifierOption; pooled: boolean }
+export const turnTerms = (state: RosterState, group: TurnGroup, facts: SharingFacts): TurnTerms =>
+  ({ rolls: rollingModifier(state, group, facts), pooled: poolsCredit(state, group.memberIds[0], facts) });
+
+export function changeTexts(name: string, old: TurnTerms, now: TurnTerms): string[] {
   const changes: string[] = [];
-  const [old, now] = [rollingModifier(from.state, group, from.facts), rollingModifier(after, next, from.facts)];
-  if (old && now && old.modifier !== now.modifier) changes.push(`Future rolls for ${name} use ${modifierName(now)} instead of ${modifierName(old)}.`);
-  const pooled = [poolsCredit(from.state, group.memberIds[0], from.facts), poolsCredit(after, next.memberIds[0], from.facts)];
-  if (pooled[0] !== pooled[1]) changes.push(`Damage credit for ${name} will change from ${pooled[0] ? "group to individual" : "individual to group"}.`);
+  if (old.rolls && now.rolls && old.rolls.modifier !== now.rolls.modifier) {
+    changes.push(`Future rolls for ${name} use ${modifierName(now.rolls)} instead of ${modifierName(old.rolls)}.`);
+  }
+  if (old.pooled !== now.pooled) changes.push(`Damage credit for ${name} will change from ${old.pooled ? "group to individual" : "individual to group"}.`);
   return changes;
 }
 
@@ -134,34 +141,6 @@ export const turnsAfter = (board: SharingBoard, after: RosterState, before: read
 
 export const blankPlayer = (names: string, cleared: string) =>
   `${names} has no initiative yet, so the turn stays blank${cleared ? ` and ${cleared}` : ""}. Enter the player’s total when they roll.`;
-
-/** What adding these templates to a shared turn does to it in preparation, under the rule the server applies. */
-export function reviewAddition(board: SharingBoard, group: TurnGroup, templates: readonly { templateId: number; name: string; role: DnD5eEntity["role"] }[]) {
-  const inReserve = board.state.entityStates.find(member => group.memberIds.includes(member.instanceId))?.inReserve;
-  let after: RosterState | null = board.state;
-  for (const { templateId, name } of templates) {
-    const add = { type: "add" as const, member: makeEntityStateful(templateId, after.nextInstanceId, 1), name, partyMember: false, inReserve, groupId: group.id };
-    for (const change of additionChanges(after, add, board.facts)) {
-      after = applyRosterChange(after, change);
-      if (!after) return undefined;
-    }
-  }
-  const score = totalOf(after, group.id);
-  const players = templates.filter(template => template.role === "pc").map(template => template.name);
-  const cleared = group.initiativeEntered && score === null;
-  return {
-    notices: [
-      ...(cleared ? [] : [score === null ? `${group.name} stays blank until its total is entered.` : `Everyone in ${group.name} has Initiative ${score}.`]),
-      ...(cleared ? [blankPlayer(listed(players), `${possessive(group.name)} ${group.initiative} is cleared`)] : []),
-      ...turnChanges(board, after, group),
-    ],
-  };
-}
-
-const totalOf = (state: RosterState, id: number) => {
-  const group = state.roster.groups.find(item => item.id === id);
-  return group?.initiativeEntered ? group.initiative : null;
-};
 
 export const listed = (names: string[]) => names.length < 3 ? names.join(" and ") : `${names.length} combatants`;
 

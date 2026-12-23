@@ -12,6 +12,15 @@ export interface ItemDecision {
   noConcentration?: boolean;
   spellModes?: Record<string, string[]>;
   guidance?: string;
+  /** Text for one of the listed spells only. */
+  notes?: Record<string, string>;
+  /** Listed spells that don't use the item's printed DC. */
+  noDc?: string[];
+  attackBonus?: number;
+  /** Replaces a spell's reminder where the item narrows who it covers. */
+  narrowed?: Record<string, string>;
+  /** Level the item casts at, where the casting mentions its statistics. */
+  castLevel?: number;
   excluded?: string;
   // Nested paths are relative to the family or the specific. A mapped
   // heading selects a track or the listed spells, not every sibling power.
@@ -87,10 +96,10 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Enspelled Staff", origin: "itemGroup", excluded: group },
   { name: "Enspelled Weapon", origin: "itemGroup", excluded: group },
   { name: "Eye and Hand of Vecna", origin: "itemGroup", tracks: [
-    track("X-ray Vision", minutes(1), "Record sight through intervening material."),
-    track("Hand compulsion", minutes(480), "After casting, resolve DC 18 Suggestion against the wielder. End on completion or disruption.", { conditions: conditions("charmed") }),
-    track("Necrotic Reduction", manual, "On death mark separate green slime patches until cleared."),
-  ], spells: ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite", "finger of death", "sleep", "slow", "teleport", "wish"], dc: 18, sections: { "properties of the eye": ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite", "X-ray Vision"], "properties of the eye and hand": ["wish", "X-ray Vision", "Hand compulsion"], "properties of the eye and hand/necrotic reduction": ["Necrotic Reduction"], "properties of the eye and hand/wish": ["wish"], "properties of the eye/spellcasting": ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite"], "properties of the eye/x-ray vision": ["X-ray Vision"], "properties of the hand": ["finger of death", "sleep", "slow", "teleport", "Hand compulsion"], "properties of the hand/spellcasting": ["finger of death", "sleep", "slow", "teleport"] }, skipped: ["attuning to the eye", "attuning to the hand", "destroying the eye and hand", "properties of the eye and hand/danger sense", "properties of the eye and hand/poison immunity", "properties of the eye and hand/regeneration", "properties of the eye/truesight", "properties of the hand/great strength", "properties of the hand/icy touch", "random properties of the eye and hand"] },
+    track("X-ray Vision", minutes(1), "See through solid objects within 30 feet: up to 1 foot of stone, 1 inch of common metal or 3 feet of wood or dirt. Thicker material or a thin sheet of lead blocks it."),
+    track("Hand compulsion", minutes(480), "Each time you cast a spell from the hand, it casts Suggestion on you (DC 18 Wisdom, no Concentration), demanding an evil act. Apply on a failed save. Ends on completion, or if the source's side harms you.", { conditions: conditions("charmed") }),
+    track("Necrotic Reduction", manual, "A creature reduced to 0 Hit Points by this damage becomes green slime. Mark a separate patch for each 5-foot square of its space."),
+  ], spells: ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite", "finger of death", "sleep", "slow", "teleport", "wish"], dc: 18, sections: { "properties of the eye": ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite", "X-ray Vision"], "properties of the eye and hand": ["wish", "X-ray Vision", "Hand compulsion"], "properties of the eye and hand/necrotic reduction": ["Necrotic Reduction"], "properties of the eye and hand/wish": ["wish"], "properties of the eye/spellcasting": ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite"], "properties of the eye/x-ray vision": ["X-ray Vision"], "properties of the hand": ["finger of death", "sleep", "slow", "teleport", "Hand compulsion"], "properties of the hand/spellcasting": ["finger of death", "sleep", "slow", "teleport"] }, skipped: ["attuning to the eye", "attuning to the hand", "destroying the eye and hand", "properties of the eye and hand/danger sense", "properties of the eye and hand/poison immunity", "properties of the eye and hand/regeneration", "properties of the eye/truesight", "properties of the hand/great strength", "properties of the hand/icy touch", "random properties of the eye and hand"], notes: { "finger of death": "Then resolve the hand compulsion.", "sleep": "Then resolve the hand compulsion.", "slow": "Then resolve the hand compulsion.", "teleport": "Then resolve the hand compulsion." }, noDc: ["wish"] },
   { name: "Figurine of Wondrous Power", origin: "itemGroup", excluded: group },
   { name: "Horn of Valhalla", origin: "itemGroup", excluded: group },
   { name: "Instrument of the Bards", origin: "itemGroup", excluded: group },
@@ -138,11 +147,13 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Amulet of Proof against Detection and Location", excluded: passive },
   { name: "Amulet of the Planes", spells: ["plane shift"] },
   { name: "Animated Shield", tracks: [
-    track("Animated", minutes(1), "Dismiss or end on death or incapacitation."),
+    track("Animated", minutes(1), "Shield hovers and protects you with your hands free. Take a Bonus Action to end it. It ends if you die or are Incapacitated.", { endsWhen: ["sourceDead", "sourceIncapacitated"] }),
   ] },
   { name: "Apparatus of Kwalish", tracks: [
-    track("Air supply", minutes(600), "Divide by occupants and deduct elapsed time manually."),
-    track("Claws", manual, "Track grapple until released or escaped.", { conditions: conditions("grappled") }),
+    track("Air supply", minutes(600), "While the hatch is closed, divide 10 hours of air among the breathing creatures inside. Adjust the remaining time as occupants change."),
+    track("Claws", manual, "Grappled until released. Escape DC 15.", { conditions: conditions("grappled") }),
+    track("Legs retracted", manual, "Speed and Swim Speed are 0 and ignore speed bonuses until lever 1 is moved up."),
+    track("Lights", manual, "Bright Light 30 feet and Dim Light 30 feet more until lever 8 is moved down."),
   ] },
   { name: "Aquamarine", excluded: passive },
   { name: "Armor of Invulnerability", tracks: [
@@ -157,7 +168,7 @@ export const itemDecisions: ItemDecision[] = [
   ], spells: ["teleport"], sections: { "conjure earth elemental": ["Conjure Earth Elemental"] }, skipped: ["blessings of moradin", "blessings of moradin/darkvision", "blessings of moradin/fortitude of stone", "blessings of moradin/gifts of the creator", "blessings of moradin/one with the forge", "blessings of moradin/sunder", "destroying the axe", "magic weapon", "random properties", "travel the depths"] },
   { name: "Azurite", excluded: passive },
   { name: "Baba Yaga's Dancing Broom", tracks: [
-    track("Animated broom", manual, "Track commands until reverted or disabled."),
+    track("Animated broom", manual, "Command it within 30 feet while not Incapacitated. A Bonus Action reverts it and restores its Hit Points. At 0 Hit Points it is destroyed."),
   ] },
   { name: "Bag of Beans", tracks: [
     track("Germination", minutes(1), "Roll the table at expiry."),
@@ -170,10 +181,10 @@ export const itemDecisions: ItemDecision[] = [
     track("Fruit", minutes(43200), "Use rolled potion on consumption before expiry."),
   ] },
   { name: "Bag of Devouring", tracks: [
-    track("Swallowed", manual, "Devoured at start of trapped creature’s turn unless freed."),
+    track("Swallowed", next("target", "start"), "Devoured, body destroyed, if it starts its turn inside. Escape: action, DC 15 Strength (Athletics); another creature can pull it out with DC 20."),
   ] },
   { name: "Bag of Holding", tracks: [
-    track("Air supply", manual, "Divide ten minutes by occupants. Start suffocation at expiry."),
+    track("Air supply", manual, "Divide ten minutes among the breathing creatures inside. Others use no air. Start suffocation at expiry."),
   ] },
   { name: "Bag of Tricks, Gray", tracks: [
     track("Companion", manual, "Track orders until next dawn or 0 HP."),
@@ -205,9 +216,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Black Sapphire", excluded: passive },
   { name: "Black velvet mask stitched with silver thread", excluded: mundane },
   { name: "Blackrazor", tracks: [
-    track("Haste", minutes(1), "Sword controls early ending. Apply lethargy on expiry."),
+    track("Haste", minutes(1), "Starts at the start of your turn without Concentration. The sword can end it only at the end of one of your turns. Apply lethargy when it ends."),
     track("Lethargy", next("target", "end"), "After Haste ends, set Speed to zero.", { conditions: conditions("incapacitated") }),
-    track("Devour Soul", manual, "Record consumed soul and temporary HP. Check hunger after three days."),
+    track("Devour Soul", manual, "Gain Temporary Hit Points equal to the slain creature's Hit Point maximum, but not for your own soul. After three days without a soul, check for conflict at sunset."),
   ], sections: { "devour soul": ["Devour Soul"], "haste": ["Haste"] }, skipped: ["destroying blackrazor", "personality", "sentience"] },
   { name: "Bloodstone", excluded: passive },
   { name: "Blue Dragon Scale Mail", excluded: passive },
@@ -216,14 +227,17 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Blue Spinel", excluded: passive },
   { name: "Bomb", excluded: immediate },
   { name: "Book of Exalted Deeds", tracks: [
-    track("Halo", manual, "Track halo while displayed."),
+    track("Halo", manual, "Bright Light 10 feet and Dim Light 10 feet more. Advantage on Persuasion. Fiends and Undead in the Bright Light attack you with Disadvantage. A Bonus Action dismisses or restores it."),
   ], sections: { "halo": ["Halo"] }, skipped: ["celestial calm", "destroying the book", "divine wisdom", "enlightened magic", "random properties"] },
-  { name: "Book of Vile Darkness", spells: ["animate dead", "circle of death", "dominate monster", "finger of death"], dc: 18, sections: { "spells": ["animate dead", "circle of death", "dominate monster", "finger of death"] }, skipped: ["adjusted ability scores", "destroying the book", "random properties", "tireless form", "vile lore", "vile speech"] },
+  { name: "Book of Vile Darkness", tracks: [
+    track("Larva", manual, "A creature other than a Fiend or Undead that fails DC 17 Charisma on attuning becomes a Larva under the DM's control. Only Wish reverses it."),
+    track("Imprisoned soul", manual, "If you die attuned, your soul is imprisoned and you can't be restored to life until it is freed."),
+  ], spells: ["animate dead", "circle of death", "dominate monster", "finger of death"], dc: 18, sections: { "spells": ["animate dead", "circle of death", "dominate monster", "finger of death"] }, skipped: ["adjusted ability scores", "destroying the book", "random properties", "tireless form", "vile lore", "vile speech"] },
   { name: "Boots of Elvenkind", excluded: passive },
   { name: "Boots of False Tracks", excluded: passive },
-  { name: "Boots of Levitation", spells: ["levitate"] },
+  { name: "Boots of Levitation", spells: ["levitate"], notes: { levitate: "Target the wearer only." } },
   { name: "Boots of Speed", tracks: [
-    track("Speed", manual, "Deduct active time from ten minutes per long rest. Double Speed and hinder opportunity attacks."),
+    track("Speed", manual, "Double Speed; Opportunity Attacks against you have Disadvantage. Click your heels again to end it. Deduct the time used from ten minutes per Long Rest."),
   ] },
   { name: "Boots of Striding and Springing", excluded: passive },
   { name: "Boots of the Winterlands", excluded: passive, skipped: ["cold resistance", "winter strider"] },
@@ -243,28 +257,36 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Bronze Dragon Scale Mail", excluded: passive },
   { name: "Brooch of Shielding", excluded: passive },
   { name: "Broom of Flying", tracks: [
-    track("Hover", manual, "Activate astride the broom with a Magic action. End when you land or dismount."),
+    track("Hover", manual, "Activate astride the broom with a Magic action. Fly Speed 50 feet carrying up to 200 pounds, 30 feet up to 400 pounds. Ends when you land or dismount."),
   ] },
   { name: "Bundle of sheet music representing the lost dirges of a famous composer", excluded: mundane },
   { name: "Burnt Othur Fumes", tracks: [
     track("Recurring poison", manual, "Count three successful saves. Deal 1d6 poison on each repeat failure.", { saves: repeat("con", 13, { boundary: "start", onSuccess: "manual" }) }),
   ] },
   { name: "Candle of Invocation", tracks: [
-    track("Candle", manual, "Deduct lit minutes from four hours. Apply aura only in range. Gate consumes candle."),
-  ], spells: ["gate"] },
+    track("Candle", manual, "Dim Light 30 feet. In it you have Advantage on D20 Tests, and a Cleric or Druid casts prepared level 1 spells without slots. Deduct lit minutes from four hours."),
+  ], spells: ["gate"], notes: { gate: "Only when first lighting the candle, which destroys it. Record the chosen or rolled Outer Plane." } },
   { name: "Candle of the Deep", excluded: passive },
   { name: "Canvas (1 sq. yd.)", excluded: mundane },
   { name: "Cap of Water Breathing", tracks: [
     track("Air bubble", manual, "End when removed or out of water."),
   ] },
   { name: "Cape of the Mountebank", tracks: [
-    track("Smoke", next("source", "end"), "Remove departure smoke at expiry."),
+    track("Smoke", next("source", "end"), "The space you left is Lightly Obscured. Remove the smoke at expiry."),
   ], spells: ["dimension door"] },
   { name: "Carnelian", excluded: passive },
-  { name: "Carpet of Flying, 3 ft. × 5 ft.", excluded: passive },
-  { name: "Carpet of Flying, 4 ft. × 6 ft.", excluded: passive },
-  { name: "Carpet of Flying, 5 ft. × 7 ft.", excluded: passive },
-  { name: "Carpet of Flying, 6 ft. × 9 ft.", excluded: passive },
+  { name: "Carpet of Flying, 3 ft. × 5 ft.", tracks: [
+    track("Flight", manual, "Magic action and command word. Fly Speed 80 feet up to 200 pounds, halved up to 400 pounds. Obeys directions while you are within 30 feet."),
+  ] },
+  { name: "Carpet of Flying, 4 ft. × 6 ft.", tracks: [
+    track("Flight", manual, "Magic action and command word. Fly Speed 60 feet up to 400 pounds, halved up to 800 pounds. Obeys directions while you are within 30 feet."),
+  ] },
+  { name: "Carpet of Flying, 5 ft. × 7 ft.", tracks: [
+    track("Flight", manual, "Magic action and command word. Fly Speed 40 feet up to 600 pounds, halved up to 1200 pounds. Obeys directions while you are within 30 feet."),
+  ] },
+  { name: "Carpet of Flying, 6 ft. × 9 ft.", tracks: [
+    track("Flight", manual, "Magic action and command word. Fly Speed 30 feet up to 800 pounds, halved up to 1600 pounds. Obeys directions while you are within 30 feet."),
+  ] },
   { name: "Carrion Crawler Mucus", tracks: [
     track("Paralytic poison", minutes(1), "Both conditions end on successful repeat or poison removal.", { conditions: conditions("poisoned", "paralyzed"), saves: repeat("con", 13) }),
   ] },
@@ -274,6 +296,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Cauldron of Rebirth", tracks: [
     track("Brew Potion", minutes(1440), "Discard unconsumed potion."),
     track("Raise Dead", manual, "After eight hours in salt resolve at dawn and apply revival penalties."),
+    track("Enlarged", manual, "Large enough for a Medium creature until a Magic action reverts it, shunting out anything that doesn't fit."),
   ], sections: { "brew potion": ["Brew Potion"], "raise dead": ["Raise Dead"] } },
   { name: "Censer of Controlling Air Elementals", tracks: [
     track("Elemental", minutes(60), "Track summoned elemental until death or dismissal."),
@@ -294,6 +317,7 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Cloak of Displacement", tracks: [
     track("Displacement suppressed", next("source", "start"), "After damage suspend attack disadvantage until next turn."),
+    track("Speed zero", manual, "Suppressed while your Speed is 0: no Disadvantage on attacks against you until your Speed returns."),
   ] },
   { name: "Cloak of Elvenkind", excluded: passive },
   { name: "Cloak of Invisibility", tracks: [
@@ -302,7 +326,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Cloak of Many Fashions", excluded: passive },
   { name: "Cloak of Protection", excluded: passive },
   { name: "Cloak of the Bat", tracks: [
-    track("Flight", manual, "Requires both grip and dim light or darkness."),
+    track("Flight", manual, "Fly Speed 40 feet while you grip the edges in Dim Light or Darkness."),
   ], spells: ["polymorph"], guidance: "Self only in dim light or darkness. Use bat form and retain mental scores." },
   { name: "Cloak of the Manta Ray", excluded: passive },
   { name: "Clockwork Amulet", excluded: passive },
@@ -317,20 +341,22 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Cow", excluded: mundane },
   { name: "Crystal Ball", spells: ["scrying"], dc: 17 },
   { name: "Crystal Ball of Mind Reading", tracks: [
-    track("Detect Thoughts", minutes(1), "DC 17 through sensor. End immediately with Scrying."),
+    track("Detect Thoughts", minutes(1), "DC 17 on creatures you see within 30 feet of the sensor. No Concentration; ends with Scrying. Apply after Scrying.", { endsWhen: ["sourceConcentrationEnds"] }),
   ], spells: ["scrying"], dc: 17 },
   { name: "Crystal Ball of Telepathy", tracks: [
-    track("Suggestion", minutes(480), "DC 17 through sensor. End on completion, disruption or end of Scrying.", { conditions: conditions("charmed") }),
-  ], spells: ["scrying"], dc: 17, guidance: "Allow telepathy through the active sensor." },
+    track("Suggestion", minutes(480), "DC 17 on a creature you see within 30 feet of the sensor. No Concentration; end on completion, disruption or end of Scrying. Apply after Scrying.", { endsWhen: ["sourceConcentrationEnds"], conditions: conditions("charmed") }),
+  ], spells: ["scrying"], dc: 17, guidance: "Allow telepathy with creatures you see within 30 feet of the sensor." },
   { name: "Crystal Ball of True Seeing", tracks: [
-    track("Sensor sight", minutes(10), "Use enhanced sight through sensor only while Scrying."),
+    track("Sensor sight", minutes(10), "Truesight 120 feet centred on the sensor. Ends with Scrying. Apply after Scrying.", { endsWhen: ["sourceConcentrationEnds"] }),
   ], spells: ["scrying"], dc: 17, guidance: "Use Truesight through the sensor." },
   { name: "Cube of Force", spells: ["leomund's tiny hut", "mage armor", "mordenkainen's private sanctum", "otiluke's resilient sphere", "shield", "wall of force"], dc: 17 },
-  { name: "Cube of Summoning", noConcentration: true, spells: ["summon aberration", "summon beast", "summon construct", "summon dragon", "summon elemental", "summon fey"], dc: 17, guidance: "Roll creature. Cast at level five without concentration." },
+  { name: "Cube of Summoning", noConcentration: true, spells: ["summon aberration", "summon beast", "summon construct", "summon dragon", "summon elemental", "summon fey"], dc: 17, guidance: "Roll creature. Cast at level 5 without Concentration.", attackBonus: 9, castLevel: 5 },
   { name: "Cubic Gate", spells: ["gate", "plane shift"], sections: { "gate": ["gate"] }, skipped: ["plane shift"] },
-  { name: "Daern's Instant Fortress", excluded: passive },
+  { name: "Daern's Instant Fortress", tracks: [
+    track("Tower", manual, "Tower until the command word is repeated while it is empty. Damage stays on the statuette."),
+  ] },
   { name: "Dagger of Venom", tracks: [
-    track("Coating", minutes(1), "Consume on first hit. Resolve DC 15 Constitution separately."),
+    track("Coating", minutes(1), "Consume on the first hit on a creature. Resolve DC 15 Constitution separately."),
     track("Failed save", minutes(1), "Start a fresh minute at the hit.", { conditions: conditions("poisoned") }),
   ] },
   { name: "Dark Shard Amulet", tracks: [
@@ -338,17 +364,18 @@ export const itemDecisions: ItemDecision[] = [
   ], sections: { "unknown spell": ["Stored or chosen spell"] }, skipped: ["spellcasting focus"] },
   { name: "Decanter of Endless Water", tracks: [
     track("Geyser", manual, "After failed Strength save remove on standing.", { conditions: conditions("prone") }),
+    track("Pouring", next("source", "start"), "Splash, Fountain or Geyser water pours until the start of your next turn."),
   ], sections: { "geyser": ["Geyser"] }, skipped: ["fountain", "splash"] },
   { name: "Deck of Illusions", tracks: [
     track("Illusion", manual, "End when card moves or illusion is dispelled."),
   ] },
   { name: "Deck of Many Things", tracks: [
-    track("Comet", manual, "Mark next combat foe. On personal kill record one year of death save advantage."),
+    track("Comet", manual, "Choose a foe at your next combat. If you reduce it to 0 Hit Points in that combat, even without killing it, gain one year of Advantage on Death Saving Throws."),
     track("Donjon", manual, "Remove prisoner from play until rescued."),
     track("Euryale", manual, "Subtract two from saves until divine or Fates intervention."),
-    track("Flames", manual, "Track enemy until either party dies."),
-    track("Skull", manual, "Track avatars per duelist. Remove at defeat or duelist death."),
-    track("Void", manual, "Track missing soul until recovered."),
+    track("Flames", manual, "Enmity until you or the devil dies. Clear it when the devil dies.", { endsWhen: ["sourceDead"] }),
+    track("Skull", manual, "The avatar attacks only you. An ally damaging it summons one for that ally, once per creature. Each attacks only its own duelist and leaves at 0 Hit Points or that duelist's death."),
+    track("Void", manual, "Body inert and draws no more cards. Wish only reveals where the soul is held."),
     track("Fool", minutes(4320), "Disadvantage on tests."),
     track("Jester", minutes(4320), "Advantage on tests unless choosing extra cards."),
     track("Draw deadline", minutes(60), "Resolve outstanding draws if time runs out."),
@@ -357,26 +384,28 @@ export const itemDecisions: ItemDecision[] = [
     track("Fates", manual, "Record one unused reversal until spent or death."),
   ], spells: ["wish"], sections: { "comet": ["Comet"], "donjon": ["Donjon"], "euryale": ["Euryale"], "fates": ["Fates"], "flames": ["Flames"], "fool": ["Fool"], "jester": ["Jester"], "knight": ["Knight"], "moon": ["wish"], "rogue": ["Rogue"], "skull": ["Skull"], "void": ["Void"] }, skipped: ["a question of enmity", "balance", "gem", "key", "puzzle", "ruin", "sage", "star", "sun", "talons", "throne"] },
   { name: "Demonomicon of Iggwilv", tracks: [
-    track("Containment", manual, "Record bound fiend and check possession at long rest."),
+    track("Containment", manual, "After a Long Rest on the same plane, one trapped Fiend may try to possess you: DC 20 Charisma. Success bars that Fiend for seven days."),
     track("Possession resisted", minutes(10080), "Only the resisted fiend is barred from retrying."),
-    track("Possession", manual, "Track possessing fiend until expelled."),
+    track("Possession", manual, "Fiend controls you until it takes a Magic action to release you and appears in the nearest unoccupied space."),
     track("Missing pages", minutes(1440), "Check opening hazard until pages regenerate."),
-    track("Magic Circle", minutes(420), "Level nine against fiends only. Impose saving throw disadvantage."),
-    track("Planar Binding", minutes(527040), "Level nine against fiends only. Record a year and a day. Impose saving throw disadvantage."),
-  ], spells: ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"], dc: 20, sections: { "containment": ["Containment", "Possession", "Possession resisted"], "destroying the demonomicon": ["Missing pages"], "ensnarement": ["Magic Circle", "Planar Binding"], "spells": ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"] }, skipped: ["abyssal lore", "fiendish scourging", "random properties"] },
+    track("Magic Circle", minutes(420), "Fiends only: cast at level 9, and the Fiend saves with Disadvantage (DC 20 from the book)."),
+    track("Planar Binding", minutes(527040), "Fiends only: cast at level 9, and the Fiend saves with Disadvantage (DC 20 from the book). Record a year and a day."),
+  ], spells: ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"], castLevel: 6, dc: 20, notes: { "magic circle": "Naming only Fiends, use the book's Magic Circle mode instead (level 9).", "planar binding": "Targeting a Fiend, use the book's Planar Binding mode instead (level 9)." }, sections: { "containment": ["Containment", "Possession", "Possession resisted"], "destroying the demonomicon": ["Missing pages"], "ensnarement": ["Magic Circle", "Planar Binding"], "spells": ["magic circle", "magic jar", "planar ally", "planar binding", "plane shift", "summon fiend", "tasha's hideous laughter"] }, skipped: ["abyssal lore", "fiendish scourging", "random properties"] },
   { name: "Detailed, life-sized dragonborn skull cast in electrum", excluded: mundane },
   { name: "Diamond", excluded: passive },
   { name: "Dimensional Shackles", tracks: [
-    track("Shackled", manual, "Block planar travel until unlocked or broken. Track monthly escape attempts."),
+    track("Shackled", manual, "No teleporting or other extradimensional movement; portals still work. Removed by you or your designees, or a DC 30 Strength (Athletics) check once every 30 days."),
   ] },
   { name: "Dread Helm", excluded: passive },
   { name: "Driftglobe", tracks: [
-    track("Hover", manual, "Track distance and retrieval of globe."),
+    track("Hover", manual, "Follows to stay within 60 feet of you until grasped. If it can't move, it sinks to the ground and goes dark."),
   ], spells: ["daylight", "light"] },
   { name: "Dust of Disappearance", tracks: [
-    track("Disappearance", manual, "Roll 2d4 minutes once. End individually on offensive action or spell.", { conditions: conditions("invisible") }),
+    track("Disappearance", manual, "Roll 2d4 minutes once. Ends for a creature after it makes an attack roll, deals damage or casts a spell.", { conditions: conditions("invisible") }),
   ] },
-  { name: "Dust of Dryness", excluded: immediate },
+  { name: "Dust of Dryness", tracks: [
+    track("Water pellet", manual, "Holds up to a 15-foot cube of water until a creature smashes it with a Utilize action."),
+  ] },
   { name: "Dust of Sneezing and Choking", tracks: [
     track("Suffocation", manual, "Track suffocation separately. Lesser Restoration also ends this.", { conditions: conditions("incapacitated"), saves: repeat("con", 15) }),
   ] },
@@ -387,8 +416,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Ear Horn of Hearing", excluded: passive },
   { name: "Efreeti Bottle", tracks: [
     track("Hostile", { kind: "rounds", count: 5, anchor: "source", boundary: "start" }, "Remove after five rounds of fighting."),
-    track("Service", minutes(60), "Track orders or wish, then return or dismiss."),
+    track("Service", minutes(60), "Obeys you for 1 hour, then returns to the bottle under a new stopper. On a roll of 10 it disappears on granting Wish or after 1 hour, with no stopper."),
     track("Stopper", minutes(1440), "After service prevent reopening."),
+    track("Smoke", manual, "Smoke until the end of this turn, when the Efreeti appears within 30 feet."),
   ], spells: ["wish"] },
   { name: "Elemental Gem, Blue Sapphire", tracks: [
     track("Elemental", minutes(60), "Track summoned elemental until death or dismissal."),
@@ -409,45 +439,47 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Emerald", excluded: passive },
   { name: "Enduring Spellbook", excluded: passive },
   { name: "Enspelled Staff (Cantrip)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 1)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 2)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 3)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 4)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 5)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 6)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 7)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Staff (Level 8)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Ersatz Eye", excluded: passive },
   { name: "Essence of Ether", tracks: [
     track("Sleep", minutes(480), "Damage or shaking wakes. Retain poison for remaining time.", { conditions: conditions("poisoned", "unconscious") }),
   ] },
   { name: "Eversmoking Bottle", tracks: [
-    track("Smoke", manual, "Grow while open. Track wind and dispersal after sealing."),
+    track("Smoke", manual, "Heavily Obscured 60-foot Emanation, growing 10 feet each minute open to 120 feet."),
+    track("Closed", minutes(10), "Closing fixes the cloud in place until it disperses."),
+    track("Strong wind", minutes(1), "A strong wind disperses a closed bottle's cloud after 1 minute."),
   ] },
   { name: "Eye Agate", excluded: passive },
   { name: "Eye of Vecna", tracks: [
-    track("X-ray Vision", minutes(1), "Record sight through intervening material."),
+    track("X-ray Vision", minutes(1), "See through solid objects within 30 feet: up to 1 foot of stone, 1 inch of common metal or 3 feet of wood or dirt. Thicker material or a thin sheet of lead blocks it."),
   ], spells: ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite"], dc: 18, sections: { "properties of the eye": ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite", "X-ray Vision"], "properties of the eye/spellcasting": ["clairvoyance", "crown of madness", "disintegrate", "dominate monster", "eyebite"], "properties of the eye/x-ray vision": ["X-ray Vision"] }, skipped: ["attuning to the eye", "destroying the eye and hand", "properties of the eye/truesight", "random properties of the eye and hand"] },
   { name: "Eye patch decorated with tiny blue sapphires and moonstones", excluded: mundane },
-  { name: "Eyes of Charming", spells: ["charm person"], dc: 13 },
+  { name: "Eyes of Charming", spells: ["charm person"], dc: 13, notes: { "charm person": "One charge casts level 1; each extra charge adds a level and a target, up to three charges." } },
   { name: "Eyes of Minute Seeing", excluded: passive },
   { name: "Eyes of the Eagle", excluded: passive },
   { name: "Figurine of Wondrous Power, Bronze Griffon", tracks: [
@@ -460,23 +492,25 @@ export const itemDecisions: ItemDecision[] = [
     track("Companion", minutes(60), "Track each lion separately until dismissed or at zero HP."),
   ], sections: { "golden lions (rare)": ["Companion"] } },
   { name: "Figurine of Wondrous Power, Ivory Goats", tracks: [
-    track("Goat of Terror", minutes(180), "Check nearby hostiles at turn start while mounted."),
+    track("Goat of Terror", minutes(180), "Cannot attack. While you ride it, a Hostile creature starting its turn within 30 feet saves DC 15 Wisdom. Reverts at 0 Hit Points or by Magic action while touching it."),
     track("Goat of Travail", minutes(180), "Revert on dismissal or zero HP."),
-    track("Goat of Traveling", manual, "Spend a charge per started hour until empty or dismissed."),
+    track("Goat of Traveling", manual, "Spend a charge per started hour until empty, dismissed or at 0 Hit Points."),
     track("Fear", minutes(1), "End on dismount or reversion. Success grants immunity.", { conditions: conditions("frightened"), saves: repeat("wis", 15) }),
     track("Immunity", minutes(1440), "After successful save mark immunity to this particular effect."),
+    track("Horn weapons", manual, "Removed horns are a +1 Lance and a +2 Longsword until the goat reverts."),
   ], sections: { "ivory goats (rare)": ["Goat of Terror", "Goat of Travail", "Goat of Traveling", "Fear", "Immunity"], "ivory goats (rare)/goat of terror": ["Goat of Terror", "Fear", "Immunity"], "ivory goats (rare)/goat of travail": ["Goat of Travail"], "ivory goats (rare)/goat of traveling": ["Goat of Traveling"] } },
   { name: "Figurine of Wondrous Power, Marble Elephant", tracks: [
-    track("Companion", minutes(1440), "Check obedience and early reversion."),
+    track("Companion", minutes(1440), "Reverts at 0 Hit Points or by a Magic action while touching it."),
   ], sections: { "marble elephant (rare)": ["Companion"] } },
   { name: "Figurine of Wondrous Power, Obsidian Steed", tracks: [
-    track("Companion", minutes(1440), "Check obedience and early reversion."),
+    track("Companion", minutes(1440), "Fights only to defend itself. Reverts at 0 Hit Points or by a Magic action while touching it. Each use has a 10 percent chance that it ignores orders."),
+    track("Disobedient", minutes(1440), "Ignores orders, including to revert. Mounting it sends you both to Hades, where it reverts. It still reverts at 0 Hit Points."),
   ], sections: { "obsidian steed (very rare)": ["Companion"] } },
   { name: "Figurine of Wondrous Power, Onyx Dog", tracks: [
-    track("Companion", minutes(360), "Revert on zero HP or touch dismissal. Record reuse delay."),
+    track("Companion", minutes(360), "Intelligence 8, speaks Common, Blindsight 60 feet. Reverts at 0 Hit Points or by touch with a Magic action. Record reuse delay."),
   ], sections: { "onyx dog (rare)": ["Companion"] } },
   { name: "Figurine of Wondrous Power, Serpentine Owl", tracks: [
-    track("Companion", minutes(480), "Revert on dismissal or zero HP."),
+    track("Companion", minutes(480), "Telepathy with you at any range on the same plane. Reverts at 0 Hit Points or by Magic action while touching it."),
   ], sections: { "serpentine owl (rare)": ["Companion"] } },
   { name: "Figurine of Wondrous Power, Silver Raven", tracks: [
     track("Companion", minutes(720), "Revert on zero HP or touch dismissal. Record reuse delay."),
@@ -484,7 +518,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Fine gold chain set with a fire opal", excluded: mundane },
   { name: "Fire Opal", excluded: passive },
   { name: "Flour", excluded: mundane },
-  { name: "Folding Boat", excluded: passive, skipped: ["first command word", "second command word", "third command word"] },
+  { name: "Folding Boat", tracks: [
+    track("Unfolded", manual, "Rowboat or Keelboat until the third command word, used with no creatures aboard. At 0 Hit Points the Folding Boat is destroyed."),
+  ], skipped: ["first command word", "second command word", "third command word"] },
   { name: "Fragmentation Grenade", excluded: immediate },
   { name: "Garnet", excluded: passive },
   { name: "Gauntlets of Ogre Power", excluded: passive },
@@ -494,7 +530,7 @@ export const itemDecisions: ItemDecision[] = [
     track("Third Command Word", minutes(1), "Apply only to failed savers in cone.", { conditions: conditions("blinded"), saves: repeat("con", 15) }),
   ], sections: { "first command word": ["First Command Word"], "second command word": ["Second Command Word"], "third command word": ["Third Command Word"] } },
   { name: "Gem of Seeing", tracks: [
-    track("Truesight", minutes(10), "Track enhanced sight."),
+    track("Truesight", minutes(10), "Truesight 120 feet only while you peer through the gem."),
   ] },
   { name: "Gilded royal coach or funeral barge", excluded: mundane },
   { name: "Ginger", excluded: mundane },
@@ -526,22 +562,22 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Gunpowder (powder horn)", excluded: immediate },
   { name: "Hag Eye", tracks: [
     track("Coven Sensor", manual, "Track each concentrating hag separately on the same plane.", { concentration: true }),
-  ], spells: ["darkvision", "see invisibility"], guidance: "Darkvision targets the user only.", sections: { "coven sensor": ["Coven Sensor"] }, skipped: ["creating a hag eye"] },
+  ], spells: ["darkvision", "see invisibility"], notes: { darkvision: "Target yourself only." }, sections: { "coven sensor": ["Coven Sensor"] }, skipped: ["creating a hag eye"] },
   { name: "Hand of Vecna", tracks: [
-    track("Hand compulsion", minutes(480), "After casting, resolve DC 18 Suggestion against the wielder. End on completion or disruption.", { conditions: conditions("charmed") }),
-  ], spells: ["finger of death", "sleep", "slow", "teleport"], dc: 18, sections: { "properties of the hand": ["finger of death", "sleep", "slow", "teleport", "Hand compulsion"], "properties of the hand/spellcasting": ["finger of death", "sleep", "slow", "teleport"] }, skipped: ["attuning to the hand", "destroying the eye and hand", "properties of the hand/great strength", "properties of the hand/icy touch", "random properties of the eye and hand"] },
+    track("Hand compulsion", minutes(480), "Each time you cast a spell from the hand, it casts Suggestion on you (DC 18 Wisdom, no Concentration), demanding an evil act. Apply on a failed save. Ends on completion, or if the source's side harms you.", { conditions: conditions("charmed") }),
+  ], spells: ["finger of death", "sleep", "slow", "teleport"], dc: 18, sections: { "properties of the hand": ["finger of death", "sleep", "slow", "teleport", "Hand compulsion"], "properties of the hand/spellcasting": ["finger of death", "sleep", "slow", "teleport"] }, skipped: ["attuning to the hand", "destroying the eye and hand", "properties of the hand/great strength", "properties of the hand/icy touch", "random properties of the eye and hand"], notes: { "finger of death": "Then resolve the hand compulsion.", "sleep": "Then resolve the hand compulsion.", "slow": "Then resolve the hand compulsion.", "teleport": "Then resolve the hand compulsion." } },
   { name: "Handheld mirror set in a painted wooden frame", excluded: mundane },
-  { name: "Hat of Disguise", spells: ["disguise self"] },
+  { name: "Hat of Disguise", spells: ["disguise self"], notes: { "disguise self": "Ends at once if the hat is removed." } },
   { name: "Hat of Many Spells", tracks: [
     track("Unknown Spell", manual, "Use the chosen Wizard spell on success. On mishap select the rolled outcome instead."),
-    track("Stun", next("source", "end"), "Apply to wearer.", { conditions: conditions("stunned") }),
+    track("Stun", next("source", "end"), "You, the caster holding the hat, are affected even if not wearing it.", { conditions: conditions("stunned") }),
     track("Butterflies", minutes(1), "Track swarm location."),
-    track("Sickness", minutes(60), "Apply to wearer.", { conditions: conditions("poisoned") }),
-    track("Stone", next("source", "end"), "Apply to wearer.", { conditions: conditions("petrified") }),
-    track("Creature", minutes(60), "Remove at zero HP."),
+    track("Sickness", minutes(60), "You, the caster holding the hat, are Poisoned for 1 hour, even if not wearing it.", { conditions: conditions("poisoned") }),
+    track("Stone", next("source", "end"), "You, the caster holding the hat, are affected even if not wearing it.", { conditions: conditions("petrified") }),
+    track("Creature", minutes(60), "Not under your control; it acts as it normally would. Remove at 0 Hit Points."),
     track("Portal", next("source", "end"), "Record destination and location."),
     track("Item", minutes(60), "Remove if consumed or destroyed."),
-  ], spells: ["enlarge/reduce", "faerie fire", "fireball", "gust of wind", "invisibility", "lightning bolt", "phantasmal force", "polymorph", "stinking cloud"], guidance: "Use the rolled mishap and prescribed target or size.", sections: { "unknown spell": ["Unknown Spell"] }, skipped: ["spellcasting focus"] },
+  ], spells: ["enlarge/reduce", "faerie fire", "fireball", "gust of wind", "invisibility", "lightning bolt", "phantasmal force", "polymorph", "stinking cloud"], guidance: "Use the rolled mishap.", notes: { "enlarge/reduce": "Enlarge on a 1, reduce on a 2.", invisibility: "Cast on yourself only." }, sections: { "unknown spell": ["Unknown Spell"] }, skipped: ["spellcasting focus"] },
   { name: "Hat of Vermin", tracks: [
     track("Summon", minutes(60), "Remove at zero HP. Creature is independent."),
   ] },
@@ -550,14 +586,14 @@ export const itemDecisions: ItemDecision[] = [
   ], sections: { "unknown spell": ["Stored or chosen spell"] }, skipped: ["spellcasting focus"] },
   { name: "Headband of Intellect", excluded: passive },
   { name: "Helm of Brilliance", tracks: [
-    track("Fire Opal Flames", manual, "End on dismissal, dropping or stowing weapon."),
+    track("Fire Opal Flames", manual, "The blazing weapon deals 1d6 extra Fire damage on a hit and sheds Bright Light 10 feet and Dim Light 10 feet more. End with a Bonus Action or by dropping or stowing it."),
   ], spells: ["daylight", "fireball", "prismatic spray", "wall of fire"], dc: 18, sections: { "fire opal flames": ["Fire Opal Flames"], "spells": ["daylight", "fireball", "prismatic spray", "wall of fire"] }, skipped: ["diamond light", "ruby resistance", "taking fire damage"] },
   { name: "Helm of Comprehending Languages", spells: ["comprehend languages"] },
   { name: "Helm of Telepathy", spells: ["detect thoughts", "suggestion"], dc: 13 },
   { name: "Helm of Teleportation", spells: ["teleport"] },
   { name: "Hematite", excluded: passive },
   { name: "Heward's Handy Haversack", tracks: [
-    track("Air supply", manual, "Divide ten minutes by occupants. Start suffocation at expiry."),
+    track("Air supply", manual, "Each pouch holds ten minutes of air, divided among the breathing creatures in that pouch. Start suffocation at expiry."),
   ] },
   { name: "Heward's Handy Spice Pouch", excluded: passive },
   { name: "Horn of Blasting", tracks: [
@@ -565,16 +601,16 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Horn of Silent Alarm", excluded: passive },
   { name: "Horn of Valhalla, Brass", tracks: [
-    track("Berserkers", minutes(60), "Check horn requirement for allegiance. Remove defeated summons."),
+    track("Berserkers", minutes(60), "Meet the requirement or they attack you; otherwise Friendly and obedient. Immune to Charmed and Frightened. Remove at 0 Hit Points."),
   ] },
   { name: "Horn of Valhalla, Bronze", tracks: [
-    track("Berserkers", minutes(60), "Check horn requirement for allegiance. Remove defeated summons."),
+    track("Berserkers", minutes(60), "Meet the requirement or they attack you; otherwise Friendly and obedient. Immune to Charmed and Frightened. Remove at 0 Hit Points."),
   ] },
   { name: "Horn of Valhalla, Iron", tracks: [
-    track("Berserkers", minutes(60), "Check horn requirement for allegiance. Remove defeated summons."),
+    track("Berserkers", minutes(60), "Meet the requirement or they attack you; otherwise Friendly and obedient. Immune to Charmed and Frightened. Remove at 0 Hit Points."),
   ] },
   { name: "Horn of Valhalla, Silver", tracks: [
-    track("Berserkers", minutes(60), "Check horn requirement for allegiance. Remove defeated summons."),
+    track("Berserkers", minutes(60), "Two Friendly, obedient Berserkers; no requirement. Immune to Charmed and Frightened. Remove at 0 Hit Points."),
   ] },
   { name: "Horseshoes of a Zephyr", excluded: passive },
   { name: "Horseshoes of Speed", excluded: passive },
@@ -589,11 +625,11 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Instrument of the Bards, Anstruth Harp", spells: ["cure wounds", "fly", "ice storm", "invisibility", "levitate", "protection from evil and good", "wall of thorns"] },
   { name: "Instrument of the Bards, Canaith Mandolin",
-    spellModes: { "protection from energy": ["Lightning"] }, guidance: "Protection from Energy grants only Lightning resistance.",
+    spellModes: { "protection from energy": ["Lightning"] }, notes: { "protection from energy": "Lightning resistance only." },
     spells: ["cure wounds", "dispel magic", "fly", "invisibility", "levitate", "protection from energy", "protection from evil and good"] },
   { name: "Instrument of the Bards, Cli Lyre", spells: ["fly", "invisibility", "levitate", "protection from evil and good", "stone shape", "wall of fire", "wind wall"] },
   { name: "Instrument of the Bards, Doss Lute",
-    spellModes: { "protection from energy": ["Fire"] }, guidance: "Protection from Energy grants only Fire resistance.",
+    spellModes: { "protection from energy": ["Fire"] }, notes: { "protection from energy": "Fire resistance only." },
     spells: ["animal friendship", "fly", "invisibility", "levitate", "protection from energy", "protection from evil and good", "protection from poison"] },
   { name: "Instrument of the Bards, Fochlucan Bandore", spells: ["entangle", "faerie fire", "fly", "invisibility", "levitate", "protection from evil and good", "shillelagh", "speak with animals"] },
   { name: "Instrument of the Bards, Mac-Fuirmidh Cittern", spells: ["barkskin", "cure wounds", "fly", "fog cloud", "invisibility", "levitate", "protection from evil and good"] },
@@ -612,18 +648,18 @@ export const itemDecisions: ItemDecision[] = [
     track("Regeneration", minutes(60), "Restore 15 HP if above zero HP and restart while orbiting."),
   ] },
   { name: "Ioun Stone, Reserve", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves with the item's casting values. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Cast the stored spell at its stored slot level with the original caster's save DC, attack bonus and ability. You are otherwise the caster, including Concentration. Use that spell's preset. Skip instantaneous results."),
   ] },
   { name: "Ioun Stone, Strength", excluded: passive },
   { name: "Ioun Stone, Sustenance", excluded: passive },
   { name: "Iron", excluded: mundane },
   { name: "Iron Bands of Bilarro", tracks: [
-    track("Bound", manual, "Release by command or broken bands. Track failed attempts separately.", { conditions: conditions("restrained") }),
-    track("Failed escape", minutes(1440), "This creature automatically fails further attempts."),
+    track("Bound", manual, "Restrained until you release it or an action with DC 20 Strength (Athletics) breaks the bands.", { conditions: conditions("restrained") }),
+    track("Failed escape", minutes(1440), "This creature, captive or helper, automatically fails further attempts to break the bands."),
   ] },
   { name: "Iron Flask", tracks: [
     track("Captured", manual, "Record occupant until released. Prior prisoners have advantage against recapture."),
-    track("Service", minutes(60), "On release track obedience and exceptions."),
+    track("Service", minutes(60), "Obeys you for 1 hour. Without orders, or ordered into likely death or imprisonment, it only defends itself."),
     track("Prior capture", manual, "Remember advantage on future saves against this flask."),
   ] },
   { name: "Jacinth", excluded: passive },
@@ -637,7 +673,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Jeweled platinum ring", excluded: mundane },
   { name: "Keoghtom's Ointment", excluded: immediate },
   { name: "Lantern of Revealing", tracks: [
-    track("Revealing light", minutes(360), "Check fuel and range for revealing invisible creatures."),
+    track("Revealing light", minutes(360), "Bright Light 30 feet reveals Invisible creatures and objects. Lowering the hood leaves Dim Light 5 feet, which reveals nothing."),
   ] },
   { name: "Lapis Lazuli", excluded: passive },
   { name: "Linen (1 sq. yd.)", excluded: mundane },
@@ -652,7 +688,7 @@ export const itemDecisions: ItemDecision[] = [
   ], skipped: ["light"] },
   { name: "Mace of Smiting", excluded: passive },
   { name: "Mace of Terror", tracks: [
-    track("Terror", minutes(1), "Track forced retreat.", { conditions: conditions("frightened"), saves: repeat("wis", 15) }),
+    track("Terror", minutes(1), "Must move as far from you as it can, with no Opportunity Attacks; only Dash or escaping restraint as its action, or Dodge if it can't move.", { conditions: conditions("frightened"), saves: repeat("wis", 15) }),
   ] },
   { name: "Malachite", excluded: passive },
   { name: "Malice", tracks: [
@@ -668,10 +704,11 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Manual of Stone Golems", excluded: passive },
   { name: "Medallion of Thoughts", spells: ["detect thoughts"], dc: 13 },
   { name: "Midnight Tears", tracks: [
-    track("Latent poison", manual, "At midnight resolve DC 17 Constitution unless neutralized."),
+    track("Latent poison", manual, "At midnight resolve DC 17 Constitution. Any effect that ends the Poisoned condition before then neutralizes it."),
   ] },
   { name: "Mirror of Life Trapping", tracks: [
-    track("Trapped", manual, "Record cell until released or mirror breaks."),
+    track("Trapped", manual, "Held in a cell until freed, the mirror shatters or planar travel escapes it. A thirteenth capture frees one at random."),
+    track("Activated", manual, "Until the command word is repeated, a creature other than you seeing its reflection within 30 feet saves DC 15 Charisma (Advantage if it knows the mirror; Constructs succeed)."),
   ] },
   { name: "Moonstone", excluded: passive },
   { name: "Moss Agate", excluded: passive },
@@ -679,10 +716,10 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Nature's Mantle", excluded: passive },
   { name: "Necklace of Adaptation", excluded: passive },
   { name: "Necklace of Fireballs", spells: ["fireball"], dc: 15 },
-  { name: "Necklace of Prayer Beads", spells: ["bless", "cure wounds", "greater restoration", "guardian of faith", "shining smite", "wind walk"], guidance: "Use the selected bead and its casting time." },
+  { name: "Necklace of Prayer Beads", spells: ["bless", "cure wounds", "greater restoration", "guardian of faith", "shining smite", "wind walk"], guidance: "Cast the selected bead as a Bonus Action while wearing the necklace." },
   { name: "Necklace string of small pink pearls", excluded: mundane },
   { name: "Nolzur's Marvelous Pigments", tracks: [
-    track("Painting", minutes(10), "Check interruption while completing the painted area.", { concentration: true }),
+    track("Painting", minutes(10), "Losing Concentration or leaving the 20-foot cube before finishing erases the work and wastes the pot.", { concentration: true }),
   ] },
   { name: "Obsidian", excluded: passive },
   { name: "Obsidian statuette with gold fittings and inlay", excluded: mundane },
@@ -705,8 +742,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Orb of Dragonkind", tracks: [
     track("Control lost", manual, "On a failed DC 15 Charisma save, you cannot voluntarily end attunement. End the charm when attunement ends.", { conditions: conditions("charmed") }),
     track("Suggestion", minutes(480), "While you are charmed, the orb casts Suggestion on you (DC 18 Wisdom). End on completion, harm from the orb or its allies, or loss of the orb's concentration.", { concentration: true, conditions: conditions("charmed") }),
-    track("Call Dragons", manual, "Record responding dragons until arrival."),
-  ], spells: ["daylight", "death ward", "detect magic", "scrying"], dc: 18, sections: { "call dragons": ["Call Dragons"], "spells": ["daylight", "death ward", "detect magic", "scrying"] }, skipped: ["destroying an orb", "random properties"] },
+    track("Call Dragons", manual, "Nondeity chromatic dragons within 40 miles must come by the most direct route."),
+    track("Control", manual, "On a successful DC 15 Charisma save you control the orb until your attunement ends, allowing its spells and Call Dragons."),
+  ], spells: ["daylight", "death ward", "detect magic", "scrying"], dc: 18, sections: { "call dragons": ["Call Dragons"], "spells": ["daylight", "death ward", "detect magic", "scrying"] }, skipped: ["destroying an orb", "random properties"], noDc: ["daylight", "death ward", "detect magic"] },
   { name: "Orb of Time", excluded: passive },
   { name: "Ox", excluded: mundane },
   { name: "Painted gold war mask", excluded: mundane },
@@ -718,7 +756,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Pearl of Power", excluded: immediate },
   { name: "Pepper", excluded: mundane },
   { name: "Perfume of Bewitching", tracks: [
-    track("Perfume", minutes(60), "Check social advantage in range."),
+    track("Perfume", minutes(60), "Advantage on Deception and Persuasion checks to influence a creature within 5 feet of you."),
   ] },
   { name: "Periapt of Health", excluded: passive },
   { name: "Periapt of Proof against Poison", excluded: passive },
@@ -735,15 +773,21 @@ export const itemDecisions: ItemDecision[] = [
     track("Immunity", minutes(1440), "After successful save mark immunity to this particular effect."),
   ] },
   { name: "Pipes of the Sewers", tracks: [
-    track("Control", manual, "Keep playing each round. Check range at swarm turn start. Beyond 30 feet switch to immunity."),
+    track("Control", manual, "Keep playing each round. A successful DC 15 Wisdom save, or starting a turn beyond 30 feet of you, gives the swarm a day of immunity."),
     track("Immunity", minutes(1440), "After successful save mark immunity to this particular effect."),
   ] },
   { name: "Platinum", excluded: mundane },
   { name: "Platinum bracelet set with an emerald", excluded: mundane },
-  { name: "Pole of Angling", excluded: passive },
-  { name: "Pole of Collapsing", excluded: passive },
+  { name: "Pole of Angling", tracks: [
+    track("Fishing pole", manual, "Fishing pole until a Magic action reverts it."),
+  ] },
+  { name: "Pole of Collapsing", tracks: [
+    track("Collapsed", manual, "One-foot rod until a Magic action extends it as space permits."),
+  ] },
   { name: "Portable Hole", tracks: [
-    track("Air supply", manual, "Divide one hour by occupants. Start suffocation at expiry."),
+    track("Air supply", manual, "While folded, divide one hour of air among the breathing creatures inside. Start suffocation at expiry."),
+    track("Open hole", manual, "A 10-foot-deep hole until folded. Creatures can climb out."),
+    track("Folded confinement", manual, "Trapped inside until the hole is unfolded, even without needing air. An action and a DC 10 Strength (Athletics) check forces a way out."),
   ] },
   { name: "Pot of Awakening", tracks: [
     track("Awakening", minutes(43200), "Keep planted until awakening."),
@@ -761,7 +805,7 @@ export const itemDecisions: ItemDecision[] = [
     track("Climbing", minutes(60), "Climb at Speed with climbing advantage."),
   ] },
   { name: "Potion of Cloud Giant Strength", tracks: [
-    track("Giant Strength", minutes(60), "Use named giant score only if higher. Restore previous Strength at expiry."),
+    track("Giant Strength", minutes(60), "Strength 27 if higher than your own. Restore it at expiry."),
   ] },
   { name: "Potion of Cold Resistance", tracks: [
     track("Resistance", minutes(60), "Resist the named damage type."),
@@ -770,25 +814,25 @@ export const itemDecisions: ItemDecision[] = [
     track("Comprehension", minutes(60), "Apply Comprehend Languages."),
   ] },
   { name: "Potion of Diminution", tracks: [
-    track("Reduce", manual, "Roll 1d4 hours. Apply only the reduced size and damage adjustments."),
+    track("Reduce", manual, "Roll 1d4 hours. Reduced size and damage, and Disadvantage on Strength checks and saves."),
   ] },
   { name: "Potion of Fire Breath", tracks: [
     track("Fire breath", minutes(60), "End after three breaths. Resolve DC 13 Dexterity per use."),
   ] },
   { name: "Potion of Fire Giant Strength", tracks: [
-    track("Giant Strength", minutes(60), "Use named giant score only if higher. Restore previous Strength at expiry."),
+    track("Giant Strength", minutes(60), "Strength 25 if higher than your own. Restore it at expiry."),
   ] },
   { name: "Potion of Fire Resistance", tracks: [
     track("Resistance", minutes(60), "Resist the named damage type."),
   ] },
   { name: "Potion of Flying", tracks: [
-    track("Flight", minutes(60), "Allow hovering. Check landing at expiry."),
+    track("Flight", minutes(60), "Fly Speed equal to your Speed, with hover. At expiry you fall unless something else holds you aloft."),
   ] },
   { name: "Potion of Force Resistance", tracks: [
     track("Resistance", minutes(60), "Resist the named damage type."),
   ] },
   { name: "Potion of Frost Giant Strength", tracks: [
-    track("Giant Strength", minutes(60), "Use named giant score only if higher. Restore previous Strength at expiry."),
+    track("Giant Strength", minutes(60), "Strength 23 if higher than your own. Restore it at expiry."),
   ] },
   { name: "Potion of Gaseous Form", tracks: [
     track("Gaseous Form", minutes(60), "Track gaseous restrictions until dismissed."),
@@ -798,14 +842,14 @@ export const itemDecisions: ItemDecision[] = [
     track("Greater invisibility", minutes(60), "Keep through attacks and spells.", { conditions: conditions("invisible") }),
   ] },
   { name: "Potion of Growth", tracks: [
-    track("Enlarge", minutes(10), "Apply increased size and damage adjustments."),
+    track("Enlarge", minutes(10), "Increased size and damage, and Advantage on Strength checks and saves."),
   ] },
   { name: "Potion of Healing", excluded: immediate },
   { name: "Potion of Heroism", tracks: [
     track("Heroism", minutes(60), "Grant 10 temporary HP and Bless. Remove remaining temporary HP at expiry."),
   ] },
   { name: "Potion of Hill Giant Strength", tracks: [
-    track("Giant Strength", minutes(60), "Use named giant score only if higher. Restore previous Strength at expiry."),
+    track("Giant Strength", minutes(60), "Strength 21 if higher than your own. Restore it at expiry."),
   ] },
   { name: "Potion of Invisibility", tracks: [
     track("Invisibility", minutes(60), "End on attack roll, damage dealt or spellcasting.", { conditions: conditions("invisible") }),
@@ -842,10 +886,10 @@ export const itemDecisions: ItemDecision[] = [
     track("Speed", minutes(1), "Apply Haste bonuses and extra action. End cleanly without lethargy."),
   ] },
   { name: "Potion of Stone Giant Strength", tracks: [
-    track("Giant Strength", minutes(60), "Use named giant score only if higher. Restore previous Strength at expiry."),
+    track("Giant Strength", minutes(60), "Strength 23 if higher than your own. Restore it at expiry."),
   ] },
   { name: "Potion of Storm Giant Strength", tracks: [
-    track("Giant Strength", minutes(60), "Use named giant score only if higher. Restore previous Strength at expiry."),
+    track("Giant Strength", minutes(60), "Strength 29 if higher than your own. Restore it at expiry."),
   ] },
   { name: "Potion of Superior Healing", excluded: immediate },
   { name: "Potion of Supreme Healing", excluded: immediate },
@@ -861,31 +905,34 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Prosthetic Limb", excluded: passive },
   { name: "Purple Worm Poison", excluded: immediate },
   { name: "Quaal's Feather Token, Anchor", tracks: [
-    track("Anchor", minutes(1440), "Hold vessel in place."),
+    track("Anchor", minutes(1440), "The vessel can't be moved. Touching the token to it again ends the effect and the token disappears."),
   ] },
   { name: "Quaal's Feather Token, Bird", tracks: [
-    track("Bird", manual, "Track travel and required rest until departure."),
+    track("Bird", manual, "Roc statistics but cannot attack; obeys simple commands. Ends at its daily flight limit, 0 Hit Points or Magic action dismissal."),
   ] },
   { name: "Quaal's Feather Token, Fan", tracks: [
-    track("Fan", minutes(480), "Track wind or early dismissal."),
+    track("Fan", minutes(480), "One ship gains 5 miles per hour until expiry or Magic action dismissal."),
   ] },
   { name: "Quaal's Feather Token, Swan Boat", tracks: [
     track("Boat", minutes(1440), "Track vessel until dismissal."),
   ] },
   { name: "Quaal's Feather Token, Tree", excluded: immediate },
   { name: "Quaal's Feather Token, Whip", tracks: [
-    track("Whip", minutes(60), "Track attacks. End on dismissal, death or incapacitation."),
+    track("Whip", minutes(60), "Bonus Action attacks. A Magic action dismisses it. It ends if you die or are Incapacitated.", { endsWhen: ["sourceDead", "sourceIncapacitated"] }),
   ] },
-  { name: "Quarterstaff of the Acrobat", excluded: passive, skipped: ["acrobatic assist (quarterstaff and 10-foot pole forms only)", "attack deflection (quarterstaff form only)", "ranged weapon (quarterstaff form only)"] },
+  { name: "Quarterstaff of the Acrobat", tracks: [
+    track("Green light", manual, "Dim Light 10 feet until extinguished with a Bonus Action."),
+    track("Form", manual, "Bonus Action changes rod, pole or staff. Acrobatics Advantage in staff or pole form; deflection and throwing only as a staff."),
+  ], skipped: ["acrobatic assist (quarterstaff and 10-foot pole forms only)", "attack deflection (quarterstaff form only)", "ranged weapon (quarterstaff form only)"] },
   { name: "Quartz", excluded: passive },
   { name: "Quiver of Ehlonna", excluded: passive },
   { name: "Red Dragon Scale Mail", excluded: passive },
   { name: "Rhodochrosite", excluded: passive },
   { name: "Ring of Acid Resistance", excluded: passive },
-  { name: "Ring of Animal Influence", spells: ["animal friendship", "fear", "speak with animals"], dc: 13, guidance: "Fear affects Beasts only." },
+  { name: "Ring of Animal Influence", spells: ["animal friendship", "fear", "speak with animals"], dc: 13, notes: { fear: "Affects Beasts only." } },
   { name: "Ring of Cold Resistance", excluded: passive },
   { name: "Ring of Djinni Summoning", tracks: [
-    track("Djinni", minutes(60), "Remove on zero HP. Record resummoning delay.", { concentration: true }),
+    track("Djinni", minutes(60), "Remove at 0 Hit Points. If it dies the ring becomes nonmagical; otherwise record the resummoning delay.", { concentration: true }),
     track("Cooldown", minutes(1440), "Track time until next summons."),
   ] },
   { name: "Ring of Elemental Command (Air)", tracks: [
@@ -908,10 +955,11 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Ring of Invisibility", tracks: [
     track("Invisibility", manual, "End on ring removal or dismissal.", { conditions: conditions("invisible") }),
   ] },
-  { name: "Ring of Jumping", spells: ["jump"] },
+  { name: "Ring of Jumping", spells: ["jump"], notes: { jump: "Target yourself only." } },
   { name: "Ring of Lightning Resistance", excluded: passive },
   { name: "Ring of Mind Shielding", tracks: [
-    track("Soul", manual, "Record resident soul until departure."),
+    track("Soul", manual, "Only one soul at a time. It can speak telepathically with any wearer, who can't block it. It may depart for the afterlife."),
+    track("Imperceptible", manual, "Ring can't be perceived until a Magic action, removing it or your death.", { endsWhen: ["sourceDead"] }),
   ] },
   { name: "Ring of Necrotic Resistance", excluded: passive },
   { name: "Ring of Poison Resistance", excluded: passive },
@@ -923,10 +971,10 @@ export const itemDecisions: ItemDecision[] = [
     track("Regrowth", manual, "Roll 1d6 plus one days. Check that HP stays positive."),
   ] },
   { name: "Ring of Shooting Stars", tracks: [
-    track("Lightning Spheres", minutes(1), "Track each sphere until discharged.", { concentration: true }),
+    track("Lightning Spheres", minutes(1), "A sphere discharges at the first creature other than you within 5 feet without Total Cover: DC 15 Dexterity, half on success. 1 to 4 spheres created: 4d12, 5d4, 2d6 or 2d4 Lightning.", { concentration: true }),
   ], spells: ["dancing lights", "faerie fire", "light"], sections: { "faerie fire": ["faerie fire"], "lightning spheres": ["Lightning Spheres"] }, skipped: ["shooting stars"] },
   { name: "Ring of Spell Storing", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves with the item's casting values. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Cast the stored spell at its stored slot level with the original caster's save DC, attack bonus and ability. You are otherwise the caster, including Concentration. Use that spell's preset. Skip instantaneous results."),
   ] },
   { name: "Ring of Spell Turning", excluded: passive },
   { name: "Ring of Swimming", excluded: passive },
@@ -935,10 +983,11 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Ring of Three Wishes", spells: ["wish"] },
   { name: "Ring of Thunder Resistance", excluded: passive },
   { name: "Ring of Warmth", excluded: passive },
-  { name: "Ring of Water Walking", spells: ["water walk"], guidance: "Target the wearer only." },
+  { name: "Ring of Water Walking", spells: ["water walk"], guidance: "Target the wearer only.", narrowed: { "water walk": "You walk on liquids; a Bonus Action passes into or out of them. A fall goes through the surface. Lava still burns." } },
   { name: "Ring of X-ray Vision", tracks: [
-    track("Vision", minutes(1), "Check repeat use before long rest for DC 15 Constitution and exhaustion."),
+    track("Vision", minutes(1), "See through solid objects within 30 feet: up to 1 foot of stone, 1 inch of common metal or 3 feet of wood or dirt. Thicker material or a thin sheet of lead blocks it."),
     track("Repeat risk", manual, "Clear at long rest."),
+    track("Exhaustion", manual, "A failed DC 15 Constitution save on reusing the ring before a Long Rest gives 1 Exhaustion level."),
   ] },
   { name: "Rival Coin", tracks: [
     track("Heads", next("target", "end"), "Disadvantage on next attack after failed save. Remove when spent."),
@@ -948,7 +997,7 @@ export const itemDecisions: ItemDecision[] = [
     track("Daylight", minutes(1), "Daylight nearby.", { conditions: conditions("blinded"), saves: repeat("con", 15) }),
   ], sections: { "drawbacks": ["Light", "Daylight"] }, skipped: ["all-around vision", "special senses"] },
   { name: "Robe of Scintillating Colors", tracks: [
-    track("Dazzling hues", next("source", "end"), "Hinder attacks against wearer. Check observers separately."),
+    track("Dazzling hues", next("source", "end"), "Creatures that can see you attack you with Disadvantage. When activated, those in Bright Light that see you save DC 15 Wisdom or are Stunned."),
     track("Failed save", next("source", "end"), "End with robe display.", { conditions: conditions("stunned") }),
   ] },
   { name: "Robe of Stars", tracks: [
@@ -958,25 +1007,26 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Robe of Useful Items", excluded: passive },
   { name: "Rod of Absorption", excluded: passive },
   { name: "Rod of Alertness", tracks: [
-    track("Protective Aura", minutes(10), "Apply bonuses in range until rod is uprooted."),
+    track("Protective Aura", minutes(10), "In its 60-foot Bright Light, you and allies gain +1 AC and saves and sense Invisible creatures there. Ends if a Magic action pulls the rod out."),
   ], spells: ["detect evil and good", "detect magic", "detect poison and disease", "see invisibility"], sections: { "protective aura": ["Protective Aura"], "spells": ["detect evil and good", "detect magic", "detect poison and disease", "see invisibility"] }, skipped: ["alertness"] },
   { name: "Rod of Lordly Might", tracks: [
-    track("Buttons", manual, "Record chosen form until switched or reset."),
+    track("Buttons", manual, "Record the form until the button or another is pushed. The pole reverts above 4,000 pounds or without solid anchoring."),
     track("Paralyze", minutes(1), "On failed Constitution.", { conditions: conditions("paralyzed"), saves: repeat("con", 17) }),
     track("Terrify", minutes(1), "On failed Wisdom.", { conditions: conditions("frightened"), saves: repeat("wis", 17) }),
   ], sections: { "buttons": ["Buttons"], "buttons/button 1": ["Buttons"], "buttons/button 2": ["Buttons"], "buttons/button 3": ["Buttons"], "buttons/button 4": ["Buttons"], "buttons/button 5": ["Buttons"], "buttons/button 6": ["Buttons"], "paralyze": ["Paralyze"], "terrify": ["Terrify"] }, skipped: ["drain life"] },
   { name: "Rod of Resurrection", spells: ["heal", "resurrection"] },
   { name: "Rod of Rulership", tracks: [
-    track("Rule", minutes(480), "Track affected subjects. End individually on hostile treatment.", { conditions: conditions("charmed") }),
+    track("Rule", minutes(480), "Regards you as its trusted leader. Ends for a target harmed by you or your allies or ordered against its nature.", { conditions: conditions("charmed") }),
   ] },
   { name: "Rod of Security", tracks: [
-    track("Refuge", manual, "Divide 200 days by occupants. Track hourly healing and return."),
+    track("Refuge", manual, "Stay up to 200 days divided by the creatures present, rounded down. A Magic action returns everyone early. Track hourly healing."),
   ] },
   { name: "Rope of Climbing", tracks: [
-    track("Climb", manual, "Track movement each turn until destination or command."),
+    track("Climb", manual, "Moves 10 feet when first commanded and at the start of each of your later turns, until it arrives or you stop it."),
+    track("Knotted", manual, "50 feet long, with Advantage on checks to climb it, until you unknot it."),
   ] },
   { name: "Rope of Entanglement", tracks: [
-    track("Entangle", manual, "End on release, escape or destruction.", { conditions: conditions("restrained") }),
+    track("Entangle", manual, "Escape: action, DC 15 Strength (Athletics) or Dexterity (Acrobatics). Release by letting go or with a Bonus Action.", { conditions: conditions("restrained") }),
   ] },
   { name: "Rope of Mending", excluded: passive },
   { name: "Ruby", excluded: passive },
@@ -988,46 +1038,46 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Scarab of Protection", excluded: passive, skipped: ["defense", "preservation", "spell resistance"] },
   { name: "Scimitar of Speed", excluded: passive },
   { name: "Scroll of Protection (Aberrations)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Aberrations can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Beasts)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Beasts can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Celestials)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Celestials can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Constructs)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Constructs can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Dragons)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Dragons can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Elementals)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Elementals can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Fey)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Fey can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Fiends)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Fiends can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Giants)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Giants can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Humanoids)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Humanoids can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Monstrosities)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Monstrosities can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Oozes)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Oozes can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Plants)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Plants can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Protection (Undead)", tracks: [
-    track("Protection", minutes(5), "Bar named type. End on forced overlap by reader. Record individual DC 15 Charisma bypasses."),
+    track("Protection", minutes(5), "Undead can't enter or affect anything inside the 5-foot Emanation. Ends if your movement would put one inside. A creature within 5 feet can use a Magic action: a DC 15 Charisma save ignores the ward."),
   ] },
   { name: "Scroll of Titan Summoning (Animal Lord)", tracks: [
     track("Titan", manual, "Track hostile titan until zero HP."),
@@ -1050,17 +1100,17 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Scroll of Titan Summoning (Tarrasque)", tracks: [
     track("Titan", manual, "Track hostile titan until zero HP."),
   ] },
-  { name: "Sending Stones", spells: ["sending"] },
+  { name: "Sending Stones", spells: ["sending"], notes: { sending: "The target is the bearer of the paired stone. No bearer, no casting." } },
   { name: "Sentinel Shield", excluded: passive },
   { name: "Serpent Venom", excluded: immediate },
   { name: "Set of gold nesting dolls", excluded: mundane },
   { name: "Sheep", excluded: mundane },
   { name: "Shield of Expression", excluded: passive },
   { name: "Shield of Missile Attraction", tracks: [
-    track("Curse", manual, "Track redirected attacks until curse removal."),
+    track("Curse", manual, "Ranged weapon attacks aimed at creatures within 10 feet of you target you instead, even without the shield."),
   ], sections: { "curse": ["Curse"] } },
   { name: "Shield of the Cavalier", tracks: [
-    track("Protective Field", minutes(1), "Mark barrier and block transit.", { concentration: true }),
+    track("Protective Field", minutes(1), "Immobile 5-foot Emanation: the triggering attack or effect does nothing inside. Nothing passes in or out, and no damage crosses either way.", { concentration: true }),
     track("Forceful Bash", manual, "When knocked down clear on standing.", { conditions: conditions("prone") }),
   ], sections: { "forceful bash": ["Forceful Bash"], "protective field": ["Protective Field"] } },
   { name: "Silk", excluded: mundane },
@@ -1075,48 +1125,51 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Silver necklace with a gemstone pendant", excluded: mundane },
   { name: "Slippers of Spider Climbing", excluded: passive },
   { name: "Smoke Grenade", tracks: [
-    track("Smoke", minutes(1), "Mark cloud. Check wind dispersal."),
+    track("Smoke", minutes(1), "20-foot-radius Sphere is Heavily Obscured. A strong wind disperses it."),
   ] },
   { name: "Sovereign Glue", tracks: [
     track("Bond", minutes(1), "Track setting time before permanent adhesion."),
+    track("Set bond", manual, "Permanent once set. Only Universal Solvent, Oil of Etherealness or Wish breaks it."),
   ] },
   { name: "Spell Scroll (Cantrip)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Spell Scroll (Level 1)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 2)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 3)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 4)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 5)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 6)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 7)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 8)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spell Scroll (Level 9)", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 19. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 19 with +11 spell attacks. Skip instantaneous results."),
   ], skipped: ["copying a scroll into a spellbook"] },
   { name: "Spellguard Shield", excluded: passive },
   { name: "Sphere of Annihilation", tracks: [
-    track("Controlling the Sphere", next("source", "start"), "On successful check track control until next turn."),
+    track("Controlling the Sphere", next("source", "start"), "Control until the start of your next turn. Clear any other creature's control when this check succeeds."),
   ], sections: { "controlling the sphere": ["Controlling the Sphere"] }, skipped: ["sphere interactions"] },
   { name: "Spinel", excluded: passive },
   { name: "Spirit Board", spells: ["augury", "commune"] },
-  { name: "Staff of Adornment", excluded: passive },
+  { name: "Staff of Adornment", tracks: [
+    track("Floating objects", manual, "Up to three objects float until removed, or all fall when the staff leaves your possession."),
+  ] },
   { name: "Staff of Birdcalls", excluded: passive, skipped: ["regaining charges"] },
   { name: "Staff of Charming", spells: ["charm person", "command", "comprehend languages"], sections: { "cast spell": ["charm person", "command", "comprehend languages"] }, skipped: ["reflect enchantment", "regaining charges", "resist enchantment"] },
   { name: "Staff of Fire", spells: ["burning hands", "fireball", "wall of fire"], sections: { "spells": ["burning hands", "fireball", "wall of fire"] }, skipped: ["regaining charges"] },
@@ -1126,17 +1179,17 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Staff of Power", spells: ["cone of cold", "fireball", "globe of invulnerability", "hold monster", "levitate", "lightning bolt", "magic missile", "ray of enfeeblement", "wall of force"], sections: { "spells": ["cone of cold", "fireball", "globe of invulnerability", "hold monster", "levitate", "lightning bolt", "magic missile", "ray of enfeeblement", "wall of force"] }, skipped: ["regaining charges", "retributive strike"] },
   { name: "Staff of Striking", excluded: passive, skipped: ["regaining charges"] },
   { name: "Staff of Swarming Insects", tracks: [
-    track("Insect Cloud", minutes(10), "Heavy obscurement for others. Check dispersal."),
-  ], spells: ["giant insect", "insect plague"], sections: { "insect cloud": ["Insect Cloud"], "spells": ["giant insect", "insect plague"] }, skipped: ["regaining charges"] },
+    track("Insect Cloud", minutes(10), "30-foot Emanation is Heavily Obscured for others. A strong wind disperses it and ends the effect."),
+  ], spells: ["giant insect", "insect plague"], castLevel: 4, sections: { "insect cloud": ["Insect Cloud"], "spells": ["giant insect", "insect plague"] }, skipped: ["regaining charges"] },
   { name: "Staff of the Adder", tracks: [
-    track("Adder", minutes(1), "Allow snake attacks until reverted."),
+    track("Adder", minutes(1), "Snake head attacks while animate. AC 15, HP 20, immune to Poison and Psychic. At 0 HP the staff is destroyed. Reverting by Bonus Action restores its HP."),
   ] },
   { name: "Staff of the Magi", spells: ["arcane lock", "conjure elemental", "detect magic", "dispel magic", "enlarge/reduce", "fireball", "flaming sphere", "ice storm", "invisibility", "knock", "light", "lightning bolt", "mage hand", "passwall", "plane shift", "protection from evil and good", "telekinesis", "wall of fire", "web"], sections: { "spells": ["arcane lock", "conjure elemental", "detect magic", "dispel magic", "enlarge/reduce", "fireball", "flaming sphere", "ice storm", "invisibility", "knock", "light", "lightning bolt", "mage hand", "passwall", "plane shift", "protection from evil and good", "telekinesis", "wall of fire", "web"] }, skipped: ["regaining charges", "retributive strike", "spell absorption"] },
   { name: "Staff of the Python", tracks: [
-    track("Python", manual, "Track commands until recalled or destroyed."),
+    track("Python", manual, "Acts after you. Command it within 60 feet while not Incapacitated, otherwise it defends itself. A Bonus Action reverts it in place, restoring its Hit Points; 1 hour before reuse. At 0 Hit Points the staff is destroyed."),
   ] },
   { name: "Staff of the Woodlands", tracks: [
-    track("Tree Form", manual, "Record transformation until reversed."),
+    track("Tree Form", manual, "Touch the tree and take a Magic action to revert it. Creatures in the tree fall."),
   ], spells: ["animal friendship", "awaken", "barkskin", "locate animals or plants", "pass without trace", "speak with animals", "speak with plants", "wall of thorns"], sections: { "spells": ["animal friendship", "awaken", "barkskin", "locate animals or plants", "pass without trace", "speak with animals", "speak with plants", "wall of thorns"], "tree form": ["Tree Form"] }, skipped: ["regaining charges"] },
   { name: "Staff of Thunder and Lightning", tracks: [
     track("Thunder", next("source", "end"), "Apply only on failed DC 17 Constitution.", { conditions: conditions("stunned") }),
@@ -1154,7 +1207,7 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Stone of Good Luck", excluded: passive },
   { name: "Sun Blade", tracks: [
-    track("Sunlight", manual, "Record radius changes until extinguished."),
+    track("Sunlight", manual, "Sunlight: Bright and Dim Light 15 feet each. A Magic action changes both by 5 feet, within 10 to 30. A Bonus Action dismisses the blade."),
   ], sections: { "sunlight": ["Sunlight"] }, skipped: ["blade of radiance"] },
   { name: "Sword of Answering", excluded: passive },
   { name: "Sword of Kas", tracks: [
@@ -1162,9 +1215,13 @@ export const itemDecisions: ItemDecision[] = [
     track("Domination", manual, "On failure track sword control until demand is met.", { conditions: conditions("charmed") }),
     track("Blade of Defense", next("source", "start"), "Record transferred attack bonus as AC."),
   ], spells: ["call lightning", "divine word", "finger of death"], dc: 18, sections: { "bloodthirst": ["Bloodthirst"], "spells": ["call lightning", "divine word", "finger of death"], "spirit of kas": ["Blade of Defense"], "spirit of kas/blade of defense": ["Blade of Defense"] }, skipped: ["destroying the sword", "magic weapon", "personality", "random properties", "sentience", "spirit of kas/battle hunger", "spirit of kas/necrotic resistance"] },
-  { name: "Talisman of Pure Good", excluded: passive, skipped: ["holy symbol", "pure rebuke"] },
+  { name: "Talisman of Pure Good", tracks: [
+    track("Searing touch", manual, "A Fiend or Undead takes 8d6 Radiant on touching it and at the end of each of its turns holding or carrying it."),
+  ], skipped: ["holy symbol", "pure rebuke"] },
   { name: "Talisman of the Sphere", excluded: passive },
-  { name: "Talisman of Ultimate Evil", excluded: passive, skipped: ["holy symbol", "ultimate end"] },
+  { name: "Talisman of Ultimate Evil", tracks: [
+    track("Searing touch", manual, "A creature other than a Fiend or Undead takes 8d6 Necrotic on touching it and at the end of each of its turns holding or carrying it."),
+  ], skipped: ["holy symbol", "ultimate end"] },
   { name: "Talking Doll", excluded: passive },
   { name: "Tankard of Sobriety", excluded: passive },
   { name: "Tentacle Rod", tracks: [
@@ -1178,7 +1235,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Tome of Clear Thought", excluded: passive },
   { name: "Tome of Leadership and Influence", excluded: passive },
   { name: "Tome of the Stilled Tongue", tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves with the item's casting values. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Cast a spell you wrote in the tome as a Bonus Action, without a slot or Verbal or Somatic components, using your own casting values. Use that spell's preset. Skip instantaneous results."),
   ] },
   { name: "Tome of Understanding", excluded: passive },
   { name: "Topaz", excluded: passive },
@@ -1186,19 +1243,21 @@ export const itemDecisions: ItemDecision[] = [
     track("Torpor", manual, "Roll 4d6 hours and halve Speed.", { conditions: conditions("poisoned") }),
   ] },
   { name: "Tourmaline", excluded: passive },
-  { name: "Trident of Fish Command", spells: ["dominate beast"], dc: 15, guidance: "Choose a Beast with a Swim Speed." },
+  { name: "Trident of Fish Command", spells: ["dominate beast"], dc: 15, notes: { "dominate beast": "Only a Beast with a Swim Speed." } },
   { name: "Truth Serum", tracks: [
     track("Truth", minutes(60), "Prevent deliberate lies.", { conditions: conditions("poisoned") }),
   ] },
   { name: "Turquoise", excluded: passive },
   { name: "Universal Solvent", excluded: immediate },
-  { name: "Veteran's Cane", excluded: immediate },
+  { name: "Veteran's Cane", tracks: [
+    track("Longsword form", manual, "Longsword until a Bonus Action, while holding it, turns it back into a cane."),
+  ] },
   { name: "Wand of Binding", spells: ["hold monster", "hold person"], dc: 17, sections: { "spells": ["hold monster", "hold person"] }, skipped: ["regaining charges"] },
   { name: "Wand of Conducting", tracks: [
     track("Music", manual, "End when waving stops."),
   ], skipped: ["regaining charges"] },
   { name: "Wand of Enemy Detection", tracks: [
-    track("Detection", minutes(1), "Track nearest hostile direction while held."),
+    track("Detection", minutes(1), "Direction, not distance, of the nearest Hostile creature within 60 feet, even Invisible, ethereal, disguised or hidden. Ends if you stop holding the wand."),
   ], skipped: ["regaining charges"] },
   { name: "Wand of Fear", spellModes: { command: ["Flee", "Grovel"] },
     guidance: "Use Flee or Grovel for Command and a 60-foot cone for Fear.",
@@ -1208,7 +1267,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Wand of Magic Detection", spells: ["detect magic"] },
   { name: "Wand of Magic Missiles", spells: ["magic missile"], skipped: ["regaining charges"] },
   { name: "Wand of Orcus", tracks: [
-    track("Call Undead", manual, "Track servants until destroyed or next dawn. Check Orcus exception."),
+    track("Call Undead", manual, "Skeletons and Zombies until destroyed or the next dawn. Orcus may call any Undead, which stay until dismissed."),
   ], spells: ["animate dead", "blight", "circle of death", "finger of death", "power word kill", "speak with dead"], dc: 18, sections: { "call undead": ["Call Undead"], "spells": ["animate dead", "blight", "circle of death", "finger of death", "power word kill", "speak with dead"] }, skipped: ["destroying the wand", "magic weapon", "personality", "protection", "random properties", "sentience"] },
   { name: "Wand of Paralysis", tracks: [
     track("Paralysis", minutes(1), "Only after failed DC 15 Constitution.", { conditions: conditions("paralyzed"), saves: repeat("con", 15) }),
@@ -1221,16 +1280,16 @@ export const itemDecisions: ItemDecision[] = [
     track("Stun", next("source", "start"), "Affect wielder.", { conditions: conditions("stunned") }),
     track("Rain", minutes(1), "Light obscurement."),
     track("Butterflies", minutes(10), "Heavy obscurement."),
-    track("Enlarge", minutes(1), "Closest eligible target or wielder. Increase size as a spell effect."),
-    track("Creature", minutes(60), "Remove at zero HP."),
+    track("Enlarge", minutes(1), "Enlarge the creature nearest the point. If it isn't you and can't be affected, you are enlarged instead."),
+    track("Creature", minutes(60), "Not under your control. d4: 1 Rhinoceros, 2 Elephant, 3-4 Rat. Remove at 0 Hit Points."),
     track("Grass", minutes(1), "Track overgrowth."),
     track("Shrink", minutes(1), "Reduce wielder only."),
     track("Leaves", minutes(1440), "End if picked."),
     track("Flash", minutes(1), "Apply to failed savers in burst.", { conditions: conditions("blinded"), saves: repeat("con", 15) }),
     track("Turning to stone", manual, "On repeat failure replace restraint with petrification.", { conditions: conditions("restrained"), saves: repeat("con", 15, { onFailure: "manual" }) }),
-    track("Stone", manual, "After second failure only. End on restorative magic.", { conditions: conditions("petrified") }),
-  ], spells: ["darkness", "faerie fire", "fireball", "gust of wind", "invisibility", "lightning bolt", "polymorph", "slow", "stinking cloud"], dc: 15, guidance: "Use rolled targets and forms, including self for invisibility.", skipped: ["regaining charges"] },
-  { name: "Wave", spells: ["dominate beast", "globe of invulnerability"], dc: 20, guidance: "Aquatic beasts only for domination. Globe is level nine.", sections: { "aquatic command": ["dominate beast"], "globe of invulnerability": ["globe of invulnerability"] }, skipped: ["combat ready", "destroying wave", "personality", "sentience", "underwater adaptation"] },
+    track("Stone", manual, "Petrified until Greater Restoration or similar magic frees it.", { conditions: conditions("petrified") }),
+  ], spells: ["darkness", "faerie fire", "fireball", "gust of wind", "invisibility", "lightning bolt", "polymorph", "slow", "stinking cloud"], dc: 15, notes: { "gust of wind": "The line runs from you to the chosen point, up to 120 feet.", invisibility: "Only you can be targeted.", polymorph: "Target the creature closest to the point. d4: 1 Black Bear, 2 Giant Wasp, 3-4 Frog." }, skipped: ["regaining charges"] },
+  { name: "Wave", spells: ["dominate beast", "globe of invulnerability"], dc: 20, castLevel: 9, notes: { "dominate beast": "Only a Beast with a Swim Speed.", "globe of invulnerability": "Cast at level 9: blocks spells of level 8 and lower." }, noDc: ["globe of invulnerability"], sections: { "aquatic command": ["dominate beast"], "globe of invulnerability": ["globe of invulnerability"] }, skipped: ["combat ready", "destroying wave", "personality", "sentience", "underwater adaptation"] },
   { name: "Well of Many Worlds", tracks: [
     track("Portal", manual, "Track connection until folded. Roll reuse delay."),
   ] },
@@ -1245,6 +1304,7 @@ export const itemDecisions: ItemDecision[] = [
   ], spells: ["gust of wind"], dc: 13 },
   { name: "Winged Boots", tracks: [
     track("Flight", minutes(60), "Fly 30 feet. Descend at expiry."),
+    track("Descent", manual, "If airborne when flight ends, descend 30 feet each round until you land."),
   ] },
   { name: "Wings of Flying", tracks: [
     track("Flight", minutes(60), "Fly 60 feet. Check fall on dismissal or expiry."),
@@ -1289,18 +1349,18 @@ export const itemDecisions: ItemDecision[] = [
     track("Curse", manual, "Track vulnerabilities to the other two physical types until curse removal."),
   ], sections: { "curse": ["Curse"] } },
   { name: "Berserker Axe", origin: "magicvariant", bases: basesForBerserkerAxe, tracks: [
-    track("Curse", manual, "Disadvantage with other weapons. Check DC 15 Wisdom when damaged."),
-    track("Berserk", manual, "Attack nearest perceived creature. End at turn start if none perceived within 60 feet."),
+    track("Curse", manual, "Disadvantage with other weapons. While the axe is in your possession, damage from another creature calls for DC 15 Wisdom or you go berserk."),
+    track("Berserk", manual, "Each turn move to the nearest creature you see or hear (random on ties) and take the Attack action, or end your turn after using your movement. Ends at turn start with none within 60 feet."),
   ], sections: { "curse": ["Curse"] } },
   { name: "Cast-Off Armor", origin: "magicvariant", bases: basesFor1Armor, excluded: passive },
   { name: "Dancing Sword", origin: "magicvariant", bases: basesForDancingSword, tracks: [
     track("Dancing", manual, "Count four attacks. End on grasp or beyond 30 feet."),
   ] },
   { name: "Defender", origin: "magicvariant", bases: basesForDefender, tracks: [
-    track("Defense", next("source", "start"), "Shift up to three attack bonus points into AC while held."),
+    track("Defense", next("source", "start"), "On your first attack with this weapon on your turn, move 0 to 3 of the bonus from both attack and damage rolls to AC while you hold it."),
   ] },
   { name: "Demon Armor", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Curse", manual, "Track curse until lifted."),
+    track("Curse", manual, "Can't doff it until Remove Curse or similar. While worn, Disadvantage on attacks against demons and on saves against their spells and special abilities."),
   ], sections: { "curse": ["Curse"] } },
   { name: "Dragon Slayer", origin: "magicvariant", bases: basesForDragonSlayer, excluded: passive },
   { name: "Dwarven Plate", origin: "magicvariant", bases: basesForDwarvenPlate, excluded: passive },
@@ -1311,62 +1371,62 @@ export const itemDecisions: ItemDecision[] = [
     track("Energy Ladder", minutes(1), "Mark climbing route."),
   ], sections: { "arrow of restraint": ["Arrow of Restraint"], "energy ladder": ["Energy Ladder"] }, skipped: ["arrow of transport"] },
   { name: "Enspelled Armor (Cantrip)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 1)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 2)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 3)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 4)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 5)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 6)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 7)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Armor (Level 8)", origin: "magicvariant", bases: basesFor1Armor, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Cantrip)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 1)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 2)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 13 with +5 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 3)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 4)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 15 with +7 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 5)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 6)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 17 with +9 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 7)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Enspelled Weapon (Level 8)", origin: "magicvariant", bases: basesForDragonSlayer, tracks: [
-    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18. Skip instantaneous results."),
+    track("Stored or chosen spell", manual, "Select the actual spell and level. Use its preset for timing, concentration and saves at DC 18 with +10 spell attacks. Skip instantaneous results."),
   ] },
   { name: "Executioner's Axe", origin: "magicvariant", bases: basesForExecutionersAxe, excluded: immediate },
   { name: "Flame Tongue", origin: "magicvariant", bases: basesForDefender, tracks: [
-    track("Ignition", manual, "End on command, dropping or stowing."),
+    track("Ignition", manual, "2d6 extra Fire damage on a hit; Bright Light 40 feet and Dim 40 more. Ends by command, or if you drop, stow or sheathe it."),
   ] },
   { name: "Frost Brand", origin: "magicvariant", bases: basesForFrostBrand, tracks: [
     track("Extinguish", minutes(60), "Block another use of flame suppression."),
@@ -1384,11 +1444,12 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Moon-Touched Sword", origin: "magicvariant", bases: basesForDancingSword, excluded: passive },
   { name: "Moonblade", origin: "magicvariant", bases: basesForDancingSword, tracks: [
     track("Rejection", minutes(1440), "Disadvantage on tests until curse removed."),
-    track("Blindness", minutes(1), "Only if this property was rolled.", { conditions: conditions("blinded"), saves: repeat("con", 15) }),
+    track("Blindness", minutes(1), "Only if this property was rolled. Other creatures within 30 feet without Total Cover save; you are not affected.", { conditions: conditions("blinded"), saves: repeat("con", 15) }),
+    track("Shadow", manual, "Rune 100: one controlled Neutral Fey Shadow that creates no shadows. Remove at 0 Hit Points or dismiss with a Magic action."),
   ], skipped: ["minor property", "personality", "sentience"] },
   { name: "Nine Lives Stealer", origin: "magicvariant", bases: basesForDragonSlayer, excluded: immediate, skipped: ["life stealing"] },
   { name: "Oathbow", origin: "magicvariant", bases: basesForEnergyBow, tracks: [
-    track("Sworn enemy", manual, "Mark one enemy until death or seventh dawn. Penalize other weapons."),
+    track("Sworn enemy", manual, "Against the marked foe: Advantage, no Half or Three-Quarters Cover or long range Disadvantage, and 3d6 extra Piercing. Other weapons have Disadvantage until it dies or the seventh dawn."),
     track("New oath blocked", manual, "After enemy death wait for next dawn."),
   ] },
   { name: "Plate Armor of Etherealness (*)", origin: "magicvariant", bases: basesForDwarvenPlate, tracks: [
@@ -1397,9 +1458,11 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Silvered Weapon", origin: "magicvariant", bases: basesForDragonSlayer, excluded: passive },
   { name: "Smoldering Armor", origin: "magicvariant", bases: basesFor1Armor, excluded: passive },
   { name: "Sword of Life Stealing", origin: "magicvariant", bases: basesForFrostBrand, excluded: immediate },
-  { name: "Sword of Sharpness", origin: "magicvariant", bases: basesForSwordofSharpness, excluded: immediate },
+  { name: "Sword of Sharpness", origin: "magicvariant", bases: basesForSwordofSharpness, tracks: [
+    track("Exhaustion", manual, "A 20 on an attack against a creature gives it 1 Exhaustion level."),
+  ] },
   { name: "Sword of Vengeance", origin: "magicvariant", bases: basesForFrostBrand, tracks: [
-    track("Curse", manual, "Track curse and check Wisdom on damage."),
+    track("Curse", manual, "Cursed, you keep it on you. While attuned, Disadvantage with other weapons. Only while carrying it, damage from another creature in combat calls for DC 15 Wisdom; on a failure apply Vengeance. Break the curse normally or with Banishment on the sword."),
     track("Vengeance", manual, "Attack offender until either drops or melee reach becomes impossible."),
   ], sections: { "curse": ["Curse"] } },
   { name: "Sword of Wounding", origin: "magicvariant", bases: basesForFrostBrand, tracks: [
@@ -1429,7 +1492,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Chain Mail", origin: "baseitem", source: "XPHB", excluded: passive },
   { name: "Chain Shirt", origin: "baseitem", source: "XPHB", excluded: passive },
   { name: "Club", origin: "baseitem", source: "XPHB", excluded: passive },
-  { name: "Cobbler's Tools", origin: "baseitem", source: "XPHB", excluded: passive, skipped: ["ability:", "craft:", "utilize:"] },
+  { name: "Cobbler's Tools", origin: "baseitem", source: "XPHB", tracks: [
+    track("Modified footwear", manual, "Wearer has Advantage on their next Dexterity (Acrobatics) check. Then clear."),
+  ], sections: { "utilize:": ["Modified footwear"] }, skipped: ["ability:", "craft:"] },
   { name: "Cook's Utensils", origin: "baseitem", source: "XPHB", excluded: passive, skipped: ["ability:", "craft:", "utilize:"] },
   { name: "Crystal", origin: "baseitem", source: "XPHB", excluded: passive },
   { name: "Dagger", origin: "baseitem", source: "XPHB", excluded: passive },
@@ -1497,7 +1562,9 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Splint Armor", origin: "baseitem", source: "XPHB", excluded: passive },
   { name: "Staff", origin: "baseitem", source: "XPHB", excluded: passive },
   { name: "Studded Leather Armor", origin: "baseitem", source: "XPHB", excluded: passive },
-  { name: "Tinker's Tools", origin: "baseitem", source: "XPHB", excluded: passive, skipped: ["ability:", "craft:", "utilize:"] },
+  { name: "Tinker's Tools", origin: "baseitem", source: "XPHB", tracks: [
+    track("Scrap item", minutes(1), "Tiny item of scrap falls apart at expiry."),
+  ], sections: { "utilize:": ["Scrap item"] }, skipped: ["ability:", "craft:"] },
   { name: "Trident", origin: "baseitem", source: "XPHB", excluded: passive },
   { name: "Viol", origin: "baseitem", source: "XPHB", excluded: passive, skipped: ["ability:", "utilize:"] },
   { name: "Wand", origin: "baseitem", source: "XPHB", excluded: passive },
@@ -1565,12 +1632,12 @@ export const itemDecisions: ItemDecision[] = [
   ] },
   { name: "Backpack", source: "XPHB", excluded: passive },
   { name: "Ball Bearings", source: "XPHB", tracks: [
-    track("Hazard", manual, "Mark square until recovered."),
+    track("Hazard", manual, "A creature entering the 10-foot square for the first time on a turn saves DC 10 Dexterity or falls Prone. Recovery takes 10 minutes."),
     track("Fall", manual, "Failed Dexterity. End on standing.", { conditions: conditions("prone") }),
   ] },
   { name: "Barrel", source: "XPHB", excluded: passive },
   { name: "Basic Poison", source: "XPHB", tracks: [
-    track("Coating", minutes(1), "Consume when poison damage dealt."),
+    track("Coating", minutes(1), "One weapon or up to three pieces of ammunition. Adds 1d4 Poison to Piercing or Slashing damage, then is consumed."),
   ] },
   { name: "Basket", source: "XPHB", excluded: passive },
   { name: "Bedroll", source: "XPHB", excluded: passive },
@@ -1583,7 +1650,7 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Bullseye Lantern", source: "XPHB", excluded: passive },
   { name: "Burglar's Pack", source: "XPHB", excluded: passive },
   { name: "Caltrops", source: "XPHB", tracks: [
-    track("Hazard", manual, "Mark square until recovered."),
+    track("Hazard", manual, "First entry on a turn into the 5-foot square: DC 15 Dexterity or 1 Piercing and Speed 0. Recovery takes 10 minutes."),
     track("Stopped", next("target", "start"), "Speed zero after failed save."),
   ] },
   { name: "Camel", source: "XPHB", excluded: mundane },
@@ -1593,13 +1660,15 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Carriage", source: "XPHB", excluded: mundane },
   { name: "Cart", source: "XPHB", excluded: mundane },
   { name: "Chain", source: "XPHB", tracks: [
-    track("Bound legs", manual, "Remove on escape or breakage.", { conditions: conditions("restrained") }),
-    track("Other binding", manual, "Record bound limbs and escape check."),
+    track("Bound legs", manual, "Escape: action, DC 18 Dexterity (Acrobatics). Burst: action, DC 20 Strength (Athletics).", { conditions: conditions("restrained") }),
+    track("Other binding", manual, "Record bound limbs. Escape: action, DC 18 Dexterity (Acrobatics). Burst: action, DC 20 Strength (Athletics)."),
   ] },
   { name: "Chariot", source: "XPHB", excluded: mundane },
   { name: "Cheese (wedge)", source: "XPHB", excluded: mundane },
   { name: "Chest", source: "XPHB", excluded: passive },
-  { name: "Climber's Kit", source: "XPHB", excluded: passive },
+  { name: "Climber's Kit", source: "XPHB", tracks: [
+    track("Anchor", manual, "Can't fall or move more than 25 feet from the anchor. A Bonus Action undoes it."),
+  ] },
   { name: "Common Wine (bottle)", source: "XPHB", excluded: mundane },
   { name: "Component Pouch", source: "XPHB", excluded: passive },
   { name: "Costume", source: "XPHB", excluded: passive },
@@ -1627,15 +1696,21 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Healer's Kit", source: "XPHB", excluded: passive },
   { name: "Herbalism Kit", source: "XPHB", excluded: passive, skipped: ["ability:", "craft:", "utilize:"] },
   { name: "Holy Water", source: "XPHB", excluded: immediate },
-  { name: "Hooded Lantern", source: "XPHB", excluded: passive },
+  { name: "Hooded Lantern", source: "XPHB", tracks: [
+    track("Hood raised", manual, "Bright Light 30 feet and Dim Light 30 more. A Bonus Action lowers the hood."),
+    track("Hood lowered", manual, "Dim Light 5 feet. A Bonus Action raises the hood."),
+  ] },
   { name: "Hunting Trap", source: "XPHB", tracks: [
-    track("Tether", manual, "Limit movement until freed. Deal piercing damage on failed escape."),
-    track("Stopped", next("target", "start"), "Prevent movement after trigger."),
+    track("Tether", manual, "Movement limited by the chain, typically 3 feet. Action DC 13 Strength (Athletics) by the victim or a creature in reach; each failure deals 1 Piercing."),
+    track("Stopped", next("target", "start"), "Only after a failed DC 13 Dexterity save. Speed 0 until the start of its next turn, then apply Tether if still trapped."),
+    track("Set trap", manual, "Armed until stepped on: DC 13 Dexterity or 1d4 Piercing and Speed 0."),
   ] },
   { name: "Ink", source: "XPHB", excluded: passive },
   { name: "Ink Pen", source: "XPHB", excluded: passive },
   { name: "Iron Pot", source: "XPHB", excluded: passive },
-  { name: "Iron Spike", source: "XPHB", excluded: passive },
+  { name: "Iron Spike", source: "XPHB", tracks: [
+    track("Jammed door", manual, "The spike holds the door shut until removed."),
+  ] },
   { name: "Iron Spikes", source: "XPHB", excluded: passive },
   { name: "Jug", source: "XPHB", excluded: passive },
   { name: "Keelboat", source: "XPHB", excluded: mundane },
@@ -1645,8 +1720,8 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Longship", source: "XPHB", excluded: mundane },
   { name: "Magnifying Glass", source: "XPHB", excluded: passive },
   { name: "Manacles", source: "XPHB", tracks: [
-    track("Bound", manual, "Disadvantage on attacks until freed."),
-    track("Anchored", manual, "Disadvantage on attacks. End restraint on detachment.", { conditions: conditions("restrained") }),
+    track("Bound", manual, "Disadvantage on attacks. Escape: action DC 20 Sleight of Hand, or burst DC 25 Athletics. The key unlocks them; Thieves' Tools DC 15 Sleight of Hand picks them."),
+    track("Anchored", manual, "Disadvantage on attacks. Escape: action DC 20 Sleight of Hand, or burst DC 25 Athletics. The key unlocks them; Thieves' Tools DC 15 Sleight of Hand picks them.", { conditions: conditions("restrained") }),
   ] },
   { name: "Map", source: "XPHB", excluded: passive },
   { name: "Map or Scroll Case", source: "XPHB", excluded: passive },
@@ -1656,17 +1731,18 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Mule", source: "XPHB", excluded: mundane },
   { name: "Navigator's Tools", source: "XPHB", excluded: passive, skipped: ["ability:", "utilize:"] },
   { name: "Net", source: "XPHB", tracks: [
-    track("Caught", manual, "Remove after escape or net destruction.", { conditions: conditions("restrained") }),
+    track("Caught", manual, "Action by the target or a creature within 5 feet: DC 10 Strength (Athletics). Destroying the Net (AC 10, 5 HP) also frees it.", { conditions: conditions("restrained") }),
   ] },
   { name: "Oil", source: "XPHB", tracks: [
-    track("Dousing a Creature or an Object", minutes(1), "Apply extra damage when ignited."),
-    track("Dousing a Space", { kind: "rounds", count: 2, anchor: "source", boundary: "end" }, "Start at ignition. Damage on entry or turn end once per turn."),
-    track("Fuel", minutes(360), "Track remaining lamp fuel."),
+    track("Dousing a Creature or an Object", minutes(1), "If it takes Fire damage before the oil dries, it takes 5 extra Fire damage."),
+    track("Dousing a Space", { kind: "rounds", count: 2, anchor: "source", boundary: "end" }, "Starts at ignition. 5 Fire damage on entering or ending a turn there, once per turn."),
+    track("Fuel", minutes(360), "Six hours of burn time in total. On extinguishing, record the time left and resume it when relit."),
+    track("Oiled space", manual, "Unlit 5-foot square. On ignition apply Dousing a Space."),
   ], sections: { "dousing a creature or an object": ["Dousing a Creature or an Object"], "dousing a space": ["Dousing a Space"], "fuel": ["Fuel"] } },
   { name: "Paper", source: "XPHB", excluded: passive },
   { name: "Parchment", source: "XPHB", excluded: passive },
   { name: "Perfume", source: "XPHB", tracks: [
-    track("Scent", minutes(60), "Check social advantage."),
+    track("Scent", minutes(60), "Advantage only on Persuasion checks to influence an Indifferent Humanoid within 5 feet of you."),
   ] },
   { name: "Playing Cards", source: "XPHB", excluded: passive, skipped: ["ability:", "utilize:"] },
   { name: "Poisoner's Kit", source: "XPHB", excluded: passive, skipped: ["ability:", "craft:", "utilize:"] },
@@ -1683,8 +1759,8 @@ export const itemDecisions: ItemDecision[] = [
   { name: "Riding Saddle", source: "XPHB", excluded: passive },
   { name: "Robe", source: "XPHB", excluded: passive },
   { name: "Rope", source: "XPHB", tracks: [
-    track("Bound legs", manual, "Remove on escape or breakage.", { conditions: conditions("restrained") }),
-    track("Other binding", manual, "Record bound limbs and escape check."),
+    track("Bound legs", manual, "Escape: action, DC 15 Dexterity (Acrobatics). Burst: DC 20 Strength (Athletics).", { conditions: conditions("restrained") }),
+    track("Other binding", manual, "Record bound limbs. Escape: action, DC 15 Dexterity (Acrobatics). Burst: DC 20 Strength (Athletics)."),
   ] },
   { name: "Rowboat", source: "XPHB", excluded: mundane },
   { name: "Sack", source: "XPHB", excluded: passive },

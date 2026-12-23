@@ -75,7 +75,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  playlistModule.stopPlaylist();
+  playlistModule.reset();
   ambienceModule.reset();
   sfxModule.reset();
   resetFakeHowls();
@@ -105,7 +105,10 @@ test("Asking for a track of the playlist that is playing switches to that track.
   server.use(serveCollection("playlist", 3, [fileDto(1), fileDto(2)]));
   await settle(ensurePlaylistPlaying(3));
 
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   await expect(settle(ensurePlaylistPlaying(3, 1))).resolves.toEqual({ ok: true });
+  // The replaced track fades out before it is released.
+  await vi.advanceTimersByTimeAsync(2500);
 
   expect(sounding()).toEqual(sources(2));
   expect(liveHowls()).toHaveLength(1);
@@ -115,7 +118,7 @@ test("Asking for a track of the playlist that is playing switches to that track.
 test("A playlist edited since it was cached plays its new tracks.", async () => {
   server.use(serveCollection("playlist", 3, [fileDto(1), fileDto(2)]));
   await settle(ensurePlaylistPlaying(3));
-  playlistModule.stopPlaylist();
+  playlistModule.reset();
 
   server.use(serveCollection("playlist", 3, [fileDto(1), fileDto(5)]));
   await queryClient.invalidateQueries({ queryKey: collectionKeys.collection("playlist", 3) });

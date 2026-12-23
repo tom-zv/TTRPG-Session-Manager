@@ -1,18 +1,27 @@
 import { expect, test } from "vitest";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
-const weapon = { source: "XPHB", weaponCategory: "martial", mastery: ["Topple|XPHB"] };
+const weapon = { source: "XPHB", type: "M|XPHB", weaponCategory: "martial", mastery: ["Topple|XPHB"] };
 const items = { baseitem: [
-  ...["Musket", "Pistol", "Handaxe", "Longbow", "Maul"].map(name => ({ ...weapon, name })),
+  ...["Handaxe", "Javelin", "Maul"].map(name => ({ ...weapon, name })),
+  ...["Musket", "Pistol", "Longbow"].map(name => ({ ...weapon, name, type: "R|XPHB" })),
   ...["Quarterstaff", "Wooden Staff", "Staff"].map(name => ({ ...weapon, name, weaponCategory: "simple" })),
   { ...weapon, name: "Magic Axe", rarity: "rare" }, { ...weapon, name: "Old Axe", source: "PHB" },
   { ...weapon, name: "No mastery", mastery: [] }, { ...weapon, name: "Other", weaponCategory: "other" },
 ] };
 const kinds = masteryKinds(items);
+const melee = masteryKinds(items, true);
+
+test("Barbarian and the WoW Shaman are offered melee kinds, thrown ones included; every other owner keeps the ranged ones", () => {
+  expect(melee.map(kind => kind.value)).toEqual(["weapon:handaxe", "weapon:javelin", "weapon:maul", "weapon:quarterstaff"]);
+  const offered = (key: string) => masteryAwards(key, { itemMasteriesProgression: { 1: 2 } }, kinds, melee).choices.map(choice => choice.values);
+  for (const key of ["class:barbarian|xphb", "class:shaman|wow"]) expect(offered(key)).toEqual([melee]);
+  for (const key of ["class:fighter|xphb", "class:rogue|xphb", "class:warrior|wow"]) expect(offered(key)).toEqual([kinds]);
+});
 
 test("every resolved class gets the same kinds and only increases to its printed totals", () => {
   expect(kinds.map(kind => kind.value)).toEqual([
-    "weapon:handaxe", "weapon:longbow", "weapon:maul", "weapon:musket", "weapon:pistol", "weapon:quarterstaff",
+    "weapon:handaxe", "weapon:javelin", "weapon:longbow", "weapon:maul", "weapon:musket", "weapon:pistol", "weapon:quarterstaff",
   ]);
   const fighter = { 1: 3, 4: 4, 10: 5, 16: 6 };
   const barbarian = { 1: 2, 4: 3, 10: 4 };
@@ -34,7 +43,7 @@ test("every resolved class gets the same kinds and only increases to its printed
 
 test("missing fields grant nothing and malformed or impossible progressions never grant partial awards", () => {
   expect(masteryAwards("class:monk|xphb", {}, kinds)).toEqual({ choices: [] });
-  for (const progression of [{ 1: 2, 4: 1 }, { 1: 1, 21: 2 }, { 1: 2.5 }, { 1: "2" }, [1], {}, { 1: 7 }]) {
+  for (const progression of [{ 1: 2, 4: 1 }, { 1: 1, 21: 2 }, { 1: 2.5 }, { 1: "2" }, [1], {}, { 1: 8 }]) {
     expect(masteryAwards("class:test|x", { itemMasteriesProgression: progression }, kinds))
       .toEqual({ choices: [], diagnostic: expect.any(String) });
   }

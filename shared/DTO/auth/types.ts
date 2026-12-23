@@ -5,6 +5,12 @@ export interface LoginDTO {
   password: string;
 }
 
+/** PUT /api/auth/password. Surrounding spaces are dropped, as at sign-in and registration. */
+export interface ChangePasswordDTO {
+  currentPassword: string;
+  newPassword: string;
+}
+
 export interface sessionDTO{
   token: string;
   createdAt: string;

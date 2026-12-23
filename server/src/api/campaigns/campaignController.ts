@@ -11,7 +11,7 @@ import campaignService from "./campaignService.js";
 import encounterService from "../encounters/encounterService.js";
 import combatStatsService from "../encounters/stats/combatStatsService.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
-import type { CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse } from "shared/DTO/campaigns/types.js";
+import type { CampaignListResponse, CampaignMembersResponse, CampaignPartyResponse, CampaignResponse, CurrentEncounterResponse, EncounterHistoryResponse, MemberPasswordResetResponse } from "shared/DTO/campaigns/types.js";
 import { CampaignUpdateDB } from "./types.js";
 
 function readName(value: unknown): string {
@@ -201,6 +201,17 @@ async function removeMember(req: Request, res: Response, next: NextFunction) {
   } catch (error) { next(error); }
 }
 
+async function resetMemberPassword(req: Request, res: Response, next: NextFunction) {
+  try {
+    const temporaryPassword = await campaignService.resetMemberPassword(
+      parseId(req.params.id, "campaign ID"),
+      parseId(req.params.userId, "user ID"),
+    );
+    const body: MemberPasswordResetResponse = { temporaryPassword };
+    res.json(body);
+  } catch (error) { next(error); }
+}
+
 async function listParty(req: Request, res: Response, next: NextFunction) {
   try {
     const party = await campaignService.listParty(parseId(req.params.id, "campaign ID"));
@@ -243,6 +254,7 @@ export default {
   listMembers,
   addMember,
   removeMember,
+  resetMemberPassword,
   listParty,
   addPartyMember,
   removePartyMember,

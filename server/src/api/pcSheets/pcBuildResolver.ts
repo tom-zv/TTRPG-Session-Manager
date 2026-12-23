@@ -17,6 +17,7 @@ import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, isPcOwnershipMark, pcClaimedTraining, pcPriorTraining, pcTrainingMark,
   pcGrantMarks, pcUnownedLines, pcLineMark, pcWithOwnershipMarks, pcWithReleasedLines, PC_ASIDE_MARK, pcAsideMark,
   pcAsideOf, pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithCarriedRanks,
+  PC_OWN_MARK, pcLineOwnership, pcWithOwnMarks,
   pcWithoutOwnerMarks, PC_RANK_MARK,
 } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
@@ -35,7 +36,7 @@ import {
 } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { pcLostIncreaseIds } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { pcGrantedPackages } from "shared/domain/encounters/dnd5e/pcAcquire/choices.js";
-import { pcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
+import { pcTrainingClaims, type PcTrainingClaims, resolveAcquirePlan } from "shared/domain/encounters/dnd5e/pcAcquire/plan.js";
 import {
   pcDisplacedFeatures, pcWithLineageReplacement, pcWithoutDisplacedBranches, pcWithoutPickedFeatures,
 } from "shared/domain/encounters/dnd5e/pcAcquire/replacements.js";
@@ -149,6 +150,24 @@ function sharedSubstitute(option: PcCatalogOptionDetail, answers: readonly PcFea
     seen.add(pick.identity);
   }
   return undefined;
+}
+
+/**
+ * Some picks of a held answer, with the choice they are judged on. A weighted answer's distribution becomes the weights of
+ * these picks, and the choice offers it while one of its own distributions has a place for each of them.
+ */
+function weightedPart(definition: PcCatalogChoice, answer: PcFeatureChoice): [PcCatalogChoice, PcFeatureChoice] {
+  const weights = answer.selections.flatMap(pick => pick.weight ?? []);
+  if (definition.kind !== "weightedAbility" || weights.length !== answer.selections.length) return [definition, answer];
+  const holds = definition.distributions.some(distribution => {
+    const free = [...distribution];
+    return weights.every(weight => {
+      const at = free.indexOf(weight);
+      if (at >= 0) free.splice(at, 1);
+      return at >= 0;
+    });
+  });
+  return [{ ...definition, distributions: holds ? [weights] : [] }, { ...answer, distribution: weights }];
 }
 
 /** A compendium spell as a character acquires it, with its text. */
@@ -327,7 +346,7 @@ export class BuildResolver {
   private scoped = false;
   /** The stored build of the save or command being resolved (`useStored`): which acquisitions are new. */
   private stored: PcBuild | null | undefined;
-  private storedClaims: Promise<{ identities: Set<string>; incomplete: boolean } | undefined> | undefined;
+  private storedClaims: Promise<PcTrainingClaims | undefined> | undefined;
   /** Training this save's acquisitions applied (`pcTrainingMark`), and the owners they acquired into. */
   private readonly appliedTraining = new Set<string>();
   private readonly acquired = new Set<PcOriginRef>();
@@ -876,10 +895,46 @@ export class BuildResolver {
   }
 
   /**
-   * A held feature's answers against the option as it is now (design §1). An answer that no longer fits is dropped
-   * and reported. A training answer's picks are independent: the ones that still fit stay, in order and within the
-   * count, and only the others go and are reported, which reopens their slots (02-R16). A pick the campaign hides at
-   * the moment cannot be judged, so it stays. `dropped`: each answer's picks that went.
+   * The choice a held pick is judged on. A pick the choice leaves out only for its printing stays: its source filter is not
+   * asked, and a listed target of the same kind and name in another book stands for it. The list is read with its hidden
+   * targets, as evidence only: they are never offered or named.
+   */
+  private async heldDefinition(definition: PcCatalogChoice, option: PcCatalogOptionDetail, picks: readonly PcFeatureChoiceSelection[]): Promise<PcCatalogChoice> {
+    switch (definition.kind) {
+      case "feat":
+      case "optionalFeature":
+        return { ...definition, filter: { families: definition.filter.families } };
+      case "spell": {
+        const filter = { ...definition.filter };
+        delete filter.sources;
+        return { ...definition, filter };
+      }
+      case "lineage":
+      case "variant":
+      case "catalog": {
+        const { options } = definition;
+        const others = picks.flatMap(({ catalogId }) => catalogId === undefined || options.some(target => target.id === catalogId) ? [] : [catalogId]);
+        if (others.length === 0) return definition;
+        const full = (await this.ownedDetail(option.id))?.choices.find(entry => entry.key === definition.key);
+        const named = full && "options" in full ? full.options : options;
+        const reprinted: typeof options = [];
+        for (const id of others) {
+          const held = await this.option(id);
+          if (held && named.some(target => target.kind === held.kind && target.source !== held.source
+            && target.name.trim().toLowerCase() === held.name.trim().toLowerCase())) reprinted.push(held);
+        }
+        return { ...definition, options: [...options, ...reprinted] };
+      }
+      default:
+        return definition;
+    }
+  }
+
+  /**
+   * A held owner's answers against the option as it is now (design §1). The picks of an answer are judged one by one,
+   * whatever its kind: the ones that still fit stay, in order and within the count, and only the others go and are
+   * reported, which reopens their slots (02-R16). A pick left out only for its printing fits (`heldDefinition`), and one
+   * the campaign hides at the moment cannot be judged, so both stay. `dropped`: each answer's picks that went.
    */
   async fitChoices(
     detail: PcCatalogOptionDetail, stored: PcFeatureChoice[], entry?: PcClass,
@@ -908,22 +963,23 @@ export class BuildResolver {
       const definition = pcChoiceDefinition(detail, choice.key);
       const branch = definition && pcChoiceBranch(detail, definition);
       const inactive = branch && pcSelectedBranches(detail, stored).get(branch.groupId) !== branch.alternativeId;
+      const judge = definition && await this.heldDefinition(definition, detail, judged);
       const fit = async (selections: PcFeatureChoiceSelection[]) => {
         try {
-          await this.choice(definition!, { ...choice, selections }, undefined, choice.key, detail, entry);
+          await this.choice(...weightedPart(judge!, { ...choice, selections }), undefined, choice.key, detail, entry);
           return true;
         } catch (error) {
           if (!(error instanceof ValidationError)) throw error;
           return false;
         }
       };
-      // The picks that stay: all when the answer fits or cannot be judged, the fitting ones of a training answer, else none.
+      // The picks that stay: all when the answer fits or cannot be judged, else the fitting ones.
       const hidden = judged.length < choice.selections.length;
       let keep: PcFeatureChoiceSelection[] | undefined;
       if (inactive || (definition?.kind === "spell" && definition.mode === "expanded")) keep = undefined;
       else if (!definition) keep = hidden ? choice.selections : undefined;
       else if ((judged.length === 0 && hidden) || await fit(judged)) keep = choice.selections;
-      else if (TRAINING_CHOICES.includes(definition.kind) || definition.kind === "spell") {
+      else {
         const kept: PcFeatureChoiceSelection[] = [];
         for (const selection of judged) if (await fit([...kept, selection])) kept.push(selection);
         if (kept.length > 0 || hidden) keep = choice.selections.filter(selection => !judged.includes(selection) || kept.includes(selection));
@@ -933,7 +989,7 @@ export class BuildResolver {
         choices.push(choice);
         continue;
       }
-      if (keep) choices.push({ ...choice, selections: keep });
+      if (keep) choices.push(weightedPart(definition!, { ...choice, selections: keep })[1]);
       dropped.push({ ...choice, selections: gone });
       issues.push({
         field: `choices.${choice.key}`,
@@ -1062,20 +1118,25 @@ export class BuildResolver {
     return fetchSpellById(this.connection, id, { isGm: false, campaignId: this.viewer.campaignId });
   }
 
-  /** Judge only this refreshed owner's old claims against the fitted answers and current catalog. */
-  refreshTraits(stored: PcBuild, state: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, option: PcCatalogOptionDetail) {
+  /** A refreshed owner's plan with its fitted answers, read against the current catalog; undefined when `ref` is no such owner. */
+  private refreshedLines(state: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, option: PcCatalogOptionDetail): PcAcquireLine[] | undefined {
     const owner = pcTrainingOwners(state.build).find(entry => entry.ref === ref);
-    if (!owner) return state;
+    if (!owner) return undefined;
     // Compare even a dormant parent grant to the new printing. Its lineage still suppresses
     // it in the real build, but clearing the lineage may restore that accepted grant.
     const species = state.build.species;
     const build = ref === "species" && species?.applied
       ? { ...state.build, species: { ...species, applied: species.applied.filter(mark => !mark.startsWith(PC_REPLACED_MARK)) } }
       : state.build;
-    const { lines } = resolveAcquirePlan(option, {
+    return resolveAcquirePlan(option, {
       build, entity: state.entity, ...owner, characterLevel: Math.max(1, pcTotalLevel(build)), answered: true,
-    });
-    return pcReconcileTraits(stored, state, { ref, lines });
+    }).lines;
+  }
+
+  /** Judge only this refreshed owner's old claims against the fitted answers and current catalog. */
+  refreshTraits(stored: PcBuild, state: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, option: PcCatalogOptionDetail) {
+    const lines = this.refreshedLines(state, ref, option);
+    return lines ? pcReconcileTraits(stored, state, { ref, lines }) : state;
   }
 
   private async spellLookup(refs: { name: string }[]) {
@@ -1380,7 +1441,7 @@ export class BuildResolver {
     const ref = owner ?? (made.length > 0 ? `feature:${made[0].id}` as const : undefined);
     if (ref) sentSubstitutes.forEach(({ answer }) => this.substitutes.set(`${ref} ${answer.key}`, answer));
     // A held fixed grant another owner gives is this owner's second claim: recorded for a later refresh (Q57).
-    if (ref) applied.build = pcWithShareMarks(applied.build, ref, option, reclaimed);
+    if (ref) applied.build = pcWithOwnMarks(pcWithShareMarks(applied.build, ref, option, reclaimed), ref, [...added, ...reclaimed]);
     // Its new mastery picks against every other one the character holds by now, this save's earlier ones included (design §5).
     if (ref) {
       await this.refuseMastery(applied.build, candidate => candidate === ref, ({ key, at }) => {
@@ -1503,21 +1564,25 @@ export class BuildResolver {
     };
   }
 
-  /** What the stored character's owners claim (`pcTrainingClaims`) and what this save applied so far: a held value they give is not the character's own. */
+  /** What the stored character's owners surely gave (`pcTrainingClaims`) and what this save applied so far: a held value they gave is not the character's own. */
   private async claimed(): Promise<ReadonlySet<string>> {
     this.storedClaims ??= this.stored ? this.claimsOf(this.stored) : Promise.resolve(undefined);
     const claims = await this.storedClaims;
-    return new Set([...claims?.identities ?? [], ...this.appliedTraining]);
+    return new Set([...claims?.certain ?? [], ...this.appliedTraining]);
   }
 
   /**
    * The training a build's owners (or only some) claim, as their options read now, hidden or not (`ownedDetail`: server
    * evidence of what a held owner gives, 15-R8); undefined when one of them cannot be read.
    */
-  async claimsOf(build: PcBuild, only?: (owner: PcTrainingOwner) => boolean): Promise<{ identities: Set<string>; incomplete: boolean } | undefined> {
-    const read = await Promise.all(pcTrainingOwnerIds(build).map(async id => [id, await this.ownedDetail(id)] as const));
-    const claims = pcTrainingClaims(build, new Map(read.flatMap(([id, option]) => option ? [[id, option] as const] : [])), only);
+  async claimsOf(build: PcBuild, only?: (owner: PcTrainingOwner) => boolean): Promise<PcTrainingClaims | undefined> {
+    const claims = await this.readClaims(build, only);
     return claims.incomplete ? undefined : claims;
+  }
+
+  private async readClaims(build: PcBuild, only?: (owner: PcTrainingOwner) => boolean): Promise<PcTrainingClaims> {
+    const read = await Promise.all(pcTrainingOwnerIds(build).map(async id => [id, await this.ownedDetail(id)] as const));
+    return pcTrainingClaims(build, new Map(read.flatMap(([id, option]) => option ? [[id, option] as const] : [])), only);
   }
 
   /**
@@ -1554,7 +1619,7 @@ export class BuildResolver {
       if (unowned.length > 0) build = pcWithOwnershipMarks(build, ref, unowned);
       // A held fixed grant another owner gives is this owner's second claim, as in `acquire` (Q57).
       const shared = lines.filter(line => line.alreadyPresent && pcTrainingMark(line.apply) !== undefined && decided(line) && !unowned.includes(line));
-      build = pcWithShareMarks(build, ref, option, shared);
+      build = pcWithOwnMarks(pcWithShareMarks(build, ref, option, shared), ref, shared);
     }
     // Each held mastery answer is marked as one, so its picks never read as training once its choice is gone (06-R1).
     build = pcWithMasteryMarks(build, await this.masteryOptions(build));
@@ -1564,7 +1629,7 @@ export class BuildResolver {
   /**
    * The build without the training an owner or answer this save dropped gave, unless another owner still claims it
    * (design §1, 02-R5): a feature removed or a pick changed outside a change plan, which settles its own. Nothing goes
-   * while an owner on either side cannot be read.
+   * while an owner on either side cannot be read, and never a value the dropped owner may not have given.
    */
   async released(stored: PcBuild | null, build: PcBuild): Promise<PcBuild> {
     if (!stored) return build;
@@ -1581,7 +1646,7 @@ export class BuildResolver {
     if (!was || !claims) return build;
     // A save or skill a released grant raised from half goes back to half, whichever owner carries the baseline (15-R9, R11).
     const ranks = storedRanks(stored);
-    const next = pcWithoutReleasedTraining(build, [...was.identities].filter(identity => !claims.identities.has(identity)), claims.identities, ranks);
+    const next = pcWithoutReleasedTraining(build, [...was.certain].filter(identity => !claims.identities.has(identity)), claims.identities, ranks);
     // What a changed owner gave that an owner hidden from this viewer still claims stays as stored: the viewer's change
     // plan could not see that claim (15-R8). Nothing is disclosed: the value simply stays.
     const hidden = (owner: PcTrainingOwner) => owner.origin.catalogId !== undefined && !this.scope.options.has(owner.origin.catalogId);
@@ -1598,7 +1663,7 @@ export class BuildResolver {
     const [was, now] = [await this.claimsOf(stored), await this.claimsOf(build)];
     if (!now) return build;
     const fromAnswers = dropped.flatMap(answer => answerTraining(answer, option.choices.find(choice => choice.key === answer.key), origin));
-    const fromLines = was ? [...was.identities].filter(identity => !now.identities.has(identity)) : [];
+    const fromLines = was ? [...was.certain].filter(identity => !now.identities.has(identity)) : [];
     return pcWithoutReleasedTraining(build, [...fromAnswers, ...fromLines], now.identities, storedRanks(stored));
   }
 
@@ -1620,6 +1685,32 @@ export class BuildResolver {
     if (!claims || !own) return build;
     const lost = carried.filter(identity => !own.identities.has(identity));
     return pcWithoutReleasedTraining(next, [...obsolete.map(({ identity }) => identity), ...lost], claims.identities, storedRanks(stored));
+  }
+
+  /**
+   * After a refresh of `ref`: what its earlier revision left uncertain (`pcLineOwnership`) is settled against the option as
+   * it is now, as an acquisition decides its lines. Training the character holds that no owner surely gave is its own
+   * (`prior.`), and so is a new line it does not hold: Update leaves that out unless the player ticks it, which gives it.
+   * Training another owner or a `dropped` answer of this one gave is this owner's claim too. The marks of lines the option
+   * no longer has go, and a line the owner gave under a grant ID that changed is marked again.
+   */
+  async settleUpdated(
+    stored: PcBuild, state: { build: PcBuild; entity: PcAcquireEntity }, ref: PcOriginRef, option: PcCatalogOptionDetail, dropped: readonly PcFeatureChoice[],
+  ): Promise<{ build: PcBuild; entity: PcAcquireEntity }> {
+    const held = pcOriginAt(stored, ref);
+    const lines = this.refreshedLines(state, ref, option)?.filter(line => pcTrainingMark(line.apply) !== undefined);
+    if (!held || !lines) return state;
+    const claims = await this.readClaims(stored);
+    const given = new Set([
+      ...claims.certain, ...dropped.flatMap(answer => answerTraining(answer, option.choices.find(choice => choice.key === answer.key), held)),
+    ]);
+    const uncertain = new Set(lines.filter(line => pcLineOwnership(held, option, line) === "uncertain"));
+    const unowned = pcUnownedLines(lines, new Set(), line => uncertain.has(line), given);
+    const owned = lines.filter(line => line.alreadyPresent && !unowned.includes(line) && pcLineOwnership(held, option, line) !== "none");
+    const current = new Set(lines.map(line => `${PC_OWN_MARK}${pcLineMark(line.key)}`));
+    const gone = new Set((held.applied ?? []).filter(mark => mark.startsWith(PC_OWN_MARK) && !current.has(mark)));
+    const build = pcWithOwnershipMarks(pcWithoutOwnerMarks(state.build, ref, gone), ref, unowned);
+    return { ...state, build: pcWithOwnMarks(pcWithShareMarks(build, ref, option, owned.filter(line => uncertain.has(line))), ref, owned) };
   }
 
   /**
@@ -1695,12 +1786,11 @@ export class BuildResolver {
     }
     const retained: PcAcquireLine[] = [];
     if (option) {
-      const prior = pcPriorTraining(held);
       const { lines: plan } = resolveAcquirePlan(option, { build: stored, characterLevel: Math.max(1, pcTotalLevel(stored)), selections: held.choices ?? [], answered: true });
       // Rank and proficiency are judged apart: a pick that gives up only its Expertise keeps its proficiency (02-R21, R22).
       for (const line of plan) {
         const identity = pcTrainingMark(line.apply);
-        if (identity === undefined || prior.has(pcLineMark(line.key)) || !holds(stored, identity)) continue;
+        if (identity === undefined || pcLineOwnership(held, option, line) !== "owned" || !holds(stored, identity)) continue;
         (gives(!holds(requested, identity)) ? lines : retained).push(line);
       }
     }

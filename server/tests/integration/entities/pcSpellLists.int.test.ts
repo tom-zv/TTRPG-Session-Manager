@@ -348,6 +348,92 @@ test.each([['Fighter', 'Eldritch Knight'], ['Rogue', 'Arcane Trickster']])('%s u
   expect(seven.build.spellSources[0].spells).toContainEqual(expect.objectContaining({ spellId: misty, availability: 'learned' }));
 });
 
+test('menus narrowed by a re-import keep the picks already held, and Spell Sniper takes only its list of attack cantrips', async () => {
+  const { read, save, refuse, detail, spell } = await setup();
+  const weapon = (name: string, type: string) => ({ name, source: 'XPHB', type, weaponCategory: 'martial', mastery: ['Topple|XPHB'] });
+  const shot = (name: string, source: string) => ({ name, source, featureType: ['AS'], entries: [`${name}.`] });
+  const plan = buildPcCatalogImportPlan({
+    classFiles: [
+      { file: 'class/class-barbarian.json', data: { class: [{ name: 'Barbarian', source: 'XPHB', hd: { number: 1, faces: 8 }, itemMasteriesProgression: { 1: 2 } }] } },
+      { file: 'class/class-fighter.json', data: {
+        class: [{ name: 'Fighter', source: 'XPHB', hd: { number: 1, faces: 8 } }],
+        subclass: [{ name: 'Arcane Archer', shortName: 'Arcane Archer', source: 'AU', className: 'Fighter', classSource: 'XPHB',
+          optionalfeatureProgression: [{ name: 'Arcane Shots', featureType: ['AS'], progression: { 3: 2 } }] }],
+      } },
+    ],
+    races: { race: [] }, backgrounds: { background: [] }, items: { item: [] },
+    itemsBase: { baseitem: [weapon('Handaxe', 'M|XPHB'), weapon('Javelin', 'M|XPHB'), weapon('Longbow', 'R|XPHB')] },
+    optionalFeatures: { optionalfeature: [shot('Banishing Arrow', 'XGE'), shot('Banishing Shot', 'AU')] },
+    feats: { feat: [{ name: 'Spell Sniper', source: 'PHB', entries: ['Snipe.'], additionalSpells: [
+      { name: 'Wizard Spells', ability: 'int', known: { _: [{ choose: 'level=0|class=Wizard|spell attack=m;r;o', count: 1 }] } },
+      { name: 'Warlock Spells', ability: 'cha', known: { _: [{ choose: 'level=0|class=Warlock|spell attack=m;r;o', count: 1 }] } },
+    ] }] },
+  }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  // What an import before these menus wrote: every weapon kind, both books' shots and a typed cantrip.
+  const older = structuredClone(plan);
+  for (const row of older.rows) {
+    for (const choice of row.content.choices) {
+      if (choice.kind === 'proficiency' && choice.mastery) choice.values = [...choice.values, { label: 'Longbow', value: 'weapon:longbow' }];
+      if (choice.kind === 'optionalFeature') delete choice.filter.sources;
+    }
+    row.content.choices = row.content.choices.map(choice => choice.kind !== 'spell' ? choice
+      : { kind: 'manual', key: choice.key, label: choice.label, text: 'Use the rules.', branch: choice.branch });
+  }
+  const upsert = async (next: typeof plan) => expect((await import5eToolsPcCatalog(next, {
+    revision: 'menus', mode: 'upsert', continueOnError: false, force: false,
+  })).failed).toEqual([]);
+  await upsert(older);
+  const [rows] = await dnd5ePool.execute<RowDataPacket[]>('SELECT id, name FROM dnd5e.pc_catalog_options WHERE deleted_at IS NULL');
+  const named = (name: string) => detail(rows.find(row => row.name === name)!.id);
+  const barbarian = await named('Barbarian');
+  const fighter = await named('Fighter');
+  const archer = await named('Arcane Archer');
+  const answer = (key: string, label: string, pickKey: string, extra: object = {}) => ({ key, selections: [{ key: pickKey, label, ...extra }] });
+  const mastery = answer('weapon-mastery-1', 'Longbow', 'weapon:longbow');
+  const raging = level(await read(), barbarian, 1);
+  raging.acquire = [take(barbarian, raging.build, raging.build.classes[0].id, [mastery])];
+  const first = await save(raging);
+  const arrow = await named('Banishing Arrow');
+  const shots = answer('optionalfeatureProgression-1-3', arrow.name, `new-${arrow.id}`, { catalogId: arrow.id });
+  const archery = level(first, fighter, 3, archer);
+  archery.acquire = [take(fighter, archery.build, archery.build.classes[1].id), take(archer, archery.build, archery.build.classes[1].id, [shots])];
+  const held = await save(archery);
+  const answers = (sheet: PcSheet) => sheet.build.classes.flatMap(entry => [...entry.origin.choices ?? [], ...entry.subclass?.choices ?? []]);
+  expect(answers(held).flatMap(entry => entry.selections.map(row => row.label))).toEqual(['Longbow', 'Banishing Arrow']);
+
+  let sniper = await named('Spell Sniper');
+  const cantrip = sniper.choices.find(choice => choice.key.includes('wizard'))!;
+  const fireBolt = await spell('Fire Bolt', 0, 'PHB');
+  const sacredFlame = await spell('Sacred Flame', 0, 'PHB');
+  const snipe = (sheet: PcSheet, label: string, spellId?: number, name = 'sniper'): PcBuildSave => {
+    const selections = [
+      answer('branch.spell-package', 'Wizard Spells', 'spells-named-wizard-spells'),
+      answer(cantrip.key, label, `pick-${name}`, spellId ? { spellId } : {}),
+    ];
+    const id = `feature-${name}` as PcBuild['features'][number]['id'];
+    const build = { ...sheet.build, features: [...sheet.build.features, {
+      id, category: 'feat' as const, source: { name: sniper.name, catalogId: sniper.id }, name: sniper.name, choices: selections, paragraphs: [],
+    }] };
+    const keys = resolveAcquirePlan(sniper, { build, characterLevel: 4, featureId: id, selections }).lines
+      .filter(line => line.apply && !line.alreadyPresent).map(line => line.key);
+    return { expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: sniper.id, featureId: id, keys }] };
+  };
+  const typed = await save(snipe(held, 'Fire Bolt, by hand', undefined, 'typed'));
+
+  await upsert(plan);
+  sniper = await named('Spell Sniper');
+  expect((await named('Barbarian')).choices).toMatchObject([{ values: [{ value: 'weapon:handaxe' }, { value: 'weapon:javelin' }] }]);
+  expect((await named('Arcane Archer')).choices).toMatchObject([{ filter: { sources: ['AU'] } }]);
+  const resaved = await save({ expectedRevision: typed.revisions.build, build: { ...typed.build, training: { ...typed.build.training, tools: ['Lute'] } } });
+  expect(answers(resaved)).toEqual(answers(held));
+  expect(resaved.build.features).toEqual(typed.build.features);
+  expect((await read()).build.classes).toEqual(resaved.build.classes);
+
+  await refuse(snipe(resaved, 'Sacred Flame', sacredFlame));
+  const sniped = await save(snipe(resaved, 'Fire Bolt', fireBolt));
+  expect(sniped.build.spellSources.find(source => source.featureId === 'feature-sniper')).toMatchObject({ ability: 'int', spells: [{ spellId: fireBolt }] });
+});
+
 test('Divine Soul widens only its parent class and never contributes its whole subclass list or fixed spells', async () => {
   const { caster, option, spell, onList, read, save, refuse, list } = await setup();
   const sorcerer = await caster('Sorcerer');

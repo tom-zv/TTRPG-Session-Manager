@@ -27,4 +27,8 @@ router.post("/login", trimBodyStrings, authController.login);
 router.post("/logout", authController.logout);
 router.post("/register", trimBodyStrings, authController.registerUser);
 
+// PUT /auth/password - The signed-in user changes their own password (body: ChangePasswordDTO); 204.
+// A wrong current password is 400. Their other sessions end. Trimmed because login trims too.
+router.put("/password", userAuth(), trimBodyStrings, authController.changePassword);
+
 export default router;

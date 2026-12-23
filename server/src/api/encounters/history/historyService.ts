@@ -92,6 +92,7 @@ async function lockBoard(scope: Scope) {
 function describe(action: ActionRecord, gm: boolean, exact: boolean): string | null {
   if (action.reversal) return { undo: "Undid action", redo: "Redid action", rewind: "Rewound actions" }[action.reversal.kind];
   const labels = new Set<string>();
+  let added = 0;
   const outcomes = action.reviewedDamage?.outcomes;
   if (outcomes) {
     if (!exact) labels.add("Damage");
@@ -122,9 +123,12 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean): string | n
       case "updateEncounterSettings": if (gm) labels.add("Settings updated"); break;
       case "setHidden": if (gm) labels.add("Visibility updated"); break;
       case "markSecondaryPc": case "seedPcVitals": break;
-      default: if (!gm) return null;
+      default:
+        if (!gm) return null;
+        if (event.type === "rosterChange" && event.values.type === "add") added++;
     }
   }
+  if (added) labels.add(added > 1 ? `${added} combatants added` : "Combatant added");
   return [...labels].join(", ") || (gm ? "Board updated" : null);
 }
 

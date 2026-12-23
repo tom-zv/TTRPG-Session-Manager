@@ -482,13 +482,15 @@ function resumeTurns(before: RosterState, draft: RosterState, slots: TurnSlot[])
 
 /** Reconcile a roster edit without running end/start effects. The only elapsed boundary here
  * is loss of the entire active slot. A changed grant alone advances the guard, not the clock. */
-export function reconcileTurns(before: RosterState, draft: RosterState, insert?: number, keepShown?: boolean): RosterState {
+export function reconcileTurns(before: RosterState, draft: RosterState, insert?: number, keepShown?: boolean, more?: boolean): RosterState {
   const previous = turnSlots(before);
   const rolls = new Map(previous.flatMap(slot => turnKeys(slot).map(key => [key, slotRank(before, slot)] as const)));
   const slots = turnSlots(draft);
   // Retain saved order on edits and removals. Only insertions and changed rolls require sorting.
   if (slots.some(slot => turnKeys(slot).some(key => slotRank(draft, slot) !== rolls.get(key)))) sortByRank(draft, slots);
   const outgoing = currentSlot(before);
+  // Between two arrivals of one addition nobody acts, and the round stays where it was.
+  if (!outgoing && more && before.phase === "running") return { ...placeTurns(draft, slots), currentTurn: -1 };
   if (!outgoing) return before.phase === "running" ? resumeTurns(before, draft, slots) : openTurns(draft, slots);
   const cursor = turnCursor(before, outgoing);
 

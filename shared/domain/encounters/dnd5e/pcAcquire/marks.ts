@@ -19,8 +19,10 @@ import { pcOriginAt, type PcTrainingOwner, pcTrainingOwners, updateOwnerOrigin }
 // drops the grant releases it after the first owner left, and it never touches a substitute's trigger, which reads
 // `grant.` alone. `claim.<identity>` (`skill:arcana`, `tool:drum`) keeps the owner's claim on a proficiency
 // its answer gave after a partial retake reopened that answer for its Expertise alone (Q39, 02-R22): the owner's removal
-// releases it, unless another owner claims it, until the pick is acquired again. The server writes all three
-// (`BuildResolver`); a request can neither add nor drop one.
+// releases it, unless another owner claims it, until the pick is acquired again. `own.<line>` is the opposite of `prior.`:
+// the owner gave, or accepted as a second claim, a line that leaves no `grant.` or `share.` mark (a grant without an ID).
+// Only the marks and the stored answers say what an owner gave once its record has changed (`pcLineOwnership`). The server
+// writes them all (`BuildResolver`); a request can neither add nor drop one.
 
 // A parent may be the only acquisition request. Keep the child's resource key on its own source
 // so a pool confirmed after the feature can still be linked, without matching display names.
@@ -60,6 +62,7 @@ export const PC_PRIOR_MARK = "prior.";
 export const PC_GRANT_MARK = "grant.";
 export const PC_CLAIM_MARK = "claim.";
 export const PC_SHARE_MARK = "share.";
+export const PC_OWN_MARK = "own.";
 
 /** A fixed award, distinct from a picked feature (`from`) or an independently linked copy.
  * Only the local owner reference is recorded. A redacted source exposes neither the mark nor a catalog ID. */
@@ -83,7 +86,7 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
 
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
-  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
+  || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(PC_OWN_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(PC_CAPPED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
   || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK);
 
@@ -250,6 +253,47 @@ export const pcLineMark = (key: string): string => key.slice(key.indexOf(":") + 
 export const pcPriorTraining = (origin: PcOrigin | undefined): Set<string> =>
   new Set((origin?.applied ?? []).filter(mark => mark.startsWith(PC_PRIOR_MARK)).map(mark => mark.slice(PC_PRIOR_MARK.length)));
 
+/** Whether an owner's record changed after the owner was taken or last updated. An owner without a revision has nothing to compare. */
+const isOutdated = (origin: PcOrigin, option: PcCatalogOptionDetail): boolean =>
+  origin.catalogRevision !== undefined && option.revision !== undefined && origin.catalogRevision < option.revision;
+
+/**
+ * Whether a training line needs a mark to be its owner's: a fixed line, or the Expertise a pick's value adds. Any other
+ * pick's line is there because the owner stores that answer.
+ */
+const needsEvidence = (key: string): boolean => !key.includes(":choice.") || key.endsWith(".expertise");
+
+/** Whether an owner's marks say it gave this line, or raised or shares the training the line gives. */
+function hasEvidence(origin: PcOrigin, line: PcAcquireLine): boolean {
+  const identity = pcTrainingMark(line.apply);
+  return (origin.applied ?? []).some(mark => mark === `${PC_OWN_MARK}${pcLineMark(line.key)}`
+    || ((mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_SHARE_MARK)) && mark.slice(mark.indexOf("=") + 1) === identity)
+    || rankMarkOf(mark)?.identity === identity);
+}
+
+/**
+ * Whose a training line of an owner's plan is, read from its record as it is now:
+ * - `none`: the owner's `prior.` mark says it is not the owner's.
+ * - `owned`: the owner gave it, so it goes with its last owner.
+ * - `uncertain`: the record changed since the owner was taken and nothing says the owner gave this line, so the value may be
+ *   one the player typed before the record had it. It is never taken away for this owner, and still keeps the value from
+ *   going with another one. An Update settles it (`BuildResolver.settleUpdated`).
+ */
+export function pcLineOwnership(origin: PcOrigin, option: PcCatalogOptionDetail, line: PcAcquireLine): "none" | "owned" | "uncertain" {
+  if (origin.applied?.includes(`${PC_PRIOR_MARK}${pcLineMark(line.key)}`)) return "none";
+  return isOutdated(origin, option) && needsEvidence(line.key) && !hasEvidence(origin, line) ? "uncertain" : "owned";
+}
+
+/** `build` with an `own.` mark on `ref` for each of these training lines, its own now, that no other mark says it gave. */
+export function pcWithOwnMarks(build: PcBuild, ref: PcOriginRef, lines: readonly PcAcquireLine[]): PcBuild {
+  const origin = pcOriginAt(build, ref);
+  if (!origin) return build;
+  const add = lines.filter(line => pcTrainingMark(line.apply) !== undefined && needsEvidence(line.key) && !hasEvidence(origin, line))
+    .map(line => `${PC_OWN_MARK}${pcLineMark(line.key)}`);
+  if (add.length === 0) return build;
+  return updateOwnerOrigin(build, ref, entry => ({ ...entry, applied: [...new Set([...entry.applied ?? [], ...add])] }));
+}
+
 /** Whether a `prior.` mark names a line of one of these choices' answers (`…:choice.<key>.…`). */
 export const isPcPriorMarkOf = (mark: string, choiceKeys: Iterable<string>): boolean =>
   mark.startsWith(PC_PRIOR_MARK) && [...choiceKeys].some(key => mark.includes(`:choice.${key}.`));
@@ -271,14 +315,15 @@ export function pcUnownedLines(
 
 /**
  * `build` with these lines marked `prior.` on their owner and these other lines' marks dropped (they are the owner's now):
- * their `prior.` marks, and a `claim.` mark on the same training, which the line claims itself again (Q39).
+ * their `prior.` marks, and a `claim.` mark on the same training, which the line claims itself again (Q39). A line that is
+ * not the owner's loses its `own.` mark.
  */
 export function pcWithOwnershipMarks(build: PcBuild, owner: PcOriginRef, unowned: readonly PcAcquireLine[], owned: readonly PcAcquireLine[] = []): PcBuild {
   const add = unowned.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`);
-  const drop = new Set(owned.flatMap(line => {
+  const drop = new Set([...unowned.map(line => `${PC_OWN_MARK}${pcLineMark(line.key)}`), ...owned.flatMap(line => {
     const identity = pcTrainingMark(line.apply);
     return [`${PC_PRIOR_MARK}${pcLineMark(line.key)}`, ...identity !== undefined ? [`${PC_CLAIM_MARK}${identity}`] : []];
-  }));
+  })]);
   const origin = pcOriginAt(build, owner);
   const before = origin?.applied ?? [];
   if (!origin || (add.every(mark => before.includes(mark)) && !before.some(mark => drop.has(mark)))) return build;
@@ -350,7 +395,8 @@ export function pcWithReleasedLines<T extends PcOrigin>(origin: T, { lines, mark
   const ofReopened = (key: string) => reopened.some(detail => ofDetail(key, detail));
   const declined = lines.filter(line => !ofReopened(line.key));
   // A reopened pick's own `prior.` marks go with it.
-  const stale = (mark: string) => marks.has(mark) || (mark.startsWith(PC_PRIOR_MARK) && ofReopened(mark));
+  const given = new Set(lines.map(line => `${PC_OWN_MARK}${pcLineMark(line.key)}`));
+  const stale = (mark: string) => marks.has(mark) || given.has(mark) || (mark.startsWith(PC_PRIOR_MARK) && ofReopened(mark));
   const claims = retained.filter(line => ofReopened(line.key)).flatMap(line => pcTrainingMark(line.apply) ?? []);
   const applied = [...new Set([
     ...kept.filter(mark => !stale(mark)), ...declined.map(line => `${PC_PRIOR_MARK}${pcLineMark(line.key)}`), ...claims.map(identity => `${PC_CLAIM_MARK}${identity}`),

@@ -255,4 +255,18 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(picks("background:feylost|wbtw")).toMatchObject({ "language-1": `1 of ${FEY_LANGUAGES}` });
     expect(picks("background:feylost|wbtw")["language-1-anyStandard"]).toBeUndefined();
   });
+
+  // AU p. 33: one use per Long Rest. EFA p. 45: one per Short or Long Rest. Both add "using any spell slots you have".
+  test.each([
+    ["feat:boon of magic school mastery|au", 8, "long"], ["feat:boon of siberys|efa", 13, "short"],
+  ])("%s has one free cast in each of its %i packages, back on a %s rest", (key, packages, recovery) => {
+    const { choices, metadata } = rows.get(key)!.content;
+    const grants = [...choices, ...metadata.spellSuggestions ?? []].flatMap(entry => "spellGrant" in entry && entry.spellGrant?.withSlot !== undefined ? [entry.spellGrant] : []);
+    expect(new Set(grants.map(grant => grant.groupId)).size).toBe(packages);
+    expect(metadata.groups?.[0].alternatives.map(entry => entry.id)).toEqual(grants.map(grant => grant.groupId).sort((a, b) =>
+      metadata.spellGroups!.findIndex(group => group.id === a) - metadata.spellGroups!.findIndex(group => group.id === b)));
+    for (const grant of grants) {
+      expect(grant).toEqual({ groupId: grant.groupId, terms: { kind: "limited", capacity: { kind: "fixed", uses: 1 }, recovery, per: "spell" }, withSlot: true });
+    }
+  });
 });

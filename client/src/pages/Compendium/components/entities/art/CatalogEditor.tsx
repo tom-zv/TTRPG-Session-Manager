@@ -100,12 +100,12 @@ export function CatalogEditor({ entity, campaignId, close, trigger }: Props) {
           {fieldActions("roles")}
         </fieldset>
         {(error || save.error || stale) && <div role="alert">{error || (stale ? "Choices changed. Reopen to review them." : save.error?.message)}</div>}
-        <div className={styles.actions}>
-          <button className="btn btn-primary" type="submit" disabled={stale || invalid || !!error ||
-            (!upload && patch.icon === undefined && patch.roles === undefined)}>Save</button>
-          <button className="btn btn-secondary" type="button" onClick={close}>Cancel</button>
-        </div>
       </fieldset>
+      <div className={styles.actions}>
+        <button className="btn btn-primary" type="submit" disabled={stale || invalid || !!error || save.isPending ||
+          (!upload && patch.icon === undefined && patch.roles === undefined)}>Save</button>
+        <button className="btn btn-secondary" type="button" disabled={save.isPending} onClick={close}>Cancel</button>
+      </div>
     </form>
   </Dialog>;
 }

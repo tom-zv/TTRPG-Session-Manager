@@ -1,5 +1,5 @@
 import type { PcCatalogSpellcastingRules, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcBuild, PcClass, PcPoolDefinition, PcRulesClass } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcBuild, PcClass, PcPoolDefinition, PcPoolSharer, PcRulesClass } from "shared/DTO/pcSheets/types.js";
 
 export const PC_HIT_DICE: readonly PcClass["hitDie"][] = [4, 6, 8, 10, 12, 20];
 
@@ -196,10 +196,28 @@ export interface PcCapacityContext {
   modifiers: AbilityModifiers;
 }
 
+/** The classes whose level tables size a pool: its own, then the ones that share it. */
+export function poolClasses(scaling: PcPoolDefinition["scaling"]): PcPoolSharer[] {
+  if (scaling?.kind !== "table" || scaling.by !== "classLevel" || scaling.classId === undefined) return [];
+  return [{ classId: scaling.classId, table: scaling.table }, ...scaling.sharers ?? []];
+}
+
+/** The largest maximum any of the pool's classes gives at its level. */
+export const poolClassUses = (from: readonly PcPoolSharer[], classes: PcBuild["classes"]): number =>
+  Math.max(0, ...from.map(({ classId, table }) => atLevel(table, classes.find(entry => entry.id === classId)?.level ?? 0) ?? 0));
+
+/** Whether the pool's level has reached the one from which its uses have no limit (`unlimitedFrom`). */
+export function poolUnlimited({ scaling }: Pick<PcPoolDefinition, "scaling">, context: Pick<PcCapacityContext, "classes" | "characterLevel">): boolean {
+  if (scaling?.kind !== "table" || scaling.unlimitedFrom === undefined) return false;
+  const level = scaling.by === "characterLevel" ? context.characterLevel : context.classes.find(entry => entry.id === scaling.classId)?.level ?? 0;
+  return level >= scaling.unlimitedFrom;
+}
+
 /** A pool's maximum uses: its scaling rule when it has one, otherwise the stored number. */
 export function poolCapacity({ capacity, scaling }: Pick<PcPoolDefinition, "capacity" | "scaling">, context: PcCapacityContext): number {
   if (!scaling) return capacity;
   if (scaling.kind === "fixed") return scaling.amount;
+  if (scaling.kind === "table" && scaling.by === "classLevel") return poolClassUses(poolClasses(scaling), context.classes);
   const amount = {
     classLevel: context.classes.find(entry => entry.id === scaling.classId)?.level ?? 0,
     characterLevel: context.characterLevel,

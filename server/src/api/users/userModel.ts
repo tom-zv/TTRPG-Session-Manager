@@ -1,6 +1,6 @@
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { UserDB } from "./types.js";
-import { corePool } from "src/db.js";
+import { corePool, type SqlExecutor } from "src/db.js";
 import { type UserPreferences, type UserPreferencesPatch, mergeUserPreferences } from "shared/domain/users/preferences.js";
 import { readJsonObjectColumn } from "src/utils/jsonColumn.js";
 import { NotFoundError } from "src/api/HttpErrors.js";
@@ -56,6 +56,16 @@ export async function updateLastLogin(userId: number) {
   await corePool.execute(query, [userId]);
 }
 
+/** The user, locked until the caller's transaction ends. */
+export async function lockUserById(db: SqlExecutor, id: number): Promise<UserDB | null> {
+  const [rows] = await db.execute<UserRow[]>("SELECT * FROM core.users WHERE id = ? FOR UPDATE", [id]);
+  return rows[0] ?? null;
+}
+
+export async function updatePasswordHash(db: SqlExecutor, id: number, passwordHash: string): Promise<void> {
+  await db.execute("UPDATE core.users SET password_hash = ? WHERE id = ?", [passwordHash, id]);
+}
+
 export default {
   getPreferences,
   patchPreferences,
@@ -64,7 +74,8 @@ export default {
   getUserByUsername,
   insertUserRecord,
   updateLastLogin,
-  
+  lockUserById,
+  updatePasswordHash,
 };
 
 export async function getPreferences(userId: number): Promise<UserPreferences> {

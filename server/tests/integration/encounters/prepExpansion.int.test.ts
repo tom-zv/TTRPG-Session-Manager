@@ -133,7 +133,7 @@ test("Missing rolls skip entered zero and PC slots, and a turn a PC shares refus
     { type: "initiative", instanceId: 3, initiative: null, roll: "missing" },
     { type: "initiative", instanceId: 4, initiative: null, roll: "missing" },
   ])).rejects.toThrow(/distinct/i);
-  await expect(actions.add(saved.version, [{ templateId: pc, hp: 20 }])).rejects.toThrow(/carried/i);
+  await expect(actions.add(saved.version, [{ templateId: pc, hp: 20 }])).rejects.toThrow(/already in this encounter/i);
   await asToken(http.delete(party), gm.token).expect(204);
   await expect(actions.add(saved.version, [{ templateId: scout }, { templateId: pc }])).rejects.toThrow(/unavailable/i);
   expect(await read()).toEqual(saved);

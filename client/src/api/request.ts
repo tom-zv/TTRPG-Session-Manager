@@ -1,4 +1,5 @@
 import { authenticatedJsonHeaders } from "./requestHeaders.js";
+import { reportSessionRefused } from "./sessionRefused.js";
 
 export interface FailureBody {
   message: string;
@@ -13,12 +14,18 @@ export async function readFailure(response: Response, fallback: string): Promise
   return { message, body };
 }
 
+/** Their 401 is an answer to the caller: a wrong password, or the session check itself. */
+const OWN_401 = ["/api/auth/login", "/api/auth/user-session"];
+
 /**
  * `fetch` with the session headers and cookies. `init.headers` replaces the default headers
- * (a call that sends no token or no JSON type passes its own). Does not look at the status.
+ * (a call that sends no token or no JSON type passes its own). A 401 reports the
+ * session as refused; otherwise it does not look at the status.
  */
-export function send(url: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(url, { headers: authenticatedJsonHeaders(), credentials: "include", ...init });
+export async function send(url: string, init: RequestInit = {}): Promise<Response> {
+  const response = await fetch(url, { headers: authenticatedJsonHeaders(), credentials: "include", ...init });
+  if (response.status === 401 && !OWN_401.includes(url)) reportSessionRefused();
+  return response;
 }
 
 /** `send`, then the JSON body; undefined on 204. `toError` builds the module's own error class. */

@@ -167,7 +167,7 @@ export const clampScore = (score: number) => Math.min(30, Math.max(1, score));
  * The increase each of a background's standard ability marks stands for (`fixed.<ability>`, `choice.<key>.<ability>`),
  * as the sheet reads them: a split gives its weights in the order the abilities were chosen.
  */
-export function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { mark: string; ability: PcAbility; amount: number }[] {
+function standardIncreases(origin: PcOrigin, option: PcCatalogOptionDetail): { mark: string; ability: PcAbility; amount: number }[] {
   const marks = origin.applied ?? [];
   return marks.flatMap(mark => {
     const fixed = /^fixed\.(\w+)$/.exec(mark);

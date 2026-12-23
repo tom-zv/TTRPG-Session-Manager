@@ -39,6 +39,15 @@ type PcOptionPickerProps = {
   footer?: ReactNode;
   /** Catalog ids left out of the results (a class the character already has). */
   excludeIds?: ReadonlySet<number>;
+  /** Marks options the character falls short of, in words. A marked option can still be picked. */
+  prerequisites?: PcPickerPrerequisites;
+};
+
+export type PcPickerPrerequisites = {
+  /** What holds for every result, said once above them. */
+  notice?: string;
+  /** What this option asks that the character does not meet. */
+  unmet: (option: PcCatalogOptionDetail) => string | undefined;
 };
 
 const PAGE_SIZE = 25;
@@ -67,7 +76,7 @@ export function PcOptionPicker(props: PcOptionPickerProps) {
 }
 
 /** The picker in place: a titled region that takes focus in its search field; Escape or Close leaves it. */
-function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds, assignment }: PcOptionPickerProps) {
+function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds, assignment, prerequisites }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
   const regionRef = useRef<HTMLElement>(null);
@@ -112,6 +121,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
           footer={footer}
           excludeIds={excludeIds}
           assignment={assignment}
+          prerequisites={prerequisites}
         />
       ) : <p role="status">Option lookup is not available here.</p>}
     </section>
@@ -120,7 +130,7 @@ function InlinePicker({ title, filter, onPick, onClose, pickLabel = "Select", on
 
 function FloatingPicker({
   isOpen, title, filter, anchorRef, presentation,
-  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds, assignment,
+  returnFocusRef, onPick, onClose, pickLabel = "Select", onCustom, footer, excludeIds, assignment, prerequisites,
 }: PcOptionPickerProps) {
   const catalog = usePcCatalogAdapter();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -165,6 +175,7 @@ function FloatingPicker({
           footer={footer}
           excludeIds={excludeIds}
           assignment={assignment}
+          prerequisites={prerequisites}
         />
       ) : <p role="status">Option lookup is not available here.</p>)}
     </Dialog>
@@ -214,7 +225,7 @@ function usePickerRows(catalog: PcCatalogAdapter, matches: PcCatalogOptionSummar
  * field: arrows move in the list, Enter on a row opens its detail and Enter again picks it, Escape goes
  * back (from a linked option, then from the detail) and only then leaves the picker.
  */
-function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom, footer, excludeIds, assignment }: {
+function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom, footer, excludeIds, assignment, prerequisites }: {
   catalog: PcCatalogAdapter;
   filter: PcOptionFilter;
   searchRef: RefObject<HTMLInputElement | null>;
@@ -224,6 +235,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   footer?: PcOptionPickerProps["footer"];
   assignment?: PcEligibilityDraft;
   excludeIds?: PcOptionPickerProps["excludeIds"];
+  prerequisites?: PcPickerPrerequisites;
 }) {
   const id = useId();
   const listId = `${id}-results`;
@@ -278,6 +290,12 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
   const page = assigning && eligible ? eligible : ordinary;
   const matches = (page.status === "ready" ? page.data?.rows ?? [] : []).filter(row => !excludeIds?.has(row.id));
   const { rows, loading, failed, retry } = usePickerRows(catalog, matches);
+  // A row's rules come with its detail, read here only where there is something to judge.
+  const judged = catalog.useDetails(prerequisites ? rows.map(row => row.id) : []);
+  const unmetBy = (option: PcCatalogOptionDetail | undefined) => {
+    const missing = option && prerequisites?.unmet(option);
+    return missing ? `Prerequisite not met: ${missing}` : undefined;
+  };
   const activeIndex = rows.findIndex(row => row.id === activeId);
   const active = rows[activeIndex];
   const linked = trail.at(-1);
@@ -477,6 +495,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
             </div>
           )}
           {page.status === "ready" && !failed && !loading && rows.length === 0 && <p className={styles.status} role="status">No options match.</p>}
+          {prerequisites?.notice && <p className={styles.unmet}>{prerequisites.notice}</p>}
           {rows.length > 0 && (
             <ul id={listId} role="listbox" aria-label="Options" className={styles.list}>
               {rows.map(row => (
@@ -498,6 +517,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
                   <span className={styles.resultName}>{row.name}</span>{" "}
                   <span className={styles.resultMeta}>{[formatOptionMeta(row, activeKind), row.placement?.hidden ? "Hidden from players" : ""].filter(Boolean).join(" · ")}</span>
                   {assigning && eligible?.data?.unmetIds.includes(row.id) && <span>Prerequisite not met</span>}
+                  {unmetBy(judged.options.get(row.id)) && <span className={styles.unmet}>{unmetBy(judged.options.get(row.id))}</span>}
                 </li>
               ))}
             </ul>
@@ -574,6 +594,7 @@ function PickerContent({ catalog, filter, searchRef, onPick, pickLabel, onCustom
               <div role="alert">This option is not available. <Button size="sm" onClick={retry}>Refresh options</Button></div>
             )}
             {assigning && shown && check?.data?.unmetIds.includes(shown.id) && <p>Prerequisite not met</p>}
+            {unmetBy(shown) && <p className={styles.unmet}>{unmetBy(shown)}</p>}
             {shown ? (
               <OptionPreview detail={shown} fixedKind={linked ? undefined : activeKind} onOpenReference={openReference} />
             ) : detail.status === "loading" ? <p role="status">Loading option…</p> : (

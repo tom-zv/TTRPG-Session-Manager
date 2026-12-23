@@ -1,4 +1,4 @@
-import { LoginDTO } from "shared/DTO/auth/types.js";
+import { ChangePasswordDTO, LoginDTO } from "shared/DTO/auth/types.js";
 import type { User, UserSession }  from "./types.js";
 import { UserRegistrationDTO } from "shared/DTO/users/types.js";
 import { readFailure, requestJson, send } from "./request.js";
@@ -32,6 +32,14 @@ export async function registerUser(userData: UserRegistrationDTO): Promise<User>
     headers: JSON_TYPE,
     credentials: 'same-origin',
     body: JSON.stringify(userData),
+  });
+}
+
+/** Changes the signed-in user's password. Their other devices are signed out; this one stays. */
+export async function changePassword(input: ChangePasswordDTO): Promise<void> {
+  await requestJson<void>(`${AUTH_API_URL}/password`, 'Failed to change the password', {
+    method: 'PUT',
+    body: JSON.stringify(input),
   });
 }
 

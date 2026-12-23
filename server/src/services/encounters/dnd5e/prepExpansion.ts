@@ -1,20 +1,19 @@
 import { randomInt } from "node:crypto";
 import type { CompositionDefinition, StartingEffect } from "shared/DTO/encounterLibrary.js";
+import { diceRolls, repeatedPlayer, resolveAdditions } from "shared/domain/encounters/dnd5e/combat/additions.js";
 import { changeEffects, reconcileEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
 import { normalizeEffects } from "shared/domain/encounters/dnd5e/combat/legacyConditions.js";
 import type { RosterState, TurnKey } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
-import { openingPlacement, placeScore, tiePlace } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
+import { placeScore } from "shared/domain/encounters/dnd5e/combat/openingOrder.js";
 import { extraSlotId } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
-import { rollNpcInitiative, rollPrepHp, rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
-import { additionChanges } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
+import { rollPrepInitiative } from "shared/domain/encounters/dnd5e/combat/prep.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
-import type { PrepCommand, PrepPick, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
+import type { PrepCommand, ResolvedRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterRequest.js";
 import { scheduledBoundaries } from "shared/domain/encounters/dnd5e/combat/timing.js";
 import { triggerBoundary } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { DnD5eEventProcessor } from "shared/domain/encounters/dnd5e/events/EventProcessor.js";
-import { makeEntityStateful } from "shared/domain/encounters/dnd5e/events/modules/global.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
@@ -51,9 +50,10 @@ export function isPrepCommand(value: unknown): value is PrepCommand {
       (value.extra === undefined || value.extra === true) &&
       value.initiative === null && (value.roll === "missing" || value.roll === "reroll");
   }
-  const { templateId, quantity, hidden, inReserve, displayName, icon, disguised, privateLabel, affiliation, hp, initiative, group } = value;
+  const { templateId, quantity, hidden, inReserve, displayName, icon, disguised, privateLabel, affiliation, hp, initiative, group, actNext } = value;
   return value.type === "add" && only(value, "type", "templateId", "quantity", "hidden", "inReserve",
-    "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative", "group") &&
+    "displayName", "icon", "disguised", "privateLabel", "affiliation", "hp", "initiative", "group", "actNext") &&
+    (actNext === undefined || typeof actNext === "string" && /^(actor|extra|group):\d+$/.test(actNext)) &&
     (icon === undefined || isPublicIconKey(icon)) && (disguised === undefined || disguised === true) &&
     index(templateId) && templateId > 0 && (quantity === undefined || (index(quantity) && quantity > 0 && quantity <= 100)) &&
     (hidden === undefined || typeof hidden === "boolean") && (inReserve === undefined || typeof inReserve === "boolean") &&
@@ -81,12 +81,12 @@ export async function expandPrep(
   db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
   rollDie?: (sides: number) => number,
 ): Promise<DnD5eEncounterEvent[]> {
-  return (await planPrep(db, state, commands, authority, rollDie)).events;
+  return (await planPrep(db, state, commands, authority, rollDie, true)).events;
 }
 
 async function planPrep(
   db: SqlExecutor, state: DnD5eEncounterState, commands: readonly PrepCommand[], authority: PcEncounterAuthority,
-  rollDie: (sides: number) => number = sides => randomInt(1, sides + 1),
+  rollDie: (sides: number) => number = sides => randomInt(1, sides + 1), onePerPlayer = false,
 ) {
   if (!commands.length || commands.length > 100 || !commands.every(isPrepCommand)) throw new Error("Invalid prep batch");
   const additions = commands.filter(command => command.type === "add");
@@ -136,75 +136,10 @@ async function planPrep(
     apply(placeScore(draft, { type: "initiative", instanceId, initiative: total, ...(extra && { extra }) }, facts));
   }
 
-  // Plan copies in allocation order. A nominated roller may be in a later pick.
-  // Resolve totals before the first add so zero never acts as a provisional slot.
-  const copies: { pick: PrepPick; member: ReturnType<typeof makeEntityStateful>; entered: boolean }[] = [];
-  const picks: { pick: PrepPick; members: typeof copies }[] = [];
-  for (const pick of additions) {
-    const { templateId, group } = pick;
-    const template = templates.get(templateId);
-    if (!template) throw new Error("Unavailable roster template");
-    if (template.role === "pc" && pick.hp !== undefined && pick.hp !== "average") throw new Error("PCs use carried HP");
-    if (group && group.kind !== "new" && pick.initiative !== undefined) throw new Error("Joining copies inherit initiative");
-    if (group?.kind === "existing" && !draft.roster.groups.some(entry => entry.id === group.groupId)) {
-      throw new Error("Unavailable group");
-    }
-    if (group?.kind === "same" && picks[group.pickIndex]?.pick.group?.kind !== "new") throw new Error("Unavailable group");
-    const members: typeof copies = [];
-    for (let i = 0; i < (pick.quantity ?? 1); i++) {
-      const hp = pick.hp === "roll" ? rollPrepHp(template, rollDie) : typeof pick.hp === "number" ? pick.hp : template.hp;
-      if (hp === null) throw new Error("Unsupported HP formula. Choose average or enter HP manually");
-      const instanceId = draft.nextInstanceId + copies.length;
-      const member = makeEntityStateful(templateId, instanceId, hp, pick.displayName?.trim(), pick.hidden);
-      if (template.role !== "pc" && (pick.disguised || (pick.icon && pick.displayName))) {
-        member.publicIdentity = { disguised: true, ...(pick.icon && { icon: pick.icon }) };
-      }
-      const copy = { pick, member, entered: false };
-      members.push(copy);
-      copies.push(copy);
-    }
-    if (group?.kind === "same") picks[group.pickIndex].members.push(...members);
-    picks.push({ pick, members });
+  if (onePerPlayer && repeatedPlayer(draft, additions, templates) !== undefined) {
+    throw new Error("A player character is already in this encounter. Find them on the roster or in Reserves.");
   }
-
-  const groups: Extract<ResolvedRosterChange, { type: "group" }>[] = [];
-  for (const { pick, members } of picks) {
-    const { group, initiative } = pick;
-    if (group && group.kind !== "new") continue;
-    const roller = group && members[group.rollerIndex ?? 0];
-    if (group) {
-      if (!roller) throw new Error("Choose a rolling member of this group");
-      groups.push({ type: "group", name: group.name, memberIds: members.map(copy => copy.member.instanceId),
-        rollerId: roller.member.instanceId });
-    }
-    // An authored roll stands for the companions alone. The table enters the total of a turn with a PC.
-    if (initiative === undefined || (group && initiative === "roll" && members.some(copy => isPc(copy.pick.templateId)) &&
-      !isPc(roller!.pick.templateId))) continue;
-    for (const slot of group ? [members] : members.map(copy => [copy])) {
-      const total = initiative === "roll"
-        ? rollNpcInitiative(templates.get((roller ?? slot[0]).member.templateId), rollDie) : initiative;
-      if (total === null) throw new Error("Enter initiative manually or choose an available NPC roller");
-      for (const copy of slot) {
-        copy.member.initiative = total;
-        copy.entered = true;
-      }
-    }
-  }
-
-  for (const { pick, member, entered } of copies) {
-    const { group, affiliation, privateLabel, inReserve } = pick;
-    const { name, partyMember } = templates.get(pick.templateId)!;
-    // A new shared turn stands where its roller puts it, so all its members arrive there.
-    const roller = groups.find(entry => entry.memberIds.includes(member.instanceId))?.rollerId;
-    const dexterity = templates.get((copies.find(copy => copy.member.instanceId === roller)?.pick ?? pick).templateId)!.dexterity;
-    const before = draft.phase === "running" && entered && !inReserve ? tiePlace(draft, { initiative: member.initiative, dexterity }, facts) : undefined;
-    for (const change of additionChanges(draft, { type: "add", member, name, partyMember, inReserve, initiativeEntered: entered,
-      ...(before !== undefined && { before }), groupId: group?.kind === "existing" ? group.groupId : undefined }, facts)) apply(change);
-    if (affiliation || privateLabel) apply({ type: "edit", instanceId: member.instanceId, affiliation, privateLabel });
-  }
-  for (const group of groups) apply(group);
-  const order = openingPlacement(opening, draft, facts);
-  if (order) apply(order);
+  resolveAdditions({ draft, opening, picks: additions, templates, facts, rolls: diceRolls(rollDie), apply });
   if (!events.length) throw new Error("No missing NPC initiative");
   return { events, draft };
 }

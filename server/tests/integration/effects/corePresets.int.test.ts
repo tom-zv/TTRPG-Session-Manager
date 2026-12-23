@@ -50,7 +50,7 @@ async function installCore() {
     "--tsconfig", "server/tsconfig.json", "server/src/imports/5etools/encounterEffects/seed.ts", "--install", "--strict",
   ], { env: { ...process.env, DOTENV_CONFIG_QUIET: "true" } });
   const result = JSON.parse(stdout) as Awaited<ReturnType<typeof installPacks>>;
-  expect(result.installed).toHaveLength(2232);
+  expect(result.installed).toHaveLength(2268);
   expect(result.unavailable.filter(id => id.startsWith("legendaryGroup:"))).toEqual(unavailableGroups);
   return result;
 }

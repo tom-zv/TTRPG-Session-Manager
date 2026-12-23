@@ -152,59 +152,59 @@ export async function deleteCollection(type: string, collectionId: number): Prom
 /* Collection file management endpoints 
  ****************************************/
 
-export async function getCollectionFiles(
+/**
+ * The files and macros in every collection of the type, or in one of them, in position order.
+ * A row names its collection in `collection_id`.
+ */
+export async function getCollectionItems(
   type: string,
-  collectionId: number
-): Promise<{ files: CollectionAudioFileDB[], macros: MacroDB[] }> {
-  if (!["playlist", "sfx", "ambience"].includes(type)) {
-    throw new Error(`Invalid collection type: ${type}`);
-  }
+  collectionId?: number
+): Promise<{ files: CollectionAudioFileDB[]; macros: (MacroDB & { collection_id: number })[] }> {
+  const where = collectionId === undefined ? 'c.type = ?' : 'c.type = ? AND c.id = ?';
+  const params = collectionId === undefined ? [type] : [type, collectionId];
 
-  const [files] = await audioPool.execute(
-    `SELECT af.*, cf.position, cf.volume, cf.active
-       FROM files af
-       JOIN ${COLLECTION_FILES_TABLE} cf ON af.id = cf.file_id
-       WHERE cf.collection_id = ?
-       ORDER BY cf.position ASC`,
-    [collectionId]
+  const [files] = await audioPool.execute<(CollectionAudioFileDB & RowDataPacket)[]>(
+    `SELECT af.*, cf.collection_id, cf.position, cf.volume, cf.active
+       FROM ${COLLECTIONS_TABLE} c
+       JOIN ${COLLECTION_FILES_TABLE} cf ON cf.collection_id = c.id
+       JOIN files af ON af.id = cf.file_id
+       WHERE ${where}
+       ORDER BY cf.position, cf.file_id`,
+    params
   );
+  if (type !== 'sfx') return { files, macros: [] };
 
-  // For SFX collections, get both files and macros
-  let macros: MacroDB[] = [];
-
-  if (type == "sfx") {
-    const [macroResults] = await audioPool.execute(
-      `SELECT m.*, cm.position,
-              COUNT(mf.file_id) AS item_count,
-              GROUP_CONCAT(
-                CASE 
-                  WHEN af.id IS NOT NULL THEN JSON_OBJECT(
-                    'id', af.id,
-                    'name', af.name,
-                    'audio_type', af.audio_type,
-                    'rel_path', af.rel_path,
-                    'folder_id', af.folder_id,
-                    'url', af.url,
-                    'duration', af.duration,
-                    'delay', mf.delay,
-                    'volume', mf.volume
-                  )
-                  ELSE NULL
-                END
-              ) AS files
-            FROM sfx_macros m
-            JOIN ${COLLECTION_SFX_MACROS_TABLE} cm ON m.id = cm.macro_id
-            LEFT JOIN sfx_macro_files mf ON m.id = mf.macro_id 
-            LEFT JOIN files af ON mf.file_id = af.id 
-            WHERE cm.collection_id = ?
-            GROUP BY m.id, cm.position
-            ORDER BY cm.position ASC`,
-      [collectionId]
-    );
-    macros = macroResults as MacroDB[];
-  }
-
-  return { files: files as CollectionAudioFileDB[], macros };
+  const [macros] = await audioPool.execute<(MacroDB & { collection_id: number } & RowDataPacket)[]>(
+    `SELECT m.*, cm.collection_id, cm.position,
+            COUNT(mf.file_id) AS item_count,
+            GROUP_CONCAT(
+              CASE
+                WHEN af.id IS NOT NULL THEN JSON_OBJECT(
+                  'id', af.id,
+                  'name', af.name,
+                  'audio_type', af.audio_type,
+                  'rel_path', af.rel_path,
+                  'folder_id', af.folder_id,
+                  'url', af.url,
+                  'duration', af.duration,
+                  'delay', mf.delay,
+                  'volume', mf.volume
+                )
+                ELSE NULL
+              END
+              ORDER BY mf.delay, mf.file_id
+            ) AS files
+       FROM ${COLLECTIONS_TABLE} c
+       JOIN ${COLLECTION_SFX_MACROS_TABLE} cm ON cm.collection_id = c.id
+       JOIN sfx_macros m ON m.id = cm.macro_id
+       LEFT JOIN sfx_macro_files mf ON mf.macro_id = m.id
+       LEFT JOIN files af ON af.id = mf.file_id
+       WHERE ${where}
+       GROUP BY cm.collection_id, m.id, cm.position
+       ORDER BY cm.position, m.id`,
+    params
+  );
+  return { files, macros };
 }
 
 export async function addFileToCollection(
@@ -695,7 +695,7 @@ export default {
   createCollection,
   updateCollection,
   deleteCollection,
-  getCollectionFiles,
+  getCollectionItems,
   addFileToCollection,
   addFilesToCollection,
   isFileInCollection,

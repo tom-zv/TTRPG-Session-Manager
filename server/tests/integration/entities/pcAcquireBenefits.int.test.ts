@@ -250,7 +250,7 @@ describe('keyed feature benefits (15)', () => {
     await save({ expectedRevision: 0, build: fresh.build, acquire: [take(armorer, fresh)] }, owner.token).expect(200);
     const given = await read();
     expect([given.build.training.armor, given.build.training.tools]).toEqual([['Heavy'], ["Smith's Tools"]]);
-    expect((await stored())?.build.features[0].source.applied).toEqual(['grant.tool-smith-s-tools=tool:smith-s-tools']);
+    expect((await stored())?.build.features[0].source.applied).toEqual(['grant.tool-smith-s-tools=tool:smith-s-tools', 'own.training:armor.heavy']);
     await save({ expectedRevision: given.revisions.build, build: { ...given.build, features: [] } }, owner.token).expect(200);
     const left = await read();
     expect([left.build.training.armor, left.build.training.tools]).toEqual([[], []]);

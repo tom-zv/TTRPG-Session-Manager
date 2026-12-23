@@ -1,11 +1,12 @@
 import { CopyError, TEMPLATE_COPY_PROFILE, monsterCopyProfile, resolveCopies, type UpstreamRecord } from "./copy.js";
+import { readLegendaryGroups } from "./legendary-groups.js";
 import { isRecord } from "./primitives.js";
 import type { SourceFilter } from "./source-filter.js";
 import type { FiveEToolsMonster } from "./types.js";
 
 // Bestiary preparation: resolve `_copy` (and its `_templates`) across every loaded file, then pick
-// the monsters to import. Copies must resolve before filtering: most adventure monsters copy a
-// Monster Manual (2014) creature, which is itself left out of the import.
+// the monsters to import and give each the text of its legendary group. Copies must resolve before
+// filtering: most adventure monsters copy a Monster Manual (2014) creature, which is itself left out.
 
 export interface BestiaryIssue {
   label: string;
@@ -24,6 +25,16 @@ export interface PreparedBestiary {
   templateFailures: BestiaryIssue[];
   /** Kept monsters built from a `_copy`. */
   copies: number;
+  groups: {
+    /** Kept monsters that got their group's lair, regional or mythic text. */
+    added: number;
+    /** Kept monsters that name no group. */
+    none: number;
+    /** Kept monsters whose group prints nothing. */
+    empty: Array<{ label: string; message: string }>;
+    /** Kept monsters whose group is not in the file, or whose run was given no file. */
+    missing: Array<{ label: string; message: string }>;
+  };
 }
 
 const keyOf = (record: UpstreamRecord) => `${String(record.name)}|${String(record.source)}`.toLowerCase();
@@ -31,14 +42,20 @@ const labelOf = (record: UpstreamRecord) => `${String(record.name ?? "(unnamed)"
 
 /**
  * `monsters` is every bestiary record available as a copy parent, kept or not; `templateJson` is
- * bestiary/template.json (omit it when copies with templates should fail).
+ * bestiary/template.json (omit it when copies with templates should fail). `groupJson` is
+ * bestiary/legendarygroups.json (omit it when the run has none: monsters that name a group are listed).
  */
-export function prepareBestiary(monsters: FiveEToolsMonster[], filter: SourceFilter, templateJson?: unknown): PreparedBestiary {
+export function prepareBestiary(
+  monsters: FiveEToolsMonster[], filter: SourceFilter, templateJson?: unknown, groupJson?: unknown,
+): PreparedBestiary {
+  const groups = readLegendaryGroups(groupJson);
   const { templates, failures: templateFailures } = buildTemplates(templateJson);
   const resolution = resolveCopies(monsters, keyOf, monsterCopyProfile(templates));
   const failed = new Map(resolution.failures.map(failure => [failure.index, failure]));
 
-  const prepared: PreparedBestiary = { monsters: [], excluded: [], failures: [], templateFailures, copies: 0 };
+  const prepared: PreparedBestiary = {
+    monsters: [], excluded: [], failures: [], templateFailures, copies: 0, groups: { added: 0, none: 0, empty: [], missing: [] },
+  };
   monsters.forEach((raw, index) => {
     const record = resolution.records[index] ?? raw;
     // reprintedAs is not inherited by a copy, so the record as written decides.
@@ -53,7 +70,11 @@ export function prepareBestiary(monsters: FiveEToolsMonster[], filter: SourceFil
       return;
     }
     if (isRecord(raw._copy)) prepared.copies += 1;
-    prepared.monsters.push(record as FiveEToolsMonster);
+    // After the copies, so a monster never inherits its parent's group.
+    const { monster, status, message = "" } = groups.attach(record as FiveEToolsMonster);
+    if (status === "added" || status === "none") prepared.groups[status] += 1;
+    else prepared.groups[status].push({ label: labelOf(raw), message });
+    prepared.monsters.push(monster);
   });
   return prepared;
 }

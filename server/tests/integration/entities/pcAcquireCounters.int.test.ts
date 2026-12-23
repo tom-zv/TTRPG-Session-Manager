@@ -759,6 +759,13 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
           { name: 'Paladin', source: 'PHB', hd: { number: 1, faces: 10 }, classFeatures: ['Lay on Hands|Paladin||1', 'Sacred Oath|Paladin||3'] },
           { name: 'Fighter', source: 'PHB', hd: { number: 1, faces: 10 }, classFeatures: ['Indomitable|Fighter||9'] },
           { name: 'Rogue', source: 'PHB', hd: { number: 1, faces: 8 } },
+          { name: 'Barbarian', source: 'PHB', hd: { number: 1, faces: 12 }, classFeatures: ['Rage|Barbarian||1'], classTableGroups: [{ colLabels: ['Rages'],
+            rows: Array.from({ length: 20 }, (_, i) => [i === 19 ? 'Unlimited' : `${i < 2 ? 2 : i < 5 ? 3 : i < 11 ? 4 : i < 16 ? 5 : 6}`]) }] },
+          { name: 'Druid', source: 'PHB', hd: { number: 1, faces: 8 }, classFeatures: ['Wild Shape|Druid||2', 'Archdruid|Druid||20'] },
+          { name: 'Cleric', source: 'XPHB', hd: { number: 1, faces: 8 }, classTableGroups: [{ colLabels: ['Channel Divinity'],
+            rows: Array.from({ length: 20 }, (_, i) => [i < 1 ? 0 : i < 5 ? 2 : i < 17 ? 3 : 4]) }] },
+          { name: 'Paladin', source: 'XPHB', hd: { number: 1, faces: 10 }, classTableGroups: [{ colLabels: ['Channel Divinity'],
+            rows: Array.from({ length: 20 }, (_, i) => [i < 2 ? 0 : i < 10 ? 2 : 3]) }] },
         ],
         subclass: [
           { name: 'Light Domain', shortName: 'Light', className: 'Cleric', classSource: 'PHB', source: 'PHB',
@@ -772,6 +779,9 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
         ],
         classFeature: [
           ...[2, 6, 18].map(level => feature('Channel Divinity', 'Cleric', level)),
+          feature('Rage', 'Barbarian', 1),
+          feature('Wild Shape', 'Druid', 2, { entries: ['You can use this feature twice. You regain expended uses when you finish a short or long rest.'] }),
+          feature('Archdruid', 'Druid', 20, { entries: ['At 20th level, you can use your Wild Shape an unlimited number of times.'] }),
           feature('Indomitable', 'Fighter', 9, { entries: ["You can't use this feature again until you finish a long rest."] }),
           feature('Lay on Hands', 'Paladin', 1),
           feature('Sacred Oath', 'Paladin', 3, { entries: [{ type: 'refClassFeature', classFeature: 'Channel Divinity|Paladin||3' }] }),
@@ -828,8 +838,27 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
         .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key) }));
       await made.save({ ...body, acquire: [...body.acquire, ...requests] }).expect(200);
     };
+    /** Sets the character's classes, in the order taken, and confirms the class lines and each feature's as `climb` does. */
+    const classes = async (taken: { id: PcClassId; option: PcCatalogOptionDetail; subclass?: PcCatalogOptionDetail; level: number; features?: PcCatalogOptionDetail[] }[]) => {
+      const sheet = await made.read();
+      const build: PcBuild = {
+        ...sheet.build, startingClassId: taken[0].id,
+        classes: taken.map(({ id, option, subclass, level }) => {
+          const held = sheet.build.classes.find(entry => entry.id === id);
+          return { ...(held ?? { id, origin: pcBuildOrigin(option), ...(subclass ? { subclass: pcBuildOrigin(subclass) } : {}), hitDie: 8 as const }), level };
+        }),
+        levels: taken.flatMap(({ id, level }) => Array.from({ length: level }, () => id)).map((classId, i) => ({ level: i + 1, classId, spells: [] })),
+      };
+      const characterLevel = build.levels!.length;
+      const acquire = taken.flatMap(({ id, option, level, features = [] }) => [option, ...features].map((target): PcAcquireRequest => ({
+        optionId: target.id, classId: id, ...(target === option ? { classLevel: level } : {}),
+        keys: resolveAcquirePlan(target, { build, entity: sheet.entity, classId: id, characterLevel }).lines
+          .filter(line => line.apply && !line.alreadyPresent && !line.unticked).map(line => line.key),
+      })));
+      await made.save({ expectedRevision: sheet.revisions.build, build, acquire }).expect(200);
+    };
     const linked = async (option: PcCatalogOptionDetail) => (await made.read()).build.features.find(entry => entry.source.catalogId === option.id)?.poolIds;
-    return { ...made, byKey, current, spend, rest, undo, climb, linked };
+    return { ...made, byKey, current, spend, rest, undo, climb, classes, linked };
   }
 
   test('Oren, a 2014 Cleric 6, spends both Channel Divinity uses, gets them back on a Short Rest and has one after Undo to 5', async () => {
@@ -865,6 +894,153 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
     expect((await made.current()).counts['lay-on-hands']).toEqual([25, 25]);
     await made.undo(5, [paladin, devotion, hands, weapon]);
     expect((await made.current()).counts['lay-on-hands']).toEqual([20, 20]);
+  });
+
+  // character-rules C4-3, cross-077 (PHB p. 164): the two classes share the uses, never add them.
+  describe('Channel Divinity of a 2014 Cleric and Paladin', () => {
+    const PALADIN = 'paladin' as PcClassId;
+    const both = async () => {
+      const made = await catalog();
+      const [cleric, life, preserve, paladin, devotion, weapon] = await Promise.all(['class:cleric|phb', 'subclass:life|cleric|phb|phb',
+        'subclassFeature:channel divinity: preserve life|cleric|phb|life|phb|2|phb', 'class:paladin|phb', 'subclass:devotion|paladin|phb|phb',
+        'subclassFeature:sacred weapon|paladin|phb|devotion|phb|3|phb'].map(made.byKey));
+      const asCleric = (level: number) => ({ id: ID, option: cleric, subclass: life, level, features: [preserve] });
+      const asPaladin = (level: number) => ({ id: PALADIN, option: paladin, subclass: devotion, level, features: [weapon] });
+      const channel = async () => (await made.read()).build.pools.filter(pool => pool.resourceKey === 'channel-divinity' || pool.label === 'Channel Divinity');
+      return { ...made, asCleric, asPaladin, channel, preserve, weapon, options: [cleric, life, preserve, paladin, devotion, weapon] };
+    };
+
+    test('a Cleric 6 with one use spent takes Paladin 4: the same pool of two pays both options, and Undo leaves it', async () => {
+      const made = await both();
+      await made.classes([made.asCleric(6)]);
+      await made.spend('channel-divinity', 1);
+      const before = await made.current();
+      await made.classes([made.asCleric(6), made.asPaladin(4)]);
+      const after = await made.current();
+      expect(after.counts['channel-divinity']).toEqual([1, 2]);
+      expect(await made.channel()).toMatchObject([{ id: before.id('channel-divinity'), scaling: { classId: ID, sharers: [{ classId: PALADIN }] } }]);
+      expect([await made.linked(made.preserve), await made.linked(made.weapon)]).toEqual([[before.id('channel-divinity')], [before.id('channel-divinity')]]);
+      await made.spend('channel-divinity', 1);
+      expect((await made.current()).counts['channel-divinity']).toEqual([0, 2]);
+      await made.undo(7, made.options);
+      const [left] = await made.channel();
+      expect(left).toMatchObject({ id: before.id('channel-divinity'), source: { name: 'Cleric' }, scaling: { classId: ID } });
+      expect(left.scaling).not.toHaveProperty('sharers');
+      expect((await made.current()).counts['channel-divinity']).toEqual([0, 2]);
+      await made.rest('short');
+      expect((await made.current()).counts['channel-divinity']).toEqual([2, 2]);
+    });
+
+    test('a Paladin 4 who takes Cleric reaches the second use at Cleric 6, and Undo of the Cleric leaves the Paladin its one', async () => {
+      const made = await both();
+      await made.classes([made.asPaladin(4)]);
+      const id = (await made.current()).id('channel-divinity');
+      await made.classes([made.asPaladin(4), made.asCleric(2)]);
+      expect((await made.current()).counts['channel-divinity']).toEqual([1, 1]);
+      await made.classes([made.asPaladin(4), made.asCleric(6)]);
+      expect((await made.current()).counts['channel-divinity']).toEqual([2, 2]);
+      await made.undo(5, made.options);
+      expect(await made.channel()).toMatchObject([{ id, source: { name: 'Paladin' }, scaling: { classId: PALADIN } }]);
+      expect((await made.current()).counts['channel-divinity']).toEqual([1, 1]);
+    });
+
+    test('a save without the class that gave the pool first hands it to the other, with its links and spent use', async () => {
+      const made = await both();
+      await made.classes([made.asCleric(6)]);
+      await made.classes([made.asCleric(6), made.asPaladin(4)]);
+      const id = (await made.current()).id('channel-divinity');
+      await made.spend('channel-divinity', 1);
+      const { sheet } = await made.current();
+      const paladin = { ...sheet.build, startingClassId: PALADIN, classes: sheet.build.classes.filter(entry => entry.id === PALADIN),
+        features: sheet.build.features.filter(entry => entry.classId === PALADIN),
+        levels: Array.from({ length: 4 }, (_, i) => ({ level: i + 1, classId: PALADIN, spells: [] })) };
+      await made.save({ expectedRevision: sheet.revisions.build, build: paladin }).expect(200);
+      expect(await made.channel()).toMatchObject([{ id, source: { name: 'Paladin', catalogId: made.options[3].id }, scaling: { classId: PALADIN } }]);
+      expect(await made.linked(made.weapon)).toEqual([id]);
+      expect((await made.current()).counts['channel-divinity']).toEqual([0, 1]);
+    });
+
+    test('a hand-made counter keeps its place: no class adds a second one by itself', async () => {
+      const made = await both();
+      const { sheet } = await made.current();
+      const own: PcPoolDefinition = { id: 'pool-own' as PcManualPoolId, label: 'Channel Divinity', capacity: 2, source: { name: 'Cleric' }, recovery: [{ on: 'short', kind: 'all' }] };
+      await made.save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, pools: [own] } }).expect(200);
+      await made.classes([made.asCleric(6), made.asPaladin(4)]);
+      expect(await made.channel()).toEqual([own]);
+    });
+
+    test('the 2024 Cleric 6 and Paladin 3 keep three and two uses of their own (cross-076)', async () => {
+      const made = await catalog();
+      const [cleric, paladin] = await Promise.all(['class:cleric|xphb', 'class:paladin|xphb'].map(made.byKey));
+      await made.classes([{ id: ID, option: cleric, level: 6 }, { id: PALADIN, option: paladin, level: 3 }]);
+      const { sheet } = await made.current();
+      expect(sheet.calculated.pools.filter(pool => pool.label === 'Channel Divinity').map(pool => [pool.scaling?.classId, pool.capacity])).toEqual([[ID, 3], [PALADIN, 2]]);
+    });
+  });
+
+  // barbarian-050, 051 and E7: the printed Rages column, its last row the word Unlimited.
+  test('a 2014 Barbarian counts two to six Rages by level, returned by a Long Rest alone, and has no limit at 20', async () => {
+    const made = await catalog();
+    const [barbarian, rage] = await Promise.all(['class:barbarian|phb', 'classFeature:rage|barbarian|phb|1|phb'].map(made.byKey));
+    const at = async (level: number) => {
+      await made.classes([{ id: ID, option: barbarian, level }]);
+      return (await made.current()).counts.rages;
+    };
+    for (const [level, uses] of [[1, 2], [3, 3], [6, 4], [12, 5], [17, 6]]) expect(await at(level)).toEqual([uses, uses]);
+    const id = (await made.current()).id('rages');
+    expect(await made.linked(rage)).toEqual([id]);
+    await at(19);
+    await made.spend('rages', 4);
+    await made.rest('short');
+    expect((await made.current()).counts.rages).toEqual([2, 6]);
+    await at(20);
+    const view = async () => (await made.read()).calculated.pools.find(pool => pool.id === id);
+    expect(await view()).toMatchObject({ unlimited: true, spent: 0 });
+    await made.spend('rages', 3);
+    expect((await made.read()).play.spent).toEqual({ [id]: 4 });
+    // Back at 19 the six uses return as they were left.
+    await made.undo(20, [barbarian, rage]);
+    expect(await view()).not.toHaveProperty('unlimited');
+    expect((await made.current()).counts.rages).toEqual([2, 6]);
+    await made.rest('long');
+    expect((await made.current()).counts.rages).toEqual([6, 6]);
+  });
+
+  test('a 2014 Druid takes Wild Shape twice between rests, and without a limit from Archdruid on', async () => {
+    const made = await catalog();
+    const [druid, shape, archdruid] = await Promise.all(['class:druid|phb', 'classFeature:wild shape|druid|phb|2|phb', 'classFeature:archdruid|druid|phb|20|phb'].map(made.byKey));
+    await made.classes([{ id: ID, option: druid, level: 19, features: [shape] }]);
+    const nineteen = await made.current();
+    const id = nineteen.id('wild-shape');
+    expect(nineteen.counts).toEqual({ 'wild-shape': [2, 2] });
+    expect(await made.linked(shape)).toEqual([id]);
+    await made.spend('wild-shape', 2);
+    await made.classes([{ id: ID, option: druid, level: 20 }]);
+    const { sheet } = await made.current();
+    expect(sheet.calculated.pools.find(pool => pool.id === id)).toMatchObject({ unlimited: true });
+    await made.spend('wild-shape', 1);
+    await made.undo(20, [druid, shape, archdruid]);
+    expect((await made.current()).counts).toEqual({ 'wild-shape': [0, 2] });
+    await made.rest('short');
+    expect((await made.current()).counts).toEqual({ 'wild-shape': [2, 2] });
+  });
+
+  // A character saved with the earlier fixed count of two reads the rule from Update on.
+  test('Update gives a Wild Shape saved as a fixed two its level rule, with its counter and spent use', async () => {
+    const made = await catalog();
+    const [druid, shape] = await Promise.all(['class:druid|phb', 'classFeature:wild shape|druid|phb|2|phb'].map(made.byKey));
+    const uses = shape.metadata.resources![0];
+    await made.edit(shape.id, { metadata: { ...shape.metadata, resources: [{ ...uses, capacity: { kind: 'fixed', amount: 2 } }] } });
+    await made.classes([{ id: ID, option: druid, level: 20, features: [await made.detail(shape.id)] }]);
+    await made.spend('wild-shape', 1);
+    const before = await made.current();
+    expect(before.counts).toEqual({ 'wild-shape': [1, 2] });
+    await made.edit(shape.id, { metadata: shape.metadata });
+    const feature = before.sheet.build.features.find(entry => entry.source.catalogId === shape.id)!;
+    await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, expected: { build: before.expected.build } }).expect(200);
+    const after = await made.read();
+    expect(after.calculated.pools.find(pool => pool.id === before.id('wild-shape'))).toMatchObject({ unlimited: true });
+    expect(after.play.spent).toEqual({ [before.id('wild-shape')]: 1 });
   });
 
   test('a Psi Warrior 3 / Rogue 2 sizes its TCE dice by the character: six, Long Rest only, four after Undo to level 4', async () => {
@@ -947,6 +1123,140 @@ describe('printed pools through the real save (character-rules C4-2)', () => {
     expect((await made.current()).counts.indomitable).toEqual([2, 2]);
     await made.undo(13, [fighter, warrior, indomitable]);
     expect((await made.current()).counts.indomitable).toEqual([1, 1]);
+  });
+});
+
+// character-rules C4-3 (C4-2-R1): the TCE Psi Warrior and Soulknife are printed on the 2014 classes and copied onto the 2024
+// ones. Both copies grant the same features, whose parent is the 2014 record: absent in the default selection. Excerpts of
+// the pinned PHB, XPHB and TCE entries, with their headings and nested references.
+describe('the TCE psionic dice on either edition of the class (character-rules C4-3)', () => {
+  const FIGHTER = 'fighter' as PcClassId;
+  const ROGUE = 'rogue' as PcClassId;
+  const WARRIOR = 'subclassFeature:%|fighter|phb|psi warrior|tce|3|tce';
+  const KNIFE = 'subclassFeature:%|rogue|phb|soulknife|tce|';
+
+  async function psionics(filter: Parameters<typeof createSourceFilter>[0]) {
+    const made = await setup();
+    const rules = (className: string, subclass: string) => (name: string, level: number, nested: string[] = [], pays = false) => ({
+      name, level, className, classSource: 'PHB', source: 'TCE', subclassShortName: subclass, subclassSource: 'TCE',
+      ...(pays ? { consumes: { name: 'Psionic Energy Die' } } : {}),
+      entries: ['Rules.', ...nested.map(target => ({ type: 'refSubclassFeature', subclassFeature: `${target}|${className}||${subclass}|TCE|${level}` }))],
+    });
+    const [warrior, knife] = [rules('Fighter', 'Psi Warrior'), rules('Rogue', 'Soulknife')];
+    const printed = (name: string, className: string, reprint: string, levels: string[]) => {
+      const record = { name, shortName: name, source: 'TCE', className };
+      return [
+        { ...record, classSource: 'PHB', reprintedAs: [reprint], subclassFeatures: levels },
+        { ...record, classSource: 'XPHB', _copy: { ...record, classSource: 'PHB', _preserve: { reprintedAs: true } } },
+      ];
+    };
+    const plan = buildPcCatalogImportPlan({
+      classFiles: [{ file: 'class/psionics.json', data: {
+        class: ['PHB', 'XPHB'].flatMap(source => [
+          { name: 'Fighter', source, hd: { number: 1, faces: 10 } }, { name: 'Rogue', source, hd: { number: 1, faces: 8 } },
+        ]),
+        subclass: [
+          ...printed('Psi Warrior', 'Fighter', 'Psi Warrior|Fighter|XPHB|XPHB', ['Psi Warrior|Fighter||Psi Warrior|TCE|3']),
+          ...printed('Soulknife', 'Rogue', 'Soulknife|Rogue|XPHB|XPHB', ['Soulknife|Rogue||Soulknife|TCE|3', 'Soul Blades|Rogue||Soulknife|TCE|9']),
+        ],
+        subclassFeature: [
+          warrior('Psi Warrior', 3, ['Psionic Power']), warrior('Psionic Power', 3, ['Protective Field', 'Psionic Strike']),
+          warrior('Protective Field', 3, [], true), warrior('Psionic Strike', 3, [], true),
+          knife('Soulknife', 3, ['Psionic Power']), knife('Psionic Power', 3),
+          knife('Soul Blades', 9, ['Psychic Teleportation']), knife('Psychic Teleportation', 9, [], true),
+        ],
+      } }], races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter(filter));
+    expect(plan.invalid).toEqual([]);
+    expect((await import5eToolsPcCatalog(plan, { revision: 'fixture', mode: 'upsert', continueOnError: false })).failed).toEqual([]);
+    const [rows] = await dnd5ePool.query<RowDataPacket[]>('SELECT id, import_key FROM pc_catalog_options WHERE deleted_at IS NULL');
+    const keys = new Map(rows.map(row => [row.import_key as string, row.id as number]));
+    const option = (key: string) => made.detail(keys.get(key)!);
+    /** The subclass's own lines and those of every feature under it, as Build's preview confirms them. */
+    const requests = async (build: PcBuild, target: PcCatalogOptionDetail, classId: PcClassId, characterLevel: number): Promise<PcAcquireRequest[]> => {
+      const { lines } = resolveAcquirePlan(target, { build, classId, characterLevel });
+      const taken = lines.filter(line => line.apply && !line.unticked && !(line.apply.kind === 'feature' && line.apply.optionId === target.id));
+      const nested = await Promise.all(taken.flatMap(line => line.apply?.kind === 'feature' ? [made.detail(line.apply.optionId)] : []));
+      const below = await Promise.all(nested.map(child => requests(build, child, classId, characterLevel)));
+      return [{ optionId: target.id, classId, keys: taken.map(line => line.key) }, ...below.flat()];
+    };
+    /** Psi Warrior 5 / Soulknife 9, each class of its own edition. */
+    const both = async (fighterSource: string, rogueSource: string) => {
+      const [fighter, rogue, psi, blade] = await Promise.all([`class:fighter|${fighterSource}`, `class:rogue|${rogueSource}`,
+        `subclass:psi warrior|fighter|${fighterSource}|tce`, `subclass:soulknife|rogue|${rogueSource}|tce`].map(option));
+      const start = await made.read();
+      const build: PcBuild = { ...start.build, startingClassId: FIGHTER, classes: [
+        { id: FIGHTER, origin: pcBuildOrigin(fighter), subclass: pcBuildOrigin(psi), level: 5, hitDie: 10 },
+        { id: ROGUE, origin: pcBuildOrigin(rogue), subclass: pcBuildOrigin(blade), level: 9, hitDie: 8 },
+      ], levels: Array.from({ length: 14 }, (_, i) => ({ level: i + 1, classId: i < 5 ? FIGHTER : ROGUE, spells: [] })) };
+      const acquire = [...await requests(build, psi, FIGHTER, 14), ...await requests(build, blade, ROGUE, 14)];
+      await made.save({ expectedRevision: start.revisions.build, build, acquire }).expect(200);
+      return { psi, blade };
+    };
+    const state = async () => {
+      const sheet = await made.read();
+      const feature = (key: string) => sheet.build.features.find(entry => entry.source.catalogId === keys.get(key))!;
+      const links = (key: string) => feature(key).poolIds ?? [];
+      const pool = (classId: PcClassId, name: string) => sheet.build.pools
+        .find(entry => entry.resourceKey === 'psionic-energy-dice' && entry.source.catalogId === keys.get(name) && links(name).includes(entry.id)
+          && feature(name).classId === classId)!.id;
+      return { sheet, feature, links, psi: pool(FIGHTER, WARRIOR.replace('%', 'psionic power')), knife: pool(ROGUE, `${KNIFE.replace('%', 'psionic power')}3|tce`) };
+    };
+    const saveBuild = async (change: (build: PcBuild) => PcBuild) => {
+      const sheet = await made.read();
+      await made.save({ expectedRevision: sheet.revisions.build, build: change(sheet.build) }).expect(200);
+    };
+    return { ...made, keys, both, state, saveBuild, requests, option };
+  }
+
+  const FIELD = WARRIOR.replace('%', 'protective field');
+  const STRIKE = WARRIOR.replace('%', 'psionic strike');
+  const TELEPORT = `${KNIFE.replace('%', 'psychic teleportation')}9|tce`;
+
+  test.each([
+    ['the default selection, 2024 classes', {}, 'xphb', 'xphb'],
+    ['a wider selection, 2024 classes', { exclude: [], includeReprinted: true }, 'xphb', 'xphb'],
+    ['a wider selection, 2014 classes', { exclude: [], includeReprinted: true }, 'phb', 'phb'],
+    ['a wider selection, one class of each edition', { exclude: [], includeReprinted: true }, 'xphb', 'phb'],
+  ])('%s: each subclass pays from its own dice, by pool', async (_, filter, fighterSource, rogueSource) => {
+    const made = await psionics(filter);
+    expect(made.keys.has('subclass:psi warrior|fighter|phb|tce')).toBe('exclude' in filter);
+    await made.both(fighterSource, rogueSource);
+    const { sheet, links, psi, knife } = await made.state();
+    expect(psi).not.toBe(knife);
+    expect(sheet.build.pools).toHaveLength(2);
+    expect([links(FIELD), links(STRIKE), links(TELEPORT)]).toEqual([[psi], [psi], [knife]]);
+    await made.command({ kind: 'spendPool', poolId: psi, amount: 1, expected: sheet.revisions }).expect(200);
+    expect((await made.read()).play.spent).toEqual({ [psi]: 1 });
+    // An unrelated save leaves both links.
+    await made.saveBuild(build => ({ ...build, training: { ...build.training, languages: ['Elvish'] } }));
+    expect((await made.state()).links(FIELD)).toEqual([psi]);
+  });
+
+  test('an unlink the player made stays through a save and Update from Compendium', async () => {
+    const made = await psionics({});
+    await made.both('xphb', 'xphb');
+    const { psi, feature } = await made.state();
+    await made.saveBuild(build => ({ ...build, features: build.features.map(entry => entry.id === feature(FIELD).id ? { ...entry, poolIds: [] } : entry) }));
+    await made.saveBuild(build => build);
+    await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature(FIELD).id}`, expected: { build: (await made.read()).revisions.build } }).expect(200);
+    const after = await made.state();
+    expect(after.links(FIELD)).toEqual([]);
+    expect(after.links(STRIKE)).toEqual([psi]);
+  });
+
+  test('the links outlive the removed heading and an Update of the dice and of a power', async () => {
+    const made = await psionics({});
+    await made.both('xphb', 'xphb');
+    const heading = WARRIOR.replace('%', 'psi warrior');
+    const { psi, feature } = await made.state();
+    await made.saveBuild(build => ({ ...build, features: build.features.filter(entry => entry.id !== feature(heading).id) }));
+    for (const key of [WARRIOR.replace('%', 'psionic power'), FIELD]) {
+      await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature(key).id}`, expected: { build: (await made.read()).revisions.build } }).expect(200);
+    }
+    const after = await made.state();
+    expect(after.psi).toBe(psi);
+    expect([after.links(FIELD), after.links(STRIKE)]).toEqual([[psi], [psi]]);
   });
 });
 

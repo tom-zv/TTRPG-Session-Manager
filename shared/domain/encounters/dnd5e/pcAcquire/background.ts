@@ -4,7 +4,7 @@ import { PC_SKILL_ABILITIES } from "../pcSheet.js";
 import { isStartingClass, markOf, replaceWhere, same } from "./origins.js";
 import { pcAcquireChoices, skillOf } from "./choices.js";
 import { inSelected, isPcToolChoice, pcReplacedByCustom, pcSelectedBranches, valueCategory } from "./branches.js";
-import { clampScore, standardIncreases } from "./scores.js";
+import { clampScore, pcAppliedIncreases } from "./scores.js";
 import { fixedLineKey, isPcCappedMarkOf, pcLineMark, pcPriorTraining } from "./marks.js";
 import { withoutFeature } from "./refresh.js";
 
@@ -165,7 +165,8 @@ export function applyPcBackgroundCustom(
     next.abilities?.forEach(({ ability, amount }) => bump(ability, amount));
   }
   if (now && standard && next.abilities && !was.abilities) {
-    const gone = standardIncreases(now, standard);
+    // By the stored answer's weights: one an update kept in part fits no distribution of the choice.
+    const gone = pcAppliedIncreases(now, stored?.background?.choices ?? [], standard);
     gone.forEach(({ ability, amount }) => bump(ability, -amount));
     const marks = (now.applied ?? []).filter(mark => !gone.some(entry => entry.mark === mark || isPcCappedMarkOf(mark, entry.mark)));
     const background: PcBuildOrigin = { ...now, applied: marks };

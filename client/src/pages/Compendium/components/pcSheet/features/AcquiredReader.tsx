@@ -18,6 +18,7 @@ import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
 import { FeatureDetail, featureSourceLine } from "../play/FeaturePreview.js";
+import { counterText } from "../play/counterText.js";
 import { poolCounter } from "../play/ResourceCounter.js";
 import { GmReaderContext } from "../ui/gmReader.js";
 import { PipCounter } from "../ui/PipCounter.js";
@@ -208,7 +209,7 @@ function AcquiredRow({ entry, view, onOpen, onDrag, organization }: {
             {/* The GM reader spends and restores here, as on Play (study 05-pc-inspector). */}
             {pools.map(pool => gm
               ? <PipCounter key={pool.id} label={pool.label} hideLabel {...poolCounter(pool.id)} />
-              : <span key={pool.id} aria-label={`${pool.label}: ${pool.current} of ${pool.capacity} uses`}>{pool.current}/{pool.capacity}</span>)}
+              : <span key={pool.id} aria-label={`${pool.label}: ${pool.unlimited ? "unlimited" : `${pool.current} of ${pool.capacity}`} uses`}>{counterText(pool, "/")}</span>)}
           </div>
         )}
       </div>

@@ -148,7 +148,7 @@ export function PrepRoster({ encounter, facts, actions, inspectedId, inspect, ed
           const same = alike(members);
           const hidden = members.filter(member => member.hidden).length;
           const levels = shared(members.map(member => levelText(facts?.get(member.templateId))));
-          return <div key={`group:${group.id}`} className={roster.group} role="group" aria-label={`Shared turn · ${group.name}`}>
+          return <div key={`group:${group.id}`} className={roster.group} data-turn-group={group.id} role="group" aria-label={`Shared turn · ${group.name}`}>
             <div className={`${roster.gridrow} ${roster.groupRow}`}>
               <span className={roster.score}><Score label={`Initiative for ${group.name}`} value={group.initiativeEntered ? group.initiative : null}
                 instanceId={group.memberIds[0]} fieldId={`group:${group.id}`} entry={entry} disabled={disabled} next={goNext}

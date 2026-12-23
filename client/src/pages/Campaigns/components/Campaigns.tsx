@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { FiArchive, FiArrowUpCircle, FiEdit2, FiExternalLink, FiFlag, FiPlus, FiRotateCcw, FiX } from "react-icons/fi";
+import { FiArchive, FiArrowUpCircle, FiEdit2, FiExternalLink, FiFlag, FiKey, FiPlus, FiRotateCcw, FiX } from "react-icons/fi";
 import { useKeyboardShortcuts } from "src/app/contexts/KeyboardShortcutsContext.js";
-import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
+import { CAMPAIGN_LIMITS, type CampaignDTO, type CampaignMemberDTO, type CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import { driveFolderUrlProblem } from "shared/domain/campaigns/driveLink.js";
 import { getUsers } from "src/api/usersApi.js";
 import { USER_KEYS } from "src/api/query/keys.js";
@@ -27,6 +27,7 @@ import Dialog from "src/components/Dialog/Dialog.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { PageHeader } from "src/components/PageHeader/PageHeader.js";
 import { LevelPartyDialog } from "./LevelPartyDialog.js";
+import { ResetPasswordDialog } from "./ResetPasswordDialog.js";
 import styles from "./Campaigns.module.css";
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong");
@@ -285,6 +286,9 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
   const add = useAddCampaignMember(campaign.id);
   const remove = useRemoveCampaignMember(campaign.id);
 
+  const [resetting, setResetting] = useState<CampaignMemberDTO | null>(null);
+  const resetRef = useRef<HTMLButtonElement>(null);
+
   const memberIds = new Set(members?.map((member) => member.userId));
   const candidates = users?.filter((user) => !user.isGm && !memberIds.has(user.id)) ?? [];
   const count = members?.length ?? campaign.memberCount ?? 0;
@@ -301,15 +305,26 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
             <span className={styles.avatar} aria-hidden="true">{member.username.charAt(0).toUpperCase()}</span>
             <span>{member.username}</span>
             {!readOnly && (
-              <button
-                type="button"
-                className={styles.removeButton}
-                onClick={() => remove.mutate(member.userId)}
-                disabled={remove.isPending}
-                aria-label={`Remove ${member.username} from ${campaign.name}`}
-              >
-                <FiX aria-hidden="true" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={styles.removeButton}
+                  onClick={(event) => { resetRef.current = event.currentTarget; setResetting(member); }}
+                  aria-label={`Reset ${member.username}’s password`}
+                  title="Reset password"
+                >
+                  <FiKey aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={styles.removeButton}
+                  onClick={() => remove.mutate(member.userId)}
+                  disabled={remove.isPending}
+                  aria-label={`Remove ${member.username} from ${campaign.name}`}
+                >
+                  <FiX aria-hidden="true" />
+                </button>
+              </>
             )}
           </li>
         ))}
@@ -329,6 +344,9 @@ const Roster: React.FC<{ campaign: CampaignDTO; readOnly: boolean }> = ({ campai
       </ul>
       {(add.error || remove.error) && (
         <p role="alert" className={styles.error}>{errorMessage(add.error ?? remove.error)}</p>
+      )}
+      {resetting && (
+        <ResetPasswordDialog campaignId={campaign.id} member={resetting} returnFocusRef={resetRef} onClose={() => setResetting(null)} />
       )}
     </section>
   );

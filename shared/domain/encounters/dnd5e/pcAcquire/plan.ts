@@ -12,7 +12,7 @@ import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
   pcGrantClassId, pcOriginAt, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { pcCappedPoints, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark } from "./marks.js";
+import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers } from "./choices.js";
 import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered } from "./casting.js";
 import { pcDefenseValue, pcTraitLabel, readTrait, sameTrait, titleCase, type Trait } from "./traits.js";
@@ -32,40 +32,59 @@ import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
 
 const signed = (amount: number) => amount >= 0 ? `+${amount}` : String(amount);
 
+/** What owners claim, by `pcTrainingMark` (`pcTrainingClaims`). */
+export interface PcTrainingClaims {
+  /** What an owner gives or may give: it keeps the value from going with another owner. */
+  identities: Set<string>;
+  /** What an owner surely gave: it may go with that owner. */
+  certain: Set<string>;
+  incomplete: boolean;
+}
+
 /**
  * The training the build's owners claim (design §1), by `pcTrainingMark` (`skill:perception`, `expertise.skill:stealth`,
  * `save:wis`, `tool:lute`): each linked owner's reached plan lines with its stored answers except the lines it marks
  * `prior.`, each owner's `claim.` marks, and a background's custom skills and tools. `only` limits the owners read. `incomplete` when an owner's
  * option is not in `options`.
+ *
+ * Two readings (`pcLineOwnership`): `identities` is what some owner may need, so it stays; `certain`, a part of it, is what
+ * the owners surely gave, so it may go with them. They differ only where a record changed after its owner was taken.
  */
 export function pcTrainingClaims(
   build: PcBuild, options: ReadonlyMap<number, PcCatalogOptionDetail>, only?: (owner: PcTrainingOwner) => boolean,
-): { identities: Set<string>; incomplete: boolean } {
+): PcTrainingClaims {
   const identities = new Set<string>();
+  const certain = new Set<string>();
+  const claim = (identity: string) => {
+    identities.add(identity);
+    certain.add(identity);
+  };
   let incomplete = false;
   const characterLevel = Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
   if (!only || (build.background && only(pcTrainingOwners(build).find(owner => owner.ref === "background")!))) {
-    build.background?.custom?.skills?.forEach(skill => identities.add(`skill:${skill}`));
-    build.background?.custom?.tools?.forEach(tool => identities.add(pcTrainingIdentity("tool", tool)));
+    build.background?.custom?.skills?.forEach(skill => claim(`skill:${skill}`));
+    build.background?.custom?.tools?.forEach(tool => claim(pcTrainingIdentity("tool", tool)));
   }
   for (const owner of pcTrainingOwners(build)) {
     const { origin, classId, featureId, selections } = owner;
     if (only && !only(owner)) continue;
-    pcClaimedTraining(origin).forEach(identity => identities.add(identity));
+    pcClaimedTraining(origin).forEach(claim);
     if (origin.catalogId === undefined) continue;
     const option = options.get(origin.catalogId);
     if (!option) {
       incomplete = true;
       continue;
     }
-    const prior = pcPriorTraining(origin);
     const { lines } = resolveAcquirePlan(option, { build, characterLevel, classId, featureId, selections, answered: true });
-    for (const { key, apply } of lines) {
-      const identity = pcTrainingMark(apply);
-      if (identity !== undefined && !prior.has(pcLineMark(key))) identities.add(identity);
+    for (const line of lines) {
+      const identity = pcTrainingMark(line.apply);
+      const ownership = identity === undefined ? "none" : pcLineOwnership(origin, option, line);
+      if (identity === undefined || ownership === "none") continue;
+      if (ownership === "owned") claim(identity);
+      else identities.add(identity);
     }
   }
-  return { identities, incomplete };
+  return { identities, certain, incomplete };
 }
 
 /**
@@ -471,8 +490,9 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
         // Judge the whole distribution before making either line. A stale or malformed answer leaves one open choice.
         const complete = choice.kind === "weightedAbility" ? !!weights
           : picks.length <= choice.count && !answer?.distribution && picks.every(pick => pick.weight === undefined);
+        // An answer to a choice the option no longer has can be an earlier form of this award. A package's is its own.
         const conflicting = !context.answered && pcAbilityAward(option, choice.key)
-          && selections.some(entry => !option.choices.some(definition => definition.key === entry.key));
+          && selections.some(entry => !pcChoiceDefinition(option, entry.key));
         const legal = complete && !conflicting && new Set(abilities).size === picks.length
           && selections.filter(entry => entry.key === choice.key).length === 1
           && abilities.every((ability, i) => ability && choice.values.some(value => value.value === picks[i].key)

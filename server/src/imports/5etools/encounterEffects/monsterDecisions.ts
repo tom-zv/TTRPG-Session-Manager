@@ -16,7 +16,8 @@ export interface MonsterDecision {
   dc?: number;
 }
 
-const dryadCharm = { name: "charm monster", day: true, guidance: "End on recast or harm by caster or allies." };
+const shapechange = "Beast or Humanoid only. No temporary HP or concentration. Keep HP and your Intelligence, Wisdom and Charisma. A Magic action changes to another eligible form.";
+const dryadCharm = { name: "charm monster", day: true, guidance: "Friendly to the dryad. Ends on recast or when the dryad or its allies damage the target. It then knows the dryad charmed it." };
 const archHagDC = 22;
 const covenMagic = ["augury", "find familiar", "identify", "locate object", "scrying", "unseen servant"]
   .map(name => ({ name, guidance: "Requires two hag allies within 30 feet. Mark this spell used until long rest." }));
@@ -25,6 +26,8 @@ const owner = "Stat block or form. Use the individual abilities below it.";
 const passive = "Passive rule, automatic trigger or resource without a separate applied effect.";
 const instant = "Resolve damage, movement, recovery or the immediate roll now.";
 const linked = "Use the referenced action or individual named result for ongoing effects.";
+const hide = "Make the Hide check now. On a success apply Invisible until the creature is found, makes a noise louder than a whisper, attacks or casts a spell with a Verbal component.";
+const split = "Replace it with two creatures one size smaller on its Initiative, each with half its Hit Points rounded down.";
 const sourceStart = next("source", "start");
 const sourceEnd = next("source", "end");
 const targetStart = next("target", "start");
@@ -62,22 +65,39 @@ function whileCasterActive(result: Track): Track {
   return result;
 }
 
+// Only what the printed form changes. The rest of the stat block stays.
+function shape(forms: string) {
+  return track("Alternate form", manual, forms + " Equipment is not transformed.");
+}
+
+function returns(text: string, duration: EffectDuration = manual) {
+  return track("Return", duration, text + " Restore the monster when it returns.");
+}
+
+function maximumHP(damage: string, also = "") {
+  return track("Maximum HP", manual, `Reduce maximum HP by the ${damage} damage taken.${also} Clear when restored.`);
+}
+
+// Eye Rays: a ray cannot be used twice in one turn.
+const raysUsed = () => track("Rays used", manual,
+  "Record each ray used this turn and reroll a repeat. Clear at the end of the current turn.");
+
 function temporaryHP(trigger: string) {
   return track("Temporary HP", manual, trigger + " End when spent, replaced or rested.");
 }
 
 function swallow(monster: string, damage: string, threshold: number, dc: number, distance: number, escape: number) {
   const victims = monster === "Behir" ? "the one victim" : "all swallowed creatures";
-  const swallowed = track("Swallowed", manual,
+  // The Kraken alone does not blind a swallowed victim.
+  const blinds = monster !== "Kraken";
+  return track("Swallowed", manual,
     "End grapple. Total cover from outside. " + damage +
     ` If one creature inside deals ${threshold}+ damage in one turn, at turn end the ${monster} rolls CON DC ${dc}.` +
     ` On failure expel ${victims} prone within ${distance} feet.` +
-    ` On ${monster} death remove Restrained only; Blinded stays until the victim escapes. Spend ${escape} feet to exit prone.`,
-    ...(monster === "Kraken" ? [] : ["blinded" as const]), "restrained");
-  // Death frees only the Restrained half; the Blinded victim stays in the corpse, so the rest stays manual.
-  if (monster !== "Kraken") return swallowed;
-  swallowed.rules.reminders![0]!.text = swallowed.rules.reminders![0]!.text.replace(" only; Blinded stays until the victim escapes", "");
-  return dies(swallowed);
+    // Death frees only Restrained; the victim is still inside the corpse, so the effect stays manual.
+    ` On ${monster} death remove Restrained only; ${blinds ? "Blinded stays" : "the rest stays"} until the victim escapes.` +
+    ` Spend ${escape} feet to exit prone.`,
+    ...(blinds ? ["blinded" as const] : []), "restrained");
 }
 
 function retry(result: Track, ability: EffectSave["ability"], value: number, staged = false): Track {
@@ -280,7 +300,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Mirthful", minutes(1), "On a failed Wisdom save, charm for both summoner and spirit. Clear on damage.", "charmed"),
   ] },
   { id: "2024|xphb|monster|fey%20spirit/bonus/fey%20step/entries/tricksy", label: "Fey Spirit — Fey Step — Tricksy", tracks: [
-    track("Tricksy", sourceEnd, "Mark the darkness cube separately from creatures."),
+    track("Tricksy", sourceEnd, "Mark the 10-foot Cube of magical Darkness separately from creatures."),
   ] },
   { id: "2024|xphb|monster|fey%20spirit/version/xphb%7Cfey%20spirit%20(fuming)", label: "Fey Spirit — Fey Spirit (Fuming)", excluded: owner },
   { id: "2024|xphb|monster|fey%20spirit/version/xphb%7Cfey%20spirit%20(fuming)/action/fey%20blade", label: "Fey Spirit (Fuming) — Fey Blade", excluded: instant },
@@ -298,7 +318,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xphb|monster|fey%20spirit/version/xphb%7Cfey%20spirit%20(tricksy)/action/fey%20blade", label: "Fey Spirit (Tricksy) — Fey Blade", excluded: instant },
   { id: "2024|xphb|monster|fey%20spirit/version/xphb%7Cfey%20spirit%20(tricksy)/action/multiattack", label: "Fey Spirit (Tricksy) — Multiattack", excluded: linked },
   { id: "2024|xphb|monster|fey%20spirit/version/xphb%7Cfey%20spirit%20(tricksy)/bonus/fey%20step", label: "Fey Spirit (Tricksy) — Fey Step", tracks: [
-    track("Tricksy", sourceEnd, "Mark the darkness cube separately from creatures."),
+    track("Tricksy", sourceEnd, "Mark the 10-foot Cube of magical Darkness separately from creatures."),
   ] },
   { id: "2024|xphb|monster|fiendish%20spirit", label: "Fiendish Spirit", excluded: owner },
   { id: "2024|xphb|monster|fiendish%20spirit/action/bite%20(demon%20only)", label: "Fiendish Spirit — Bite (Demon Only)", excluded: instant },
@@ -382,7 +402,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Rot", targetEnd, "Apply only if already poisoned on hit.", "paralyzed"),
   ] },
   { id: "2024|xphb|monster|undead%20spirit/trait/festering%20aura%20(putrid%20only)", label: "Undead Spirit — Festering Aura (Putrid Only)", tracks: [
-    track("Festering", targetStart, "Apply independently to each failed Constitution save at turn start.", "poisoned"),
+    track("Festering", targetStart, "The summoner is exempt. Apply to each creature that fails the Constitution save at its turn start.", "poisoned"),
   ] },
   { id: "2024|xphb|monster|undead%20spirit/trait/incorporeal%20passage%20(ghostly%20only)", label: "Undead Spirit — Incorporeal Passage (Ghostly Only)", excluded: passive },
   { id: "2024|xphb|monster|undead%20spirit/version/xphb%7Cundead%20spirit%20(ghostly)", label: "Undead Spirit — Undead Spirit (Ghostly)", excluded: owner },
@@ -397,7 +417,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Rot", targetEnd, "Apply only if already poisoned on hit.", "paralyzed"),
   ] },
   { id: "2024|xphb|monster|undead%20spirit/version/xphb%7Cundead%20spirit%20(putrid)/trait/festering%20aura", label: "Undead Spirit (Putrid) — Festering Aura", tracks: [
-    track("Festering", targetStart, "Apply independently to each failed Constitution save at turn start.", "poisoned"),
+    track("Festering", targetStart, "The summoner is exempt. Apply to each creature that fails the Constitution save at its turn start.", "poisoned"),
   ] },
   { id: "2024|xphb|monster|undead%20spirit/version/xphb%7Cundead%20spirit%20(skeletal)", label: "Undead Spirit — Undead Spirit (Skeletal)", excluded: owner },
   { id: "2024|xphb|monster|undead%20spirit/version/xphb%7Cundead%20spirit%20(skeletal)/action/grave%20bolt", label: "Undead Spirit (Skeletal) — Grave Bolt", excluded: instant },
@@ -424,21 +444,21 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|aboleth", label: "Aboleth", excluded: owner },
   { id: "2024|xmm|monster|aboleth/action/consume%20memories", label: "Aboleth — Consume Memories", excluded: instant },
   { id: "2024|xmm|monster|aboleth/action/dominate%20mind%20(2%2Fday)", label: "Aboleth — Dominate Mind (2/Day)", save: "WIS DC 16", tracks: [
-    track("Control", manual, "End on source death or planar separation. Repeat Wisdom DC 16 on damage or each day at least a mile away.", "charmed"),
+    dies(track("Control", manual, "Ally that obeys within 60 feet, telepathy at any distance. Ends on planar separation. Repeat Wisdom DC 16 on damage or after each 24 hours at least a mile away.", "charmed")),
   ] },
   { id: "2024|xmm|monster|aboleth/action/multiattack", label: "Aboleth — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|aboleth/action/tentacle", label: "Aboleth — Tentacle", tracks: [
     track("Grapple", manual, "Escape DC 14. Clear on release. Check size and occupied limbs.", "grappled"),
   ] },
-  { id: "2024|xmm|monster|aboleth/legendary/lash", label: "Aboleth — Lash", excluded: instant },
+  { id: "2024|xmm|monster|aboleth/legendary/lash", label: "Aboleth — Lash", excluded: linked },
   { id: "2024|xmm|monster|aboleth/legendary/psychic%20drain", label: "Aboleth — Psychic Drain", excluded: instant },
   { id: "2024|xmm|monster|aboleth/trait/amphibious", label: "Aboleth — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|aboleth/trait/eldritch%20restoration", label: "Aboleth — Eldritch Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("New body in 5d10 days with all HP, in the Far Realm or a place the DM chooses."),
   ] },
   { id: "2024|xmm|monster|aboleth/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Aboleth — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|aboleth/trait/mucus%20cloud", label: "Aboleth — Mucus Cloud", save: "CON DC 14", tracks: [
-    track("Curse", manual, "Amphibious. Healing only underwater. Check moisture and damage every ten minutes until cured."),
+    track("Curse", manual, "Breathes air and water; regains HP only underwater. Out of water take 6 (1d12) Acid every 10 minutes unless moisture is applied first. Ends only with the curse."),
   ] },
   { id: "2024|xmm|monster|aboleth/trait/probing%20telepathy", label: "Aboleth — Probing Telepathy", excluded: passive },
   { id: "2024|xmm|monster|abominable%20yeti", label: "Abominable Yeti", excluded: owner },
@@ -483,7 +503,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|adult%20blue%20dragon/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Adult Blue Dragon — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|adult%20brass%20dragon", label: "Adult Brass Dragon", excluded: owner },
   { id: "2024|xmm|monster|adult%20brass%20dragon/action/fire%20breath%20%7B%40recharge%205%7D", label: "Adult Brass Dragon — Fire Breath", excluded: instant },
-  { id: "2024|xmm|monster|adult%20brass%20dragon/action/multiattack", label: "Adult Brass Dragon — Multiattack", spells: [{ name: "scorching ray" }], dc: 16 },
+  { id: "2024|xmm|monster|adult%20brass%20dragon/action/multiattack", label: "Adult Brass Dragon — Multiattack", excluded: linked, spells: [{ name: "scorching ray" }], dc: 16 },
   { id: "2024|xmm|monster|adult%20brass%20dragon/action/rend", label: "Adult Brass Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|adult%20brass%20dragon/action/sleep%20breath", label: "Adult Brass Dragon — Sleep Breath", save: "CON DC 18", tracks: [
     retry(track("First failure", targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"), "con", 18, true),
@@ -495,11 +515,11 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Sands", targetEnd, "Halve speed."),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
-  { id: "2024|xmm|monster|adult%20brass%20dragon/spellcasting/spellcasting", label: "Adult Brass Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "minor illusion" }, { name: "scorching ray" }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "speak with animals" }, { name: "detect thoughts" }, { name: "control weather" }], dc: 16 },
+  { id: "2024|xmm|monster|adult%20brass%20dragon/spellcasting/spellcasting", label: "Adult Brass Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "minor illusion" }, { name: "scorching ray" }, { name: "shapechange", guidance: shapechange }, { name: "speak with animals" }, { name: "detect thoughts" }, { name: "control weather" }], dc: 16 },
   { id: "2024|xmm|monster|adult%20brass%20dragon/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Adult Brass Dragon — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|adult%20bronze%20dragon", label: "Adult Bronze Dragon", excluded: owner },
   { id: "2024|xmm|monster|adult%20bronze%20dragon/action/lightning%20breath%20%7B%40recharge%205%7D", label: "Adult Bronze Dragon — Lightning Breath", excluded: instant },
-  { id: "2024|xmm|monster|adult%20bronze%20dragon/action/multiattack", label: "Adult Bronze Dragon — Multiattack", spells: [{ name: "guiding bolt", level: 2 }], dc: 17 },
+  { id: "2024|xmm|monster|adult%20bronze%20dragon/action/multiattack", label: "Adult Bronze Dragon — Multiattack", excluded: linked, spells: [{ name: "guiding bolt", level: 2 }], dc: 17 },
   { id: "2024|xmm|monster|adult%20bronze%20dragon/action/rend", label: "Adult Bronze Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|adult%20bronze%20dragon/action/repulsion%20breath", label: "Adult Bronze Dragon — Repulsion Breath", save: "STR DC 19", tracks: [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
@@ -509,12 +529,12 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|adult%20bronze%20dragon/legendary/thunderclap", label: "Adult Bronze Dragon — Thunderclap", save: "CON DC 17", tracks: [
     track("Thunder", targetEnd, "Apply to failed saves.", "deafened"),
   ] },
-  { id: "2024|xmm|monster|adult%20bronze%20dragon/spellcasting/spellcasting", label: "Adult Bronze Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 2 }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "speak with animals" }, { name: "thaumaturgy" }, { name: "detect thoughts" }, { name: "water breathing" }], dc: 17 },
+  { id: "2024|xmm|monster|adult%20bronze%20dragon/spellcasting/spellcasting", label: "Adult Bronze Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 2 }, { name: "shapechange", guidance: shapechange }, { name: "speak with animals" }, { name: "thaumaturgy" }, { name: "detect thoughts" }, { name: "water breathing" }], dc: 17 },
   { id: "2024|xmm|monster|adult%20bronze%20dragon/trait/amphibious", label: "Adult Bronze Dragon — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|adult%20bronze%20dragon/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Adult Bronze Dragon — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|adult%20copper%20dragon", label: "Adult Copper Dragon", excluded: owner },
   { id: "2024|xmm|monster|adult%20copper%20dragon/action/acid%20breath%20%7B%40recharge%205%7D", label: "Adult Copper Dragon — Acid Breath", excluded: instant },
-  { id: "2024|xmm|monster|adult%20copper%20dragon/action/multiattack", label: "Adult Copper Dragon — Multiattack", spells: [{ name: "mind spike", level: 4 }], dc: 17 },
+  { id: "2024|xmm|monster|adult%20copper%20dragon/action/multiattack", label: "Adult Copper Dragon — Multiattack", excluded: linked, spells: [{ name: "mind spike", level: 4 }], dc: 17 },
   { id: "2024|xmm|monster|adult%20copper%20dragon/action/rend", label: "Adult Copper Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|adult%20copper%20dragon/action/slowing%20breath", label: "Adult Copper Dragon — Slowing Breath", save: "CON DC 18", tracks: [
     track("Slow", targetEnd, "Half speed. No reactions. Choose action or bonus action."),
@@ -527,22 +547,22 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ], spells: [{ name: "mind spike", level: 4 }], dc: 17 },
   { id: "2024|xmm|monster|adult%20copper%20dragon/legendary/pounce", label: "Adult Copper Dragon — Pounce", excluded: instant },
-  { id: "2024|xmm|monster|adult%20copper%20dragon/spellcasting/spellcasting", label: "Adult Copper Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "mind spike", level: 4 }, { name: "minor illusion" }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "greater restoration" }, { name: "major image" }], dc: 17 },
+  { id: "2024|xmm|monster|adult%20copper%20dragon/spellcasting/spellcasting", label: "Adult Copper Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "mind spike", level: 4 }, { name: "minor illusion" }, { name: "shapechange", guidance: shapechange }, { name: "greater restoration" }, { name: "major image" }], dc: 17 },
   { id: "2024|xmm|monster|adult%20copper%20dragon/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Adult Copper Dragon — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|adult%20gold%20dragon", label: "Adult Gold Dragon", excluded: owner },
   { id: "2024|xmm|monster|adult%20gold%20dragon/action/fire%20breath%20%7B%40recharge%205%7D", label: "Adult Gold Dragon — Fire Breath", excluded: instant },
-  { id: "2024|xmm|monster|adult%20gold%20dragon/action/multiattack", label: "Adult Gold Dragon — Multiattack", spells: [{ name: "guiding bolt", level: 2 }], dc: 21 },
+  { id: "2024|xmm|monster|adult%20gold%20dragon/action/multiattack", label: "Adult Gold Dragon — Multiattack", excluded: linked, spells: [{ name: "guiding bolt", level: 2 }], dc: 21 },
   { id: "2024|xmm|monster|adult%20gold%20dragon/action/rend", label: "Adult Gold Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|adult%20gold%20dragon/action/weakening%20breath", label: "Adult Gold Dragon — Weakening Breath", save: "STR DC 21", tracks: [
-    retry(track("Weakness", minutes(1), "Disadvantage on Strength tests. Subtract 1d6 from damage."), "str", 21),
+    retry(track("Weakness", minutes(1), "Skip creatures already affected by this breath. Disadvantage on Strength tests. Subtract 1d6 from damage."), "str", 21),
   ] },
   { id: "2024|xmm|monster|adult%20gold%20dragon/legendary/banish", label: "Adult Gold Dragon — Banish", save: "CHA DC 21", tracks: [
-    track("Exile", sourceStart, "Remove from play and return near departure point.", "incapacitated"),
+    track("Exile", sourceStart, "Remove from play. Return to an unoccupied space of the dragon’s choice within 120 feet of the dragon.", "incapacitated"),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|adult%20gold%20dragon/legendary/guiding%20light", label: "Adult Gold Dragon — Guiding Light", spells: [{ name: "guiding bolt", level: 2 }], dc: 21 },
   { id: "2024|xmm|monster|adult%20gold%20dragon/legendary/pounce", label: "Adult Gold Dragon — Pounce", excluded: instant },
-  { id: "2024|xmm|monster|adult%20gold%20dragon/spellcasting/spellcasting", label: "Adult Gold Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 2 }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "flame strike" }, { name: "zone of truth" }], dc: 21 },
+  { id: "2024|xmm|monster|adult%20gold%20dragon/spellcasting/spellcasting", label: "Adult Gold Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 2 }, { name: "shapechange", guidance: shapechange }, { name: "flame strike" }, { name: "zone of truth" }], dc: 21 },
   { id: "2024|xmm|monster|adult%20gold%20dragon/trait/amphibious", label: "Adult Gold Dragon — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|adult%20gold%20dragon/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Adult Gold Dragon — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|adult%20green%20dragon", label: "Adult Green Dragon", excluded: owner },
@@ -573,7 +593,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|adult%20red%20dragon/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Adult Red Dragon — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|adult%20silver%20dragon", label: "Adult Silver Dragon", excluded: owner },
   { id: "2024|xmm|monster|adult%20silver%20dragon/action/cold%20breath%20%7B%40recharge%205%7D", label: "Adult Silver Dragon — Cold Breath", excluded: instant },
-  { id: "2024|xmm|monster|adult%20silver%20dragon/action/multiattack", label: "Adult Silver Dragon — Multiattack", spells: [{ name: "ice knife" }], dc: 19 },
+  { id: "2024|xmm|monster|adult%20silver%20dragon/action/multiattack", label: "Adult Silver Dragon — Multiattack", excluded: linked, spells: [{ name: "ice knife" }], dc: 19 },
   { id: "2024|xmm|monster|adult%20silver%20dragon/action/paralyzing%20breath", label: "Adult Silver Dragon — Paralyzing Breath", save: "CON DC 20", tracks: [
     retry(track("First failure", targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"), "con", 20, true),
     retry(track("Second failure", minutes(1), "Repeat Constitution each turn end.", "paralyzed"), "con", 20),
@@ -586,7 +606,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|adult%20silver%20dragon/legendary/pounce", label: "Adult Silver Dragon — Pounce", excluded: instant },
-  { id: "2024|xmm|monster|adult%20silver%20dragon/spellcasting/spellcasting", label: "Adult Silver Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "hold monster" }, { name: "ice knife" }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "ice storm", level: 5 }, { name: "zone of truth" }], dc: 19 },
+  { id: "2024|xmm|monster|adult%20silver%20dragon/spellcasting/spellcasting", label: "Adult Silver Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "hold monster" }, { name: "ice knife" }, { name: "shapechange", guidance: shapechange }, { name: "ice storm", level: 5 }, { name: "zone of truth" }], dc: 19 },
   { id: "2024|xmm|monster|adult%20silver%20dragon/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Adult Silver Dragon — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|adult%20white%20dragon", label: "Adult White Dragon", excluded: owner },
   { id: "2024|xmm|monster|adult%20white%20dragon/action/cold%20breath%20%7B%40recharge%205%7D", label: "Adult White Dragon — Cold Breath", excluded: instant },
@@ -644,7 +664,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|ancient%20blue%20dragon/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Ancient Blue Dragon — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|ancient%20brass%20dragon", label: "Ancient Brass Dragon", excluded: owner },
   { id: "2024|xmm|monster|ancient%20brass%20dragon/action/fire%20breath%20%7B%40recharge%205%7D", label: "Ancient Brass Dragon — Fire Breath", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20brass%20dragon/action/multiattack", label: "Ancient Brass Dragon — Multiattack", spells: [{ name: "scorching ray", level: 3 }], dc: 20 },
+  { id: "2024|xmm|monster|ancient%20brass%20dragon/action/multiattack", label: "Ancient Brass Dragon — Multiattack", excluded: linked, spells: [{ name: "scorching ray", level: 3 }], dc: 20 },
   { id: "2024|xmm|monster|ancient%20brass%20dragon/action/rend", label: "Ancient Brass Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|ancient%20brass%20dragon/action/sleep%20breath", label: "Ancient Brass Dragon — Sleep Breath", save: "CON DC 21", tracks: [
     retry(track("First failure", targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"), "con", 21, true),
@@ -656,11 +676,11 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Sands", targetEnd, "Halve speed."),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
-  { id: "2024|xmm|monster|ancient%20brass%20dragon/spellcasting/spellcasting", label: "Ancient Brass Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "minor illusion" }, { name: "scorching ray", level: 3 }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "speak with animals" }, { name: "control weather" }, { name: "detect thoughts" }], dc: 20 },
+  { id: "2024|xmm|monster|ancient%20brass%20dragon/spellcasting/spellcasting", label: "Ancient Brass Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "minor illusion" }, { name: "scorching ray", level: 3 }, { name: "shapechange", guidance: shapechange }, { name: "speak with animals" }, { name: "control weather" }, { name: "detect thoughts" }], dc: 20 },
   { id: "2024|xmm|monster|ancient%20brass%20dragon/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Ancient Brass Dragon — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|ancient%20bronze%20dragon", label: "Ancient Bronze Dragon", excluded: owner },
   { id: "2024|xmm|monster|ancient%20bronze%20dragon/action/lightning%20breath%20%7B%40recharge%205%7D", label: "Ancient Bronze Dragon — Lightning Breath", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20bronze%20dragon/action/multiattack", label: "Ancient Bronze Dragon — Multiattack", spells: [{ name: "guiding bolt", level: 2 }], dc: 22 },
+  { id: "2024|xmm|monster|ancient%20bronze%20dragon/action/multiattack", label: "Ancient Bronze Dragon — Multiattack", excluded: linked, spells: [{ name: "guiding bolt", level: 2 }], dc: 22 },
   { id: "2024|xmm|monster|ancient%20bronze%20dragon/action/rend", label: "Ancient Bronze Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|ancient%20bronze%20dragon/action/repulsion%20breath", label: "Ancient Bronze Dragon — Repulsion Breath", save: "STR DC 23", tracks: [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
@@ -670,12 +690,12 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|ancient%20bronze%20dragon/legendary/thunderclap", label: "Ancient Bronze Dragon — Thunderclap", save: "CON DC 22", tracks: [
     track("Thunder", targetEnd, "Apply to failed saves.", "deafened"),
   ] },
-  { id: "2024|xmm|monster|ancient%20bronze%20dragon/spellcasting/spellcasting", label: "Ancient Bronze Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 2 }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "speak with animals" }, { name: "thaumaturgy" }, { name: "detect thoughts" }, { name: "control water" }, { name: "scrying" }, { name: "water breathing" }], dc: 22 },
+  { id: "2024|xmm|monster|ancient%20bronze%20dragon/spellcasting/spellcasting", label: "Ancient Bronze Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 2 }, { name: "shapechange", guidance: shapechange }, { name: "speak with animals" }, { name: "thaumaturgy" }, { name: "detect thoughts" }, { name: "control water" }, { name: "scrying" }, { name: "water breathing" }], dc: 22 },
   { id: "2024|xmm|monster|ancient%20bronze%20dragon/trait/amphibious", label: "Ancient Bronze Dragon — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|ancient%20bronze%20dragon/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Ancient Bronze Dragon — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|ancient%20copper%20dragon", label: "Ancient Copper Dragon", excluded: owner },
   { id: "2024|xmm|monster|ancient%20copper%20dragon/action/acid%20breath%20%7B%40recharge%205%7D", label: "Ancient Copper Dragon — Acid Breath", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20copper%20dragon/action/multiattack", label: "Ancient Copper Dragon — Multiattack", spells: [{ name: "mind spike", level: 5 }], dc: 21 },
+  { id: "2024|xmm|monster|ancient%20copper%20dragon/action/multiattack", label: "Ancient Copper Dragon — Multiattack", excluded: linked, spells: [{ name: "mind spike", level: 5 }], dc: 21 },
   { id: "2024|xmm|monster|ancient%20copper%20dragon/action/rend", label: "Ancient Copper Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|ancient%20copper%20dragon/action/slowing%20breath", label: "Ancient Copper Dragon — Slowing Breath", save: "CON DC 22", tracks: [
     track("Slow", targetEnd, "Half speed. No reactions. Choose action or bonus action."),
@@ -688,22 +708,22 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ], spells: [{ name: "mind spike", level: 5 }], dc: 21 },
   { id: "2024|xmm|monster|ancient%20copper%20dragon/legendary/pounce", label: "Ancient Copper Dragon — Pounce", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20copper%20dragon/spellcasting/spellcasting", label: "Ancient Copper Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "mind spike", level: 5 }, { name: "minor illusion" }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "greater restoration" }, { name: "major image" }, { name: "project image" }], dc: 21 },
+  { id: "2024|xmm|monster|ancient%20copper%20dragon/spellcasting/spellcasting", label: "Ancient Copper Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "mind spike", level: 5 }, { name: "minor illusion" }, { name: "shapechange", guidance: shapechange }, { name: "greater restoration" }, { name: "major image" }, { name: "project image" }], dc: 21 },
   { id: "2024|xmm|monster|ancient%20copper%20dragon/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Ancient Copper Dragon — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|ancient%20gold%20dragon", label: "Ancient Gold Dragon", excluded: owner },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/action/fire%20breath%20%7B%40recharge%205%7D", label: "Ancient Gold Dragon — Fire Breath", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20gold%20dragon/action/multiattack", label: "Ancient Gold Dragon — Multiattack", spells: [{ name: "guiding bolt", level: 4 }], dc: 24 },
+  { id: "2024|xmm|monster|ancient%20gold%20dragon/action/multiattack", label: "Ancient Gold Dragon — Multiattack", excluded: linked, spells: [{ name: "guiding bolt", level: 4 }], dc: 24 },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/action/rend", label: "Ancient Gold Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/action/weakening%20breath", label: "Ancient Gold Dragon — Weakening Breath", save: "STR DC 24", tracks: [
-    retry(track("Weakness", minutes(1), "Disadvantage on Strength tests. Subtract 1d10 from damage."), "str", 24),
+    retry(track("Weakness", minutes(1), "Skip creatures already affected by this breath. Disadvantage on Strength tests. Subtract 1d10 from damage."), "str", 24),
   ] },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/legendary/banish", label: "Ancient Gold Dragon — Banish", save: "CHA DC 24", tracks: [
-    track("Exile", sourceStart, "Remove from play and return near departure point.", "incapacitated"),
+    track("Exile", sourceStart, "Remove from play. Return to an unoccupied space of the dragon’s choice within 120 feet of the dragon.", "incapacitated"),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/legendary/guiding%20light", label: "Ancient Gold Dragon — Guiding Light", spells: [{ name: "guiding bolt", level: 4 }], dc: 24 },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/legendary/pounce", label: "Ancient Gold Dragon — Pounce", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20gold%20dragon/spellcasting/spellcasting", label: "Ancient Gold Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 4 }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "flame strike", level: 6 }, { name: "word of recall" }, { name: "zone of truth" }], dc: 24 },
+  { id: "2024|xmm|monster|ancient%20gold%20dragon/spellcasting/spellcasting", label: "Ancient Gold Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "guiding bolt", level: 4 }, { name: "shapechange", guidance: shapechange }, { name: "flame strike", level: 6 }, { name: "word of recall" }, { name: "zone of truth" }], dc: 24 },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/trait/amphibious", label: "Ancient Gold Dragon — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|ancient%20gold%20dragon/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Ancient Gold Dragon — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|ancient%20green%20dragon", label: "Ancient Green Dragon", excluded: owner },
@@ -734,7 +754,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|ancient%20red%20dragon/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Ancient Red Dragon — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|ancient%20silver%20dragon", label: "Ancient Silver Dragon", excluded: owner },
   { id: "2024|xmm|monster|ancient%20silver%20dragon/action/cold%20breath%20%7B%40recharge%205%7D", label: "Ancient Silver Dragon — Cold Breath", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20silver%20dragon/action/multiattack", label: "Ancient Silver Dragon — Multiattack", spells: [{ name: "ice knife", level: 2 }], dc: 23 },
+  { id: "2024|xmm|monster|ancient%20silver%20dragon/action/multiattack", label: "Ancient Silver Dragon — Multiattack", excluded: linked, spells: [{ name: "ice knife", level: 2 }], dc: 23 },
   { id: "2024|xmm|monster|ancient%20silver%20dragon/action/paralyzing%20breath", label: "Ancient Silver Dragon — Paralyzing Breath", save: "CON DC 24", tracks: [
     retry(track("First failure", targetEnd, "Repeat Constitution at expiry. Switch on failure.", "incapacitated"), "con", 24, true),
     retry(track("Second failure", minutes(1), "Repeat Constitution each turn end.", "paralyzed"), "con", 24),
@@ -747,7 +767,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|ancient%20silver%20dragon/legendary/pounce", label: "Ancient Silver Dragon — Pounce", excluded: instant },
-  { id: "2024|xmm|monster|ancient%20silver%20dragon/spellcasting/spellcasting", label: "Ancient Silver Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "hold monster" }, { name: "ice knife", level: 2 }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "control weather" }, { name: "ice storm", level: 7 }, { name: "teleport" }, { name: "zone of truth" }], dc: 23 },
+  { id: "2024|xmm|monster|ancient%20silver%20dragon/spellcasting/spellcasting", label: "Ancient Silver Dragon — Spellcasting", spells: [{ name: "detect magic" }, { name: "hold monster" }, { name: "ice knife", level: 2 }, { name: "shapechange", guidance: shapechange }, { name: "control weather" }, { name: "ice storm", level: 7 }, { name: "teleport" }, { name: "zone of truth" }], dc: 23 },
   { id: "2024|xmm|monster|ancient%20silver%20dragon/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Ancient Silver Dragon — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|ancient%20white%20dragon", label: "Ancient White Dragon", excluded: owner },
   { id: "2024|xmm|monster|ancient%20white%20dragon/action/cold%20breath%20%7B%40recharge%205%7D", label: "Ancient White Dragon — Cold Breath", excluded: instant },
@@ -778,7 +798,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|animal%20lord/action/radiant%20ray", label: "Animal Lord — Radiant Ray", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/action/rend", label: "Animal Lord — Rend", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/bonus/shape-shift", label: "Animal Lord — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("A Huge or smaller form of its animal, or a Medium or Small Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|animal%20lord/legendary/feral%20strike", label: "Animal Lord — Feral Strike", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/legendary/radiant%20strike", label: "Animal Lord — Radiant Strike", excluded: instant },
@@ -804,7 +824,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/action/radiant%20ray", label: "Animal Lord; Forager — Radiant Ray", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/action/rend", label: "Animal Lord; Forager — Rend", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/bonus/shape-shift", label: "Animal Lord; Forager — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("A Huge or smaller form of its animal, or a Medium or Small Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/legendary/feral%20strike", label: "Animal Lord; Forager — Feral Strike", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20forager/legendary/radiant%20strike", label: "Animal Lord; Forager — Radiant Strike", excluded: instant },
@@ -823,7 +843,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20hunter/action/radiant%20ray", label: "Animal Lord; Hunter — Radiant Ray", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20hunter/action/rend", label: "Animal Lord; Hunter — Rend", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20hunter/bonus/shape-shift", label: "Animal Lord; Hunter — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("A Huge or smaller form of its animal, or a Medium or Small Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20hunter/legendary/feral%20strike", label: "Animal Lord; Hunter — Feral Strike", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20hunter/legendary/radiant%20strike", label: "Animal Lord; Hunter — Radiant Strike", excluded: instant },
@@ -842,7 +862,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20sage/action/radiant%20ray", label: "Animal Lord; Sage — Radiant Ray", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20sage/action/rend", label: "Animal Lord; Sage — Rend", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20sage/bonus/shape-shift", label: "Animal Lord; Sage — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("A Huge or smaller form of its animal, or a Medium or Small Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20sage/legendary/feral%20strike", label: "Animal Lord; Sage — Feral Strike", excluded: instant },
   { id: "2024|xmm|monster|animal%20lord/version/xmm%7Canimal%20lord%3B%20sage/legendary/radiant%20strike", label: "Animal Lord; Sage — Radiant Strike", excluded: instant },
@@ -863,12 +883,12 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|animated%20flying%20sword/action/slash", label: "Animated Flying Sword — Slash", excluded: instant },
   { id: "2024|xmm|monster|animated%20rug%20of%20smothering", label: "Animated Rug of Smothering", excluded: owner },
   { id: "2024|xmm|monster|animated%20rug%20of%20smothering/action/smother", label: "Animated Rug of Smothering — Smother", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 13. Clear on release. Check suffocation, split damage and turn-start damage.", "grappled", "blinded", "restrained")),
+    dependent(track("Grapple", manual, "Grapples one Medium or smaller creature instead of dealing hit damage (escape DC 13). Suffocating, 10 (2d6 + 3) Bludgeoning at the start of each of its turns. The rug and it each take half the rug’s damage. No Smother until release.", "grappled", "blinded", "restrained")),
   ] },
   { id: "2024|xmm|monster|ankheg", label: "Ankheg", excluded: owner },
   { id: "2024|xmm|monster|ankheg/action/acid%20spray%20%7B%40recharge%7D", label: "Ankheg — Acid Spray", excluded: instant },
   { id: "2024|xmm|monster|ankheg/action/bite", label: "Ankheg — Bite", tracks: [
-    track("Grapple", manual, "Escape DC 13. Clear on release. Check size and occupied limbs.", "grappled"),
+    track("Grapple", manual, "Escape DC 13. The ankheg has Advantage on Bite against this target.", "grappled"),
   ] },
   { id: "2024|xmm|monster|ankheg/trait/tunneler", label: "Ankheg — Tunneler", excluded: passive },
   { id: "2024|xmm|monster|ankylosaurus", label: "Ankylosaurus", excluded: owner },
@@ -882,8 +902,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|ape/action/rock%20%7B%40recharge%7D", label: "Ape — Rock", excluded: instant },
   { id: "2024|xmm|monster|arcanaloth", label: "Arcanaloth", excluded: owner },
   { id: "2024|xmm|monster|arcanaloth/action/banishing%20claw%20(requires%20soul%20tome)", label: "Arcanaloth — Banishing Claw (Requires Soul Tome)", save: "CHA DC 17", tracks: [
-    retry(track("Trapped", manual, "Count three further failures inside the tome then switch to bound.", "incapacitated"), "cha", 17, true),
-    track("Bound", manual, "No more saves. Release when tome destroyed.", "incapacitated"),
+    retry(track("Trapped", manual, "Record the space it left; on escape it returns there or to the nearest free space. After three further failed saves switch to Bound.", "incapacitated"), "cha", 17, true),
+    track("Bound", manual, "No more saves. Release only when the tome drops to 0 HP.", "incapacitated"),
   ] },
   { id: "2024|xmm|monster|arcanaloth/action/fiendish%20burst", label: "Arcanaloth — Fiendish Burst", excluded: instant },
   { id: "2024|xmm|monster|arcanaloth/action/multiattack", label: "Arcanaloth — Multiattack", excluded: linked },
@@ -902,7 +922,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|arch-hag/bonus/witch%20strike", label: "Arch-hag — Witch Strike", excluded: instant },
-  { id: "2024|xmm|monster|arch-hag/legendary/hag's%20swipe", label: "Arch-hag — Hag's Swipe", excluded: instant },
+  { id: "2024|xmm|monster|arch-hag/legendary/hag's%20swipe", label: "Arch-hag — Hag's Swipe", excluded: linked },
   { id: "2024|xmm|monster|arch-hag/legendary/malicious%20magic", label: "Arch-hag — Malicious Magic", tracks: [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ], spells: [{ name: "dimension door" }, { name: "hypnotic pattern" }], dc: archHagDC },
@@ -942,7 +962,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|assassin/action/shortsword", label: "Assassin — Shortsword", tracks: [
     track("Poisoned", sourceStart, "Apply to the affected creature.", "poisoned"),
   ] },
-  { id: "2024|xmm|monster|assassin/bonus/cunning%20action", label: "Assassin — Cunning Action", excluded: instant },
+  { id: "2024|xmm|monster|assassin/bonus/cunning%20action", label: "Assassin — Cunning Action", excluded: hide },
   { id: "2024|xmm|monster|assassin/trait/evasion", label: "Assassin — Evasion", excluded: passive },
   { id: "2024|xmm|monster|awakened%20shrub", label: "Awakened Shrub", excluded: owner },
   { id: "2024|xmm|monster|awakened%20shrub/action/rake", label: "Awakened Shrub — Rake", excluded: instant },
@@ -990,7 +1010,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|bandit%20crime%20lord/action/pistol", label: "Bandit Crime Lord — Pistol", excluded: instant },
   { id: "2024|xmm|monster|bandit%20crime%20lord/action/scimitar", label: "Bandit Crime Lord — Scimitar", excluded: instant },
   { id: "2024|xmm|monster|bandit%20crime%20lord/bonus/deadly%20aim", label: "Bandit Crime Lord — Deadly Aim", tracks: [
-    track("Aim", manual, "Advantage on next attack this turn. Clear on attack or turn end."),
+    track("Aim", manual, "Advantage on next attack this turn; if it hits add 28 (8d6) Poison. Clear on attack or turn end."),
   ] },
   { id: "2024|xmm|monster|bandit%20crime%20lord/trait/evasion", label: "Bandit Crime Lord — Evasion", excluded: passive },
   { id: "2024|xmm|monster|bandit%20deceiver", label: "Bandit Deceiver", excluded: owner },
@@ -1046,7 +1066,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", sourceStart, "Block healing while poisoned.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|bearded%20devil/action/infernal%20glaive", label: "Bearded Devil — Infernal Glaive", save: "CON DC 12", tracks: [
-    track("Infernal wound", minutes(1), "Lose HP at turn start. End with magical healing or DC 12 Medicine action."),
+    track("Infernal wound", minutes(1), "Skip a creature already wounded. Lose 5 (1d10) HP at the start of each of its turns. A spell that restores HP, or a DC 12 Wisdom (Medicine) action by it or a creature within 5 feet, closes it."),
   ] },
   { id: "2024|xmm|monster|bearded%20devil/action/multiattack", label: "Bearded Devil — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|bearded%20devil/trait/magic%20resistance", label: "Bearded Devil — Magic Resistance", excluded: passive },
@@ -1058,13 +1078,15 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|behir/action/lightning%20breath%20%7B%40recharge%205%7D", label: "Behir — Lightning Breath", excluded: instant },
   { id: "2024|xmm|monster|behir/action/multiattack", label: "Behir — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|behir/bonus/swallow", label: "Behir — Swallow", save: "DEX DC 18", tracks: [
-    swallow("Behir", "21 acid at each Behir turn start.", 30, 14, 10, 15),
+    swallow("Behir", "One swallowed at a time. 21 acid at each Behir turn start.", 30, 14, 10, 15),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|beholder", label: "Beholder", excluded: owner },
   { id: "2024|xmm|monster|beholder%20zombie", label: "Beholder Zombie", excluded: owner },
   { id: "2024|xmm|monster|beholder%20zombie/action/bite", label: "Beholder Zombie — Bite", excluded: instant },
-  { id: "2024|xmm|monster|beholder%20zombie/action/eye%20rays", label: "Beholder Zombie — Eye Rays", excluded: linked },
+  { id: "2024|xmm|monster|beholder%20zombie/action/eye%20rays", label: "Beholder Zombie — Eye Rays", tracks: [
+    raysUsed(),
+  ] },
   { id: "2024|xmm|monster|beholder%20zombie/action/eye%20rays/entries/1%3A%20paralyzing%20ray", label: "Beholder Zombie — Eye Rays — 1: Paralyzing Ray", save: "CON DC 14", tracks: [
     retry(track("Paralyzed", minutes(1), "Apply to the affected creature.", "paralyzed"), "con", 14),
   ] },
@@ -1078,7 +1100,9 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|beholder%20zombie/action/multiattack", label: "Beholder Zombie — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|beholder%20zombie/trait/undead%20fortitude", label: "Beholder Zombie — Undead Fortitude", excluded: passive },
   { id: "2024|xmm|monster|beholder/action/bite", label: "Beholder — Bite", excluded: instant },
-  { id: "2024|xmm|monster|beholder/action/eye%20rays", label: "Beholder — Eye Rays", excluded: linked },
+  { id: "2024|xmm|monster|beholder/action/eye%20rays", label: "Beholder — Eye Rays", tracks: [
+    raysUsed(),
+  ] },
   { id: "2024|xmm|monster|beholder/action/eye%20rays/entries/1%3A%20charm%20ray", label: "Beholder — Eye Rays — 1: Charm Ray", save: "WIS DC 16", tracks: [
     track("Charmed", minutes(60), "End on damage.", "charmed"),
   ] },
@@ -1096,7 +1120,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", targetEnd, "Block healing while poisoned.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|beholder/action/eye%20rays/entries/6%3A%20telekinetic%20ray", label: "Beholder — Eye Rays — 6: Telekinetic Ray", save: "STR DC 16", tracks: [
-    whileCasterActive(track("Restrained", sourceStart, "End if caster incapacitated. Resolve object movement separately.", "restrained")),
+    whileCasterActive(track("Restrained", sourceStart, "Gargantuan targets succeed automatically. End if caster incapacitated. Resolve object movement separately.", "restrained")),
   ] },
   { id: "2024|xmm|monster|beholder/action/eye%20rays/entries/7%3A%20sleep%20ray", label: "Beholder — Eye Rays — 7: Sleep Ray", save: "WIS DC 16", tracks: [
     track("Unconscious", minutes(1), "Exclude Constructs and Undead. Damage or waking action ends sleep.", "unconscious"),
@@ -1111,7 +1135,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Antimagic", sourceStart, "Mark cone and suppress magic inside, including eye rays."),
   ] },
   { id: "2024|xmm|monster|beholder/legendary/chomp", label: "Beholder — Chomp", excluded: instant },
-  { id: "2024|xmm|monster|beholder/legendary/glare", label: "Beholder — Glare", excluded: instant },
+  { id: "2024|xmm|monster|beholder/legendary/glare", label: "Beholder — Glare", excluded: linked },
   { id: "2024|xmm|monster|beholder/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Beholder — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|berserker", label: "Berserker", excluded: owner },
   { id: "2024|xmm|monster|berserker%20commander", label: "Berserker Commander", excluded: owner },
@@ -1134,12 +1158,12 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|black%20dragon%20wyrmling/trait/amphibious", label: "Black Dragon Wyrmling — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|black%20pudding", label: "Black Pudding", excluded: owner },
   { id: "2024|xmm|monster|black%20pudding/action/dissolving%20pseudopod", label: "Black Pudding — Dissolving Pseudopod", tracks: [
-    track("Corrosion", manual, "Track cumulative equipment penalties until repaired or destroyed. Resolve ammunition loss immediately."),
+    track("Corrosion", manual, "Worn nonmagical armor takes -1 AC and is destroyed at AC 10. Mending removes the penalty."),
   ] },
-  { id: "2024|xmm|monster|black%20pudding/reaction/split", label: "Black Pudding — Split", excluded: instant },
+  { id: "2024|xmm|monster|black%20pudding/reaction/split", label: "Black Pudding — Split", excluded: split },
   { id: "2024|xmm|monster|black%20pudding/trait/amorphous", label: "Black Pudding — Amorphous", excluded: passive },
   { id: "2024|xmm|monster|black%20pudding/trait/corrosive%20form", label: "Black Pudding — Corrosive Form", tracks: [
-    track("Corrosion", manual, "Track cumulative equipment penalties until repaired or destroyed. Resolve ammunition loss immediately."),
+    track("Corrosion", manual, "Nonmagical weapon takes a cumulative -1 to attack rolls and is destroyed at -5; Mending removes it. Nonmagical ammunition is destroyed after dealing damage."),
   ] },
   { id: "2024|xmm|monster|black%20pudding/trait/spider%20climb", label: "Black Pudding — Spider Climb", excluded: passive },
   { id: "2024|xmm|monster|blink%20dog", label: "Blink Dog", excluded: owner },
@@ -1147,8 +1171,9 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|blink%20dog/bonus/teleport%20%7B%40recharge%204%7D", label: "Blink Dog — Teleport", excluded: instant },
   { id: "2024|xmm|monster|blob%20of%20annihilation", label: "Blob of Annihilation", excluded: owner },
   { id: "2024|xmm|monster|blob%20of%20annihilation/action/engulf", label: "Blob of Annihilation — Engulf", save: "STR DC 23", tracks: [
-    retry(track("Engulfed", manual, "Suffocating with cover. Move with blob. Damage at victim turn start. Check dissolution at zero HP.", "restrained"), "str", 23),
-    track("Object", minutes(1), "Destroy engulfed nonmagical object at expiry."),
+    retry(track("Engulfed", manual, "Total Cover from outside, moves with the blob and suffocates. 21 (6d6) Force at the start of each of its turns. At 0 HP it dissolves into ash, ejected into the Astral Sea.", "restrained"), "str", 23),
+    track("Object", minutes(1), "Total Cover and moves with the blob. Destroy the engulfed nonmagical object at expiry."),
+    track("Magical object", manual, "Total Cover and moves with the blob. A magical object is not destroyed. Clear when ejected."),
   ] },
   { id: "2024|xmm|monster|blob%20of%20annihilation/action/multiattack", label: "Blob of Annihilation — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|blob%20of%20annihilation/action/pseudopod", label: "Blob of Annihilation — Pseudopod", excluded: instant },
@@ -1163,7 +1188,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|blob%20of%20annihilation/legendary/lashing%20goop", label: "Blob of Annihilation — Lashing Goop", excluded: instant },
   { id: "2024|xmm|monster|blob%20of%20annihilation/trait/astral%20implosion", label: "Blob of Annihilation — Astral Implosion", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Reconstitutes in 1d20 years on a random Material Plane world."),
   ] },
   { id: "2024|xmm|monster|blob%20of%20annihilation/trait/legendary%20resistance%20(4%2Fday)", label: "Blob of Annihilation — Legendary Resistance (4/Day)", excluded: passive },
   { id: "2024|xmm|monster|blob%20of%20annihilation/trait/magic%20resistance", label: "Blob of Annihilation — Magic Resistance", excluded: passive },
@@ -1177,7 +1202,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|blue%20slaad", label: "Blue Slaad", excluded: owner },
   { id: "2024|xmm|monster|blue%20slaad/action/multiattack", label: "Blue Slaad — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|blue%20slaad/action/mutating%20claw", label: "Blue Slaad — Mutating Claw", save: "CON DC 15", tracks: [
-    track("Mutation", manual, "No healing. Reduce maximum HP daily until cured. Transform at zero and check Wish reversal."),
+    track("Mutation", manual, "Humanoids not already cursed by a slaad only. No HP regain. Maximum HP falls 10 (3d6) every 24 hours and a Long Rest does not restore it. At 0 maximum the curse ends and the target transforms instead of dying."),
+    track("Transformed", manual, "Became a Red Slaad, or a Green Slaad if it can cast level 3 or higher spells. Only Wish reverses it."),
   ] },
   { id: "2024|xmm|monster|blue%20slaad/trait/magic%20resistance", label: "Blue Slaad — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|blue%20slaad/trait/regeneration", label: "Blue Slaad — Regeneration", excluded: passive },
@@ -1212,8 +1238,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|brazen%20gorgon/action/gore", label: "Brazen Gorgon — Gore", excluded: instant },
   { id: "2024|xmm|monster|brazen%20gorgon/action/multiattack", label: "Brazen Gorgon — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|brazen%20gorgon/action/smelting%20charge%20%7B%40recharge%205%7D", label: "Brazen Gorgon — Smelting Charge", save: "DEX DC 16", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 14. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
-    track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
+    dependent(track("Grapple", manual, "Pulled into the gorgon’s space; escape DC 14. Moves with the gorgon at no extra cost.", "grappled", "restrained")),
+    track("Knockdown", manual, "Only if the gorgon already has a creature grappled. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|brazen%20gorgon/trait/flame%20aura", label: "Brazen Gorgon — Flame Aura", excluded: passive },
   { id: "2024|xmm|monster|brazen%20gorgon/trait/illumination", label: "Brazen Gorgon — Illumination", excluded: passive },
@@ -1317,10 +1343,10 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|chain%20devil/trait/magic%20resistance", label: "Chain Devil — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|chasme", label: "Chasme", excluded: owner },
   { id: "2024|xmm|monster|chasme/action/proboscis", label: "Chasme — Proboscis", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic"),
   ] },
   { id: "2024|xmm|monster|chasme/bonus/drone", label: "Chasme — Drone", save: "CON DC 12", tracks: [
-    retry(track("Drone", minutes(10), "Damage or holy water also succeeds. Track immunity after success.", "unconscious"), "con", 12),
+    retry(track("Drone", minutes(10), "Demons succeed automatically. Also ends on damage or when a creature within 5 feet spends an action emptying Holy Water on it. Track immunity after success.", "unconscious"), "con", 12),
     track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|chasme/trait/demonic%20restoration", label: "Chasme — Demonic Restoration", excluded: passive },
@@ -1347,20 +1373,20 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|clay%20golem", label: "Clay Golem", excluded: owner },
   { id: "2024|xmm|monster|clay%20golem/action/multiattack", label: "Clay Golem — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|clay%20golem/action/slam", label: "Clay Golem — Slam", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Acid"),
   ] },
   { id: "2024|xmm|monster|clay%20golem/bonus/hasten%20%7B%40recharge%205%7D", label: "Clay Golem — Hasten", tracks: [
     track("Hasten", manual, "Allow third Slam on Multiattack this turn. Clear at turn end."),
   ] },
   { id: "2024|xmm|monster|clay%20golem/trait/acid%20absorption", label: "Clay Golem — Acid Absorption", excluded: passive },
   { id: "2024|xmm|monster|clay%20golem/trait/berserk", label: "Clay Golem — Berserk", tracks: [
-    track("Berserk", manual, "Attack nearest visible creature or object until destroyed, calmed if possible or no longer bloodied."),
+    dies(track("Berserk", manual, "Attacks the nearest visible creature, or an object only if no creature is near enough to move to and attack. Ends when destroyed or no longer Bloodied.")),
   ] },
   { id: "2024|xmm|monster|clay%20golem/trait/immutable%20form", label: "Clay Golem — Immutable Form", excluded: passive },
   { id: "2024|xmm|monster|clay%20golem/trait/magic%20resistance", label: "Clay Golem — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|cloaker", label: "Cloaker", excluded: owner },
   { id: "2024|xmm|monster|cloaker/action/attach", label: "Cloaker — Attach", tracks: [
-    track("Attached", manual, "Split damage. Detach by movement or DC 14 Athletics action.", "blinded"),
+    track("Attached", manual, "The cloaker halves damage it takes and the target takes the same. No Attach attacks on others. Ends when the cloaker spends 5 feet, or the target or a creature within 5 feet makes a DC 14 Athletics action.", "blinded"),
   ] },
   { id: "2024|xmm|monster|cloaker/action/multiattack", label: "Cloaker — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|cloaker/action/tail", label: "Cloaker — Tail", excluded: instant },
@@ -1399,7 +1425,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|colossus/action/slam", label: "Colossus — Slam", excluded: instant },
-  { id: "2024|xmm|monster|colossus/legendary/smite", label: "Colossus — Smite", excluded: instant },
+  { id: "2024|xmm|monster|colossus/legendary/smite", label: "Colossus — Smite", excluded: linked },
   { id: "2024|xmm|monster|colossus/legendary/stomp", label: "Colossus — Stomp", excluded: instant },
   { id: "2024|xmm|monster|colossus/trait/immutable%20form", label: "Colossus — Immutable Form", excluded: passive },
   { id: "2024|xmm|monster|colossus/trait/legendary%20resistance%20(4%2Fday)", label: "Colossus — Legendary Resistance (4/Day)", excluded: passive },
@@ -1427,7 +1453,7 @@ export const monsterDecisions: MonsterDecision[] = [
     dependent(track("Grapple", manual, "Escape DC 13. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
   ] },
   { id: "2024|xmm|monster|couatl/spellcasting/divine%20aid%20(2%2Fday)", label: "Couatl — Divine Aid (2/Day)", spells: [{ name: "bless" }, { name: "lesser restoration" }, { name: "sanctuary" }], dc: 15 },
-  { id: "2024|xmm|monster|couatl/spellcasting/spellcasting", label: "Couatl — Spellcasting", spells: [{ name: "detect evil and good" }, { name: "detect magic" }, { name: "detect thoughts" }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "create food and water" }, { name: "dream" }, { name: "greater restoration" }, { name: "scrying" }, { name: "sleep" }], dc: 15 },
+  { id: "2024|xmm|monster|couatl/spellcasting/spellcasting", label: "Couatl — Spellcasting", spells: [{ name: "detect evil and good" }, { name: "detect magic" }, { name: "detect thoughts" }, { name: "shapechange", guidance: shapechange }, { name: "create food and water" }, { name: "dream" }, { name: "greater restoration" }, { name: "scrying" }, { name: "sleep" }], dc: 15 },
   { id: "2024|xmm|monster|couatl/trait/shielded%20mind", label: "Couatl — Shielded Mind", excluded: passive },
   { id: "2024|xmm|monster|crab", label: "Crab", excluded: owner },
   { id: "2024|xmm|monster|crab/action/claw", label: "Crab — Claw", excluded: instant },
@@ -1476,17 +1502,17 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|dao/spellcasting/spellcasting", label: "Dao — Spellcasting", spells: [{ name: "detect evil and good" }, { name: "detect magic" }, { name: "stone shape" }, { name: "gaseous form" }, { name: "invisibility" }, { name: "move earth" }, { name: "passwall" }, { name: "plane shift" }, { name: "tongues" }, { name: "wall of stone" }], dc: 16 },
   { id: "2024|xmm|monster|dao/trait/earth%20glide", label: "Dao — Earth Glide", excluded: passive },
   { id: "2024|xmm|monster|dao/trait/elemental%20restoration", label: "Dao — Elemental Restoration", tracks: [
-    track("Return", manual, "Record return time after death. Check prevention clauses and destination before restoring the monster."),
+    returns("Only if it dies outside the Plane of Earth: new body there in 1d4 days with all HP."),
   ] },
   { id: "2024|xmm|monster|dao/trait/magic%20resistance", label: "Dao — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|dao/trait/wishes", label: "Dao — Wishes", spells: [{ name: "wish", guidance: "Only for a non-genie petitioner. Ignore strain. After three wishes wait a year." }], dc: 16 },
   { id: "2024|xmm|monster|darkmantle", label: "Darkmantle", excluded: owner },
   { id: "2024|xmm|monster|darkmantle/action/crush", label: "Darkmantle — Crush", tracks: [
-    track("Attached", manual, "Limit attacks to victim with advantage until detached by movement or DC 13 Athletics."),
-    track("Covered", manual, "Only on qualifying hit with advantage. Also suffocating until detached.", "blinded"),
+    track("Attached", manual, "It moves with the target at Speed 0 with no bonuses and attacks only it, with Advantage. Ends on a DC 13 Athletics action by the target or when it spends 5 feet on its turn."),
+    track("Covered", manual, "Medium or smaller target and attack with Advantage: also suffocating. It moves with the target at Speed 0 with no bonuses and attacks only it, with Advantage. Ends on a DC 13 Athletics action by the target or when it spends 5 feet on its turn.", "blinded"),
   ] },
   { id: "2024|xmm|monster|darkmantle/action/darkness%20aura%20(1%2Fday)", label: "Darkmantle — Darkness Aura (1/Day)", tracks: [
-    concentrating(track("Aura", minutes(10), "Mark moving darkness on source.")),
+    concentrating(track("Aura", minutes(10), "15-foot Emanation of magical Darkness that moves with the darkmantle. Darkvision and light fail inside.")),
   ] },
   { id: "2024|xmm|monster|death%20cultist", label: "Death Cultist", excluded: owner },
   { id: "2024|xmm|monster|death%20cultist/action/deathly%20ray", label: "Death Cultist — Deathly Ray", excluded: instant },
@@ -1500,7 +1526,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|death%20cultist/spellcasting/spellcasting", label: "Death Cultist — Spellcasting", spells: [{ name: "speak with dead" }, { name: "thaumaturgy" }], dc: 14 },
   { id: "2024|xmm|monster|death%20dog", label: "Death Dog", excluded: owner },
   { id: "2024|xmm|monster|death%20dog/action/bite", label: "Death Dog — Bite", save: "CON DC 12", tracks: [
-    track("Venom", manual, "Prevent maximum HP recovery on long rest. Repeat DC 12 Constitution daily and reduce maximum on failures.", "poisoned"),
+    track("Venom", manual, "Maximum HP does not return on a Long Rest. Repeat DC 12 Constitution every 24 hours: success ends it, each further failure lowers maximum HP by 5 (1d10).", "poisoned"),
   ] },
   { id: "2024|xmm|monster|death%20dog/action/multiattack", label: "Death Dog — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|death%20knight", label: "Death Knight", excluded: owner },
@@ -1519,7 +1545,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ], spells: [{ name: "command" }], dc: 18 },
   { id: "2024|xmm|monster|death%20knight/legendary/fell%20word", label: "Death Knight — Fell Word", save: "CON DC 18", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic"),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|death%20knight/legendary/lunge", label: "Death Knight — Lunge", excluded: instant },
@@ -1529,7 +1555,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|death%20knight/trait/magic%20resistance", label: "Death Knight — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|death%20knight/trait/marshal%20undead", label: "Death Knight — Marshal Undead", excluded: passive },
   { id: "2024|xmm|monster|death%20knight/trait/undead%20restoration", label: "Death Knight — Undead Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Destroyed before atoning: new body in 1d10 days with all HP at a place significant to it."),
   ] },
   { id: "2024|xmm|monster|death%20slaad", label: "Death Slaad", excluded: owner },
   { id: "2024|xmm|monster|death%20slaad/action/chaos%20blade", label: "Death Slaad — Chaos Blade", tracks: [
@@ -1540,14 +1566,16 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|death%20slaad/action/multiattack", label: "Death Slaad — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|death%20slaad/bonus/shape-shift", label: "Death Slaad — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Small or Medium Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|death%20slaad/spellcasting/spellcasting", label: "Death Slaad — Spellcasting", spells: [{ name: "detect magic" }, { name: "detect thoughts" }, { name: "invisibility", guidance: "Caster only." }, { name: "mage hand" }, { name: "major image" }, { name: "blight", level: 8 }, { name: "cloudkill", level: 6 }, { name: "fly" }, { name: "plane shift" }, { name: "tongues" }], dc: 16 },
   { id: "2024|xmm|monster|death%20slaad/trait/magic%20resistance", label: "Death Slaad — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|death%20slaad/trait/regeneration", label: "Death Slaad — Regeneration", excluded: passive },
   { id: "2024|xmm|monster|death%20tyrant", label: "Death Tyrant", excluded: owner },
   { id: "2024|xmm|monster|death%20tyrant/action/bite", label: "Death Tyrant — Bite", excluded: instant },
-  { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays", label: "Death Tyrant — Eye Rays", excluded: linked },
+  { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays", label: "Death Tyrant — Eye Rays", tracks: [
+    raysUsed(),
+  ] },
   { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays/entries/1%3A%20charm%20ray", label: "Death Tyrant — Eye Rays — 1: Charm Ray", save: "WIS DC 17", tracks: [
     track("Charmed", minutes(60), "End on damage.", "charmed"),
   ] },
@@ -1565,7 +1593,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", targetEnd, "Block healing while poisoned.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays/entries/6%3A%20telekinetic%20ray", label: "Death Tyrant — Eye Rays — 6: Telekinetic Ray", save: "STR DC 17", tracks: [
-    whileCasterActive(track("Restrained", sourceStart, "End if caster incapacitated. Resolve object movement separately.", "restrained")),
+    whileCasterActive(track("Restrained", sourceStart, "Gargantuan targets succeed automatically. End if caster incapacitated. Resolve object movement separately.", "restrained")),
   ] },
   { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays/entries/7%3A%20sleep%20ray", label: "Death Tyrant — Eye Rays — 7: Sleep Ray", save: "WIS DC 17", tracks: [
     track("Unconscious", minutes(1), "Exclude Constructs and Undead. Damage or waking action ends sleep.", "unconscious"),
@@ -1577,11 +1605,11 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|death%20tyrant/action/eye%20rays/entries/9%3A%20disintegration%20ray", label: "Death Tyrant — Eye Rays — 9: Disintegration Ray", excluded: instant },
   { id: "2024|xmm|monster|death%20tyrant/action/multiattack", label: "Death Tyrant — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|death%20tyrant/bonus/negative%20energy%20cone", label: "Death Tyrant — Negative Energy Cone", tracks: [
-    track("Negative energy", sourceStart, "Mark cone. Prevent healing inside."),
+    track("Negative energy", sourceStart, "Mark every creature caught in the cone. None can regain HP until the start of the tyrant’s next turn, even after leaving it."),
     track("Raised zombie", manual, "Track each raised corpse under tyrant control immediately after its turn until destroyed."),
   ] },
   { id: "2024|xmm|monster|death%20tyrant/legendary/chomp", label: "Death Tyrant — Chomp", excluded: instant },
-  { id: "2024|xmm|monster|death%20tyrant/legendary/glare", label: "Death Tyrant — Glare", excluded: instant },
+  { id: "2024|xmm|monster|death%20tyrant/legendary/glare", label: "Death Tyrant — Glare", excluded: linked },
   { id: "2024|xmm|monster|death%20tyrant/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Death Tyrant — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|deer", label: "Deer", excluded: owner },
   { id: "2024|xmm|monster|deer/action/ram", label: "Deer — Ram", excluded: instant },
@@ -1593,7 +1621,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|demilich/action/multiattack", label: "Demilich — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|demilich/action/necrotic%20burst", label: "Demilich — Necrotic Burst", excluded: instant },
   { id: "2024|xmm|monster|demilich/legendary/energy%20drain", label: "Demilich — Energy Drain", save: "CON DC 19", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    track("Maximum HP", manual, "Reduce maximum HP by 14 (4d6). Clear when restored."),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|demilich/legendary/grave-dust%20flight", label: "Demilich — Grave-Dust Flight", save: "CON DC 19", tracks: [
@@ -1603,13 +1631,13 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|demilich/legendary/necrosis", label: "Demilich — Necrosis", excluded: instant },
   { id: "2024|xmm|monster|demilich/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Demilich — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|demilich/trait/undead%20restoration", label: "Demilich — Undead Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Reforms with all HP in 1d10 days unless Wish is cast on its remains."),
   ] },
   { id: "2024|xmm|monster|deva", label: "Deva", excluded: owner },
   { id: "2024|xmm|monster|deva/action/holy%20mace", label: "Deva — Holy Mace", excluded: instant },
   { id: "2024|xmm|monster|deva/action/multiattack", label: "Deva — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|deva/spellcasting/divine%20aid%20(2%2Fday)", label: "Deva — Divine Aid (2/Day)", spells: [{ name: "cure wounds" }, { name: "lesser restoration" }, { name: "remove curse" }], dc: 17 },
-  { id: "2024|xmm|monster|deva/spellcasting/spellcasting", label: "Deva — Spellcasting", spells: [{ name: "detect evil and good" }, { name: "shapechange", guidance: "Beast or Humanoid only. Ignore temporary HP and concentration." }, { name: "commune" }, { name: "raise dead" }], dc: 17 },
+  { id: "2024|xmm|monster|deva/spellcasting/spellcasting", label: "Deva — Spellcasting", spells: [{ name: "detect evil and good" }, { name: "shapechange", guidance: shapechange }, { name: "commune" }, { name: "raise dead" }], dc: 17 },
   { id: "2024|xmm|monster|deva/trait/exalted%20restoration", label: "Deva — Exalted Restoration", excluded: passive },
   { id: "2024|xmm|monster|deva/trait/magic%20resistance", label: "Deva — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|dire%20wolf", label: "Dire Wolf", excluded: owner },
@@ -1637,8 +1665,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|displacer%20beast/trait/displacement", label: "Displacer Beast — Displacement", excluded: passive },
   { id: "2024|xmm|monster|djinni", label: "Djinni", excluded: owner },
   { id: "2024|xmm|monster|djinni/action/create%20whirlwind", label: "Djinni — Create Whirlwind", save: "STR DC 17", tracks: [
-    concentrating(track("Whirlwind", manual, "Track on djinni. Move at turn start and check entry once per turn.")),
-    retry(untilConcentrationEnds(track("Caught", manual, "Move with whirlwind. Damage at victim turn start. Release when area ends or escaped.", "restrained")), "str", 17),
+    concentrating(track("Whirlwind", manual, "Track on djinni. Move up to 20 feet at its turn start. A creature saves once per turn on entry; the djinni is unaffected.")),
+    retry(untilConcentrationEnds(track("Caught", manual, "Moves with the whirlwind. 21 (6d6) Thunder at the start of each of its turns. Release when area ends or escaped.", "restrained")), "str", 17),
   ] },
   { id: "2024|xmm|monster|djinni/action/multiattack", label: "Djinni — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|djinni/action/storm%20blade", label: "Djinni — Storm Blade", excluded: instant },
@@ -1647,7 +1675,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|djinni/spellcasting/spellcasting", label: "Djinni — Spellcasting", spells: [{ name: "detect evil and good" }, { name: "detect magic" }, { name: "create food and water" }, { name: "tongues" }, { name: "wind walk" }, { name: "creation" }, { name: "gaseous form" }, { name: "invisibility" }, { name: "major image" }, { name: "plane shift" }], dc: 17 },
   { id: "2024|xmm|monster|djinni/trait/elemental%20restoration", label: "Djinni — Elemental Restoration", tracks: [
-    track("Return", manual, "Record return time after death. Check prevention clauses and destination before restoring the monster."),
+    returns("Only if it dies outside the Plane of Air: new body there in 1d4 days with all HP."),
   ] },
   { id: "2024|xmm|monster|djinni/trait/magic%20resistance", label: "Djinni — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|djinni/trait/wishes", label: "Djinni — Wishes", spells: [{ name: "wish", guidance: "Only for a non-genie petitioner. Ignore strain. After three wishes wait a year." }], dc: 17 },
@@ -1658,7 +1686,7 @@ export const monsterDecisions: MonsterDecision[] = [
     retry(track("Frightened", minutes(1), "Apply to the affected creature.", "frightened"), "wis", 12),
   ] },
   { id: "2024|xmm|monster|doppelganger/bonus/shape-shift", label: "Doppelganger — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium or Small Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|doppelganger/spellcasting/read%20thoughts", label: "Doppelganger — Read Thoughts", spells: [{ name: "detect thoughts" }], dc: 12 },
   { id: "2024|xmm|monster|dracolich", label: "Dracolich", excluded: owner },
@@ -1678,7 +1706,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|dracolich/trait/life%20suppression", label: "Dracolich — Life Suppression", excluded: passive },
   { id: "2024|xmm|monster|dracolich/trait/magic%20resistance", label: "Dracolich — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|dracolich/trait/soul%20gem", label: "Dracolich — Soul Gem", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("With its gem on the same plane: new body in 1d20 days with all HP within 5 feet of the gem."),
   ] },
   { id: "2024|xmm|monster|draft%20horse", label: "Draft Horse", excluded: owner },
   { id: "2024|xmm|monster|draft%20horse/action/hooves", label: "Draft Horse — Hooves", excluded: instant },
@@ -1739,26 +1767,26 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|efreeti/action/multiattack", label: "Efreeti — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|efreeti/spellcasting/spellcasting", label: "Efreeti — Spellcasting", spells: [{ name: "detect magic" }, { name: "elementalism" }, { name: "gaseous form" }, { name: "invisibility" }, { name: "major image" }, { name: "plane shift" }, { name: "tongues" }, { name: "wall of fire", level: 7 }], dc: 16 },
   { id: "2024|xmm|monster|efreeti/trait/elemental%20restoration", label: "Efreeti — Elemental Restoration", tracks: [
-    track("Return", manual, "Record return time after death. Check prevention clauses and destination before restoring the monster."),
+    returns("Only if it dies outside the Plane of Fire: new body there in 1d4 days with all HP."),
   ] },
   { id: "2024|xmm|monster|efreeti/trait/magic%20resistance", label: "Efreeti — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|efreeti/trait/wishes", label: "Efreeti — Wishes", spells: [{ name: "wish", guidance: "Only for a non-genie petitioner. Ignore strain. After three wishes wait a year." }], dc: 16 },
   { id: "2024|xmm|monster|elemental%20cataclysm", label: "Elemental Cataclysm", excluded: owner },
   { id: "2024|xmm|monster|elemental%20cataclysm/action/cataclysmic%20event%20%7B%40recharge%204%7D", label: "Elemental Cataclysm — Cataclysmic Event", excluded: linked },
   { id: "2024|xmm|monster|elemental%20cataclysm/action/cataclysmic%20event%20%7B%40recharge%204%7D/entries/1%3A%20clinging%20flames", label: "Elemental Cataclysm — Cataclysmic Event — 1: Clinging Flames", save: "DEX DC 23", tracks: [
-    track("Burning", manual, "Apply burning damage until extinguished. Check eligible objects separately."),
+    track("Burning", manual, "Every creature in the area starts burning on a failure or a success. Apply burning damage until extinguished."),
   ] },
   { id: "2024|xmm|monster|elemental%20cataclysm/action/cataclysmic%20event%20%7B%40recharge%204%7D/entries/2%3A%20freezing%20waves", label: "Elemental Cataclysm — Cataclysmic Event — 2: Freezing Waves", save: "STR DC 23", tracks: [
-    track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
-    track("Frozen", targetEnd, "Even on success set speed to zero."),
+    track("Knockdown", manual, "Failed save only. Also apply Frozen for Speed 0. Clear on standing.", "prone"),
+    track("Frozen", targetEnd, "Speed 0 on a failure or a success."),
   ] },
   { id: "2024|xmm|monster|elemental%20cataclysm/action/cataclysmic%20event%20%7B%40recharge%204%7D/entries/3%3A%20raging%20storm", label: "Elemental Cataclysm — Cataclysmic Event — 3: Raging Storm", save: "DEX DC 23", tracks: [
-    track("Storm", minutes(1), "Mark cloud until this ability is reused."),
+    track("Storm", minutes(1), "60-foot cloud until this ability is reused. A creature entering it first on a turn or starting there: DEX DC 23, 18 (4d8) Lightning plus 18 (4d8) Thunder, half on success."),
     track("Inside cloud", manual, "Block verbal spells while fully inside. Remove on leaving or cloud expiry.", "blinded", "deafened"),
   ] },
   { id: "2024|xmm|monster|elemental%20cataclysm/action/cataclysmic%20event%20%7B%40recharge%204%7D/entries/4%3A%20swallowing%20earth", label: "Elemental Cataclysm — Cataclysmic Event — 4: Swallowing Earth", save: "STR DC 23", tracks: [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
-    track("Buried", manual, "Cover and suffocation. Free with DC 18 Athletics action. Track prone separately.", "restrained"),
+    track("Buried", manual, "Total Cover and suffocating. The creature or one within 5 feet can free it with a DC 18 Athletics action. Track prone separately.", "restrained"),
   ] },
   { id: "2024|xmm|monster|elemental%20cataclysm/action/elemental%20burst", label: "Elemental Cataclysm — Elemental Burst", excluded: instant },
   { id: "2024|xmm|monster|elemental%20cataclysm/action/multiattack", label: "Elemental Cataclysm — Multiattack", excluded: linked },
@@ -1816,7 +1844,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|empyrean/trait/magic%20resistance", label: "Empyrean — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|erinyes", label: "Erinyes", excluded: owner },
   { id: "2024|xmm|monster|erinyes/action/entangling%20rope%20(requires%20magic%20rope)", label: "Erinyes — Entangling Rope (Requires Magic Rope)", save: "STR DC 16", tracks: [
-    dies(track("Restrained", manual, "End on destruction, release or reuse of rope. The rope turns to dust when the Erinyes dies.", "restrained")),
+    dies(track("Restrained", manual, "End on release, reuse or destruction of the rope (AC 20, HP 90). It turns to dust at 0 HP, after 1 hour 5 or more feet from the Erinyes, or when the Erinyes dies.", "restrained")),
   ] },
   { id: "2024|xmm|monster|erinyes/action/multiattack", label: "Erinyes — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|erinyes/action/withering%20sword", label: "Erinyes — Withering Sword", excluded: instant },
@@ -1831,7 +1859,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|ettercap/action/claw", label: "Ettercap — Claw", excluded: instant },
   { id: "2024|xmm|monster|ettercap/action/multiattack", label: "Ettercap — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|ettercap/action/web%20strand%20%7B%40recharge%205%7D", label: "Ettercap — Web Strand", save: "DEX DC 12", tracks: [
-    track("Restrained", manual, "Clear on web destruction.", "restrained"),
+    track("Restrained", manual, "Clear when the web is destroyed (AC 10, HP 5; vulnerable to Fire; immune to Bludgeoning, Poison and Psychic).", "restrained"),
   ] },
   { id: "2024|xmm|monster|ettercap/bonus/reel", label: "Ettercap — Reel", excluded: instant },
   { id: "2024|xmm|monster|ettercap/trait/spider%20climb", label: "Ettercap — Spider Climb", excluded: passive },
@@ -1847,7 +1875,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|faerie%20dragon%20adult", label: "Faerie Dragon Adult", excluded: owner },
   { id: "2024|xmm|monster|faerie%20dragon%20adult/action/bite", label: "Faerie Dragon Adult — Bite", excluded: instant },
   { id: "2024|xmm|monster|faerie%20dragon%20adult/action/euphoria%20breath%20%7B%40recharge%205%7D", label: "Faerie Dragon Adult — Euphoria Breath", save: "WIS DC 13", tracks: [
-    retry(track("Incapacitated", minutes(1), "Move randomly each turn.", "incapacitated"), "wis", 13),
+    retry(track("Incapacitated", minutes(1), "Uses all its movement in a random direction on each of its turns.", "incapacitated"), "wis", 13),
   ] },
   { id: "2024|xmm|monster|faerie%20dragon%20adult/spellcasting/spellcasting", label: "Faerie Dragon Adult — Spellcasting", spells: [{ name: "dancing lights" }, { name: "mage hand" }, { name: "minor illusion" }, { name: "hallucinatory terrain" }, { name: "polymorph" }], dc: 13 },
   { id: "2024|xmm|monster|faerie%20dragon%20adult/spellcasting/superior%20invisibility", label: "Faerie Dragon Adult — Superior Invisibility", spells: [{ name: "greater invisibility", guidance: "Caster only." }], dc: 13 },
@@ -1855,7 +1883,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|faerie%20dragon%20youth", label: "Faerie Dragon Youth", excluded: owner },
   { id: "2024|xmm|monster|faerie%20dragon%20youth/action/bite", label: "Faerie Dragon Youth — Bite", excluded: instant },
   { id: "2024|xmm|monster|faerie%20dragon%20youth/action/euphoria%20breath%20%7B%40recharge%205%7D", label: "Faerie Dragon Youth — Euphoria Breath", save: "WIS DC 12", tracks: [
-    track("Incapacitated", targetEnd, "Move randomly on next turn.", "incapacitated"),
+    track("Incapacitated", targetEnd, "Uses all its movement in a random direction on its turn.", "incapacitated"),
   ] },
   { id: "2024|xmm|monster|faerie%20dragon%20youth/spellcasting/spellcasting", label: "Faerie Dragon Youth — Spellcasting", spells: [{ name: "dancing lights" }, { name: "mage hand" }, { name: "minor illusion" }], dc: 12 },
   { id: "2024|xmm|monster|faerie%20dragon%20youth/spellcasting/superior%20invisibility", label: "Faerie Dragon Youth — Superior Invisibility", spells: [{ name: "greater invisibility", guidance: "Caster only." }], dc: 12 },
@@ -1889,7 +1917,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|flameskull/trait/illumination", label: "Flameskull — Illumination", excluded: passive },
   { id: "2024|xmm|monster|flameskull/trait/magic%20resistance", label: "Flameskull — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|flameskull/trait/undead%20restoration", label: "Flameskull — Undead Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Regains all HP in 1 hour unless Holy Water or Dispel Evil and Good is used on its remains.", minutes(60)),
   ] },
   { id: "2024|xmm|monster|flaming%20skeleton", label: "Flaming Skeleton", excluded: owner },
   { id: "2024|xmm|monster|flaming%20skeleton/action/flame%20scepter", label: "Flaming Skeleton — Flame Scepter", excluded: instant },
@@ -1904,7 +1932,8 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Fire aversion", targetEnd, "On fire damage give the monster disadvantage on attacks and checks."),
   ] },
   { id: "2024|xmm|monster|flesh%20golem/trait/berserk", label: "Flesh Golem — Berserk", tracks: [
-    track("Berserk", manual, "Attack nearest visible creature or object until destroyed, calmed if possible or no longer bloodied."),
+    dies(track("Berserk", manual, "Attacks the nearest visible creature, or an object only if no creature is near enough to move to and attack. Ends when destroyed or no longer Bloodied.")),
+    track("Calmed", sourceStart, "Creator within 60 feet and audible spends an action on DC 15 Persuasion. Not berserk until its next turn starts, then roll again if Bloodied."),
   ] },
   { id: "2024|xmm|monster|flesh%20golem/trait/immutable%20form", label: "Flesh Golem — Immutable Form", excluded: passive },
   { id: "2024|xmm|monster|flesh%20golem/trait/lightning%20absorption", label: "Flesh Golem — Lightning Absorption", excluded: passive },
@@ -1945,7 +1974,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|galeb%20duhr", label: "Galeb Duhr", excluded: owner },
   { id: "2024|xmm|monster|galeb%20duhr/action/animate%20boulders%20(1%2Fday)", label: "Galeb Duhr — Animate Boulders (1/Day)", tracks: [
-    track("Boulders", minutes(1), "Track animated boulders immediately after source. End on either death."),
+    dies(track("Boulders", minutes(1), "One or two boulders use the Galeb Duhr stat block with INT and CHA 1 and no Animate Boulders. They obey and act right after it. Each ends early when it dies.")),
   ] },
   { id: "2024|xmm|monster|galeb%20duhr/action/avalanche%20slam", label: "Galeb Duhr — Avalanche Slam", tracks: [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
@@ -1959,11 +1988,11 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", targetEnd, "Apply to the affected creature.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|gas%20spore%20fungus/trait/death%20burst", label: "Gas Spore Fungus — Death Burst", save: "CON DC 10", tracks: [
-    track("Spores", manual, "Roll 1d12 hours to fatal eruption. Remove early if cured.", "poisoned"),
+    track("Spores", manual, "Roll 1d12 hours. Unless Poisoned is removed first, the target then dies and sprouts 2d4 Tiny fungi with 1 HP each, which become Large with 13 HP after 2d6 days.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|gelatinous%20cube", label: "Gelatinous Cube", excluded: owner },
   { id: "2024|xmm|monster|gelatinous%20cube/action/engulf", label: "Gelatinous Cube — Engulf", save: "DEX DC 12", tracks: [
-    track("Restrained", manual, "Move with cube. Suffocation, no verbal spells, damage at cube turn start. DC 12 Athletics action to escape. No free exit space converts success to failure.", "restrained"),
+    track("Restrained", manual, "Total Cover inside the cube and moves with it. Suffocating, no Verbal spells, 10 (3d6) Acid at each cube turn start. Escape with a DC 12 Athletics action, or a creature within 5 feet pulls it out the same way and takes 10 (3d6) Acid. A creature entering the space saves with Disadvantage. Holds one Large or four Medium or smaller. A success with no free space beside the cube counts as a failure.", "restrained"),
   ] },
   { id: "2024|xmm|monster|gelatinous%20cube/action/pseudopod", label: "Gelatinous Cube — Pseudopod", excluded: instant },
   { id: "2024|xmm|monster|gelatinous%20cube/trait/ooze%20cube", label: "Gelatinous Cube — Ooze Cube", excluded: passive },
@@ -1971,7 +2000,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|ghast", label: "Ghast", excluded: owner },
   { id: "2024|xmm|monster|ghast%20gravecaller", label: "Ghast Gravecaller", excluded: owner },
   { id: "2024|xmm|monster|ghast%20gravecaller/action/claw", label: "Ghast Gravecaller — Claw", tracks: [
-    track("Paralyzed", targetEnd, "Check Undead and elf exceptions on source.", "paralyzed"),
+    track("Paralyzed", targetEnd, "Only Undead are exempt.", "paralyzed"),
   ] },
   { id: "2024|xmm|monster|ghast%20gravecaller/action/horrific%20necrosis", label: "Ghast Gravecaller — Horrific Necrosis", tracks: [
     track("Frightened", targetEnd, "Apply to the affected creature.", "frightened"),
@@ -1984,7 +2013,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|ghast/action/bite", label: "Ghast — Bite", excluded: instant },
   { id: "2024|xmm|monster|ghast/action/claw", label: "Ghast — Claw", save: "CON DC 10", tracks: [
-    track("Paralyzed", targetEnd, "Check Undead and elf exceptions on source.", "paralyzed"),
+    track("Paralyzed", targetEnd, "Only Undead are exempt.", "paralyzed"),
   ] },
   { id: "2024|xmm|monster|ghast/trait/stench", label: "Ghast — Stench", save: "CON DC 10", tracks: [
     track("Stench", targetStart, "Apply on failed Constitution save.", "poisoned"),
@@ -1997,7 +2026,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|ghost/action/multiattack", label: "Ghost — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|ghost/action/possession%20%7B%40recharge%7D", label: "Ghost — Possession", save: "CHA DC 13", tracks: [
-    track("Host", manual, "Ghost controls host until zero HP or voluntary exit. Apply immunity on exit too.", "incapacitated"),
+    track("Host", manual, "The ghost vanishes into the host and only effects that specifically target Undead reach it. It uses the host’s Speed, Strength, Dexterity and Constitution modifiers. Ends at 0 host HP or when the ghost leaves as a Bonus Action; it reappears within 5 feet and the target is immune for 24 hours.", "incapacitated"),
     track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|ghost/action/withering%20touch", label: "Ghost — Withering Touch", excluded: instant },
@@ -2049,7 +2078,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|giant%20crab/trait/amphibious", label: "Giant Crab — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|giant%20crocodile", label: "Giant Crocodile", excluded: owner },
   { id: "2024|xmm|monster|giant%20crocodile/action/bite", label: "Giant Crocodile — Bite", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 15. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
+    dependent(track("Grapple", manual, "Escape DC 15. While grappled it cannot be targeted by the Tail.", "grappled", "restrained")),
   ] },
   { id: "2024|xmm|monster|giant%20crocodile/action/multiattack", label: "Giant Crocodile — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|giant%20crocodile/action/tail", label: "Giant Crocodile — Tail", tracks: [
@@ -2091,7 +2120,7 @@ export const monsterDecisions: MonsterDecision[] = [
     dependent(track("Grapple", manual, "Escape DC 13. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
   ] },
   { id: "2024|xmm|monster|giant%20octopus/reaction/ink%20cloud%20(1%2Fday)", label: "Giant Octopus — Ink Cloud (1/Day)", tracks: [
-    track("Ink", minutes(1), "Mark heavily obscured cube until dispersed."),
+    track("Ink", minutes(1), "Heavily obscured 10-foot Cube until dispersed."),
   ] },
   { id: "2024|xmm|monster|giant%20octopus/trait/water%20breathing", label: "Giant Octopus — Water Breathing", excluded: passive },
   { id: "2024|xmm|monster|giant%20owl", label: "Giant Owl", excluded: owner },
@@ -2118,7 +2147,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|giant%20spider", label: "Giant Spider", excluded: owner },
   { id: "2024|xmm|monster|giant%20spider/action/bite", label: "Giant Spider — Bite", excluded: instant },
   { id: "2024|xmm|monster|giant%20spider/action/web%20%7B%40recharge%205%7D", label: "Giant Spider — Web", save: "DEX DC 13", tracks: [
-    track("Restrained", manual, "Clear on web destruction.", "restrained"),
+    track("Restrained", manual, "Clear when the web is destroyed (AC 10, HP 5; vulnerable to Fire; immune to Poison and Psychic).", "restrained"),
   ] },
   { id: "2024|xmm|monster|giant%20spider/trait/spider%20climb", label: "Giant Spider — Spider Climb", excluded: passive },
   { id: "2024|xmm|monster|giant%20spider/trait/web%20walker", label: "Giant Spider — Web Walker", excluded: passive },
@@ -2129,7 +2158,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Grapple", manual, "Escape DC 16. Clear on release. Check size and occupied limbs.", "grappled"),
   ] },
   { id: "2024|xmm|monster|giant%20squid/reaction/ink%20cloud%20(1%2Fday)", label: "Giant Squid — Ink Cloud (1/Day)", tracks: [
-    track("Ink", minutes(1), "Mark heavily obscured cube until dispersed."),
+    track("Ink", minutes(1), "Heavily obscured 15-foot Cube until dispersed."),
   ] },
   { id: "2024|xmm|monster|giant%20squid/trait/water%20breathing", label: "Giant Squid — Water Breathing", excluded: passive },
   { id: "2024|xmm|monster|giant%20toad", label: "Giant Toad", excluded: owner },
@@ -2137,7 +2166,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Grapple", manual, "Escape DC 12. Clear on release. Check size and occupied limbs.", "grappled"),
   ] },
   { id: "2024|xmm|monster|giant%20toad/action/swallow", label: "Giant Toad — Swallow", tracks: [
-    track("Swallowed", manual, "End grapple. Total cover from outside. Deal 10 acid at the end of each toad turn. Block Bite while occupied. On Giant Toad death remove Restrained only; Blinded stays until the victim escapes. Spend 5 feet to exit prone.", "blinded", "restrained"),
+    track("Swallowed", manual, "End grapple. Total cover from outside. Deal 10 acid at the end of each toad turn. One swallowed creature at a time and no Bite while occupied. On Giant Toad death remove Restrained only; Blinded stays until the victim escapes. Spend 5 feet to exit prone.", "blinded", "restrained"),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|giant%20toad/trait/amphibious", label: "Giant Toad — Amphibious", excluded: passive },
@@ -2170,10 +2199,10 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Confusion", manual, "Do nothing. Clear after this turn."),
   ] },
   { id: "2024|xmm|monster|gibbering%20mouther/trait/gibbering/entries/5-6", label: "Gibbering Mouther — Gibbering — 5-6", tracks: [
-    track("Confusion", manual, "Move randomly without action or bonus action. Clear after this turn."),
+    track("Confusion", manual, "No action or bonus action. Uses all movement in a random direction. Clear after this turn."),
   ] },
   { id: "2024|xmm|monster|gibbering%20mouther/trait/gibbering/entries/7-8", label: "Gibbering Mouther — Gibbering — 7-8", tracks: [
-    track("Confusion", manual, "Attack a random creature in reach or do nothing. Clear after this turn."),
+    track("Confusion", manual, "Melee attack against a random creature in reach; does nothing only if it cannot. Clear after this turn."),
   ] },
   { id: "2024|xmm|monster|githyanki%20dracomancer", label: "Githyanki Dracomancer", excluded: owner },
   { id: "2024|xmm|monster|githyanki%20dracomancer/action/conjured%20dragon's%20breath%20%7B%40recharge%205%7D", label: "Githyanki Dracomancer — Conjured Dragon's Breath", excluded: instant },
@@ -2232,7 +2261,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|gnoll%20demoniac", label: "Gnoll Demoniac", excluded: owner },
   { id: "2024|xmm|monster|gnoll%20demoniac/action/abyssal%20strike", label: "Gnoll Demoniac — Abyssal Strike", excluded: instant },
   { id: "2024|xmm|monster|gnoll%20demoniac/action/hunger%20of%20yeenoghu%20%7B%40recharge%205%7D", label: "Gnoll Demoniac — Hunger of Yeenoghu", save: "Area occupants only: DEX DC 14", tracks: [
-    concentrating(track("Darkness", minutes(1), "Mark the dark cube as difficult terrain. Save on turn start inside or first entry each turn. Apply temporary HP separately on failure.")),
+    concentrating(track("Darkness", minutes(1), "Mark the 30-foot Cube of magical Darkness as difficult terrain. Save on turn start inside or first entry each turn. Apply temporary HP separately on failure.")),
     temporaryHP("When a creature fails the area save, the gnoll or one creature it can see gains 10 temporary HP."),
   ] },
   { id: "2024|xmm|monster|gnoll%20demoniac/action/multiattack", label: "Gnoll Demoniac — Multiattack", excluded: linked },
@@ -2243,7 +2272,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|gnoll%20fang%20of%20yeenoghu/action/bone%20flail", label: "Gnoll Fang of Yeenoghu — Bone Flail", excluded: instant },
   { id: "2024|xmm|monster|gnoll%20fang%20of%20yeenoghu/action/multiattack", label: "Gnoll Fang of Yeenoghu — Multiattack", excluded: linked },
-  { id: "2024|xmm|monster|gnoll%20fang%20of%20yeenoghu/bonus/rampage%20(2%2Fday)", label: "Gnoll Fang of Yeenoghu — Rampage (2/Day)", excluded: instant },
+  { id: "2024|xmm|monster|gnoll%20fang%20of%20yeenoghu/bonus/rampage%20(2%2Fday)", label: "Gnoll Fang of Yeenoghu — Rampage (2/Day)", excluded: linked },
   { id: "2024|xmm|monster|gnoll%20pack%20lord", label: "Gnoll Pack Lord", excluded: owner },
   { id: "2024|xmm|monster|gnoll%20pack%20lord/action/bone%20javelin", label: "Gnoll Pack Lord — Bone Javelin", excluded: instant },
   { id: "2024|xmm|monster|gnoll%20pack%20lord/action/bone%20whip", label: "Gnoll Pack Lord — Bone Whip", excluded: instant },
@@ -2260,7 +2289,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|goblin%20boss/action/multiattack", label: "Goblin Boss — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|goblin%20boss/action/scimitar", label: "Goblin Boss — Scimitar", excluded: instant },
   { id: "2024|xmm|monster|goblin%20boss/action/shortbow", label: "Goblin Boss — Shortbow", excluded: instant },
-  { id: "2024|xmm|monster|goblin%20boss/bonus/nimble%20escape", label: "Goblin Boss — Nimble Escape", excluded: instant },
+  { id: "2024|xmm|monster|goblin%20boss/bonus/nimble%20escape", label: "Goblin Boss — Nimble Escape", excluded: hide },
   { id: "2024|xmm|monster|goblin%20boss/reaction/redirect%20attack", label: "Goblin Boss — Redirect Attack", excluded: instant },
   { id: "2024|xmm|monster|goblin%20hexer", label: "Goblin Hexer", excluded: owner },
   { id: "2024|xmm|monster|goblin%20hexer/action/hex%20stick", label: "Goblin Hexer — Hex Stick", excluded: instant },
@@ -2269,17 +2298,17 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|goblin%20hexer/spellcasting/spellcasting", label: "Goblin Hexer — Spellcasting", spells: [{ name: "minor illusion" }, { name: "blindness/deafness" }, { name: "faerie fire" }, { name: "grease" }], dc: 13 },
   { id: "2024|xmm|monster|goblin%20minion", label: "Goblin Minion", excluded: owner },
   { id: "2024|xmm|monster|goblin%20minion/action/dagger", label: "Goblin Minion — Dagger", excluded: instant },
-  { id: "2024|xmm|monster|goblin%20minion/bonus/nimble%20escape", label: "Goblin Minion — Nimble Escape", excluded: instant },
+  { id: "2024|xmm|monster|goblin%20minion/bonus/nimble%20escape", label: "Goblin Minion — Nimble Escape", excluded: hide },
   { id: "2024|xmm|monster|goblin%20warrior", label: "Goblin Warrior", excluded: owner },
   { id: "2024|xmm|monster|goblin%20warrior/action/scimitar", label: "Goblin Warrior — Scimitar", excluded: instant },
   { id: "2024|xmm|monster|goblin%20warrior/action/shortbow", label: "Goblin Warrior — Shortbow", excluded: instant },
-  { id: "2024|xmm|monster|goblin%20warrior/bonus/nimble%20escape", label: "Goblin Warrior — Nimble Escape", excluded: instant },
+  { id: "2024|xmm|monster|goblin%20warrior/bonus/nimble%20escape", label: "Goblin Warrior — Nimble Escape", excluded: hide },
   { id: "2024|xmm|monster|gold%20dragon%20wyrmling", label: "Gold Dragon Wyrmling", excluded: owner },
   { id: "2024|xmm|monster|gold%20dragon%20wyrmling/action/fire%20breath%20%7B%40recharge%205%7D", label: "Gold Dragon Wyrmling — Fire Breath", excluded: instant },
   { id: "2024|xmm|monster|gold%20dragon%20wyrmling/action/multiattack", label: "Gold Dragon Wyrmling — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|gold%20dragon%20wyrmling/action/rend", label: "Gold Dragon Wyrmling — Rend", excluded: instant },
   { id: "2024|xmm|monster|gold%20dragon%20wyrmling/action/weakening%20breath", label: "Gold Dragon Wyrmling — Weakening Breath", save: "STR DC 13", tracks: [
-    retry(track("Weakness", minutes(1), "Disadvantage on Strength tests. Subtract 1d4 from damage."), "str", 13),
+    retry(track("Weakness", minutes(1), "Skip creatures already affected by this breath. Disadvantage on Strength tests. Subtract 1d4 from damage."), "str", 13),
   ] },
   { id: "2024|xmm|monster|gold%20dragon%20wyrmling/trait/amphibious", label: "Gold Dragon Wyrmling — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|gorgon", label: "Gorgon", excluded: owner },
@@ -2307,18 +2336,18 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|graveyard%20revenant/action/multiattack", label: "Graveyard Revenant — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|graveyard%20revenant/action/suffocate", label: "Graveyard Revenant — Suffocate", tracks: [
-    track("Grapple", manual, "Escape DC 15. Clear on release. Check suffocation.", "grappled"),
+    track("Grapple", manual, "Escape DC 15. Suffocating until release. The revenant holds up to two targets this way.", "grappled"),
   ] },
   { id: "2024|xmm|monster|graveyard%20revenant/trait/undead%20restoration", label: "Graveyard Revenant — Undead Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Revives in 24 hours with all HP, animating other corpses elsewhere on the plane, unless Dispel Evil and Good is cast on its remains.", minutes(1440)),
   ] },
   { id: "2024|xmm|monster|gray%20ooze", label: "Gray Ooze", excluded: owner },
   { id: "2024|xmm|monster|gray%20ooze/action/pseudopod", label: "Gray Ooze — Pseudopod", tracks: [
-    track("Corrosion", manual, "Track cumulative equipment penalties until repaired or destroyed. Resolve ammunition loss immediately."),
+    track("Corrosion", manual, "Worn nonmagical armor takes -1 AC and is destroyed at AC 10. Mending removes the penalty."),
   ] },
   { id: "2024|xmm|monster|gray%20ooze/trait/amorphous", label: "Gray Ooze — Amorphous", excluded: passive },
   { id: "2024|xmm|monster|gray%20ooze/trait/corrosive%20form", label: "Gray Ooze — Corrosive Form", tracks: [
-    track("Corrosion", manual, "Track cumulative equipment penalties until repaired or destroyed. Resolve ammunition loss immediately."),
+    track("Corrosion", manual, "Nonmagical weapon takes a cumulative -1 to attack rolls and is destroyed at -5; Mending removes it. Nonmagical ammunition is destroyed after dealing damage."),
   ] },
   { id: "2024|xmm|monster|gray%20slaad", label: "Gray Slaad", excluded: owner },
   { id: "2024|xmm|monster|gray%20slaad/action/chaos%20claw", label: "Gray Slaad — Chaos Claw", tracks: [
@@ -2329,7 +2358,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|gray%20slaad/action/multiattack", label: "Gray Slaad — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|gray%20slaad/bonus/shape-shift", label: "Gray Slaad — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Small or Medium Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|gray%20slaad/spellcasting/spellcasting", label: "Gray Slaad — Spellcasting", spells: [{ name: "detect magic" }, { name: "detect thoughts" }, { name: "invisibility", guidance: "Caster only." }, { name: "mage hand" }, { name: "major image" }, { name: "cloudkill" }, { name: "fly" }, { name: "plane shift", guidance: "Caster only." }, { name: "tongues" }], dc: 16 },
   { id: "2024|xmm|monster|gray%20slaad/trait/magic%20resistance", label: "Gray Slaad — Magic Resistance", excluded: passive },
@@ -2343,7 +2372,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|green%20hag/action/claw", label: "Green Hag — Claw", excluded: instant },
   { id: "2024|xmm|monster|green%20hag/action/multiattack", label: "Green Hag — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|green%20hag/spellcasting/coven%20magic", label: "Green Hag — Coven Magic", spells: covenMagic, dc: 11 },
-  { id: "2024|xmm|monster|green%20hag/spellcasting/spellcasting", label: "Green Hag — Spellcasting", spells: [{ name: "dancing lights" }, { name: "disguise self", day: true }, { name: "invisibility", guidance: "Caster only." }, { name: "minor illusion" }, { name: "ray of sickness", level: 3 }], dc: 12 },
+  { id: "2024|xmm|monster|green%20hag/spellcasting/spellcasting", label: "Green Hag — Spellcasting", spells: [{ name: "dancing lights" }, { name: "disguise self", day: true }, { name: "invisibility", guidance: "Caster only. The hag leaves no tracks while Invisible." }, { name: "minor illusion" }, { name: "ray of sickness", level: 3 }], dc: 12 },
   { id: "2024|xmm|monster|green%20hag/trait/amphibious", label: "Green Hag — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|green%20hag/trait/mimicry", label: "Green Hag — Mimicry", excluded: passive },
   { id: "2024|xmm|monster|green%20slaad", label: "Green Slaad", excluded: owner },
@@ -2355,7 +2384,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|green%20slaad/action/multiattack", label: "Green Slaad — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|green%20slaad/bonus/shape-shift", label: "Green Slaad — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Small or Medium Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|green%20slaad/spellcasting/spellcasting", label: "Green Slaad — Spellcasting", spells: [{ name: "detect magic" }, { name: "detect thoughts" }, { name: "mage hand" }, { name: "fireball" }, { name: "invisibility", guidance: "Caster only." }], dc: 14 },
   { id: "2024|xmm|monster|green%20slaad/trait/magic%20resistance", label: "Green Slaad — Magic Resistance", excluded: passive },
@@ -2363,8 +2392,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|grell", label: "Grell", excluded: owner },
   { id: "2024|xmm|monster|grell/action/beak", label: "Grell — Beak", excluded: instant },
   { id: "2024|xmm|monster|grell/action/multiattack", label: "Grell — Multiattack", excluded: linked },
-  { id: "2024|xmm|monster|grell/action/paralyzing%20tentacles", label: "Grell — Paralyzing Tentacles", save: "CON DC 11", tracks: [
-    track("Grapple", manual, "Escape DC 12. Clear on release. Check size and occupied limbs.", "grappled"),
+  { id: "2024|xmm|monster|grell/action/paralyzing%20tentacles", label: "Grell — Paralyzing Tentacles", save: "Venom only: CON DC 11", tracks: [
+    track("Grapple", manual, "Medium or smaller: grappled on the hit, no save (escape DC 12, two of ten tentacles). Then apply Venom on a failed save.", "grappled"),
     retry(dependent(track("Venom", minutes(1), "Paralysis depends on poison.", "poisoned", "paralyzed")), "con", 11),
   ] },
   { id: "2024|xmm|monster|grell/trait/abduct", label: "Grell — Abduct", excluded: passive },
@@ -2404,18 +2433,18 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|guardian%20naga/spellcasting/spellcasting", label: "Guardian Naga — Spellcasting", spells: [{ name: "thaumaturgy" }, { name: "clairvoyance" }, { name: "cure wounds", level: 6 }, { name: "flame strike", level: 6 }, { name: "geas" }, { name: "true seeing" }], dc: 16 },
   { id: "2024|xmm|monster|guardian%20naga/trait/celestial%20restoration", label: "Guardian Naga — Celestial Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Roll 1d6 days. Returns with all HP unless Dispel Evil and Good is cast on its remains."),
   ] },
   { id: "2024|xmm|monster|gulthias%20blight", label: "Gulthias Blight", excluded: owner },
   { id: "2024|xmm|monster|gulthias%20blight/action/life-draining%20root", label: "Gulthias Blight — Life-Draining Root", save: "CON DC 20", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 17. Clear on release. Check damage at victim turn start.", "grappled", "restrained")),
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    dependent(track("Grapple", manual, "Escape DC 17, one of six roots. 14 (4d6) Necrotic at the start of each of its turns; maximum HP falls by that damage and the blight regains as much.", "grappled", "restrained")),
+    maximumHP("Necrotic", " The blight regains that many HP."),
   ] },
   { id: "2024|xmm|monster|gulthias%20blight/action/multiattack", label: "Gulthias Blight — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|gulthias%20blight/action/slam", label: "Gulthias Blight — Slam", excluded: instant },
   { id: "2024|xmm|monster|gulthias%20blight/action/thorn%20volley", label: "Gulthias Blight — Thorn Volley", excluded: instant },
   { id: "2024|xmm|monster|gulthias%20blight/trait/blight%20seeds", label: "Gulthias Blight — Blight Seeds", tracks: [
-    track("Seeds", minutes(1440), "Roll each surviving seed’s blight type at expiry."),
+    track("Seeds", minutes(1440), "Each surviving seed becomes a creature under the blight’s control at expiry. Roll 1d8 for each."),
   ] },
   { id: "2024|xmm|monster|half-dragon", label: "Half-Dragon", excluded: owner },
   { id: "2024|xmm|monster|half-dragon/action/claw", label: "Half-Dragon — Claw", excluded: instant },
@@ -2427,7 +2456,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|harpy/action/claw", label: "Harpy — Claw", excluded: instant },
   { id: "2024|xmm|monster|harpy/action/luring%20song", label: "Harpy — Luring Song", save: "WIS DC 11", tracks: [
     concentrating(track("Song", manual, "Track on harpy while singing. Remove linked charms at concentration loss.")),
-    retry(untilConcentrationEnds(dependent(track("Lured", manual, "Approach singer. Also repeat before hazards or on damage from others. Clear with song and track immunity on success.", "charmed", "incapacitated"))), "wis", 11),
+    retry(untilConcentrationEnds(dependent(track("Lured", manual, "Moves straight to within 5 feet, ignoring Opportunity Attacks. Repeats the save before damaging terrain and on damage from others. Ignores other harpies’ songs. Clear with song and track immunity on success.", "charmed", "incapacitated"))), "wis", 11),
     track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|haunting%20revenant", label: "Haunting Revenant", excluded: owner },
@@ -2438,7 +2467,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|haunting%20revenant/action/object%20slam", label: "Haunting Revenant — Object Slam", excluded: instant },
   { id: "2024|xmm|monster|haunting%20revenant/trait/haunted%20zone", label: "Haunting Revenant — Haunted Zone", excluded: passive },
   { id: "2024|xmm|monster|haunting%20revenant/trait/undead%20restoration", label: "Haunting Revenant — Undead Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Revives in 24 hours with all HP in another Gargantuan object or structure on the plane, unless Dispel Evil and Good is cast on its remains.", minutes(1440)),
   ] },
   { id: "2024|xmm|monster|hawk", label: "Hawk", excluded: owner },
   { id: "2024|xmm|monster|hawk/action/talons", label: "Hawk — Talons", excluded: instant },
@@ -2508,7 +2537,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Burning object", manual, "Mark unattended flammable object until extinguished."),
   ] },
   { id: "2024|xmm|monster|horned%20devil/action/infernal%20tail", label: "Horned Devil — Infernal Tail", save: "DEX DC 17", tracks: [
-    track("Infernal wound", minutes(1), "Lose HP at turn start. End with magical healing or DC 17 Medicine action."),
+    track("Infernal wound", minutes(1), "Skip a creature already wounded. Lose 10 (3d6) HP at the start of each of its turns. A spell that restores HP, or a DC 17 Wisdom (Medicine) action by it or a creature within 5 feet, closes it."),
   ] },
   { id: "2024|xmm|monster|horned%20devil/action/multiattack", label: "Horned Devil — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|horned%20devil/action/searing%20fork", label: "Horned Devil — Searing Fork", excluded: instant },
@@ -2522,7 +2551,8 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|hydra/action/multiattack", label: "Hydra — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|hydra/trait/hold%20breath", label: "Hydra — Hold Breath", excluded: passive },
   { id: "2024|xmm|monster|hydra/trait/multiple%20heads", label: "Hydra — Multiple Heads", tracks: [
-    track("Lost heads", manual, "Count severed heads. Resolve regrowth and healing at turn end unless burned. Clear after check."),
+    track("Lost heads", manual, "Starts with five heads. One dies each turn it takes 25+ damage; it dies with none left. At the end of its turn it grows two per head lost since its last turn and regains 20 HP, unless it took Fire damage since then."),
+    track("Burned", sourceEnd, "Fire damage since its last turn: no new heads at the end of this turn."),
   ] },
   { id: "2024|xmm|monster|hydra/trait/reactive%20heads", label: "Hydra — Reactive Heads", excluded: passive },
   { id: "2024|xmm|monster|hyena", label: "Hyena", excluded: owner },
@@ -2544,7 +2574,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|ice%20mephit/trait/death%20burst", label: "Ice Mephit — Death Burst", excluded: passive },
   { id: "2024|xmm|monster|imp", label: "Imp", excluded: owner },
   { id: "2024|xmm|monster|imp/action/shape-shift", label: "Imp — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Rat (Speed 20), raven (Speed 20, Fly 60) or spider (Speed 20, Climb 20). Only Speed changes."),
   ] },
   { id: "2024|xmm|monster|imp/action/sting", label: "Imp — Sting", excluded: instant },
   { id: "2024|xmm|monster|imp/spellcasting/invisibility", label: "Imp — Invisibility", spells: [{ name: "invisibility", guidance: "Caster only." }] },
@@ -2552,7 +2582,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|incubus", label: "Incubus", excluded: owner },
   { id: "2024|xmm|monster|incubus/action/multiattack", label: "Incubus — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|incubus/action/restless%20touch", label: "Incubus — Restless Touch", tracks: [
-    track("Curse", minutes(1440), "No short rest benefit. End on incubus death."),
+    dies(track("Curse", minutes(1440), "No benefit from finishing Short Rests.")),
   ] },
   { id: "2024|xmm|monster|incubus/bonus/nightmare%20%7B%40recharge%7D", label: "Incubus — Nightmare", save: "WIS DC 15", tracks: [
     track("Nightmare", minutes(60), "Only at 20 HP or less. Clear on damage or waking action. Otherwise resolve damage only.", "unconscious"),
@@ -2568,14 +2598,14 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|intellect%20devourer/action/multiattack", label: "Intellect Devourer — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|intellect%20devourer/action/steal%20body", label: "Intellect Devourer — Steal Body", save: "INT DC 12", tracks: [
-    track("Host", manual, "Use possessed body and cover until exit or host death. Check brain restoration."),
+    track("Host", manual, "Total Cover from outside the host. Uses the host’s statistics and knowledge but keeps its own Intelligence, Wisdom, Charisma, Deep Speech, telepathy and Detect Intelligence. Forced out if the host body dies or Wish restores the brain. Leaves by spending 5 feet, to the nearest space within 5 feet."),
     track("Vacated", sourceEnd, "After departure restore brain by expiry or body dies."),
   ] },
   { id: "2024|xmm|monster|intellect%20devourer/trait/detect%20intelligence", label: "Intellect Devourer — Detect Intelligence", excluded: passive },
   { id: "2024|xmm|monster|invisible%20stalker", label: "Invisible Stalker", excluded: owner },
   { id: "2024|xmm|monster|invisible%20stalker/action/multiattack", label: "Invisible Stalker — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|invisible%20stalker/action/vortex", label: "Invisible Stalker — Vortex", save: "CON DC 14", tracks: [
-    track("Grapple", manual, "Escape DC 13. Clear on release. Prevent verbal casting.", "grappled"),
+    track("Grapple", manual, "Escape DC 13. No Verbal spells. 7 (2d6) Thunder at the start of each stalker turn.", "grappled"),
   ] },
   { id: "2024|xmm|monster|invisible%20stalker/action/wind%20swipe", label: "Invisible Stalker — Wind Swipe", excluded: instant },
   { id: "2024|xmm|monster|invisible%20stalker/trait/air%20form", label: "Invisible Stalker — Air Form", excluded: passive },
@@ -2595,11 +2625,11 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|jackalwere/action/rend%20(jackal%20or%20hybrid%20form%20only)", label: "Jackalwere — Rend (Jackal or Hybrid Form Only)", excluded: instant },
   { id: "2024|xmm|monster|jackalwere/action/slam%20(human%20or%20hybrid%20form%20only)", label: "Jackalwere — Slam (Human or Hybrid Form Only)", excluded: instant },
   { id: "2024|xmm|monster|jackalwere/action/sleep%20gaze%20%7B%40recharge%205%7D", label: "Jackalwere — Sleep Gaze", save: "WIS DC 10", tracks: [
-    track("Unconscious", minutes(10), "Wake on damage or waking action.", "unconscious"),
+    track("Unconscious", minutes(10), "Constructs and Undead succeed automatically. Wake on damage or waking action.", "unconscious"),
     track("Success immunity", minutes(1440), "On success track immunity to this source’s ability separately."),
   ] },
   { id: "2024|xmm|monster|jackalwere/bonus/shape-shift", label: "Jackalwere — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium human or jackal hybrid; its true form is a Small jackal. Only size changes."),
   ] },
   { id: "2024|xmm|monster|jackalwere/trait/pack%20tactics", label: "Jackalwere — Pack Tactics", excluded: passive },
   { id: "2024|xmm|monster|juvenile%20shadow%20dragon", label: "Juvenile Shadow Dragon", excluded: owner },
@@ -2608,7 +2638,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|juvenile%20shadow%20dragon/action/shadow%20breath%20%7B%40recharge%205%7D", label: "Juvenile Shadow Dragon — Shadow Breath", save: "DEX DC 13", tracks: [
     track("Shadow", manual, "On lethal hit against Humanoid track controlled Shadow after dragon until destroyed."),
   ] },
-  { id: "2024|xmm|monster|juvenile%20shadow%20dragon/bonus/shadow%20stealth", label: "Juvenile Shadow Dragon — Shadow Stealth", excluded: instant },
+  { id: "2024|xmm|monster|juvenile%20shadow%20dragon/bonus/shadow%20stealth", label: "Juvenile Shadow Dragon — Shadow Stealth", excluded: hide },
   { id: "2024|xmm|monster|juvenile%20shadow%20dragon/trait/living%20shadow", label: "Juvenile Shadow Dragon — Living Shadow", excluded: passive },
   { id: "2024|xmm|monster|juvenile%20shadow%20dragon/trait/sunlight%20sensitivity", label: "Juvenile Shadow Dragon — Sunlight Sensitivity", excluded: passive },
   { id: "2024|xmm|monster|kenku", label: "Kenku", excluded: owner },
@@ -2634,7 +2664,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|kraken/action/lightning%20strike", label: "Kraken — Lightning Strike", excluded: instant },
   { id: "2024|xmm|monster|kraken/action/multiattack", label: "Kraken — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|kraken/action/swallow", label: "Kraken — Swallow", save: "DEX DC 25", tracks: [
-    swallow("Kraken", "Large or smaller only. 24 acid at each victim’s turn start.", 50, 25, 10, 15),
+    swallow("Kraken", "Large or smaller only. Up to four swallowed. 24 acid at each victim’s turn start.", 50, 25, 10, 15),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|kraken/action/tentacle", label: "Kraken — Tentacle", tracks: [
@@ -2666,17 +2696,17 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|kuo-toa%20whip", label: "Kuo-toa Whip", excluded: owner },
   { id: "2024|xmm|monster|kuo-toa%20whip/action/conjure%20slimy%20glob", label: "Kuo-toa Whip — Conjure Slimy Glob", excluded: instant },
   { id: "2024|xmm|monster|kuo-toa%20whip/action/pincer%20staff", label: "Kuo-toa Whip — Pincer Staff", tracks: [
-    track("Grapple", manual, "Escape DC 12. Clear on release. Check size and occupied limbs.", "grappled"),
+    track("Grapple", manual, "Escape DC 12. The kuo-toa cannot make Pincer Staff attacks until the grapple ends.", "grappled"),
   ] },
   { id: "2024|xmm|monster|kuo-toa%20whip/spellcasting/shield%20of%20faith%20(2%2Fday)", label: "Kuo-toa Whip — Shield of Faith (2/Day)", spells: [{ name: "shield of faith" }] },
   { id: "2024|xmm|monster|kuo-toa%20whip/trait/amphibious", label: "Kuo-toa Whip — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|kuo-toa%20whip/trait/sunlight%20sensitivity", label: "Kuo-toa Whip — Sunlight Sensitivity", excluded: passive },
   { id: "2024|xmm|monster|kuo-toa/action/spear", label: "Kuo-toa — Spear", excluded: instant },
   { id: "2024|xmm|monster|kuo-toa/action/sticky%20net%20(1%2Fday)", label: "Kuo-toa — Sticky Net (1/Day)", save: "DEX DC 10", tracks: [
-    track("Restrained", manual, "Clear on net destruction.", "restrained"),
+    track("Restrained", manual, "The target or a creature within 5 feet destroys the net with a DC 10 Strength (Athletics) action. Attacks destroy it too (AC 10, HP 5; immune to Bludgeoning, Poison and Psychic). Clear then.", "restrained"),
   ] },
   { id: "2024|xmm|monster|kuo-toa/reaction/sticky%20shield", label: "Kuo-toa — Sticky Shield", save: "STR DC 11", tracks: [
-    track("Weapon stuck", manual, "Mark the weapon until freed from the shield."),
+    track("Weapon stuck", manual, "The weapon can't be used while stuck. Its wielder, even after letting go, can free it with a DC 11 Strength (Athletics) action."),
     outlives(track("Holding on", manual, "Only if wielder keeps weapon. Escape DC 11 or free weapon with DC 11 Athletics action.", "grappled")),
   ] },
   { id: "2024|xmm|monster|kuo-toa/trait/amphibious", label: "Kuo-toa — Amphibious", excluded: passive },
@@ -2697,13 +2727,13 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|lamia/action/multiattack", label: "Lamia — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|lamia/bonus/leap", label: "Lamia — Leap", excluded: instant },
-  { id: "2024|xmm|monster|lamia/spellcasting/spellcasting", label: "Lamia — Spellcasting", spells: [{ name: "disguise self" }, { name: "minor illusion" }, { name: "geas" }, { name: "major image" }, { name: "scrying" }], dc: 13 },
+  { id: "2024|xmm|monster|lamia/spellcasting/spellcasting", label: "Lamia — Spellcasting", spells: [{ name: "disguise self", guidance: "Can appear as a Large or Medium biped." }, { name: "minor illusion" }, { name: "geas" }, { name: "major image" }, { name: "scrying" }], dc: 13 },
   { id: "2024|xmm|monster|larva", label: "Larva", excluded: owner },
   { id: "2024|xmm|monster|larva/action/bite", label: "Larva — Bite", excluded: instant },
   { id: "2024|xmm|monster|lemure", label: "Lemure", excluded: owner },
   { id: "2024|xmm|monster|lemure/action/vile%20slime", label: "Lemure — Vile Slime", excluded: instant },
   { id: "2024|xmm|monster|lemure/trait/hellish%20restoration", label: "Lemure — Hellish Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Only if it dies in the Nine Hells: revives with all HP in 1d10 days unless its killer was under Bless or its remains get Holy Water."),
   ] },
   { id: "2024|xmm|monster|lich", label: "Lich", excluded: owner },
   { id: "2024|xmm|monster|lich/action/eldritch%20burst", label: "Lich — Eldritch Burst", excluded: instant },
@@ -2722,7 +2752,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|lich/spellcasting/spellcasting", label: "Lich — Spellcasting", spells: [{ name: "detect magic" }, { name: "detect thoughts" }, { name: "dispel magic" }, { name: "fireball", level: 5 }, { name: "invisibility" }, { name: "lightning bolt", level: 5 }, { name: "mage hand" }, { name: "prestidigitation" }, { name: "animate dead" }, { name: "dimension door" }, { name: "plane shift" }, { name: "chain lightning" }, { name: "finger of death" }, { name: "power word kill" }, { name: "scrying" }], dc: 20 },
   { id: "2024|xmm|monster|lich/trait/legendary%20resistance%20(4%2Fday%2C%20or%205%2Fday%20in%20lair)", label: "Lich — Legendary Resistance (4/Day, or 5/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|lich/trait/spirit%20jar", label: "Lich — Spirit Jar", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("With a spirit jar: reforms in 1d10 days with all HP in a free space in its lair."),
   ] },
   { id: "2024|xmm|monster|lion", label: "Lion", excluded: owner },
   { id: "2024|xmm|monster|lion/action/multiattack", label: "Lion — Multiattack", excluded: linked },
@@ -2769,7 +2799,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Burning", manual, "Apply burning damage until extinguished. Check eligible objects separately."),
   ] },
   { id: "2024|xmm|monster|magmin/bonus/ignited%20illumination", label: "Magmin — Ignited Illumination", tracks: [
-    track("Ablaze", manual, "Track light until extinguished."),
+    track("Ablaze", manual, "Bright Light 10 feet and Dim Light 10 more until extinguished."),
   ] },
   { id: "2024|xmm|monster|magmin/trait/death%20burst", label: "Magmin — Death Burst", excluded: passive },
   { id: "2024|xmm|monster|mammoth", label: "Mammoth", excluded: owner },
@@ -2781,7 +2811,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|manes", label: "Manes", excluded: owner },
   { id: "2024|xmm|monster|manes%20vaporspawn", label: "Manes Vaporspawn", excluded: owner },
   { id: "2024|xmm|monster|manes%20vaporspawn/action/claw", label: "Manes Vaporspawn — Claw", excluded: instant },
-  { id: "2024|xmm|monster|manes%20vaporspawn/bonus/shadow%20stealth", label: "Manes Vaporspawn — Shadow Stealth", excluded: instant },
+  { id: "2024|xmm|monster|manes%20vaporspawn/bonus/shadow%20stealth", label: "Manes Vaporspawn — Shadow Stealth", excluded: hide },
   { id: "2024|xmm|monster|manes%20vaporspawn/trait/contortionist", label: "Manes Vaporspawn — Contortionist", excluded: passive },
   { id: "2024|xmm|monster|manes%20vaporspawn/trait/sickening%20vapors", label: "Manes Vaporspawn — Sickening Vapors", save: "CON DC 12", tracks: [
     track("Vapors", targetEnd, "Apply on a failed Constitution save.", "incapacitated"),
@@ -2802,7 +2832,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|marid/spellcasting/spellcasting", label: "Marid — Spellcasting", spells: [{ name: "create or destroy water" }, { name: "detect evil and good" }, { name: "detect magic" }, { name: "purify food and drink" }, { name: "control water" }, { name: "gaseous form" }, { name: "invisibility" }, { name: "plane shift" }, { name: "tongues" }], dc: 16 },
   { id: "2024|xmm|monster|marid/trait/amphibious", label: "Marid — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|marid/trait/elemental%20restoration", label: "Marid — Elemental Restoration", tracks: [
-    track("Return", manual, "Record return time after death. Check prevention clauses and destination before restoring the monster."),
+    returns("Only if it dies outside the Plane of Water: new body there in 1d4 days with all HP."),
   ] },
   { id: "2024|xmm|monster|marid/trait/wishes", label: "Marid — Wishes", spells: [{ name: "wish", guidance: "Only for a non-genie petitioner. Ignore strain. After three wishes wait a year." }], dc: 16 },
   { id: "2024|xmm|monster|marilith", label: "Marilith", excluded: owner },
@@ -2866,7 +2896,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Grapple", manual, "Escape DC 13. Clear on release. Disadvantage on escape.", "grappled"),
   ] },
   { id: "2024|xmm|monster|mimic/bonus/shape-shift", label: "Mimic — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("A Medium or Small object. Statistics do not change."),
   ] },
   { id: "2024|xmm|monster|mimic/trait/adhesive%20(object%20form%20only)", label: "Mimic — Adhesive (Object Form Only)", tracks: [
     track("Adhesion", manual, "Escape DC 13 with disadvantage. Clear on release.", "grappled"),
@@ -2944,12 +2974,12 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|mummy%20lord/action/multiattack", label: "Mummy Lord — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|mummy%20lord/action/rotting%20fist", label: "Mummy Lord — Rotting Fist", tracks: [
-    track("Rot", manual, "Block healing and check maximum HP loss daily until cured. Check dust on death."),
+    track("Rot", manual, "No HP regain and no benefit from a Long Rest. Maximum HP falls 10 (3d6) every 24 hours. Dies and turns to dust if this attack reduces it to 0 HP."),
   ] },
   { id: "2024|xmm|monster|mummy%20lord/legendary/glare", label: "Mummy Lord — Glare", tracks: [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
-  { id: "2024|xmm|monster|mummy%20lord/legendary/necrotic%20strike", label: "Mummy Lord — Necrotic Strike", excluded: instant },
+  { id: "2024|xmm|monster|mummy%20lord/legendary/necrotic%20strike", label: "Mummy Lord — Necrotic Strike", excluded: linked },
   { id: "2024|xmm|monster|mummy%20lord/reaction/whirlwind%20of%20sand", label: "Mummy Lord — Whirlwind of Sand", tracks: [
     track("Blinded", sourceEnd, "Apply to the affected creature.", "blinded"),
   ] },
@@ -2960,7 +2990,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|mummy%20lord/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Mummy Lord — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|mummy%20lord/trait/magic%20resistance", label: "Mummy Lord — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|mummy%20lord/trait/undead%20restoration", label: "Mummy Lord — Undead Restoration", tracks: [
-    track("Return", manual, "Record return time after death. Check prevention clauses and destination before restoring the monster."),
+    returns("If its heart is intact (AC 17, HP 10, only Fire harms it): new body in 24 hours with all HP in its lair.", minutes(1440)),
   ] },
   { id: "2024|xmm|monster|mummy/action/dreadful%20glare", label: "Mummy — Dreadful Glare", save: "WIS DC 11", tracks: [
     track("Frightened", sourceEnd, "Apply to the affected creature.", "frightened"),
@@ -2968,44 +2998,44 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|mummy/action/multiattack", label: "Mummy — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|mummy/action/rotting%20fist", label: "Mummy — Rotting Fist", tracks: [
-    track("Rot", manual, "Block healing and check maximum HP loss daily until cured. Check dust on death."),
+    track("Rot", manual, "No HP regain, and a Long Rest does not restore maximum HP. Maximum HP falls 10 (3d6) every 24 hours. Dies and turns to dust if this attack reduces it to 0 HP."),
   ] },
   { id: "2024|xmm|monster|myconid%20adult", label: "Myconid Adult", excluded: owner },
   { id: "2024|xmm|monster|myconid%20adult/action/pacifying%20spores%20(1%2Fday)", label: "Myconid Adult — Pacifying Spores (1/Day)", save: "CON DC 11", tracks: [
     retry(track("Stunned", minutes(1), "Apply to the affected creature.", "stunned"), "con", 11),
   ] },
   { id: "2024|xmm|monster|myconid%20adult/action/rapport%20spores", label: "Myconid Adult — Rapport Spores", tracks: [
-    track("Rapport", minutes(60), "Grant nearby eligible creatures short-range telepathy."),
+    track("Rapport", minutes(60), "Creatures with INT 2 or higher, not Constructs, Elementals or Undead, gain 30-foot telepathy."),
   ] },
   { id: "2024|xmm|monster|myconid%20adult/action/slam", label: "Myconid Adult — Slam", excluded: instant },
   { id: "2024|xmm|monster|myconid%20adult/trait/sun%20sickness", label: "Myconid Adult — Sun Sickness", tracks: [
-    track("Sun exposure", minutes(60), "Track direct sunlight on the myconid. Check death if exposure exceeds an hour."),
+    track("Sun exposure", minutes(60), "Disadvantage on D20 Tests in sunlight. Dies after more than 1 hour in it."),
   ] },
   { id: "2024|xmm|monster|myconid%20sovereign", label: "Myconid Sovereign", excluded: owner },
   { id: "2024|xmm|monster|myconid%20sovereign/action/animating%20spores%20(3%2Fday)", label: "Myconid Sovereign — Animating Spores (3/Day)", tracks: [
-    track("Incubation", minutes(1440), "Raise eligible corpse at expiry."),
-    track("Servant", manual, "Roll 1d4 + 1 weeks after rising. End on destruction."),
+    track("Incubation", minutes(1440), "Medium or Small corpse, not a Construct or Undead. It rises as a Spore Servant at expiry and cannot be animated this way again."),
+    track("Servant", manual, "Roll 1d4 + 1 weeks after rising. End on destruction. The corpse cannot be animated this way again."),
   ] },
   { id: "2024|xmm|monster|myconid%20sovereign/action/multiattack", label: "Myconid Sovereign — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|myconid%20sovereign/action/pacifying%20spores", label: "Myconid Sovereign — Pacifying Spores", save: "CON DC 12", tracks: [
     retry(track("Stunned", minutes(1), "Apply to the affected creature.", "stunned"), "con", 12),
   ] },
   { id: "2024|xmm|monster|myconid%20sovereign/action/rapport%20spores", label: "Myconid Sovereign — Rapport Spores", tracks: [
-    track("Rapport", minutes(60), "Grant nearby eligible creatures short-range telepathy."),
+    track("Rapport", minutes(60), "Creatures with INT 2 or higher, not Constructs, Elementals or Undead, gain 30-foot telepathy."),
   ] },
   { id: "2024|xmm|monster|myconid%20sovereign/action/slam", label: "Myconid Sovereign — Slam", excluded: instant },
   { id: "2024|xmm|monster|myconid%20sovereign/trait/sun%20sickness", label: "Myconid Sovereign — Sun Sickness", tracks: [
-    track("Sun exposure", minutes(60), "Track direct sunlight on the myconid. Check death if exposure exceeds an hour."),
+    track("Sun exposure", minutes(60), "Disadvantage on D20 Tests in sunlight. Dies after more than 1 hour in it."),
   ] },
   { id: "2024|xmm|monster|myconid%20spore%20servant", label: "Myconid Spore Servant", excluded: owner },
   { id: "2024|xmm|monster|myconid%20spore%20servant/action/slam", label: "Myconid Spore Servant — Slam", excluded: instant },
   { id: "2024|xmm|monster|myconid%20sprout", label: "Myconid Sprout", excluded: owner },
   { id: "2024|xmm|monster|myconid%20sprout/action/rapport%20spores", label: "Myconid Sprout — Rapport Spores", tracks: [
-    track("Rapport", minutes(60), "Grant nearby eligible creatures short-range telepathy."),
+    track("Rapport", minutes(60), "Creatures with INT 2 or higher, not Constructs, Elementals or Undead, gain 30-foot telepathy."),
   ] },
   { id: "2024|xmm|monster|myconid%20sprout/action/slam", label: "Myconid Sprout — Slam", excluded: instant },
   { id: "2024|xmm|monster|myconid%20sprout/trait/sun%20sickness", label: "Myconid Sprout — Sun Sickness", tracks: [
-    track("Sun exposure", minutes(60), "Track direct sunlight on the myconid. Check death if exposure exceeds an hour."),
+    track("Sun exposure", minutes(60), "Disadvantage on D20 Tests in sunlight. Dies after more than 1 hour in it."),
   ] },
   { id: "2024|xmm|monster|nalfeshnee", label: "Nalfeshnee", excluded: owner },
   { id: "2024|xmm|monster|nalfeshnee/action/multiattack", label: "Nalfeshnee — Multiattack", excluded: linked },
@@ -3025,11 +3055,11 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|night%20hag/action/claw", label: "Night Hag — Claw", excluded: instant },
   { id: "2024|xmm|monster|night%20hag/action/multiattack", label: "Night Hag — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|night%20hag/bonus/shape-shift", label: "Night Hag — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Small or Medium Humanoid. Only size changes."),
   ] },
   { id: "2024|xmm|monster|night%20hag/spellcasting/coven%20magic", label: "Night Hag — Coven Magic", spells: covenMagic, dc: 14 },
   { id: "2024|xmm|monster|night%20hag/spellcasting/nightmare%20haunting%20(1%2Fday%3B%20requires%20soul%20bag)", label: "Night Hag — Nightmare Haunting (1/Day; Requires Soul Bag)", tracks: [
-    track("Nightmare injury", manual, "After dream damage reduce the sleeper’s maximum HP. On death track the trapped soul until released."),
+    track("Nightmare injury", manual, "Reduce the sleeper’s maximum HP by the Dream damage taken. Only if Dream kills the target, its soul is trapped in the soul bag and it can’t be raised until released. The bag (AC 15, HP 20, Resistance to all damage) releases every soul when reduced to 0 HP."),
   ], spells: [{ name: "dream", guidance: "Hag alone is messenger. Check sight across planes, Magic Circle and Protection from Evil and Good before applying." }], dc: 14 },
   { id: "2024|xmm|monster|night%20hag/spellcasting/spellcasting", label: "Night Hag — Spellcasting", spells: [{ name: "detect magic" }, { name: "etherealness" }, { name: "magic missile", level: 4 }, { name: "phantasmal killer" }, { name: "plane shift", guidance: "Caster only." }], dc: 14 },
   { id: "2024|xmm|monster|night%20hag/trait/magic%20resistance", label: "Night Hag — Magic Resistance", excluded: passive },
@@ -3068,13 +3098,13 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|nycaloth/trait/magic%20resistance", label: "Nycaloth — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|ochre%20jelly", label: "Ochre Jelly", excluded: owner },
   { id: "2024|xmm|monster|ochre%20jelly/action/pseudopod", label: "Ochre Jelly — Pseudopod", excluded: instant },
-  { id: "2024|xmm|monster|ochre%20jelly/reaction/split", label: "Ochre Jelly — Split", excluded: instant },
+  { id: "2024|xmm|monster|ochre%20jelly/reaction/split", label: "Ochre Jelly — Split", excluded: split },
   { id: "2024|xmm|monster|ochre%20jelly/trait/amorphous", label: "Ochre Jelly — Amorphous", excluded: passive },
   { id: "2024|xmm|monster|ochre%20jelly/trait/spider%20climb", label: "Ochre Jelly — Spider Climb", excluded: passive },
   { id: "2024|xmm|monster|octopus", label: "Octopus", excluded: owner },
   { id: "2024|xmm|monster|octopus/action/tentacles", label: "Octopus — Tentacles", excluded: instant },
   { id: "2024|xmm|monster|octopus/reaction/ink%20cloud%20(1%2Fday)", label: "Octopus — Ink Cloud (1/Day)", tracks: [
-    track("Ink", minutes(1), "Mark heavily obscured cube until dispersed."),
+    track("Ink", minutes(1), "Heavily obscured 5-foot Cube until dispersed."),
   ] },
   { id: "2024|xmm|monster|octopus/trait/compression", label: "Octopus — Compression", excluded: passive },
   { id: "2024|xmm|monster|octopus/trait/water%20breathing", label: "Octopus — Water Breathing", excluded: passive },
@@ -3094,14 +3124,14 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Frightened", sourceStart, "Apply to the affected creature.", "frightened"),
   ] },
   { id: "2024|xmm|monster|oni/action/shape-shift", label: "Oni — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Small or Medium Humanoid, or Large Giant. Only size changes."),
   ] },
   { id: "2024|xmm|monster|oni/spellcasting/invisibility", label: "Oni — Invisibility", spells: [{ name: "invisibility", guidance: "Caster only." }], dc: 13 },
   { id: "2024|xmm|monster|oni/spellcasting/spellcasting", label: "Oni — Spellcasting", spells: [{ name: "charm person", level: 2 }, { name: "darkness" }, { name: "gaseous form" }, { name: "sleep" }], dc: 13 },
   { id: "2024|xmm|monster|oni/trait/regeneration", label: "Oni — Regeneration", excluded: passive },
   { id: "2024|xmm|monster|otyugh", label: "Otyugh", excluded: owner },
-  { id: "2024|xmm|monster|otyugh/action/bite", label: "Otyugh — Bite", save: "CON DC 15", tracks: [
-    track("Poisoned", manual, "Repeat DC 15 Constitution after long rests. Track maximum loss on failure until cured.", "poisoned"),
+  { id: "2024|xmm|monster|otyugh/action/bite", label: "Otyugh — Bite", save: "After each Long Rest: CON DC 15", tracks: [
+    track("Poisoned", manual, "Poisoned on the hit with no save. Success after a Long Rest ends it; each failure lowers maximum HP by 5 (1d10) until Poisoned ends.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|otyugh/action/multiattack", label: "Otyugh — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|otyugh/action/tentacle", label: "Otyugh — Tentacle", tracks: [
@@ -3118,7 +3148,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|owlbear/action/rend", label: "Owlbear — Rend", excluded: instant },
   { id: "2024|xmm|monster|panther", label: "Panther", excluded: owner },
   { id: "2024|xmm|monster|panther/action/rend", label: "Panther — Rend", excluded: instant },
-  { id: "2024|xmm|monster|panther/bonus/nimble%20escape", label: "Panther — Nimble Escape", excluded: instant },
+  { id: "2024|xmm|monster|panther/bonus/nimble%20escape", label: "Panther — Nimble Escape", excluded: hide },
   { id: "2024|xmm|monster|pegasus", label: "Pegasus", excluded: owner },
   { id: "2024|xmm|monster|pegasus/action/hooves", label: "Pegasus — Hooves", excluded: instant },
   { id: "2024|xmm|monster|performer", label: "Performer", excluded: owner },
@@ -3177,7 +3207,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", sourceStart, "Apply to the affected creature.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|pirate%20admiral/bonus/rally%20(1%2Fday)", label: "Pirate Admiral — Rally (1/Day)", tracks: [
-    track("Rally", sourceStart, "Advantage on attacks and saves for selected allies."),
+    track("Rally", sourceStart, "Up to three other creatures it sees within 30 feet have Advantage on attack rolls and saving throws."),
   ] },
   { id: "2024|xmm|monster|pirate%20admiral/reaction/defensive%20stance", label: "Pirate Admiral — Defensive Stance", tracks: [
     track("Stance", sourceStart, "Add four AC against melee attacks."),
@@ -3191,7 +3221,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|pirate%20captain/bonus/captain's%20charm", label: "Pirate Captain — Captain's Charm", save: "WIS DC 14", tracks: [
     track("Charm", sourceStart, "Apply to failed Wisdom save.", "charmed"),
   ] },
-  { id: "2024|xmm|monster|pirate%20captain/reaction/riposte", label: "Pirate Captain — Riposte", excluded: instant },
+  { id: "2024|xmm|monster|pirate%20captain/reaction/riposte", label: "Pirate Captain — Riposte", excluded: linked },
   { id: "2024|xmm|monster|pirate/action/dagger", label: "Pirate — Dagger", excluded: instant },
   { id: "2024|xmm|monster|pirate/action/enthralling%20panache", label: "Pirate — Enthralling Panache", save: "WIS DC 12", tracks: [
     track("Charmed", sourceStart, "Apply to the affected creature.", "charmed"),
@@ -3199,7 +3229,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|pirate/action/multiattack", label: "Pirate — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|pit%20fiend", label: "Pit Fiend", excluded: owner },
   { id: "2024|xmm|monster|pit%20fiend/action/bite", label: "Pit Fiend — Bite", save: "CON DC 21", tracks: [
-    retry(track("Poisoned", minutes(1), "Block healing and damage at turn start.", "poisoned"), "con", 21),
+    retry(track("Poisoned", minutes(1), "No HP regain. 21 (6d6) Poison at the start of each of its turns.", "poisoned"), "con", 21),
   ] },
   { id: "2024|xmm|monster|pit%20fiend/action/devilish%20claw", label: "Pit Fiend — Devilish Claw", excluded: instant },
   { id: "2024|xmm|monster|pit%20fiend/action/fiery%20mace", label: "Pit Fiend — Fiery Mace", excluded: instant },
@@ -3297,7 +3327,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|purple%20worm/action/multiattack", label: "Purple Worm — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|purple%20worm/action/tail%20stinger", label: "Purple Worm — Tail Stinger", excluded: instant },
   { id: "2024|xmm|monster|purple%20worm/bonus/swallow", label: "Purple Worm — Swallow", save: "STR DC 19", tracks: [
-    swallow("Purple Worm", "17 acid at each worm turn start.", 30, 21, 5, 20),
+    swallow("Purple Worm", "Up to three swallowed. 17 acid at each worm turn start.", 30, 21, 5, 20),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|purple%20worm/trait/tunneler", label: "Purple Worm — Tunneler", excluded: passive },
@@ -3319,7 +3349,7 @@ export const monsterDecisions: MonsterDecision[] = [
     retry(track("Frightened", minutes(1), "Apply to the affected creature.", "frightened"), "wis", 10),
   ] },
   { id: "2024|xmm|monster|quasit/action/shape-shift", label: "Quasit — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Bat (Speed 10, Fly 40), centipede (Speed 40, Climb 40) or toad (Speed 40, Swim 40). Only Speed changes."),
   ] },
   { id: "2024|xmm|monster|quasit/spellcasting/invisibility", label: "Quasit — Invisibility", spells: [{ name: "invisibility", guidance: "Caster only." }] },
   { id: "2024|xmm|monster|quasit/trait/magic%20resistance", label: "Quasit — Magic Resistance", excluded: passive },
@@ -3352,7 +3382,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|red%20dragon%20wyrmling/action/rend", label: "Red Dragon Wyrmling — Rend", excluded: instant },
   { id: "2024|xmm|monster|red%20slaad", label: "Red Slaad", excluded: owner },
   { id: "2024|xmm|monster|red%20slaad/action/injecting%20claw", label: "Red Slaad — Injecting Claw", save: "CON DC 14", tracks: [
-    track("Egg", manual, "Roll 2d4 × 10 days of gestation. Switch in final day if still cursed."),
+    track("Egg", manual, "Humanoid not already cursed by a slaad; it is unaware. Roll 2d4 × 10 days of gestation; removing the curse destroys the egg. Switch in the final day."),
     track("Final day", minutes(1440), "Half speed and disadvantage on D20 tests. Resolve lethal hatching unless cured."),
   ] },
   { id: "2024|xmm|monster|red%20slaad/action/multiattack", label: "Red Slaad — Multiattack", excluded: linked },
@@ -3367,7 +3397,7 @@ export const monsterDecisions: MonsterDecision[] = [
     dependent(track("Grapple", manual, "Escape DC 17. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
   ] },
   { id: "2024|xmm|monster|remorhaz/bonus/swallow", label: "Remorhaz — Swallow", save: "STR DC 19", tracks: [
-    swallow("Remorhaz", "10 acid and 10 fire at each Remorhaz turn start.", 30, 15, 5, 15),
+    swallow("Remorhaz", "Up to two swallowed. 10 acid and 10 fire at each Remorhaz turn start.", 30, 15, 5, 15),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|remorhaz/trait/heat%20aura", label: "Remorhaz — Heat Aura", excluded: passive },
@@ -3382,10 +3412,10 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Vow", manual, "Track location across planes until retargeted or curse lifted."),
   ] },
   { id: "2024|xmm|monster|revenant/trait/regeneration", label: "Revenant — Regeneration", tracks: [
-    track("Suppressed", sourceStart, "After qualifying damage skip the next regeneration check."),
+    track("Suppressed", sourceStart, "After Fire or Radiant damage it does not regenerate at the start of its next turn. It dies only if it starts a turn at 0 HP without regenerating."),
   ] },
   { id: "2024|xmm|monster|revenant/trait/undead%20restoration", label: "Revenant — Undead Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Revives in 24 hours with all HP in another Humanoid corpse on the plane, unless Dispel Evil and Good is cast on its corpse.", minutes(1440)),
   ] },
   { id: "2024|xmm|monster|rhinoceros", label: "Rhinoceros", excluded: owner },
   { id: "2024|xmm|monster|rhinoceros/action/gore", label: "Rhinoceros — Gore", tracks: [
@@ -3405,29 +3435,29 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|roper/action/multiattack", label: "Roper — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|roper/action/reel", label: "Roper — Reel", excluded: instant },
   { id: "2024|xmm|monster|roper/action/tentacle", label: "Roper — Tentacle", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 14. Clear on release. Check size and occupied limbs.", "grappled", "poisoned")),
+    dependent(track("Grapple", manual, "Escape DC 14, any size. Or destroy that tentacle, one of six (AC 20, HP 10, immune to Poison and Psychic).", "grappled", "poisoned")),
     track("Regrowth", sourceStart, "Release victim when tentacle destroyed. Restore tentacle on source turn."),
   ] },
   { id: "2024|xmm|monster|roper/trait/spider%20climb", label: "Roper — Spider Climb", excluded: passive },
   { id: "2024|xmm|monster|rust%20monster", label: "Rust Monster", excluded: owner },
   { id: "2024|xmm|monster|rust%20monster/action/antennae", label: "Rust Monster — Antennae", save: "DEX DC 11", tracks: [
-    track("Corrosion", manual, "Track cumulative equipment penalties until repaired or destroyed. Resolve ammunition loss immediately."),
+    track("Corrosion", manual, "Nonmagical metal armor takes -1 AC (destroyed at AC 10) or a weapon -1 attack rolls (destroyed at -5). Each failure adds up; Mending removes the penalty."),
   ] },
   { id: "2024|xmm|monster|rust%20monster/action/bite", label: "Rust Monster — Bite", excluded: instant },
   { id: "2024|xmm|monster|rust%20monster/action/destroy%20metal", label: "Rust Monster — Destroy Metal", excluded: instant },
   { id: "2024|xmm|monster|rust%20monster/action/multiattack", label: "Rust Monster — Multiattack", excluded: linked },
-  { id: "2024|xmm|monster|rust%20monster/reaction/reflexive%20antennae", label: "Rust Monster — Reflexive Antennae", excluded: instant },
+  { id: "2024|xmm|monster|rust%20monster/reaction/reflexive%20antennae", label: "Rust Monster — Reflexive Antennae", excluded: linked },
   { id: "2024|xmm|monster|rust%20monster/trait/iron%20scent", label: "Rust Monster — Iron Scent", excluded: passive },
   { id: "2024|xmm|monster|saber-toothed%20tiger", label: "Saber-Toothed Tiger", excluded: owner },
   { id: "2024|xmm|monster|saber-toothed%20tiger/action/multiattack", label: "Saber-Toothed Tiger — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|saber-toothed%20tiger/action/rend", label: "Saber-Toothed Tiger — Rend", excluded: instant },
-  { id: "2024|xmm|monster|saber-toothed%20tiger/bonus/nimble%20escape", label: "Saber-Toothed Tiger — Nimble Escape", excluded: instant },
+  { id: "2024|xmm|monster|saber-toothed%20tiger/bonus/nimble%20escape", label: "Saber-Toothed Tiger — Nimble Escape", excluded: hide },
   { id: "2024|xmm|monster|saber-toothed%20tiger/trait/running%20leap", label: "Saber-Toothed Tiger — Running Leap", excluded: passive },
   { id: "2024|xmm|monster|sahuagin%20baron", label: "Sahuagin Baron", excluded: owner },
   { id: "2024|xmm|monster|sahuagin%20baron/action/multiattack", label: "Sahuagin Baron — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|sahuagin%20baron/action/trident", label: "Sahuagin Baron — Trident", excluded: instant },
   { id: "2024|xmm|monster|sahuagin%20baron/reaction/fiendish%20blood", label: "Sahuagin Baron — Fiendish Blood", save: "CON DC 14", tracks: [
-    track("Blood curse", manual, "Until short or long rest prevent invisibility benefits, reduce speed by ten and expose to nearby fiends."),
+    track("Blood curse", manual, "Until a short or long rest: no benefit from Invisible, Speed -10 feet, and Fiends within 120 feet sense its location through obstacles."),
   ] },
   { id: "2024|xmm|monster|sahuagin%20baron/trait/blood%20frenzy", label: "Sahuagin Baron — Blood Frenzy", excluded: passive },
   { id: "2024|xmm|monster|sahuagin%20baron/trait/limited%20amphibiousness", label: "Sahuagin Baron — Limited Amphibiousness", tracks: [
@@ -3460,7 +3490,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|salamander%20inferno%20master", label: "Salamander Inferno Master", excluded: owner },
   { id: "2024|xmm|monster|salamander%20inferno%20master/action/flame%20trident", label: "Salamander Inferno Master — Flame Trident", excluded: instant },
   { id: "2024|xmm|monster|salamander%20inferno%20master/action/inferno%20blast%20%7B%40recharge%205%7D", label: "Salamander Inferno Master — Inferno Blast", save: "DEX DC 18", tracks: [
-    track("Inferno", manual, "Until extinguished use special damage at turn start and add exhaustion each time."),
+    track("Inferno", manual, "Burning: 5 (1d10) Fire at the start of each of its turns instead of normal burning damage, and 1 Exhaustion level each time. Until extinguished."),
   ] },
   { id: "2024|xmm|monster|salamander%20inferno%20master/action/multiattack", label: "Salamander Inferno Master — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|salamander%20inferno%20master/bonus/blazing%20movement", label: "Salamander Inferno Master — Blazing Movement", excluded: instant },
@@ -3526,7 +3556,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|shadow", label: "Shadow", excluded: owner },
   { id: "2024|xmm|monster|shadow%20demon", label: "Shadow Demon", excluded: owner },
   { id: "2024|xmm|monster|shadow%20demon/action/umbral%20claw", label: "Shadow Demon — Umbral Claw", excluded: instant },
-  { id: "2024|xmm|monster|shadow%20demon/bonus/shadow%20stealth", label: "Shadow Demon — Shadow Stealth", excluded: instant },
+  { id: "2024|xmm|monster|shadow%20demon/bonus/shadow%20stealth", label: "Shadow Demon — Shadow Stealth", excluded: hide },
   { id: "2024|xmm|monster|shadow%20demon/trait/demonic%20restoration", label: "Shadow Demon — Demonic Restoration", excluded: passive },
   { id: "2024|xmm|monster|shadow%20demon/trait/incorporeal%20movement", label: "Shadow Demon — Incorporeal Movement", excluded: passive },
   { id: "2024|xmm|monster|shadow%20demon/trait/light%20sensitivity", label: "Shadow Demon — Light Sensitivity", excluded: passive },
@@ -3536,7 +3566,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|shadow%20dragon/action/shadow%20breath%20%7B%40recharge%205%7D", label: "Shadow Dragon — Shadow Breath", save: "DEX DC 17", tracks: [
     track("Shadow", manual, "On lethal hit against Humanoid track controlled Shadow after dragon until destroyed."),
   ] },
-  { id: "2024|xmm|monster|shadow%20dragon/bonus/shadow%20stealth", label: "Shadow Dragon — Shadow Stealth", excluded: instant },
+  { id: "2024|xmm|monster|shadow%20dragon/bonus/shadow%20stealth", label: "Shadow Dragon — Shadow Stealth", excluded: hide },
   { id: "2024|xmm|monster|shadow%20dragon/legendary/pounce", label: "Shadow Dragon — Pounce", excluded: instant },
   { id: "2024|xmm|monster|shadow%20dragon/legendary/veil%20of%20shadow", label: "Shadow Dragon — Veil of Shadow", tracks: [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
@@ -3547,13 +3577,13 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|shadow/action/draining%20swipe", label: "Shadow — Draining Swipe", tracks: [
     track("Drain", manual, "Track lost Strength until restored. Check death at zero and delayed Shadow after 1d4 hours for slain Humanoids."),
   ] },
-  { id: "2024|xmm|monster|shadow/bonus/shadow%20stealth", label: "Shadow — Shadow Stealth", excluded: instant },
+  { id: "2024|xmm|monster|shadow/bonus/shadow%20stealth", label: "Shadow — Shadow Stealth", excluded: hide },
   { id: "2024|xmm|monster|shadow/trait/amorphous", label: "Shadow — Amorphous", excluded: passive },
   { id: "2024|xmm|monster|shadow/trait/sunlight%20weakness", label: "Shadow — Sunlight Weakness", excluded: passive },
   { id: "2024|xmm|monster|shambling%20mound", label: "Shambling Mound", excluded: owner },
   { id: "2024|xmm|monster|shambling%20mound/action/charged%20tendril", label: "Shambling Mound — Charged Tendril", excluded: instant },
   { id: "2024|xmm|monster|shambling%20mound/action/engulf", label: "Shambling Mound — Engulf", save: "STR DC 15", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 14. Clear on release. Check suffocation and internal damage.", "grappled", "blinded", "restrained")),
+    dependent(track("Grapple", manual, "Escape DC 14. 10 (3d6) Lightning at the start of each of its turns. Moves with the mound at no extra cost. One creature at a time.", "grappled", "blinded", "restrained")),
   ] },
   { id: "2024|xmm|monster|shambling%20mound/action/multiattack", label: "Shambling Mound — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|shambling%20mound/trait/lightning%20absorption", label: "Shambling Mound — Lightning Absorption", excluded: passive },
@@ -3570,7 +3600,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|shrieker%20fungus", label: "Shrieker Fungus", excluded: owner },
   { id: "2024|xmm|monster|shrieker%20fungus/reaction/shriek", label: "Shrieker Fungus — Shriek", tracks: [
-    track("Alarm", minutes(1), "Audible out to 300 feet until death."),
+    dies(track("Alarm", minutes(1), "Audible out to 300 feet.")),
   ] },
   { id: "2024|xmm|monster|silver%20dragon%20wyrmling", label: "Silver Dragon Wyrmling", excluded: owner },
   { id: "2024|xmm|monster|silver%20dragon%20wyrmling/action/cold%20breath%20%7B%40recharge%205%7D", label: "Silver Dragon Wyrmling — Cold Breath", excluded: instant },
@@ -3613,7 +3643,9 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|solar/trait/magic%20resistance", label: "Solar — Magic Resistance", excluded: passive },
   { id: "2024|xmm|monster|spectator", label: "Spectator", excluded: owner },
   { id: "2024|xmm|monster|spectator/action/bite", label: "Spectator — Bite", excluded: instant },
-  { id: "2024|xmm|monster|spectator/action/eye%20rays", label: "Spectator — Eye Rays", excluded: linked },
+  { id: "2024|xmm|monster|spectator/action/eye%20rays", label: "Spectator — Eye Rays", tracks: [
+    raysUsed(),
+  ] },
   { id: "2024|xmm|monster|spectator/action/eye%20rays/entries/1%3A%20confusion%20ray", label: "Spectator — Eye Rays — 1: Confusion Ray", save: "WIS DC 12", tracks: [
     track("Confusion", targetEnd, "No reactions. Next turn immobilize and resolve random attack."),
   ] },
@@ -3628,7 +3660,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|spectator/reaction/spell%20reflection", label: "Spectator — Spell Reflection", excluded: instant },
   { id: "2024|xmm|monster|specter", label: "Specter", excluded: owner },
   { id: "2024|xmm|monster|specter/action/life%20drain", label: "Specter — Life Drain", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic"),
   ] },
   { id: "2024|xmm|monster|specter/trait/incorporeal%20movement", label: "Specter — Incorporeal Movement", excluded: passive },
   { id: "2024|xmm|monster|specter/trait/sunlight%20sensitivity", label: "Specter — Sunlight Sensitivity", excluded: passive },
@@ -3696,7 +3728,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|spirit%20naga/action/necrotic%20ray", label: "Spirit Naga — Necrotic Ray", excluded: instant },
   { id: "2024|xmm|monster|spirit%20naga/spellcasting/spellcasting", label: "Spirit Naga — Spellcasting", spells: [{ name: "detect magic" }, { name: "mage hand" }, { name: "minor illusion" }, { name: "water breathing" }, { name: "detect thoughts" }, { name: "dimension door" }, { name: "hold person", level: 3 }, { name: "lightning bolt", level: 4 }], dc: 14 },
   { id: "2024|xmm|monster|spirit%20naga/trait/fiendish%20restoration", label: "Spirit Naga — Fiendish Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Roll 1d6 days. Returns with all HP; only Wish prevents it."),
   ] },
   { id: "2024|xmm|monster|sprite", label: "Sprite", excluded: owner },
   { id: "2024|xmm|monster|sprite/action/enchanting%20bow", label: "Sprite — Enchanting Bow", tracks: [
@@ -3713,10 +3745,10 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|spy%20master/action/smoke%20bomb%20(1%2Fday)", label: "Spy Master — Smoke Bomb (1/Day)", save: "CON DC 16", tracks: [
     track("Blinded", sourceEnd, "Apply to the affected creature.", "blinded"),
   ] },
-  { id: "2024|xmm|monster|spy%20master/bonus/cunning%20action", label: "Spy Master — Cunning Action", excluded: instant },
+  { id: "2024|xmm|monster|spy%20master/bonus/cunning%20action", label: "Spy Master — Cunning Action", excluded: hide },
   { id: "2024|xmm|monster|spy/action/hand%20crossbow", label: "Spy — Hand Crossbow", excluded: instant },
   { id: "2024|xmm|monster|spy/action/shortsword", label: "Spy — Shortsword", excluded: instant },
-  { id: "2024|xmm|monster|spy/bonus/cunning%20action", label: "Spy — Cunning Action", excluded: instant },
+  { id: "2024|xmm|monster|spy/bonus/cunning%20action", label: "Spy — Cunning Action", excluded: hide },
   { id: "2024|xmm|monster|steam%20mephit", label: "Steam Mephit", excluded: owner },
   { id: "2024|xmm|monster|steam%20mephit/action/claw", label: "Steam Mephit — Claw", excluded: instant },
   { id: "2024|xmm|monster|steam%20mephit/action/steam%20breath%20%7B%40recharge%7D", label: "Steam Mephit — Steam Breath", save: "CON DC 10", tracks: [
@@ -3726,7 +3758,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|steam%20mephit/trait/death%20burst", label: "Steam Mephit — Death Burst", excluded: passive },
   { id: "2024|xmm|monster|stirge", label: "Stirge", excluded: owner },
   { id: "2024|xmm|monster|stirge/action/proboscis", label: "Stirge — Proboscis", tracks: [
-    track("Attached", manual, "Damage at stirge turn start. End by detach action or stirge movement."),
+    track("Attached", manual, "5 (2d4) Necrotic at each stirge turn start; the stirge makes no Proboscis attacks. Ends when it spends 5 feet, or the target or a creature within 5 feet uses an action."),
   ] },
   { id: "2024|xmm|monster|stone%20giant", label: "Stone Giant", excluded: owner },
   { id: "2024|xmm|monster|stone%20giant/action/boulder", label: "Stone Giant — Boulder", tracks: [
@@ -3754,12 +3786,12 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|succubus", label: "Succubus", excluded: owner },
   { id: "2024|xmm|monster|succubus/action/charm", label: "Succubus — Charm", spells: [{ name: "dominate person", level: 8 }], dc: 15 },
   { id: "2024|xmm|monster|succubus/action/draining%20kiss", label: "Succubus — Draining Kiss", save: "CON DC 15", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Psychic"),
   ] },
   { id: "2024|xmm|monster|succubus/action/fiendish%20touch", label: "Succubus — Fiendish Touch", excluded: instant },
   { id: "2024|xmm|monster|succubus/action/multiattack", label: "Succubus — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|succubus/bonus/shape-shift", label: "Succubus — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium or Small Humanoid with no Fly Speed. Other statistics do not change."),
   ] },
   { id: "2024|xmm|monster|succubus/trait/incubus%20form", label: "Succubus — Incubus Form", tracks: [
     track("Changed form", manual, "After a long rest switch to the named stat block until changing back. Keep equipment separate."),
@@ -3790,7 +3822,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|swarm%20of%20lemures/action/multiattack", label: "Swarm of Lemures — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|swarm%20of%20lemures/action/vile%20slime", label: "Swarm of Lemures — Vile Slime", excluded: instant },
   { id: "2024|xmm|monster|swarm%20of%20lemures/trait/hellish%20restoration", label: "Swarm of Lemures — Hellish Restoration", tracks: [
-    track("Return", manual, "Record rolled or fixed return time after destruction. Check location and prevention clauses before restoring the monster."),
+    returns("Only if it dies in the Nine Hells: revives with all HP in 1d10 days unless its killer was under Bless or its remains get Holy Water."),
   ] },
   { id: "2024|xmm|monster|swarm%20of%20lemures/trait/swarm", label: "Swarm of Lemures — Swarm", excluded: passive },
   { id: "2024|xmm|monster|swarm%20of%20piranhas", label: "Swarm of Piranhas", excluded: owner },
@@ -3808,7 +3840,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|swarm%20of%20ravens/trait/swarm", label: "Swarm of Ravens — Swarm", excluded: passive },
   { id: "2024|xmm|monster|swarm%20of%20stirges", label: "Swarm of Stirges", excluded: owner },
   { id: "2024|xmm|monster|swarm%20of%20stirges/action/swarm%20of%20proboscises", label: "Swarm of Stirges — Swarm of Proboscises", tracks: [
-    track("Grapple", manual, "Escape DC 13. Clear on release. Check turn-end damage.", "grappled"),
+    track("Grapple", manual, "Escape DC 13. 7 (2d6) Necrotic at the end of each of its turns.", "grappled"),
   ] },
   { id: "2024|xmm|monster|swarm%20of%20stirges/trait/swarm", label: "Swarm of Stirges — Swarm", excluded: passive },
   { id: "2024|xmm|monster|swarm%20of%20venomous%20snakes", label: "Swarm of Venomous Snakes", excluded: owner },
@@ -3827,12 +3859,12 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Bellow", targetEnd, "Apply both on failure.", "deafened", "frightened"),
   ] },
   { id: "2024|xmm|monster|tarrasque/bonus/swallow", label: "Tarrasque — Swallow", save: "STR DC 27", tracks: [
-    swallow("Tarrasque", "No teleport. 56 acid at each Tarrasque turn start.", 60, 20, 10, 20),
+    swallow("Tarrasque", "Up to six swallowed. No teleport. 56 acid at each Tarrasque turn start.", 60, 20, 10, 20),
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
-  { id: "2024|xmm|monster|tarrasque/legendary/onslaught", label: "Tarrasque — Onslaught", excluded: instant },
+  { id: "2024|xmm|monster|tarrasque/legendary/onslaught", label: "Tarrasque — Onslaught", excluded: linked },
   { id: "2024|xmm|monster|tarrasque/legendary/world-shaking%20movement", label: "Tarrasque — World-Shaking Movement", tracks: [
-    track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
+    track("Knockdown", manual, "Every creature in the 60-foot area loses Concentration; only Medium or smaller fall prone. Clear on standing.", "prone"),
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ] },
   { id: "2024|xmm|monster|tarrasque/trait/legendary%20resistance%20(6%2Fday)", label: "Tarrasque — Legendary Resistance (6/Day)", excluded: passive },
@@ -3852,7 +3884,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|tiger/action/rend", label: "Tiger — Rend", tracks: [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
-  { id: "2024|xmm|monster|tiger/bonus/nimble%20escape", label: "Tiger — Nimble Escape", excluded: instant },
+  { id: "2024|xmm|monster|tiger/bonus/nimble%20escape", label: "Tiger — Nimble Escape", excluded: hide },
   { id: "2024|xmm|monster|tough", label: "Tough", excluded: owner },
   { id: "2024|xmm|monster|tough%20boss", label: "Tough Boss", excluded: owner },
   { id: "2024|xmm|monster|tough%20boss/action/heavy%20crossbow", label: "Tough Boss — Heavy Crossbow", excluded: instant },
@@ -3864,7 +3896,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|tough/trait/pack%20tactics", label: "Tough — Pack Tactics", excluded: passive },
   { id: "2024|xmm|monster|treant", label: "Treant", excluded: owner },
   { id: "2024|xmm|monster|treant/action/animate%20trees%20(1%2Fday)", label: "Treant — Animate Trees (1/Day)", tracks: [
-    track("Trees", minutes(1440), "Control animated trees until either dies or beyond 120 feet."),
+    dies(track("Trees", minutes(1440), "Up to two trees use the Treant stat block with INT and CHA 1, no speech and no Animate Trees. They obey and act right after the treant. Each ends early when it dies or is over 120 feet away.")),
   ] },
   { id: "2024|xmm|monster|treant/action/hail%20of%20bark", label: "Treant — Hail of Bark", excluded: instant },
   { id: "2024|xmm|monster|treant/action/multiattack", label: "Treant — Multiattack", excluded: linked },
@@ -3873,7 +3905,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|tree%20blight", label: "Tree Blight", excluded: owner },
   { id: "2024|xmm|monster|tree%20blight/action/branch", label: "Tree Blight — Branch", excluded: instant },
   { id: "2024|xmm|monster|tree%20blight/action/grasping%20root", label: "Tree Blight — Grasping Root", save: "STR DC 17", tracks: [
-    track("Grapple", manual, "Escape DC 16. Clear on release. Check recurring damage.", "grappled"),
+    track("Grapple", manual, "Escape DC 16, one of six roots. 13 (2d6 + 6) Bludgeoning at the start of each of its turns.", "grappled"),
   ] },
   { id: "2024|xmm|monster|tree%20blight/action/multiattack", label: "Tree Blight — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|tree%20blight/bonus/gnash", label: "Tree Blight — Gnash", excluded: instant },
@@ -3885,7 +3917,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|troglodyte", label: "Troglodyte", excluded: owner },
   { id: "2024|xmm|monster|troglodyte/action/rend", label: "Troglodyte — Rend", excluded: instant },
   { id: "2024|xmm|monster|troglodyte/trait/stench", label: "Troglodyte — Stench", save: "CON DC 12", tracks: [
-    track("Stench", targetStart, "Apply on failed Constitution save.", "poisoned"),
+    track("Stench", targetStart, "Troglodytes are exempt. Apply on a failed Constitution save.", "poisoned"),
     track("Success immunity", minutes(60), "Immune to all troglodyte stench."),
   ] },
   { id: "2024|xmm|monster|troglodyte/trait/sunlight%20sensitivity", label: "Troglodyte — Sunlight Sensitivity", excluded: passive },
@@ -3893,10 +3925,10 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|troll%20limb", label: "Troll Limb", excluded: owner },
   { id: "2024|xmm|monster|troll%20limb/action/rend", label: "Troll Limb — Rend", excluded: instant },
   { id: "2024|xmm|monster|troll%20limb/trait/regeneration", label: "Troll Limb — Regeneration", tracks: [
-    track("Suppressed", sourceStart, "After qualifying damage skip the next regeneration check."),
+    track("Suppressed", sourceStart, "After Acid or Fire damage it does not regenerate at the start of its next turn. It dies only if it starts a turn at 0 HP without regenerating."),
   ] },
   { id: "2024|xmm|monster|troll%20limb/trait/troll%20spawn", label: "Troll Limb — Troll Spawn", tracks: [
-    track("Regrowth", minutes(1440), "If limb survives roll for growth or withering."),
+    track("Regrowth", minutes(1440), "If not destroyed, roll 1d12 after 24 hours: on 12 it becomes a Troll, otherwise it withers."),
   ] },
   { id: "2024|xmm|monster|troll/action/multiattack", label: "Troll — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|troll/action/rend", label: "Troll — Rend", excluded: instant },
@@ -3905,14 +3937,14 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Severed limb", manual, "Track exhaustion per lost limb until healing. Run the severed limb separately."),
   ] },
   { id: "2024|xmm|monster|troll/trait/regeneration", label: "Troll — Regeneration", tracks: [
-    track("Suppressed", sourceStart, "After qualifying damage skip the next regeneration check."),
+    track("Suppressed", sourceStart, "After Acid or Fire damage it does not regenerate at the start of its next turn. It dies only if it starts a turn at 0 HP without regenerating."),
   ] },
   { id: "2024|xmm|monster|twig%20blight", label: "Twig Blight", excluded: owner },
   { id: "2024|xmm|monster|twig%20blight/action/claw", label: "Twig Blight — Claw", excluded: instant },
   { id: "2024|xmm|monster|twig%20blight/trait/pack%20tactics", label: "Twig Blight — Pack Tactics", excluded: passive },
   { id: "2024|xmm|monster|tyrannosaurus%20rex", label: "Tyrannosaurus Rex", excluded: owner },
   { id: "2024|xmm|monster|tyrannosaurus%20rex/action/bite", label: "Tyrannosaurus Rex — Bite", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 17. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
+    dependent(track("Grapple", manual, "Escape DC 17. While grappled it cannot be targeted by the Tail.", "grappled", "restrained")),
   ] },
   { id: "2024|xmm|monster|tyrannosaurus%20rex/action/multiattack", label: "Tyrannosaurus Rex — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|tyrannosaurus%20rex/action/tail", label: "Tyrannosaurus Rex — Tail", tracks: [
@@ -3939,10 +3971,10 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Confusion", targetEnd, "Do nothing. Resolve on next turn."),
   ] },
   { id: "2024|xmm|monster|umber%20hulk/bonus/confusing%20gaze%20%7B%40recharge%205%7D/entries/5-6", label: "Umber Hulk — Confusing Gaze — 5-6", tracks: [
-    track("Confusion", targetEnd, "Move randomly without action or bonus action. Resolve on next turn."),
+    track("Confusion", targetEnd, "No action or bonus action. Uses all movement in a random direction. Resolve on next turn."),
   ] },
   { id: "2024|xmm|monster|umber%20hulk/bonus/confusing%20gaze%20%7B%40recharge%205%7D/entries/7-8", label: "Umber Hulk — Confusing Gaze — 7-8", tracks: [
-    track("Confusion", targetEnd, "Attack a random creature in reach or do nothing. Resolve on next turn."),
+    track("Confusion", targetEnd, "Melee attack against a random creature in reach; does nothing only if it cannot. Resolve on next turn."),
   ] },
   { id: "2024|xmm|monster|umber%20hulk/trait/tunneler", label: "Umber Hulk — Tunneler", excluded: passive },
   { id: "2024|xmm|monster|unicorn", label: "Unicorn", excluded: owner },
@@ -3969,15 +4001,15 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|vampire%20familiar/trait/vampiric%20connection", label: "Vampire Familiar — Vampiric Connection", excluded: passive },
   { id: "2024|xmm|monster|vampire%20nightbringer", label: "Vampire Nightbringer", excluded: owner },
   { id: "2024|xmm|monster|vampire%20nightbringer/action/bite", label: "Vampire Nightbringer — Bite", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic", " The vampire regains that many HP."),
   ] },
   { id: "2024|xmm|monster|vampire%20nightbringer/action/multiattack", label: "Vampire Nightbringer — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|vampire%20nightbringer/action/shadow%20strike", label: "Vampire Nightbringer — Shadow Strike", excluded: instant },
-  { id: "2024|xmm|monster|vampire%20nightbringer/bonus/shadow%20stealth", label: "Vampire Nightbringer — Shadow Stealth", excluded: instant },
+  { id: "2024|xmm|monster|vampire%20nightbringer/bonus/shadow%20stealth", label: "Vampire Nightbringer — Shadow Stealth", excluded: hide },
   { id: "2024|xmm|monster|vampire%20nightbringer/trait/sunlight%20hypersensitivity", label: "Vampire Nightbringer — Sunlight Hypersensitivity", excluded: passive },
   { id: "2024|xmm|monster|vampire%20spawn", label: "Vampire Spawn", excluded: owner },
   { id: "2024|xmm|monster|vampire%20spawn/action/bite", label: "Vampire Spawn — Bite", save: "CON DC 14", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic", " The vampire regains that many HP."),
   ] },
   { id: "2024|xmm|monster|vampire%20spawn/action/claw", label: "Vampire Spawn — Claw", tracks: [
     track("Grapple", manual, "Escape DC 13. Clear on release. Check size and occupied limbs.", "grappled"),
@@ -3997,9 +4029,9 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", sourceStart, "Apply to the affected creature.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|vampire%20umbral%20lord/bonus/sanguine%20drain", label: "Vampire Umbral Lord — Sanguine Drain", save: "CON DC 18", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic", " The vampire regains that many HP."),
   ] },
-  { id: "2024|xmm|monster|vampire%20umbral%20lord/legendary/umbral%20strike", label: "Vampire Umbral Lord — Umbral Strike", excluded: instant },
+  { id: "2024|xmm|monster|vampire%20umbral%20lord/legendary/umbral%20strike", label: "Vampire Umbral Lord — Umbral Strike", excluded: linked },
   { id: "2024|xmm|monster|vampire%20umbral%20lord/spellcasting/beguile", label: "Vampire Umbral Lord — Beguile", tracks: [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ], spells: [{ name: "command" }], dc: 18 },
@@ -4016,7 +4048,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|vampire%20umbral%20lord/trait/vampire%20weakness/entries/sunlight", label: "Vampire Umbral Lord — Vampire Weakness — Sunlight", excluded: passive },
   { id: "2024|xmm|monster|vampire/action/bite%20(bat%20or%20vampire%20form%20only)", label: "Vampire — Bite (Bat or Vampire Form Only)", save: "CON DC 17", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic", " The vampire regains that many HP."),
     track("Spawn", manual, "Track buried Humanoid killed by bite until next sunset then raise controlled spawn."),
   ] },
   { id: "2024|xmm|monster|vampire/action/grave%20strike%20(vampire%20form%20only)", label: "Vampire — Grave Strike (Vampire Form Only)", tracks: [
@@ -4024,18 +4056,18 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|vampire/action/multiattack%20(vampire%20form%20only)", label: "Vampire — Multiattack (Vampire Form Only)", excluded: linked },
   { id: "2024|xmm|monster|vampire/bonus/shape-shift", label: "Vampire — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
-    track("Mist", manual, "Use mist movement and resistance except sunlight. Check action restrictions until reversion."),
+    track("Alternate form", manual, "Not in sunlight or running water. Tiny bat: Speed 5, Fly 30, cannot speak, worn items transform. Other statistics do not change."),
+    track("Mist", manual, "Not in sunlight or running water. Medium cloud, worn items transform. Speed 5, Fly 20 (hover), weightless, no actions, speech or handling objects. Enters enemy spaces and air gaps, not liquid. Resistance to all damage except sunlight."),
   ] },
-  { id: "2024|xmm|monster|vampire/legendary/deathless%20strike", label: "Vampire — Deathless Strike", excluded: instant },
+  { id: "2024|xmm|monster|vampire/legendary/deathless%20strike", label: "Vampire — Deathless Strike", excluded: linked },
   { id: "2024|xmm|monster|vampire/spellcasting/beguile", label: "Vampire — Beguile", tracks: [
     track("Reuse", sourceStart, "Mark this action unavailable on the acting monster."),
   ], spells: [{ name: "command" }], dc: 17 },
-  { id: "2024|xmm|monster|vampire/spellcasting/charm%20%7B%40recharge%205%7D", label: "Vampire — Charm", spells: [{ name: "charm person", day: true, guidance: "Bite does not break the charm. Victim accepts it and forgets the charm." }], dc: 17 },
+  { id: "2024|xmm|monster|vampire/spellcasting/charm%20%7B%40recharge%205%7D", label: "Vampire — Charm", spells: [{ name: "charm person", day: true, guidance: "Friendly to the vampire and accepts its Bite. Ends when the vampire or its allies damage the target, except with the Bite. The target then doesn't know it was charmed." }], dc: 17 },
   { id: "2024|xmm|monster|vampire/trait/legendary%20resistance%20(3%2Fday%2C%20or%204%2Fday%20in%20lair)", label: "Vampire — Legendary Resistance (3/Day, or 4/Day in Lair)", excluded: passive },
   { id: "2024|xmm|monster|vampire/trait/misty%20escape", label: "Vampire — Misty Escape", tracks: [
     track("Mist flight", minutes(120), "Reach resting place in mist before destruction. Switch to recovery there."),
-    track("Recovery", manual, "End when HP restored. Regain one HP after an hour resting.", "paralyzed"),
+    track("Recovery", minutes(60), "At expiry it regains 1 HP. Paralysis ends as soon as it regains any HP.", "paralyzed"),
   ] },
   { id: "2024|xmm|monster|vampire/trait/spider%20climb", label: "Vampire — Spider Climb", excluded: passive },
   { id: "2024|xmm|monster|vampire/trait/vampire%20weakness", label: "Vampire — Vampire Weakness", excluded: linked },
@@ -4049,7 +4081,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|venomous%20snake/action/bite", label: "Venomous Snake — Bite", excluded: instant },
   { id: "2024|xmm|monster|vine%20blight", label: "Vine Blight", excluded: owner },
   { id: "2024|xmm|monster|vine%20blight/action/constricting%20vine", label: "Vine Blight — Constricting Vine", tracks: [
-    track("Grapple", manual, "Escape DC 12. Clear on release. Check turn-start damage.", "grappled"),
+    track("Grapple", manual, "Escape DC 12. 4 (1d8) Bludgeoning at the start of each of its turns. No Constricting Vine attacks until the grapple ends.", "grappled"),
   ] },
   { id: "2024|xmm|monster|vine%20blight/spellcasting/entangling%20plants%20%7B%40recharge%205%7D", label: "Vine Blight — Entangling Plants", spells: [{ name: "entangle" }], dc: 12 },
   { id: "2024|xmm|monster|violet%20fungus", label: "Violet Fungus", excluded: owner },
@@ -4060,7 +4092,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Poisoned", sourceStart, "Block healing.", "poisoned"),
   ] },
   { id: "2024|xmm|monster|violet%20fungus%20necrohulk/bonus/absorb%20body", label: "Violet Fungus Necrohulk — Absorb Body", save: "STR DC 15", tracks: [
-    track("Graft", manual, "Move with source. Disadvantage on Constitution saves. Free with DC 15 Athletics action or resolve death.", "restrained"),
+    track("Graft", manual, "Moves with source. Disadvantage on Constitution saves. It or a creature within 5 feet of the necrohulk frees it with a DC 15 Athletics action. If it dies, its body is destroyed and the necrohulk regains 10 HP. One graft at a time.", "restrained"),
   ] },
   { id: "2024|xmm|monster|violet%20fungus/action/multiattack", label: "Violet Fungus — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|violet%20fungus/action/rotting%20touch", label: "Violet Fungus — Rotting Touch", excluded: instant },
@@ -4068,10 +4100,10 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|vrock/action/multiattack", label: "Vrock — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|vrock/action/shred", label: "Vrock — Shred", excluded: instant },
   { id: "2024|xmm|monster|vrock/action/spores%20%7B%40recharge%7D", label: "Vrock — Spores", save: "CON DC 15", tracks: [
-    retry(track("Poisoned", manual, "Damage at turn start. Holy water ends early.", "poisoned"), "con", 15),
+    retry(track("Poisoned", manual, "5 (1d10) Poison at the start of each of its turns. Holy Water emptied on it ends this early.", "poisoned"), "con", 15),
   ] },
   { id: "2024|xmm|monster|vrock/action/stunning%20screech%20(1%2Fday)", label: "Vrock — Stunning Screech (1/Day)", save: "CON DC 15", tracks: [
-    track("Stunned", sourceEnd, "Apply to the affected creature.", "stunned"),
+    track("Stunned", sourceEnd, "Demons succeed automatically.", "stunned"),
   ] },
   { id: "2024|xmm|monster|vrock/trait/demonic%20restoration", label: "Vrock — Demonic Restoration", excluded: passive },
   { id: "2024|xmm|monster|vrock/trait/magic%20resistance", label: "Vrock — Magic Resistance", excluded: passive },
@@ -4097,7 +4129,7 @@ export const monsterDecisions: MonsterDecision[] = [
   ] },
   { id: "2024|xmm|monster|warrior%20commander/action/multiattack", label: "Warrior Commander — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|warrior%20commander/bonus/tactical%20charge", label: "Warrior Commander — Tactical Charge", excluded: instant },
-  { id: "2024|xmm|monster|warrior%20commander/reaction/counterattack", label: "Warrior Commander — Counterattack", excluded: instant },
+  { id: "2024|xmm|monster|warrior%20commander/reaction/counterattack", label: "Warrior Commander — Counterattack", excluded: linked },
   { id: "2024|xmm|monster|warrior%20infantry", label: "Warrior Infantry", excluded: owner },
   { id: "2024|xmm|monster|warrior%20infantry/action/spear", label: "Warrior Infantry — Spear", excluded: instant },
   { id: "2024|xmm|monster|warrior%20infantry/trait/pack%20tactics", label: "Warrior Infantry — Pack Tactics", excluded: passive },
@@ -4112,7 +4144,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|water%20elemental/action/whelm%20%7B%40recharge%204%7D", label: "Water Elemental — Whelm", save: "STR DC 15", tracks: [
-    dependent(track("Grapple", manual, "Escape DC 14. Clear on release. Check suffocation and damage at source turn start. Nearby allies can pull free.", "grappled", "restrained")),
+    dependent(track("Grapple", manual, "Escape DC 14, or a creature within 5 feet pulls it out with a DC 14 Athletics action. 9 (2d8) Bludgeoning at each elemental turn start. Suffocating unless it breathes water. One Large or two Medium or smaller.", "grappled", "restrained")),
   ] },
   { id: "2024|xmm|monster|water%20elemental/trait/freeze", label: "Water Elemental — Freeze", tracks: [
     track("Freeze", targetEnd, "After cold damage reduce elemental speed by twenty feet."),
@@ -4122,7 +4154,9 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|water%20weird/action/surge", label: "Water Weird — Surge", tracks: [
     dependent(track("Grapple", manual, "Escape DC 13. Clear on release. Check size and occupied limbs.", "grappled", "restrained")),
   ] },
-  { id: "2024|xmm|monster|water%20weird/trait/invisible%20in%20water", label: "Water Weird — Invisible in Water", excluded: passive },
+  { id: "2024|xmm|monster|water%20weird/trait/invisible%20in%20water", label: "Water Weird — Invisible in Water", tracks: [
+    track("Immersed", manual, "Only while fully immersed in water. Remove on leaving the water.", "invisible"),
+  ] },
   { id: "2024|xmm|monster|water%20weird/trait/water%20bound", label: "Water Weird — Water Bound", excluded: passive },
   { id: "2024|xmm|monster|weasel", label: "Weasel", excluded: owner },
   { id: "2024|xmm|monster|weasel/action/bite", label: "Weasel — Bite", excluded: instant },
@@ -4135,7 +4169,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|werebear/action/multiattack", label: "Werebear — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|werebear/action/rend%20(bear%20or%20hybrid%20form%20only)", label: "Werebear — Rend (Bear or Hybrid Form Only)", excluded: instant },
   { id: "2024|xmm|monster|werebear/bonus/shape-shift", label: "Werebear — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Large bear or hybrid. Only size changes; actions marked for a form need that form."),
   ] },
   { id: "2024|xmm|monster|wereboar", label: "Wereboar", excluded: owner },
   { id: "2024|xmm|monster|wereboar/action/gore%20(boar%20or%20hybrid%20form%20only)", label: "Wereboar — Gore (Boar or Hybrid Form Only)", save: "CON DC 12", tracks: [
@@ -4148,7 +4182,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Knockdown", manual, "Apply only to qualifying victims. Clear on standing.", "prone"),
   ] },
   { id: "2024|xmm|monster|wereboar/bonus/shape-shift", label: "Wereboar — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium hybrid or Small boar. Only size changes; actions marked for a form need that form."),
   ] },
   { id: "2024|xmm|monster|wererat", label: "Wererat", excluded: owner },
   { id: "2024|xmm|monster|wererat/action/bite%20(rat%20or%20hybrid%20form%20only)", label: "Wererat — Bite (Rat or Hybrid Form Only)", save: "CON DC 11", tracks: [
@@ -4159,7 +4193,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|wererat/action/multiattack", label: "Wererat — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|wererat/action/scratch", label: "Wererat — Scratch", excluded: instant },
   { id: "2024|xmm|monster|wererat/bonus/shape-shift", label: "Wererat — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium hybrid or Small rat. Only size changes; actions marked for a form need that form."),
   ] },
   { id: "2024|xmm|monster|weretiger", label: "Weretiger", excluded: owner },
   { id: "2024|xmm|monster|weretiger/action/bite%20(tiger%20or%20hybrid%20form%20only)", label: "Weretiger — Bite (Tiger or Hybrid Form Only)", save: "CON DC 13", tracks: [
@@ -4169,9 +4203,9 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|weretiger/action/longbow%20(humanoid%20or%20hybrid%20form%20only)", label: "Weretiger — Longbow (Humanoid or Hybrid Form Only)", excluded: instant },
   { id: "2024|xmm|monster|weretiger/action/multiattack", label: "Weretiger — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|weretiger/action/scratch", label: "Weretiger — Scratch", excluded: instant },
-  { id: "2024|xmm|monster|weretiger/bonus/prowl%20(tiger%20or%20hybrid%20form%20only)", label: "Weretiger — Prowl (Tiger or Hybrid Form Only)", excluded: instant },
+  { id: "2024|xmm|monster|weretiger/bonus/prowl%20(tiger%20or%20hybrid%20form%20only)", label: "Weretiger — Prowl (Tiger or Hybrid Form Only)", excluded: hide },
   { id: "2024|xmm|monster|weretiger/bonus/shape-shift", label: "Weretiger — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Large tiger or hybrid. Only size changes; actions marked for a form need that form."),
   ] },
   { id: "2024|xmm|monster|werewolf", label: "Werewolf", excluded: owner },
   { id: "2024|xmm|monster|werewolf/action/bite%20(wolf%20or%20hybrid%20form%20only)", label: "Werewolf — Bite (Wolf or Hybrid Form Only)", save: "CON DC 12", tracks: [
@@ -4182,7 +4216,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|werewolf/action/multiattack", label: "Werewolf — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|werewolf/action/scratch", label: "Werewolf — Scratch", excluded: instant },
   { id: "2024|xmm|monster|werewolf/bonus/shape-shift", label: "Werewolf — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Large hybrid or Medium wolf. Only size changes; actions marked for a form need that form."),
   ] },
   { id: "2024|xmm|monster|werewolf/trait/pack%20tactics", label: "Werewolf — Pack Tactics", excluded: passive },
   { id: "2024|xmm|monster|white%20dragon%20wyrmling", label: "White Dragon Wyrmling", excluded: owner },
@@ -4192,7 +4226,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|white%20dragon%20wyrmling/trait/ice%20walk", label: "White Dragon Wyrmling — Ice Walk", excluded: passive },
   { id: "2024|xmm|monster|wight", label: "Wight", excluded: owner },
   { id: "2024|xmm|monster|wight/action/life%20drain", label: "Wight — Life Drain", save: "CON DC 13", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic"),
     track("Zombie", minutes(1440), "On Humanoid death check resurrection, corpse destruction and control limit before raising."),
   ] },
   { id: "2024|xmm|monster|wight/action/multiattack", label: "Wight — Multiattack", excluded: linked },
@@ -4233,7 +4267,7 @@ export const monsterDecisions: MonsterDecision[] = [
     track("Specter", manual, "Track control of raised specter until destroyed or released. Limit seven."),
   ] },
   { id: "2024|xmm|monster|wraith/action/life%20drain", label: "Wraith — Life Drain", tracks: [
-    track("Maximum HP", manual, "Record maximum HP loss on the victim and clear when restored."),
+    maximumHP("Necrotic"),
   ] },
   { id: "2024|xmm|monster|wraith/trait/incorporeal%20movement", label: "Wraith — Incorporeal Movement", excluded: passive },
   { id: "2024|xmm|monster|wraith/trait/sunlight%20sensitivity", label: "Wraith — Sunlight Sensitivity", excluded: passive },
@@ -4265,7 +4299,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|yochlol/action/caustic%20lash", label: "Yochlol — Caustic Lash", excluded: instant },
   { id: "2024|xmm|monster|yochlol/action/multiattack", label: "Yochlol — Multiattack", spells: [{ name: "web" }, { name: "dominate person" }], dc: 15 },
   { id: "2024|xmm|monster|yochlol/bonus/shape-shift", label: "Yochlol — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium Humanoid or Medium spider. Statistics do not change."),
   ] },
   { id: "2024|xmm|monster|yochlol/reaction/toxic%20escape", label: "Yochlol — Toxic Escape", save: "CON DC 15", tracks: [
     dependent(track("Toxin", targetEnd, "Remove incapacitation with poison.", "poisoned", "incapacitated")),
@@ -4312,7 +4346,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|young%20gold%20dragon/action/multiattack", label: "Young Gold Dragon — Multiattack", excluded: linked },
   { id: "2024|xmm|monster|young%20gold%20dragon/action/rend", label: "Young Gold Dragon — Rend", excluded: instant },
   { id: "2024|xmm|monster|young%20gold%20dragon/action/weakening%20breath", label: "Young Gold Dragon — Weakening Breath", save: "STR DC 17", tracks: [
-    retry(track("Weakness", minutes(1), "Disadvantage on Strength tests. Subtract 1d6 from damage."), "str", 17),
+    retry(track("Weakness", minutes(1), "Skip creatures already affected by this breath. Disadvantage on Strength tests. Subtract 1d6 from damage."), "str", 17),
   ] },
   { id: "2024|xmm|monster|young%20gold%20dragon/trait/amphibious", label: "Young Gold Dragon — Amphibious", excluded: passive },
   { id: "2024|xmm|monster|young%20green%20dragon", label: "Young Green Dragon", excluded: owner },
@@ -4350,7 +4384,7 @@ export const monsterDecisions: MonsterDecision[] = [
     dependent(track("Poison", sourceEnd, "Remove blindness with poison.", "poisoned", "blinded")),
   ] },
   { id: "2024|xmm|monster|yuan-ti%20abomination/bonus/shape-shift", label: "Yuan-ti Abomination — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Large snake, kept even in death. Statistics change only where noted."),
   ] },
   { id: "2024|xmm|monster|yuan-ti%20abomination/spellcasting/spellcasting%20(yuan-ti%20form%20only)", label: "Yuan-ti Abomination — Spellcasting (Yuan-ti Form Only)", spells: [{ name: "animal friendship", guidance: "Snakes only." }, { name: "suggestion" }], dc: 15 },
   { id: "2024|xmm|monster|yuan-ti%20abomination/trait/magic%20resistance", label: "Yuan-ti Abomination — Magic Resistance", excluded: passive },
@@ -4365,7 +4399,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%201)/action/multiattack", label: "Yuan-ti Malison (Type 1) — Multiattack", spells: [{ name: "suggestion" }], dc: 13 },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%201)/action/poison%20ray%20(yuan-ti%20form%20only)", label: "Yuan-ti Malison (Type 1) — Poison Ray (Yuan-ti Form Only)", excluded: instant },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%201)/bonus/shape-shift", label: "Yuan-ti Malison (Type 1) — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium snake, kept even in death. Actions marked for another form are unavailable."),
   ] },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%201)/spellcasting/spellcasting%20(yuan-ti%20form%20only)", label: "Yuan-ti Malison (Type 1) — Spellcasting (Yuan-ti Form Only)", spells: [{ name: "animal friendship", guidance: "Snakes only." }, { name: "suggestion" }], dc: 13 },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%201)/trait/magic%20resistance", label: "Yuan-ti Malison (Type 1) — Magic Resistance", excluded: passive },
@@ -4373,7 +4407,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%202)/action/bite", label: "Yuan-ti Malison (Type 2) — Bite", excluded: instant },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%202)/action/multiattack", label: "Yuan-ti Malison (Type 2) — Multiattack", spells: [{ name: "suggestion" }], dc: 13 },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%202)/bonus/shape-shift", label: "Yuan-ti Malison (Type 2) — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium snake, kept even in death. Actions marked for another form are unavailable."),
   ] },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%202)/spellcasting/spellcasting%20(yuan-ti%20form%20only)", label: "Yuan-ti Malison (Type 2) — Spellcasting (Yuan-ti Form Only)", spells: [{ name: "animal friendship", guidance: "Snakes only." }, { name: "suggestion" }], dc: 13 },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%202)/trait/magic%20resistance", label: "Yuan-ti Malison (Type 2) — Magic Resistance", excluded: passive },
@@ -4384,7 +4418,7 @@ export const monsterDecisions: MonsterDecision[] = [
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%203)/action/multiattack", label: "Yuan-ti Malison (Type 3) — Multiattack", spells: [{ name: "suggestion" }], dc: 13 },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%203)/action/poison%20burst%20(yuan-ti%20form%20only)", label: "Yuan-ti Malison (Type 3) — Poison Burst (Yuan-ti Form Only)", excluded: instant },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%203)/bonus/shape-shift", label: "Yuan-ti Malison (Type 3) — Shape-Shift", tracks: [
-    track("Alternate form", manual, "Choose a permitted form. Record changed movement, equipment and available actions until reversion."),
+    shape("Medium snake, kept even in death. Actions marked for another form are unavailable."),
   ] },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%203)/spellcasting/spellcasting%20(yuan-ti%20form%20only)", label: "Yuan-ti Malison (Type 3) — Spellcasting (Yuan-ti Form Only)", spells: [{ name: "animal friendship", guidance: "Snakes only." }, { name: "suggestion" }], dc: 13 },
   { id: "2024|xmm|monster|yuan-ti%20malison%20(type%203)/trait/magic%20resistance", label: "Yuan-ti Malison (Type 3) — Magic Resistance", excluded: passive },

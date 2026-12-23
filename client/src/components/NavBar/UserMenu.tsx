@@ -2,11 +2,13 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useOutsidePress } from 'src/hooks/useOutsidePress.js';
 import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { BiChevronDown } from "react-icons/bi";
+import { ChangePasswordDialog } from './ChangePasswordDialog.js';
 import styles from './UserMenu.module.css';
 
 const UserMenu: React.FC = () => {
   const { currentUser, logout } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -56,10 +58,24 @@ const UserMenu: React.FC = () => {
             <p className={styles.username}>{currentUser.username}</p>
             <p className={styles.role}>{currentUser.isGm ? 'Dungeon Master' : 'Player'}</p>
           </div>
+          <button
+            type="button"
+            className={styles.menuItem}
+            onClick={() => { setIsOpen(false); setChangingPassword(true); }}
+          >
+            Change password
+          </button>
           <button type="button" className={styles.menuItem} onClick={handleLogout}>
             Logout
           </button>
         </div>
+      )}
+      {changingPassword && (
+        <ChangePasswordDialog
+          username={currentUser.username}
+          returnFocusRef={triggerRef}
+          onClose={() => setChangingPassword(false)}
+        />
       )}
     </div>
   );

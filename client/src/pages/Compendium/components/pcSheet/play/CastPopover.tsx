@@ -4,6 +4,8 @@ import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResource
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { canRun, usePcSheetAdapter } from "../adapter.js";
+import { usesLeft } from "./counterText.js";
+import { describeCounter } from "./ResourceCounter.js";
 import { CommandNote } from "../CommandNote.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
@@ -62,7 +64,7 @@ export function pcCastChoices(sheet: PcSheet, sourceId: PcSpellSourceId, spellId
       payment,
       castLevel: result.cast.castLevel,
       label: payment.kind === "resource" ? `${pool?.label} × ${resource?.amount}` : recharge ? `Free use · ${pool?.label}` : pool?.label ?? label,
-      remaining: pool ? `${pool.current} of ${pool.capacity} left${recharge}` : undefined,
+      remaining: pool ? `${usesLeft(pool)}${recharge}` : undefined,
     }];
   });
 }
@@ -133,7 +135,7 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
         describe: () => `Cast ${spell.name} using ${choice.label}.`,
         current: next => {
           const pool = "poolId" in payment ? next.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
-          return pool ? `${pool.label}: ${pool.current} of ${pool.capacity} left.` : undefined;
+          return pool ? describeCounter(pool.label, pool) : undefined;
         },
       },
     );

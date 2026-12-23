@@ -1,7 +1,7 @@
 import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalog.js";
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
@@ -46,7 +46,28 @@ export function CreatureReader({ entity }: { entity: DnD5eEntity }) {
   );
 }
 
-function StatBlock({ entity }: { entity: DnD5eEntity }) {
+/** A template before it is on any board: its printed numbers, and no conditions. Its host words the source and the rating. */
+export function TemplateReader({ entity, source, rating }: { entity: DnD5eEntityDetails; source: string; rating: string }) {
+  const roles = chosen(entity.catalog?.roles);
+  return <div className={`${styles.reference} ${styles.template}`}>
+    <header className={styles.head}>
+      <CreatureMark iconKey={entity.iconKey} />
+      <div className={styles.title}>
+        <h2>{entity.name}</h2>
+        <div>{[source, formatCreatureSummary(entity), rating].filter(Boolean).join(" · ")}</div>
+      </div>
+    </header>
+    <div className={styles.vitals}>
+      <span>AC <b>{entity.ac}</b></span>
+      <span>HP <b>{entity.hp}</b></span>
+      <span>Speed <b>{formatSpeeds(entity.speeds)}</b></span>
+      {!!roles?.length && <Tactics key={entity.templateId} roles={roles} inline />}
+    </div>
+    <StatBlock entity={entity} jumps={false} />
+  </div>;
+}
+
+function StatBlock({ entity, jumps = true }: { entity: DnD5eEntityDetails; jumps?: boolean }) {
   const sections = buildEntitySections(entity);
   const ordered = [...primary.flatMap(key => sections.filter(section => section.key === key)),
     ...sections.filter(section => !primary.includes(section.key))];
@@ -61,7 +82,7 @@ function StatBlock({ entity }: { entity: DnD5eEntity }) {
 
   return (
     <>
-      <Jumps sections={[...ordered, { key: "details", title: "Details" }]} />
+      {jumps && <Jumps sections={[...ordered, { key: "details", title: "Details" }]} />}
       <table aria-label="Abilities and saves">
         <thead><tr><th />{abilities.map(({ key }) => <th scope="col" key={key}>{ABILITY_LABELS[key]}</th>)}</tr></thead>
         <tbody>
@@ -130,7 +151,8 @@ function Jumps({ sections }: { sections: { key: string; title: string }[] }) {
   );
 }
 
-function Tactics({ roles }: { roles: RoleEvidence[] }) {
+/** `inline` opens the reasons in the text below instead of over it. */
+function Tactics({ roles, inline }: { roles: RoleEvidence[]; inline?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   const id = useId();
@@ -145,9 +167,9 @@ function Tactics({ roles }: { roles: RoleEvidence[] }) {
     window.addEventListener("keydown", dismiss, true);
     return () => window.removeEventListener("keydown", dismiss, true);
   }, [open]);
-  return <span ref={ref}> · <button type="button" className={styles.tactic} aria-expanded={open}
+  return <span ref={ref} className={inline ? styles.inline : undefined}>{!inline && " · "}<button type="button" className={styles.tactic} aria-expanded={open}
     aria-controls={id} onClick={() => setOpen(!open)}>
-    {roles.map(entry => entry.role).join(" / ")}
+    {roles.map(entry => entry.role).join(" / ")}{inline && <span aria-hidden="true"> ⓘ</span>}
   </button>
     <span id={id} hidden={!open} className={styles.rationale}>{roles.map(({ role, evidence }, i) =>
       <span key={role}><b>{i ? "Secondary" : "Primary"} · {role}</b>{evidence}</span>)}</span>

@@ -1,63 +1,38 @@
-creature	Afsoun Ghorbani|JttRC	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Amethyst Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
-creature	Animated Statue|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
+creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
+creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
+creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
+creature	Annis Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Arasta|MOT	Truncated trait name from 69 to 64 characters.
-creature	Archmage|MM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Berlain Shadowdusk|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Cassiok Shadowdusk|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
+creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
+creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
+creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
+creature	Bheur Hag|VGM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Conjurer|VGM	Truncated trait name from 101 to 64 characters.
-creature	Cornelius Watson|MaBJoV	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Crystal Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
 creature	Deep Scion|MPMM	Truncated action name from 72 to 64 characters.
 creature	Deep Scion|VGM	Truncated action name from 72 to 64 characters.
-creature	Demelin|DSotDQ	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Diviner|VGM	Truncated trait name from 85 to 64 characters.
-creature	Drake Companion|FTD	Skipped immune damage modifier "determined by the drake's draconic essence trait" because it does not include a standard damage type.
-creature	Drivvin Freth|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Emerald Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
 creature	Enchanter|VGM	Truncated reaction name from 99 to 64 characters.
 creature	Female Steeder|OotA	Truncated action name from 65 to 64 characters.
-creature	Feonor|BGDIA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Furbolg Ursa|WoW	Truncated bonus name from 78 to 64 characters.
-creature	Half-Dragon|XMM	Skipped resist damage modifier "damage type chosen for the draconic origin trait below" because it does not include a standard damage type.
-creature	Hellcat (Bezekira)|CoA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
+creature	Green Hag|MM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Illusionist|VGM	Truncated trait name from 93 to 64 characters.
 creature	Jim Darkmagic|AI	Truncated trait name from 92 to 64 characters.
-creature	Juvenile Shadow Dragon|XMM	Skipped resist damage modifier "see living shadow" because it does not include a standard damage type.
-creature	Kobold Dragonshield|MPMM	Skipped resist damage modifier "see dragon's resistance below" because it does not include a standard damage type.
-creature	Left Hand of Manshoon|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Male Steeder|OotA	Truncated action name from 65 to 64 characters.
 creature	Malivar|AitFR-ISF	Truncated trait name from 96 to 64 characters.
-creature	Melissara Shadowdusk|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Mennek Ariz|TftYP	Truncated reaction name from 99 to 64 characters.
 creature	Morwena Veilmist|AitFR-THP	Truncated reaction name from 93 to 64 characters.
-creature	Nester|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Patrina Velikovna|CoS	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Ramius|CoA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
+creature	Night Hag|MM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Sapphire Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
-creature	Shadow Dragon|XMM	Skipped resist damage modifier "see living shadow" because it does not include a standard damage type.
-creature	Styx Dragon|CoA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Sylvira Savikas|BGDIA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Syndra Silvane|ToA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Teremini Nightsedge|VEoR	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	The Mad Mage of Mount Baratok|CoS	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	The Stranger|KftGV	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Tholtz Daggerdark|SKT	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
+creature	Sea Hag|MM	Unhandled entry type "spellcasting" rendered as plain text.
+creature	Thri-kreen|MM	Unhandled entry type "spellcasting" rendered as plain text.
 creature	Topaz Greatwyrm|FTD	Truncated action name from 75 to 64 characters.
-creature	Traxigor|BGDIA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Tromokratis|MOT	Truncated trait name from 73 to 64 characters.
-creature	Tyreus, Illusionist|AitFR-FCD	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 creature	Tyreus, Illusionist|AitFR-FCD	Truncated trait name from 84 to 64 characters.
+creature	Umbraxakar|WDMM	Legendary group "Shadow Dragon (Bronze Dragon)|MM" is not in the legendary group file.
 creature	Usagt|AitFR-THP	Truncated reaction name from 78 to 64 characters.
-creature	Valtagar Steelshadow|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Vertrand Shadowdusk|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Vizeran DeVir|OotA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Wei Feng Ying|JttRC	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Zikran|CM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Zorhanna Adulare|KftGV	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Zorhanna's Simulacrum|KftGV	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Zox Clammersham|WDMM	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
-creature	Zythan|CoA	Skipped resist damage modifier "damage from spells" because it does not include a standard damage type.
 option	background:baldur's gate acolyte|bgdia	unsupported: Text uses "@note"; its readable label was kept.
 option	background:baldur's gate charlatan|bgdia	unsupported: Text uses "@note"; its readable label was kept.
 option	background:baldur's gate criminal|bgdia	unsupported: Text uses "@note"; its readable label was kept.

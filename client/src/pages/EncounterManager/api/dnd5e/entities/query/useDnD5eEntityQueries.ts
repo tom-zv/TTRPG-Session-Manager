@@ -24,9 +24,10 @@ import {
   updateEntitySettingsCache,
 } from '../../../../services/dnd5e/entityTemplateCache.js';
 
-export function useDnD5eEntity(id: number) {
+/** Without `enabled` only what is already cached is returned. */
+export function useDnD5eEntity(id: number, enabled = true) {
   const queryClient = useQueryClient();
-  return useQuery({ ...entityTemplateQuery(queryClient, id), enabled: !!id });
+  return useQuery({ ...entityTemplateQuery(queryClient, id), enabled: enabled && !!id });
 }
 
 /**

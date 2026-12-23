@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PcCatalogChoice, PcCatalogSpellcastingRules } from "shared/DTO/pcCatalog/types.js";
 import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcSpell, PcSpellId, PcSpellSourceId } from "shared/DTO/pcSheets/types.js";
-import { pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
+import { pcOpenSpellAwards, pcSpellMark } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { classSpellAsk } from "./classSpells.js";
 
 const prepared: PcCatalogSpellcastingRules = {
@@ -70,6 +70,21 @@ describe("a level asks for the class picks the table allows", () => {
     // Still open a level later: the table's one new spell is offered, the two places stay the award's.
     const later = setup(bard, 11, spells("own", 12, 1));
     expect(classSpellAsk(later.entry, later.build, later.build, modifiers, [], { choices: secrets })?.spells).toBe(1);
+  });
+
+  test("a 2014 Bard reaches 18 with 22 spells known, the last two of them the any-class choices", () => {
+    const table = { ...bard, countByLevel: [4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 15, 16, 18, 19, 19, 20, 22] };
+    const open = [1, 2].map((n): PcCatalogChoice => ({
+      kind: "spell", key: `magical-secrets-18-${n}`, label: "Magical Secrets", count: 1, level: 18, mode: "known",
+      filter: { levels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+    }));
+    // Twenty held at 17, four of them the level 10 and 14 secrets: the two new places are the award's alone.
+    const before = setup(table, 18, spells("own", 20, 1));
+    expect(pcOpenSpellAwards(before.entry, { choices: open })).toBe(2);
+    expect(classSpellAsk(before.entry, before.build, before.build, modifiers, [], { choices: open })?.spells ?? 0).toBe(0);
+    // A character who added the two by hand already holds 22: nothing more is asked.
+    const byHand = setup(table, 18, spells("own", 22, 1));
+    expect(classSpellAsk(byHand.entry, byHand.build, byHand.build, modifiers, [], { choices: open })?.spells ?? 0).toBe(0);
   });
 
   test("Magical Secrets answered at this level take their places, a cantrip among them a spell known", () => {

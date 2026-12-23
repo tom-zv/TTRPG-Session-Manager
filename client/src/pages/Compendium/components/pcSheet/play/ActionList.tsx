@@ -12,6 +12,7 @@ import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "./CastP
 import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
 import { withModuleChoices, type ActionEntry, type Attack } from "./playEntries.js";
+import { counterText, UNLIMITED_USES } from "./counterText.js";
 import { poolCounter } from "./ResourceCounter.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
@@ -61,7 +62,7 @@ function SpellSlotState({ spell, name }: { spell: PcSpellView; name: string }) {
         const pool = poolId ? sheet.calculated.pools.find(entry => entry.id === poolId) : undefined;
         return (
           <li key={poolId ?? choice.payment.kind}>
-            <span>{choice.label}</span>{pool && <> <span className={styles.slotCount}>{pool.current} / {pool.capacity}</span></>}
+            <span>{choice.label}</span>{pool && <> <span className={styles.slotCount}>{counterText(pool)}</span></>}
           </li>
         );
       })}
@@ -223,7 +224,7 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
       {spell.level > 0 && !inGrave && (
         <div className={styles.actionSide}>
           {pool && pool.current > 0 && payable && <span className={`${styles.actionMeta} ${gm ? styles.freeUses : ""}`}>
-            {spell.binding?.kind === "resource" ? `${pool.label} × ${spell.binding.amount} · ${pool.current} left` : `${pool.current} free`}
+            {spell.binding?.kind === "resource" ? `${pool.label} × ${spell.binding.amount} · ${pool.unlimited ? UNLIMITED_USES.toLowerCase() : `${pool.current} left`}` : `${pool.unlimited ? UNLIMITED_USES : pool.current} free`}
           </span>}
           {spent ? <NoSlots id={spentId} level={spell.level} />
             : !payable && <span className={styles.muted}>{castUnavailable(sheet, spell)}</span>}

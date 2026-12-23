@@ -57,6 +57,10 @@ router.put("/:id/members/:userId", requireGm, campaignController.addMember);
 // DELETE /campaigns/:id/members/:userId - Remove a member; 204
 router.delete("/:id/members/:userId", requireGm, campaignController.removeMember);
 
+// POST /campaigns/:id/members/:userId/password-reset - Give a member a generated password and end all
+// their sessions; { temporaryPassword }, in this answer only. A GM account is 403.
+router.post("/:id/members/:userId/password-reset", requireGm, campaignController.resetMemberPassword);
+
 // GET /campaigns/:id/party - The party's player characters with their controllers; { party }
 router.get("/:id/party", requireGm, campaignController.listParty);
 

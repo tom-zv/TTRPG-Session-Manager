@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -418,6 +418,14 @@ describe('creature import CLI', () => {
     // process.env carries this worker's own test database settings, which dotenv does not override.
     { cwd: serverDir, env: process.env },
   )).stdout;
+  // The files a mirror run reads to follow references off left-out items and spells.
+  const writeLookups = async (data: string, items: object[] = []) => {
+    await mkdir(path.join(data, 'spells'), { recursive: true });
+    await writeFile(path.join(data, 'spells', 'index.json'), '{}');
+    await writeFile(path.join(data, 'items.json'), JSON.stringify({ item: items }));
+    await writeFile(path.join(data, 'items-base.json'), JSON.stringify({ baseitem: [] }));
+    await writeFile(path.join(data, 'magicvariants.json'), JSON.stringify({ magicvariant: [] }));
+  };
 
   test('stores the commit of a mirror and a hash of a file, and prints unchanged creatures apart from updates', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'entity-import-'));
@@ -428,15 +436,84 @@ describe('creature import CLI', () => {
       await writeFile(path.join(bestiary, 'index.json'), JSON.stringify({ MM: 'bestiary-mm.json' }));
       await writeFile(path.join(bestiary, 'template.json'), JSON.stringify({ monsterTemplate: [] }));
       await writeFile(file, JSON.stringify({ monster: monsters }));
+      await writeLookups(path.join(dir, REVISION, 'data'));
       const revisions = async () => [...new Set((await dump())['dnd5e.entities'].map(row => row.import_revision as string))];
 
       const mirror = ['--ref', REVISION, '--offline', '--cache-dir', dir];
+      // A mirror without its lair and regional texts would import creatures that lack them.
+      await expect(cli(mirror)).rejects.toThrow('legendarygroups.json is not available');
+      expect(await revisions()).toEqual([]);
+
+      const groups = path.join(bestiary, 'legendarygroups.json');
+      await writeFile(groups, JSON.stringify({ legendaryGroup: [] }));
       expect(await cli(mirror)).toContain('Inserted: 3; updated: 0; unchanged: 0; skipped: 0; failed: 0.');
       expect(await revisions()).toEqual([REVISION]);
       expect(await cli(mirror)).toContain('Inserted: 0; updated: 0; unchanged: 3; skipped: 0; failed: 0.');
 
       expect(await cli(['--file', file])).toContain('updated: 0; unchanged: 3;');
+      const [fileOnly] = await revisions();
+      expect(fileOnly).toMatch(/^[0-9a-f]{64}$/);
+
+      // The group file is an input too, so it takes part in the hash.
+      expect(await cli(['--file', file, '--legendary-groups', groups])).toContain('updated: 0; unchanged: 3;');
       expect(await revisions()).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+      expect(await revisions()).not.toEqual([fileOnly]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test('a file run compares a reviewed creature with the same texts it was given, so only a real change withdraws its icon and roles', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'entity-import-'));
+    try {
+      const dragon: FiveEToolsMonster = {
+        name: 'Adult Black Dragon', source: 'XMM', ac: [19], legendaryGroup: { name: 'Black Dragon', source: 'XMM' },
+        action: [{ name: 'Rend', entries: ['It rends with a {@item wand of wonder}.'] }], legendary: [{ name: 'Fear', entries: ['It frightens.'] }],
+      };
+      const bestiary = path.join(dir, REVISION, 'data', 'bestiary');
+      const [file, groups] = [path.join(dir, 'own.json'), path.join(bestiary, 'legendarygroups.json')];
+      await mkdir(bestiary, { recursive: true });
+      await writeFile(path.join(bestiary, 'index.json'), JSON.stringify({ XMM: 'bestiary-xmm.json' }));
+      await writeFile(path.join(bestiary, 'template.json'), JSON.stringify({ monsterTemplate: [] }));
+      await writeFile(path.join(bestiary, 'bestiary-xmm.json'), JSON.stringify({ monster: [dragon] }));
+      await writeFile(file, JSON.stringify({ monster: [dragon] }));
+      const run = (...args: string[]) => cli(['--file', file, '--offline', '--cache-dir', dir, ...args]);
+      const stored = async () => {
+        const rows = await dump();
+        const { catalog } = entityOf(rows, 'adult black dragon|xmm') as unknown as { catalog: { icon?: { value: string }; roles?: { value: { role: string }[] } } };
+        return { icon: catalog.icon?.value, roles: catalog.roles?.value.map(({ role }) => role), regional: rows['dnd5e.entity_actions'].some(row => row.action_type === 'regional') };
+      };
+      const approved = { icon: 'ttrpg:dragon-black', roles: ['Brute', 'Controller'] };
+
+      // Without the option neither side has the group, whether or not the cache holds the file.
+      expect(await run()).toContain('Inserted: 1;');
+      expect(await stored()).toEqual({ ...approved, regional: false });
+      await writeFile(groups, JSON.stringify({ legendaryGroup: [{ name: 'Black Dragon', source: 'XMM', regionalEffects: ['Fog covers the land.'] }] }));
+      expect(await run()).toContain('updated: 0; unchanged: 1;');
+      expect(await stored()).toEqual({ ...approved, regional: false });
+
+      expect(await run('--legendary-groups', groups)).toContain('updated: 1;');
+      expect(await stored()).toEqual({ ...approved, regional: true });
+
+      await writeFile(file, JSON.stringify({ monster: [{ ...dragon, ac: [21] }] }));
+      expect(await run()).toContain('withheld from 1 creature(s) whose stat block changed');
+      expect(await stored()).toEqual({ icon: undefined, roles: undefined, regional: false });
+
+      // A mirror run moves the reference off the left-out printing, a file run cannot. Its reviewed side
+      // follows the same lookups, at the reviewed commit and at another one, so approvals stay.
+      const data = path.join(dir, REVISION, 'data');
+      const wand = { name: 'Wand of Wonder', source: 'DMG', reprintedAs: ['Wand of Wonder|XDMG'] };
+      await writeLookups(data, [wand, { name: 'Wand of Wonder', source: 'XDMG' }]);
+      const rend = async () => (await dump())['dnd5e.entity_actions'].find(row => row.name === 'Rend')?.description;
+      expect(await rend()).toBe('It rends with a {@item wand of wonder|DMG}.');
+      const other = 'f'.repeat(40);
+      await cp(data, path.join(dir, other, 'data'), { recursive: true });
+      for (const ref of [REVISION, other]) {
+        const out = await cli(['--ref', ref, '--offline', '--cache-dir', dir]);
+        expect(out).not.toContain('withheld from 1');
+        expect(await rend()).toBe('It rends with a {@item Wand of Wonder|XDMG|wand of wonder}.');
+        expect(await stored()).toEqual({ ...approved, regional: true });
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

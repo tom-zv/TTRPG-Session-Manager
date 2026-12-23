@@ -49,6 +49,8 @@ interface Props {
   librarySlot?: (node: HTMLSpanElement | null) => void;
   /** Notices about the roster, shown under its heading. */
   banner?: ReactNode;
+  /** Counts the requests to open Reserves, as finding a combatant there asks for. */
+  showReserves?: number;
 }
 
 /**
@@ -68,6 +70,11 @@ export function PrepWorkspace(props: Props) {
   const side = useRef<HTMLElement>(null);
   const [bar, setBar] = useState<"Reserves" | "Notes">();
   const barOpener = useRef<HTMLElement | null>(null);
+  const [shown, setShown] = useState(props.showReserves);
+  if (shown !== props.showReserves) {
+    setShown(props.showReserves);
+    if (props.showReserves !== undefined) setBar("Reserves");
+  }
   const notes = useEncounterNotes(userId, campaignId, encounter.id);
   const unsavedNotes = !!notes.draft && notes.draft.text !== notes.saved.data?.text;
   const main = useRef<HTMLDivElement>(null);

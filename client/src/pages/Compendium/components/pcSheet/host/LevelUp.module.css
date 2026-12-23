@@ -46,6 +46,12 @@
   font-variant-numeric: tabular-nums;
 }
 /* Another class for this level: secondary to the character's own classes above it. */
+/* A prerequisite not met, in words on its own line. */
+.unmet {
+  flex-basis: 100%;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
 .multiclass {
   display: flex;
   flex-wrap: wrap;

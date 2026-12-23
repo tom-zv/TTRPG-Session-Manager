@@ -9,6 +9,8 @@ export interface SpellPayment {
 }
 
 export interface SpellPaymentRule extends SpellPayment {
+  /** The name of the package it belongs to. Absent for a record's only, unnamed one. */
+  package?: string;
   level: string;
   ability?: string | { choose: string[] };
   resourceName?: string;
@@ -41,7 +43,26 @@ const consult: SpellPaymentRule = { level: "10", spells: ["augury", "clairvoyanc
 // XGE p. 14 and XPHB p. 65. The slot the 2024 text names restores the use and is not a cast; its prepared Command is a sibling.
 const mantle = (spell: string): SpellPaymentRule => ({ level: "6", spells: [spell], terms: onceLong, withSlot: false });
 const ritual = { bucket: "ritual", terms: { kind: "ritual" }, withSlot: false } as const;
+/** AU p. 33: the school's chosen spell of level 7 or lower, once per Long Rest or with slots. */
+const signatureArcanum = Object.entries({
+  Abjuration: "A", Conjuration: "C", Divination: "D", Enchantment: "E", Evocation: "V", Illusion: "I", Necromancy: "N", Transmutation: "T",
+}).map(([name, code]): SpellPaymentRule => ({
+  package: name, level: "_", mode: "prepared", bucket: "daily", quantity: "1", spells: [{ choose: `level=1;2;3;4;5;6;7|school=${code}` }],
+  terms: onceLong, withSlot: true,
+}));
+/** EFA p. 45: the one spell, whichever package names it, once per Short or Long Rest or with slots. Upstream has it as daily. */
+const aberrantMagic = Object.entries({
+  "Mark of Handling": "animal shapes|xphb", "Mark of Storm": "control weather|xphb", "Mark of Making": "demiplane|xphb",
+  "Mark of Hospitality": "heroes' feast|xphb", "Mark of Warding": "maze|xphb", "Mark of Sentinel": "mind blank|xphb",
+  "Mark of Passage": "plane shift|xphb", "Mark of Shadow": "project image|xphb", "Mark of Healing": "regenerate|xphb",
+  "Mark of Scribing": "symbol|xphb", "Mark of Finding": "teleport|xphb", "Mark of Detection": "true seeing|xphb",
+  "Sorcerer Spell": { choose: "level=1;2;3;4;5;6;7;8|class=Sorcerer" },
+}).map(([name, spell]): SpellPaymentRule => ({
+  package: name, level: "_", mode: "prepared", ability: anyMental, bucket: "daily", quantity: "1", spells: [spell], terms: once, withSlot: true,
+}));
 const rules = new Map<string, SpellPaymentRule[]>([
+  ["feat:boon of magic school mastery|au", signatureArcanum],
+  ["feat:boon of siberys|efa", aberrantMagic],
   ["subclass:spiritual guardian|barbarian|xphb|wow", [guardian]],
   ["subclass:spiritual guardian|shaman|wow|wow", [guardian]],
   ["subclass:ancestral guardian|barbarian|phb|xge", [consult]],
@@ -101,10 +122,10 @@ const rules = new Map<string, SpellPaymentRule[]>([
   }]],
 ]);
 
-/** Match a complete payment bucket in a single unbranched package. Leave siblings to the ordinary walker. */
+/** Match a complete payment bucket of a single unbranched package, or of the named one. Leave siblings to the ordinary walker. */
 export function reviewedPayments(key: string, group: Record<string, unknown>): SpellPaymentRule[] {
-  if (group.name !== undefined) return [];
   return rules.get(key)?.filter(rule => {
+    if (group.name !== rule.package) return false;
     const levels = group[rule.mode ?? "innate"];
     const entry = isRecord(levels) ? levels[rule.level] : undefined;
     if (group.resourceName !== rule.resourceName || !isDeepStrictEqual(group.ability, rule.ability)) return false;

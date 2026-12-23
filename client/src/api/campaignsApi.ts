@@ -10,6 +10,7 @@ import type {
   CurrentEncounterDTO,
   CurrentEncounterResponse,
   EncounterHistoryResponse,
+  MemberPasswordResetResponse,
   PastEncounterDTO,
   UpdateCampaignDTO,
 } from "shared/DTO/campaigns/types.js";
@@ -114,6 +115,11 @@ export async function addCampaignMember(id: number, userId: number): Promise<Cam
 
 export async function removeCampaignMember(id: number, userId: number): Promise<void> {
   await request<void>(`/${id}/members/${userId}`, { method: "DELETE" }, "Failed to remove player");
+}
+
+/** Resets a player's password (GM) and signs them out everywhere; answers the temporary password. */
+export async function resetMemberPassword(id: number, userId: number): Promise<string> {
+  return (await request<MemberPasswordResetResponse>(`/${id}/members/${userId}/password-reset`, { method: "POST" }, "Failed to reset the password")).temporaryPassword;
 }
 
 /** The campaign's party (GM): its player characters, each with the accounts that run it. */

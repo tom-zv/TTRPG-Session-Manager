@@ -51,9 +51,11 @@ type ConsoleProps = HistoryScope & {
   unanswered?: () => boolean;
   /** Counts the requests to bring Activity to the front, as a send without an answer asks for. */
   reveal?: number;
+  /** A tool to bring to the front, once per count. */
+  show?: { tab: Tab; count: number };
 };
 
-export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, reveal = 0, ...scope }: ConsoleProps) {
+export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, counts, drafts, version, confirm, unanswered, reveal = 0, show, ...scope }: ConsoleProps) {
   const key = `ttrpg.console.${scope.userId}`;
   const [prefs, setPrefs] = useState(() => isGm ? { expanded: false, height: 200, tab: tabs[0] } : preferences(key));
   const { expanded, height, tab } = prefs;
@@ -61,6 +63,11 @@ export function Console({ slots = {}, pendingCount, isGm = true, toolbarEnd, cou
   if (revealed !== reveal) {
     setRevealed(reveal);
     setPrefs({ ...prefs, expanded: true, tab: "Activity" });
+  }
+  const [shown, setShown] = useState(show?.count);
+  if (show && shown !== show.count) {
+    setShown(show.count);
+    setPrefs({ ...prefs, expanded: true, tab: show.tab });
   }
   const available = tabs.filter(name => name === "Activity" || slots[name]);
   const active = available.includes(tab) ? tab : "Activity";

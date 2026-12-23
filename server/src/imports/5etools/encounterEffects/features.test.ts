@@ -160,3 +160,46 @@ test("Eldritch Hex can transfer during death saves without restarting the slot c
     expect(hex.reminders?.[0].text).toMatch(/0 HP.*death saves.*bonus action on a later turn.*concentration.*remaining time/i);
   }
 });
+
+test("a feature the text ends with its user's incapacity or death releases every mode that way", () => {
+  const incapacity = ["sourceIncapacitated"];
+  const fall = ["sourceDead", "sourceIncapacitated"];
+  const rows: [string, string | undefined, string[]][] = [
+    ["Rage", undefined, incapacity], ["Starry Form", "dragon", incapacity],
+    ["Elemental Attunement", "elemental-epitome", incapacity], ["Draconic Flight", undefined, incapacity],
+    ["Turn Undead", "sear-undead", fall], ["War God's Blessing", "spiritual-weapon", fall],
+    ["Wild Shape", "circle-forms", fall], ["Primal Companion", undefined, ["sourceDead"]],
+    ["Pact of the Blade", undefined, ["sourceDead"]],
+  ];
+  for (const [name, variant, endings] of rows) expect(apply(name, variant).endsWhen).toEqual(endings);
+  // Persistent Rage ends on unconsciousness, not on every incapacitation.
+  expect(apply("Rage", "persistent-rage").endsWhen).toEqual([]);
+});
+
+test("benefits tied to a concentrated spell end with it, and only there", () => {
+  expect(apply("Hunter's Mark Enhancements").endsWhen).toEqual(["sourceConcentrationEnds"]);
+  expect(apply("Extended Spell", "concentration").endsWhen).toEqual(["sourceConcentrationEnds"]);
+  expect(apply("Extended Spell").endsWhen).toBeUndefined();
+});
+
+test("reminders carry the printed amounts and limits", () => {
+  const rows: [string, string | undefined, RegExp][] = [
+    ["Divine Fury", undefined, /1d6 plus half Barbarian level.*Necrotic or Radiant/],
+    ["Overchannel", undefined, /Maximum damage.*turn cast.*ignoring Resistance and Immunity/],
+    ["Wild Shape", undefined, /No spellcasting/], ["Wild Shape", "circle-forms", /higher of the Beast's AC and 13 \+ Wisdom/],
+    ["Holy Nimbus", undefined, /save a Fiend or Undead forces/],
+    ["Trance of Order", undefined, /Attack rolls against you cannot benefit.*9 or lower as 10/],
+    ["Arcane Ward", undefined, /after your resistances.*twice the slot level/],
+  ];
+  for (const [name, variant, text] of rows) expect(apply(name, variant).reminders?.[0].text).toMatch(text);
+});
+
+test("choices the text adds get their own tracking without granting a condition", () => {
+  for (const name of ["Stealth Attack", "Sculpt Spells", "Improved Illusions", "Investment of the Chain Master"]) {
+    expect(apply(name).conditions).toEqual([]);
+  }
+  expect(apply("Tactical Master").duration).toEqual({ kind: "nextTurn", anchor: "source", boundary: "start" });
+  expect(apply("Tactical Master", "slow").reminders?.[0].text).toMatch(/10 feet/);
+  expect(apply("Wild Magic Surge", "53-56-extra-action").reminders?.[0].text).toMatch(/extra action on this turn/);
+  expect(apply("Bolstering Treats", "consumed-treat").duration.kind).toBe("manual");
+});

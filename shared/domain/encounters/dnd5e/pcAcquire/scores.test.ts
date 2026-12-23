@@ -36,6 +36,19 @@ describe("feat increases are one legal award", () => {
       selections: boost(["str"], [2]) }).entity.abilityScores.str).toBe(22);
   });
 
+  test("the answer naming the feat's own package leaves the increase standing; one to a choice it does not have refuses it", () => {
+    const packaged = option(95, "feat", "Boon", {
+      metadata: { groups: [{ id: "spell-package", label: "Spell package", alternatives: [{ id: "fire", label: "Fire" }] }] },
+      choices: [{ key: "boost", label: "Increase", kind: "ability", count: 1, amount: 1, values, ceiling: 30 }],
+    });
+    const take = (key: string) => acquire(packaged, withClass(), {
+      entity: base, selections: [{ key, selections: [{ key: "fire", label: "Fire" }] }, ...boost(["str"])],
+    }).entity.abilityScores.str;
+    expect(take("branch.spell-package")).toBe(11);
+    expect(take("branch.other")).toBe(10);
+    expect(take("ability-2")).toBe(10);
+  });
+
   test("a chosen increase fits under its ceiling on top of the fixed one taken with it, and alone when that is declined", () => {
     const titan = option(94, "feat", "Titan's Heir", { metadata: { abilityIncreases: [{ ability: "str", amount: 2, ceiling: 20 }] },
       choices: [{ key: "boost", label: "Increase", kind: "ability", count: 1, amount: 1, values, ceiling: 20 }] });

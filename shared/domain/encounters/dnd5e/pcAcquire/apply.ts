@@ -14,7 +14,7 @@ import { pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
 import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcTrainingMark, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
 import { pcReconcileTraits, recordTrait } from "./traits.js";
-import { linkCosts, pcManualClassPool, pcWithFeatureMarks, withoutLostPoolLinks } from "./pools.js";
+import { joinSharedPools, linkCosts, pcManualClassPool, pcWithFeatureMarks, withoutLostPoolLinks } from "./pools.js";
 import { pcSpeciesLineageIds, speciesLineage } from "./lineage.js";
 import { pcDisplacedBranchKeys, pcWithLineageReplacement } from "./replacements.js";
 import { pcReconcileSpellGrants } from "./grants.js";
@@ -292,5 +292,5 @@ export function applyAcquireLines(
   if (owner && (option.metadata.spellGroups?.length || option.choices.some(isPcBookChoice))) {
     build = pcReconcileSpellGrants(context.build, build, { ref: owner, option });
   }
-  return pcReconcileTraits(context.build, { build: linkCosts(context.build, withoutLostPoolLinks(context.build, build)), entity });
+  return pcReconcileTraits(context.build, { build: linkCosts(context.build, joinSharedPools(withoutLostPoolLinks(context.build, build))), entity });
 }

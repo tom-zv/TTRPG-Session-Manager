@@ -304,16 +304,23 @@ function edit(state: RosterState, change: RosterEdit): boolean {
   }
 }
 
+/** Someone of the turn this change puts ahead of the order, once. */
+function insertedMember(state: RosterState, change: RosterEdit): number | undefined {
+  if (change.type === "deploy") return change.timing === "actNext" ? change.memberIds[0] : undefined;
+  if (change.type === "add") return change.insert ? state.nextInstanceId : undefined;
+  return change.type === "group" && change.insert ? change.memberIds[0] : undefined;
+}
+
 /** No effects or authority changes are executed here. Failed edits leave the input untouched. */
 export function applyRosterChange(state: RosterState, change: RosterEdit): RosterState | null {
-  const insert = change.type === "deploy" && change.timing === "actNext";
-  if (insert && (state.phase !== "running" || !state.initiativeOrder.length)) return null;
+  const insert = insertedMember(state, change);
+  if (insert !== undefined && (state.phase !== "running" || !state.initiativeOrder.length)) return null;
   // One insert cannot stand for two positions. Both take their normal places instead.
-  if (insert && hasExtraTurn(state, change.memberIds)) return null;
+  if (insert !== undefined && hasExtraTurn(state, [insert])) return null;
   const draft = structuredClone(state);
   if (!edit(draft, change)) return null;
   synchronizeGroups(draft);
-  const next = reconcileTurns(state, draft, insert ? change.memberIds[0] : undefined, "shown" in change && change.shown);
+  const next = reconcileTurns(state, draft, insert, "shown" in change && change.shown, "more" in change && change.more);
   if ("reachedBy" in change && change.reachedBy) next.roster.schedule.reachedBy = structuredClone(change.reachedBy);
   return next;
 }

@@ -1185,6 +1185,25 @@ describe("Current feature dice", () => {
     expect(within(acquiredList()).getAllByText(/^\d+d\d+$/).map(node => node.textContent).sort()).toEqual(["1d6", "2d6", "2d8"]);
   });
 
+  test("a 2014 Barbarian 20 reads Unlimited Rages in the list, the full feature and its Configure rule, with nothing to spend", async () => {
+    const user = userEvent.setup();
+    const pool = "rages" as PcManualPoolId;
+    const feature: PcFeature = { id: "rage" as PcFeatureId, name: "Rage", category: "class", classId: fighter, level: 1, poolIds: [pool],
+      source: { name: "Rage" }, paragraphs: ["You can imagine a wild fury."], choices: [] };
+    renderFeatures({}, reprojectSheet(emptyCaster, { build: {
+      ...emptyCaster.build, startingClassId: fighter, features: [feature], classes: [{ id: fighter, origin: { name: "Barbarian" }, level: 20, hitDie: 12 }],
+      levels: Array.from({ length: 20 }, (_, index) => ({ level: index + 1, classId: fighter, spells: [] })),
+      pools: [{ id: pool, label: "Rages", capacity: 0, source: { name: "Barbarian" }, recovery: [{ on: "long", kind: "all" }],
+        scaling: { kind: "table", by: "classLevel", classId: fighter, table: [2, 2, 3, 3, 3, 4], unlimitedFrom: 20 } }],
+    } }));
+    expect(within(acquiredList()).getByLabelText("Rages: unlimited uses")).toHaveTextContent("Unlimited");
+    await openFullFeature(user, "Rage");
+    expect(screen.getByRole("status", { name: "Rages remaining" })).toHaveTextContent(/^Unlimited$/);
+    expect(screen.queryByRole("button", { name: /(Spend|Restore) one/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Configure uses/ }));
+    expect(screen.getByText("Unlimited · Barbarian level table, unlimited from level 20")).toBeVisible();
+  });
+
   test.each([["Brakka", "Fighter", "Trip Attack"], ["Garona", "Warrior", "Mortal Strike"]])(
     "%s at level 13 has one Superiority Dice counter and no spend control on the maneuver", async (_, name, maneuver) => {
       const user = userEvent.setup();

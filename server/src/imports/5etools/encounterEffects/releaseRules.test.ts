@@ -95,8 +95,6 @@ test("grapples held by a creature end when it dies or is incapacitated, and swal
   for (const id of ["monsters/beholder-eye-rays-6-telekinetic-ray", "monsters/death-tyrant-eye-rays-6-telekinetic-ray"]) {
     expect(snapshotEnding(at(id))).toEqual(["sourceDead", "sourceIncapacitated"]);
   }
-  // 05-R1: only the Kraken swallow tracks Restrained alone, which its text ends on death.
-  expect(snapshotEnding(at("monsters/kraken-swallow"))).toEqual(["sourceDead"]);
 });
 
 test("05-R1: swallows that leave the victim Blinded inside the corpse stay manual and say what death changes", () => {
@@ -108,17 +106,31 @@ test("05-R1: swallows that leave the victim Blinded inside the corpse stay manua
   }
 });
 
+test("05-R1: the Kraken swallow stays manual, since the victim is still inside the corpse", () => {
+  const row = at("monsters/kraken-swallow");
+  expect(has(row, "blinded")).toBe(false);
+  expect(snapshotEnding(row) ?? []).toEqual([]);
+  expect(row.rules.reminders?.map(entry => entry.text).join(" "))
+    .toMatch(/On Kraken death remove Restrained only; the rest stays until the victim escapes\. Spend 15 feet/);
+});
+
 test("05-R2: the Erinyes rope restraint ends when the Erinyes dies", () => {
   expect(snapshotEnding(at("monsters/erinyes-entangling-rope-requires-magic-rope"))).toEqual(["sourceDead"]);
 });
+
+// Item states with no condition that their own text ends on the source's death.
+const endsWithSource = ["items/deck-of-many-things/flames", "items/ring-of-mind-shielding/imperceptible"];
 
 test("rows that only reuse a grapple preset's base never inherit its release", () => {
   for (const row of rows.filter(entry => entry.variant && entry.rules.endsWhen?.length)) {
     const own = row.preset.variants?.find(variant => variant.key === row.variant)?.rules.endsWhen;
     expect(own ?? row.preset.endsWhen).toBeDefined();
-    expect(has(row, "grappled") || has(row, "restrained") || row.rules.endsWhen!.includes("sourceConcentrationEnds")).toBe(true);
+    // Feature modes are the user's own state, ending with them as the printed rule says.
+    // A Find Steed mount vanishes when its caster dies.
+    expect(row.id.startsWith("features/") || row.id === "spells/find-steed" || has(row, "grappled") || has(row, "restrained")
+      || row.rules.endsWhen!.includes("sourceConcentrationEnds") || endsWithSource.includes(`${row.id}/${row.variant}`)).toBe(true);
   }
-  expect(at("monsters/kraken-swallow", "knockdown").rules.endsWhen).toEqual([]);
+  expect(at("monsters/kraken-swallow", "knockdown").rules.endsWhen).toBeUndefined();
   expect(snapshotEnding(at("monsters/roper-tentacle", "regrowth"))).toEqual([]);
 });
 
@@ -128,4 +140,22 @@ test("effects the text lets outlive their source stay manual", () => {
     "items/rope-of-entanglement", "monsters/centaur-warden-entangling-trail", "items/apparatus-of-kwalish"]) {
     expect(at(id).rules.endsWhen).toBeUndefined();
   }
+});
+
+test("a feature's wider mode keeps the release only when its own text does", () => {
+  expect(snapshotEnding(at("features/rage"))).toEqual(["sourceIncapacitated"]);
+  expect(snapshotEnding(at("features/rage", "persistent-rage"))).toEqual([]);
+  expect(snapshotEnding(at("features/invoke-duplicity", "improved-duplicity"))).toEqual(["sourceIncapacitated"]);
+  // The printed rule names only the Druid's incapacity, so a gifted emanation is removed by hand.
+  expect(snapshotEnding(at("features/wrath-of-the-sea"))).toEqual(["sourceIncapacitated"]);
+  expect(snapshotEnding(at("features/wrath-of-the-sea", "oceanic-gift"))).toEqual([]);
+});
+
+test("creature states the text ends on death release with the source, and no other golem trigger", () => {
+  for (const id of ["monsters/aboleth-dominate-mind-2-day", "monsters/clay-golem-berserk", "monsters/flesh-golem-berserk",
+    "monsters/galeb-duhr-animate-boulders-1-day", "monsters/treant-animate-trees-1-day",
+    "monsters/shrieker-fungus-shriek", "monsters/incubus-restless-touch"]) {
+    expect(snapshotEnding(at(id))).toEqual(["sourceDead"]);
+  }
+  expect(snapshotEnding(at("monsters/flesh-golem-berserk", "calmed"))).toEqual([]);
 });

@@ -11,7 +11,7 @@ import {
 } from "./origins.js";
 import { pcWithOptionMarks } from "./marks.js";
 import {
-  keepConsumedPools, linkCosts, lostBuiltInPools, pcCostPools, pcWithFeatureMarks, withoutLostPoolLinks, withoutPoolLinks, withoutRetiredPools,
+  joinSharedPools, keepConsumedPools, linkCosts, lostBuiltInPools, pcCostPools, pcWithFeatureMarks, refreshedSharedPool, releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks, withoutRetiredPools,
   withoutSubmittedSharedLinks,
 } from "./pools.js";
 import { resolveAcquirePlan } from "./plan.js";
@@ -116,14 +116,19 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
     // Refresh a spell allowance with its owning line below. Other copies of this option
     // keep their own payment rules and revision until explicitly refreshed.
     if (pool.id.startsWith(PC_SPELL_POOL)) return pool;
+    const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
+    const shared = kind === "class" && id !== undefined ? refreshedSharedPool(build, pool, id, resource) : undefined;
+    if (shared) return shared.source.catalogId === option.id ? { ...shared, source: refreshedOrigin(option, shared.source), recovery: resource?.recovery ?? shared.recovery } : shared;
     if (pool.source.catalogId !== option.id || (single ? kind !== "pool" || pool.id !== id : !follows(pool.scaling?.classId))) return pool;
     const source = refreshedOrigin(option, pool.source);
-    const resource = metadata.resources?.find(entry => entry.key === pool.resourceKey);
     if (!resource && pool.scaling && pool.resourceKey !== undefined) obsolete.add(pool.id);
     if (!resource || !pool.scaling) return { ...pool, source };
     const owner = pool.scaling.classId ?? classId as PcClassId | undefined ?? owningClass(option, { build })?.id;
     if ("by" in resource.capacity && resource.capacity.by === "classLevel" && !owner) return { ...pool, source };
-    return { ...pool, source, scaling: { ...resource.capacity, ...(owner ? { classId: owner } : {}) }, recovery: resource.recovery };
+    return { ...pool, source, scaling: {
+      ...resource.capacity, ...(owner ? { classId: owner } : {}),
+      ...(pool.scaling.sharers && "acrossClasses" in resource.capacity ? { sharers: pool.scaling.sharers } : {}),
+    }, recovery: resource.recovery };
   });
   const ability = metadata.spellcasting?.ability ?? abilityOf(metadata.spellcastingAbility);
   const spellSources = build.spellSources.map(source => {
@@ -135,7 +140,7 @@ function refreshSnapshot(build: PcBuild, ref: PcOriginRef, option: PcCatalogOpti
   if (single) return next;
   const withClasses = (classes: PcClass[]): PcBuild => {
     const refreshed = withPicksAsGrants({ ...next, classes }, ref, granted);
-    return linkCosts(build, withoutLostPoolLinks(build, refreshed));
+    return linkCosts(build, joinSharedPools(withoutLostPoolLinks(build, refreshed)));
   };
   switch (kind) {
     case "class":
@@ -190,6 +195,7 @@ export function detachRemovedClasses(previous: PcBuild | null, next: PcBuild, en
   // Settle direct Compendium links after restoring omitted counters, even on saves without acquire requests.
   // A provider the save removed takes its pool and every link to it, also a borrower's (catalog-resource-costs §3).
   next = previous ? withoutRetiredPools(previous, keepConsumedPools(previous, withoutSubmittedSharedLinks(previous, next))) : next;
+  if (previous) next = releaseSharedPools(previous, next);
   next = pcWithoutLostArmorFormula(previous, linkCosts(previous, next));
   if (!previous) return next;
   const current = new Map(next.classes.map(entry => [entry.id, entry]));

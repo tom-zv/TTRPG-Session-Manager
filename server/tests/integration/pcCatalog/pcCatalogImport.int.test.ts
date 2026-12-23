@@ -49,10 +49,11 @@ async function cli(args: string[] = [], fixtures = pcCatalogFixtures()) {
   });
 }
 
-async function runCli(args: string[], fixtures: PcCatalogInputs) {
+async function runCli(args: string[], fixtures: PcCatalogInputs, lookups: Record<string, unknown> = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "pc-catalog-"));
   try {
     await mkdir(path.join(dir, "class"));
+    if (Object.keys(lookups).length) await mkdir(path.join(dir, "spells"));
     const files = {
       "class/index.json": Object.fromEntries(fixtures.classFiles.map(({ file }) => [path.basename(file, ".json"), file])),
       ...Object.fromEntries(fixtures.classFiles.map(({ file, data }) => [`class/${file}`, data])),
@@ -60,6 +61,7 @@ async function runCli(args: string[], fixtures: PcCatalogInputs) {
       "backgrounds.json": fixtures.backgrounds,
       "feats.json": fixtures.feats,
       "optionalfeatures.json": fixtures.optionalFeatures,
+      ...lookups,
     };
     await Promise.all(Object.entries(files).map(([file, data]) => writeFile(path.join(dir, file), JSON.stringify(data))));
     const { stdout } = await promisify(execFile)(tsx, [
@@ -114,6 +116,36 @@ async function campaigns() {
 }
 
 describe("PC catalog import CLI", () => {
+  test("moves text references to left-out records only when the lookup files are there, with the same revision", async () => {
+    const fixtures = pcCatalogFixtures();
+    fixtures.feats.feat[2].entries = ["Carry an {@item ink pen|phb} and know {@spell branding smite}."];
+    const inputs = { ...fixtures, classFiles: [{ file: "fighter.json", data: fixtures.fighter }, { file: "warlock.json", data: fixtures.warlock }] };
+    const reprint = (name: string, uid: string) => ({ name, source: "PHB", reprintedAs: [uid] });
+    const lookups = {
+      "items.json": { item: [reprint("Ink Pen", "Ink Pen|XPHB"), { name: "Ink Pen", source: "XPHB" }] },
+      "items-base.json": { baseitem: [] },
+      "magicvariants.json": { magicvariant: [] },
+      "spells/index.json": { PHB: "spells-phb.json", XPHB: "spells-xphb.json" },
+      "spells/spells-phb.json": { spell: [reprint("Branding Smite", "Shining Smite|XPHB")] },
+      "spells/spells-xphb.json": { spell: [{ name: "Shining Smite", source: "XPHB" }] },
+    };
+    const stored = async () => ({
+      text: (await readPcCatalogOption({ optionId: (await option("feat:alert|xphb")).id, campaignId: null, includeHidden: true }))?.sections[0]?.text,
+      revision: (await option("feat:alert|xphb")).import_revision,
+    });
+
+    // A folder with the item files the choices need, but no variants and no spells, keeps the printed tags.
+    await runCli(["--sources", "XPHB"], inputs, { "items.json": lookups["items.json"], "items-base.json": lookups["items-base.json"] });
+    const printed = await stored();
+    expect(printed.text).toBe("Carry an {@item ink pen|phb} and know {@spell branding smite}.");
+
+    expect(await runCli(["--sources", "XPHB"], inputs, lookups)).toContain("Inserted: 0; updated: 1;");
+    const moved = await stored();
+    expect(moved.text).toBe("Carry an {@item Ink Pen|XPHB|ink pen} and know {@spell Shining Smite|XPHB|branding smite}.");
+    expect(moved.revision).toBe(printed.revision);
+    expect(await runCli(["--sources", "XPHB"], inputs, lookups)).toContain("Inserted: 0; updated: 0;");
+  }, 60_000);
+
   test("default player searches show only modern core options and exclude the Swords bard's PHB styles until included", async () => {
     const books = ["PHB", "XPHB"];
     const styles = ["Dueling", "Two-Weapon Fighting"];

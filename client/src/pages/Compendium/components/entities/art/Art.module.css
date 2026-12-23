@@ -107,6 +107,15 @@
 .roles legend { font-weight: 600; }
 .controls button[aria-pressed="true"] { color: #d2e6ff; background: #253a54; border-color: #76abea; }
 .controls input[type="file"] { width: 235px; }
-.actions { justify-content: end; }
+/* Outside the fields, so it stays at the bottom of the dialog's scroll area while they pass under it. */
+.actions {
+  position: sticky;
+  bottom: -1.25rem;
+  z-index: 1;
+  justify-content: end;
+  margin: 0 -1.25rem -1.25rem;
+  padding: .5rem 1.25rem 1rem;
+  background: var(--surface-popover);
+}
 .choices button > span { display: grid; }
 .credit a { color: inherit; }

@@ -1,7 +1,7 @@
 import { DAMAGE_TYPES } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import {
   PC_CATALOG_KINDS,
-  type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcCatalogMetadata,
+  type PcCatalogChoice, type PcCatalogDefense, type PcCatalogEdition, type PcCatalogKind, type PcAbilityMinimums, type PcCatalogMetadata,
   type PcCatalogProficiency, type PcCatalogRelationKind, type PcCatalogResource, type PcCatalogSection,
   type PcCatalogEquipmentSuggestion, type PcCatalogSpellcastingRules, type PcCatalogSpellFilter, type PcCatalogSuggestion, type PcCatalogValue,
   type PcCatalogSpellGrant, type PcCatalogSpellGroup, type PcProgressionTable,
@@ -30,7 +30,7 @@ import {
 import { grantsAllFeatures } from "./reviewedFeatureLists.js";
 import { printedUses } from "./printedUses.js";
 import { reviewedPayments } from "./spellPayments.js";
-import { initiateWithSlot, invocationCondition, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
+import { initiateWithSlot, invocationCondition, reviewedSpellFilter, SCHOOL_CODES, spellEntries } from "./spellGrants.js";
 import { masteryAwards, masteryKinds, schoolAwards } from "./catalogAwards.js";
 
 export interface PcCatalogInputs {
@@ -471,8 +471,9 @@ type NormalizeContext = {
 
 /** Reviewed awards computed once for the whole plan, before any row is normalized. */
 interface CatalogAwards {
-  /** The weapon-kind vocabulary every mastery choice offers. */
+  /** The weapon-kind vocabulary mastery choices offer, and its melee part for the classes that print only that. */
   masteryKinds: PcCatalogValue[];
+  meleeMasteryKinds: PcCatalogValue[];
   /** Paired school subclasses: their book choices and the `additionalSpells` left for ordinary processing. */
   schools: ReadonlyMap<string, NonNullable<ReturnType<typeof schoolAwards>>>;
   /** Savant feature key → the inferred prompt key its subclass's book choices replace. */
@@ -481,7 +482,7 @@ interface CatalogAwards {
   diceConflicts: ReadonlyMap<string, string[]>;
 }
 
-const NO_AWARDS: CatalogAwards = { masteryKinds: [], schools: new Map(), superseded: new Map(), diceConflicts: new Map() };
+const NO_AWARDS: CatalogAwards = { masteryKinds: [], meleeMasteryKinds: [], schools: new Map(), superseded: new Map(), diceConflicts: new Map() };
 
 /** The keys a class or subclass progression lists, decoded exactly. */
 function progressionKeys(raw: UpstreamRecord, kind: "classFeature" | "subclassFeature"): string[] {
@@ -530,7 +531,7 @@ function catalogAwards(inputs: PcCatalogInputs, index: ReadonlyMap<string, Input
       !same(diceColumn(input.normalized, column, quiet), expected)).map(input => input.identity.key);
     return conflicting.length ? [[featureKey, conflicting] as const] : [];
   }));
-  return { masteryKinds: masteryKinds(inputs.itemsBase), schools: paired, superseded, diceConflicts };
+  return { masteryKinds: masteryKinds(inputs.itemsBase), meleeMasteryKinds: masteryKinds(inputs.itemsBase, true), schools: paired, superseded, diceConflicts };
 }
 
 function valuesOf(list: string[], names?: Readonly<Record<string, string>>): PcCatalogValue[] {
@@ -1417,7 +1418,7 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
   groups.forEach((group, index) => {
     const { id: groupId, label, branch } = packages[index];
     const groupName = branch ? label : text(group.name);
-    const payments = groups.length === 1 ? reviewedPayments(row.key, group) : [];
+    const payments = groups.length === 1 || group.name !== undefined ? reviewedPayments(row.key, group) : [];
     if (payments.length && row.key === "subclass:wild heart|barbarian|xphb|xphb") {
       packages[index].ability = "wis";
       row.content.metadata.spellcastingAbility = "wis";
@@ -1471,7 +1472,8 @@ function normalizeSpells(raw: UpstreamRecord, context: NormalizeContext): void {
           const choose = value.choose;
           // A failed Savant pairing must not turn a book award into an ordinary spell grant.
           const allowSchool = !(row.kind === "subclass" && raw.className === "Wizard");
-          let filter = typeof choose === "string" ? spellFilter(choose, allowSchool) : undefined;
+          let filter = reviewedSpellFilter(row.key, mode, atLevel, value.choose, levels[atLevel])
+            ?? (typeof choose === "string" ? spellFilter(choose, allowSchool) : undefined);
           let quantity = value.count;
           if (isRecord(choose) && Array.isArray(choose.from) && value.count === undefined) {
             const names = choose.from.map(uid => typeof uid === "string" ? suggestion(uid, "PHB")?.name : undefined);
@@ -1638,6 +1640,13 @@ const STYLE_ALTERNATIVES: Record<string, string[]> = {
   "classFeature:fighting style|demon hunter|wow|2|wow": ["feat:druidic warrior|xphb", VOID_WARRIOR],
 };
 
+// XGE p. 28 names its options Arrows and AU p. 9 names them Shots: each subclass printing offers its own book's.
+const ARCANE_SHOT_SOURCES: Record<string, string> = {
+  "subclass:arcane archer|fighter|phb|xge": "XGE",
+  "subclass:arcane archer|fighter|xphb|xge": "XGE",
+  "subclass:arcane archer|fighter|xphb|au": "AU",
+};
+
 function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?: InputRow): void {
   const { row } = context;
   for (const [kind, field, familyField] of [
@@ -1663,7 +1672,9 @@ function normalizeGroups(raw: UpstreamRecord, context: NormalizeContext, parent?
         }
         const gained = atLevel === "*" ? total : total - previous - (required.get(level!)?.length ?? 0);
         if (atLevel !== "*") previous = total;
-        if (gained > 0) row.content.choices.push({ kind, key: `${field}-${index + 1}-${atLevel}`, label, count: gained, filter: { families: boonAward ? [] : families }, level });
+        const source = kind === "optionalFeature" && families.includes("AS") ? ARCANE_SHOT_SOURCES[row.key] : undefined;
+        const filter = { families: boonAward ? [] : families, ...(source ? { sources: [source] } : {}) };
+        if (gained > 0) row.content.choices.push({ kind, key: `${field}-${index + 1}-${atLevel}`, label, count: gained, filter, level });
       }
     });
   }
@@ -1889,9 +1900,10 @@ const SPELLCASTING_PHRASES: Readonly<Record<string, string>> = {
   spellcastingFeature: "Spellcasting feature",
 };
 
-/** A linked record's printed name. A third UID part is what the book prints, down to the choice it needs. */
-function prerequisiteName(uid: string, name: string): string {
-  return displayName(titleCase(uid.split("|")[2]?.trim() || name)).replace(SMALL_WORDS, word => word.toLowerCase());
+/** A linked record's printed name. A feat UID's third part is what the book prints, down to the choice it needs. */
+function prerequisiteName(kind: PcCatalogKind, uid: string, name: string): string {
+  // Class feature and subclass UIDs hold the class source there.
+  return displayName(titleCase(kind === "feat" && uid.split("|")[2]?.trim() || name)).replace(SMALL_WORDS, word => word.toLowerCase());
 }
 
 /** Capital first letters, keeping the hyphen of "Half-Elf" that `titleCase` drops. */
@@ -1978,7 +1990,7 @@ function normalizePrerequisites(raw: unknown, context: NormalizeContext): { sect
           if (!uid || !target) return [];
           const position = context.reference("mention", kind, uid);
           if (position !== undefined) requires.push(position);
-          return [prerequisiteName(uid, target.name)];
+          return [prerequisiteName(kind, uid, target.name)];
         });
         if (names.length) parts.push(names.join(" or "));
       } else if (key === "spell") {
@@ -2188,6 +2200,45 @@ function normalizePrimaryAbilities(raw: UpstreamRecord): PcAbility[] | undefined
 }
 
 /**
+ * What multiclassing asks of a class. 2014 classes print `requirements` (`{dex, wis}` is both, `{or: [{str, dex}]}` either);
+ * 2024 classes print only the primary ability, needed at 13 (one object with two keys is both, two objects either).
+ * A class with neither (Mystic, sidekicks) stays unknown. A reskin reads what it copies, as it does for its features.
+ */
+function normalizeMulticlassRequirements(raw: UpstreamRecord, context: NormalizeContext): PcAbilityMinimums[] | undefined {
+  const printed = isRecord(raw.multiclassing) ? raw.multiclassing.requirements : undefined;
+  if (printed === undefined) {
+    const primary = records(raw.primaryAbility).map(entry => Object.fromEntries(Object.entries(entry).flatMap(([key, enabled]) => {
+      const ability = enabled === true ? abilityCode(key) : undefined;
+      return ability ? [[ability, 13]] : [];
+    })) as PcAbilityMinimums).filter(minimums => Object.keys(minimums).length);
+    return primary.length ? primary : undefined;
+  }
+  let complete = true;
+  const read = (entry: unknown): [PcAbility, number][] => isRecord(entry) ? Object.entries(entry).flatMap(([key, value]) => {
+    if (key === "or") return [];
+    const ability = abilityCode(key);
+    const minimum = integer(value, 1, 30);
+    if (!ability || !minimum) complete = false;
+    return ability && minimum ? [[ability, minimum]] : [];
+  }) : [];
+  const all = read(printed);
+  const either = isRecord(printed) ? records(printed.or) : [];
+  // Each key of an `or` entry is a way in, on top of whatever is asked alongside.
+  const alternatives = either.length === 1 ? read(either[0]).map(one => Object.fromEntries([...all, one])) : [Object.fromEntries(all)];
+  if (!complete || either.length > 1 || !alternatives.every(minimums => Object.keys(minimums).length)) {
+    context.unsupported("The multiclass requirement is not read; nothing is marked.");
+    return undefined;
+  }
+  return alternatives;
+}
+
+/** Restrictions printed as text, by option key: the species that may take it. */
+const REQUIRED_SPECIES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  // Battlerager, SCAG p121 (and its copy under the 2024 Barbarian): dwarves only. Duergar are dwarves.
+  ["phb", "xphb"].map(source => [`subclass:battlerager|barbarian|${source}|scag`, ["Dwarf", "Dwarf (Kaladesh)", "Duergar"]]),
+);
+
+/**
  * Base features whose later progression entries reprint them unchanged (design §4): the class grants each once, at its
  * reviewed base entry, and the counter it owns scales with the class level. Reviewed for the XPHB Fighter and its
  * unmodified WoW copy only, by exact base and later keys. The later rows stay in the catalog to browse.
@@ -2352,6 +2403,11 @@ function normalizeRow(
     if (resources) metadata.resources = resources;
     const primaryAbilities = normalizePrimaryAbilities(raw);
     if (primaryAbilities) metadata.primaryAbilities = primaryAbilities;
+    const requirements = normalizeMulticlassRequirements(raw, context);
+    if (requirements) metadata.multiclassRequirements = requirements;
+  }
+  if (Object.hasOwn(REQUIRED_SPECIES, row.key)) {
+    metadata.requiredSpecies = [...REQUIRED_SPECIES[row.key]];
   }
   if (isRecord(raw.startingProficiencies)) metadata.startingProficiencies = normalizeProficiencies(raw.startingProficiencies, context, "starting");
   if (isRecord(raw.multiclassing) && isRecord(raw.multiclassing.proficienciesGained)) {
@@ -2387,7 +2443,7 @@ function normalizeRow(
   normalizeMovement(grants, row);
   calculatedEffects(context, raw);
   abilityChoices(raw, context);
-  const mastery = masteryAwards(row.key, raw, awards.masteryKinds);
+  const mastery = masteryAwards(row.key, raw, awards.masteryKinds, awards.meleeMasteryKinds);
   row.content.choices.push(...mastery.choices);
   if (mastery.diagnostic) context.unsupported(mastery.diagnostic);
   normalizeGroups(raw, context, input.parent && index.get(input.parent.key));

@@ -3,7 +3,7 @@ import { prepareBestiary } from "../convert/bestiary.js";
 import { transform5eToolsMonster } from "../convert/monster-converter.js";
 import { buildItemImportPlan } from "../convert/item-converter.js";
 import { buildPcCatalogImportPlan, type PcCatalogInputs } from "../convert/pc-catalog-converter.js";
-import { buildReplacementLookup, itemReplacementRecords } from "../convert/replacements.js";
+import { buildReplacementLookup, itemReplacementRecords, replaceOptionReferences } from "../convert/replacements.js";
 import { createSourceFilter, type SourceFilter } from "../convert/source-filter.js";
 import { buildSpellClassLookup, transform5eToolsSpell } from "../convert/spell-converter.js";
 import type { Files } from "./inputs.js";
@@ -38,9 +38,12 @@ export function kindFiles(files: Files, kind: Kind): string[] {
   return [...indexed(files, "class"), ...OPTION_FILES];
 }
 
-/** Every path the four imports can read, from the index files present. */
+const LEGENDARY_GROUPS = "bestiary/legendarygroups.json";
+
+/** Every path the four imports can read, from the index files present. The legendary groups are text for
+ *  the creatures that name them, not records of a kind. */
 export const requiredFiles = (files: Files): string[] =>
-  [...new Set([...KINDS.flatMap(kind => kindFiles(files, kind)), "spells/index.json", "bestiary/index.json", "class/index.json"])];
+  [...new Set([...KINDS.flatMap(kind => kindFiles(files, kind)), "spells/index.json", "bestiary/index.json", "class/index.json", LEGENDARY_GROUPS])];
 
 export interface RawRecord {
   file: string;
@@ -80,12 +83,13 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
   const file = (name: string) => structuredClone(files.get(name));
   const issue = (id: string, message: string) => result.issues.push({ id, message });
   const allSpells = () => rawRecords(files, "spell").map(entry => entry.record);
+  const replacementsOf = () => ({
+    spell: buildReplacementLookup("spell", allSpells(), filter),
+    item: buildReplacementLookup("item", itemReplacementRecords(file("items.json"), file("items-base.json"), file("magicvariants.json")), filter),
+  });
   if (kind === "spell") {
     const lookup = buildSpellClassLookup(file("generated/gendata-spell-source-lookup.json"));
-    const replacements = {
-      spell: buildReplacementLookup("spell", allSpells(), filter),
-      item: buildReplacementLookup("item", itemReplacementRecords(file("items.json"), file("items-base.json"), file("magicvariants.json")), filter),
-    };
+    const replacements = replacementsOf();
     for (const { record } of rawRecords(files, kind)) {
       const id = `${str(record.name)}|${str(record.source)}`;
       const reason = filter.reject(record);
@@ -99,11 +103,12 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
     }
   } else if (kind === "creature") {
     const raw = rawRecords(files, kind).map(entry => structuredClone(entry.record)) as unknown as Parameters<typeof prepareBestiary>[0];
-    const prepared = prepareBestiary(raw, filter, file("bestiary/template.json"));
+    const prepared = prepareBestiary(raw, filter, file("bestiary/template.json"), file(LEGENDARY_GROUPS));
     prepared.excluded.forEach(entry => result.excluded.push({ id: entry.label, reason: entry.reason }));
-    [...prepared.failures, ...prepared.templateFailures].forEach(entry => issue(entry.label, entry.message));
+    [...prepared.failures, ...prepared.templateFailures, ...prepared.groups.missing, ...prepared.groups.empty].forEach(entry => issue(entry.label, entry.message));
+    const replacements = replacementsOf();
     for (const record of prepared.monsters) {
-      const out = transform5eToolsMonster(record);
+      const out = transform5eToolsMonster(record, replacements);
       const id = `${record.name}|${record.source}`;
       out.warnings.forEach(message => issue(id, message));
       result.rows.push({ id, raw: record as unknown as Json, out: { ...out.entity, tags: out.tags, source: out.source, page: out.page } });
@@ -127,7 +132,7 @@ export function convert(files: Files, kind: Kind, selection: Selection): Convers
       races: file("races.json"), backgrounds: file("backgrounds.json"), feats: file("feats.json"),
       optionalFeatures: file("optionalfeatures.json"), itemsBase: file("items-base.json"), items: file("items.json"),
     } as unknown as PcCatalogInputs;
-    const plan = buildPcCatalogImportPlan(inputs, filter);
+    const plan = replaceOptionReferences(buildPcCatalogImportPlan(inputs, filter), replacementsOf());
     plan.excluded.forEach(entry => result.excluded.push({ id: entry.label, reason: entry.message }));
     for (const list of ["invalid", "unresolved", "cyclic", "unsupported"] as const) {
       plan[list].forEach(entry => issue(entry.label, `${list}: ${entry.message}`));

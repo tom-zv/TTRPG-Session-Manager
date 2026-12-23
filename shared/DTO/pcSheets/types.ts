@@ -376,6 +376,12 @@ export type PcRecoveryRule = { fromLevel?: number } & (
   | { on: "dawn" | "manual"; kind: "manual"; description?: string }
 );
 
+/** Another class that fills a pool shared across classes, with its own maximum by its level. */
+export interface PcPoolSharer {
+  classId: PcClassId;
+  table: PcProgressionTable;
+}
+
 export interface PcPoolDefinition {
   id: PcManualPoolId;
   label: string;
@@ -383,9 +389,10 @@ export interface PcPoolDefinition {
   capacity: number;
   /**
    * `classId` names the class whose level `by: "classLevel"` reads. Server-owned on a catalog pool:
-   * a save can only leave it out, which makes the pool manual.
+   * a save can only leave it out, which makes the pool manual. `sharers`: the other classes of a pool shared
+   * across classes (`acrossClasses`), whose maximum is the largest of all of them.
    */
-  scaling?: PcCatalogResource["capacity"] & { classId?: PcClassId };
+  scaling?: PcCatalogResource["capacity"] & { classId?: PcClassId; sharers?: PcPoolSharer[] };
   source: PcOrigin;
   /** Server-owned: the `PcCatalogResource` of the source option this pool tracks. */
   resourceKey?: string;
@@ -539,6 +546,8 @@ export interface PcPoolView {
   current: number;
   /** Never above the capacity for a pool with `scaling`. Other pools show the stored count. */
   spent: number;
+  /** Uses without a limit (`unlimitedFrom`): nothing is counted, and the stored count waits for a level below it. */
+  unlimited?: true;
   /**
    * An item spell's uses spent before its effect was linked to the spell's ID, under the spell's name.
    * Counted while `id` holds no count; any write to the pool clears it.

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { citations, statBlockHash, type CatalogReview, type ReviewedRole } from "./catalogReview.js";
 import { monsterProvenance } from "./5eToolsEntityImportService.js";
+import type { Replacements } from "./convert/replacements.js";
 import type { FiveEToolsMonster } from "./convert/types.js";
 
 /** Reviewed encounter icon and tactical roles by import key. A creature without roles was left unassigned. */
@@ -20,12 +21,14 @@ export async function readCreatureCatalog() {
  * changed upstream no longer matches its hash and loses it. `uncited` lists the creatures whose roles cite
  * a name the converter no longer writes: the import drops those roles.
  */
-export function catalogReviews(creatures: ReviewedCreatures, monsters: FiveEToolsMonster[], revision: string) {
+export function catalogReviews(
+  creatures: ReviewedCreatures, monsters: FiveEToolsMonster[], revision: string, replacements?: Replacements,
+) {
   const reviews = new Map<string, CatalogReview>();
   const uncited: string[] = [];
   for (const monster of monsters) {
     if (!monster.source) continue;
-    const { importKey, source, official } = monsterProvenance(monster, revision);
+    const { importKey, source, official } = monsterProvenance(monster, revision, replacements);
     if (!Object.hasOwn(creatures, importKey)) continue;
     const { icon, roles } = creatures[importKey];
     const quotes = citations(official);

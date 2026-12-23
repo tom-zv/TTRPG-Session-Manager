@@ -969,6 +969,34 @@ describe("PC option import planning", () => {
     expect(spellcastingSlots([classEntry(4, { subclassSpellcasting: eldritchKnight })]).slots).toEqual([3]);
   });
 
+  test.each([
+    ["2014 requirements together", { multiclassing: { requirements: { dex: 13, wis: 13 } } }, [{ dex: 13, wis: 13 }]],
+    ["2014 requirements either way", { multiclassing: { requirements: { or: [{ str: 13, dex: 13 }] } } }, [{ str: 13 }, { dex: 13 }]],
+    ["2024 primary abilities together", { primaryAbility: [{ str: true, cha: true }] }, [{ str: 13, cha: 13 }]],
+    ["2024 primary abilities either way", { primaryAbility: [{ str: true }, { dex: true }] }, [{ str: 13 }, { dex: 13 }]],
+    ["neither, as Mystic and sidekicks print", { proficiency: ["int", "wis"] }, undefined],
+  ])("imports a class's multiclass requirement: %s", (_, fields, expected) => {
+    const inputs = pcCatalogFixtureInputs();
+    const { rows, invalid } = buildPcCatalogImportPlan({
+      ...inputs, classFiles: [{ file: "class/test.json", data: { class: [{ name: "Adept", source: "XPHB", ...fields }] } }],
+    });
+    expect(invalid).toEqual([]);
+    const row = byName(rows, "Adept", "class");
+    expect(row.content.metadata.multiclassRequirements).toEqual(expected);
+    expect(validatePcCatalogOption({ kind: "class", name: "Adept", description: "Adept.", metadata: row.content.metadata }).ok).toBe(true);
+  });
+
+  test("marks the Battlerager, under either Barbarian, as for dwarves", () => {
+    const { rows } = buildPcCatalogImportPlan({
+      ...pcCatalogFixtureInputs(), classFiles: [{ file: "class/test.json", data: {
+        class: [{ name: "Barbarian", source: "PHB" }],
+        subclass: ["Battlerager", "Berserker"].map(name => ({ name, shortName: name, source: "SCAG", className: "Barbarian", classSource: "PHB" })),
+      } }],
+    }, createSourceFilter({ exclude: [] }));
+    expect(["Battlerager", "Berserker"].map(name => byName(rows, name, "subclass").content.metadata.requiredSpecies))
+      .toEqual([["Dwarf", "Dwarf (Kaladesh)", "Duergar"], undefined]);
+  });
+
   test("maps numeric class-table counts to resources, skips dice or text columns, and maps all hit dice and primary abilities", () => {
     const empty = { races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] } };
     const plan = buildPcCatalogImportPlan({
@@ -2349,6 +2377,60 @@ describe("defenses and senses", () => {
 // Step 14b: alternative packages and explicit lineage overwrites. Shapes are the pinned 5etools records (01b77a4f:
 // backgrounds.json RHW Haunted One, BMT Rewarded and Ruined, ERLW House Agent; races.json PHB Dragonborn, EGW
 // Draconblood, PHB Half-Elf, SCAG Wood Elf Descent, PHB Elf and High Elf), trimmed to the fields the converter reads.
+describe("printed menus the upstream filters cannot say", () => {
+  const planOf = (inputs: Partial<Parameters<typeof buildPcCatalogImportPlan>[0]>) =>
+    buildPcCatalogImportPlan({ ...pcCatalogFixtureInputs(), ...inputs }, createSourceFilter({ exclude: [], includeReprinted: true }));
+  const spellChoices = (row: PcCatalogImportRow) => row.content.choices.map(choice =>
+    [choice.key, choice.kind, choice.kind === "spell" ? choice.filter : undefined]);
+
+  test("PHB Magical Secrets at 18 asks for two spells of any class; a changed shape stays typed", () => {
+    const bard = (source: string, at18: unknown[]) => ({ file: `class/class-bard-${source}.json`, data: { class: [{
+      name: "Bard", source, hd: { number: 1, faces: 8 },
+      additionalSpells: [{ name: "Magical Secrets", known: { 18: at18 } }],
+    }] } });
+    const printed = planOf({ classFiles: [bard("PHB", [{ choose: "" }, { choose: "" }])] });
+    const any = { levels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] };
+    expect(spellChoices(byName(printed.rows, "Bard", "class"))).toEqual([1, 2].map(n => [`spells-named-magical-secrets-known-18-${n}`, "spell", any]));
+    for (const other of [bard("PHB", [{ choose: "" }]), bard("XPHB", [{ choose: "" }, { choose: "" }])]) {
+      expect(byName(planOf({ classFiles: [other] }).rows, "Bard", "class").content.choices.map(choice => choice.kind))
+        .toEqual(expect.arrayContaining(["manual"]));
+    }
+  });
+
+  test("PHB Spell Sniper offers each list's attack-roll cantrips with its ability; the Cleric list has none and stays typed", () => {
+    const lists = [["Bard", "cha"], ["Cleric", "wis"], ["Druid", "wis"], ["Sorcerer", "cha"], ["Warlock", "cha"], ["Wizard", "int"]];
+    const { rows } = planOf({ feats: { feat: [{ name: "Spell Sniper", source: "PHB", entries: ["Snipe."], additionalSpells: lists.map(([name, ability]) => ({
+      name: `${name} Spells`, ability, known: { _: [{ choose: `level=0|class=${name}|spell attack=m;r;o`, count: 1 }] },
+    })) }] } });
+    const { metadata, choices } = byName(rows, "Spell Sniper", "feat").content;
+    expect(metadata.spellGroups?.map(group => [group.label, group.ability])).toEqual(lists.map(([name, ability]) => [`${name} Spells`, ability]));
+    expect(choices.map(choice => choice.kind === "spell" ? choice.filter.names : choice.kind)).toEqual([
+      ["Starry Wisp"], "manual",
+      ["Magic Stone", "Primal Savagery", "Produce Flame", "Starry Wisp", "Thorn Whip", "Wrath"],
+      ["Booming Blade", "Chill Touch", "Fire Bolt", "Green-Flame Blade", "Ray of Frost", "Shocking Grasp", "Sorcerous Burst"],
+      ["Booming Blade", "Chill Touch", "Eldritch Blast", "Green-Flame Blade", "Magic Stone"],
+      ["Booming Blade", "Chill Touch", "Fire Bolt", "Green-Flame Blade", "Ray of Frost", "Shocking Grasp"],
+    ]);
+  });
+
+  test("each Arcane Archer printing offers its own book's shots", () => {
+    const archer = (source: string, classSource: string) => ({
+      name: "Arcane Archer", shortName: "Arcane Archer", source, className: "Fighter", classSource,
+      optionalfeatureProgression: [{ name: "Arcane Shots", featureType: ["AS"], progression: { 3: 2 } }],
+    });
+    const { rows } = planOf({ classFiles: [{ file: "class/class-fighter.json", data: {
+      class: ["PHB", "XPHB"].map(source => ({ name: "Fighter", source, hd: { number: 1, faces: 10 } })),
+      subclass: [archer("XGE", "PHB"), archer("XGE", "XPHB"), archer("AU", "XPHB")],
+    } }] });
+    const asked = rows.filter(row => row.kind === "subclass").map(row =>
+      [row.key, row.content.choices.map(choice => choice.kind === "optionalFeature" ? choice.filter.sources : undefined)]);
+    expect(asked).toEqual(expect.arrayContaining([
+      ["subclass:arcane archer|fighter|phb|xge", [["XGE"]]], ["subclass:arcane archer|fighter|xphb|xge", [["XGE"]]],
+      ["subclass:arcane archer|fighter|xphb|au", [["AU"]]],
+    ]));
+  });
+});
+
 describe("alternative packages and lineage overwrites (14b)", () => {
   const feat = (name: string, source: string, extra: Record<string, unknown> = {}) => ({ name, source, entries: [name], ...extra });
   const phbFeat = (name: string) => [feat(name, "PHB", { reprintedAs: [`${name}|XPHB`] }), feat(name, "XPHB", { category: "O" })];
@@ -2798,7 +2880,7 @@ describe("named counters and existing resource costs", () => {
     const { rows, invalid } = channel2014();
     expect(invalid).toEqual([]);
     const channel = (table: number[]) => [{
-      key: "channel-divinity", label: "Channel Divinity", capacity: { kind: "table", by: "classLevel", table },
+      key: "channel-divinity", label: "Channel Divinity", capacity: { kind: "table", by: "classLevel", table, acrossClasses: true },
       recovery: [{ on: "short", kind: "all" }, { on: "long", kind: "all" }],
     }];
     expect(pools(rows, "class:cleric|phb")).toEqual(channel([0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3]));
@@ -2810,7 +2892,10 @@ describe("named counters and existing resource costs", () => {
 
   test("an older oath kept on the 2024 Paladin alone spends the 2024 Channel Divinity", () => {
     const rows = channel2014().rows.filter(row => row.key !== "class:paladin|phb");
-    expect(pools(rows, "class:paladin|xphb")).toMatchObject([{ key: "channel-divinity" }]);
+    const [separate] = pools(rows, "class:paladin|xphb")!;
+    expect(separate.key).toBe("channel-divinity");
+    // The 2024 classes each keep their own uses.
+    expect(separate.capacity).not.toHaveProperty("acrossClasses");
     const plan = buildPcCatalogImportPlan({
       classFiles: [{ file: "class/channel.json", data: {
         class: [{ name: "Paladin", source: "XPHB", edition: "one", classTableGroups: [{ colLabels: ["Channel Divinity"], rows: [[0], [0], [2]] }] }],
@@ -2832,6 +2917,24 @@ describe("named counters and existing resource costs", () => {
     expect(pools(rows, lost)).toBeUndefined();
     expect(pools(rows, kept)).toHaveLength(1);
     expect(unsupported).toContainEqual({ label: lost, message: expect.stringMatching(/channel-divinity/) });
+  });
+
+  // PHB p. 47: the Rages column ends in the word Unlimited, so the table reader leaves it out.
+  test("the 2014 Barbarian's Rages have no limit at 20 and return on a Long Rest alone; the 2024 ones stay counted", () => {
+    const imported = (source: string) => buildPcCatalogImportPlan({
+      classFiles: [{ file: "class/rage.json", data: {
+        class: [{ name: "Barbarian", source, classFeatures: [`Rage|Barbarian|${source}|1`], classTableGroups: [{ colLabels: ["Rages"],
+          rows: Array.from({ length: 20 }, (_, i) => [source === "PHB" && i === 19 ? "Unlimited" : `${i < 2 ? 2 : i < 5 ? 3 : i < 11 ? 4 : i < 16 ? 5 : 6}`]) }] }],
+        classFeature: [{ name: "Rage", source, className: "Barbarian", classSource: source, level: 1, entries: ["Rules."] }],
+      } }], races: { race: [] }, backgrounds: { background: [] }, feats: { feat: [] }, optionalFeatures: { optionalfeature: [] },
+    }, createSourceFilter({ exclude: [], includeReprinted: true }));
+    const { rows, invalid, unsupported } = imported("PHB");
+    expect([invalid, unsupported]).toEqual([[], []]);
+    expect(pools(rows, "class:barbarian|phb")).toEqual([{ key: "rages", label: "Rages", recovery: [{ on: "long", kind: "all" }],
+      capacity: { kind: "table", by: "classLevel", table: [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6], unlimitedFrom: 20 } }]);
+    const [later] = pools(imported("XPHB").rows, "class:barbarian|xphb")!;
+    expect(later.key).toBe("rages");
+    expect(later.capacity).not.toHaveProperty("unlimitedFrom");
   });
 
   const long = [{ on: "long", kind: "all" }];
@@ -2913,6 +3016,7 @@ describe("named counters and existing resource costs", () => {
 
   // PHB p. 72, TCE p. 143, TCE p. 45 and EFA p. 10: counts that grow or refill by level, and two abilities in one feature.
   test.each([
+    ["classFeature:wild shape|druid|phb|2|phb", [["wild-shape", { kind: "table", by: "classLevel", table: [0, 2], unlimitedFrom: 20 }, either]]],
     ["classFeature:indomitable|fighter|phb|9|phb", [["indomitable", { kind: "table", by: "classLevel", table: [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3] }, long]]],
     ["classFeature:action surge|fighter|phb|2|phb", [["action-surge", { kind: "table", by: "classLevel", table: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2] }, either]]],
     ["classFeature:flash of genius|artificer|efa|7|efa", [["flash-of-genius", { kind: "formula", by: "proficiency", factor: 0, ability: "int", minimum: 1 },
@@ -3804,6 +3908,11 @@ describe("prerequisite rules beside the rendered text (catalog prerequisites 02)
     expect(option(rows, "Plain Race", "XPHB").references).toEqual([]);
   });
 
+  test("only a feat UID's third part is its printed name; a class feature UID holds the class source there", () => {
+    const { rows } = plan({ feats: [feat("Smith", "XPHB", [{ classFeature: ["rage|barbarian|xphb|1"] }])] });
+    expect(option(rows, "Smith", "XPHB").content.prerequisites?.map(({ text }) => text)).toEqual(["Rage"]);
+  });
+
   test("a pick without prerequisites states none; other kinds carry no rules", () => {
     const { rows } = plan();
     expect(option(rows, "Alert", "XPHB").content.prerequisiteRules).toEqual([]);
@@ -3815,7 +3924,9 @@ describe("prerequisite rules beside the rendered text (catalog prerequisites 02)
 });
 
 describe("weapon mastery and school book awards through the converter (catalog-effects-gaps 09)", () => {
-  const weapon = (name: string, weaponCategory = "martial") => ({ name, source: "XPHB", weaponCategory, mastery: ["Topple|XPHB"] });
+  const RANGED = new Set(["Longbow", "Shortbow", "Musket"]);
+  const weapon = (name: string, weaponCategory = "martial") =>
+    ({ name, source: "XPHB", type: RANGED.has(name) ? "R|XPHB" : "M|XPHB", weaponCategory, mastery: ["Topple|XPHB"] });
   const itemsBase = { baseitem: [
     ...["Longsword", "Javelin", "Greatsword", "Longbow", "Maul", "Handaxe", "Greataxe", "Battleaxe", "Shortbow", "Dagger", "Glaive", "Musket"].map(name => weapon(name)),
     weapon("Quarterstaff", "simple"), weapon("Staff", "simple"),
@@ -3902,7 +4013,7 @@ describe("weapon mastery and school book awards through the converter (catalog-e
     choice.kind === "spell" && choice.destination === "book" ? [[choice.key, choice.level, choice.count, choice.filter.levels?.at(-1)]] : []);
   const GROUPED = [["savant-3", 3, 2, 2], ...[5, 7, 9, 11, 13, 15, 17].map(level => [`savant-${level}`, level, 1, (level + 1) / 2])];
 
-  test("all twelve owners ask for their printed totals as increments with one vocabulary; Monk, Wizard and Mage ask nothing", () => {
+  test("all twelve owners ask for their printed totals as increments, the Barbarian and Shaman among melee kinds; Monk, Wizard and Mage ask nothing", () => {
     const { rows, invalid, unsupported } = planOf();
     expect(invalid).toEqual([]);
     const expected = (totals: Record<number, number> | undefined) => totals === FIGHTER ? [[1, 3], [4, 1], [10, 1], [16, 1]]
@@ -3921,7 +4032,9 @@ describe("weapon mastery and school book awards through the converter (catalog-e
       const found = row(rows, key);
       expect([key, masteries(found).map(([, level, count]) => [level, count])]).toEqual([key, expected(totals)]);
       const awards = found.content.choices.filter(choice => choice.kind === "proficiency" && choice.mastery);
-      expect(awards).toEqual(awards.map(() => expect.objectContaining({ label: "Weapon Mastery", values: vocabulary && "values" in vocabulary ? vocabulary.values : [] })));
+      const every = vocabulary && "values" in vocabulary ? vocabulary.values : [];
+      const values = totals === BARBARIAN ? every.filter(value => !["weapon:longbow", "weapon:shortbow", "weapon:musket"].includes(value.value)) : every;
+      expect(awards).toEqual(awards.map(() => expect.objectContaining({ label: "Weapon Mastery", values })));
       // No weapon proficiency is granted by a mastery award.
       expect(found.content.metadata.proficiencies ?? []).toEqual([]);
       expect([key, valid(found)]).toEqual([key, expect.objectContaining({ ok: true })]);

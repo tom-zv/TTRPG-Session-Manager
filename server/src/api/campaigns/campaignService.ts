@@ -5,6 +5,7 @@ import { releaseCurrentEncounter } from "src/services/encounters/encounterSystem
 import { notifyPcSheetCampaignChanged, notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
 import campaignModel from "./campaignModel.js";
 import { lockCampaignAndCurrentEncounter } from "./currentEncounterModel.js";
+import authService from "../auth/authService.js";
 import userModel from "../users/userModel.js";
 import type { UserDB } from "../users/types.js";
 import { CampaignDB, CampaignMemberDB, CampaignPartyMemberDB, CampaignUpdateDB } from "./types.js";
@@ -151,6 +152,13 @@ async function removeMember(campaignId: number, userId: number): Promise<void> {
   notifyPcSheetCampaignChanged(campaignId, userId);
 }
 
+/** Replace a member's password with a generated one, returned only here. Their sessions end. */
+async function resetMemberPassword(campaignId: number, userId: number): Promise<string> {
+  await requireActiveCampaign(campaignId);
+  if (!(await campaignModel.isActiveMember(campaignId, userId))) throw new NotFoundError("Member not found");
+  return authService.resetPlayerPassword(userId);
+}
+
 async function listParty(campaignId: number): Promise<CampaignPartyMemberDB[]> {
   await requireCampaign(campaignId);
   return campaignModel.getParty(campaignId);
@@ -189,6 +197,7 @@ export default {
   listMembers,
   addMember,
   removeMember,
+  resetMemberPassword,
   listParty,
   addPartyMember,
   removePartyMember,

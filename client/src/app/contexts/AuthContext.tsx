@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useState, useEffect, useContext, useRef } from 'react';
 import { getCurrentUser, login, logout } from 'src/api/authApi.js'
 import { LoginDTO } from 'shared/DTO/auth/types.js';
+import { onSessionRefused } from 'src/api/sessionRefused.js';
 import { User, UserSession } from 'src/api/types.js';
 import { disconnectSocket } from 'src/services/SocketService/socket.js';
 
@@ -84,6 +85,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void checkSession();
     return cancelCheck;
   }, [checkSession, cancelCheck]);
+
+  useEffect(() => onSessionRefused(() => void checkSession()), [checkSession]);
 
   useEffect(() => {
     // Fires for changes made by other tabs only.

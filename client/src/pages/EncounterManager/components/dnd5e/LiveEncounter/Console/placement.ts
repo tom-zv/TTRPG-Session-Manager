@@ -144,27 +144,32 @@ function prepWords(entry: ReserveEntry, method: Method, two: boolean) {
 }
 
 /** Whether the count has passed, and who is beside this turn where a total is shared or missing. */
-function whyThen(board: SharingBoard, after: RosterState, { slot, when }: TurnStart): string {
-  const slots = turnSlots(after);
+export function whyThen(board: SharingBoard, after: RosterState, { slot, when }: TurnStart): string {
   if (!slotEntered(after, slot)) {
     const last = when === "thisRound" ? "Comes after every score, negative ones too." : "Turns without a score have passed this round.";
     return `Initiative blank. ${last} Enter the table result on the roster.`;
   }
   const score = shownScore(slot.initiative);
   const passed = when === "thisRound" ? `Initiative ${score} is still ahead.` : `Initiative ${score} has passed this round.`;
-  const ties = slots.filter(other => other.id !== slot.id && other.initiative === slot.initiative && slotEntered(after, other));
-  if (!ties.length) return passed;
+  const tie = tieOf(after, slot);
+  return tie ? `${passed} Tied, ${tie.side} ${labelIn(board, after, tie.slot)}.` : passed;
+}
+
+/** The turn of the same total that this one stands beside. */
+export function tieOf(state: RosterState, slot: TurnSlot): { side: "after" | "before"; slot: TurnSlot } | undefined {
+  if (!slotEntered(state, slot)) return undefined;
+  const slots = turnSlots(state);
   const index = slots.findIndex(other => other.id === slot.id);
-  const before = slots[index - 1];
-  const beside = before && ties.some(other => other.id === before.id) ? `after ${labelIn(board, after, before)}` : `before ${labelIn(board, after, slots[index + 1])}`;
-  return `${passed} Tied, ${beside}.`;
+  const tied = (other: TurnSlot | undefined) => !!other && other.initiative === slot.initiative && slotEntered(state, other);
+  const [before, after] = [slots[index - 1], slots[index + 1]];
+  return tied(before) ? { side: "after", slot: before } : tied(after) ? { side: "before", slot: after } : undefined;
 }
 
 /** A move as it is sent, with the board it was reviewed on. */
 export interface Placement { command: PlacementRequest; reviewed: SharingBoard }
 
 /** What the board shows of these members, and where their turns stand. An insert also belongs to the turn it interrupts. */
-function placed(state: RosterState, ids: readonly number[]): string {
+export function placed(state: RosterState, ids: readonly number[]): string {
   const { entityStates, phase, currentRound, roster } = state;
   const groups = roster.groups.filter(group => group.memberIds.some(id => ids.includes(id)));
   const slots = turnSlots(state);

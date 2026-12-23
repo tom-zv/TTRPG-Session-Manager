@@ -110,33 +110,48 @@ export function applyClassRecovery(
   }
 }
 
+interface PrintedClassPool {
+  resource: PcCatalogResource;
+  progression: string[];
+  nested: string[];
+}
+
+const channelDivinity = (...from: Array<[level: number, value: number]>): PcCatalogResource => ({
+  key: "channel-divinity", label: "Channel Divinity", capacity: { kind: "table", by: "classLevel", table: steps(...from), acrossClasses: true }, recovery: shortOrLong,
+});
+
 // PHB pp. 56 and 82 print 2014 Channel Divinity in prose, with no class table column: every use returns on a Short or Long Rest.
-// The Paladin's table names Sacred Oath, and the oath text holds the Channel Divinity rule.
-const PRINTED_CLASS_POOLS: Readonly<Record<string, { counts: number[]; progression: string[]; nested: string[] }>> = {
+// The Paladin's table names Sacred Oath, and the oath text holds the Channel Divinity rule. P. 164 gives a character of both
+// classes one pool. The 2024 classes each keep their own.
+// PHB p. 47 prints the 2014 Rages column with the word Unlimited at 20, so the column reader leaves it out. Only a Long Rest
+// returns them.
+const PRINTED_CLASS_POOLS: Readonly<Record<string, PrintedClassPool>> = {
   "class:cleric|phb": {
-    counts: steps([2, 1], [6, 2], [18, 3]),
+    resource: channelDivinity([2, 1], [6, 2], [18, 3]),
     progression: [2, 6, 18].map(level => `classFeature:channel divinity|cleric|phb|${level}|phb`), nested: [],
   },
   "class:paladin|phb": {
-    counts: steps([3, 1]), progression: ["classFeature:sacred oath|paladin|phb|3|phb"],
+    resource: channelDivinity([3, 1]), progression: ["classFeature:sacred oath|paladin|phb|3|phb"],
     nested: ["classFeature:channel divinity|paladin|phb|3|phb"],
+  },
+  "class:barbarian|phb": {
+    resource: counter("rages", "Rages", { kind: "table", by: "classLevel", table: steps([1, 2], [3, 3], [6, 4], [12, 5], [17, 6]), unlimitedFrom: 20 }),
+    progression: ["classFeature:rage|barbarian|phb|1|phb"], nested: [],
   },
 };
 
-/** The class's columns plus its reviewed prose pool. A progression or column that no longer fits adds nothing. */
+/** The class's columns plus its reviewed printed pool. A progression or column that no longer fits adds nothing. */
 export function withPrintedClassPool(
   owner: string, resources: PcCatalogResource[] | undefined, progression: Set<string>, known: (key: string) => boolean,
   unsupported: (message: string) => void,
 ): PcCatalogResource[] | undefined {
   if (!Object.hasOwn(PRINTED_CLASS_POOLS, owner)) return resources;
-  const pool = PRINTED_CLASS_POOLS[owner];
-  if (!pool.progression.every(key => progression.has(key)) || !pool.nested.every(known) || resources?.some(entry => entry.key === "channel-divinity")) {
-    unsupported("Changed channel-divinity feature progression or class column. Channel Divinity stays manual.");
+  const { resource, progression: grants, nested } = PRINTED_CLASS_POOLS[owner];
+  if (!grants.every(key => progression.has(key)) || !nested.every(known) || resources?.some(entry => entry.key === resource.key)) {
+    unsupported(`Changed ${resource.key} feature progression or class column. ${resource.label} stays manual.`);
     return resources;
   }
-  return [...resources ?? [], {
-    ...counter("channel-divinity", "Channel Divinity", { kind: "table", by: "classLevel", table: [...pool.counts] }), recovery: shortOrLong,
-  }];
+  return [...resources ?? [], structuredClone(resource)];
 }
 
 // Printed text that spends a use although the record has no `consumes` field (PHB options of PSA pp. 24, 26 and DMG p. 97).
@@ -225,6 +240,10 @@ const REVIEWED_USES: Readonly<Record<string, PcCatalogResource[]>> = {
   // PHB p. 72: Action Surge twice from 17, Indomitable twice from 13 and three times from 17.
   "classFeature:action surge|fighter|phb|2|phb": [use("action-surge", "Action Surge", byClass([2, 1], [17, 2]), shortOrLong)],
   "classFeature:indomitable|fighter|phb|9|phb": [use("indomitable", "Indomitable", byClass([9, 1], [13, 2], [17, 3]))],
+  // PHB pp. 66-67: twice between rests, and any number of times from Archdruid (20).
+  "classFeature:wild shape|druid|phb|2|phb": [
+    use("wild-shape", "Wild Shape", { kind: "table", by: "classLevel", table: steps([2, 2]), unlimitedFrom: 20 }, shortOrLong),
+  ],
   // TCE p. 143: the Warrior sidekick's second use comes at 20 and at 18.
   "classFeature:second wind|warrior sidekick|tce|2|tce": [use("second-wind", "Second Wind", byClass([2, 1], [20, 2]), shortOrLong)],
   "classFeature:indomitable|warrior sidekick|tce|11|tce": [use("indomitable", "Indomitable", byClass([11, 1], [18, 2]))],

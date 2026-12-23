@@ -1,10 +1,100 @@
 import type { PcCatalogOptionDetail, PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
-import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcOrigin, PcPoolDefinition, PcPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcFeatureId, PcOrigin, PcPoolDefinition, PcPoolId, PcPoolSharer } from "shared/DTO/pcSheets/types.js";
 import { pcSpellResourcePool } from "../pcSpellGrants.js";
-import { hasArcaneRecovery } from "../pcClassRules.js";
+import { hasArcaneRecovery, poolClasses, poolClassUses } from "../pcClassRules.js";
 import { calculatePcSheet, initialPcPlayState } from "../pcSheet.js";
-import { CONSUMES, PC_SUBCLASS_MARK, pcWithOptionMarks, UNLINKED } from "./marks.js";
-import { replaceWhere, same } from "./origins.js";
+import { CONSUMES, PC_AWARD_MARK, PC_SUBCLASS_MARK, pcWithOptionMarks, UNLINKED } from "./marks.js";
+import { pcCatalogOrigin, replaceWhere, same } from "./origins.js";
+
+// ─── One pool across classes ──────────────────────────────────────────────────
+
+/**
+ * A pool several classes fill together (PHB p. 164: a Cleric 6 / Paladin 4 has one Channel Divinity of two uses). The class
+ * that gave it first is its `scaling.classId` and source, the others its `sharers`.
+ */
+const isAcrossClasses = (capacity: PcPoolDefinition["scaling"]): capacity is Extract<NonNullable<PcPoolDefinition["scaling"]>, { kind: "table" }> & { acrossClasses: true } =>
+  capacity?.kind === "table" && capacity.by === "classLevel" && capacity.acrossClasses === true;
+
+/** The held pool a class would share for this resource. One the player made manual is not joined. */
+const pcSharedPool = (build: PcBuild, resource: PcCatalogResource) =>
+  isAcrossClasses(resource.capacity) ? build.pools.find(pool => pool.resourceKey === resource.key && isAcrossClasses(pool.scaling)) : undefined;
+
+const joined = (scaling: NonNullable<PcPoolDefinition["scaling"]>, more: readonly PcPoolSharer[]): NonNullable<PcPoolDefinition["scaling"]> => {
+  const held = new Set(poolClasses(scaling).map(({ classId }) => classId));
+  const added = more.filter(({ classId }) => !held.has(classId));
+  return added.length && scaling.kind === "table" ? { ...scaling, sharers: [...scaling.sharers ?? [], ...added] } : scaling;
+};
+
+/** The scaling a class or subclass resource gets once it is added for `classId`, also when it joins a held pool. */
+export function pcAddedScaling(build: PcBuild, resource: PcCatalogResource, classId: PcClassId | undefined): NonNullable<PcPoolDefinition["scaling"]> {
+  const own = { ...resource.capacity, ...(classId ? { classId } : {}) };
+  const shared = classId && pcSharedPool(build, resource)?.scaling;
+  return shared ? joined(shared, poolClasses(own)) : own;
+}
+
+/** One pool for each shared key: the first keeps its ID and spent count, the later ones' classes and links move to it. */
+export function joinSharedPools(build: PcBuild): PcBuild {
+  const first = new Map<string, PcPoolDefinition>();
+  const moved = new Map<PcPoolId, PcPoolId>();
+  for (const pool of build.pools) {
+    if (pool.resourceKey === undefined || !isAcrossClasses(pool.scaling)) continue;
+    const held = first.get(pool.resourceKey);
+    if (held) moved.set(pool.id, held.id);
+    first.set(pool.resourceKey, held ? { ...held, scaling: joined(held.scaling!, poolClasses(pool.scaling)) } : pool);
+  }
+  if (!moved.size) return build;
+  const settled = new Map([...first.values()].map(pool => [pool.id, pool]));
+  return {
+    ...build,
+    pools: build.pools.filter(pool => !moved.has(pool.id)).map(pool => settled.get(pool.id) ?? pool),
+    features: replaceWhere(build.features, feature => feature.poolIds?.some(id => moved.has(id)) ?? false,
+      feature => ({ ...feature, poolIds: [...new Set(feature.poolIds?.map(id => moved.get(id) ?? id))] })),
+    spellSources: build.spellSources.map(source => ({ ...source, spells: replaceWhere(source.spells,
+      spell => spell.freeUsePoolId !== undefined && moved.has(spell.freeUsePoolId), spell => ({ ...spell, freeUsePoolId: moved.get(spell.freeUsePoolId!) })) })),
+  };
+}
+
+/** The pool filled by `kept` only: another class takes over, as the pool's source too, when the first one is not among them. */
+function filledBy(pool: PcPoolDefinition, kept: readonly PcPoolSharer[], classes: PcBuild["classes"]): PcPoolDefinition {
+  const { scaling } = pool;
+  if (scaling?.kind !== "table") return pool;
+  const [{ classId, table }, ...sharers] = kept;
+  const rest = { ...scaling };
+  delete rest.sharers;
+  const origin = classes.find(entry => entry.id === classId)?.origin;
+  const source = classId === scaling.classId || !origin ? pool.source : {
+    name: origin.name, ...(origin.book !== undefined ? { book: origin.book } : {}), ...(origin.page !== undefined ? { page: origin.page } : {}),
+    ...(origin.catalogId !== undefined ? { catalogId: origin.catalogId } : {}), ...(origin.catalogRevision !== undefined ? { catalogRevision: origin.catalogRevision } : {}),
+  };
+  return { ...pool, source, scaling: { ...rest, classId, table, ...(sharers.length ? { sharers } : {}) } };
+}
+
+/** `next` with its shared pools filled only by the classes it still holds as `previous` did. The ID, links and spent count stay. */
+export function releaseSharedPools(previous: PcBuild, next: PcBuild): PcBuild {
+  const holds = (classId: PcClassId) => {
+    const [was, now] = [previous, next].map(build => build.classes.find(entry => entry.id === classId));
+    return now !== undefined && (!was || was.origin.catalogId === now.origin.catalogId);
+  };
+  const lost = new Set<string>();
+  const pools = next.pools.flatMap(pool => {
+    const from = isAcrossClasses(pool.scaling) ? poolClasses(pool.scaling) : [];
+    const kept = from.filter(({ classId }) => holds(classId));
+    // A pool of one class is settled with that class.
+    if (from.length < 2 || kept.length === from.length) return [pool];
+    if (poolClassUses(kept, next.classes) > 0) return [filledBy(pool, kept, next.classes)];
+    lost.add(pool.id);
+    return [];
+  });
+  return pools.every((pool, index) => pool === next.pools[index]) && !lost.size ? next : withoutPoolLinks({ ...next, pools }, lost);
+}
+
+/** A shared pool after its class `classId` reads its option again: with the new table, or without the class when the option no longer shares it. */
+export function refreshedSharedPool(build: PcBuild, pool: PcPoolDefinition, classId: string, resource: PcCatalogResource | undefined): PcPoolDefinition | undefined {
+  const from = isAcrossClasses(pool.scaling) ? poolClasses(pool.scaling) : [];
+  if (from.length < 2 || !from.some(row => row.classId === classId)) return undefined;
+  const capacity = resource && isAcrossClasses(resource.capacity) ? resource.capacity : undefined;
+  return filledBy(pool, from.flatMap(row => row.classId !== classId ? [row] : capacity ? [{ ...row, table: capacity.table }] : []), build.classes);
+}
 
 // ─── Links to pools ───────────────────────────────────────────────────────────
 
@@ -58,6 +148,75 @@ const fitsSubclass = (feature: PcFeature, entry: PcClass, key: string | undefine
   return bound !== undefined && entry.subclass?.catalogId === bound;
 };
 
+/** Whether a feature pays or provides its subclass's dice, so it needs the evidence `fitsSubclass` reads. */
+const needsSubclass = (build: PcBuild, feature: PcFeature) =>
+  feature.source.applied?.some(mark => mark.startsWith(PC_SUBCLASS_MARK) || (mark.startsWith(CONSUMES) && SUBCLASS_DICE.has(mark.slice(CONSUMES.length))))
+  || build.pools.some(pool => pool.resourceKey !== undefined && SUBCLASS_DICE.has(pool.resourceKey)
+    && pool.source.catalogId !== undefined && pool.source.catalogId === feature.source.catalogId && feature.poolIds?.includes(pool.id));
+
+/** The awards (`award.<owner>`) lead from the feature, through the features that granted it, to its class's subclass. */
+function awardedBySubclass(build: PcBuild, feature: PcFeature, seen: ReadonlySet<string> = new Set()): boolean {
+  return (feature.source.applied ?? []).some(mark => {
+    if (!mark.startsWith(PC_AWARD_MARK)) return false;
+    const owner = mark.slice(PC_AWARD_MARK.length);
+    if (owner === `subclass:${feature.classId}`) return true;
+    const giver = build.features.find(entry => `feature:${entry.id}` === owner && entry.classId === feature.classId);
+    return giver !== undefined && !seen.has(giver.id) && awardedBySubclass(build, giver, new Set([...seen, feature.id]));
+  });
+}
+
+const withSubclassMarks = (feature: PcFeature, marks: readonly string[], keepAwards = true): PcFeature => {
+  const before = feature.source.applied ?? [];
+  const applied = [...before.filter(mark => !mark.startsWith(PC_SUBCLASS_MARK) && (keepAwards || !mark.startsWith(PC_AWARD_MARK))), ...marks];
+  return applied.length === before.length && applied.every(mark => before.includes(mark)) ? feature : { ...feature, source: { ...feature.source, applied } };
+};
+
+/**
+ * `award.subclass:<classId>` names the class, not the subclass, so it ends with the subclass that gave it: on every feature that
+ * needs its subclass's dice and on the features that granted those, also one on another class (or none) at the time, which could
+ * come back later. Only a mark the feature already held ends: the new subclass's own awards arrive in the same step.
+ */
+function withoutEndedAwards(previous: PcBuild | null, build: PcBuild): PcBuild {
+  const ended = new Set(previous?.classes.filter(was => was.subclass && was.subclass.catalogId !== build.classes.find(entry => entry.id === was.id)?.subclass?.catalogId)
+    .map(was => `${PC_AWARD_MARK}subclass:${was.id}`));
+  if (!previous || !ended.size) return build;
+  const evidence = new Set<string>();
+  const follow = (feature: PcFeature) => {
+    if (evidence.has(feature.id)) return;
+    evidence.add(feature.id);
+    build.features.filter(giver => feature.source.applied?.includes(`${PC_AWARD_MARK}feature:${giver.id}`)).forEach(follow);
+  };
+  build.features.filter(feature => needsSubclass(build, feature)).forEach(follow);
+  return { ...build, features: build.features.map(feature => {
+    if (!evidence.has(feature.id)) return feature;
+    const held = previous.features.find(row => row.id === feature.id && row.source.catalogId === feature.source.catalogId)?.source.applied;
+    const applied = feature.source.applied?.filter(mark => !(ended.has(mark) && held?.includes(mark)));
+    return applied?.length === feature.source.applied?.length ? feature : { ...feature, source: { ...feature.source, applied } };
+  }) };
+}
+
+/**
+ * A printed copy of a subclass (Psi Warrior on the 2024 Fighter) grants the original's features, whose parent is the original
+ * or, when that is not in play, missing. What the held subclass awarded is its own, so the award replaces the parent as the
+ * evidence. It lasts while the class keeps that subclass, also when a feature between them goes. Another subclass on the class
+ * ends it (`withoutEndedAwards`): a feature kept from the old one (own text) never pays with the new one's dice.
+ */
+function withAwardedSubclass(previous: PcBuild | null, submitted: PcBuild): PcBuild {
+  const build = withoutEndedAwards(previous, submitted);
+  const features = build.features.map(feature => {
+    const entry = feature.classId && build.classes.find(candidate => candidate.id === feature.classId);
+    if (!entry || !needsSubclass(build, feature)) return feature;
+    const held = previous?.features.find(row => row.id === feature.id && row.classId === entry.id && row.source.catalogId === feature.source.catalogId);
+    const was = held && previous?.classes.find(candidate => candidate.id === entry.id);
+    const marks = held?.source.applied?.filter(mark => mark.startsWith(PC_SUBCLASS_MARK)) ?? [];
+    if (was && was.subclass?.catalogId !== entry.subclass?.catalogId) return withSubclassMarks(feature, marks, false);
+    if (entry.subclass?.catalogId === undefined) return feature;
+    const mark = PC_SUBCLASS_MARK + entry.subclass.catalogId;
+    return awardedBySubclass(build, feature) || marks.includes(mark) ? withSubclassMarks(feature, [mark]) : feature;
+  });
+  return features.some((feature, index) => feature !== build.features[index]) ? { ...build, features } : build;
+}
+
 /** A keyed catalog pool of the reviewed shared dice that still scales: a detached (manual) copy is the player's own. */
 const isSharedDicePool = (pool: PcPoolDefinition) =>
   pool.scaling !== undefined && pool.source.catalogId !== undefined && pool.resourceKey !== undefined && SHARED_DICE.has(pool.resourceKey);
@@ -73,11 +232,12 @@ const poolProviders = (build: PcBuild, entry: PcClass, pool: PcPoolDefinition, e
     && feature.poolIds?.includes(pool.id) && fitsSubclass(feature, entry, pool.resourceKey));
 
 /**
- * Whether a keyed catalog pool belongs to this class instance: its class or its subclass, or, for the reviewed shared dice, a
+ * Whether a keyed catalog pool belongs to this class instance: any class that fills a pool shared across classes, its class or its subclass, or, for the reviewed shared dice, a
  * still-held feature on it that was granted the pool. A subclass's dice only come from such a feature (02-R1). A manual
  * (detached) pool or one whose granting feature went never does.
  */
 function ownedByClass(build: PcBuild, entry: PcClass, pool: PcPoolDefinition, except?: PcFeatureId): boolean {
+  if (isAcrossClasses(pool.scaling)) return poolClasses(pool.scaling).some(({ classId }) => classId === entry.id);
   if (pool.source.catalogId === undefined || pool.scaling?.classId !== entry.id) return false;
   if (pool.resourceKey !== undefined && SUBCLASS_DICE.has(pool.resourceKey)) return poolProviders(build, entry, pool, except).length > 0;
   if (pool.source.catalogId === entry.origin.catalogId || pool.source.catalogId === entry.subclass?.catalogId) return true;
@@ -111,7 +271,8 @@ export function pcCostPools(build: PcBuild, feature: PcFeature): Map<PcPoolId, s
  * A new feature or catalog link starts with its own marks. Only a link the feature held before and lost now is an
  * unlink: an available pool it never linked (a provider gained, a stored build from before the link existed) links.
  */
-export function linkCosts(previous: PcBuild | null, build: PcBuild): PcBuild {
+export function linkCosts(previous: PcBuild | null, submitted: PcBuild): PcBuild {
+  const build = withAwardedSubclass(previous, submitted);
   const before = new Map(previous?.features.map(feature => [feature.id, feature]));
   const hasCosts = (feature?: PcFeature) => feature?.source.applied?.some(mark => mark.startsWith(CONSUMES));
   const features = build.features.map(feature => {
@@ -221,7 +382,11 @@ export function withoutPoolLinks(build: PcBuild, lost: ReadonlySet<string>): PcB
 /** Make manual keeps the resource identity. A hand-made replacement has only its name. */
 export function pcManualClassPool(build: PcBuild, option: PcCatalogOptionDetail, resource: PcCatalogResource) {
   if (option.kind !== "class" && option.kind !== "subclass") return undefined;
+  // A pool shared across classes that still scales is joined. One made manual counts for every class of its book.
+  if (pcSharedPool(build, resource)) return undefined;
   return build.pools.find(pool => !pool.scaling && pool.source.catalogId === option.id && pool.resourceKey === resource.key)
+    ?? (isAcrossClasses(resource.capacity) ? build.pools.find(pool => !pool.scaling && pool.resourceKey === resource.key
+      && pool.source.catalogId !== undefined && pool.source.book === pcCatalogOrigin(option).book) : undefined)
     ?? build.pools.find(pool => !pool.scaling && pool.resourceKey === undefined && same(pool.label, resource.label));
 }
 
@@ -235,6 +400,10 @@ export const detachedElsewhere = (build: PcBuild, pool: PcPoolDefinition, classI
 
 /** The pool tracking this resource, also one the player made manual. */
 export function isPoolOf(pool: PcPoolDefinition, option: PcCatalogOptionDetail, resource: PcCatalogResource, classId: PcClassId | undefined): boolean {
+  if (isAcrossClasses(pool.scaling)) {
+    return pool.resourceKey === resource.key && isAcrossClasses(resource.capacity)
+      && (classId === undefined || poolClasses(pool.scaling).some(row => row.classId === classId));
+  }
   return pool.source.catalogId === option.id && pool.resourceKey === resource.key
     && (classId === undefined || pool.scaling?.classId === undefined || pool.scaling.classId === classId);
 }
@@ -260,6 +429,9 @@ export function keepConsumedPools(previous: PcBuild, next: PcBuild): PcBuild {
   }
   const missing = omitted.filter(pool => {
     if (!costs.has(pool.id)) return false;
+    if (isAcrossClasses(pool.scaling)) {
+      return next.classes.some(candidate => ownedByClass(next, candidate, pool)) && poolClassUses(poolClasses(pool.scaling), next.classes) > 0;
+    }
     const entry = next.classes.find(candidate => candidate.id === pool.scaling?.classId);
     const owner = pool.source.catalogId;
     if (entry ? !ownedByClass(next, entry, pool) : next.species?.catalogId !== owner) return false;

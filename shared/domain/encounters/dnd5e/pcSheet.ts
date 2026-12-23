@@ -7,7 +7,7 @@ import type {
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights } from "./pcSpellGrants.js";
-import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, spellcastingSlots } from "./pcClassRules.js";
+import { classCasting, hasArcaneRecovery, pcRulesClass, PC_HIT_DICE, poolCapacity, poolClasses, poolUnlimited, spellcastingSlots } from "./pcClassRules.js";
 import {
   itemAbilityScore, itemArmorClass, itemBonuses, itemBonusTotal, itemDefenses, itemSpeeds, itemSpellPools, itemSpellSources,
   overruleItemArmorClass, pcWornArmor, projectItemEffects, suggestedAttacks,
@@ -345,6 +345,7 @@ export function calculatePcSheet(
   });
   const { pools, effectiveCasterLevel } = buildPools(build, pool => poolCapacity(pool, context));
   const poolViews = [...pools, ...itemSpellPools(itemSpells)].map(pool => {
+    if (poolUnlimited(pool, context)) return { ...pool, spent: 0, current: pool.capacity, unlimited: true as const };
     const spent = pcPoolUsed(play.spent, pool);
     return { ...pool, spent, current: Math.max(0, pool.capacity - spent) };
   });
@@ -607,6 +608,12 @@ export function validatePcBuild(build: PcBuild): PcFieldIssue[] {
     const { scaling } = pool;
     if (scaling && (scaling.classId === undefined ? "by" in scaling && scaling.by === "classLevel" : !classes.has(scaling.classId))) {
       issue("pools.scaling.classId", "Uses that scale with a class level need one of the character's classes.");
+    }
+    // Only a pool shared across classes is handed over when one of them goes.
+    const shares = scaling?.kind === "table" && scaling.sharers !== undefined;
+    if (scaling && (poolClasses(scaling).some(({ classId }) => !classes.has(classId))
+      || shares && (scaling.by !== "classLevel" || !scaling.acrossClasses))) {
+      issue("pools.scaling.sharers", "Classes that share uses must be the character's.");
     }
     if (pool.recovery.some(rule => "amount" in rule && !isPcInteger(rule.amount, 1))) {
       issue("pools.recovery", "Recovery amounts must be positive bounded integers.");

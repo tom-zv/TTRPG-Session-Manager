@@ -106,6 +106,21 @@ export function collectionToDTO(
   };
 }
 
+/** The items of an sfx collection are its files and macros, merged by position. */
+export function collectionWithItemsToDTO(
+  source: CollectionDB & { files: CollectionAudioFileDB[]; macros: MacroDB[] }
+): AudioCollectionDTO {
+  const collection = collectionToDTO(source);
+  if (source.type !== 'sfx') {
+    return { ...collection, items: source.files.map(file => audioFileToDTO(file)) };
+  }
+  const items = [
+    ...source.files.map(file => ({ ...audioFileToDTO(file), itemType: 'file' as const })),
+    ...source.macros.map(macro => ({ ...macroToDTO(macro), itemType: 'macro' as const })),
+  ];
+  return { ...collection, items: items.sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) };
+}
+
 export function folderToDTO(folderDB: FolderDB): FolderDTO {
   return {
     id: folderDB.id,

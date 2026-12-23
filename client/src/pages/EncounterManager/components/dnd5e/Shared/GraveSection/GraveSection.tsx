@@ -20,6 +20,8 @@ type GraveSectionProps = {
   isPinned?: boolean;
   onTogglePin?: () => void;
   onSelectEntity?: (entityId: number) => void;
+  /** Counts the times the GM was sent to a row here, after `unfoldGrave`. */
+  located?: number;
 };
 
 const collapsedKey = (encounterId: number) => `grave-collapsed:${encounterId}`;
@@ -41,6 +43,9 @@ function writeCollapsed(encounterId: number, collapsed: boolean): void {
   }
 }
 
+/** Unfolds the section before the GM is sent to a row of it. It may not be drawn yet. */
+export const unfoldGrave = (encounterId: number) => writeCollapsed(encounterId, false);
+
 /**
  * Entities out of initiative, rendered after the initiative rows in the same list.
  * Hidden while empty. Collapsed state is remembered per viewer and encounter.
@@ -56,9 +61,15 @@ export const GraveSection: React.FC<GraveSectionProps> = ({
   isPinned,
   onTogglePin,
   onSelectEntity,
+  located,
 }) => {
   const bodyId = useId();
   const [collapsed, setCollapsed] = useState(() => readCollapsed(encounterId));
+  const [shown, setShown] = useState(located);
+  if (shown !== located) {
+    setShown(located);
+    setCollapsed(false);
+  }
   // Bumped whenever an entity is buried, to replay the header's pulse.
   const [pulse, setPulse] = useState(0);
   const [previousCount, setPreviousCount] = useState(entities.length);

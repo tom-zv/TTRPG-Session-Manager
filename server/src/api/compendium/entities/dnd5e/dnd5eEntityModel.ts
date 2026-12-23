@@ -535,7 +535,7 @@ async function getEntitiesByIds(entityIds: number[]): Promise<DnD5eEntityDB[]> {
 }
 
 /** shared isFeaturedNpc() in SQL. Expects the dnd5e entity row aliased as `e`. */
-const FEATURED_NPC_SQL = "(e.role = 'npc' AND COALESCE(JSON_EXTRACT(e.settings, '$.compendium.featured') = TRUE, FALSE))";
+export const FEATURED_NPC_SQL = "(e.role = 'npc' AND COALESCE(JSON_EXTRACT(e.settings, '$.compendium.featured') = TRUE, FALSE))";
 
 /** shared hasInventory() in SQL: player characters and featured NPCs. Used by dnd5eInventoryModel. */
 export const HAS_INVENTORY_SQL = `e.deleted_at IS NULL AND (e.role = 'pc' OR ${FEATURED_NPC_SQL})`;

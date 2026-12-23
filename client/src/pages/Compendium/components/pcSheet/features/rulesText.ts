@@ -1,8 +1,8 @@
-import type { PcCatalogResource, PcCatalogSpellcasting } from "shared/DTO/pcCatalog/types.js";
+import type { PcCatalogSpellcasting } from "shared/DTO/pcCatalog/types.js";
 import type { PcClass, PcPoolDefinition } from "shared/DTO/pcSheets/types.js";
 import { formatFactor } from "../../options/editor/model/fractions.js";
 
-type Scaling = PcCatalogResource["capacity"] & { classId?: PcClass["id"] };
+type Scaling = NonNullable<PcPoolDefinition["scaling"]>;
 
 /** What a pool's maximum follows: "Runeguard level × 2", "Proficiency bonus, at least 1". */
 export function scalingText(scaling: Scaling, classes: readonly Pick<PcClass, "id" | "origin">[]): string {
@@ -12,7 +12,12 @@ export function scalingText(scaling: Scaling, classes: readonly Pick<PcClass, "i
     characterLevel: "Character level",
     proficiency: "Proficiency bonus",
   }[scaling.by];
-  if (scaling.kind === "table") return `${base} table`;
+  if (scaling.kind === "table") {
+    const limitless = scaling.unlimitedFrom === undefined ? "" : `, unlimited from level ${scaling.unlimitedFrom}`;
+    if (!scaling.sharers?.length) return `${base} table${limitless}`;
+    const names = [scaling.classId, ...scaling.sharers.map(row => row.classId)].map(id => classes.find(entry => entry.id === id)?.origin.name ?? "Class");
+    return `${new Intl.ListFormat("en").format(names)} share it, the larger table counts`;
+  }
   const { factor, plus = 0, ability, minimum } = scaling;
   return [
     factor === 0 ? "" : factor === 1 ? base : `${base} × ${formatFactor(factor)}`,
@@ -20,10 +25,6 @@ export function scalingText(scaling: Scaling, classes: readonly Pick<PcClass, "i
     ability ? `+ ${ability.toUpperCase()} modifier` : "",
   ].filter(Boolean).join(" ") + (minimum ? `, at least ${minimum}` : "");
 }
-
-/** The scaling a class or subclass pool gets once it is added for `classId`. */
-export const scalingFor = (resource: PcCatalogResource, classId: PcClass["id"] | undefined): NonNullable<PcPoolDefinition["scaling"]> =>
-  ({ ...resource.capacity, ...(classId ? { classId } : {}) });
 
 const PROGRESSIONS: Record<PcCatalogSpellcasting["progression"], string> = {
   full: "Full caster", half: "Half caster", third: "Third caster", pact: "Pact Magic", custom: "Own slot table", none: "Casts without slots",

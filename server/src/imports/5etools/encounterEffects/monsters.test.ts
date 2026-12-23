@@ -75,7 +75,7 @@ test("monster-specific casts preserve prescribed level, exits and the actual Dre
   expect(apply("Succubus — Charm — Dominate Person")).toMatchObject({
     concentration: true, duration: { count: 4800 }, description: expect.stringContaining("DC 15") });
   expect(apply("Vampire — Charm — Charm Person")).toMatchObject({ concentration: false,
-    duration: { count: 14400 }, reminders: [{ text: expect.stringMatching(/bite does not break/i) }] });
+    duration: { count: 14400 }, reminders: [{ text: expect.stringMatching(/Friendly to the vampire and accepts its Bite/) }] });
   const hag = "Night Hag — Nightmare Haunting (1/Day; Requires Soul Bag)";
   expect(apply(hag + " — Dream")).toMatchObject({ conditions: [{ name: "incapacitated" }], duration: { count: 4800 } });
   expect(apply(hag + " — Dream", "nightmare")).toMatchObject({ conditions: [], duration: { kind: "manual" } });
@@ -87,7 +87,7 @@ test("Dryad Multiattack uses the same day-long charm and recast exit as Spellcas
   for (const action of ["Multiattack", "Spellcasting"]) {
     expect(apply("Dryad — " + action + " — Charm Monster")).toMatchObject({
       duration: { count: 14400 }, concentration: false, description: expect.stringContaining("DC 14"),
-      reminders: [{ text: expect.stringMatching(/recast.*harm/i) }],
+      reminders: [{ text: expect.stringMatching(/friendly.*recast.*damage.*knows/i) }],
     });
   }
 });
@@ -146,4 +146,93 @@ test("Bolster shares only advantage and a qualifying Bite benefits the sovereign
   expect(apply("Empyrean — Bolster").reminders?.[0].text).toMatch(/empyrean alone.*10/i);
   expect(apply("Empyrean — Bolster", "bolster").reminders?.[0].text).toMatch(/allies.*30.*advantage/i);
   expect(apply("Lizardfolk Sovereign — Bite").reminders?.[0].text).toMatch(/construct.*undead.*sovereign.*damage dealt/i);
+});
+
+const says = (name: string, variantKey?: string) =>
+  apply(name, variantKey).reminders?.map(reminder => reminder.text).join(" ") ?? "";
+
+test("a creature cast drops slot advice and states the targets its fixed level allows", () => {
+  expect(says("Archmage — Spellcasting — Invisibility")).not.toMatch(/slot|add one recipient/i);
+  expect(says("Spirit Naga — Spellcasting — Hold Person")).toMatch(/Targets up to 2 creatures/);
+  expect(says("Bandit Deceiver — Spellcasting — Hold Person")).toMatch(/Targets up to 3 creatures/);
+  expect(apply("Green Hag — Spellcasting — Invisibility").description).toMatch(/leaves no tracks/);
+  expect(apply("Lamia — Spellcasting — Disguise Self").description).toMatch(/Large or Medium biped/);
+  const casts = pack.effects.filter(entry => entry.key.includes("-cast-"));
+  const texts = casts.flatMap(({ preset }) => [preset, ...(preset.variants ?? []).map(variant => variant.rules)]
+    .flatMap(rules => rules.reminders?.map(reminder => reminder.text) ?? []));
+  expect(texts.filter(text => !text || /slot/i.test(text))).toEqual([]);
+});
+
+test.each([
+  ["Pit Fiend — Bite", undefined, /No HP regain.*21 \(6d6\) Poison at the start of each/],
+  ["Horned Devil — Infernal Tail", undefined, /already wounded.*10 \(3d6\).*spell that restores HP.*DC 17/],
+  ["Adult Gold Dragon — Weakening Breath", undefined, /Skip creatures already affected/],
+  ["Purple Worm — Swallow", undefined, /Up to three swallowed/],
+  ["Water Elemental — Whelm", undefined, /One Large or two Medium or smaller/],
+  ["Clay Golem — Slam", undefined, /Acid damage taken/],
+  ["Vampire Spawn — Bite", undefined, /Necrotic damage taken.*vampire regains/],
+  ["Mummy — Rotting Fist", undefined, /Long Rest does not restore maximum HP.*10 \(3d6\)/],
+  ["Beholder — Eye Rays", undefined, /reroll a repeat/],
+  ["Werewolf — Shape-Shift", undefined, /Large hybrid or Medium wolf.*Only size changes/],
+  ["Death Dog — Bite", undefined, /success ends it.*5 \(1d10\)/],
+  ["Lich — Spirit Jar", undefined, /1d10 days.*lair/],
+  ["Elemental Cataclysm — Cataclysmic Event — 3: Raging Storm", undefined, /DEX DC 23.*half on success/],
+  ["Hydra — Multiple Heads", "burned", /no new heads/],
+] as const)("%s says what the printed action requires", (name, variant, expected) => {
+  expect(says(name, variant)).toMatch(expected);
+});
+
+test("timed revivals and recoveries use the printed time, rolled ones stay manual", () => {
+  expect(apply("Flameskull — Undead Restoration").duration).toMatchObject({ kind: "rounds", count: 600 });
+  expect(apply("Revenant — Undead Restoration").duration).toMatchObject({ kind: "rounds", count: 14400 });
+  expect(apply("Guardian Naga — Celestial Restoration").duration.kind).toBe("manual");
+  expect(apply("Vampire — Misty Escape", "recovery")).toMatchObject({
+    duration: { kind: "rounds", count: 600 }, conditions: [{ name: "paralyzed" }] });
+});
+
+test.each([
+  ["aboleth/legendary/lash", /referenced action/],
+  ["pirate%20captain/reaction/riposte", /referenced action/],
+  ["shadow/bonus/shadow%20stealth", /Hide check.*Invisible/],
+  ["ochre%20jelly/reaction/split", /two creatures one size smaller.*half/],
+] as const)("%s is left out with a reason that says where its result goes", (path, reason) => {
+  const review = pack.reviews.find(row => row.candidateId === "2024|xmm|monster|" + path);
+  expect(review?.outcomes).toEqual([{ key: "base", excluded: expect.stringMatching(reason) }]);
+});
+
+test.each([
+  ["Adult Black Dragon — Spellcasting — Melf's Acid Arrow", /3d4 Acid at the end/],
+  ["Ancient Black Dragon — Multiattack — Melf's Acid Arrow", /4d4 Acid at the end/],
+  ["Cultist Hierophant — Spellcasting — Jallarzi's Storm of Radiance", /4d10 Radiant plus 4d10 Thunder, half/],
+  ["Death Slaad — Spellcasting — Cloudkill", /6d8 Poison, half/],
+  ["Gray Slaad — Spellcasting — Cloudkill", /5d8 Poison, half/],
+  ["Efreeti — Spellcasting — Wall of Fire", /takes 8d8 Fire\./],
+  ["Ice Devil — Ice Wall — Wall of Ice", /7d6 Cold, half/],
+  ["Mummy Lord — Spellcasting — Insect Plague", /6d10 Piercing, half/],
+  ["Barlgura — Spellcasting — Phantasmal Killer", /deals 6d10 Psychic\./],
+  ["Priest — Spellcasting — Spirit Guardians", /3d8 Radiant \(Necrotic if you are evil\), half/],
+  ["Vampire Umbral Lord — Hunger of Hadar — Hunger of Hadar", /2d6 Cold.*2d6 Acid\. One of the two deals 2d6 more\./],
+  ["Dracolich — Spellcasting — Create Undead", /24 hours, 5 Ghouls, or 2 Ghasts or Wights\. A Bonus Action/],
+  ["Ancient Black Dragon — Spellcasting — Create Undead", /24 hours, 3 Ghouls\. A Bonus Action/],
+  ["Lich — Spellcasting — Animate Dead", /up to four before their 24 hours end\. A Bonus Action/],
+  ["Archpriest — Divine Aid (3/Day) — Bless", /Up to three creatures\.$/],
+  ["Ghost — Etherealness — Etherealness", /^Check occupied spaces on return\.$/],
+  ["Djinni — Spellcasting — Creation", /adamantine or mithral 1 minute\.$/],
+  ["Glabrezu — Spellcasting — Confusion", /act freely\.$/],
+  ["Ancient Black Dragon — Spellcasting — Vitriolic Sphere", /5d4 Acid at the end of this turn\.$/],
+])("%s settles the spell's scaling at its casting level", (name, expected) => {
+  expect(says(name)).toMatch(expected);
+});
+
+test("creature endings and escapes keep their printed rules", () => {
+  expect(says("Kuo-toa — Sticky Net (1/Day)")).toMatch(/within 5 feet.*DC 10 Strength \(Athletics\).*AC 10, HP 5/);
+  expect(says("Kuo-toa — Sticky Shield")).toMatch(/can't be used.*even after letting go.*DC 11 Strength \(Athletics\)/);
+  expect(says("Ettercap — Web Strand")).toMatch(/AC 10, HP 5.*Bludgeoning, Poison and Psychic/);
+  expect(says("Giant Spider — Web")).toMatch(/AC 10, HP 5.*immune to Poison and Psychic/);
+  expect(says("Vampire — Shape-Shift", "mist")).toMatch(/Not in sunlight or running water\. Medium cloud, worn items transform/);
+  expect(says("Night Hag — Nightmare Haunting (1/Day; Requires Soul Bag)"))
+    .toMatch(/Only if Dream kills the target.*Resistance to all damage.*releases every soul/);
+  expect(apply("Vampire — Charm — Charm Person").reminders?.[0].text).toMatch(/accepts its Bite.*damage the target, except with the Bite.*doesn't know/);
+  expect(apply("Couatl — Spellcasting — Shapechange").reminders?.[0].text)
+    .toMatch(/Beast or Humanoid only.*No temporary HP.*Keep HP.*Magic action/);
 });

@@ -115,4 +115,66 @@ describe("bestiary preparation", () => {
       entries: ["{@atk mw} {@hit 2} to hit, one target. {@h}5 ({@damage 1d6 + 2}) slashing damage. {@dc 10} Dexterity save."],
     }]);
   });
+
+  describe("legendary groups", () => {
+    const groups = { legendaryGroup: [
+      { name: "Black Dragon", source: "MM", lairActions: ["The dragon calls the swamp."], regionalEffects: ["Fog covers the land."] },
+      {
+        name: "Bog Dragon", source: "TEST",
+        _copy: { name: "Black Dragon", source: "MM", _mod: { lairActions: { mode: "appendArr", items: "Mud rises." } } },
+      },
+      { name: "Silent Dragon", source: "TEST", _versions: [{ name: "Loud Dragon", source: "TEST", lairActions: ["It roars."] }] },
+    ] };
+    const dragon = (name: string, group?: { name: string; source: string }): FiveEToolsMonster =>
+      ({ name, source: "TEST", cr: "10", ...(group && { legendaryGroup: group }) });
+    const attach = (monsters: FiveEToolsMonster[], json?: unknown) =>
+      prepareBestiary(structuredClone(monsters), createSourceFilter(), undefined, structuredClone(json));
+
+    test("a creature gets the lair and regional text of the group with its exact name and source", () => {
+      const { monsters } = attach([
+        dragon("Swamp Tyrant", { name: "Black Dragon", source: "MM" }),
+        dragon("Bog Tyrant", { name: "Bog Dragon", source: "TEST" }),
+      ], groups);
+
+      expect(find(monsters, "Swamp Tyrant")).toMatchObject({
+        lairActions: ["The dragon calls the swamp."], regionalEffects: ["Fog covers the land."],
+      });
+      // A group copied from another keeps its parent's text and its own additions.
+      expect(find(monsters, "Bog Tyrant")).toMatchObject({
+        lairActions: ["The dragon calls the swamp.", "Mud rises."], regionalEffects: ["Fog covers the land."],
+      });
+    });
+
+    test("no group, an empty group and an unknown group are told apart", () => {
+      const prepared = attach([
+        dragon("Loner"),
+        dragon("Quiet", { name: "Silent Dragon", source: "TEST" }),
+        dragon("Wrong Book", { name: "Black Dragon", source: "XMM" }),
+        dragon("Generated", { name: "Loud Dragon", source: "TEST" }),
+        dragon("Known", { name: "Black Dragon", source: "MM" }),
+      ], groups);
+
+      expect(prepared.monsters).toHaveLength(5);
+      expect(prepared.groups).toMatchObject({ added: 1, none: 1 });
+      expect(prepared.groups.empty.map(({ label }) => label)).toEqual(["Quiet|TEST"]);
+      expect(prepared.groups.missing.map(({ label }) => label)).toEqual(["Wrong Book|TEST", "Generated|TEST"]);
+    });
+
+    test("without a group file the creature is still prepared and listed as missing its group", () => {
+      const prepared = attach([dragon("Swamp Tyrant", { name: "Black Dragon", source: "MM" })]);
+
+      expect(prepared.monsters[0].lairActions).toBeUndefined();
+      expect(prepared.groups.missing).toEqual([{ label: "Swamp Tyrant|TEST", message: expect.stringContaining("not supplied") }]);
+    });
+
+    test("a file that is no legendary group file stops the preparation", () => {
+      expect(() => attach([dragon("Loner")], { monster: [] })).toThrow(/legendaryGroup/);
+    });
+
+    test("a malformed group stops the preparation instead of counting as empty", () => {
+      const attachGroup = (group: object) => () => attach([dragon("Loner")], { legendaryGroup: [group] });
+      expect(attachGroup({ name: "Black Dragon", source: "XMM", regionalEffects: "Fog." })).toThrow(/"Black Dragon\|XMM" has no list in "regionalEffects"/);
+      expect(attachGroup({ name: "Black Dragon", lairActions: ["Fog."] })).toThrow(/no name or source/);
+    });
+  });
 });

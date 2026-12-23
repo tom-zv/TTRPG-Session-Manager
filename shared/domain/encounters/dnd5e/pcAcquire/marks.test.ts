@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { pcWithReleasedLines } from "./marks.js";
+import type { PcAcquireLine } from "shared/DTO/pcSheets/types.js";
+import { pcLineOwnership, pcWithReleasedLines } from "./marks.js";
 import { option } from "./fixtures.testSupport.js";
 
 describe("what a partial background retake gives up (Q39)", () => {
@@ -60,5 +61,36 @@ describe("what a partial background retake gives up (Q39)", () => {
     expect(released.applied).toEqual(["fixed.str", "claim.skill:arcana", "claim.tool:drum"]);
     // A released claim mark goes.
     expect(pcWithReleasedLines({ ...origin, applied: ["claim.skill:arcana"], choices: [] }, { lines: [], marks: new Set(["claim.skill:arcana"]) }).applied).toBeUndefined();
+  });
+});
+
+describe("whose a training line is once the record may have changed (C13d)", () => {
+  const drill = { ...option(50, "feat", "Drilled"), revision: 2 };
+  const medium: PcAcquireLine = { key: "50:training:armor.medium", kind: "training", label: "Medium", apply: { kind: "training", list: "armor", value: "Medium" } };
+  const insight: PcAcquireLine = { key: "50:skill:insight", kind: "skill", label: "Insight", apply: { kind: "skill", skill: "insight" } };
+  const picked: PcAcquireLine = { ...insight, key: "50:skill:choice.skill-1.insight" };
+  const raised: PcAcquireLine = { ...insight, key: "50:skill:choice.skill-1.insight.expertise", apply: { kind: "skill", skill: "insight", rank: "expertise" } };
+  const at = (catalogRevision: number | undefined, ...applied: string[]) =>
+    ({ name: "Drilled", catalogId: 50, ...(catalogRevision !== undefined ? { catalogRevision } : {}), applied });
+
+  test.each([
+    ["an unmarked line of an earlier revision", at(1), medium, "uncertain"],
+    ["the Expertise a pick gained", at(1), raised, "uncertain"],
+    ["a stored pick", at(1), picked, "owned"],
+    ["the same revision", at(2), medium, "owned"],
+    ["no recorded revision", at(undefined), medium, "owned"],
+    ["an own mark", at(1, "own.training:armor.medium"), medium, "owned"],
+    ["a grant mark", at(1, "grant.drill=armor:medium"), medium, "owned"],
+    ["a share mark", at(1, "share.drill=armor:medium"), medium, "owned"],
+    ["a mark of other training", at(1, "grant.drill=armor:heavy"), medium, "uncertain"],
+    ["a raised Half rank", at(1, "rank.skill:insight=half"), insight, "owned"],
+    ["a prior mark", at(1, "prior.training:armor.medium"), medium, "none"],
+  ] as const)("%s", (_, origin, line, expected) => {
+    expect(pcLineOwnership({ ...origin, applied: [...origin.applied] }, drill, line)).toBe(expected);
+  });
+
+  test("released fixed training loses its own mark", () => {
+    expect(pcWithReleasedLines(at(1, "own.training:armor.medium", "own.skill:insight"), { lines: [medium] }).applied)
+      .toEqual(["own.skill:insight", "prior.training:armor.medium"]);
   });
 });

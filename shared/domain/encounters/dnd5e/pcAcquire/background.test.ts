@@ -67,6 +67,16 @@ describe("a background's custom parts (O6, O7)", () => {
     expect(reset.entity.abilityScores).toEqual(BASE);
   });
 
+  test("Any ability takes off the whole increase of an answer an update kept in part", () => {
+    const applied = ["choice.abilities.int"];
+    const choices = [{ key: "abilities", label: "Ability Scores", distribution: [2], selections: [{ key: "int", label: "Intelligence", weight: 2 }] }];
+    const of = (patch: object): PcBuild => withClass(classOf(), { background: { name: "Sage", catalogId: 40, catalogRevision: 1, applied, choices, ...patch } });
+    const result = applyPcBackgroundCustom(of({}), of({ custom: { abilities: [{ ability: "str", amount: 2 }, { ability: "dex", amount: 1 }] } }),
+      { ...entity, abilityScores: { ...BASE, int: BASE.int + 2 } }, sage);
+    expect(result.entity.abilityScores).toEqual({ ...BASE, str: BASE.str + 2, dex: BASE.dex + 1 });
+    expect(result.build.background?.applied).toBeUndefined();
+  });
+
   test("Any ability takes off only the points a standard increase gave under its maximum, and its record", () => {
     const stern = option(43, "background", "Stern", { metadata: { abilityIncreases: [{ ability: "str", amount: 2, ceiling: 20 }] } });
     const of = (patch: object): PcBuild => ({ ...withClass(), background: { name: "Stern", catalogId: 43, choices: [], ...patch } });

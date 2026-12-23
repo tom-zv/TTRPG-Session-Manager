@@ -29,6 +29,8 @@ const scout: DnD5eEntityDetails = {
   abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
 };
 const seren = { ...scout, name: "Seren", templateId: 101, controllerUserIds: [] };
+/** A creature as the picker lists it. */
+const offer = (row: DnD5eEntityDetails) => ({ ...row, partyMember: false, dexterity: 10, hpFormula: null, cr: "1", pcLevel: null, creatureType: null, featuredNpc: false });
 const copy = (id: number) => entity({
   instanceId: id, copyNumber: id, displayName: `Scout ${id}`, displayNameSource: "automatic",
   privateLabel: `Lookout ${id}`, affiliation: "enemy", inReserve: id === 5,
@@ -622,10 +624,10 @@ test("a refused inline temp expression survives for versioned review", async () 
   expect(request()).toMatchObject({ baseVersion: 0, requestedEvents: [{ type: "setTempHp", values: { tempHp: 4 } }] });
 });
 
-test("ending combat closes Add Entity and disarms its shortcut until reset", async () => {
-  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
+test("ending combat closes the picker and disarms its shortcut until reset", async () => {
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [offer(scout), offer(seren)] })));
   const user = await board();
-  const picker = () => screen.queryByRole("dialog", { name: "Add Entity to Encounter" });
+  const picker = () => screen.queryByRole("dialog", { name: "Add combatants" });
   await user.keyboard("a");
   expect(picker()).toBeVisible();
   deliver(1, { type: "endCombat", values: {} });
@@ -641,18 +643,18 @@ test("ending combat closes Add Entity and disarms its shortcut until reset", asy
 });
 
 async function stageScout() {
-  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [offer(scout), offer(seren)] })));
   const snapshot = fight();
   const user = await board(snapshot);
   await user.keyboard("a");
-  const picker = screen.getByRole("dialog", { name: "Add Entity to Encounter" });
-  await user.click(await within(picker).findByRole("button", { name: /Scout/ }));
+  const picker = screen.getByRole("dialog", { name: "Add combatants" });
+  await user.click(await within(picker).findByRole("button", { name: /^Pick one Scout/ }));
   return { user, picker, snapshot };
 }
 
 test("a running reconnect keeps the staged copy ready for editing", async () => {
   const { picker } = await stageScout();
-  const quantity = within(picker).getByLabelText("Quantity");
+  const quantity = within(picker).getByRole("textbox", { name: /^Quantity for Scout/ });
   act(() => socket().serverDisconnect());
   await waitFor(() => expect(quantity).toBeDisabled());
   act(() => socket().serverConnect());
@@ -675,8 +677,8 @@ test.each(["direct", "rejoin"])("a %s reset retires staged copies even without o
   await screen.findByRole("button", { name: /Open initiative/i });
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.keyboard("a");
-  expect(screen.getByRole("dialog", { name: "Add Entity to Encounter" })).toBeVisible();
-  expect(screen.queryByLabelText("Quantity")).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Add combatants" })).toBeVisible();
+  expect(screen.queryByLabelText(/^Quantity for/)).toBeNull();
   expect(requests()).toHaveLength(0);
 });
 
@@ -1062,7 +1064,7 @@ test("a lost Reset reply rejoins without resending the command", async () => {
     },
   });
   socket().autoAck("encounter:join", () => ({ success: true, encounterState: { ...snapshot, version: 1, phase: "setup" } }));
-  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [scout, seren] })));
+  server.use(http.get("/api/dnd5e/encounters/prep", () => json({ templates: [offer(scout), offer(seren)] })));
   await user.click(button("Reset to setup"));
   await screen.findByRole("button", { name: /Open initiative/i });
   expect(requests()).toHaveLength(1);

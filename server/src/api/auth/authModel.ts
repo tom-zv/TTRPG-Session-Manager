@@ -1,5 +1,5 @@
 import { RowDataPacket, ResultSetHeader } from "mysql2";
-import { corePool, isDuplicateEntryError } from "src/db.js";
+import { corePool, isDuplicateEntryError, type SqlExecutor } from "src/db.js";
 import { SessionDB } from "./types.js";
 import { UserRow } from "../users/userModel.js";
 import { UserDB } from "../users/types.js";
@@ -70,11 +70,17 @@ async function deleteSession(token: string): Promise<void> {
   }
 }
 
+/** Ends the user's sessions, all but `exceptToken` when it is given. */
+async function deleteUserSessions(db: SqlExecutor, userId: number, exceptToken?: string): Promise<void> {
+  if (exceptToken === undefined) await db.execute("DELETE FROM core.sessions WHERE user_id = ?", [userId]);
+  else await db.execute("DELETE FROM core.sessions WHERE user_id = ? AND token <> ?", [userId, exceptToken]);
+}
 
 export default {
   getSessionByToken,
   getUserByToken,
   createSession,
-  deleteSession
+  deleteSession,
+  deleteUserSessions
 };
 

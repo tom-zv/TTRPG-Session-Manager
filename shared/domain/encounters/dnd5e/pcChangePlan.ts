@@ -7,9 +7,9 @@ import {
   isPcOriginKind, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
 } from "./pcAcquire/origins.js";
 import {
-  PC_AWARD_MARK, isPcPriorMarkOf, pcClaimedTraining, pcLineMark, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
+  PC_AWARD_MARK, isPcPriorMarkOf, pcClaimedTraining, pcLineOwnership, pcPriorTraining, pcTrainingMark, pcPriorRanks, pcCappedPoints,
 } from "./pcAcquire/marks.js";
-import { withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
+import { releaseSharedPools, withoutLostPoolLinks, withoutPoolLinks } from "./pcAcquire/pools.js";
 import { pcReconcileSpellGrants } from "./pcAcquire/grants.js";
 import { pcAnsweredIncreases } from "./pcAcquire/scores.js";
 import { pcSupersededIncreases } from "./pcAcquire/savedIncreases.js";
@@ -22,6 +22,7 @@ import { detachRemovedClasses, withoutFeature } from "./pcAcquire/refresh.js";
 import { pcOtherGrants, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
+import { poolClasses, poolClassUses } from "./pcClassRules.js";
 import { asiFeatId, pcTotalLevel } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
@@ -218,6 +219,11 @@ export function resolveChangePlan(
       if (change.level === 1) return refused(input, "The first level's class is the starting class; it cannot move to another class.");
       lowerClass(draft, record.classId, 1);
       draft.classes = draft.classes.map(entry => entry.id === change.toClassId ? { ...entry, level: entry.level + 1 } : entry);
+      // The class that gains the level can give the first use of a pool both share.
+      for (const pool of build.pools) {
+        const from = poolClasses(pool.scaling);
+        if (from.length > 1 && poolClassUses(from, draft.classes) > 0) draft.gonePools.delete(pool.id);
+      }
       // The hit points were rolled on the old class's die: the stop asks for them again.
       loseHitPoints(draft, record.hp);
       if (record.hp) draft.lastRemoves.push({ what: "level", id: String(record.level), label: `Hit points of level ${record.level}` });
@@ -363,11 +369,12 @@ function lowerClass(draft: Draft, classId: PcClassId, count: number) {
   }
   draft.classes = draft.classes.map(candidate => candidate.id === classId ? lowered : candidate);
 
-  // A use whose table starts above the new level, as the acquire plan leaves it out until then.
+  // A use whose table starts above the new level, as the acquire plan leaves it out until then. One shared across classes
+  // stays while another of them still gives a use.
   for (const pool of draft.input.build.pools) {
     const { scaling } = pool;
-    if (pool.resourceKey !== undefined && scaling?.kind === "table" && scaling.by === "classLevel" && scaling.classId === classId
-      && scaling.table[Math.min(level, scaling.table.length) - 1] === 0) draft.gonePools.add(pool.id);
+    const from = poolClasses(scaling);
+    if (pool.resourceKey !== undefined && from.some(row => row.classId === classId) && poolClassUses(from, draft.classes) === 0) draft.gonePools.add(pool.id);
   }
 }
 
@@ -958,6 +965,7 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
     origin.custom?.tools?.forEach(tool => add("tools", tool));
     pcClaimedTraining(origin).forEach(claim);
     // The lines this answer does not own (`prior.`): its removal keeps them, and it is no evidence for keeping them (02-R1).
+    // One it may not have given (`uncertain`) stays at its removal too, and is evidence for keeping the value.
     const had = pcPriorTraining(origin);
     const selections = feature?.choices ?? origin.choices ?? [];
     const option = origin.catalogId === undefined ? undefined : draft.options.get(origin.catalogId);
@@ -980,10 +988,12 @@ function trainingGrants(build: PcBuild, draft: Draft, removed: boolean) {
       return;
     }
     const plan = resolveAcquirePlan(option, { build, characterLevel: pcTotalLevel(build), classId, featureId: feature?.id, selections, answered: true });
-    for (const { apply, key, level } of plan.lines) {
+    for (const line of plan.lines) {
+      const { apply, key, level } = line;
       if (aboveLevel !== undefined && (level ?? 0) <= aboveLevel) continue;
       // A line the answer does not own is neither the answer's to take away (06-F003) nor evidence that it stays.
-      if (pcTrainingMark(apply) !== undefined && had.has(pcLineMark(key))) continue;
+      const ownership = pcTrainingMark(apply) === undefined ? "owned" : pcLineOwnership(origin, option, line);
+      if (ownership === "none" || (removed && ownership === "uncertain")) continue;
       // A class's own fixed saves are never taken away here, but they keep a save another answer gave (02-R4). A
       // feature's fixed saves (Iron Mind, Disciplined Survivor) go with it like any other grant (15).
       if (apply?.kind === "save" && (!removed || key.includes(":choice.") || option.kind !== "class")) saves.add(apply.ability);
@@ -1342,7 +1352,7 @@ function settle(draft: Draft): ChangePlan {
   const goneWith = (catalogId: number | undefined, linked: PcClassId | undefined) => draft.goneOptions
     .some(gone => gone.id === catalogId && (linked === undefined || gone.scope === undefined || linked === gone.scope) && !stillHeld(gone, linked));
 
-  const pools = draft.build.pools.filter(pool => {
+  const pools = releaseSharedPools(before, { ...draft.build, classes: draft.classes }).pools.filter(pool => {
     if (draft.gonePools.has(pool.id)) return false;
     if (pool.resourceKey === undefined || !goneWith(pool.source.catalogId, pool.scaling?.classId)) return true;
     if (pool.scaling) return false;
@@ -1374,6 +1384,11 @@ function settle(draft: Draft): ChangePlan {
   const keptPools = new Set(pools.map(pool => pool.id));
   build = withoutPoolLinks(build, new Set(before.pools.filter(pool => !keptPools.has(pool.id)).map(pool => pool.id)));
   build = withoutLostPoolLinks(before, detachRemovedClasses(before, build, input.entity));
+  // The save moves a shared pool to its remaining class itself: the plan sends it under the source it is stored with.
+  build = { ...build, pools: build.pools.map(pool => {
+    const held = before.pools.find(entry => entry.id === pool.id);
+    return held && poolClasses(held.scaling).length > 1 && held.source.catalogId !== pool.source.catalogId ? { ...pool, source: held.source } : pool;
+  }) };
   build = settledTraining(draft, { ...build, attacks: settledAttacks(draft, build) });
 
   // A redacted source has no visible marks. Leave its possible contribution for the server

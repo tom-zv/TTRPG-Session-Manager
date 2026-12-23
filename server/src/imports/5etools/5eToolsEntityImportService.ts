@@ -28,6 +28,7 @@ import {
 } from "./5eToolsEntityImportModel.js";
 import { vocabularyCodes } from "src/api/compendium/dnd5eLibrary/dnd5eLibraryService.js";
 import { transform5eToolsMonster } from "src/imports/5etools/convert/monster-converter.js";
+import type { Replacements } from "src/imports/5etools/convert/replacements.js";
 import { dnd5eEntityWriteDbToOfficial } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type {
   FiveEToolsMonster,
@@ -45,6 +46,8 @@ export interface FiveEToolsImportOptions {
   revision?: string;
   /** Trusted offline approvals by import key. The CLI supplies those in `creatureCatalog.json`. */
   catalogReviews?: ReadonlyMap<string, CatalogReview>;
+  /** Moves references off left-out records; absent for --file. */
+  replacements?: Replacements;
 }
 
 export interface FiveEToolsImportItemResult {
@@ -112,7 +115,7 @@ export async function import5eToolsEntities(
   const vocabulary = await vocabularyCodes();
 
   for (const monster of monsters) {
-    const transformed = transform5eToolsMonster(monster);
+    const transformed = transform5eToolsMonster(monster, options.replacements);
     const label = { name: transformed.entity.name, source: transformed.source };
     const warnings = [...transformed.warnings];
 
@@ -239,8 +242,10 @@ function assertKnownTerms(
 }
 
 /** The identity and official version an import of this monster stores. */
-export function monsterProvenance(monster: FiveEToolsMonster, revision: string | null): EntityProvenanceWrite {
-  const { entity, tags, page } = transform5eToolsMonster(monster);
+export function monsterProvenance(
+  monster: FiveEToolsMonster, revision: string | null, replacements?: Replacements,
+): EntityProvenanceWrite {
+  const { entity, tags, page } = transform5eToolsMonster(monster, replacements);
   return importProvenance(entity, tags, page, [], revision);
 }
 

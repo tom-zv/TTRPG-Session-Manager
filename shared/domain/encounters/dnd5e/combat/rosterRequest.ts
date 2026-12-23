@@ -1,6 +1,6 @@
 import type { CompositionDefinition } from "shared/DTO/encounterLibrary.js";
 import type { PublicIdentityEdit } from "../publicIdentity.js";
-import type { Affiliation, ArrivalPlace, DeparturePlace, RegroupPlace, RosterChange, TiePlace } from "./rosterTypes.js";
+import type { Affiliation, ArrivalPlace, DeparturePlace, InsertPlace, RegroupPlace, RosterChange, SlotId, TiePlace } from "./rosterTypes.js";
 
 /** POST to the GM library. Only authored starting effects use these local keys.
  * The server reads labels, placement and groups from the indicated board version. */
@@ -33,6 +33,9 @@ export interface PrepPick {
     | { kind: "new"; name: string; rollerIndex?: number }
     | { kind: "same"; pickIndex: number }
     | { kind: "existing"; groupId: number };
+  /** One new creature turn acts once out of order, after this position: the last one queued, or the one being
+   * taken. Another position there means the GM chose it on an older order. */
+  actNext?: SlotId;
 }
 
 /** A roll targets one slot by any member. Null means no client-supplied total.
@@ -49,7 +52,7 @@ export type IdentityCommand = { type: "identity"; instanceId: number } & PublicI
  * turn keeps, or null to leave it blank. The server resolves everything else itself. */
 export type ShareRequest = Unplaced<Extract<RosterChange, { type: "group" | "join" }>> & { initiative?: number | null };
 
-type Unplaced<T> = T extends unknown ? Omit<T, keyof TiePlace | keyof ArrivalPlace | keyof DeparturePlace | keyof RegroupPlace> : never;
+type Unplaced<T> = T extends unknown ? Omit<T, keyof TiePlace | keyof ArrivalPlace | keyof DeparturePlace | keyof RegroupPlace | keyof InsertPlace> : never;
 /** The server decides the place in a tie. */
 export type ScoreRequest = Unplaced<Extract<RosterChange, { type: "initiative" | "addTurn" }>>;
 

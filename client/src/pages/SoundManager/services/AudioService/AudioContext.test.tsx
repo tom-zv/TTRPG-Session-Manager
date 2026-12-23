@@ -348,7 +348,8 @@ describe("the loaded playlist follows library edits", () => {
 
     const [, next] = edited.items ?? [];
     expect(audio.state.getAudioItemPlayState(next, edited)).toBe("playing");
-    expect(liveHowls()).toEqual([howlOf(c)]);
+    expect(audio.state.isCurrentPlaylistTrack(next, edited)).toBe(true);
+    expect(howlOf(c)?.playing()).toBe(true);
   });
 
   test("deleting the loaded playlist stops it", async () => {
@@ -358,6 +359,7 @@ describe("the loaded playlist follows library edits", () => {
     act(() => audio.deletePlaylists.mutate({ ids: [tavern.id] }));
 
     await waitFor(() => expect(audio.state.getAudioItemPlayState(tavern)).toBe("off"));
-    expect(liveHowls()).toEqual([]);
+    // The sound fades out first.
+    await waitFor(() => expect(liveHowls()).toEqual([]));
   });
 });

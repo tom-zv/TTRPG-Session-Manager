@@ -43,6 +43,17 @@ export const getSocketIO = (): Server => {
   return io;
 };
 
+/** Drops the live connections of a user whose sessions ended, all but those of `exceptToken`. */
+export const disconnectUserSockets = (userId: number, exceptToken?: string): void => {
+  // Without a socket server (HTTP tests) nobody is connected.
+  if (!io) return;
+  for (const name of ['/encounter', '/download']) {
+    for (const socket of io.of(name).sockets.values()) {
+      if (socket.data.user?.id === userId && socket.data.sessionToken !== exceptToken) socket.disconnect();
+    }
+  }
+};
+
 /** Refuses a socket whose user is not a GM; runs after `socketAuth`. */
 export const requireGmSocket = (socket: Socket, next: (err?: ExtendedError) => void) => {
   if (!socket.data.user?.is_gm) return next(new Error('Forbidden: GM only'));
@@ -66,6 +77,7 @@ export const socketAuth = async (socket: Socket, next: (err?: ExtendedError) => 
     if (!user) return next(new Error('Auth error: invalid token'));
     
     socket.data.user = user;
+    socket.data.sessionToken = session.token;
 
     next();
   

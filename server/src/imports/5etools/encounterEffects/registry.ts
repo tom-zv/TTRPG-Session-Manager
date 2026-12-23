@@ -10,20 +10,20 @@ export const registry: Record<Family, BuildPack> = { spells, features, items, mo
 // promoting its revision here, including any consumers of shared spell rules.
 export const reviewed = {
   spells: {
-    revision: "f9ba679d7696c3cebaaa862fcec4b148d6d7d577a3d81e589d8a9a3c99e8387d",
-    candidates: 667, effects: 319, mapped: 673, excluded: 173,
+    revision: "fa3698816b0d4f8300b040213d570379b9ff235dd529763c9c4aad697d9703c1",
+    candidates: 667, effects: 319, mapped: 674, excluded: 173,
   },
   features: {
-    revision: "8d64b63ae7b192ded32483b33e98f085e3105eba0595acdf19a5bb375b3a000b",
-    candidates: 1443, effects: 191, mapped: 409, excluded: 1101,
+    revision: "ad0f23879c0f120a31839cb2ed7f4b830d3134efa5536a22a837ef4dfa589750",
+    candidates: 1443, effects: 197, mapped: 427, excluded: 1086,
   },
   items: {
-    revision: "891e5f3a3841468f0b4f062ee120eb1a94f0b0c767b96b7c66a81956e2339ea2",
-    candidates: 3169, effects: 496, mapped: 1871, excluded: 1981,
+    revision: "c83c40bd6067ba93e33be021b10686f64ecf855b0b86d8872195935af55b3fe3",
+    candidates: 3169, effects: 521, mapped: 2752, excluded: 1955,
   },
   monsters: {
-    revision: "ce59e76c4f34b3b0ea0de6e92ce7a3840935682994ec0a4cfe93fc8476644a51",
-    candidates: 2991, effects: 1226, mapped: 1703, excluded: 2339,
+    revision: "28b68dbcf721d7c60290c73756a210c4bb9d7e2cc78948d07c7f70dfef51443d",
+    candidates: 2991, effects: 1231, mapped: 1712, excluded: 2344,
   },
 };
 
