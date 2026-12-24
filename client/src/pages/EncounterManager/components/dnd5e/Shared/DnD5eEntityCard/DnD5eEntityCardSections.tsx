@@ -6,6 +6,7 @@ import type {
   EntitySpellcasting,
   SpellEntry,
 } from "shared/domain/encounters/dnd5e/entity.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import {
   ABILITY_FULL_NAMES,
   ABILITY_KEYS,
@@ -13,7 +14,6 @@ import {
   AbilityKey,
   buildEntityInfoLines,
   buildEntitySections,
-  calcMod,
   EntityCardEntry,
   EntityCardSection,
   entryParts,
@@ -198,7 +198,7 @@ type AbilityScoreProps = {
 
 const AbilityScore: React.FC<AbilityScoreProps> = ({ ability, entity }) => {
   const score = entity.abilityScores[ability];
-  const modifier = calcMod(score);
+  const modifier = scoreModifier(score);
   const save = entity.saves?.[ability] ?? modifier;
 
   return (

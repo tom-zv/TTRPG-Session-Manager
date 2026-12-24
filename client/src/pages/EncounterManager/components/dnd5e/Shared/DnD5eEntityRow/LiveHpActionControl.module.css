@@ -16,19 +16,6 @@
   gap: 0.28rem;
 }
 
-.hpAmountInput {
-  width: 2.8rem;
-  border: 1px solid var(--border-color-light);
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  padding: 0.38rem 0.3rem;
-  margin: 0;
-  text-align: center;
-}
-
 /* The compact temp cell shrinks to fit on focus. Keep the pointer over the button. */
 .tempButton {
   min-width: 26px;
@@ -66,7 +53,6 @@
   display: block;
 }
 
-.hpAmountInput:focus-visible,
 .hpActionButton:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 1px;
@@ -133,11 +119,6 @@
     padding: 0.25rem;
   }
 
-  .hpAmountInput {
-    width: 3.25rem;
-    min-height: 2.2rem;
-  }
-
   .hpActionButton {
     min-height: 2.2rem;
     min-width: 2.2rem;
@@ -155,19 +136,6 @@
     padding: 0;
     min-width: 30px;
     min-height: 30px;
-  }
-
-  [data-compact-row] .hpAmountInput {
-    min-height: 30px;
-    height: 30px;
-    width: 46px;
-  }
-}
-
-/* A narrow roster pane trims the amount field before any control. */
-@container (max-width: 700px) {
-  .hpAmountInput {
-    width: 2.1rem;
   }
 }
 

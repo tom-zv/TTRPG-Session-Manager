@@ -21,6 +21,7 @@ import { notifyRenameRepair, writeWithRepair, prepareRename, sameRecord, StaleRe
 import * as model from "./pcCatalogModel.js";
 import { playerOptionRecord } from "./playerOptionRecord.js";
 import type { PcCatalogIncomingLink } from "./types.js";
+import { checkCampaigns } from "../compendiumScope.js";
 
 const parentKinds: Partial<Record<PcCatalogKind, readonly PcCatalogKind[]>> = {
   subclass: ["class"],
@@ -250,12 +251,6 @@ async function buildOption(
     },
     links,
   };
-}
-
-async function checkCampaigns(connection: PoolConnection, campaignIds: number[]): Promise<void> {
-  const found = new Set(await model.lockCampaigns(connection, campaignIds));
-  const missing = campaignIds.filter(id => !found.has(id));
-  if (missing.length) throw new ValidationError(`Campaign ${missing.join(", ")} does not exist.`);
 }
 
 function createPlacement(scope: PcCatalogVisibility, placement: PcCatalogCreateInput["placement"]): CompendiumPlacement {

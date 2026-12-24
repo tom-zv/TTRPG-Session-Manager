@@ -711,6 +711,17 @@ describe.each([
   });
 });
 
+test("a player's Reminders line shows a standard condition capitalized and a typed one as typed", async () => {
+  const member = { instanceId: 7, name: "Orin", conditions: [{ name: "poisoned" }, { name: "cursed by Vex" }] } as unknown as DnD5eEntity;
+  const controller = { board: { version: 3 }, saves: { rows: [], stored: [] }, activeMembers: [member], isGm: false,
+    lastOperation: undefined, canControlEntity: () => true, hpDisplayForEntity: () => "exact", visibleEntities: [member],
+    currentUser: { id: 2 }, sourceScope: "s" } as unknown as Parameters<typeof TurnReminders>[0]["controller"];
+  render(<TurnReminders controller={controller} />);
+  const line = screen.getByRole("button", { name: /Reminders/ });
+  expect(line).toHaveTextContent("Orin · Poisoned");
+  expect(line).toHaveTextContent("Orin · cursed by Vex");
+});
+
 test("a player's save prompt keeps the full preset name for a visible, unrenamed source and strips it for a hidden or renamed one", () => {
   const NAME = "Carrion Crawler \u2014 Paralyzing Tentacles";
   const effects = linked({ source: 4, preset: { name: NAME }, hide: [] }).effects!;

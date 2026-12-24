@@ -11,6 +11,7 @@ import { PcSheetFrame, type PcSheetFrameProps } from "./PcSheetFrame.js";
 import { BOUND_ENCOUNTER_NAME, boundNeris, nerisVoss, reprojectSheet } from "./testSupport/fixtures.js";
 import { applyLocally, deferred, renderSheet, type RenderSheetOptions } from "./testSupport/renderSheet.js";
 import { realSheet } from "./testSupport/realShapes.js";
+import { statusChips } from "./play/VitalsStrip.js";
 
 beforeEach(() => {
   installMatchMedia(1280);
@@ -325,6 +326,12 @@ describe("PcSheetFrame play-state commands", () => {
     const [conditions] = recorder.runs;
     expect(conditions.kind === "setConditions" && conditions.conditions.map(({ name, expiresOn }) => ({ name, expiresOn })))
       .toEqual([{ name: "Poisoned", expiresOn: "long" }]);
+  });
+
+  test("the status pills show a standard condition capitalized and a typed one as typed", () => {
+    const conditions = [{ name: "poisoned" }, { name: "cursed by Vex" }] as typeof nerisVoss.vitals.conditions;
+    const sheet = { ...nerisVoss, vitals: { ...nerisVoss.vitals, exhaustion: 0, conditions } };
+    expect(statusChips(sheet)).toEqual(["Poisoned", "cursed by Vex"]);
   });
 
   test("Heroic Inspiration does not flip until the command succeeds", async () => {

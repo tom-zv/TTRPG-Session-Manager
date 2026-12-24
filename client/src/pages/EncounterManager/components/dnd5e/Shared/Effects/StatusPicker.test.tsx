@@ -8,14 +8,14 @@ import { ENCOUNTER_KEYS } from "../../../../api/dnd5e/encounters/query/keys.js";
 import { updateEntityControllersCache } from "../../../../services/dnd5e/entityTemplateCache.js";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent, type UserEvent } from "@testing-library/user-event";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
-import { json } from "src/test/msw/handlers.js";
+import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
 import { EFFECT_KEYS } from "src/pages/Compendium/api/query/useEffectQueries.js";
@@ -447,6 +447,20 @@ test.each(["before", "after"])("a list read that started before the viewer's own
   await user.click(button("Back to library"));
   expect(await screen.findByRole("button", { name: /Moonlit/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Bless/ })).toBeInTheDocument();
+});
+
+test.each([
+  ["got no answer", () => HttpResponse.error(), "No answer. The copy may have been saved. Check your presets before saving again."],
+  ["was refused", () => apiError(400, "Too long"), "Could not save copy."],
+])("a copy that %s is told as that", async (_case, answer, told) => {
+  const { user } = await board();
+  server.use(http.post("/api/dnd5e/effects", answer));
+  await openEffects(user);
+  await user.click(button("One-off"));
+  fireEvent.change(screen.getByLabelText("Effect name"), { target: { value: "Moonlit" } });
+  fireEvent.change(screen.getByLabelText("Save as"), { target: { value: "Moonlit" } });
+  await user.click(button("Save copy"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(told);
 });
 
 /** Broadcast the effects another operator left behind as one operation. */

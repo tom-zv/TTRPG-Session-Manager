@@ -6,6 +6,7 @@ import { applyPcBackgroundCustom, withoutPcBackgroundCustom } from "shared/domai
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { pcAdjustedMaximum, pcMaximumBonus } from "shared/domain/encounters/dnd5e/pcVitals.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { useConstitutionVitals, useReleasedIncreases, useSavedVitals } from "./useConstitutionVitals.js";
 import { VitalsPreview, withRestoredFeats } from "./VitalsPreview.js";
 import { Button } from "src/components/Button/Button.js";
@@ -15,7 +16,6 @@ import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js
 import { CommandNote } from "../CommandNote.js";
 import { acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, type AcquireAnswers } from "../features/acquireDraft.js";
 import { AcquirePlanList } from "../features/AcquirePlanList.js";
-import { sameJson } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { useAcquirePreview, usePickRefusal } from "../features/useAcquirePreview.js";
 import { useCommand } from "../useCommand.js";

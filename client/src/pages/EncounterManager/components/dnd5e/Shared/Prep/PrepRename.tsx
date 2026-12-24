@@ -14,10 +14,12 @@ interface Props {
   name: string;
   disabled: boolean;
   onRenamed: (name: string) => void;
+  /** The server did not answer, so the lists, not this board, know the name now. */
+  onUnanswered: () => void;
 }
 
 /** Sits beside the page title during setup. A rename that was refused or got no answer keeps the typed name for another try. */
-export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed }: Props) {
+export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed, onUnanswered }: Props) {
   const [renaming, setRenaming] = useState<{ text: string; status?: "saving" | "refused" | "unanswered" }>();
   const client = useQueryClient();
   const held = useBoardHeld();
@@ -35,7 +37,10 @@ export function PrepRename({ campaignId, encounterId, name, disabled, onRenamed 
     } catch (error) {
       const refused = error instanceof StartReadError;
       // Without an answer it may be saved. Only the lists are read again: a failed read of the details closes this board.
-      if (!refused) void refreshEncounterLists(client, campaignId);
+      if (!refused) {
+        onUnanswered();
+        void refreshEncounterLists(client, campaignId);
+      }
       setRenaming({ text: renaming.text, status: refused ? "refused" : "unanswered" });
     }
   }

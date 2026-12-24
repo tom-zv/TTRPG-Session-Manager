@@ -45,8 +45,8 @@ function PlayerStrip({ endedAt, round }: { endedAt: string | null | undefined; r
 /** The board the campaign still shows after End has no End date of its own: it is the campaign history's. */
 function FinalBoardStrip({ campaignId, encounterId, round }: { campaignId: number; encounterId: number; round: number | undefined }) {
   const history = useEncounterHistory(campaignId);
-  // An answer from before this board may be of an earlier run of the same encounter.
-  const endedAt = history.isFetchedAfterMount && !history.isError
+  // An answer from before this board may be of an earlier run of the same encounter, also while the next one is read.
+  const endedAt = history.isFetchedAfterMount && !history.isError && !history.isFetching
     ? history.data?.find(fight => fight.id === encounterId)?.endedAt : undefined;
   return <PlayerStrip endedAt={endedAt} round={round} />;
 }

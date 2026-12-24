@@ -47,13 +47,11 @@
   z-index: 0;
   background: color-mix(in srgb, var(--deck-accent) 26%, transparent);
   opacity: 0;
-  transform: scaleX(var(--pad-progress, 0));
+  transform: scaleX(0);
   transform-origin: left;
   pointer-events: none;
-  /* Samples arrive every 100 ms; ease between them. */
-  transition:
-    transform 100ms linear,
-    opacity var(--transition-fast) ease;
+  /* usePadProgress animates the width; a stopped fill keeps it while it fades. */
+  transition: opacity var(--transition-fast) ease;
 }
 
 .pad[data-playing] .progress {

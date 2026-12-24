@@ -48,6 +48,7 @@ import { useInspectorPins } from "./useInspectorPins.js";
 import { useEntitySelection } from "src/pages/EncounterManager/hooks/dnd5e/useEntitySelection.js";
 import type { SourceOption } from "./TurnDock.js";
 import { parseEncounterPath } from "src/app/campaignSelection.js";
+import { focusIsHandedOn } from "src/services/keyboard/handOnFocus.js";
 import { useMyCharacterSummaries } from "src/pages/Compendium/api/query/useMyCharacterQueries.js";
 import { quickSheetEligibility } from "./QuickSheet/quickSheetEligibility.js";
 import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
@@ -508,8 +509,6 @@ export function useLiveEncounterController({
 
   const selectedEntity = selectableEntities.find((entity) => entity.instanceId === selectedEntityId);
   const selectedSheetable = isGm && selectedEntity !== undefined && quickSheet.openable.includes(selectedEntity);
-  // The GM's inspector shows an eligible PC's sheet by itself, so the Stat block / Sheet toggle never applies.
-  const sideCardSheetable = false;
   const activeEntityName = active?.label ?? "No active entity";
   const selectedEntityIsRedacted = selectedEntity !== undefined && hpDisplayForEntity(selectedEntity) !== "exact";
 
@@ -630,11 +629,12 @@ export function useLiveEncounterController({
   const [playerRows, setPlayerRows] = useState<HTMLDivElement | null>(null);
   const quickSheetWasShown = useRef(false);
   // Focus returns to the opening trigger, else My sheet, else the encounter heading; only when the
-  // panel took focus with it (Back, Escape, Close or a loss), never while another section shows.
+  // panel took focus with it (Back, Escape, Close or a loss), never while another section shows. The GM's panel also
+  // closes when Next Turn leaves a PC; that button takes the focus back itself.
   useEffect(() => {
     const wasShown = quickSheetWasShown.current;
     quickSheetWasShown.current = quickSheetShown;
-    if (!wasShown || quickSheetShown || !sheetRoute.boardActive) return;
+    if (!wasShown || quickSheetShown || !sheetRoute.boardActive || focusIsHandedOn()) return;
     const active = document.activeElement;
     if (active && active !== document.body && !(isGm && active.matches("[data-separator]"))) return;
     [sheetTriggerRef.current, mySheetRef.current, headingRef.current].find((element) => element?.isConnected)?.focus();
@@ -1079,7 +1079,6 @@ export function useLiveEncounterController({
     retryPartyLookup: partyError ? () => void partyQuery.refetch() : undefined,
     addingParty, missingPartyMembers, addPartyTitle, handleAddParty, partyRecord,
     confirmLifecycle, lifecycleUnresolved, lifecycleRead, readFailed, sheetAdmitted, dismissLifecycle: () => { if (lifecycleRead === "done") setUnresolved(undefined); },
-    sideCardSheetable,
   };
 }
 

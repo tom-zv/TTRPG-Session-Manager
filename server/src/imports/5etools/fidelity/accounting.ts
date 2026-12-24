@@ -279,11 +279,6 @@ export function compareCounts(actual: Map<string, Counts>, reviewed: Map<string,
 }
 
 /** One "[BOOK]" line, then its records: identity (without a trailing "|BOOK"), upstream digest, outcome unless kept. */
-export function formatIdentities(identities: Identity[]): string[] {
-  return [...groupBy(identities, identity => identity.book)].flatMap(([book, list]) => [`[${book}]`, ...list.map(({ id, raw, outcome, inclusive = "kept" }) =>
-    [id.endsWith(`|${book}`) ? id.slice(0, -book.length) : id, raw, outcome === "kept" ? "" : outcome, inclusive === "kept" ? "" : inclusive].join("\t").replace(/\t+$/, ""))]);
-}
-
 export function parseIdentities(kind: string, text: string): Identity[] {
   let book = "";
   return text.split("\n").filter(Boolean).flatMap(line => {

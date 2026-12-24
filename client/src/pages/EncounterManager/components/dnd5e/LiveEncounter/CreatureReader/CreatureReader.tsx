@@ -2,6 +2,7 @@ import { chosen, type RoleEvidence } from "shared/domain/encounters/dnd5e/catalo
 import { useOutsidePress } from "src/hooks/useOutsidePress.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DnD5eEntity, DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { CreatureMark } from "../../Shared/DnD5eEntityRow/CreatureMark.js";
 import { SpellLookupStatus } from "src/pages/Compendium/components/spells/SpellLookupStatus.js";
 import { InspectionConditions } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.js";
@@ -10,7 +11,7 @@ import type { PrintedHit } from "../../Shared/printedDamage.js";
 import { actionLabel, numberedAction } from "./actionNumbers.js";
 import { rollDie } from "../../Shared/dice.js";
 import {
-  ABILITY_KEYS, ABILITY_LABELS, buildEntityInfoLines, buildEntitySections, calcMod,
+  ABILITY_KEYS, ABILITY_LABELS, buildEntityInfoLines, buildEntitySections,
   formatAc, formatCr, formatCreatureSummary, formatHp, formatInitiative, formatSignedNumber, formatSignedValue, formatSpeedLine,
 } from "../../Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
 import { reactionsShown, useWantedReactions } from "../../Shared/Reactions/reactionDesk.js";
@@ -102,7 +103,7 @@ function StatBlock({ entity, jumps = true, revealing = false, onOpenDamage, onRo
     .map(line => <div key={line.label}><b>{line.label}:</b> {line.items.join(", ")}</div>);
   const abilities = ABILITY_KEYS.map(key => {
     const score = entity.abilityScores[key];
-    const mod = calcMod(score);
+    const mod = scoreModifier(score);
     return { key, score, mod: formatSignedNumber(mod), save: formatSignedValue(entity.saves?.[key] ?? mod) };
   });
 

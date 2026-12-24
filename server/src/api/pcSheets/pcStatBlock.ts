@@ -13,12 +13,14 @@ import { PC_BUILD_ENTITY_FIELDS } from "shared/domain/encounters/dnd5e/pcSheetVa
 import {
   calculatePcSheet, initialPcPlayState, validatePcBuild, PC_LIMITS, PC_SKILL_ABILITIES,
 } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { readEntity, updateEntity } from "../compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { DnD5eEntityUpdateDB } from "../compendium/entities/dnd5e/types.js";
 import { hasTypedStatBlockNumber, statBlockPassivePerception } from "./passivePerceptionState.js";
 import {
-  lockPcSheetRow, readPcCurrentHp, readPcSheetRow, samePcJson, storePcBuild, storePcBuildRevision, storePcCurrentHp, storePcPlay, type PcSheetRow,
+  lockPcSheetRow, readPcCurrentHp, readPcSheetRow, storePcBuild, storePcBuildRevision, storePcCurrentHp, storePcPlay, type PcSheetRow,
 } from "./pcSheetModel.js";
 
 // ─── Stat-block fields owned by the build ────────────────────────────────────
@@ -95,7 +97,7 @@ function statTotals<K extends string>(totals: Record<K, PcCalculatedModifier>, k
 export function pcStatBlockFields(build: PcBuild, calculated: PcCalculatedSheet, { dex }: Pick<DnD5eEntityDetails["abilityScores"], "dex">) {
   const size = pcDerivedSize(build, calculated.level);
   const initiative = statText(calculated.initiative);
-  const shown = statText({ ...calculated.initiative, overrideText: undefined, total: Math.floor((dex - 10) / 2) });
+  const shown = statText({ ...calculated.initiative, overrideText: undefined, total: scoreModifier(dex) });
   return {
     languages: [...build.training.languages],
     ...(build.story.alignment !== undefined ? { alignment: build.story.alignment } : {}),
@@ -171,7 +173,7 @@ export async function syncPcStatBlock(
     size: size === undefined ? undefined : entity.size, printedDetails: entity.printedDetails ?? null, hp: entity.hp,
   };
   const next = { ac, skills, saves, passivePerception, size, printedDetails, hp: settled?.hp ?? entity.hp };
-  if (!samePcJson(current, next)) await updateEntity(connection, entityId, dnd5eEntityToWriteDb(next));
+  if (!sameJson(current, next)) await updateEntity(connection, entityId, dnd5eEntityToWriteDb(next));
   return settled;
 }
 
@@ -289,7 +291,7 @@ export async function syncPcBuildWithTemplateWrite(
     return {
       data,
       finish: async () => {
-        if (samePcJson(followed, row.build)) return;
+        if (sameJson(followed, row.build)) return;
         if (row.buildRevision >= PC_LIMITS.revision) throw revisionLimit();
         await storePcBuild(connection, entityId, followed, row.buildRevision + 1);
       },
@@ -304,7 +306,7 @@ export async function syncPcBuildWithTemplateWrite(
     const calculated = calculatePcSheet(before, row.build, play, rows);
     const rescored = data.ability_scores ? calculatePcSheet({ ...before, abilityScores: data.ability_scores }, row.build, play, rows) : calculated;
     const edited = structuredClone(row.build);
-    const edits = (key: "languages" | "alignment") => data[key] !== undefined && !(promoting && samePcJson(data[key] ?? null, before[key] ?? null));
+    const edits = (key: "languages" | "alignment") => data[key] !== undefined && !(promoting && sameJson(data[key] ?? null, before[key] ?? null));
     if (edits("languages")) edited.training.languages = [...(data.languages ?? [])];
     if (edits("alignment")) edited.story.alignment = data.alignment;
     if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, before.skills, calculated.skills, rescored.skills, SKILLS);
@@ -340,7 +342,7 @@ export async function syncPcBuildWithTemplateWrite(
     if (issues.length > 0) {
       throw new ValidationError("Invalid entity data.", issues.map(issue => ({ path: issue.field, message: issue.message })));
     }
-    if (!samePcJson(normalized, row.build)) build = normalized;
+    if (!sameJson(normalized, row.build)) build = normalized;
     const fields = pcStatBlockFields(normalized, calculatePcSheet(next, normalized, play, rows), next.abilityScores);
     synced = {
       ...data,
@@ -364,7 +366,7 @@ export async function syncPcBuildWithTemplateWrite(
       if (!saved) return;
       const after = dnd5eEntityDbToDomain(saved);
       const owned = (Object.keys(PC_BUILD_ENTITY_FIELDS) as (keyof typeof PC_BUILD_ENTITY_FIELDS)[])
-        .some(key => !samePcJson(before[key] ?? null, after[key] ?? null));
+        .some(key => !sameJson(before[key] ?? null, after[key] ?? null));
       if (owned || build !== row.build) {
         if (row.buildRevision >= PC_LIMITS.revision) throw revisionLimit();
         if (build && build !== row.build) await storePcBuild(connection, entityId, build, row.buildRevision + 1);

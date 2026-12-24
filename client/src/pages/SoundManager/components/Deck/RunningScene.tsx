@@ -10,20 +10,21 @@ type RunningSceneProps = {
   collections: readonly AudioCollection[];
   selectedId: number | undefined;
   onSelect: (collectionId: number) => void;
+  className?: string;
 };
 
 /**
  * The running scene while another one is on show: its name goes back to it and Stop ends it. Without
  * this the deck would read "Off" over ambience that is playing.
  */
-export const RunningScene: React.FC<RunningSceneProps> = ({ collections, selectedId, onSelect }) => {
+export const RunningScene: React.FC<RunningSceneProps> = ({ collections, selectedId, onSelect, className }) => {
   const { playingCollectionId, playingFileIds } = useAmbienceAudio();
   const { toggleAudioItem } = useAudioItemControls();
   const running = collections.find((collection) => collection.id === playingCollectionId);
   if (!running || running.id === selectedId) return null;
 
   return (
-    <div className={styles.live} role="group" aria-label="Running scene">
+    <div className={[styles.live, className].filter(Boolean).join(" ")} role="group" aria-label="Running scene">
       <Equalizer paused={playingFileIds.length === 0} className={styles.liveMark} />
       <button
         type="button"

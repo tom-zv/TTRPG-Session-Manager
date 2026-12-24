@@ -6,6 +6,7 @@ import type { CompositionDefinition, EncounterComposition } from "shared/DTO/enc
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { additionArrived } from "shared/domain/encounters/dnd5e/combat/composition.js";
 import { playVersion, SCHEDULE_LIMITS, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
 import { readAgain } from "src/api/query/useCampaignQueries.js";
 import { ConfirmDialog } from "src/components/ConfirmDialog/ConfirmDialog.js";
@@ -16,7 +17,6 @@ import { ENCOUNTER_KEYS } from "src/pages/EncounterManager/api/dnd5e/encounters/
 import { usePrepTemplates } from "src/pages/EncounterManager/api/dnd5e/encounters/prepApi.js";
 import { encounterNameError } from "src/pages/EncounterManager/encounterName.js";
 import type { PrepActions } from "src/pages/EncounterManager/services/dnd5e/Actions/PrepActions.js";
-import { sameJson } from "src/pages/Compendium/components/pcSheet/features/buildChanges.js";
 import { useEntryCheck } from "./CompositionLibraryCheck.js";
 import { EntryEditor } from "./CompositionLibraryEditor.js";
 import { boardParts, counted, countEntry, countText, EntryPreview, rosterSentence } from "./CompositionLibraryEntry.js";

@@ -9,7 +9,6 @@ import {
   ABILITY_LABELS,
   buildEntityInfoLines,
   buildEntitySections,
-  calcMod,
   formatAc,
   formatCr,
   formatCreatureSummary,
@@ -24,6 +23,7 @@ import {
   type EntityInfoLine,
 } from "src/pages/EncounterManager/components/dnd5e/Shared/DnD5eEntityCard/DnD5eEntityCard.utils.js";
 import { isFeaturedNpc } from "shared/domain/encounters/dnd5e/settings.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { useSpellResolver } from "../../hooks/useSpellResolver.js";
 import { useItemLinks } from "../items/ItemLink.js";
 import { RichText } from "../RichText/RichText.js";
@@ -422,7 +422,7 @@ const AbilityTable: React.FC<AbilityTableProps> = ({ entity, caption, abilities,
     <tbody>
       {abilities.map(ability => {
         const score = entity.abilityScores[ability];
-        const modifier = calcMod(score);
+        const modifier = scoreModifier(score);
         const save = formatSignedValue(entity.saves?.[ability] ?? modifier);
         return (
           <tr key={ability}>

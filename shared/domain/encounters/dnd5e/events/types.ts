@@ -85,6 +85,7 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'seedPcVitals', {
       carryRevision: number;
       vitals?: Pick<DnD5eEntityState, "maxHp" | "currentHp" | "tempHp" | "conditions" | "exhaustion">;
+      hpTypedOver?: DnD5eEntityState["hpTypedOver"];
     }>
   | TargetedEventBase<'setHidden', { hidden: boolean }>
   | GlobalEventBase<'removeEntity', { instanceId: number }>

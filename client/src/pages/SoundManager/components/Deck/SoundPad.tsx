@@ -1,10 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { PiStopFill } from "react-icons/pi";
 import { Badge } from "src/components/Badge/Badge.js";
-import {
-  useAudioItemControls,
-  useSfxAudio,
-} from "../../services/AudioService/AudioContext.js";
+import { useAudioItemControls } from "../../services/AudioService/AudioContext.js";
 import {
   isAudioFile,
   isAudioMacro,
@@ -15,6 +12,7 @@ import { padIcon } from "../../utils/soundIcon.js";
 import { SoundIcon } from "../SoundIcon/SoundIcon.js";
 import ItemActions from "../CollectionItemsDisplay/components/ItemActions.js";
 import { RangeSlider } from "../RangeSlider/RangeSlider.js";
+import { usePadProgress } from "./usePadProgress.js";
 import { useVolumeDraft } from "./useVolumeDraft.js";
 import styles from "./SoundPad.module.css";
 
@@ -59,30 +57,19 @@ export const SoundPad: React.FC<SoundPadProps> = ({
   syncedAt,
 }) => {
   const { updateAudioItemVolume } = useAudioItemControls();
-  const { getFilePosition } = useSfxAudio();
   const isMacro = isAudioMacro(item);
   const playable = isAudioFile(item) || isAudioMacro(item) ? item : undefined;
   const duration = playable?.duration;
   const [shownVolume, setVolumeDraft] = useVolumeDraft(playable?.volume ?? 1, syncedAt);
-  const [position, setPosition] = useState(0);
 
   // Only files report a position; a macro has several members.
   const tracksProgress = isPlaying && isAudioFile(item);
-  useEffect(() => {
-    if (!tracksProgress) return undefined;
-    const interval = window.setInterval(() => setPosition(getFilePosition(item.id) ?? 0), 100);
-    return () => {
-      window.clearInterval(interval);
-      setPosition(0);
-    };
-  }, [tracksProgress, item.id, getFilePosition]);
-
-  const fraction = tracksProgress && duration ? Math.min(position / duration, 1) : 0;
+  const { fillRef, elapsed } = usePadProgress(item.id, tracksProgress);
   const time =
     duration === undefined
       ? ""
       : tracksProgress
-        ? `${formatDuration(position)} / ${formatDuration(duration)}`
+        ? `${formatDuration(elapsed)} / ${formatDuration(duration)}`
         : formatDuration(duration);
 
   const icon = padIcon(item);
@@ -97,11 +84,7 @@ export const SoundPad: React.FC<SoundPadProps> = ({
       data-playing={isPlaying || undefined}
       data-selected={isSelected || undefined}
     >
-      <span
-        className={styles.progress}
-        aria-hidden="true"
-        style={{ "--pad-progress": fraction } as React.CSSProperties}
-      />
+      <span ref={fillRef} className={styles.progress} aria-hidden="true" />
       <button
         type="button"
         className={styles.trigger}

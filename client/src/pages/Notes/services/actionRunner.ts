@@ -9,7 +9,8 @@ import type {
 } from "src/pages/SoundManager/services/AudioService/index.js";
 
 export type EffectOutcome =
-  | { effect: NoteEffect; ok: true }
+  /** `notice`: it ran, and there is something the GM should know about it. */
+  | { effect: NoteEffect; ok: true; notice?: string }
   | { effect: NoteEffect; ok: false; reason: "missing" | "unavailable"; message: string };
 
 export interface ActionRunnerDeps {
@@ -22,6 +23,8 @@ export interface ActionRunnerDeps {
   /** Where an encounter that exists is opened. */
   encounterPath: (id: number) => string;
   navigate: (to: string) => void;
+  /** Why an ambience that was just started on its saved layers is silent, if it is. */
+  silentAmbience: (id: number) => string | undefined;
 }
 
 const EFFECT_NAMES: Record<NoteEffectType, string> = {
@@ -66,7 +69,11 @@ async function runEffect(effect: NoteEffect, deps: ActionRunnerDeps): Promise<Ef
     const message = error instanceof Error ? error.message : String(error);
     result = { ok: false, reason: "unavailable", message };
   }
-  if (result.ok) return { effect, ok: true };
+  if (result.ok) {
+    // A cue that names its sounds plays those, whichever layers are switched on.
+    const notice = effect.type === "ambience" && !effect.fileIds ? deps.silentAmbience(effect.id) : undefined;
+    return { effect, ok: true, ...(notice && { notice }) };
+  }
   // A cancelled fetch (sign-out during a run) only carries the error's class name.
   const message = result.message === "CancelledError" ? `${describeEffect(effect)} was cancelled` : result.message;
   return { effect, ok: false, reason: result.reason, message };

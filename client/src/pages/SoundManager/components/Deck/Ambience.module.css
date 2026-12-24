@@ -1,5 +1,18 @@
 /* The expanded ambience deck: the selected scene over its picture, and its layers. */
 
+/* === Another scene running, under the list of scenes === */
+.running {
+  flex: none;
+  block-size: var(--control-h);
+  padding-inline: var(--spacing-md) var(--spacing-sm);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.running > [title] {
+  flex: 1 1 auto;
+  text-align: start;
+}
+
 /* === Picture === */
 .backdrop {
   position: absolute;
@@ -26,6 +39,8 @@
   gap: var(--spacing-lg);
   min-block-size: 0;
   padding: 1.25rem;
+  /* The collapse button's column (AmbiencePanel). */
+  padding-inline-end: var(--ambience-toggle-column);
   background: linear-gradient(
     to right,
     rgb(8 11 14 / 0.88),
@@ -218,6 +233,33 @@
   color: var(--text-secondary);
 }
 
+/* The last fader, in the layers' columns. It stays put while they scroll. */
+.master {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) 6.5rem 2.625rem var(--control-h-sm);
+  align-items: center;
+  block-size: 2.25rem;
+  padding-inline-end: 0.125rem;
+  border-block-start: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.masterName {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding-inline-start: 0.75rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+/* In the switches' column. */
+.masterName svg {
+  flex: none;
+  inline-size: 1.625rem;
+}
+
 /* A fader: hairline rail and a narrow upright cap. */
 .layerVolume {
   --range-fill: var(--border-color-light);
@@ -229,7 +271,8 @@
 }
 
 .layerVolume:is(:hover, :active, :focus-visible),
-.layer[data-active] .layerVolume {
+.layer[data-active] .layerVolume,
+.master .layerVolume {
   --range-fill: var(--text-primary);
   --range-thumb-color: var(--text-primary);
 }

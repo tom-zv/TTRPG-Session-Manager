@@ -19,15 +19,14 @@ export function newLocalId(prefix: "attack" | "class" | "feature" | "pool" | "so
   return `${prefix}-${random}`;
 }
 
-/** Structural equality of JSON values, ignoring key order and undefined members (as step 05 compares). */
-export function sameJson(a: unknown, b: unknown): boolean {
-  const canonical = (value: unknown): unknown => Array.isArray(value)
-    ? value.map(canonical)
-    : value !== null && typeof value === "object"
-      ? Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)
-        .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([key, entry]) => [key, canonical(entry)]))
-      : value;
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+/** The names the build gives the options it links by ID. */
+export function linkedName(build: PcBuild, optionId: number): string | undefined {
+  const origins = [
+    ...build.classes.flatMap(entry => [entry.origin, entry.subclass]),
+    build.species, build.background,
+    ...build.features.map(feature => feature.source),
+  ];
+  return origins.find(origin => origin?.catalogId === optionId)?.name;
 }
 
 export const CATALOG_KIND_LABELS: Record<PcCatalogKind, string> = {

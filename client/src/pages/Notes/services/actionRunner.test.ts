@@ -13,6 +13,7 @@ const fakeDeps = () => ({
   encounterExists: vi.fn<ActionRunnerDeps["encounterExists"]>(async () => true),
   encounterPath: (id: number) => `/encounter-manager/4/${id}`,
   navigate: vi.fn<ActionRunnerDeps["navigate"]>(),
+  silentAmbience: vi.fn<ActionRunnerDeps["silentAmbience"]>(),
 });
 
 const playlist: NoteEffect = { type: "playlist", id: 3, trackIndex: 2 };

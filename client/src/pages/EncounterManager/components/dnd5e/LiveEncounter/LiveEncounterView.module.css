@@ -110,27 +110,6 @@
   min-height: 0;
 }
 
-/* The GM's quick sheet trigger, beside the pin. */
-.sheetButton {
-  position: absolute;
-  top: 0.5rem;
-  right: 2.6rem;
-  z-index: 4;
-  height: 1.8rem;
-  padding: 0 0.6rem;
-  border-radius: 6px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
-.sheetButton:hover {
-  color: var(--text-primary);
-  border-color: rgba(var(--encounter-selected-rgb), 0.35);
-}
-
 .initiative {
   display: flex;
   flex-direction: column;

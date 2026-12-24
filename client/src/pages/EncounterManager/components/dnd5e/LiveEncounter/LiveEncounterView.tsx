@@ -54,6 +54,7 @@ import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
 import { MobilePlayerEncounterView } from "./MobilePlayerEncounterView.js";
 import { BoardLabel, FinalRosterLabel, GmEndedStrip, PlayerEndedStrip } from "./EndedBoard.js";
 import { hasOpenModalDialog } from "src/services/keyboard/shortcuts.js";
+import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import { Builder } from "../Shared/Prep/Builder.js";
 import { useLocate } from "./useLocate.js";
 import { UNCONFIRMED_ACTION } from "../../../hooks/useGenericLiveEncounter.js";
@@ -155,14 +156,13 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
     visibleEntities, graveEntities, activeEntityName, deathAnnouncement,
     selectedEntity, selectedEntityId, selectedEntityIsRedacted, effectiveIsPinned,
     handleSelectEntity, handleTogglePin, canEndTurn, endTurnHeld, nextTurnDisabled, handleNextTurn,
-    actionSource, autoCombatant, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,
+    actionSource, sourceScope, sourceOptions, sourceKey, actingAs, setSourceOverride,
     quickSheet, sheetRoute, openQuickSheet, openQuickSheetPanel, quickSheetShown, quickSheetDock,
     headingRef, mySheetRef, setBoardAreaElement, setSidePanelElement,
     canViewStats, statsEncounterId, setStatsEncounterId, openStats,
     pickerBoard, pickerId, pickerParked, openPicker, closePicker, parkPicker,
     partyFailed, retryPartyLookup, retryPartySync, addingParty, missingPartyMembers, addPartyTitle, handleAddParty,
   } = controller;
-  const sideCardSheetable = selectedEntity !== undefined && controller.sideCardSheetable;
 
   const gmBoard = isGm && !isPlayerBoard;
   const players = gmBoard && controller.selection?.status === "selected" ? controller.selection.encounter : undefined;
@@ -353,6 +353,21 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
   );
 
   useBoardFocus(gmBoard && sheetRoute.boardActive, encounterEnded, shellRef, headingRef);
+  // Start round 1 leaves with the preparation; the keyboard goes on to Next Turn. Only after this page's own Start:
+  // in a second tab the next key pressed would pass the first turn.
+  const ownStart = useRef(false);
+  const seenPhase = useRef({ encounterId, phase });
+  useEffect(() => {
+    const before = seenPhase.current;
+    if (!phase) return;
+    seenPhase.current = { encounterId, phase };
+    if (before.encounterId === encounterId && before.phase === phase) return;
+    const own = ownStart.current;
+    ownStart.current = false;
+    if (own && gmBoard && before.encounterId === encounterId && before.phase === "setup" && phase === "running") {
+      handOnFocus(null, () => document.querySelector<HTMLElement>("[data-next-turn]"));
+    }
+  }, [gmBoard, encounterId, phase]);
 
   // The turn review says its failed advance, the roster its failed Add party, the Grave its failed move or restore. The page line leaves out that
   // message alone, until it expires or another replaces it. Every other error is shown, also beside them.
@@ -412,7 +427,8 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
               </h1>
             </div>
             {prepShown && <PrepRename key={encounterId} campaignId={campaignId} encounterId={encounterId} name={name ?? ""}
-              disabled={!canMutate || isBootstrapping || addingParty} onRenamed={next => setRenamed({ id: encounterId, name: next })} />}
+              disabled={!canMutate || isBootstrapping || addingParty} onRenamed={next => setRenamed({ id: encounterId, name: next })}
+              onUnanswered={() => setRenamed(undefined)} />}
             {prepShown && <span className={styles.prepChip}><FiLock aria-hidden="true" /> Preparation · GM only</span>}
             {players && players.id !== encounterId && (
               <Link className={styles.players} title={`Open as GM · ${players.name}`}
@@ -565,7 +581,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
             ) : gmBoard && phase === "setup" && encounter && actions && currentUser ? (
               <PrepWorkspace key={`${controller.boardScope}/${encounterId}`} encounter={encounter} name={name ?? ""} actions={actions}
                 userId={currentUser.id} campaignId={campaignId} editable={canMutate && !isBootstrapping} addingParty={addingParty}
-                additions={additions} unanswered={lastSendUnconfirmed}
+                additions={additions} unanswered={lastSendUnconfirmed} onStart={sent => { ownStart.current = sent; }}
                 changeSchedule={controller.changeSchedule}
                 showReserves={found?.place === "reserve" ? found.count : undefined}
                 addCombatants={openPicker} canAdd={canMutate} librarySlot={setLibrarySlot} banner={partyNotices}
@@ -611,7 +627,6 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                       readOnly={hideHpActions}
                       watching={controller.observer}
                       actionSource={actionSource}
-                      guardedDamageTargetId={canMutate && sourceKey === "auto" ? autoCombatant?.instanceId : undefined}
                       selectedEntityId={selectedEntityId}
                       onSelectEntity={handleSelectEntity}
                       onOpenReactions={openReactions}
@@ -673,19 +688,6 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
                               }
                             >
                               {effectiveIsPinned ? <BsPinAngleFill /> : <BsPinAngle />}
-                            </button>
-                          )}
-                          {sideCardSheetable && (
-                            <button
-                              type="button"
-                              className={styles.sheetButton}
-                              aria-haspopup="dialog"
-                              aria-keyshortcuts="q"
-                              title={quickSheetShown ? "Show stat block (q)" : "Open quick sheet (q)"}
-                              aria-label={quickSheetShown ? "Show stat block" : `Open ${selectedEntity.displayName ?? selectedEntity.name}'s quick sheet`}
-                              onClick={(event) => quickSheetShown ? sheetRoute.close() : openQuickSheet(selectedEntity.instanceId, event.currentTarget)}
-                            >
-                              {quickSheetShown ? "Stat block" : "Sheet"}
                             </button>
                           )}
                           {isPlayerBoard && selectedEntity

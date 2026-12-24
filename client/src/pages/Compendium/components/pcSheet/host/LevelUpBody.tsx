@@ -9,14 +9,15 @@ import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dn
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { pcCoveredLevels, pcOwesRoll, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
+import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { Button } from "src/components/Button/Button.js";
 import { canRun, isBound, usePcSheetAdapter } from "../adapter.js";
 import { eligibilityDraft, usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
-import { subclassLevel as subclassArrives } from "../../options/editor/classTableModel.js";
 import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, characterLevelOf, withTypedAnswers, keepRules, lostRules, NO_ANSWERS, refusedLines,
@@ -24,7 +25,7 @@ import {
 } from "../features/acquireDraft.js";
 import { blankHint } from "../build/blankHint.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
-import { addFeature, catalogOrigin, catalogParagraphs, newLocalId } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, linkedName } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
@@ -94,7 +95,6 @@ export const initialLevelUp = (build: PcBuild, hp?: number): LevelUpState => ({
   startLevel: pcTotalLevel(build),
 });
 
-const modifier = (score: number) => Math.floor((score - 10) / 2);
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 const answered = (draft: ChoiceDraft | undefined) =>
   draft !== undefined && (draft.picks.length > 0 || draft.distribution !== undefined || Boolean(draft.text?.trim()));
@@ -108,16 +108,6 @@ const shortText = ({ unmet }: PcUnmetRequirement) => unmet.map(minimums =>
 const classesShort = (short: readonly PcUnmetRequirement[]) => short.map(entry => `${entry.name} needs ${shortText(entry)}`).join(", ");
 const multiclassClass = (option: PcCatalogOptionDetail): PcMulticlassClass =>
   ({ catalogId: option.id, name: option.name, requirements: option.metadata.multiclassRequirements });
-
-/** The names the build gives the options it links by ID. */
-function linkedName(build: PcBuild, optionId: number): string | undefined {
-  const origins = [
-    ...build.classes.flatMap(entry => [entry.origin, entry.subclass]),
-    build.species, build.background,
-    ...build.features.map(feature => feature.source),
-  ];
-  return origins.find(origin => origin?.catalogId === optionId)?.name;
-}
 
 /**
  * Where an earlier choice was first asked: its class level (a subclass's own, the level it arrives at), or Origin for a
@@ -249,7 +239,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // (a progression row that grants it, or its entry level); otherwise the lowest level among its subclasses.
   const parentId = chosen?.subclass === undefined ? chosen?.origin.catalogId : undefined;
   const classDetail = (catalog?.useDetails ?? noDetails)(parentId === undefined ? [] : [parentId]).options.get(parentId ?? -1);
-  const declared = classDetail && subclassArrives(classDetail.references, classDetail.metadata.subclassEntryLevel);
+  const declared = classDetail && pcSubclassLevel(classDetail.references, classDetail.metadata.subclassEntryLevel);
   const subclasses = catalog?.useSearch({ kind: "subclass", parentId, limit: 100 }, { enabled: parentId !== undefined && declared === undefined });
   const lowestRow = subclasses?.data?.rows.reduce<number | undefined>((low, row) =>
     row.level === undefined ? low : Math.min(low ?? row.level, row.level), undefined);
@@ -265,7 +255,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   // The class spells this level lets the character pick (O11), read from the class as it will be (its rules
   // come with the acquire) against what its source held before the level.
   const spellEntry = ready && !manualClass ? preview.build.classes.find(entry => entry.id === nextEntry?.id) : undefined;
-  const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, modifier(score)])) as Record<PcAbility, number>;
+  const modifiers = Object.fromEntries(Object.entries(preview.entity.abilityScores).map(([key, score]) => [key, scoreModifier(score)])) as Record<PcAbility, number>;
   const spellClass = preview.nodes.find(node => node.option.id === spellEntry?.origin.catalogId)?.option;
   // What Spell Mastery and the like picked from the book, now and before, is no copy that keeps a spell out of it.
   const pickOwners = new Map(preview.nodes.map(node => [node.option.id, node.option]));
@@ -284,7 +274,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const faces = state.newClass && state.newClass.hitDie === undefined ? undefined : nextEntry?.hitDie;
   const { con: heldCon } = sheet.entity.abilityScores;
   const { con: nextCon } = preview.entity.abilityScores;
-  const [conBefore, conAfter] = [modifier(heldCon), modifier(nextCon)];
+  const [conBefore, conAfter] = [scoreModifier(heldCon), scoreModifier(nextCon)];
   // A first level sets the maximum: the class maximum (the Hit Die's faces), or the stored one kept.
   const keepMaximum = firstLevel && state.hitPoints.method === "keep";
   // "Type a total" (design §5): the maximum as a number, stored with a `typedValue` note on `hp`. The record
@@ -306,8 +296,8 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const bound = isBound(context);
   const covers = typedTotal && validTotal && !bound;
   const earlierLevels = covers ? pcCoveredLevels(previous.levels ?? [], total + 1, conAfter) : previous.levels ?? [];
-  const coveredItems = covers ? (previous.levels ?? []).filter(pcOwesRoll).length * (modifier(withItems(nextCon)) - conAfter) : 0;
-  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - earlierMaximum - owedHp - coveredItems - modifier(withItems(nextCon))) : undefined)
+  const coveredItems = covers ? (previous.levels ?? []).filter(pcOwesRoll).length * (scoreModifier(withItems(nextCon)) - conAfter) : 0;
+  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - earlierMaximum - owedHp - coveredItems - scoreModifier(withItems(nextCon))) : undefined)
     : hpMethod === "max" ? faces
       : hpMethod === "average" ? (faces ? average(faces) : undefined) : Number(state.hitPoints.value);
   const validRoll = typedTotal ? validTotal

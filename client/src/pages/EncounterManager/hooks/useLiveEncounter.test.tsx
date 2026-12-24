@@ -445,7 +445,7 @@ describe("releases this session did not apply", () => {
     joined = setupBoard();
     const { result } = await readyBoard(CORA);
     const socket = fakeSocket("/encounter");
-    act(() => result.current.live.actions.global.startCombat());
+    act(() => { void result.current.live.actions.global.start(); });
     await waitFor(() => expect(socket.emitsOf("encounter:request")).toHaveLength(1));
     const joins = socket.emitsOf("encounter:join").length;
 

@@ -6,12 +6,13 @@
   position: relative;
 }
 
-/* Resize handle between the decks: a 10px grab zone with a 2px line drawn in the middle. */
+/* Resize handle between the decks: just the line, so both sit against it. The library catches presses
+   and hovers in a 10px zone around it (`resizeTargetMinimumSize`). */
 .separator {
   --separator-line: var(--border-color-dark);
 
-  block-size: 10px;
-  background: linear-gradient(var(--separator-line), var(--separator-line)) center / 100% 2px no-repeat;
+  block-size: 2px;
+  background: var(--separator-line);
   cursor: row-resize;
 }
 
@@ -20,4 +21,9 @@
 .separator[data-separator="active"],
 .separator[data-separator="focus"] {
   --separator-line: var(--accent-text);
+}
+
+/* Opening and closing the ambience by button or key slides the divider; a drag moves it directly. */
+.group[data-toggling] > [data-panel] {
+  transition: flex-grow var(--ambience-toggle-duration) cubic-bezier(0.3, 0, 0.1, 1);
 }

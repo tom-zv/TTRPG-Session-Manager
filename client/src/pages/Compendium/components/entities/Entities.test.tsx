@@ -8,7 +8,7 @@ import { DEFAULT_PLAYER_CHARACTER } from "shared/domain/encounters/dnd5e/playerC
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { persistentContext } from "../pcSheet/testSupport/fixtures.js";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
-import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
 import { useCampaignSelection } from "src/app/contexts/CampaignSelectionContext.js";
 import type { CampaignDTO } from "shared/DTO/campaigns/types.js";
@@ -23,39 +23,9 @@ import type { DnD5eInventoryEntry, DnD5eInventoryItem, DnD5eInventoryItemLink } 
 import { MY_CHARACTER_KEYS } from "../../api/query/myCharacterKeys.js";
 import { INVENTORY_KEYS } from "../../api/query/inventoryKeys.js";
 import { Compendium } from "../Compendium.js";
+import { template, toSummary, gmUser } from "./testSupport.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
-
-const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
-  templateId,
-  name,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  role: "creature",
-  ac: 12,
-  hp: 20,
-  speeds: { walk: 30 },
-  size: "medium",
-  alignment: "neutral",
-  abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis: 10, cha: 10 },
-  source: "homebrew",
-  imported: false,
-  locallyEdited: false,
-  ...patch,
-});
-
-const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
-  templateId: entity.templateId,
-  name: entity.name,
-  role: entity.role,
-  hp: entity.hp,
-  cr: entity.cr,
-  creatureType: entity.creatureType,
-  size: entity.size,
-  featuredNpc: entity.role === "npc" && entity.settings?.compendium?.featured === true,
-  source: entity.source,
-  imported: entity.imported,
-  locallyEdited: entity.locallyEdited,
-});
 
 const magicMissile: SpellSummary = {
   id: 7, name: "Magic Missile", source: "PHB", level: 1, school: "evocation", ritual: false,
@@ -81,7 +51,7 @@ const goblin = template(14, "Goblin", { cr: "1/4", creatureType: "humanoid", siz
 const kest = template(15, "Kest", { role: "npc", hp: 30, settings: { compendium: { featured: true } } });
 const TEMPLATES = [bram, aria, mara, goblin, kest];
 
-const gm = testUser({ id: 1, username: "gm", isGm: true });
+const gm = gmUser();
 const player = testUser({ id: 2, username: "player", isGm: false });
 const otherPlayer = testUser({ id: 3, username: "other", isGm: false });
 const ashes: CampaignDTO = { id: 21, name: "Ashes", description: "", driveUrl: null, archived: false };

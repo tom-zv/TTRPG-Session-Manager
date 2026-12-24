@@ -56,7 +56,7 @@ const AuthPage: React.FC = () => {
               <LoginForm />
             </>
           ) : (
-            <RegisterForm onSuccess={() => { setMode('login'); setRegistered(true); }} />
+            <RegisterForm onNotSignedIn={() => { setMode('login'); setRegistered(true); }} />
           )}
         </div>
       </div>

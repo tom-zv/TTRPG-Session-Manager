@@ -5,7 +5,7 @@ import { RangeSlider } from "../RangeSlider/RangeSlider.js";
 import styles from "./Deck.module.css";
 
 type DeckHeaderProps = {
-  /** "Soundboard" or "Ambience": the deck's heading. */
+  /** The deck's heading. */
   title: string;
   titleId: string;
   /** What is playing out of sight, with its Stop. */
@@ -13,18 +13,15 @@ type DeckHeaderProps = {
   /** The category master volume (0..1). */
   volume: number;
   onVolumeChange: (volume: number) => void;
-  /** At the end of the row, e.g. the ambience collapse button. */
-  trailing?: React.ReactNode;
 };
 
 /** A deck's one-row header: title, what is playing, master volume. */
-export const DeckHeader: React.FC<DeckHeaderProps> = ({ title, titleId, live, volume, onVolumeChange, trailing }) => (
+export const DeckHeader: React.FC<DeckHeaderProps> = ({ title, titleId, live, volume, onVolumeChange }) => (
   <header className={styles.header}>
     <PanelTitle id={titleId} dot={false}>{title}</PanelTitle>
     {live}
     <div className={styles.controls}>
       <MasterVolume title={title} volume={volume} onVolumeChange={onVolumeChange} />
-      {trailing}
     </div>
   </header>
 );

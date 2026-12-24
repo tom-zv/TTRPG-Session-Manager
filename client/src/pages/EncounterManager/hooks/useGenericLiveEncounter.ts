@@ -25,9 +25,9 @@ import { useAuth } from "src/app/contexts/AuthContext.js";
 const COMMAND_ERROR_DISPLAY_MS = 6000;
 /** What a refused join says when the viewer may no longer open the board. */
 const ACCESS_REFUSAL = /not found|not authori[sz]ed|not authenticated|membership/i;
-/** The `commandError` of a request without an acknowledgement, which is no refusal. */
 /** What a control beside its own field says when its request got no answer. */
 export const NO_ANSWER_NOTICE = "No answer. It may have applied. Check the board before repeating it.";
+/** The `commandError` of a request without an acknowledgement, which is no refusal. */
 export const UNCONFIRMED_ACTION = "The server did not answer. The action may have applied. Check the board before repeating it.";
 
 /**

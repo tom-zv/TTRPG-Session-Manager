@@ -1,8 +1,9 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import { commitParse, type FieldParse } from "../fieldSpec.js";
 import { useActiveSheetEdit } from "../SheetEditContext.js";
 import { useLiveTarget } from "./LiveField.js";
 import { useReferenceMenu } from "./ReferenceMenu.js";
+import { useLiveBuffer } from "./useLiveBuffer.js";
 import { RichText } from "../../RichText/RichText.js";
 import styles from "./LiveFields.module.css";
 
@@ -45,50 +46,15 @@ export function LiveSourceText<Draft, Modes>({
 }: LiveSourceTextProps<Draft, Modes>): React.ReactElement {
   const edit = useActiveSheetEdit<Draft, Modes>();
   const { buffer, viewer } = edit;
-  const value = read(edit.draft, edit.modes) ?? "";
-  const [restored] = useState(() => buffer?.restoreLive(bufferKey));
-  const [text, setText] = useState(restored?.text ?? value);
-  const [error, setError] = useState<string | null>(restored?.error ?? null);
-  const [seen, setSeen] = useState(value);
-  if (value !== seen) {
-    setSeen(value);
-    setText(value);
-    setError(null);
-  }
-  const kept = buffer?.restoreLive(bufferKey);
-  const keptError = kept && kept.text === text ? kept.error : null;
-  const [seenKeptError, setSeenKeptError] = useState(keptError);
-  if (keptError !== seenKeptError) {
-    setSeenKeptError(keptError);
-    if (keptError !== null) setError(keptError);
-  }
   const [focused, setFocused] = useState(false);
-  const open = focused || text !== value || error !== null;
   const areaRef = useRef<HTMLTextAreaElement>(null);
   // Run-in: an empty mark where the line before ends, so the input's first line can start there.
   const markRef = useRef<HTMLSpanElement>(null);
   const errorId = useId();
   const noteId = useId();
   const claim = useLiveTarget([id], areaRef);
-  const fieldRef = useRef({ read, parse });
-  useEffect(() => {
-    fieldRef.current = { read, parse };
-  });
-
-  useEffect(() => {
-    if (text === value && error === null) {
-      buffer?.forgetLive(bufferKey);
-      return;
-    }
-    buffer?.keepLive(bufferKey, {
-      text,
-      error,
-      id,
-      base: value,
-      read: (draft, modes) => fieldRef.current.read(draft as Draft, modes as Modes),
-      parse: (typed, draft, modes) => fieldRef.current.parse(typed, draft as Draft, modes as Modes) as FieldParse<unknown, unknown>,
-    });
-  }, [buffer, bufferKey, id, text, value, error]);
+  const { value, text, setText, error, setError } = useLiveBuffer(edit, id, bufferKey, read, parse);
+  const open = focused || text !== value || error !== null;
 
   // Open, the input grows with its text instead of scrolling it, also when a resize rewraps the
   // text. A run-in input's first line is indented to where the line before it ends. Runs after

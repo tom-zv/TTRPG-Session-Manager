@@ -512,6 +512,36 @@ describe("campaign statistics", () => {
     expect(gmCampaign.enemySummary.topThreats.map((row) => row.name)).toEqual(["Lurker", "Wolf", "Goblin"]);
   });
 
+  test("a character counts every finished fight they stood in, also one where nothing of theirs was recorded", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const [aria, bram, cora] = [await createEntity(agent, gm, "Aria", "pc"), await createEntity(agent, gm, "Bram", "pc"), await createEntity(agent, gm, "Cora", "pc")];
+    const profiles = new Map<number, IdentityProfile>([aria, bram, cora].map(pc => [pc.templateId, { name: pc.name, role: "pc" }]));
+    const pc = (instanceId: number, { templateId }: DnD5eEntityDetails, overrides: Partial<DnD5eEntityState> = {}) =>
+      encounterEntity(instanceId, { templateId, displayName: undefined, ...overrides });
+    const [ferry, tower, crypt, old, later] = [await createEncounter(gm, campaignId, "Ferry"), await createEncounter(gm, campaignId, "Tower"),
+      await createEncounter(gm, campaignId, "Crypt"), await createEncounter(gm, campaignId, "Old"), await createEncounter(gm, campaignId, "Later")];
+    await combatEventsModel.insertEvents([
+      hit(ferry, campaignId, { source_entity_id: aria.templateId }),
+      hit(ferry, campaignId, { source_instance_id: 2, source_entity_id: bram.templateId, source_name: "Bram", effective_amount: 2 }),
+    ]);
+    // Cora never has anything recorded, so she gets no row.
+    await endFight(ferry, [pc(0, aria), pc(2, bram), pc(3, cora)], profiles);
+    // Aria only casts here, with a second copy of her beside her. Bram falls and lies in the grave.
+    await endFight(tower, [pc(0, aria), pc(1, aria), pc(2, bram, { inGrave: true }), pc(3, cora)], profiles);
+    // Bram waits in reserve and Aria is hidden: neither was on the board players saw.
+    await endFight(crypt, [pc(0, aria, { hidden: true }), pc(2, bram, { inReserve: true })], profiles);
+    // Ended before the final board was kept, and a fight still running.
+    await setPhase(old, "ended", 1, [pc(0, aria), pc(2, bram)]);
+    await setPhase(later, "running", 1, [pc(0, aria), pc(2, bram)]);
+
+    for (const [account, query] of [[player, ""], [gm, ""], [gm, "?includeRunning=true"]] as const) {
+      const stats = (await campaignStatsOf(agent, account, campaignId, query).expect(200)).body as CampaignCombatStats;
+      expect(stats.partyStats.map(row => [row.name, row.damageDealt, row.encountersParticipated])).toEqual([["Aria", 7, 2], ["Bram", 2, 2]]);
+      expect(stats.encounterTimeline.map(fight => fight.combatants.filter(row => row.role === "pc").map(row => [row.name, row.damageDealt])).slice(0, 4))
+        .toEqual([[["Aria", 7], ["Bram", 2]], [["Aria", 0], ["Bram", 0]], [], []]);
+    }
+  });
+
   test("a character whose role changed counts on the side recorded for each contribution", async () => {
     const { agent, gm, player, campaignId } = await setup();
     const aria = await createEntity(agent, gm, `Aria ${randomUUID().slice(0, 6)}`, "pc");
@@ -670,8 +700,12 @@ describe("case 1604: disguised creatures in campaign totals", () => {
       const stats = (await campaignStatsOf(agent, account, campaignId).expect(200)).body as CampaignCombatStats;
       for (const part of stats.encounterTimeline) {
         const { events } = (await statsOf(agent, account, part.encounterId).expect(200)).body as EncounterCombatStats;
-        // A row opens its entries in the fight's log by its key.
-        expect(aggregateCombatEvents(events, "campaign")).toEqual(part.combatants);
+        // A row opens its entries in the fight's log by its key. A PC who only stood there comes last, with none.
+        const recorded = aggregateCombatEvents(events, "campaign");
+        // A player's joined row drops a copy number, which the log keeps.
+        const compared = (rows: typeof recorded) => account === gm ? rows : rows.map(row => ({ ...row, name: row.name.replace(/ \d+$/, "") }));
+        expect(compared(part.combatants.slice(0, recorded.length))).toEqual(compared(recorded));
+        for (const row of part.combatants.slice(recorded.length)) expect(row).toMatchObject({ role: "pc", damageDealt: 0, damageTaken: 0, healingDone: 0 });
       }
       return stats;
     };
@@ -772,11 +806,31 @@ describe("case 1604: disguised creatures in campaign totals", () => {
       hit(three, campaignId, { target_instance_id: 2, target_entity_id: goblin }),
     ]);
     expect(await seenBy(player)).toEqual({
-      totals: [["Goblin 1", goblin, 23, 3], ["Chest", null, 4, 1], ["Chest", null, 4, 1], ["Goblin", goblin, 2, 1]],
-      fights: [[["Goblin 1", goblin, 8, 1], ["Chest", null, 4, 1]], [["Goblin 1", goblin, 8, 1], ["Chest", null, 4, 1]],
+      totals: [["Goblin", goblin, 23, 3], ["Chest", null, 4, 1], ["Chest", null, 4, 1], ["Goblin", goblin, 2, 1]],
+      fights: [[["Goblin", goblin, 8, 1], ["Chest", null, 4, 1]], [["Goblin", goblin, 8, 1], ["Chest", null, 4, 1]],
         [["Goblin", goblin, 7, 1], ["Goblin", goblin, 2, 1]]],
     });
     expect((await seenBy(gm)).totals).toEqual([["Goblin 1", goblin, 23, 3], ["Mimic", mimic, 8, 2], ["Goblin", goblin, 2, 1]]);
+  });
+
+  test("a player's joined row drops an automatic copy number and nothing else", async () => {
+    const { gm, player, ids: [goblin, mimic, golem], fight, end, by, seenBy } = await table("Goblin", "Mimic", "Golem 7");
+    const revealed = { displayNameSource: "explicit", publicIdentity: { disguised: false } } as const;
+    const [one, two] = [await fight("One"), await fight("Two")];
+    await end(one, [encounterEntity(1, { templateId: goblin, ...automatic, displayName: "Goblin 1" }),
+      encounterEntity(2, { templateId: goblin, ...automatic, displayName: "Goblin 2" }),
+      encounterEntity(3, { templateId: mimic, ...revealed, displayName: "Crate 3" }), encounterEntity(4, { templateId: golem, displayName: undefined })]);
+    await end(two, [encounterEntity(3, { templateId: mimic, displayName: undefined }), encounterEntity(4, { templateId: golem, displayName: undefined })]);
+    await combatEventsModel.insertEvents([by(one, 1, goblin, "Goblin 1", 3), by(one, 1, goblin, "Goblin 1", 1),
+      by(one, 3, mimic, "Crate 3", 4), by(one, 4, golem, "Golem 7", 2), by(two, 3, mimic, "Mimic", 5), by(two, 4, golem, "Golem 7", 2)]);
+    const others = [["Crate 3", mimic, 9, 2], ["Golem 7", golem, 4, 2]];
+    expect((await seenBy(player)).totals).toEqual([["Goblin 1", goblin, 4, 1], ...others]);
+    await combatEventsModel.insertEvents([by(one, 2, goblin, "Goblin 2", 5)]);
+    expect((await seenBy(player)).totals).toEqual([["Goblin", goblin, 9, 1], ...others]);
+    expect((await seenBy(gm)).totals).toEqual([["Goblin 1", goblin, 9, 1], ...others]);
+    // The number is part of its own name, also once the template has another.
+    await corePool.execute("UPDATE core.entities SET name = 'Colossus' WHERE id = ?", [golem]);
+    expect((await seenBy(player)).totals).toEqual([["Goblin", goblin, 9, 1], ...others]);
   });
 
   test("a disguised copy whose saved name may be a public one stays apart", async () => {
@@ -820,7 +874,8 @@ describe("case 1604: disguised creatures in campaign totals", () => {
       hit(quiet, campaignId, { ...from, target_instance_id: 2, target_entity_id: lookout, target_name: "Lookout", effective_amount: 0 }),
     ]);
     const [seen, master] = [await read(player), await read(gm)];
-    expect(seen.partyStats).toMatchObject([{ damageDealt: 36, damageTaken: 4, encountersParticipated: 1 }]);
+    // Mira stood in both. All she did in the second fight is a secret, not that she was there.
+    expect(seen.partyStats).toMatchObject([{ damageDealt: 36, damageTaken: 4, encountersParticipated: 2 }]);
     expect(master.partyStats).toMatchObject([{ damageDealt: 41, damageTaken: 4, encountersParticipated: 2 }]);
     expect(seen.encounterTimeline.map(part => part.partyDamageDealt)).toEqual([36, 0]);
     expect(master.encounterTimeline.map(part => part.partyDamageDealt)).toEqual([41, 0]);

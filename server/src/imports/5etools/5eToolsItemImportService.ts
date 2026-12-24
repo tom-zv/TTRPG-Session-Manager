@@ -1,6 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import { prepareRename, retryRename, sameRecord, StaleRename, type RecordName } from "src/api/compendium/references/renameReferences.js";
 import { dnd5ePool, withTransaction } from "src/db.js";
+import { replaceItemAliases } from "src/api/compendium/items/itemModel.js";
 import { itemUid, type ItemKind } from "shared/domain/dnd5e/item.js";
 import { refUid, type ItemImportPlan, type ItemImportRecord, type UpstreamItemKind } from "src/imports/5etools/convert/item-converter.js";
 import {
@@ -12,7 +13,6 @@ import {
   readStoredItem,
   refreshImportedFamilyCategory,
   refreshItemOfficial,
-  replaceItemAliases,
   replaceItemRelations,
   setItemRevision,
   updateImportedItem,

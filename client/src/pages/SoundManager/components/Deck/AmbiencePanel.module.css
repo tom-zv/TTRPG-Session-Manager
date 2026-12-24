@@ -1,0 +1,60 @@
+/* The ambience panel's two views, stacked at its top edge. The panel slides like a sheet: the deck keeps
+   its height and is cut off at the bottom of the window while the bar fades in or out over its top. */
+.panel {
+  --ambience-bar-height: 3.5rem;
+  /* Room both views keep free on the right for the toggle. */
+  --ambience-toggle-column: 3rem;
+
+  position: relative;
+  overflow: hidden;
+}
+
+.view {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  transition: opacity calc(var(--ambience-toggle-duration) * 0.75) ease;
+}
+
+.deck {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+
+.bar {
+  block-size: var(--ambience-bar-height);
+}
+
+.panel[data-collapsed] > .deck,
+.panel:not([data-collapsed]) > .bar {
+  opacity: 0;
+}
+
+/* A drag past the minimum swaps the views at once; the new one still fades in. */
+@starting-style {
+  .view {
+    opacity: 0;
+  }
+}
+
+/* The same place in both views: centred in the bar's height. */
+.toggle {
+  position: absolute;
+  inset-block-start: calc((var(--ambience-bar-height) - var(--control-h-sm)) / 2);
+  inset-inline-end: 0.625rem;
+  z-index: 2;
+}
+
+/* Over the picture. */
+.toggle:not(:hover) {
+  background: rgb(10 14 18 / 0.6);
+}
+
+.toggle svg {
+  transition: rotate var(--ambience-toggle-duration) ease;
+}
+
+.panel[data-collapsed] .toggle svg {
+  rotate: 180deg;
+}

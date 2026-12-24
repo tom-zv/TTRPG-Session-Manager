@@ -161,7 +161,6 @@ test.each([true, false])("Take 6: a hit on the player's own character starts unc
   await start(user, "Seren", "Damage");
   // Opening, typing and focus changes send nothing, and no HP controls sit on the rows.
   await user.keyboard("6");
-  expect(screen.queryByLabelText("HP amount")).toBeNull();
   expect(await screen.findByText("Seren · 33 → 27 HP")).toBeVisible();
   expect(screen.getByRole("button", { name: "Add source" })).toBeVisible();
   expect(requests()).toHaveLength(0);

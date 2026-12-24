@@ -67,8 +67,9 @@ import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readVisi
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
 import { pcSlotOwners, pcSlotTableChange, pcWithSlotTable } from "shared/domain/encounters/dnd5e/pcAcquire/slotTables.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { findGrantSpell, originSpellLines, takenSpellLines } from "./pcGrantSpells.js";
-import { samePcJson } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import { linkScope, redactSelection, typedOrigin, type LinkScope } from "./pcSheetView.js";
 
@@ -539,7 +540,7 @@ export class BuildResolver {
     const packages = (feature: PcFeature) => feature.choices.filter(answer => isPcBranchChoice(answer.key));
     for (const was of stored.features) {
       const now = build.features.find(feature => feature.id === was.id);
-      if (was.source.catalogId === undefined || !now || samePcJson(packages(was), packages(now))) continue;
+      if (was.source.catalogId === undefined || !now || sameJson(packages(was), packages(now))) continue;
       const detail = await this.ownedDetail(was.source.catalogId);
       if (detail) options.set(detail.id, detail);
     }
@@ -589,7 +590,7 @@ export class BuildResolver {
         selections: choice.selections.map(selection => linked(selection)
           ? selection
           : stored.selections.find(entry => entry.key === selection.key && linked(entry)
-            && samePcJson(redactSelection(entry, this.scope), selection)) ?? selection),
+            && sameJson(redactSelection(entry, this.scope), selection)) ?? selection),
       };
     });
   }
@@ -612,7 +613,7 @@ export class BuildResolver {
       if (requested.applied === undefined) return custom(resolved);
       const own = [...new Set(requested.applied.filter(mark => !isPcOwnershipMark(mark)))];
       // Marks sent back unchanged keep the stored order, so an unchanged save writes nothing.
-      const applied = samePcJson(own, stored.filter(mark => !isPcOwnershipMark(mark))) ? stored
+      const applied = sameJson(own, stored.filter(mark => !isPcOwnershipMark(mark))) ? stored
         : [...new Set([...own, ...stored.filter(isPcOwnershipMark)])];
       return custom({ ...resolved, applied });
     };
@@ -832,7 +833,7 @@ export class BuildResolver {
   ): Promise<PcFeatureChoice> {
     const issue = (path: string, message: string) => buildIssue(`${at}.${path}`, message);
     // A selection the character already holds keeps its acquired snapshot.
-    const kept = (selection: PcFeatureChoiceSelection) => stored?.selections.find(entry => samePcJson(entry, selection));
+    const kept = (selection: PcFeatureChoiceSelection) => stored?.selections.find(entry => sameJson(entry, selection));
     // A group's question takes exactly one of the alternatives it offers now (14b).
     if (isPcBranchChoice(definition.key)) {
       const [selection, ...more] = choice.selections;
@@ -857,7 +858,7 @@ export class BuildResolver {
       case "proficiency":
       case "weightedAbility": {
         const weights = definition.kind === "weightedAbility" ? choice.distribution : undefined;
-        if (weights && definition.kind === "weightedAbility" && !definition.distributions.some(entry => samePcJson(entry, weights))) {
+        if (weights && definition.kind === "weightedAbility" && !definition.distributions.some(entry => sameJson(entry, weights))) {
           throw issue("distribution", "Not one of this choice's distributions.");
         }
         let untyped = false;
@@ -971,7 +972,7 @@ export class BuildResolver {
       if (resolved.some(entry => entry.key === choice.key)) throw buildIssue(`${at}.key`, "Unknown or repeated choice.");
       const previous = stored.find(entry => entry.key === choice.key);
       // An unchanged answer stays as acquired, even if a reimport changed or removed its definition.
-      if (previous && samePcJson(previous, choice)) {
+      if (previous && sameJson(previous, choice)) {
         resolved.push(previous);
         continue;
       }
@@ -1011,7 +1012,7 @@ export class BuildResolver {
       return { ...feature, source: typedOrigin(source), choices };
     }
     const sameSource = previous?.source.catalogId === catalogId;
-    if (sameSource && samePcJson(previous.choices, choices)) {
+    if (sameSource && sameJson(previous.choices, choices)) {
       return { ...withFeatureText(feature, previous), source: previous.source, choices: previous.choices };
     }
     // A new reference, or new choices on an existing one, needs the option to be assignable now.
@@ -1236,7 +1237,7 @@ export class BuildResolver {
         const path = `build.levels.${record.level - 1}.spells`;
         const earlier = old.find(row => row.level === record.level);
         if (earlier && listId) {
-          if (!samePcJson(earlier.spells, record.spells)) throw buildIssue(path, "A saved level cannot acquire new spells.");
+          if (!sameJson(earlier.spells, record.spells)) throw buildIssue(path, "A saved level cannot acquire new spells.");
           continue;
         }
         if (!record.spells.length) continue;
@@ -1258,7 +1259,7 @@ export class BuildResolver {
         const taken = [...heldSpells, ...source.spells.filter(spell => !heldSpells.some(other => other.id === spell.id)
           && awards.some(mark => mark.id === spell.id && mark.level <= level))];
         let cantrips = (casting.cantripLimit ?? 0) - taken.filter(spell => place(spell) === "cantrip").length;
-        const modifiers = Object.fromEntries(Object.entries(entity.abilityScores).map(([key, score]) => [key, Math.floor((score - 10) / 2)])) as Record<PcAbility, number>;
+        const modifiers = Object.fromEntries(Object.entries(entity.abilityScores).map(([key, score]) => [key, scoreModifier(score)])) as Record<PcAbility, number>;
         let ordinary = casting.book?.additions ?? (casting.preparedLimit(modifiers) ?? 0)
           - taken.filter(spell => place(spell) === "spell" && spell.availability !== "alwaysPrepared" && spell.withSlot !== false).length;
         const pickRows = fromBook ??= await this.bookPickRows([input, ...previous ? [previous] : []]);
@@ -1496,7 +1497,7 @@ export class BuildResolver {
     });
     for (const { at, answer } of owner ? sentSubstitutes : []) {
       const earlier = this.substitutes.get(`${owner} ${answer.key}`);
-      if (earlier && !samePcJson(earlier.selections.map(pick => pick.key), answer.selections.map(pick => pick.key))) {
+      if (earlier && !sameJson(earlier.selections.map(pick => pick.key), answer.selections.map(pick => pick.key))) {
         throw issue(`selections.${at}.selections`, "Give one answer to this choice in a save.");
       }
     }
@@ -1543,8 +1544,8 @@ export class BuildResolver {
     const previous = owner && this.awarded.get(owner);
     const changed = awards.filter(answer => {
       const earlier = previous?.get(answer.key);
-      if (earlier && !samePcJson(earlier, answer)) throw issue("selections", "Choose one distribution per award.");
-      return !earlier && !taken.some(old => samePcJson(old, answer));
+      if (earlier && !sameJson(earlier, answer)) throw issue("selections", "Choose one distribution per award.");
+      return !earlier && !taken.some(old => sameJson(old, answer));
     });
     if (owner && changed.length) {
       const replaced = taken.filter(old => changed.some(answer => old.key === answer.key));
@@ -1873,7 +1874,7 @@ export class BuildResolver {
         return line === undefined || !spells.granted.has(line);
       });
       const all = [...kept, ...marks.filter(mark => !kept.includes(mark))];
-      if (samePcJson(all, applied)) continue;
+      if (sameJson(all, applied)) continue;
       next = updateOwnerOrigin(next, ref, current => {
         const changed = { ...current, applied: all };
         if (all.length === 0) delete (changed as PcOrigin).applied;
@@ -1937,7 +1938,7 @@ export class BuildResolver {
       const present = new Set(lines.flatMap(line => line.alreadyPresent ? [pcTurnedDownMark(line.key)] : []));
       const applied = origin.applied ?? [];
       const all = [...new Set([...applied.filter(mark => !present.has(mark)), ...marks])];
-      if (samePcJson(all, applied)) continue;
+      if (sameJson(all, applied)) continue;
       next = updateOwnerOrigin(next, ref, current => {
         const changed = { ...current, applied: all };
         if (all.length === 0) delete (changed as PcOrigin).applied;
@@ -1997,7 +1998,7 @@ export class BuildResolver {
         if (shared) {
           throw buildIssue(`build.features.${at}.choices.${selections.findIndex(answer => answer.key === shared.key)}.selections.${shared.at}.key`, "The character cannot take this value now.");
         }
-        const changed = selections.filter(answer => !taken.some(old => samePcJson(old, answer)));
+        const changed = selections.filter(answer => !taken.some(old => sameJson(old, answer)));
         const wrong = pcAbilityIssue(option, changed, lines, new Set());
         if (wrong) throw buildIssue(`build.features.${at}.choices`, wrong.message);
       }
@@ -2026,8 +2027,8 @@ export class BuildResolver {
     const changed = (owner: PcTrainingOwner) => {
       const next = now.find(candidate => candidate.ref === owner.ref);
       const level = (b: PcBuild) => owner.classId === undefined ? undefined : b.classes.find(entry => entry.id === owner.classId)?.level;
-      return !next || next.origin.catalogId !== owner.origin.catalogId || !samePcJson(next.selections, owner.selections) || level(build) !== level(stored)
-        || !samePcJson(replaced(next), replaced(owner));
+      return !next || next.origin.catalogId !== owner.origin.catalogId || !sameJson(next.selections, owner.selections) || level(build) !== level(stored)
+        || !sameJson(replaced(next), replaced(owner));
     };
     if (!pcTrainingOwners(stored).some(changed)) return build;
     const [was, claims] = [await this.claimsOf(stored, changed), await this.claimsOf(build)];
@@ -2250,7 +2251,7 @@ export class BuildResolver {
     const species = await this.option(speciesId);
     if (species?.kind !== "species") return state;
     const ids = pcSpeciesLineageIds(species, state.build);
-    if (stored !== undefined && stored?.species?.catalogId === speciesId && samePcJson(pcSpeciesLineageIds(species, stored), ids)) return state;
+    if (stored !== undefined && stored?.species?.catalogId === speciesId && sameJson(pcSpeciesLineageIds(species, stored), ids)) return state;
     const options = new Map<number, PcCatalogOptionDetail>();
     for (const id of ids) {
       const lineage = await this.option(id);

@@ -3,9 +3,12 @@ import type {
 } from "shared/DTO/combatStats.js";
 import { actorAt, creditAt, type CreditBoard, groupAt, isPooled, uncredited } from "./combat/credit.js";
 import { rosterState } from "./combat/rosterReplay.js";
+import type { RosterMember, RosterState } from "./combat/rosterTypes.js";
+import { currentSlot, turnSlots } from "./combat/turnSlots.js";
 import type { DnD5eEncounterState } from "./encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "./entity.js";
 import { isEntityEvent, type DnD5eEncounterEvent, type EntityEvent } from "./events/types.js";
+import type { RecordedIdentity } from "./publicIdentity.js";
 import { usesDeathSaves } from "./settings.js";
 import { controlsEntity, type EncounterViewer, isInPlay } from "./view.js";
 
@@ -128,6 +131,12 @@ function eligibleCredit(board: CreditBoard, source: CombatEventSource | undefine
   return controlled && available ? credit : uncredited("unknown");
 }
 
+/** Which of the round's turns is being played. An extra turn and a shared turn count once each. */
+function turnPosition(state: RosterState): number {
+  const current = currentSlot(state);
+  return current ? turnSlots(state).findIndex(slot => slot.id === current.id) : state.currentTurn;
+}
+
 /** Derive rows for one applied event using the two snapshots around that reducer step. */
 export function deriveCombatEventsFromStep(
   beforeState: DnD5eEncounterState,
@@ -149,18 +158,21 @@ export function deriveCombatEventsFromStep(
   const source = event.type === "damage" || event.type === "heal" || event.type === "setTempHp"
     ? event.values.source
     : undefined;
-  const { entityStates: members, roster } = rosterState(beforeState);
+  const rostered = rosterState(beforeState);
+  const { entityStates: members, roster } = rostered;
   const board = { members, groups: roster.groups };
   const credit = eligibleCredit(board, source, context);
   const actorId = context.actorId ?? (source?.kind === "combatant" ? source.instanceId : undefined);
   const actor = actorId === undefined ? null : actorAt(board, actorId, context.profilesByTemplateId);
+
+  const turnIndex = turnPosition(rostered);
 
   return effects.map(effect => ({
     encounterId: beforeState.id,
     campaignId: context.campaignId,
     operationVersion: context.operationVersion,
     roundNum: beforeState.currentRound,
-    turnIndex: beforeState.currentTurn,
+    turnIndex,
     recordedByUserId: context.recordedBy.userId ?? null,
     targetInstanceId: before.instanceId,
     targetEntityId: before.templateId,
@@ -202,14 +214,18 @@ const emptyStats = () => ({
  * Campaign mode merges copies of one template across encounters. Without a template a shared name proves
  * nothing, so each combatant of each encounter stays apart. In both, whoever changed side has a row on each side,
  * holding what was recorded there.
+ * `unnumbered` gives a combatant's name without its copy number. A campaign row takes it once it holds more than
+ * one combatant.
  */
 export function aggregateCombatEvents(
   events: readonly CombatEventRecord[],
   mode: "encounter" | "campaign",
+  unnumbered?: (encounterId: number, instanceId: number) => string | undefined,
 ): CombatantStatsRow[] {
   const rows = new Map<string, CombatantStatsRow>();
   const membersByKey = new Map<string, CombatantStatsRow>();
   const encountersByKey = new Map<string, Set<number>>();
+  const firstByKey = new Map<string, { combatant: string; name: string }>();
 
   function open(index: Map<string, CombatantStatsRow>, id: string, side: CombatSide, identity: Pick<Identity, "instanceId" | "entityId" | "name" | "role">) {
     const key = `${side}:${id}`;
@@ -230,6 +246,11 @@ export function aggregateCombatEvents(
       const unnamed = group && instanceId === null;
       const id = entityId !== null ? `ent:${entityId}` : unnamed ? `group:${encounterId}:${group.id}` : `inst:${encounterId}:${instanceId}`;
       const row = open(rows, id, side, { instanceId: null, entityId, name: (unnamed && group.publicName) || name, role });
+      const combatant = `${encounterId}:${instanceId}`;
+      const first = firstByKey.get(row.key) ??
+        { combatant, name: (instanceId !== null && unnumbered?.(encounterId, instanceId)) || row.name };
+      firstByKey.set(row.key, first);
+      if (first.combatant !== combatant) row.name = first.name;
       const encounters = encountersByKey.get(row.key) ?? new Set<number>();
       encounters.add(encounterId);
       encountersByKey.set(row.key, encounters);
@@ -314,6 +335,31 @@ function addDealt(row: CombatantStatsRow, event: CombatEventRecord) {
     case "revived":
       row.revivesGiven++;
       break;
+  }
+}
+
+/** The keys of the campaign rows for the PCs players could see on the board when the fight ended, whether or not
+ * anything was recorded for them. */
+export function pcRowsAtEnd({ finalIdentities, entityStates }: { finalIdentities: Record<number, RecordedIdentity>; entityStates: readonly RosterMember[] }) {
+  return entityStates.flatMap(member => {
+    const identity = finalIdentities[member.instanceId];
+    if (identity?.role !== "pc") return [];
+    const { templateId } = member;
+    const pc = actorAt({ members: [member], groups: [] }, member.instanceId, new Map([[templateId, { name: identity.name, role: "pc" as const }]]));
+    return pc ? [`${statSide(pc)}:ent:${templateId}`] : [];
+  });
+}
+
+/** Counts the fights a PC of the campaign's totals only stood in, and gives each such fight a row of zeros for it.
+ * Someone nothing was ever recorded for gets no row. */
+export function countFightsStoodIn(totals: readonly CombatantStatsRow[], fights: readonly { combatants: CombatantStatsRow[]; pcsAtEnd: readonly string[] }[]) {
+  for (const { combatants, pcsAtEnd } of fights) {
+    for (const key of pcsAtEnd) {
+      const total = totals.find(row => row.key === key);
+      if (!total || combatants.some(row => row.key === key)) continue;
+      combatants.push({ ...total, ...emptyStats(), encountersParticipated: 1 });
+      total.encountersParticipated = (total.encountersParticipated ?? 0) + 1;
+    }
   }
 }
 

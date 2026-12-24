@@ -69,3 +69,45 @@ test("T and the turn button both require explicit defer and keep the review open
     } }],
   }]);
 });
+
+test("Next Turn pressed with Enter has the keyboard again once it is enabled", async () => {
+  installLayoutApis();
+  installMatchMedia(1440);
+  const user = userEvent.setup();
+  const board = normalizeDnD5eEncounterState(state(2, { id: 7 }));
+  server.use(
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [
+      { id: 7, campaignId: 1, name: "Ford", system: "dnd5e", status: "active" },
+    ] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [100, 101].map(templateId => ({
+      templateId, name: `Scout ${templateId}`, role: "creature", controllerUserIds: [], controllerRevision: 3,
+      hp: 10, ac: 15, speeds: { walk: 30 }, abilityScores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+    })) })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({
+      encounterId: 7, version: board.version, phase: "running", runId: "fight", entries: [], nextCursor: null,
+    })),
+  );
+  const socket = fakeSocket("/encounter");
+  socket.autoAck("encounter:join", () => ({ success: true, encounterState: structuredClone(board) }));
+  socket.autoAck("encounter:leave", () => ({ success: true }));
+  renderWithProviders(
+    <KeyboardShortcutsProvider>
+      <LiveEncounter system="dnd5e" campaignId={1} encounterId={7} isGm />
+    </KeyboardShortcutsProvider>,
+    { route: "/encounter-manager/1/7", campaigns: [testCampaign({ id: 1 })], user: testUser({ id: 1, isGm: true }) },
+  );
+  const next = await screen.findByRole("button", { name: /Next Turn/ });
+  await waitFor(() => expect(next).toBeEnabled());
+  next.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(next).toBeDisabled());
+  // A browser drops focus to the page when the pressed button is disabled; jsdom leaves it there.
+  act(() => next.blur());
+  expect(document.body).toHaveFocus();
+  await act(async () => {
+    socket.serverEmit("encounter:operation", { encounterId: 7, version: board.version + 1, operationId: "turn",
+      appliedEvents: [{ type: "nextTurn", values: {} }] });
+    socket.ack("encounter:request", { success: true });
+  });
+  await waitFor(() => expect(next).toHaveFocus());
+});

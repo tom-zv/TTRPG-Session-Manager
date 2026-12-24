@@ -2,6 +2,7 @@ import { reviewed } from "../../fixtures/lifecycle.js";
 import { afterEach, expect, test, vi } from "vitest";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import type { SocketAck } from "shared/sockets/types.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import { dnd5ePool } from "src/db.js";
@@ -119,6 +120,23 @@ test("1587 · a balance corrected upward changes HP and history but adds no comb
   expect((await history()).at(-1)!.appliedEvents).toEqual([temp(10, { correction: true })]);
   expect(await send(request([temp(12, { source: { kind: "unknown" } })]))).toEqual({ success: true });
   expect(await logs()).toMatchObject([granted[0], { event_type: "temp_hp", source_kind: "unknown", raw_amount: 12, effective_amount: 2 }]);
+});
+
+test("A hit between combatants whose public names have the longest allowed length is applied and logged whole", async () => {
+  const { createCombatant, request, send, stored, logs } = await setup();
+  const names = ["\u00c9", "S"].map(letter => letter.repeat(PC_LIMITS.label));
+  expect(await send(request([await createCombatant("Goblin", "creature"), await createCombatant("Ogre", "creature")]))).toEqual({ success: true });
+  for (const [instanceId, displayName] of names.entries()) {
+    const { version } = (await stored())!;
+    expect(await send(request([{
+      type: "roster", values: { expectedVersion: version, command: { type: "edit", instanceId, displayName } },
+    }], version))).toEqual({ success: true });
+  }
+  expect(await send(request([
+    start, { type: "damage", values: { targetId: 0, amount: 3, source: { kind: "combatant", instanceId: 1 } } },
+  ], (await stored())!.version))).toEqual({ success: true });
+  expect((await stored())!.entityStates[0].currentHp).toBe(7);
+  expect(await logs()).toMatchObject([{ event_type: "damage", target_name: names[0], source_name: names[1] }]);
 });
 
 test("A failed socket write rolls back the log and snapshot for both recording and reset", async () => {

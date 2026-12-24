@@ -1,11 +1,10 @@
-import React, { useId } from "react";
+import React from "react";
 import { EditTarget } from "../../sheetEditor/EditTarget.js";
-import { commitParse, specParse } from "../../sheetEditor/fieldSpec.js";
-import { InlineField } from "../../sheetEditor/InlineField.js";
-import { SuggestionList } from "../../sheetEditor/PopoverForm.js";
+import { commitParse } from "../../sheetEditor/fieldSpec.js";
 import { SpecsEditor } from "../../sheetEditor/SpecsEditor.js";
 import { LiveSpecField, LiveToggle, LiveTokenList } from "../../sheetEditor/live/LiveField.js";
 import { LiveSourceText } from "../../sheetEditor/live/LiveSourceText.js";
+import { SpecInlineEditor } from "../../sheetEditor/SpecInlineEditor.js";
 import { useActiveSpellEdit, useSpellLiveRegion } from "./SpellEditContext.js";
 import {
   ATTACK_FIELD,
@@ -35,24 +34,6 @@ import styles from "../SpellCard.module.css";
 
 // The spell sheet's editable regions. Each draws its specs from `model/fields.ts` as live fields
 // (the `live` presentation) or as a target whose popover editor shows them (`targets`).
-
-/** A target's inline editor for one spec. */
-const SpecInlineEditor: React.FC<{ spec: SpellField }> = ({ spec }) => {
-  const edit = useActiveSpellEdit();
-  const listId = useId();
-  return (
-    <>
-      {spec.suggestions && <SuggestionList id={listId} options={spec.suggestions} />}
-      <InlineField
-        label={spec.label}
-        value={spec.read(edit.draft, edit.modes)}
-        inputMode={spec.inputMode}
-        list={spec.suggestions ? listId : undefined}
-        parse={specParse(spec, edit)}
-      />
-    </>
-  );
-};
 
 export const SpellNameField: React.FC<{ name: string }> = ({ name }) => {
   const liveAt = useSpellLiveRegion();

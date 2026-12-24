@@ -441,6 +441,9 @@ export const EncounterListView: React.FC<EncounterListViewProps> = ({ system, ca
               onDelete={setDeleting}
               deletePending={deleteMutation.isPending}
             />
+            {isGm && !filtering && selectedMatches && others.length === 0 && (
+              <p className={styles.encounterEmpty}>No other encounters.</p>
+            )}
             {filtering && others.length === 0 && encounters !== undefined && encounters.length > 0 && (
               <div className={styles.encounterEmpty}>
                 <p role="status">

@@ -1,3 +1,4 @@
+import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FiX } from "react-icons/fi";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
@@ -207,10 +208,14 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
     list.current.scrollTop = target ? place.current.top : 0;
   }, [open, ready]);
 
+  // The link pressed goes with the list, or with the past board. The keyboard goes on to the board it opens.
+  const toBoard = (event: React.MouseEvent) => handOnFocus(event.currentTarget, () => document.querySelector<HTMLElement>(
+    "#encounter-manager-page h1[tabindex], #player-encounter-heading"));
+
   return (
     <nav className={styles.pastFights} aria-label={`${campaign.name} encounters`}>
       {viewingId !== null || replacement ? (
-        <Link to={encounterPaths.campaign(campaign.id)} className={styles.backLink}>
+        <Link to={encounterPaths.campaign(campaign.id)} className={styles.backLink} onClick={toBoard}>
           ← {current.data ? "Current encounter" : "Back to Encounter"}
         </Link>
       ) : current.data === null && latest && !open && (
@@ -242,7 +247,10 @@ const PastFightsMenu: React.FC<{ campaign: CampaignDTO; viewingId: number | null
                   <li key={encounter.id}>
                     <Link data-fight={encounter.id} to={pastPath(campaign.id, encounter)}
                       aria-current={encounter.id === viewingId ? "page" : undefined}
-                      onClick={() => { place.current = { id: encounter.id, top: list.current?.scrollTop ?? 0 }; }}>
+                      onClick={event => {
+                        place.current = { id: encounter.id, top: list.current?.scrollTop ?? 0 };
+                        toBoard(event);
+                      }}>
                       <span className={styles.fight}>
                         {encounter.name}
                         {(date || number) && <small>

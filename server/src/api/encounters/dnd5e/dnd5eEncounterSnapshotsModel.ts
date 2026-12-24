@@ -3,7 +3,16 @@ import { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { EncounterSummaryDB } from "../types.js";
 import { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import { type EncounterPhase, isEncounterPhase } from "shared/domain/encounters/coreEncounter.js";
+import type { RosterMember } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
+import type { RecordedIdentity } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { normalizeDnD5eEncounterState } from "shared/domain/encounters/dnd5e/normalizeEncounterState.js";
+
+/** Every save normalizes the board, so each member has a side here. */
+interface FinalBoard {
+  encounterId: number;
+  finalIdentities: Record<number, RecordedIdentity>;
+  entityStates: RosterMember[];
+}
 
 async function createEncounterSnapshot(
   encounterId: number,
@@ -97,7 +106,26 @@ async function getEndedEncounterIds(campaignId: number, db: SqlExecutor): Promis
   return rows.map((row) => row.encounter_id as number);
 }
 
+/** Who stood where when each of these fights ended. Leaves out one still open, or ended before End kept identities. */
+async function listFinalBoards(encounterIds: readonly number[], db: SqlExecutor): Promise<FinalBoard[]> {
+  if (!encounterIds.length) return [];
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT encounter_id, JSON_EXTRACT(snapshot, '$.finalIdentities') AS identities, JSON_EXTRACT(snapshot, '$.entityStates') AS members
+     FROM dnd5e.encounter_snapshots
+     WHERE encounter_id IN (${encounterIds.map(() => "?").join(", ")}) AND JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.phase')) = 'ended'
+       AND JSON_EXTRACT(snapshot, '$.finalIdentities') IS NOT NULL`,
+    [...encounterIds]
+  );
+  const parse = (value: unknown) => typeof value === "string" ? JSON.parse(value) as unknown : value;
+  return rows.map((row) => ({
+    encounterId: row.encounter_id as number,
+    finalIdentities: parse(row.identities) as FinalBoard["finalIdentities"],
+    entityStates: parse(row.members) as FinalBoard["entityStates"],
+  }));
+}
+
 export default {
+  listFinalBoards,
   createEncounterSnapshot,
   getSnapshot,
   saveSnapshot,

@@ -4,5 +4,7 @@ const dayMonthYear = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "
 export function formatEndDate(endedAt: string | null | undefined): string | undefined {
   if (!endedAt) return undefined;
   const date = new Date(endedAt);
-  return Number.isNaN(date.getTime()) ? undefined : dayMonthYear.format(date);
+  if (Number.isNaN(date.getTime())) return undefined;
+  // Some browsers write "Sept". Every month gets three letters.
+  return dayMonthYear.formatToParts(date).map(part => part.type === "month" ? part.value.slice(0, 3) : part.value).join("");
 }

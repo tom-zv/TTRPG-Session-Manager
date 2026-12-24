@@ -5,7 +5,7 @@ import type { PcCatalogChoice } from "shared/DTO/pcCatalog/types.js";
 import { pcOpenSpellAwards, pcSpellPlaces } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { pcOffSchoolExcess, pcSchoolRule } from "shared/domain/encounters/dnd5e/pcSchoolRules.js";
 import { classCasting } from "shared/domain/encounters/dnd5e/pcClassRules.js";
-import { pcCastingOptionId } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
+import { pcCastingOptionId, pcClassSpellSources } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import styles from "../spells/SpellsTab.module.css";
 import { PickList } from "../features/choosers/PickList.js";
 import type { PcSheetAdapter } from "../adapter.js";
@@ -50,26 +50,8 @@ export type ClassSpellAsk = {
   classHeld?: number[];
 };
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-/**
- * The source holding a class's own spells, as the acquire finds it (`classSources` in pcAcquire): the one
- * linked to the class, else one from before class links named after the class or its subclass.
- */
-function classSpellSource(build: PcBuild, entry: PcClass): PcSpellSource | undefined {
-  return build.spellSources.find(source => source.classId === entry.id && !source.featureId)
-    ?? build.spellSources.find(({ classId, featureId, origin }) => classId === undefined && featureId === undefined
-      && [entry.origin, entry.subclass].some(link => link && (origin.catalogId !== undefined
-        ? origin.catalogId === link.catalogId : same(origin.name, link.name))));
-}
-
-/** The sources holding a class's own spells: every one linked to it, else the one from before class links. */
-function classSpellSources(build: PcBuild, entry: PcClass): PcSpellSource[] {
-  const linked = build.spellSources.filter(source => source.classId === entry.id && !source.featureId);
-  if (linked.length) return linked;
-  const legacy = classSpellSource(build, entry);
-  return legacy ? [legacy] : [];
-}
+/** The source holding a class's own spells, the first of those the acquire finds. */
+const classSpellSource = (build: PcBuild, entry: PcClass): PcSpellSource | undefined => pcClassSpellSources(build, entry)[0];
 
 const ALL_SPELLS = 100_000;
 const capitalized = (name: string) => name[0].toUpperCase() + name.slice(1);
@@ -86,7 +68,7 @@ export function useSchoolMark(build: PcBuild, entry: PcClass | undefined, added:
   if (!entry || !rule || !index?.data) return undefined;
   const schools = new Map(index.data.map(spell => [spell.id, spell.school]));
   const place = pcSpellPlaces(build, entry);
-  const held = classSpellSources(build, entry).flatMap(source => source.spells).filter(spell => spell.level > 0
+  const held = pcClassSpellSources(build, entry).flatMap(source => source.spells).filter(spell => spell.level > 0
     && spell.availability !== "alwaysPrepared" && spell.withSlot !== false && place(spell) === "spell");
   const spells = [...held, ...added].flatMap(spell => spell.spellId ?? []);
   const excess = pcOffSchoolExcess(rule, entry.level, spells.map(id => schools.get(id)));
@@ -95,7 +77,7 @@ export function useSchoolMark(build: PcBuild, entry: PcClass | undefined, added:
 
 /** The school mark under the source holding a class's spells, announced when it appears. */
 export function SchoolMark({ id, build, source, className }: { id: string; build: PcBuild; source: PcSpellSource; className: string }) {
-  const entry = build.classes.find(candidate => classSpellSources(build, candidate)[0]?.id === source.id);
+  const entry = build.classes.find(candidate => pcClassSpellSources(build, candidate)[0]?.id === source.id);
   const mark = useSchoolMark(build, entry);
   return entry?.subclass ? <p id={id} className={className} role="status">{mark}</p> : null;
 }

@@ -230,6 +230,9 @@ export interface DnD5eEntityState {
   inReserve?: boolean;
   /** Carry revision used to stage this PC. Reset discards the baseline. */
   pcCarryRevision?: number;
+  /** In setup: what Start would have used when the GM typed other HP while another fight held the PC. The typed HP
+   * stays for as long as Start would still use this. */
+  hpTypedOver?: Pick<DnD5eEntityState, "currentHp" | "maxHp" | "tempHp">;
   exhaustion?: number;
   inGrave: boolean;
   /** Only while in the grave. Missing on a member buried before the server recorded it. */

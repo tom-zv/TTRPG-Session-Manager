@@ -1,19 +1,22 @@
 import React, { useState } from 'react';
 import { registerUser } from 'src/api/authApi.js';
+import { useAuth } from 'src/app/contexts/AuthContext.js';
 import { Button } from 'src/components/Button/Button.js';
 import styles from './Auth.module.css';
 
 interface RegisterFormProps {
-  onSuccess?: () => void;
+  /** The account exists, but signing in to it failed. */
+  onNotSignedIn: () => void;
 }
 
-const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess }) => {
+const RegisterForm: React.FC<RegisterFormProps> = ({ onNotSignedIn }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const { login } = useAuth();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,13 +36,15 @@ const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess }) => {
     setIsLoading(true);
     try {
       await registerUser({ username, password, email });
-      if (onSuccess) {
-        onSuccess();
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed');
-    } finally {
       setIsLoading(false);
+      return;
+    }
+    try {
+      await login({ username, password });
+    } catch {
+      onNotSignedIn();
     }
   };
 

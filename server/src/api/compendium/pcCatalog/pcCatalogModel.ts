@@ -318,14 +318,6 @@ export async function replaceOptionCampaigns(
   await insertPcCatalogCampaigns(connection, id, rows);
 }
 
-/** The campaigns that exist, share-locked so none is removed while a list is written. */
-export async function lockCampaigns(connection: PoolConnection, ids: number[]): Promise<number[]> {
-  const [rows] = await connection.execute<Array<RowDataPacket & { id: number }>>(
-    `SELECT id FROM core.campaigns WHERE id IN (${ids.map(() => "?").join(", ")}) FOR SHARE`, ids,
-  );
-  return rows.map(row => row.id);
-}
-
 /** The library default. */
 export async function setLibraryHidden(connection: PoolConnection, id: number, hidden: boolean): Promise<void> {
   await connection.execute("UPDATE dnd5e.pc_catalog_options SET is_hidden = ? WHERE id = ?", [hidden, id]);

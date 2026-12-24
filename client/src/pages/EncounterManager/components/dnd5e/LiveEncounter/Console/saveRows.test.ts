@@ -133,6 +133,13 @@ test("a player is not told that somebody they are not shown takes an extra turn"
   expect(when({ name: "Captain", memberIds: [0] })).toBe("End of Captain’s extra turn");
 });
 
+test("the GM is told of an extra turn also when its owner has left the order", () => {
+  const [check] = pendingForTurn({ ...board, effects: roar });
+  const extra = { ...check, turn: { ...check.turn!, slotId: "extra:0" as const } };
+  expect(saveRows(roar, [extra], people(), true, () => true, true, people(), { userId: 1, isGm: true }, () => undefined)[0].when)
+    .toBe("End of another extra turn");
+});
+
 test("two checks that read alike do not hint at a caster the viewer is not shown", () => {
   const two = cast(roar, 1, [3]), seen = people().filter(member => member.instanceId !== 0);
   const rows = (members: DnD5eEntity[], isGm: boolean) => saveRows(two, [...pendingForTurn({ ...board, effects: roar }),

@@ -16,7 +16,7 @@ test("a refused rename keeps the typed name, and the next try saves it once", as
     return sent.length === 1 ? apiError(500, "no") : json({});
   }));
   const onRenamed = vi.fn();
-  const { queryClient } = renderWithProviders(<PrepRename campaignId={1} encounterId={9} name="Ford" disabled={false} onRenamed={onRenamed} />,
+  const { queryClient } = renderWithProviders(<PrepRename campaignId={1} encounterId={9} name="Ford" disabled={false} onRenamed={onRenamed} onUnanswered={vi.fn()} />,
     { user: testUser({ id: 1, isGm: true }) });
   const details = ENCOUNTER_KEYS.details(1, 1, 9);
   queryClient.setQueryData(details, { name: "Ford" });
@@ -38,7 +38,7 @@ test("a rename without an answer is not told as refused, and only the lists are 
   let sent = 0;
   server.use(http.put("/api/dnd5e/encounters/9", () => ++sent === 1 ? HttpResponse.error() : json({})));
   const onRenamed = vi.fn();
-  const { queryClient } = renderWithProviders(<PrepRename campaignId={1} encounterId={9} name="Ford" disabled={false} onRenamed={onRenamed} />,
+  const { queryClient } = renderWithProviders(<PrepRename campaignId={1} encounterId={9} name="Ford" disabled={false} onRenamed={onRenamed} onUnanswered={vi.fn()} />,
     { user: testUser({ id: 1, isGm: true }) });
   const details = ENCOUNTER_KEYS.details(1, 1, 9);
   const list = ENCOUNTER_KEYS.campaignSummaries(1, 1);

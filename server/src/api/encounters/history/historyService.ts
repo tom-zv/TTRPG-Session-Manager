@@ -22,6 +22,7 @@ import type { ActionRecord } from "src/services/encounters/dnd5e/history/actionR
 import { compareReversal, recipientsOf, type ReversedPool } from "src/services/encounters/dnd5e/history/compareReversal.js";
 import { recordedInput } from "src/services/encounters/dnd5e/history/recordedInput.js";
 import { runMembers } from "src/services/encounters/dnd5e/history/publicNames.js";
+import { templatesBroughtBack } from "src/services/encounters/dnd5e/history/commitReversal.js";
 import { previewReversal, type ReversalContext } from "src/services/encounters/dnd5e/history/planReversal.js";
 import { isPrivate } from "src/services/encounters/dnd5e/history/privateWork.js";
 import { getSnapshot } from "../dnd5e/dnd5eEncounterSnapshotsModel.js";
@@ -422,9 +423,16 @@ async function getAction(scope: Scope, operationId: string): Promise<HistoryActi
   const action = context?.history.find(row => row.operationId === operationId);
   if (!context || !action) throw new NotFoundError("This action is not in the current fight");
   const reading = summaries(context, events, sheets);
+  let entry = entryOf(context, action, reading);
+  // A commit also refuses to put back a creature whose template is gone, which no later press can change. Asked for
+  // this one action alone, never for each row of a page.
+  if (entry.correction?.ok && !await actionModel.canRestoreTemplates(
+    await campaignOf(scope), templatesBroughtBack(context.history, entry.correction.preview), corePool)) {
+    entry = { ...entry, correction: { ok: false, reason: "unavailable" } };
+  }
   return {
     encounterId: scope.encounterId, runId: context.runId, version: state.version, lastReversalId: action.lastReversalId,
-    entry: entryOf(context, action, reading),
+    entry,
     input: recordedInput(action),
   };
 }

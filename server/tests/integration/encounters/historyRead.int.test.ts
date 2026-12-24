@@ -2,7 +2,7 @@ import { confirmation } from "../../fixtures/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CampaignCombatStats, EncounterCombatStats } from "shared/DTO/combatStats.js";
-import type { EncounterHistory, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
+import type { EncounterHistory, HistoryAction, HistoryCursor, RewindPreview } from "shared/DTO/encounterHistory.js";
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { playerIdentities, type PublicIdentityEdit } from "shared/domain/encounters/dnd5e/publicIdentity.js";
@@ -875,4 +875,19 @@ test("One action is read by its ID with what was entered, by a GM alone and only
   await history(gm.token).query({ undone: "yes" }).expect(400);
   await act(reset, start);
   await read(hit).expect(404);
+});
+
+test("The read of one removal says that it cannot be undone once the creature's template is deleted", async () => {
+  const { agent, id, gm, act, page, combatant } = await setup();
+  const wraith = await combatant("Wraith", "creature");
+  await act(addEntity(wraith), start);
+  const { operationId } = await act(removeEntity(2));
+  const correction = async () => ((await asToken(agent.get(`/api/dnd5e/encounters/${id}/history/${operationId}`), gm.token)
+    .expect(200)).body as HistoryAction).entry.correction;
+  expect(await correction()).toMatchObject({ ok: true });
+  await asToken(agent.delete(`/api/dnd5e/entities/${wraith}`), gm.token).expect(200);
+
+  expect(await correction()).toEqual({ ok: false, reason: "unavailable" });
+  // The list is not checked row by row.
+  expect((await page(gm.token)).entries.find(row => row.operationId === operationId)!.correction).toMatchObject({ ok: true });
 });

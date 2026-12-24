@@ -10,10 +10,10 @@ import type {
   SpellFrequency,
   SpellFrequencyGroup,
 } from "shared/domain/encounters/dnd5e/entity.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import {
   ABILITY_KEYS,
   ABILITY_LABELS,
-  calcMod,
   formatSignedNumber,
   formatSignedValue,
   titleCase,
@@ -24,7 +24,6 @@ export {
   ABILITY_FULL_NAMES,
   ABILITY_KEYS,
   ABILITY_LABELS,
-  calcMod,
   formatSignedNumber,
   formatSignedValue,
   titleCase,
@@ -113,7 +112,7 @@ export const formatCreatureSummary = (entity: DnD5eEntityDetails): string => {
 export const formatAc = (entity: DnD5eEntityDetails): string => entity.printedDetails?.ac ?? String(entity.ac);
 
 export const formatInitiative = (entity: DnD5eEntityDetails): string =>
-  entity.printedDetails?.initiative ?? formatSignedNumber(calcMod(entity.abilityScores.dex));
+  entity.printedDetails?.initiative ?? formatSignedNumber(scoreModifier(entity.abilityScores.dex));
 
 export const formatCr = (entity: DnD5eEntityDetails): string => entity.printedDetails?.cr ?? (entity.cr || "—");
 

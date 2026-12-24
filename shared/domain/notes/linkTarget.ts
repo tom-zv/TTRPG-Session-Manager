@@ -101,11 +101,6 @@ export function headingLinks(source: string): HeadingLink[] {
   });
 }
 
-/** `headingLinks` for the heading on `line`. */
-export function fragmentFor(source: string, line: number): string | null {
-  return headingLinks(source).find(heading => heading.line === line)?.fragment ?? null;
-}
-
 const QUOTE_MARKERS = /^(?:[ \t]*>)+/;
 const LIST_ITEM = /^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const LIST_LINE = new RegExp(LIST_ITEM.source + "|^(?:[ \\t]*>)*[ \\t]{2,}\\S");

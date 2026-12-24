@@ -37,11 +37,13 @@ function SavesDialog({ view, controller, board }: { view: PlayerSavesView; contr
   const [expanded, setExpanded] = useState<string>();
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => () => {
+    // Held here: the timers can outlast the page, and then there is no global document.
+    const page = document;
     // Its launcher may have gone with the checks or the turn. The dialog returns the keyboard first.
     setTimeout(() => setTimeout(() => {
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
-      (document.querySelector<HTMLElement>("[data-saves]") ?? headingRef.current)?.focus({ preventScroll: true });
+      const active = page.activeElement;
+      if (active && active !== page.body) return;
+      (page.querySelector<HTMLElement>("[data-saves]") ?? headingRef.current)?.focus({ preventScroll: true });
     }));
   }, [headingRef]);
   const outcome = outcomeOf(board, rows, marks.answers, view.board.settings.automation.concentrationLoss !== false, turn ? view.board : undefined);

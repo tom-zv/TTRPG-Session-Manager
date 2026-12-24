@@ -25,6 +25,23 @@ function participantsOf(actions: ActionRecord[]) {
   return [...participants.values()];
 }
 
+/** The templates of the combatants that a reversal of these actions would put back on the board. */
+export function templatesBroughtBack(
+  history: readonly ActionRecord[], { kind, targets }: Pick<ReversalPreview, "kind" | "targets">,
+) {
+  const requested = new Set(targets.map(target => target.operationId));
+  const additions = new Set<number>();
+  for (const action of history) {
+    if (!requested.has(action.operationId)) continue;
+    for (const change of action.changes) {
+      if (change.scope !== "entity") continue;
+      if (kind === "redo" && !change.before) additions.add(change.after.templateId);
+      if (kind !== "redo" && !change.after) additions.add(change.before.templateId);
+    }
+  }
+  return additions;
+}
+
 /** Run inside the engine's queued snapshot transaction, before applying any events.
  * The engine applies only restore, saves the draft and membership, then calls append
  * with its new operation and persists pcAuthority in the same transaction. */
@@ -49,15 +66,7 @@ export async function prepareReversal(
   // Include absent members in the same ordered lock pass as the current roster.
   // Only stored actions supply template IDs. The planner checks the exact target list below.
   const requested = new Set(expected.targets.map(target => target.operationId));
-  const additions = new Set<number>();
-  for (const action of history) {
-    if (!requested.has(action.operationId)) continue;
-    for (const change of action.changes) {
-      if (change.scope !== "entity") continue;
-      if (expected.kind === "redo" && !change.before) additions.add(change.after.templateId);
-      if (expected.kind !== "redo" && !change.after) additions.add(change.before.templateId);
-    }
-  }
+  const additions = templatesBroughtBack(history, expected);
   const pcAuthority = await PcEncounterAuthority.open(transaction, campaignId, campaign, state, additions, false);
   const templateIds = new Set([...state.entityStates.map(entity => entity.templateId), ...additions]);
   const profiles = await getCombatProfiles([...templateIds], transaction);

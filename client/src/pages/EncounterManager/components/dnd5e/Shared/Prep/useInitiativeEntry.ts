@@ -85,7 +85,8 @@ export function useInitiativeEntry({ encounter, actions, facts, unanswered }: Op
   };
   /** A total, or null to leave the turn blank. `extra` is the second turn of this combatant. */
   const save = (instanceId: number, initiative: number | null, extra?: true) => run(send(({ version }) =>
-    actions.roster.apply(version, { type: "initiative", instanceId, initiative, ...(extra && { extra }) })));
+    actions.roster.apply(version, { type: "initiative", instanceId, initiative, ...(extra && { extra }) })))
+    .then(accepted => accepted || (unanswered?.() ? "unanswered" as const : false));
   const rollMissing = () => run(send(state => actions.prep.rollMissing(state)));
   const reroll = (instanceId: number, extra?: true) => run(send(({ version }) => actions.prep.reroll(version, instanceId, extra)));
 

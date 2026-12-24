@@ -1,6 +1,4 @@
-import type { DnD5eEncounterState } from "./encounter.js";
-import { rosterState } from "./combat/rosterReplay.js";
-import { expandedOrder, turnSlots } from "./combat/turnSlots.js";
+import { turnSlots } from "./combat/turnSlots.js";
 import { openingTurns } from "./combat/openingOrder.js";
 import type { RosterState, TurnSlot } from "./combat/rosterTypes.js";
 
@@ -10,9 +8,4 @@ import type { RosterState, TurnSlot } from "./combat/rosterTypes.js";
 export function openingSlots(board: RosterState, blanksLast = false): TurnSlot[] {
   if (blanksLast) return openingTurns(board).map(turn => turn.slot);
   return turnSlots(board).sort((a, b) => b.initiative - a.initiative);
-}
-
-/** The same order by member, without the second turn of anyone who has two. */
-export function sortedInitiativeOrder(state: DnD5eEncounterState, blanksLast = false): number[] {
-  return expandedOrder(openingSlots(rosterState(state), blanksLast));
 }

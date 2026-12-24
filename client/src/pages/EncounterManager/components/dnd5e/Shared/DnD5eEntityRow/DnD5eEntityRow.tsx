@@ -54,7 +54,6 @@ type DnD5eEntityRowProps = {
   /** A player with no combatant in play follows the fight without marks. */
   watching?: boolean;
   actionSource: CombatEventSource;
-  guardSelfDamage: boolean;
   onSelect?: (entityId: number) => void;
   isPinned?: boolean;
   onTogglePin?: () => void;
@@ -80,7 +79,6 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
   readOnly = false,
   watching = false,
   actionSource,
-  guardSelfDamage,
   onSelect,
   isPinned,
   onTogglePin,
@@ -325,10 +323,6 @@ const DnD5eEntityRowComponent: React.FC<DnD5eEntityRowProps> = ({
             targets={canMutate ? targets : undefined}
             entity={canMutate && entity.privateLabel ? { ...entity, displayName: entity.privateLabel } : entity}
             canAdjustHp={canAdjustHp}
-            hpDisplay={hpDisplay}
-            actionSource={actionSource}
-            guardSelfDamage={guardSelfDamage}
-            actions={actions}
           />
         )}
 

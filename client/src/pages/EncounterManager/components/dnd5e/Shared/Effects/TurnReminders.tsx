@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { EffectsState } from "shared/domain/encounters/dnd5e/combat/effectsState.js";
+import { conditionLabel } from "shared/domain/dnd5e/effects/conditionRules.js";
 import { projectEffects } from "shared/domain/encounters/dnd5e/combat/applications.js";
 import { resolveSaves } from "shared/domain/encounters/dnd5e/combat/triggers.js";
 import { conditionCode, CONDITION_REMINDERS } from "src/components/CombatEffects/conditionIcons.js";
@@ -30,7 +31,7 @@ function expiry(before: EffectsState, after: EffectsState, controller: LiveEncou
     }] : [];
   });
   return removed.concat(explicit.legacy.filter(f => !after.legacy.some(other => other.id === f.id))
-    .map(f => ({ summary: "Expired · " + f.condition.name, detail: names.get(f.instanceId) })));
+    .map(f => ({ summary: "Expired · " + conditionLabel(f.condition.name), detail: names.get(f.instanceId) })));
 }
 
 function feedback(controller: LiveEncounterController, before: EffectsState, after: EffectsState) {
@@ -85,7 +86,7 @@ export function TurnReminders({ controller }: { controller: LiveEncounterControl
     if (member.isConcentrating) add("Concentrating");
     for (const condition of member.conditions ?? []) {
       const code = conditionCode(condition.name);
-      add(condition.name, code && CONDITION_REMINDERS[code]);
+      add(conditionLabel(condition.name), code && CONDITION_REMINDERS[code]);
     }
     if (!board?.effects) continue;
     for (const { snapshot, applicationId } of projectEffects(board.effects, member.instanceId).effects) {

@@ -1,6 +1,6 @@
 import type { PcAcquireLine, PcBuild } from "shared/DTO/pcSheets/types.js";
 import { pcUnavailableFeat } from "shared/domain/encounters/dnd5e/pcAcquire/branches.js";
-import { CATALOG_KIND_LABELS } from "./buildChanges.js";
+import { CATALOG_KIND_LABELS, linkedName } from "./buildChanges.js";
 import { PendingOptionTag } from "./choosers/OptionChooser.js";
 import { choiceEligibility, RemovesNote, SlotTablesNote } from "../build/choiceDecisions.js";
 import { ChoiceFields } from "./ChoiceFields.js";
@@ -27,16 +27,6 @@ type AcquirePlanListProps = {
   /** Says which options can no longer be read. Off where the host says so itself. */
   showUnavailable?: boolean;
 };
-
-/** The names the build gives the options it links by ID. */
-function linkedName(build: PcBuild, optionId: number): string | undefined {
-  const origins = [
-    ...build.classes.flatMap(entry => [entry.origin, entry.subclass]),
-    build.species, build.background,
-    ...build.features.map(feature => feature.source),
-  ];
-  return origins.find(origin => origin?.catalogId === optionId)?.name;
-}
 
 /** What a node draws: its lines, the folded ones, and its choices. */
 type NodeView = {

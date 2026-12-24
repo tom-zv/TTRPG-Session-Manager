@@ -247,6 +247,8 @@ export function refreshDnD5eEncounterTemplates(
 ): Promise<void> {
   // A join, a reread of the board or a new controller can each change which sheets this viewer reads.
   void queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.reactions() });
+  // The same signals follow a level or an item that moved a sheet's HP.
+  void queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.openingHp() });
   return queueRefresh(queryClient, () => refreshTemplateIds(queryClient, templateId !== undefined ? [templateId]
     : [...new Set(encounterState.entityStates.map(entity => entity.templateId))]));
 }

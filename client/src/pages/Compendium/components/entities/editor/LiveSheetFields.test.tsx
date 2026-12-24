@@ -2,13 +2,14 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EntityWriteIssue, UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setPrimaryPointer, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { builtInTermRows, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
+import { renderWithProviders, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
+import { toUnfeaturedSummary as toSummary, gmUser } from "../testSupport.js";
 
 // The sheet's two edit presentations draw the same field specs: live fields for a mouse on a wide
 // pane, and targets that open editors for touch or a narrow pane.
@@ -33,20 +34,6 @@ const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDe
   ...patch,
 });
 
-const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
-  templateId: entity.templateId,
-  name: entity.name,
-  role: entity.role,
-  hp: entity.hp,
-  cr: entity.cr,
-  creatureType: entity.creatureType,
-  size: entity.size,
-  featuredNpc: false,
-  source: entity.source,
-  imported: entity.imported,
-  locallyEdited: entity.locallyEdited,
-});
-
 const goblin = template(14, "Goblin");
 const mara = template(13, "Mara", { role: "npc", cr: "2" });
 const skyGoblin = template(15, "Sky Goblin", { speeds: { walk: 30, fly: 60 } });
@@ -68,7 +55,7 @@ const spirit = template(18, "Spirit", {
   printedDetails: { ac: "11 + the spell's level", hp: "40 + 10 for each spell level above 4" },
 });
 const CATALOG = [goblin, mara, skyGoblin, seer, warded, spirit];
-const gm = testUser({ id: 1, username: "gm", isGm: true });
+const gm = gmUser();
 
 function serveCatalog({ rejectPut, holdPut }: { rejectPut?: EntityWriteIssue[]; holdPut?: Promise<void> } = {}) {
   const puts: { id: number; data: UpdateEntityRequest }[] = [];

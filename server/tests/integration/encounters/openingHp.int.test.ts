@@ -88,7 +88,7 @@ const startWith = (review: OpeningHpReview, choices: Record<number, OpeningHpCho
 test("only a GM reads starting HP, for a board in setup in the campaign they name", async () => {
   const f = await table();
   const board = await f.board("Bridge Patrol");
-  expect(await board.read()).toEqual({ version: 0, party: [], unavailable: [] });
+  expect(await board.read()).toEqual({ version: 0, party: [], others: [], unavailable: [] });
   await board.deploy(f.mira);
   const missing = (id: number) => asToken(f.http.get(`/api/dnd5e/encounters/${id}/opening-hp?campaignId=${f.home.id}`), f.gm.token);
 
@@ -117,7 +117,7 @@ test("a read claims nothing, and after the sheet changes a fresh read is what St
   await board.deploy(f.mira, f.orin);
   const before = await f.persisted(former.id, board.id);
   const review = await board.read();
-  expect(review).toEqual({ version: before.boards[1]!.version, unavailable: [], party: [
+  expect(review).toEqual({ version: before.boards[1]!.version, unavailable: [], others: [], party: [
     { instanceId: 0, reviewed: { carryRevision: before.sheets[0].carryRevision, currentHp: 7, maxHp: 24, tempHp: 0, source: null } },
     { instanceId: 1, reviewed: { carryRevision: before.sheets[1].carryRevision, currentHp: 18, maxHp: 26, tempHp: 3, source: null } },
   ] });
@@ -143,6 +143,126 @@ test("a read claims nothing, and after the sheet changes a fresh read is what St
   await board.apply(startWith(fresh, choices, true));
   expect((await board.stored()).entityStates).toMatchObject([{ currentHp: 24, tempHp: 0 }, { currentHp: 15, tempHp: 3 }]);
   expect((await f.persisted()).selected).toBe(board.id);
+});
+
+test("HP the GM types after the sheet changed is what Start uses, until the sheet changes again", async () => {
+  const f = await table();
+  const board = await f.board("Bridge Patrol");
+  await board.deploy(f.mira, f.orin);
+  await f.sheet(f.mira, "setHp", 14);
+  await board.apply({ type: "setCurrentHp", values: { targetId: 0, hp: 9 } });
+  const row = await readPcSheetRow(dnd5ePool, f.mira);
+  expect((await board.stored()).entityStates[0]).toMatchObject({ currentHp: 9, maxHp: 24, pcCarryRevision: row.carryRevision });
+  expect((await board.read()).party[0].reviewed).toMatchObject({ currentHp: 9, maxHp: 24 });
+
+  // Newer on the sheet wins again, and one more edit on top of that wins over it.
+  await f.sheet(f.mira, "setHp", 16);
+  expect((await board.read()).party[0].reviewed.currentHp).toBe(16);
+  await f.sheet(f.orin, "setHp", 5);
+  await board.apply({ type: "setHp", values: { targetId: 1, hp: 30 } });
+  await board.apply(start);
+  expect((await board.stored()).entityStates).toMatchObject([{ currentHp: 16, maxHp: 24 }, { currentHp: 30, maxHp: 30 }]);
+});
+
+test("HP typed for a PC another fight here still holds gives way only to what that fight changes", async () => {
+  const f = await table();
+  const former = await f.board("Blackwater Ford");
+  const board = await f.board("Bridge Patrol");
+  await board.deploy(f.mira, f.orin);
+  await f.sheet(f.mira, "setHp", 14);
+  await f.sheet(f.orin, "setHp", 12);
+  await former.deploy(f.mira, f.orin);
+  await former.apply(start);
+  await board.apply({ type: "setCurrentHp", values: { targetId: 0, hp: 9 } }, { type: "setCurrentHp", values: { targetId: 1, hp: 9 } });
+  const opening = async () => (await board.read()).party.map(({ reviewed }) => reviewed.currentHp);
+  expect(await opening()).toEqual([9, 9]);
+  // Three temporary HP go first.
+  await former.apply(damage(1, 5));
+  expect(await opening()).toEqual([9, 10]);
+  await board.apply(start);
+  expect((await board.stored()).entityStates.map(member => member.currentHp)).toEqual([9, 10]);
+});
+
+test("HP typed over a hit in the fight being replaced stays until that fight or the sheet moves the character again", async () => {
+  const f = await table();
+  const former = await f.board("Blackwater Ford");
+  await former.deploy(f.mira, f.orin);
+  await former.apply(start, damage(0, 3), damage(1, 5));
+  const board = await f.board("Bridge Patrol");
+  await board.deploy(f.mira, f.orin);
+  const opening = async () => (await board.read()).party.map(({ reviewed: { currentHp, maxHp, tempHp } }) => [currentHp, maxHp, tempHp]);
+  expect(await opening()).toEqual([[4, 24, 0], [16, 26, 0]]);
+  const type = (targetId: number, hp: number) => board.apply({ type: "setCurrentHp", values: { targetId, hp } });
+  await type(0, 20);
+  await type(1, 30);
+  expect(await opening()).toEqual([[20, 24, 0], [30, 30, 0]]);
+  // Typed twice, it still counts from the same hit.
+  await type(1, 25);
+  expect(await opening()).toEqual([[20, 24, 0], [25, 30, 0]]);
+
+  // Another hit is newer than what was typed, and typing again is newer than that hit.
+  await former.apply(damage(0, 1), damage(1, 6));
+  expect(await opening()).toEqual([[3, 24, 0], [10, 26, 0]]);
+  await type(0, 21);
+  expect(await opening()).toEqual([[21, 24, 0], [10, 26, 0]]);
+
+  // The end of that fight writes its HP to the sheet, which is no new change. A heal on the sheet is one.
+  await former.apply(end);
+  expect(await opening()).toEqual([[21, 24, 0], [10, 26, 0]]);
+  await type(1, 24);
+  await f.sheet(f.orin, "setHp", 12);
+  expect(await opening()).toEqual([[21, 24, 0], [12, 26, 0]]);
+  await board.apply(start);
+  const { entityStates } = await board.stored();
+  expect(entityStates).toMatchObject([{ currentHp: 21, maxHp: 24 }, { currentHp: 12, maxHp: 26 }]);
+  expect(entityStates.some(member => "hpTypedOver" in member)).toBe(false);
+});
+
+test("Start keeps HP typed over a hit when it replaces that fight itself, and takes what else the fight left", async () => {
+  const f = await table();
+  const former = await f.board("Blackwater Ford");
+  await former.deploy(f.mira);
+  await former.apply(start, damage(0, 3));
+  const board = await f.board("Bridge Patrol");
+  await board.deploy(f.mira);
+  await board.apply({ type: "setCurrentHp", values: { targetId: 0, hp: 20 } });
+  await former.apply({ type: "setConditions", values: { targetId: 0, conditions: [], exhaustion: 2 } });
+  const review = await board.read();
+  expect(review.party[0].reviewed).toMatchObject({ currentHp: 20, maxHp: 24, source: { encounterId: former.id, instanceId: 0 } });
+  await board.apply(startWith(review, { 0: "keep" }, true));
+  expect((await board.stored()).entityStates[0]).toMatchObject({ currentHp: 20, maxHp: 24, exhaustion: 2 });
+  // The fight that was left gave the sheet its own HP, not the typed one.
+  expect((await f.persisted()).hp[0]).toBe(4);
+});
+
+test("resetting the board forgets what the GM typed over", async () => {
+  const f = await table();
+  const former = await f.board("Blackwater Ford");
+  await former.deploy(f.mira);
+  await former.apply(start, damage(0, 3));
+  const board = await f.board("Bridge Patrol");
+  await board.deploy(f.mira);
+  await board.apply({ type: "setCurrentHp", values: { targetId: 0, hp: 20 } });
+  expect((await board.stored()).entityStates[0].hpTypedOver).toEqual({ currentHp: 4, maxHp: 24, tempHp: 0 });
+  await board.apply({ type: "resetEncounter", values: {} });
+  expect((await board.stored()).entityStates[0].hpTypedOver).toBeUndefined();
+  expect((await board.read()).party[0].reviewed.currentHp).toBe(4);
+});
+
+test("PCs on another side are read apart from the party, and one another campaign holds keeps the board's HP", async () => {
+  const f = await table();
+  const away = await f.board("Across the sea", f.away.id);
+  const board = await f.board("Bridge Patrol");
+  await board.apply(addEntity(f.mira), addEntity(f.orin), addEntity(f.wolf));
+  await f.sheet(f.mira, "setHp", 14);
+  await f.sheet(f.orin, "setHp", 12);
+  await away.deploy(f.orin);
+  await away.apply(start);
+  const review = await board.read();
+  expect(review).toMatchObject({ party: [], unavailable: [], others: [{ instanceId: 0, reviewed: { currentHp: 14, maxHp: 24 } }] });
+  expect(review.others).toHaveLength(1);
+  await board.apply({ type: "setCurrentHp", values: { targetId: 1, hp: 9 } }, start);
+  expect((await board.stored()).entityStates.map(member => member.currentHp)).toEqual([14, 9, 9]);
 });
 
 test("HP that went from 7 to 14 and back since the read is refused by its revision alone, and a fresh read is accepted", async () => {

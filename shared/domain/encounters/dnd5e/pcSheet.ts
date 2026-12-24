@@ -8,6 +8,7 @@ import type {
   PcPoolDefinition, PcPoolId, PcPoolView, PcRank, PcRevisions, PcSheet, PcSheetContext, PcSkill, PcSpell, PcSpellSource, PcSpellView,
   PcSpeedBonus, PcWalkingSpeed,
 } from "shared/DTO/pcSheets/types.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { DnD5eEntityDetails } from "./entity.js";
 import { PC_SPELL_POOL, pcFixedSpell, pcSpellPlaces, pcSpellRights, pcWithSpellPoolNames } from "./pcSpellGrants.js";
 import { pcAttacksPerAction } from "./pcAttackCount.js";
@@ -133,10 +134,6 @@ export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "
   return pool.scaling || pool.id.startsWith(PC_SPELL_POOL) ? Math.min(count, pool.capacity) : count;
 }
 
-function modifier(score: number): number {
-  return Math.floor((score - 10) / 2);
-}
-
 function legacyTotal(text: string): number | string {
   const trimmed = text.trim();
   const number = Number(trimmed);
@@ -169,7 +166,7 @@ export function calculatePcModifier(
     }
   }
   const granted = plain + grantedBy.reduce((sum, entry) => sum + entry.amount, 0);
-  const abilityModifier = modifier(score);
+  const abilityModifier = scoreModifier(score);
   const adjustment = input.adjustment ?? 0;
   const derived = abilityModifier + proficiency + adjustment + granted + itemBonusTotal(items);
   const override = typeof input.totalOverride === "string" ? legacyTotal(input.totalOverride) : input.totalOverride ?? undefined;
@@ -378,7 +375,7 @@ export function pcCapacityContext(build: Pick<PcBuild, "classes" | "proficiencyO
   const proficiency = build.proficiencyOverride ?? derivedProficiency;
   const scores = Object.fromEntries(ABILITY_KEYS.map(key =>
     [key, itemAbilityScore(itemModifiers, key, abilityScores[key])])) as Record<PcAbility, number>;
-  const modifiers = Object.fromEntries(ABILITY_KEYS.map(key => [key, modifier(scores[key])])) as Record<PcAbility, number>;
+  const modifiers = Object.fromEntries(ABILITY_KEYS.map(key => [key, scoreModifier(scores[key])])) as Record<PcAbility, number>;
   return { classes: build.classes, characterLevel: level, derivedProficiency, proficiency, scores, modifiers };
 }
 

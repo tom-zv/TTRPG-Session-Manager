@@ -15,6 +15,8 @@ import { pcSettledLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { PLAYER_CHARACTER_LIMITS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { Badge } from "src/components/Badge/Badge.js";
 import { Button } from "src/components/Button/Button.js";
 import { isBound, PcSheetAdapterContext, usePcSheetAdapter, type PcSheetAdapter } from "../adapter.js";
@@ -27,7 +29,7 @@ import { RemoveConfirm } from "../features/FeatureEditing.js";
 import { FeaturePreview } from "../play/FeaturePreview.js";
 import { SheetPreview } from "../play/SheetPreview.js";
 import { AddMenu } from "../features/AddMenu.js";
-import { addFeature, catalogOrigin, catalogParagraphs, releaseFeature, sameJson } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, releaseFeature } from "../features/buildChanges.js";
 import { driftedOrigins } from "../features/CatalogDriftNotice.js";
 import type { ChoiceDraft } from "../features/ChoiceFields.js";
 import { ChoiceChooser } from "../features/choosers/ChoiceChooser.js";
@@ -61,7 +63,6 @@ type FinishedStopProps = {
   onSettled?: () => void;
 };
 
-const modifier = (score: number) => Math.floor((score - 10) / 2);
 const average = (faces: number) => Math.floor(faces / 2) + 1;
 const METHOD_WORDS: Record<NonNullable<PcLevelRecord["hp"]>["method"], string> = {
   average: "average", max: "maximum", roll: "rolled", manual: "entered",
@@ -251,7 +252,7 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
   const nodeOf = (item: AcquireItem): AcquireNode | undefined => preview.nodes.find(node => node.id === acquireItemId(item));
 
   const faces = entry?.hitDie;
-  const con = modifier(sheet.entity.abilityScores.con);
+  const con = scoreModifier(sheet.entity.abilityScores.con);
   const roll = hp.method === undefined ? undefined : hp.method === "average" ? (faces ? average(faces) : undefined) : Number(hp.value);
   const validRoll = roll !== undefined && Number.isInteger(roll) && roll >= 1 && (!faces || roll <= faces);
   const hpAnswered = hpOpen !== undefined && !bound && validRoll && (hp.method === "average" || hp.value.trim() !== "");

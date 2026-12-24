@@ -58,7 +58,7 @@ const SIMPLE: Partial<Record<OutcomeKind, string>> = {
 };
 
 /** Fields that follow from another change, or that nobody reads. */
-const FOLLOWS = new Set<keyof DnD5eEntityState>(["burial", "copyNumber", "group", "displayNameSource", "affiliationSource"]);
+const FOLLOWS = new Set<keyof DnD5eEntityState>(["burial", "copyNumber", "group", "displayNameSource", "affiliationSource", "hpTypedOver"]);
 
 /** A stored board can list its fields in any order. */
 const ORDER: readonly string[] = ["currentHp", "maxHp", "tempHp", "deathSaveSuccesses", "deathSaveFailures", "reactionUsed", "isConcentrating"];

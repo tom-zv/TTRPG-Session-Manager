@@ -18,23 +18,11 @@ export class DnD5eGlobalActions {
 
   addParty = (): Promise<boolean> => this.sendEvent({ type: "addParty", values: {} });
 
-  /** `hidden` adds the entity without showing it to players, for example waiting reinforcements. */
-  addEntity = (templateId: number, name: string, hp: number, hidden = false): void => {
-    this.emitEvent({
-      type: "addEntity",
-      values: { templateId, name, hp, ...(hidden ? { hidden: true } : {}) },
-    });
-  };
-
   removeEntity = (instanceId: number): void => {
     this.emitEvent({
       type: "removeEntity",
       values: { instanceId },
     });
-  };
-
-  startCombat = (): void => {
-    this.emitEvent({ type: "startCombat", values: {} });
   };
 
   /** Plain Start with its outcome: false leaves the board in setup, or its outcome unknown. */

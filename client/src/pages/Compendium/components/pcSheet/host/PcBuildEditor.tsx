@@ -10,6 +10,7 @@ import { pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { capitalize } from "src/utils/text.js";
 import { formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import { Button } from "src/components/Button/Button.js";
@@ -22,7 +23,6 @@ import { ConfirmPrompt } from "../../sheetEditor/SheetEditorToolbar.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
 import { BuildLayoutContext } from "../build/BuildShell.js";
 import { liveNotes, withNotes } from "../build/marks.js";
-import { sameJson } from "../features/buildChanges.js";
 import { ArmorFormulas } from "../play/ArmorFormulas.js";
 import styles from "./PcBuildEditor.module.css";
 

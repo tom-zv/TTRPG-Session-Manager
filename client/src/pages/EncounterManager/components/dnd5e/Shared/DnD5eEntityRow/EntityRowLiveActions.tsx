@@ -1,83 +1,24 @@
-import type { CombatEventSource } from "shared/DTO/combatStats.js";
-import React, { useCallback, useEffect, useState } from "react";
+import React from "react";
 import { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import type { HpDisplay } from "shared/domain/encounters/dnd5e/view.js";
-import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
 import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { LiveHpActionControl } from "./LiveHpActionControl.js";
 import styles from "./DnD5eEntityRow.module.css";
-
-const FEEDBACK_DISPLAY_MS = 6000;
 
 type EntityRowLiveActionsProps = {
   entity: DnD5eEntity;
   targets?: CombatTargets;
   /** May damage or heal this entity (the GM, or a player with a visible combatant of their own). */
   canAdjustHp: boolean;
-  /** How much of the HP this viewer is shown. Below exact, a change is confirmed by its amount only. */
-  hpDisplay?: HpDisplay;
-  actionSource: CombatEventSource;
-  guardSelfDamage: boolean;
-  actions: DnD5eEncounterActions;
 };
 
-export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({
-  entity,
-  targets,
-  canAdjustHp,
-  hpDisplay = "exact",
-  actionSource,
-  guardSelfDamage,
-  actions,
-}) => {
-  const entityName = entity.displayName ?? entity.name;
-  // With concealed HP the row would not change visibly, so the amount sent is confirmed instead.
-  // It never states the resulting or remaining HP.
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const concealed = hpDisplay !== "exact";
-
-  useEffect(() => {
-    if (feedback === null) return;
-    const timer = setTimeout(() => setFeedback(null), FEEDBACK_DISPLAY_MS);
-    return () => clearTimeout(timer);
-  }, [feedback]);
-
-  const handleQuickDamage = useCallback(
-    (amount: number) => {
-      if (!canAdjustHp) return Promise.resolve(false);
-      return actions.hp.damage(guardSelfDamage ? { kind: "unknown" } : actionSource, entity.instanceId, amount).then((applied) => {
-        if (applied && concealed) setFeedback(`Dealt ${amount} damage to ${entityName}.`);
-        return applied;
-      });
-    },
-    [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource, guardSelfDamage]
-  );
-
-  const handleQuickHeal = useCallback(
-    (amount: number) => {
-      if (!canAdjustHp) return Promise.resolve(false);
-      return actions.hp.heal(actionSource, entity.instanceId, amount).then((applied) => {
-        if (applied && concealed) setFeedback(`Healed ${entityName} by ${amount}.`);
-        return applied;
-      });
-    },
-    [actions.hp, canAdjustHp, concealed, entity.instanceId, entityName, actionSource]
-  );
-
-  return (
-    <div className={styles.entityActionsPrimary}>
-      <LiveHpActionControl
-        entityName={entityName}
-        disabled={!canAdjustHp}
-        onTarget={targets
-          ? (action, input, accepted) => targets.begin(action, entity.instanceId, input, targets.seen, accepted)
-          : undefined}
-        onDamage={handleQuickDamage}
-        onHeal={handleQuickHeal}
-      />
-      {concealed && (
-        <span role="status" className={styles.hpFeedback}>{feedback}</span>
-      )}
-    </div>
-  );
-};
+export const EntityRowLiveActions: React.FC<EntityRowLiveActionsProps> = ({ entity, targets, canAdjustHp }) => (
+  <div className={styles.entityActionsPrimary}>
+    <LiveHpActionControl
+      entityName={entity.displayName ?? entity.name}
+      disabled={!canAdjustHp}
+      onTarget={targets
+        ? action => targets.begin(action, entity.instanceId, "", targets.seen)
+        : undefined}
+    />
+  </div>
+);

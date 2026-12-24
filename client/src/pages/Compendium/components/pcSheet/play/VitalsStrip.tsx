@@ -12,6 +12,7 @@ import { describeEffect } from "../../items/itemFormat.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
 import { SheetPreview } from "./SheetPreview.js";
 import { HpAdjust, HpFields, VitalsPopover } from "./VitalsForm.js";
+import { conditionLabel } from "shared/domain/dnd5e/effects/conditionRules.js";
 import styles from "./VitalsStrip.module.css";
 
 const hpLabel = (current: number, max: number, temp: number) =>
@@ -69,7 +70,7 @@ export function statusChips(sheet: PcSheet, quick?: PcQuickVitals): string[] {
   const chips: string[] = [];
   if (quick) {
     if (quick.exhaustion > 0) chips.push(`Exhaustion ${quick.exhaustion}`);
-    chips.push(...quick.conditions);
+    chips.push(...quick.conditions.map(conditionLabel));
     if (quick.concentrating) chips.push("Concentrating");
     if (quick.reactionUsed) chips.push("Reaction used");
     if (quick.deathSaves && (quick.currentHp === 0 || quick.deathSaves.successes + quick.deathSaves.failures > 0)) {
@@ -77,9 +78,9 @@ export function statusChips(sheet: PcSheet, quick?: PcQuickVitals): string[] {
     }
   } else {
     if (sheet.vitals.exhaustion > 0) chips.push(`Exhaustion ${sheet.vitals.exhaustion}`);
-    chips.push(...sheet.vitals.conditions.map(condition => condition.name));
+    chips.push(...sheet.vitals.conditions.map(condition => conditionLabel(condition.name)));
     if (combat) {
-      chips.push(...(combat.conditions ?? []).map(condition => condition.name));
+      chips.push(...(combat.conditions ?? []).map(condition => conditionLabel(condition.name)));
       if (combat.isConcentrating) chips.push("Concentrating");
       if (combat.reactionUsed) chips.push("Reaction used");
       if (sheet.vitals.currentHp === 0 || combat.deathSaveSuccesses + combat.deathSaveFailures > 0) {

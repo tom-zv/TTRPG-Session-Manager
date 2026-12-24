@@ -28,10 +28,12 @@ interface Options {
   names: ReadonlyMap<number, string>;
   /** Changes when a PC arrives, leaves or moves, which changes who Starting HP covers. */
   partyKey: string;
+  /** True when this page sends Start, false once that Start was refused or got no answer. */
+  onStart?: (sent: boolean) => void;
 }
 
 /** Reading, choosing and sending the opening HP, and Start itself. Nothing here is sent before Start. */
-export function useStartFlow({ campaignId, encounterId, actions, unanswered, scores, hasBlanks, names, partyKey }: Options) {
+export function useStartFlow({ campaignId, encounterId, actions, unanswered, scores, hasBlanks, names, partyKey, onStart }: Options) {
   const [state, setState] = useState<StartState>({ kind: "idle" });
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState<OpeningHpReview>();
@@ -147,11 +149,13 @@ export function useStartFlow({ campaignId, encounterId, actions, unanswered, sco
       request = openingRequest(choices, reviewed);
     }
     const sentVersion = reviewed?.version;
+    onStart?.(true);
     const accepted = request ? await actions.global.startWithOpeningHp(request) : await actions.global.start();
     if (accepted) {
       setState({ kind: "started" });
       return;
     }
+    onStart?.(false);
     const silent = unanswered();
     setState(silent ? { kind: "reconciling" } : { kind: "sending" });
     try {

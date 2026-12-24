@@ -31,7 +31,7 @@ export function StartPanel({ flow, playersSee, thisName, encounterId, blanks, op
   // Nothing may Start, with or without blanks, on a score that is still being saved or was not taken.
   const held = busy || paused || unsaved.size > 0;
   const reasons: Record<ScoreStatus, string> = {
-    invalid: "is not a number", edited: "is not saved yet", pending: "is being saved", refused: "was not taken by the board",
+    invalid: "is not a number", edited: "is not saved yet", pending: "is being saved", refused: "was not taken by the board", unanswered: "got no answer",
   };
   const destination = same ? `Players already see ${thisName}.`
     : playersSee ? `Players see ${playersSee.name}. Start round 1 switches them to ${thisName}.`

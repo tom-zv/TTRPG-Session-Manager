@@ -1,5 +1,5 @@
-import React, { useId, useMemo } from "react";
-import { PiCaretDownBold, PiCaretUpBold } from "react-icons/pi";
+import React, { useMemo } from "react";
+import { PiCaretDownBold } from "react-icons/pi";
 import { Popover } from "src/components/Popover/Popover.js";
 import { useCollectionQuery } from "../../api/collections/useCollectionQueries.js";
 import {
@@ -10,26 +10,22 @@ import {
 import { isAudioFile } from "../../types/AudioItem.js";
 import { useMenuButton } from "../CollectionItemsDisplay/hooks/useMenuButton.js";
 import { Equalizer } from "../Equalizer/Equalizer.js";
-import { PanelTitle } from "../PanelTitle/PanelTitle.js";
 import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
 import { AddSoundsButton } from "../SoundPicker/AddSoundsButton.js";
 import { useAddSounds } from "../SoundPicker/useAddSounds.js";
 import { MasterVolume } from "./DeckHeader.js";
 import { RunningScene } from "./RunningScene.js";
+import { SceneArt } from "./SceneArt.js";
 import type { AmbienceScenes } from "./useDeckCollections.js";
 import deckStyles from "./Deck.module.css";
 import styles from "./AmbienceBar.module.css";
 
-type AmbienceBarProps = AmbienceScenes & {
-  onExpand: () => void;
-};
-
 /**
  * The collapsed ambience panel: one row to run the selected scene, switch scenes, toggle its
- * layers, add to it and set the ambience master. It shows the same selected scene as the expanded deck.
+ * layers, add to it and set the ambience master. It shows the same selected scene as the expanded
+ * deck, over a strip of the same picture.
  */
-export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected, onSelect, onExpand }) => {
-  const titleId = useId();
+export const AmbienceBar: React.FC<AmbienceScenes> = ({ collections, selected, onSelect }) => {
   const { volume, setMasterVolume, playingCollectionId, playingFileIds, toggleFileActivation } =
     useAmbienceAudio();
   const { toggleAudioItem } = useAudioItemControls();
@@ -45,16 +41,15 @@ export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected,
   const sceneState = scene ? getAudioItemPlayState(scene) : "off";
 
   return (
-    <section className={`${deckStyles.deck} ${styles.bar}`} data-type="ambience" aria-labelledby={titleId}>
-      <PanelTitle id={titleId} dot={false}>Ambience</PanelTitle>
-      <RunningScene collections={collections} selectedId={scene?.id} onSelect={onSelect} />
-
+    <div className={styles.bar} data-running={sceneState !== "off" || undefined}>
+      {scene && <SceneArt scene={scene} className={styles.backdrop} />}
       {scene ? (
         <>
           <PlayPauseButton
             isPlaying={sceneState !== "off"}
             onClick={() => toggleAudioItem(scene)}
             size="md"
+            appearance="solid"
             stops
             subject={scene.name}
             className={styles.play}
@@ -93,6 +88,8 @@ export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected,
             </Popover>
           )}
 
+          <RunningScene collections={collections} selectedId={scene.id} onSelect={onSelect} />
+
           <div
             className={`${deckStyles.fadeStrip} ${styles.layers}`}
             role="group"
@@ -125,17 +122,6 @@ export const AmbienceBar: React.FC<AmbienceBarProps> = ({ collections, selected,
       )}
 
       <MasterVolume title="Ambience" volume={volume} onVolumeChange={setMasterVolume} />
-      <button
-        type="button"
-        className={deckStyles.iconButton}
-        aria-label="Expand ambience"
-        aria-expanded="false"
-        aria-keyshortcuts="a"
-        title="Expand ambience (a)"
-        onClick={onExpand}
-      >
-        <PiCaretUpBold aria-hidden="true" />
-      </button>
-    </section>
+    </div>
   );
 };

@@ -7,7 +7,7 @@ import { recoveryOffers } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.
 import { readRowsWithRules } from "src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import { saveCarriedHp } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import {
-  lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
+  lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
 import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
@@ -20,6 +20,7 @@ import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dn
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
 import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { sameJson } from "shared/domain/sameJson.js";
 
 interface LivePc {
   campaignId: number;
@@ -160,7 +161,7 @@ function carry(pc: LockedPc, instance: DnD5eEntityState, now: number): void {
   };
   const maxChanged = pc.maxHp !== instance.maxHp;
   const hpChanged = maxChanged || (pc.currentHp ?? pc.maxHp) !== instance.currentHp;
-  const playChanged = !samePcJson(play, next);
+  const playChanged = !sameJson(play, next);
   if (!hpChanged && !playChanged) return;
   pc.row.carryRevision = advance(pc.row.carryRevision);
   if (hpChanged) {
@@ -176,6 +177,10 @@ function carry(pc: LockedPc, instance: DnD5eEntityState, now: number): void {
     pc.maxHpChanged = true;
     pc.row.buildRevision = advance(pc.row.buildRevision);
   }
+}
+
+function storedHp({ currentHp, maxHp, row }: LockedPc) {
+  return { currentHp: Math.min(maxHp, currentHp ?? maxHp), maxHp, tempHp: (row.play ?? initialPcPlayState()).tempHp };
 }
 
 export interface PcEncounterChanges {
@@ -269,10 +274,15 @@ export class PcEncounterAuthority {
     db: SqlExecutor, campaign: CampaignSelection, board: DnD5eEncounterState,
   ): Promise<OpeningHpReview> {
     const authority = await PcEncounterAuthority.load(db, campaign, board, [], true, false);
-    const party = authority.openingVitals(board, authority.replaceSelection(board));
+    const sources = authority.replaceSelection(board);
+    const party = authority.openingVitals(board, sources);
+    const others = authority.vitalsAtStart(board, sources, board.entityStates.filter(instance =>
+      !party.has(instance) && firstCopy(board, instance.templateId) === instance));
+    const listed = (vitals: typeof party) => [...vitals].map(([{ instanceId }, reviewed]) => ({ instanceId, reviewed }));
     return {
       version: board.version,
-      party: [...party].map(([{ instanceId }, reviewed]) => ({ instanceId, reviewed })),
+      party: listed(party),
+      others: listed(others),
       unavailable: openingPartyPcs(board.entityStates, id => authority.pcs.has(id))
         .filter(instance => !party.has(instance)).map(instance => instance.instanceId),
     };
@@ -403,17 +413,23 @@ export class PcEncounterAuthority {
 
   /** The party PCs this Start is about to claim, with the vitals each would open on. */
   private openingVitals(state: DnD5eEncounterState, sources: PcSources): Map<DnD5eEntityState, OpeningVitals> {
-    const party = new Map<DnD5eEntityState, OpeningVitals>();
-    for (const instance of openingPartyPcs(state.entityStates, id => this.pcs.has(id))) {
+    return this.vitalsAtStart(state, sources, openingPartyPcs(state.entityStates, id => this.pcs.has(id)));
+  }
+
+  private vitalsAtStart(
+    state: DnD5eEncounterState, sources: PcSources, members: readonly DnD5eEntityState[],
+  ): Map<DnD5eEntityState, OpeningVitals> {
+    const opening = new Map<DnD5eEntityState, OpeningVitals>();
+    for (const instance of members) {
       const pc = this.pcs.get(instance.templateId);
       if (!pc || this.selection !== state.id || state.secondaryPcIds?.includes(pc.entityId) || pc.row.binding || pc.live) continue;
       const { currentHp, maxHp, tempHp } = this.startingSeed(pc, instance).values.vitals ?? instance;
-      party.set(instance, {
+      opening.set(instance, {
         carryRevision: pc.original.carryRevision, currentHp, maxHp, tempHp: tempHp ?? 0,
         source: sources.get(pc.entityId) ?? null,
       });
     }
-    return party;
+    return opening;
   }
 
   /** Check every choice before the first claim, naming all that need another look. */
@@ -429,7 +445,7 @@ export class PcEncounterAuthority {
     const stale: string[] = [];
     for (const { instanceId, hp, reviewed } of openingHp.choices) {
       const vitals = claimable.get(instanceId);
-      if (!vitals || !samePcJson(vitals, reviewed)) {
+      if (!vitals || !sameJson(vitals, reviewed)) {
         const member = state.entityStates.find(entry => entry.instanceId === instanceId);
         stale.push(member ? nameOf(member) : "a character");
       } else if (hp !== "keep") opening.set(instanceId, hp === "full" ? vitals.maxHp : hp);
@@ -444,9 +460,48 @@ export class PcEncounterAuthority {
     return opening;
   }
 
+  /** The character as a Start at this moment finds it, with the vitals of the fight it would replace carried over. */
+  private asStartFinds(pc: LockedPc): LockedPc {
+    if (!pc.live) return pc;
+    const found = { ...pc, row: { ...pc.row } };
+    carry(found, pc.live.instance, this.now);
+    return found;
+  }
+
+  /** Whether nothing changed the character's HP since the board took it, or since the GM typed over it. */
+  private keepsBoardHp(pc: LockedPc, instance: DnD5eEntityState): boolean {
+    return instance.hpTypedOver ? sameJson(instance.hpTypedOver, storedHp(pc)) : instance.pcCarryRevision === pc.row.carryRevision;
+  }
+
+  /**
+   * What Start would use for a PC the GM is about to give other HP in setup, when that changed since the board took it:
+   * the sheet's vitals, or those in the fight being replaced. The typed HP then counts as newer than that change, so
+   * Start keeps it. That fight has yet to raise the sheet's revision, so the seed names the HP typed over instead.
+   * Undefined when the board is up to date, and for a copy Start would not seed.
+   */
+  refreshBeforeEdit(state: DnD5eEncounterState, instance: DnD5eEntityState): DnD5eEncounterEvent | undefined {
+    const pc = this.pcs.get(instance.templateId);
+    if (!pc || state.phase !== "setup" || state.secondaryPcIds?.includes(pc.entityId) ||
+        firstCopy(state, pc.entityId) !== instance ||
+        (pc.live && pc.live.snapshot.id !== this.originalSelection)) return undefined;
+    const found = this.asStartFinds(pc);
+    if (this.keepsBoardHp(found, instance)) return undefined;
+    const seed = this.seed(found, instance, true);
+    seed.values.carryRevision = pc.row.carryRevision;
+    if (pc.live) seed.values.hpTypedOver = storedHp(found);
+    return seed;
+  }
+
   /** Without vitals the board keeps the GM's setup edits. */
   private startingSeed(pc: LockedPc, instance: DnD5eEntityState) {
-    return this.seed(pc, instance, instance.pcCarryRevision !== pc.row.carryRevision);
+    const keeps = this.keepsBoardHp(pc, instance);
+    const seed = this.seed(pc, instance, !keeps || !!instance.hpTypedOver);
+    // Only the HP was typed over the fight's. Exhaustion and conditions still come from there.
+    if (keeps && seed.values.vitals) {
+      const { currentHp, maxHp, tempHp } = instance;
+      Object.assign(seed.values.vitals, { currentHp, maxHp, tempHp });
+    }
+    return seed;
   }
 
   private claim(
@@ -493,8 +548,7 @@ export class PcEncounterAuthority {
         targetId: instance.instanceId, carryRevision: pc.row.carryRevision,
         ...(refresh ? {
           vitals: {
-            maxHp: pc.maxHp, currentHp: Math.min(pc.maxHp, pc.currentHp ?? pc.maxHp), tempHp: play.tempHp,
-            exhaustion: play.exhaustion,
+            ...storedHp(pc), exhaustion: play.exhaustion,
             conditions: play.conditions.filter(condition => !hasPcConditionExpired(condition, now))
               .map(carry => ({ name: carry.name, duration: null, startedOnRound: null, carry })),
           },
@@ -532,8 +586,8 @@ export class PcEncounterAuthority {
         if (!instance) continue;
         const reason = instance.hidden !== previous.hidden || instance.inGrave !== previous.inGrave ||
           instance.inReserve !== previous.inReserve ? "sheet" :
-          samePcJson(combatProjection(instance), combatProjection(previous)) &&
-          samePcJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
+          sameJson(combatProjection(instance), combatProjection(previous)) &&
+          sameJson([instance.maxHp, instance.currentHp, instance.tempHp, instance.exhaustion],
             [previous.maxHp, previous.currentHp, previous.tempHp, previous.exhaustion]) ? null : "live-vitals";
         if (reason === "sheet") sheetChanges.push({ entityId, reason });
         if (reason === "live-vitals") sheetChanges.push({ entityId, reason, campaignId: pc.live.campaignId, gmOnly: instance.hidden || !!instance.inReserve });

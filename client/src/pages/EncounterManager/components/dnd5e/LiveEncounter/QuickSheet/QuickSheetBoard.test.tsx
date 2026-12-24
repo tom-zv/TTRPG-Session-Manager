@@ -168,7 +168,6 @@ describe("encounter quick sheet", () => {
     // Board state that the panel must not touch: a selected row and an amount typed for it.
     await user.click(row("Goblin"));
     expect(row("Goblin")).toHaveAttribute("aria-pressed", "true");
-    expect(within(row("Goblin")).queryByLabelText("HP amount")).toBeNull();
     await user.click(page().getByRole("button", { name: "Heal" }));
     await user.keyboard("7");
     const joins = socket().emitsOf("encounter:join").length;
@@ -413,6 +412,27 @@ describe("encounter quick sheet", () => {
     expect(socket().emitsOf("pc-sheet:unwatch")).toHaveLength(1);
     expect(within(panel()).getByRole("region", { name: "Sheet reader" }).scrollTop).toBe(92);
     expect(pin).toHaveFocus();
+  });
+
+  test("Next Turn pressed with Enter keeps the keyboard when the turn leaves a PC and their sheet closes", async () => {
+    const user = userEvent.setup();
+    joinState = { ...fight(), currentTurn: 0 };
+    server.use(http.post("/api/dnd5e/entities/batch", () =>
+      json({ entities: TEMPLATES.map(details => ({ ...details, controllerRevision: 1 })) })));
+    renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${AMBUSH}`, user: gm, sessionToken: "gm-token" });
+    await screen.findByText("Next: Goblin");
+    await waitFor(() => expect(queryPanel()).not.toBeNull());
+    const next = page().getByRole("button", { name: /Next Turn/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    next.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(next).toBeDisabled());
+    // A browser drops focus to the page when the pressed button is disabled; jsdom leaves it there.
+    act(() => next.blur());
+    deliver(operation(5, [{ type: "nextTurn", values: {} }]));
+    await waitFor(() => expect(queryPanel()).toBeNull());
+    act(() => socket().ack("encounter:request", { success: true }));
+    await waitFor(() => expect(next).toHaveFocus());
   });
 
   test("a GM reads a PC straight from the roster; the Compendium link is the full sheet, Escape keeps the sheet, and removal closes it", async () => {

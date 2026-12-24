@@ -3,6 +3,7 @@ import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRem
 import type {
   PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcInventoryRow, PcLevelRecord, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import {
   pcAnswersPick,  isPcOriginKind, isPcOriginText, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickAncestors, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
 } from "./pcAcquire/origins.js";
@@ -31,6 +32,7 @@ import { poolClasses, poolClassUses } from "./pcClassRules.js";
 import { asiFeatId, asiFeatLevel, PC_OUTSIDE_PREFIX, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
+import { pcSubclassLevel } from "./pcSubclasses.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
 import { pcConstitutionChange, pcConstitutionWithItems, pcItemHitPoints } from "./pcVitals.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_LIMITS } from "./playerCharacter.js";
@@ -62,7 +64,6 @@ export const isOutsideFeature = (feature: Pick<PcFeature, "id">) => feature.id.s
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const abilityOf = (value: string | undefined): PcAbility | undefined => ABILITY_KEYS.find(key => key === value?.trim().toLowerCase().slice(0, 3));
-const modifier = (score: number) => Math.floor((score - 10) / 2);
 const titleCase = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 /** The class a removal is limited to; undefined for an answer that belongs to no class. */
@@ -319,7 +320,7 @@ const refused = ({ build, entity }: PcChangeInput, reason?: string): ChangePlan 
  * a record of hit points takes nothing.
  */
 function loseHitPoints(draft: Draft, records: readonly PcLevelRecord[], gone: readonly PcLevelRecord[]): PcLevelRecord[] {
-  const con = modifier(draft.input.entity.abilityScores.con);
+  const con = scoreModifier(draft.input.entity.abilityScores.con);
   const levels = new Set(gone.map(({ level }) => level));
   const freed = pcLevelsCoveredBy(records, levels);
   const lost = gone.reduce((sum, { hp }) => hp ? sum + Math.max(1, hp.value + con) : sum, 0)
@@ -348,10 +349,7 @@ export function pcConstitutionHitPoints(
 }
 
 /** The class level at which a class option's subclass arrives. */
-function subclassLevel(option: PcCatalogOptionDetail | undefined): number | undefined {
-  const granted = option?.references.flatMap(reference => reference.grantsSubclass && reference.level !== undefined ? [reference.level] : []) ?? [];
-  return option?.metadata.subclassEntryLevel ?? (granted.length > 0 ? Math.min(...granted) : undefined);
-}
+const subclassLevel = (option: PcCatalogOptionDetail | undefined) => option && pcSubclassLevel(option.references, option.metadata.subclassEntryLevel);
 
 /** The class level each record of a class stands for: the last record is the class's level, the ones before count down. */
 function classLevelOf(build: PcBuild, entry: PcClass, level: number): number | undefined {

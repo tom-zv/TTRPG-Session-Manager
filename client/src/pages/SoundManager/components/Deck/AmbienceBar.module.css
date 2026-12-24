@@ -1,20 +1,46 @@
-/* The collapsed ambience panel: a single row, as tall as a deck header. */
+/* The collapsed ambience panel: one row over a strip of the scene's picture. */
 .bar {
-  flex-direction: row;
+  position: relative;
+  display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  padding-inline: var(--spacing-md) var(--spacing-sm);
+  block-size: 100%;
+  padding-inline: var(--spacing-md) var(--ambience-toggle-column);
   overflow: hidden;
-  border-block-start: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--audio-type-color) 4%, var(--bg-secondary));
+  isolation: isolate;
 }
 
-.bar > h2 {
-  margin-inline-end: var(--spacing-xs);
+/* Dim until the scene runs, like the deck's. */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  filter: saturate(0.35) brightness(0.5);
+  transition: filter 1.2s ease;
 }
 
-.bar .play.play {
-  color: var(--deck-accent);
+.bar[data-running] .backdrop {
+  filter: none;
+}
+
+/* A shade keeps the row readable on any picture; the strip shows clearest between its two ends. */
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to right,
+    rgb(8 11 14 / 0.88),
+    rgb(8 11 14 / 0.5) 45%,
+    rgb(8 11 14 / 0.5) 65%,
+    rgb(8 11 14 / 0.85)
+  );
+}
+
+/* PlayPauseButton's own rules use doubled classes, so these outrank them. */
+.bar[data-running] .play.play,
+.bar[data-running] .play.play:hover:not(:disabled) {
+  background: var(--deck-accent);
 }
 
 .scenePicker {
@@ -23,26 +49,25 @@
   align-items: center;
   gap: var(--spacing-xs);
   min-inline-size: 0;
-  max-inline-size: 14rem;
-  block-size: var(--control-h-sm);
-  padding-inline: 0.625rem 0.5rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  max-inline-size: 18rem;
+  block-size: var(--control-h);
+  padding-inline: var(--spacing-sm);
+  border: none;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-primary);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.015em;
   line-height: 0;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.9);
   cursor: pointer;
-  transition:
-    background-color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease;
+  transition: background-color var(--transition-fast) ease;
 }
 
 .scenePicker:hover,
 .scenePicker[aria-expanded="true"] {
-  border-color: var(--border-color);
-  background: var(--bg-hover);
+  background: rgb(255 255 255 / 0.1);
 }
 
 .scenePicker svg {
@@ -132,7 +157,7 @@
 /* === Layer pills === */
 .layers {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: center;
   gap: var(--spacing-xs);
   min-inline-size: 0;
@@ -151,8 +176,8 @@
   padding-inline: 0.75rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-tertiary);
+  background: rgb(10 14 18 / 0.7);
+  color: var(--text-secondary);
   font-size: var(--fs-sm);
   white-space: nowrap;
   cursor: pointer;
@@ -171,7 +196,7 @@
 /* Lit: fill and border, not colour alone. */
 .layerPill[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--deck-accent) 60%, transparent);
-  background: color-mix(in srgb, var(--deck-accent) 16%, transparent);
+  background: color-mix(in srgb, var(--deck-accent) 24%, rgb(10 14 18 / 0.7));
   color: var(--text-primary);
 }
 

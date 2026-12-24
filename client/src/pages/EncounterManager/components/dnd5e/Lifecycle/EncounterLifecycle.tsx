@@ -5,6 +5,7 @@ import { ActionMenu } from "src/pages/Compendium/components/ActionMenu/ActionMen
 import { EncounterSettingsPanel } from "../LiveEncounter/EncounterSettingsPanel.js";
 import type { SettingsProps } from "../LiveEncounter/useEncounterSettingsDrafts.js";
 import type { LiveEncounterController } from "../LiveEncounter/useLiveEncounterController.js";
+import { RowTrayHeader } from "../Shared/RowTray/RowTray.js";
 import { LifecycleDialog } from "./LifecycleDialog.js";
 import styles from "./EncounterMenu.module.css";
 
@@ -12,7 +13,7 @@ import styles from "./EncounterMenu.module.css";
 const look = {
   menu: styles.menu, item: styles.item, itemIcon: styles.itemIcon, danger: styles.danger, rule: styles.rule,
   header: <>
-    <header className={styles.head}><small>This encounter</small><strong>Encounter</strong></header>
+    <RowTrayHeader context="This encounter" title="Encounter" />
     <hr className={styles.rule} />
   </>,
 };

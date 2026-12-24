@@ -63,6 +63,22 @@ it("keeps the running scene stoppable while another scene is on show", async () 
   expect(ambience.getByRole("button", { name: "Play Harbour" })).toBeVisible();
 });
 
+it("keeps one set of ambience controls when collapsed, for the same scene", async () => {
+  const user = userEvent.setup();
+  const ambience = deck("Ambience");
+  await user.click(ambience.getByRole("button", { name: "Play Forest" }));
+  await act(resolveAndLoad);
+
+  // Focused directly: in jsdom's zero-size layout the panel separator catches every press.
+  act(() => ambience.getByRole("button", { name: "Collapse ambience" }).focus());
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(ambience.queryByRole("tab", { name: "Forest" })).toBeNull());
+  expect(ambience.getByRole("slider", { name: "Ambience master volume" })).toBeVisible();
+  expect(ambience.getByRole("button", { name: "Expand ambience" })).toHaveFocus();
+  await user.click(ambience.getByRole("button", { name: "Stop Forest" }));
+  expect(ambience.getByRole("button", { name: "Play Forest" })).toBeVisible();
+});
+
 it("stops every sound, including those of a board no longer on show", async () => {
   const user = userEvent.setup();
   const soundboard = deck("Soundboard");

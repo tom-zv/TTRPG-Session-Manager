@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js";
 import { buildStatus, heldItems, openDecisions, type BuildStatus } from "./buildStatus.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
 
@@ -19,7 +20,7 @@ export function useBuildStatus(): BuildStatus & { loading: boolean } {
   const { sheet } = usePcSheetAdapter();
   const catalog = usePcCatalogAdapter();
   const { build, entity, play, catalogStates, leftOutClassFeatures } = sheet;
-  const conModifier = Math.floor((entity.abilityScores.con - 10) / 2);
+  const conModifier = scoreModifier(entity.abilityScores.con);
   const held = useMemo(() => heldItems(build).map(item => item.optionId), [build]);
   const [found, setFound] = useState<readonly number[]>([]);
   const ids = useMemo(() => [...new Set([...held, ...found])].sort((a, b) => a - b), [held, found]);

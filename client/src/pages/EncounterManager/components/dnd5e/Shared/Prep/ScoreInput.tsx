@@ -10,7 +10,7 @@ export function parseScore(text: string): { ok: true; value: number | null } | {
 }
 
 /** Why a field cannot yet be trusted to hold the score the board has. */
-export type ScoreStatus = "invalid" | "edited" | "pending" | "refused";
+export type ScoreStatus = "invalid" | "edited" | "pending" | "refused" | "unanswered";
 
 interface Props {
   label: string;
@@ -21,8 +21,8 @@ interface Props {
   disabled: boolean;
   /** The quieter field of a second turn. */
   extra?: boolean;
-  /** Whether the board took the change. A refusal leaves the typed total in the field. */
-  save: (value: number | null) => Promise<boolean>;
+  /** Whether the board took the change. A refusal, or no answer, leaves the typed total in the field. */
+  save: (value: number | null) => Promise<boolean | "unanswered">;
   /** Enter on a field asks the host to go to the next blank turn. */
   next: (field: HTMLInputElement) => void;
   /** Tells the host which fields still differ from the board, so nothing depends on the old score. */
@@ -39,7 +39,7 @@ export function ScoreInput({ label, fieldId, value, disabled, extra, save, next,
   const [draft, setDraft] = useState<string>();
   // The last total sent for this saved value. Enter followed by a blur sends once, and a refusal
   // is resent only on a deliberate Enter or after the text changed.
-  const attempt = useRef<{ text: string; state: "pending" | "refused" } | undefined>(undefined);
+  const attempt = useRef<{ text: string; state: "pending" | "refused" | "unanswered" } | undefined>(undefined);
   const edited = useRef(false);
   const [, tick] = useState(0);
   const text = draft ?? saved;
@@ -67,14 +67,15 @@ export function ScoreInput({ label, fieldId, value, disabled, extra, save, next,
     tick(count => count + 1);
     void save(parsed.value).then(accepted => {
       if (attempt.current?.text !== trimmed) return;
-      attempt.current = accepted ? undefined : { text: trimmed, state: "refused" };
+      attempt.current = accepted === true ? undefined : { text: trimmed, state: accepted || "refused" };
       tick(count => count + 1);
     });
   }
   return <input type="text" inputMode="decimal" data-score-input data-extra={extra || undefined} className={styles.score} aria-label={label}
-    placeholder="—" value={text} disabled={disabled} aria-invalid={status === "invalid" || status === "refused" || undefined}
+    placeholder="—" value={text} disabled={disabled} aria-invalid={status === "invalid" || status === "refused" || status === "unanswered" || undefined}
     title={status === "invalid" ? "Enter a number such as 12, −1 or 2.5, or leave it blank"
-      : status === "refused" ? "The board did not take this score. Press Enter to send it again or Escape to drop it" : undefined}
+      : status === "refused" ? "The board did not take this score. Press Enter to send it again or Escape to drop it"
+      : status === "unanswered" ? "No answer came. The board may have this score. Press Enter to send it again or Escape to drop it" : undefined}
     onChange={event => { edited.current = true; setDraft(event.target.value); }}
     onBlur={() => commit(false)}
     onKeyDown={event => {

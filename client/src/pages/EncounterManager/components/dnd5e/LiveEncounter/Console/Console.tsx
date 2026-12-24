@@ -183,11 +183,16 @@ export function Console({ slots = {}, pendingCount, toolbarEnd, counts, drafts, 
   const last = first?.undone?.last;
   const standing = entries?.find(row => row.isEffective && !row.reversal);
   const afterTurn = !!standing && movesTurn(standing);
-  const undo = writable && standing?.correction?.ok && !afterTurn ? standing : undefined;
-  const redo = writable && last?.correction?.ok && last.correction.preview.targets.length === 1 && !movesTurn(last) ? last : undefined;
+  const redo = writable && last?.correction?.ok && last.correction.preview.targets.length === 1 && !movesTurn(last) && last.operationId !== corrections.gone ? last : undefined;
   const latest = standing ?? entries?.[0];
   const { line } = corrections;
   const fresh = line && (line.status === "sending" || line.status === "checking" || line.status === "unread" || version === undefined || version <= line.at);
+  // Beside the line of a Redo that brought back an older action, Undo would take back another one than the line names.
+  const restored = fresh && line.status === "done" && line.preview.kind === "redo" ? line.preview : undefined;
+  const namesOlder = !!restored && !!standing && !restored.targets.some(({ operationId }) => operationId === standing.operationId)
+    && entries?.find(row => row.operationId === restored.anchorOperationId)?.isEffective !== false;
+  const noUndo = afterTurn || namesOlder;
+  const undo = writable && standing?.correction?.ok && !noUndo && standing.operationId !== corrections.gone ? standing : undefined;
   const summary = fresh ? lineText(line) : latest ? entryTitle(latest)
     : failed ? "Activity unavailable" : entries ? "No activity yet" : "Loading activity…";
   const bar = useRef<HTMLDivElement>(null);
@@ -258,7 +263,7 @@ export function Console({ slots = {}, pendingCount, toolbarEnd, counts, drafts, 
       // The second click of a pair lands on the disabled control, which gives the keyboard to the tool around it.
       if (focused && focused !== document.body && !(root.current?.contains(focused) && focused.matches(':disabled, [role="region"]'))) moving.current = undefined;
       else {
-        const spot = !expanded ? to === "line" ? null : pick(`[data-bar="${to}"]:enabled`) ?? (corrections.ready ? pick("[data-bar]:enabled") ?? pick("[data-tab-button]") : null)
+        const spot = !expanded ? to === "line" ? null : pick(`[data-bar="${to}"]:enabled`) ?? (corrections.ready ? !namesOlder && pick("[data-bar]:enabled") || pick("[data-tab-button]") : null)
           : to === "review" ? row?.closest("article")?.querySelector<HTMLElement>("[data-act]") ?? rest()
           : to === "undo" ? corrections.ready ? row ?? rest() : null
           : rest();
@@ -356,8 +361,8 @@ export function Console({ slots = {}, pendingCount, toolbarEnd, counts, drafts, 
             </>;
           })()}
           <div className={styles.barEnd}>
-            {/* With nothing to undo the button stays, disabled, so the bar does not shift when a first entry arrives. After a turn there is none. */}
-            {!expanded && !undo && !afterTurn && confirm && first?.phase === "running" && <button type="button" disabled>Undo</button>}
+            {/* With nothing to undo the button stays, disabled, so the bar does not shift when a first entry arrives. After a turn, and beside such a line, there is none. */}
+            {!expanded && !undo && !noUndo && confirm && first?.phase === "running" && <button type="button" disabled>Undo</button>}
             {!expanded && [undo, redo].map(entry => entry && (
               <button key={entry.operationId} type="button" title={entryTitle(entry)} disabled={!corrections.ready} data-bar={entry.isEffective ? "undo" : "redo"}
                 onClick={event => { if (event.detail < 2) correct(entry, "bar"); }}>{entry.isEffective ? "Undo" : "Redo"}</button>

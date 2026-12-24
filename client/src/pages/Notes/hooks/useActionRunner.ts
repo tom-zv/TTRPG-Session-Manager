@@ -13,6 +13,8 @@ import {
   retriggerMacro,
   retriggerSfxFile,
 } from "src/pages/SoundManager/services/AudioService/index.js";
+import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
+import { isAudioFile, type AudioCollection } from "src/pages/SoundManager/types/AudioItem.js";
 import { runAction, type EffectOutcome } from "../services/actionRunner.js";
 
 let checks = 0;
@@ -65,6 +67,12 @@ function useActionRunner(): (action: NoteAction) => Promise<EffectOutcome[]> {
         encounterPath: id => encounterPaths.encounter(campaignId!, id),
         navigate: to => {
           void navigate(to);
+        },
+        // The command has just read the collection into this key.
+        silentAmbience: id => {
+          const ambience = queryClient.getQueryData<AudioCollection>(collectionKeys.collection("ambience", id));
+          if (!ambience || ambience.items?.some(item => isAudioFile(item) && item.active)) return undefined;
+          return `${ambience.name} is on, but every layer is off`;
         },
       }),
     [queryClient, navigate, userId, campaignId, sessionToken],

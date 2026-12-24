@@ -699,6 +699,10 @@
   font-size: var(--fs-xs);
 }
 
+.actionNotice {
+  color: var(--text-secondary);
+}
+
 .actionStatus:empty {
   display: none;
 }

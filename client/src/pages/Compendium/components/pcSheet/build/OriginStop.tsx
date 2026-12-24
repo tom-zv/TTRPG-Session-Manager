@@ -16,6 +16,8 @@ import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { validatePcBuildSave } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { ABILITY_KEYS, PLAYER_CHARACTER_SIZES } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { sameJson } from "shared/domain/sameJson.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { Button } from "src/components/Button/Button.js";
 import { capitalize } from "src/utils/text.js";
 import { isBound, usePcSheetAdapter } from "../adapter.js";
@@ -24,7 +26,7 @@ import { CommandNote } from "../CommandNote.js";
 import {
   acquireItemId, changedAcquisitions, NO_ANSWERS, refusedLines, withTypedAnswers, type AcquireAnswers, type AcquireItem, type AcquireNode, type AcquirePreview,
 } from "../features/acquireDraft.js";
-import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, releaseFeature, removeFeature, sameJson } from "../features/buildChanges.js";
+import { addFeature, catalogOrigin, catalogParagraphs, newLocalId, releaseFeature, removeFeature } from "../features/buildChanges.js";
 import { PcOptionPicker } from "../features/PcOptionPicker.js";
 import { PendingOptionTag } from "../features/choosers/OptionChooser.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
@@ -43,7 +45,7 @@ import type { AnsweredChoice, OpenDecision } from "./buildStatus.js";
 import { answeredResets, choiceDecisions, choiceRowLabel, describeAnswer, SlotTablesNote } from "./choiceDecisions.js";
 import { hasCustomPart, outsideFeatureId, withCustomParts, withNotes, withStandardAnswers } from "./marks.js";
 import { ScoresDecision } from "./ScoresDecision.js";
-import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoreModifier, scoresIssue, scoresProgress, editScores, mergeScores, type Scores, type ScoresEdit } from "./scores.js";
+import { backgroundIncreases, finalScores, heldIncreases, placedScores, readScores, scoresIssue, scoresProgress, editScores, mergeScores, type Scores, type ScoresEdit } from "./scores.js";
 import { stopSummary } from "./StopSummary.js";
 import styles from "./OriginStop.module.css";
 

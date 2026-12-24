@@ -8,6 +8,10 @@ export function isStandardCondition(value: unknown): value is StandardCondition 
   return STANDARD_CONDITIONS.some(name => name === value);
 }
 
+/** A standard condition is stored in lower case and shown capitalized. Any other name stays as typed. */
+export const conditionLabel = (name: string) =>
+  isStandardCondition(name) ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+
 // Keep each parent edge. Losing one source must not clear another's incapacitation.
 // Falling prone on losing consciousness is a transition, not a continuing dependency.
 const implied: Partial<Record<StandardCondition, StandardCondition>> = {

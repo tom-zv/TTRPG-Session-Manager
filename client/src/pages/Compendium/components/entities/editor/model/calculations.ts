@@ -1,9 +1,9 @@
 import {
   ABILITY_KEYS,
-  calcMod,
   type AbilityKey,
 } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import type { RecordOption } from "./options.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 
 type AbilityScoreValues = Record<AbilityKey, number>;
 export type RecordEntryMode = "proficient" | "expertise" | "custom";
@@ -18,7 +18,7 @@ export const DEFAULT_ABILITY_SCORES: Record<AbilityKey, number> = {
 };
 
 export const calcPassivePerception = (wisScore: number): number =>
-  10 + calcMod(wisScore);
+  10 + scoreModifier(wisScore);
 
 /** Whether the rating is one that gives a proficiency bonus: "1/8", not "Unknown" or none. */
 export const isRatedCr = (cr?: string | null): boolean => parseChallengeRating(cr ?? "") !== undefined;
@@ -55,7 +55,7 @@ export const getRecordDefaultValue = (
   if (!option) return undefined;
   const score = abilityScores[option.ability];
   const multiplier = mode === "expertise" ? 2 : 1;
-  return calcMod(score) + proficiencyBonus * multiplier;
+  return scoreModifier(score) + proficiencyBonus * multiplier;
 };
 
 export const getSpellSaveDc = (
@@ -74,7 +74,7 @@ export const getSpellAttackBonus = (
 ): number | undefined => {
   const normalizedAbility = ABILITY_KEYS.find(key => key === ability?.trim());
   if (!normalizedAbility) return undefined;
-  return calcMod(abilityScores[normalizedAbility]) + proficiencyBonus;
+  return scoreModifier(abilityScores[normalizedAbility]) + proficiencyBonus;
 };
 
 const parseChallengeRating = (cr: string): number | undefined => {

@@ -48,7 +48,6 @@ type EntityListProps = {
   readOnly?: boolean;
   watching?: boolean;
   actionSource: CombatEventSource;
-  guardedDamageTargetId?: number;
   selectedEntityId?: number;
   onSelectEntity?: (entityId: number) => void;
   /** Opens this combatant's reader, whatever is pinned. It then shows its reactions by itself. */
@@ -95,7 +94,6 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
   readOnly = false,
   watching = false,
   actionSource,
-  guardedDamageTargetId,
   selectedEntityId,
   onSelectEntity,
   onOpenReactions,
@@ -246,7 +244,6 @@ const DnD5eEntityListComponent: React.FC<EntityListProps> = ({
                 readOnly={readOnly}
                 watching={watching}
                 actionSource={actionSource}
-                guardSelfDamage={entity.instanceId === guardedDamageTargetId}
                 conditionSlots={slotsPerRow}
                 onSelect={select}
                 isPinned={entity.instanceId === selectedEntityId ? isPinned : undefined}

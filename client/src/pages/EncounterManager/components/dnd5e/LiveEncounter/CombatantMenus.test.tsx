@@ -632,7 +632,62 @@ test.each(["Edit combatant", "Group settings"])("%s: a save without an answer is
   // A later refusal is told as one.
   socket().autoAck("encounter:request", () => ({ success: false, error: "The board changed" }));
   await user.click(dialog.getByRole("button", { name: group ? "Save group" : "Save" }));
-  await waitFor(() => expect(dialog.getByRole("alert")).toHaveTextContent(/othing was saved/));
+  await waitFor(() => expect(dialog.getByRole("alert")).toHaveTextContent(
+    "The board changed since this was opened. Your first Save may have applied. Check the board. Your entries are kept."));
+  expect(dialog.queryByText(/Nothing was saved/)).toBeNull();
+  expect(name()).toHaveValue("Chest");
+});
+
+const preparing = () => {
+  server.use(
+    http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: 1, templates: [] })),
+    http.get("/api/dnd5e/encounters/library/notes/:id", () => json({ revision: 1, text: "" })),
+  );
+  const snapshot = fight();
+  // Seren's entered total ties the Scouts'.
+  snapshot.entityStates[0].initiativeEntered = true;
+  return board({ ...snapshot, phase: "setup" });
+};
+
+test("a move in a tie that got no answer is not told as refused", async () => {
+  const { user } = preparing();
+  await user.click(await screen.findByRole("button", { name: "More actions for Lookout 4" }));
+  socket().autoAck("encounter:request", () => ({ success: false, error: "No answer", unconfirmed: true }));
+  const dialog = () => within(menu("Actions for Lookout 4"));
+  await user.click(dialog().getByRole("button", { name: "Edit combatant" }));
+  await user.click(dialog().getByRole("button", { name: /Group membership/ }));
+  await user.click(dialog().getAllByRole("button", { name: /^Move group (earlier|later) in tie$/ })[0]);
+  expect(await dialog().findByRole("alert")).toHaveTextContent("No answer. It may have applied. Check the board before repeating it.");
+  expect(dialog().queryByText(/Nothing was saved/)).toBeNull();
+});
+
+test("a shared turn in preparation that got no answer keeps the review and is not told as refused", async () => {
+  const { user } = preparing();
+  await user.click(await screen.findByRole("button", { name: "More actions for Lookout 4" }));
+  const actions = () => within(menu("Actions for Lookout 4"));
+  await user.click(actions().getByRole("button", { name: "Edit combatant" }));
+  await user.click(actions().getByRole("button", { name: /Group membership/ }));
+  await user.click(actions().getByRole("button", { name: "Move to another turn" }));
+  const review = within(await screen.findByRole("dialog", { name: "Manage members" }));
+  socket().autoAck("encounter:request", () => ({ success: false, error: "No answer", unconfirmed: true }));
+  await user.click(review.getByRole("button", { name: "Move 1 member" }));
+  expect(await review.findByRole("alert")).toHaveTextContent("No answer. It may have applied. Check the board before repeating it.");
+  expect(review.queryByText(/Nothing was saved/)).toBeNull();
+});
+
+test("a score sent without an answer is not told as refused by the board, and Start stays held", async () => {
+  const { user } = preparing();
+  await user.click(await screen.findByRole("button", { name: /^(Open initiative|Initiative · )/ }));
+  const [field] = await screen.findAllByRole("textbox", { name: /^Initiative for/ });
+  socket().autoAck("encounter:request", () => ({ success: false, error: "No answer", unconfirmed: true }));
+  await user.clear(field);
+  await user.type(field, "7{Enter}");
+  await waitFor(() => expect(field).toHaveAttribute("title",
+    "No answer came. The board may have this score. Press Enter to send it again or Escape to drop it"));
+  const start = within(screen.getByRole("region", { name: "Start" }));
+  expect(start.getByText(/got no answer/)).toBeVisible();
+  expect(start.queryByText(/was not taken/)).toBeNull();
+  expect(start.getByRole("button", { name: "Start round 1" })).toBeDisabled();
 });
 
 test("Escape closes an open edit and returns focus to the row's ⋯", async () => {

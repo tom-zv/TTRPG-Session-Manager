@@ -188,8 +188,7 @@
   gap: 6px;
 }
 
-.actions button,
-.choice {
+.actions button {
   padding: 7px 10px;
   border: 1px solid #506680;
   border-radius: 6px;
@@ -201,13 +200,11 @@
   cursor: pointer;
 }
 
-.actions button:hover:not(:disabled),
-.choice:hover:not(:disabled) {
+.actions button:hover:not(:disabled) {
   background: #2e435d;
 }
 
-.actions button:disabled,
-.choice:disabled {
+.actions button:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -236,29 +233,6 @@
   color: var(--danger-text);
   font-size: var(--fs-xs);
   line-height: 1.4;
-}
-
-.members {
-  display: grid;
-  gap: 2px;
-  padding: 0 10px 8px;
-}
-
-.member {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 2rem;
-  border-top: 1px solid #3d4d62;
-  font-size: var(--fs-sm);
-}
-
-.member span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .copies {

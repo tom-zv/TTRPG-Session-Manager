@@ -180,6 +180,41 @@ test("the bar offers no Undo beside a turn, and nothing older in its place", asy
   expect(pressed(confirm)).toEqual(["undo hit"]);
 });
 
+test("a Redo of an older action in the bar offers no Undo of another one until its line is over", async () => {
+  fight.rows = [row("new", 7, "Damage 2"), row("old", 6, "Damage 1")];
+  const { user, confirm, sync } = open();
+  await expand(user);
+  await user.click(await button(/Damage 1/));
+  await user.click(await button("Undo"));
+  expect(await tray().findByText("Undone · Damage 1")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /^Activity/ }));
+  await user.click(await button("Redo"));
+  expect(await screen.findByText("Restored · Damage 1")).toBeVisible();
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Activity/ })).toHaveFocus());
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(pressed(confirm)).toEqual(["undo old", "redo old"]);
+  fight.version++;
+  await sync();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toHaveAttribute("title", "Damage 2"));
+});
+
+test("after the Redo of an older action the keyboard passes over the Redo of yet another one", async () => {
+  fight.rows = [row("newest", 7, "Damage 3"), row("new", 6, "Damage 2"), row("old", 5, "Damage 1")];
+  const { user, confirm } = open();
+  await expand(user);
+  for (const title of ["Damage 3", "Damage 1"]) {
+    await user.click(await button(new RegExp(title)));
+    await user.click(await button("Undo"));
+    expect(await tray().findByText(`Undone · ${title}`)).toBeVisible();
+  }
+  await user.click(screen.getByRole("button", { name: /^Activity/ }));
+  await user.click(await button("Redo"));
+  expect(await screen.findByText("Restored · Damage 1")).toBeVisible();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Redo" })).toHaveAttribute("title", "Damage 3"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Activity/ })).toHaveFocus());
+  expect(pressed(confirm)).toEqual(["undo newest", "undo old", "redo old"]);
+});
+
 test("the bar's Undo stays off when the newest action cannot be undone", async () => {
   fight.rows = [row("new", 7, "Damage 2", { refusal: { ok: false, reason: "handoff" } }), row("old", 6, "Damage 1")];
   open();
@@ -595,6 +630,31 @@ describe("a turn", () => {
     expect(await tray().findByText("Undone · Reaction · Iris")).toBeVisible();
     expect(pressed(confirm)).toEqual(["undo mark"]);
   });
+});
+
+/** The page offers the Undo, and only the read of the one action knows that it can never be accepted. */
+function refusedForGood() {
+  fight.rows = [row("removed", 7, "Combatant removed")];
+  server.use(http.get(`${url}/removed`, () => json({ encounterId: 3, runId: "fight", version: fight.version, lastReversalId: null, input: null,
+    entry: { ...entry(find("removed")), correction: { ok: false, reason: "unavailable" } } })));
+  return open({ unanswered: () => false }, () => false);
+}
+const unavailable = "Not undone · Combatant removed. Correction unavailable.";
+
+test("a refusal that no later press can change is said to be one, and the row offers no second press", async () => {
+  const { user } = refusedForGood();
+  await expand(user);
+  await user.click(await button(/Combatant removed/));
+  await user.click(await button("Undo"));
+  expect(await screen.findByText(unavailable)).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+});
+
+test("a refusal that no later press can change turns the bar's Undo off", async () => {
+  const { user } = refusedForGood();
+  await user.click(await button("Undo"));
+  expect(await screen.findByText(unavailable)).toBeVisible();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled());
 });
 
 test("an older read of the action does not judge a newer request about it", async () => {

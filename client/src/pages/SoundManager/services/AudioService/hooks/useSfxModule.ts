@@ -108,11 +108,7 @@ export function useSfxModule() {
     [saveMacroVolume]
   );
 
-  const getFilePosition = useCallback(
-    (id: number): number | null => {
-      return sfxModule.getFilePosition(id);
-    }, []
-  );
+  const getFileProgress = useCallback((id: number) => sfxModule.getFileProgress(id), []);
 
   return useMemo(
     () => ({
@@ -128,7 +124,7 @@ export function useSfxModule() {
       setVolume: setMasterVolume,
       setSoundVolume,
       setMacroVolume,
-      getFilePosition,
+      getFileProgress,
     }),
     [
       masterVolume,
@@ -140,7 +136,7 @@ export function useSfxModule() {
       setMasterVolume,
       setSoundVolume,
       setMacroVolume,
-      getFilePosition,
+      getFileProgress,
     ]
   );
 }

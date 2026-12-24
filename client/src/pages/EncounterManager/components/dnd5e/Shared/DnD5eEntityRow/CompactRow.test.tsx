@@ -5,6 +5,7 @@ import { expect, test, vi } from "vitest";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import { entity as entityState } from "shared/domain/encounters/dnd5e/testSupport.js";
 import { DnD5eEncounterActions } from "src/pages/EncounterManager/services/dnd5e/DnD5eEncounterActions.js";
+import type { CombatTargets } from "../../../../hooks/useCombatTargets.js";
 import { DnD5eEntityRow } from "./DnD5eEntityRow.js";
 
 const bram: DnD5eEntity = {
@@ -24,7 +25,7 @@ const bram: DnD5eEntity = {
   controllerUserIds: [],
 };
 
-function mountRow(entity: DnD5eEntity, hpDisplay: "exact" | "status" | "hidden" = "exact") {
+function mountRow(entity: DnD5eEntity, targets?: CombatTargets) {
   const transmit = vi.fn(async () => {});
   const select = vi.fn();
   const pin = vi.fn();
@@ -39,10 +40,8 @@ function mountRow(entity: DnD5eEntity, hpDisplay: "exact" | "status" | "hidden" 
       onSelect={select}
       onTogglePin={pin}
       actionSource={{ kind: "unknown" }}
-      guardSelfDamage={false}
-      canMutate={hpDisplay === "exact"}
+      targets={targets}
       canAdjustHp
-      hpDisplay={hpDisplay}
     />
   );
   return { user: userEvent.setup(), transmit, select, pin };
@@ -50,20 +49,28 @@ function mountRow(entity: DnD5eEntity, hpDisplay: "exact" | "status" | "hidden" 
 
 test("keyboard inspection and pinning stay separate from HP edits", async () => {
   const displayName = "Bram of the Northern Isles and the Long Winter";
-  const { user, select, pin, transmit } = mountRow({ ...bram, displayName });
+  const begin = vi.fn();
+  const targets = { ids: [], members: [], begin, toggle: vi.fn(), draft: undefined } as unknown as CombatTargets;
+  const { user, select, pin } = mountRow({ ...bram, displayName }, targets);
   expect(screen.getByTitle(displayName)).toHaveTextContent(displayName);
   await user.tab();
   await user.keyboard("{Enter} ");
   expect(select.mock.calls).toEqual([[bram.instanceId], [bram.instanceId]]);
   select.mockClear();
-  await user.click(screen.getByLabelText("HP amount"));
-  await user.keyboard("{Enter}");
-  expect(transmit).toHaveBeenCalledWith(expect.objectContaining({ type: "damage" }));
+  await user.click(screen.getByRole("button", { name: `Deal damage to ${displayName}` }));
+  expect(begin).toHaveBeenCalledWith("damage", bram.instanceId, "", undefined);
   expect(select).not.toHaveBeenCalled();
   expect(pin).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Pin entity" }));
   expect(pin).toHaveBeenCalled();
   expect(select).not.toHaveBeenCalled();
+});
+
+test("while the GM cannot edit, damage and heal stand disabled and no amount field appears", () => {
+  mountRow(bram);
+  expect(screen.getByRole("button", { name: "Deal damage to Bram" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Heal Bram" })).toBeDisabled();
+  expect(screen.queryByRole("textbox")).toBeNull();
 });
 
 test("a dying NPC's pip changes saves without selecting the row", async () => {

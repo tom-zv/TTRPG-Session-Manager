@@ -722,6 +722,13 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (event.type === "restoreFromGrave" && entity?.inGrave && event.values.hp > entity.maxHp) {
             throw new Error(`Maximum ${entity.maxHp} HP. Change maximum HP separately.`);
         }
+        // HP typed in preparation is newer than whatever the sheet changed before it, so it lands on the sheet's HP of now.
+        const refresh = entity && (event.type === "setHp" || event.type === "setCurrentHp") &&
+            this.pcAuthority?.refreshBeforeEdit(this.state, entity);
+        if (refresh) {
+            this.applyEvent(refresh);
+            lead.push(refresh);
+        }
         const previousHp = entity?.currentHp;
         const profile = entity && this.profiles.get(entity.templateId);
         // A player only touches the death saves of a character that is making them, clearing included.

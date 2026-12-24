@@ -3,10 +3,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FiPlus } from "react-icons/fi";
 import { MdEdit } from "react-icons/md";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, type PlayerCharacterInput } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { Button } from "src/components/Button/Button.js";
 import { EmptyState } from "src/components/EmptyState/EmptyState.js";
 import { usePlayerLayoutMode } from "src/hooks/usePlayerLayoutMode.js";
-import { calcMod, formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
+import { formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import {
   useCreateMyCharacter,
   useMyCharacter,
@@ -316,7 +317,7 @@ const CharacterCard: React.FC<CharacterProps & {
             <dt>{key.toUpperCase()}</dt>
             <dd>
               {character.abilityScores[key]}
-              <span className={styles.abilityMod}> ({formatSignedNumber(calcMod(character.abilityScores[key]))})</span>
+              <span className={styles.abilityMod}> ({formatSignedNumber(scoreModifier(character.abilityScores[key]))})</span>
             </dd>
           </div>
         ))}

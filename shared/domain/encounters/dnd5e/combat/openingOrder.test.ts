@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { entity, state, withExtraTurn } from "../testSupport.js";
 import { rosterState } from "./rosterReplay.js";
 import { moveInTie, openingTurns, placeByDexterity, resetTie, tieRuns } from "./openingOrder.js";
-import { sortedInitiativeOrder } from "../initiative.js";
+import { openingSlots } from "../initiative.js";
 import { applyRosterChange } from "./roster.js";
 import { turnSlots } from "./turnSlots.js";
 import type { DnD5eEncounterState } from "../encounter.js";
@@ -25,9 +25,11 @@ const dex = (...scores: (number | null)[]) => new Map(scores.map((dexterity, i) 
 test("an entered zero precedes a negative total and a blank follows both", () => {
   const order = openingTurns(rosterState(board([null, -1, 0, 5]))).map(turn => turn.slot.memberIds[0]);
   expect(order).toEqual([3, 2, 1, 0]);
-  expect(sortedInitiativeOrder(board([null, -1, 0, 5]), true)).toEqual([3, 2, 1, 0]);
+  const started = (blanksLast?: boolean) =>
+    openingSlots(rosterState(board([null, -1, 0, 5])), blanksLast).map(slot => slot.memberIds[0]);
+  expect(started(true)).toEqual([3, 2, 1, 0]);
   // A board recorded before the rule keeps sorting a blank as a zero.
-  expect(sortedInitiativeOrder(board([null, -1, 0, 5]))).toEqual([3, 0, 2, 1]);
+  expect(started()).toEqual([3, 0, 2, 1]);
 });
 
 test("blanks and tied totals keep their stored order", () => {

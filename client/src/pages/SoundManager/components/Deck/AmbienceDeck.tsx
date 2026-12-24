@@ -1,6 +1,6 @@
 import { audioFiles } from "src/pages/SoundManager/services/audioDrag.js";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { PiCaretDownBold } from "react-icons/pi";
+import { PiSpeakerHighFill } from "react-icons/pi";
 import { Badge } from "src/components/Badge/Badge.js";
 import { DROP_ZONES } from "src/components/DropTargetContext/dropZones.js";
 import { calculateStackDropIndex } from "src/utils/gridDropUtils.js";
@@ -18,12 +18,12 @@ import { useCollectionMutations } from "../CollectionItemsDisplay/hooks/useColle
 import { useItemDragDrop } from "../CollectionItemsDisplay/hooks/useItemDragDrop.js";
 import { Equalizer } from "../Equalizer/Equalizer.js";
 import { PlayPauseButton } from "../PlayPauseButton/PlayPauseButton.js";
+import { RangeSlider } from "../RangeSlider/RangeSlider.js";
 import { AddSoundsButton } from "../SoundPicker/AddSoundsButton.js";
 import { useAddSounds, type AddSounds } from "../SoundPicker/useAddSounds.js";
 import { CollectionActions } from "./CollectionActions.js";
 import { CollectionIndex, collectionTabId } from "./CollectionIndex.js";
 import { dropPosition, isSameItem, newMembers, useItemSelection } from "./deckItems.js";
-import { DeckHeader } from "./DeckHeader.js";
 import { EmptyCollection, LoadError, LayerSkeletons, NoCollections, SceneSkeleton } from "./DeckStates.js";
 import { AmbienceLayer } from "./AmbienceLayer.js";
 import { RunningScene } from "./RunningScene.js";
@@ -36,23 +36,17 @@ import ambienceStyles from "./Ambience.module.css";
 /** Only files can be layers of an ambience scene. */
 const AMBIENCE_DROP_TYPES = [audioFiles];
 
-type AmbienceDeckProps = AmbienceScenes & {
-  onCollapse: () => void;
-};
-
-/** The ambience deck: a list of scenes beside the selected scene, its picture, play control and layers. */
-export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
+/** The expanded ambience panel: a list of scenes beside the selected scene, its picture, play control and layers. */
+export const AmbienceDeck: React.FC<AmbienceScenes> = ({
   collections,
   isLoading,
   error,
   refetch,
   selected,
   onSelect,
-  onCollapse,
 }) => {
   const idPrefix = useId();
-  const titleId = `${idPrefix}-title`;
-  const { volume, setMasterVolume, playingCollectionId, playingFileIds } = useAmbienceAudio();
+  const { playingCollectionId, playingFileIds } = useAmbienceAudio();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const { createCollection } = useCollectionMutations(-1, "ambience");
   const openCreate = () => setIsCreateOpen(true);
@@ -61,28 +55,7 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
   const { mutate: append } = useAppendToCollection("ambience");
 
   return (
-    <section className={styles.deck} data-type="ambience" aria-labelledby={titleId}>
-      <DeckHeader
-        title="Ambience"
-        titleId={titleId}
-        live={<RunningScene collections={collections} selectedId={selected?.id} onSelect={onSelect} />}
-        volume={volume}
-        onVolumeChange={setMasterVolume}
-        trailing={
-          <button
-            type="button"
-            className={styles.iconButton}
-            aria-label="Collapse ambience"
-            aria-expanded="true"
-            aria-keyshortcuts="a"
-            title="Collapse ambience (a)"
-            onClick={onCollapse}
-          >
-            <PiCaretDownBold aria-hidden="true" />
-          </button>
-        }
-      />
-
+    <>
       <div className={styles.body}>
         <CollectionIndex
           idPrefix={idPrefix}
@@ -103,6 +76,14 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
           playingId={playingCollectionId}
           acceptedDropTypes={AMBIENCE_DROP_TYPES}
           onDropItems={(collection, items) => append({ collectionId: collection.id, items })}
+          status={
+            <RunningScene
+              collections={collections}
+              selectedId={selected?.id}
+              onSelect={onSelect}
+              className={ambienceStyles.running}
+            />
+          }
           createLabel="New scene"
           onCreate={openCreate}
         />
@@ -139,7 +120,7 @@ export const AmbienceDeck: React.FC<AmbienceDeckProps> = ({
           createCollection={createCollection}
         />
       )}
-    </section>
+    </>
   );
 };
 
@@ -289,6 +270,7 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
               </div>
             </>
           )}
+          <MasterFader />
         </div>
       </div>
 
@@ -301,6 +283,27 @@ const AmbienceBody: React.FC<AmbienceBodyProps> = ({ collection, tabId, addSound
           parentCollectionType="ambience"
         />
       )}
+    </div>
+  );
+};
+
+/** The volume of all ambience, whichever scene runs: the last fader under the scene's own layers. */
+const MasterFader: React.FC = () => {
+  const { volume, setMasterVolume } = useAmbienceAudio();
+  return (
+    <div className={ambienceStyles.master} title="Volume of every scene">
+      <span className={ambienceStyles.masterName} aria-hidden="true">
+        <PiSpeakerHighFill />
+        Master
+      </span>
+      <RangeSlider
+        thumb="always"
+        className={ambienceStyles.layerVolume}
+        value={volume}
+        onChange={(event) => setMasterVolume(event.currentTarget.valueAsNumber)}
+        aria-label="Ambience master volume"
+      />
+      <span className={ambienceStyles.level} aria-hidden="true">{Math.round(volume * 100)}%</span>
     </div>
   );
 };

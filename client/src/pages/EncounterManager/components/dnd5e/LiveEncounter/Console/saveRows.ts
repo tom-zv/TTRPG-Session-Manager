@@ -5,7 +5,8 @@ import { isExtraTurn } from "shared/domain/encounters/dnd5e/combat/turnSlots.js"
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
 import type { EncounterViewer } from "shared/domain/encounters/dnd5e/view.js";
-import { calcMod, formatSignedValue } from "../../Shared/dnd5eUtils.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
+import { formatSignedValue } from "../../Shared/dnd5eUtils.js";
 import { knownSource } from "../../Shared/Effects/causes.js";
 import { memberLabel, shownEffectName } from "../../Shared/Effects/useEffectPicker.js";
 import { copyTag } from "../../Shared/turnText.js";
@@ -120,8 +121,8 @@ export function saveTexts(prompts: PendingEffect[], reader: SaveReader): Map<num
       const owner = turnOwner?.(turn.slotId);
       const own = owner?.memberIds.includes(instanceId) || turn.slotId === `actor:${instanceId}` || turn.slotId === `extra:${instanceId}`;
       const edge = save.boundary === "start" ? "Start" : "End", kind = isExtraTurn(turn.slotId) ? "extra turn" : "turn";
-      // Of a turn the viewer is not shown, that it is an extra one is not told either.
-      when = `${edge} of ${own ? kind : owner ? `${possessive(owner.name)} ${kind}` : "another turn"}`;
+      // Of a turn a player is not shown, that it is an extra one is not told either.
+      when = `${edge} of ${own ? kind : owner ? `${possessive(owner.name)} ${kind}` : `another ${viewer.isGm ? kind : "turn"}`}`;
     }
     const shown = member && modifier?.(member, prompt);
     const check = `${save.ability.toUpperCase()} ${shown ? `${shown} vs ` : ""}${save.dc === null ? "manual DC" : `DC ${save.dc}`}`;
@@ -147,7 +148,7 @@ export function saveRows(effects: EffectsState, due: PendingEffect[], members: D
   const checks = [...effects.pending, ...due.filter(p => !stored.has(p.id))].filter(p => actors.has(p.instanceId));
   const value = (member: DnD5eEntity, { save }: PendingEffect) => {
     const score = member.abilityScores?.[save.ability];
-    return exact(member) ? member.saves?.[save.ability] ?? (Number.isFinite(score) ? calcMod(score!) : undefined) : undefined;
+    return exact(member) ? member.saves?.[save.ability] ?? (Number.isFinite(score) ? scoreModifier(score!) : undefined) : undefined;
   };
   const modifier = (member: DnD5eEntity, prompt: PendingEffect) => {
     const known = value(member, prompt);

@@ -1,6 +1,7 @@
 import type { PcCatalogKind, PcCatalogReferenceInput, PcCatalogResource, PcCatalogSpellcasting, PcPactSlots } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcClass, PcClassId } from "shared/DTO/pcSheets/types.js";
 import { classCasting, poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { referenceKeys } from "./model/optionFields.js";
 import { TABLE_LEVELS } from "./model/progressionTable.js";
 
@@ -66,16 +67,6 @@ const proficiencyAt = (level: number): number => 2 + Math.floor((Math.max(level,
 
 const isProgression = (reference: Reference) => reference.relation === "progression";
 
-/**
- * The level the subclass is chosen at: the first feature marked as granting it, else the class's
- * `subclassEntryLevel`. Reads a draft's links or a stored class's (whose links carry `option`).
- */
-export function subclassLevel(references: ReadonlyArray<{ relation: string; level?: number; grantsSubclass?: boolean }>, subclassEntryLevel?: number): number | undefined {
-  const marked = references.filter(reference => reference.relation === "progression" && reference.grantsSubclass && reference.level !== undefined)
-    .map(reference => reference.level as number);
-  return marked.length > 0 ? Math.min(...marked) : subclassEntryLevel;
-}
-
 /** The casting rules this option feeds into, or none when it gives no spellcasting. */
 const castingRules = (spellcasting: PcCatalogSpellcasting | undefined): PcCatalogSpellcasting | undefined =>
   spellcasting && (spellcasting.progression !== "none" || spellcasting.preparation !== "none" || spellcasting.cantripsByLevel) ? spellcasting : undefined;
@@ -90,7 +81,7 @@ export function classTable(source: ClassTableSource, entryLevel?: number): Class
   const features = references.flatMap((reference, index) => isProgression(reference)
     ? [{ feature: { key: keys[index], optionId: reference.optionId, grantsSubclass: reference.grantsSubclass === true }, level: reference.level }]
     : []);
-  const subclassAt = kind === "subclass" ? entryLevel : subclassLevel(references, source.subclassEntryLevel);
+  const subclassAt = kind === "subclass" ? entryLevel : pcSubclassLevel(references, source.subclassEntryLevel);
   const rules = castingRules(source.spellcasting);
   const resources = source.resources ?? [];
   const rows = Array.from({ length: TABLE_LEVELS }, (_, index): ClassTableRow => {

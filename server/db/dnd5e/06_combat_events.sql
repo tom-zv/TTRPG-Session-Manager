@@ -1,5 +1,6 @@
 -- Combat log of a DnD5e encounter: one row per HP or survival change recorded while combat runs.
 -- Names and roles are copied at record time so the log reads the same after an entity is deleted.
+-- A name may be as long as a public or group name (PC_LIMITS.label).
 -- Side and group are those at the event, NULL when a row predates them. A PC the board calls an enemy only
 -- by default has no side either, and a correction leaves out a role or side that no record tells. A group is
 -- {id, name, publicName, templateId, memberIds, pooled}. Later regrouping never rewrites it.
@@ -24,14 +25,14 @@ CREATE TABLE IF NOT EXISTS dnd5e.combat_events (
     ) NOT NULL,
     target_instance_id INT NOT NULL,
     target_entity_id INT NULL,
-    target_name VARCHAR(255) NOT NULL,
+    target_name VARCHAR(512) NOT NULL,
     target_role ENUM('pc', 'npc', 'creature') NOT NULL,
     target_side ENUM('party', 'ally', 'neutral', 'enemy') NULL,
     target_group JSON NULL,
     source_kind ENUM('combatant', 'group', 'environment', 'unknown') NOT NULL DEFAULT 'unknown',
     source_instance_id INT NULL,
     source_entity_id INT NULL,
-    source_name VARCHAR(255) NULL,
+    source_name VARCHAR(512) NULL,
     source_role ENUM('pc', 'npc', 'creature') NULL,
     source_side ENUM('party', 'ally', 'neutral', 'enemy') NULL,
     source_group JSON NULL,

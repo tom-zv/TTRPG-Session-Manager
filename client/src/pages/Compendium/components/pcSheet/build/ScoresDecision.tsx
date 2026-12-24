@@ -2,9 +2,10 @@ import { useId } from "react";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_POINT_BUY_BUDGET, PC_POINT_BUY_MAX, PC_POINT_BUY_MIN, PC_STANDARD_ARRAY, pointBuyCost } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
 import {
-  arrayChoices, assignScore, MANUAL_SCORE, pointBuyLeft, scoreModifier, switchMethod, type ScoreMethod, type Scores, type ScoresDraft,
+  arrayChoices, assignScore, MANUAL_SCORE, pointBuyLeft, switchMethod, type ScoreMethod, type Scores, type ScoresDraft,
 } from "./scores.js";
 import styles from "./OriginStop.module.css";
 

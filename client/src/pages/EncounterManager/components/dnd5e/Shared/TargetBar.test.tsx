@@ -449,7 +449,7 @@ test("End closes live actions and keeps inspection, statistics and explicit rese
   expect(screen.queryByText("Read-only")).toBeNull();
   expect(screen.queryByText("Final roster")).toBeNull();
   await user.keyboard("dhea");
-  for (const label of [/Temporary HP/, /HP amount/, /More actions for/, /Target amount/]) {
+  for (const label of [/Temporary HP/, /More actions for/, /Target amount/]) {
     expect(screen.queryAllByLabelText(label)).toHaveLength(0);
   }
   await user.click(screen.getByTitle("Lookout 7"));

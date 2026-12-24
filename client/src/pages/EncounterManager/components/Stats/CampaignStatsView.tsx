@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { encounterPaths } from "src/app/campaignSelection.js";
 import { useCampaignStats } from "../../api/dnd5e/stats/hooks/useCampaignStats.js";
+import { formatEndDate } from "../shared/endDate.js";
 import { CombatStatsSummary, labelFor } from "./CombatStatsSummary.js";
 import { EncounterStatsModal, type Trace } from "./EncounterStatsModal.js";
 import type { CampaignCombatStats } from "shared/DTO/combatStats.js";
@@ -10,7 +11,7 @@ import styles from "./CampaignStatsView.module.css";
 type Fight = CampaignCombatStats["encounterTimeline"][number];
 
 function when(fight: Fight) {
-  return fight.phase === "running" ? "Running" : fight.endedAt ? new Date(fight.endedAt).toLocaleDateString() : "Ended";
+  return fight.phase === "running" ? "Running" : formatEndDate(fight.endedAt) ?? "Ended";
 }
 
 export function CampaignStatsView({ campaignId, isGm }: { campaignId: number; isGm: boolean }) {

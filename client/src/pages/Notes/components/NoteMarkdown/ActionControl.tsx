@@ -101,6 +101,7 @@ interface ActionButtonProps {
 const ActionButton: FC<ActionButtonProps> = ({ action, form, children, onDragStart, onDragEnd }) => {
   const { pending, run } = useRunState();
   const [failures, setFailures] = useState("");
+  const [notices, setNotices] = useState("");
   const [justRan, setJustRan] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -110,11 +111,13 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children, onDragSta
 
   const handleClick = async () => {
     setFailures("");
+    setNotices("");
     setJustRan(false);
     const outcomes = await run(action);
     if (!outcomes) return;
     const errors = outcomes.flatMap(outcome => (outcome.ok ? [] : [outcome.message])).join("; ");
     setFailures(errors);
+    setNotices(outcomes.flatMap(outcome => (outcome.ok && outcome.notice ? [outcome.notice] : [])).join("; "));
     if (!errors) {
       setJustRan(true);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -165,8 +168,12 @@ const ActionButton: FC<ActionButtonProps> = ({ action, form, children, onDragSta
           </>
         )}
       </CueElement>
-      {failures && " "}
-      <span role="status" className={styles.actionStatus}>{failures}</span>
+      {(failures || notices) && " "}
+      <span role="status" className={styles.actionStatus}>
+        {failures}
+        {failures && notices && "; "}
+        {notices && <span className={styles.actionNotice}>{notices}</span>}
+      </span>
     </>
   );
 };

@@ -45,17 +45,6 @@ const EMPTY_ROW: PcSheetRow = {
   build: null, play: null, spentAt: {}, buildRevision: 0, playRevision: 0, carryRevision: 0, binding: null, authorityInitializedAt: null,
 };
 
-/** Structural equality of JSON documents, ignoring key order (MySQL JSON columns reorder keys). */
-export function samePcJson(a: unknown, b: unknown): boolean {
-  const canonical = (value: unknown): unknown => Array.isArray(value)
-    ? value.map(canonical)
-    : value !== null && typeof value === "object"
-      ? Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
-        .map(([key, entry]) => [key, canonical(entry)]))
-      : value;
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-}
-
 function readJsonColumn<T>(value: unknown): T | null {
   if (value === null || value === undefined) return null;
   return (typeof value === "string" ? JSON.parse(value) : value) as T;

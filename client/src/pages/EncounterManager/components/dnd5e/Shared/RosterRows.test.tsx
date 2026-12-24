@@ -41,14 +41,14 @@ const guards = (n: number) => Array.from({ length: n }, (_, i) => member(i + 1))
 
 test("one-template groups show rows through four members and tiles from five, and a mixed group stays rows", () => {
   const four = list(guards(4), {}, [1, 2, 3, 4]);
-  expect(screen.getAllByLabelText("HP amount")).toHaveLength(4);
+  expect(screen.getAllByRole("button", { name: /^Deal damage to / })).toHaveLength(4);
   expect(screen.queryByLabelText(/^Copy /)).toBeNull();
   four.unmount();
   const five = list(guards(5), {}, [1, 2, 3, 4, 5]);
   expect(screen.getAllByLabelText(/^Copy \d+ · /)).toHaveLength(5);
   five.unmount();
   list([...guards(4), member(5, {}, 2)], {}, [1, 2, 3, 4, 5]);
-  expect(screen.getAllByLabelText("HP amount")).toHaveLength(5);
+  expect(screen.getAllByRole("button", { name: /^Deal damage to / })).toHaveLength(5);
 });
 
 test("a range across a folded group skips the hidden members and folding keeps the selected count", async () => {
@@ -77,17 +77,18 @@ test("the current turn, inspection and selection show together on one row", () =
 
 test("Down and Dead offer the Grave in its reserved space, Dying keeps its saves and the damage press stays put", async () => {
   const dying = member(3, { role: "pc", currentHp: 0, settings: { combat: { deathSaves: true } } } as Partial<DnD5eEntity>);
-  const { user, transmit, bury } = list([member(1), member(2, { currentHp: 0 }), dying]);
+  const begin = vi.fn();
+  const targets = { ids: [], selected: [], members: [], allows: () => true, toggle: vi.fn(), begin, draft: undefined } as unknown as CombatTargets;
+  const { user, bury } = list([member(1), member(2, { currentHp: 0 }), dying], { targets });
   expect(document.querySelectorAll("[data-grave-slot]")).toHaveLength(3);
   expect(screen.getAllByRole("button", { name: /to the grave$/ })).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Move Guard 2 to the grave" })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: /set successes to/i }).length).toBeGreaterThan(0);
   const damage = screen.getAllByRole("button", { name: /^Deal damage to/ });
   const label = damage[0].getAttribute("aria-label");
-  await user.type(screen.getAllByLabelText("HP amount")[0], "10");
   await user.click(damage[0]);
   expect(screen.getAllByRole("button", { name: /^Deal damage to/ })[0].getAttribute("aria-label")).toBe(label);
-  expect(transmit).toHaveBeenCalledWith(expect.objectContaining({ type: "damage" }));
+  expect(begin).toHaveBeenCalledWith("damage", expect.any(Number), "", undefined);
   await user.click(screen.getByRole("button", { name: "Move Guard 2 to the grave" }));
   expect(bury.mock.calls).toEqual([[2]]);
 });

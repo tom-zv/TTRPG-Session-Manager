@@ -173,6 +173,22 @@ function shape({ build, entity }: State) {
 
 // ─── A subclass ───────────────────────────────────────────────────────────────
 
+test.each([
+  { marked: 2, entry: 3, stays: 2, leaves: 1 },
+  { marked: 3, entry: 2, stays: 3, leaves: 2 },
+])("a subclass goes below the level $marked its class marks, not the entry level $entry it names", ({ marked, entry, stays, leaves }) => {
+  const oath = feature(215, "Runic Oath", marked);
+  const oathbound = { ...runeguard, metadata: { ...runeguard.metadata, subclassEntryLevel: entry },
+    references: [...runeguard.references, { ...gains(marked, oath), grantsSubclass: true }] };
+  const catalog = new Map([...CATALOG, [oath.id, oath], [oathbound.id, oathbound]]);
+  const at = (level: number): State => ({
+    build: withClasses([{ id: RG, origin: pcBuildOrigin(oathbound), subclass: pcBuildOrigin(stonebound), level, hitDie: 8 }]), entity: ENTITY, play: initialPcPlayState(),
+  });
+  const subclassAfterUndo = (level: number) => plan(at(level), { kind: "removeLevels", fromLevel: level }, catalog).build.classes[0].subclass?.name;
+  expect(subclassAfterUndo(stays + 1)).toBe("Stonebound");
+  expect(subclassAfterUndo(leaves + 1)).toBeUndefined();
+});
+
 describe("replacing a subclass", () => {
   test("changing Champion removes its nested grants and undoing Battle Master takes the saved maneuvers with it", () => {
     const classId = "fighter" as PcClassId;

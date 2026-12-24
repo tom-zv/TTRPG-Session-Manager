@@ -4,13 +4,14 @@ import type { PcFeature, PcManualPoolId, PcTiming } from "shared/DTO/pcSheets/ty
 import { importedAsWords } from "shared/domain/dnd5e/richText.js";
 import { pcIsAcquiredText, pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { Button } from "src/components/Button/Button.js";
 import Dialog from "src/components/Dialog/Dialog.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { FEATURE_CATEGORY_LABELS, splitRunIn } from "../play/FeaturePreview.js";
 import {
-  configFromPool, isRedactedCatalogFeature, namesUnavailableLink, OPTIONAL_TIMING_OPTIONS, replaceFeature, sameJson, useBuildSave,
+  configFromPool, isRedactedCatalogFeature, namesUnavailableLink, OPTIONAL_TIMING_OPTIONS, replaceFeature, useBuildSave,
   type BuildSave, type ResourceConfig,
 } from "./buildChanges.js";
 import { usePickRefusal } from "./useAcquirePreview.js";

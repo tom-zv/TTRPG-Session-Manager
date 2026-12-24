@@ -1,8 +1,9 @@
 import { replayRosterChange } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { OpeningHpReview } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { CampaignDTO, CampaignPartyMemberDTO } from "shared/DTO/campaigns/types.js";
 import type { DnD5eEncounterState, DnD5eEncounterSummary } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
@@ -94,6 +95,34 @@ afterEach(() => resetFakeSockets());
 
 const encounterPage = () => within(document.getElementById("encounter-manager-page")!);
 const addPartyButton = () => encounterPage().getByRole("button", { name: "+ Add party" });
+
+test("a rename saved without an answer shows in the title over the name of the rename before it", async () => {
+  const user = userEvent.setup();
+  let name = ambush.name;
+  let sent = 0;
+  server.use(
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [{ ...ambush, name }] })),
+    http.get("/api/dnd5e/encounters/:id/details", () => json({ encounterDetails: { ...ambush, name } })),
+    http.put(`/api/dnd5e/encounters/${ambush.id}`, async ({ request }) => {
+      name = ((await request.json()) as { data: { name: string } }).data.name;
+      return ++sent === 1 ? json({}) : HttpResponse.error();
+    }),
+  );
+  renderWithProviders(<AppRoutes />, { route: `/encounter-manager/${ashes.id}/${ambush.id}`, user: gm, sessionToken: "gm-token" });
+  const title = (text: string) => encounterPage().findByRole("heading", { level: 1, name: text });
+  const rename = async (text: string) => {
+    await user.click(await encounterPage().findByRole("button", { name: "Rename" }));
+    const field = encounterPage().getByRole("textbox", { name: "Encounter name" });
+    await user.clear(field);
+    await user.type(field, `${text}{Enter}`);
+  };
+  await waitFor(() => expect(encounterPage().getByRole("button", { name: "Rename" })).toBeEnabled());
+  await rename("Ford at dawn");
+  expect(await title("Ford at dawn")).toBeInTheDocument();
+  await rename("Ford at dusk");
+  expect(await encounterPage().findByText(/No answer\. The new name may have been saved/)).toBeInTheDocument();
+  expect(await title("Ford at dusk")).toBeInTheDocument();
+});
 
 describe("Add party in GM prep", () => {
   test("sends one party request while waiting and applies the returned additions", async () => {
@@ -466,6 +495,14 @@ describe("opening initiative", () => {
     .map(item => within(item).getByText(/^[A-Z]/, { ignore: "small, span:has(+ button)" }).firstChild?.textContent);
   const commands = () => requests().flatMap(request => request.requestedEvents.map(event => (event.values as { command?: unknown }).command));
 
+  test("Open initiative puts the keyboard in the first initiative field", async () => {
+    const user = userEvent.setup();
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: board() }));
+    renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+    await user.click(await screen.findByRole("button", { name: "Open initiative" }));
+    await waitFor(() => expect(screen.getAllByLabelText(/^Initiative for /, { selector: "input" })[0]).toHaveFocus());
+  });
+
   test("a tied total takes the place the server gave it, and a deliberate reversal survives later scores and Use DEX resets it", async () => {
     const user = userEvent.setup();
     server.use(http.get("/api/dnd5e/encounters/prep", () => json({ campaignId: ashes.id, templates:
@@ -829,7 +866,7 @@ describe("opening initiative", () => {
 describe("Starting HP and Start", () => {
   const socket = () => fakeSocket("/encounter");
   const vitals = (currentHp: number, carryRevision: number, maxHp = 33) => ({ carryRevision, currentHp, maxHp, tempHp: 0, source: null });
-  let review: { version: number; party: { instanceId: number; reviewed: ReturnType<typeof vitals> }[]; unavailable: number[] };
+  let review: OpeningHpReview;
   let reads: number;
   const scored = () => {
     const state = prep();
@@ -845,7 +882,7 @@ describe("Starting HP and Start", () => {
   const startRequests = () => requests().filter(request => request.requestedEvents[0].type === "startCombat");
   beforeEach(() => {
     reads = 0;
-    review = { version: 3, unavailable: [], party: [{ instanceId: 0, reviewed: vitals(7, 4) }, { instanceId: 1, reviewed: vitals(20, 9, 28) }] };
+    review = { version: 3, unavailable: [], others: [], party: [{ instanceId: 0, reviewed: vitals(7, 4) }, { instanceId: 1, reviewed: vitals(20, 9, 28) }] };
     socket().autoAck("encounter:join", () => ({ success: true, encounterState: scored() }));
     server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => { reads++; return json(structuredClone(review)); }));
   });
@@ -864,13 +901,49 @@ describe("Starting HP and Start", () => {
     );
     const user = await open();
     expect(await screen.findByText(/Players see Blackwater Ford. Start round 1 switches them to Ambush at the ford/)).toBeInTheDocument();
-    expect(reads).toBe(0);
+    // The roster behind it reads once for the HP it shows.
+    await waitFor(() => expect(reads).toBe(1));
     await user.click(screen.getByRole("button", { name: "Starting HP" }));
     await screen.findByRole("button", { name: "Set all to full HP" });
     await user.click(screen.getByRole("button", { name: "Starting HP" }));
     await user.click(screen.getByRole("button", { name: "Starting HP" }));
-    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(reads).toBe(3));
     expect(requests()).toEqual([]);
+  });
+
+  test("the roster shows the HP Start would use once a sheet changed, and HP the GM types after that", async () => {
+    const state = scored();
+    state.entityStates.forEach((member, index) => { if (index < 2) member.pcCarryRevision = [4, 9][index]; });
+    // Cora fights on the enemy side, so Starting HP offers her no choice. Start seeds her all the same.
+    state.entityStates[1].affiliation = "enemy";
+    socket().autoAck("encounter:join", () => ({ success: true, encounterState: state }));
+    const cora = { instanceId: 1, reviewed: vitals(20, 9, 28) };
+    review = { ...review, party: [review.party[0]], others: [cora] };
+    renderWithProviders(<AppRoutes />, { route: "/encounter-manager/11/301", user: gm, sessionToken: "gm-token" });
+    const hp = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name} · Edit starting HP`) });
+    expect(await hp("Bram")).toHaveTextContent("7 / 33");
+    await waitFor(() => expect(reads).toBe(1));
+
+    review = { ...review, party: [{ instanceId: 0, reviewed: { ...vitals(41, 4, 41), source: { encounterId: 222, instanceId: 3 } } }], others: [{ ...cora, reviewed: vitals(12, 10, 28) }] };
+    act(() => socket().serverEmit("encounter:templateUpdated", { templateId: bram.templateId }));
+    await waitFor(async () => expect(await hp("Bram")).toHaveTextContent("41 / 41"));
+    expect(await hp("Cora")).toHaveTextContent("12 / 28");
+
+    // The server puts the HP from the fight that holds Bram under what the GM typed. It shows before any read answers.
+    const release = hold();
+    await act(async () => socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: "op-4", version: 4,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [
+        { type: "seedPcVitals", values: { targetId: 0, carryRevision: 4, vitals: { currentHp: 41, maxHp: 41, tempHp: 0, conditions: [] },
+          hpTypedOver: { currentHp: 41, maxHp: 41, tempHp: 0 } } },
+        { type: "setCurrentHp", values: { targetId: 0, hp: 9 } },
+      ] }));
+    expect(await hp("Bram")).toHaveTextContent("9 / 41");
+    expect(await hp("Cora")).toHaveTextContent("12 / 28");
+
+    // A read that fails leaves the numbers on the board.
+    server.use(http.get("/api/dnd5e/encounters/301/opening-hp", () => apiError(500, "Down")));
+    release();
+    expect(await hp("Bram")).toHaveTextContent("9 / 41");
   });
 
   test("a refused Start keeps the choices, a changed sheet resets only its PC, and the retry sends the reviewed vitals", async () => {
@@ -924,6 +997,37 @@ describe("Starting HP and Start", () => {
     expect(screen.getByRole("button", { name: "Start round 1" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Start round 1" }));
     await waitFor(() => expect(startRequests()).toHaveLength(2));
+  });
+
+  describe("the keyboard after Start", () => {
+    beforeEach(() => server.use(
+      http.get("/api/dnd5e/encounters/301/history", () => json({
+        encounterId: ambush.id, version: 4, phase: "running", runId: "fight", entries: [], nextCursor: null,
+      })),
+      // A turn can be passed only once its combatants' controllers are known.
+      http.post("/api/dnd5e/entities/batch", () => json({ entities: TEMPLATES.map(row => ({ ...row, controllerRevision: 1 })) })),
+    ));
+    const started = () => socket().serverEmit("encounter:operation", { encounterId: ambush.id, operationId: "op-start", version: 4,
+      createdAt: "2026-11-29T00:00:00.000Z", appliedEvents: [{ type: "startCombat", values: {} }] });
+
+    test("goes to Next Turn", async () => {
+      const user = await open();
+      await user.click(screen.getByRole("button", { name: "Start round 1" }));
+      await waitFor(() => expect(startRequests()).toHaveLength(1));
+      await act(async () => {
+        started();
+        socket().ack("encounter:request", { success: true });
+      });
+      await waitFor(() => expect(screen.getByRole("button", { name: /Next Turn/ })).toHaveFocus());
+    });
+
+    test("stays where it is when another tab started, so no key there passes the first turn", async () => {
+      const user = await open();
+      await user.click(document.body);
+      await act(async () => started());
+      await waitFor(() => expect(screen.getByRole("button", { name: /Next Turn/ })).toBeEnabled());
+      expect(document.body).toHaveFocus();
+    });
   });
 
   /** Holds the next reads of the opening HP until `release` is called. */
@@ -999,7 +1103,7 @@ describe("Starting HP and Start", () => {
     board.initiativeOrder = [0, 1, 2, 3];
     board.nextInstanceId = 4;
     socket().autoAck("encounter:join", () => ({ success: true, encounterState: board }));
-    review = { version: 3, unavailable: [], party: rows(0) };
+    review = { version: 3, unavailable: [], others: [], party: rows(0) };
     const user = await open();
     await user.click(screen.getByRole("button", { name: "Starting HP" }));
     await screen.findByRole("button", { name: "Full HP for Bram" });

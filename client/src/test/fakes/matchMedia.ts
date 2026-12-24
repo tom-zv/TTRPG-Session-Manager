@@ -98,9 +98,10 @@ class NoopResizeObserver implements ResizeObserver {
 
 /**
  * Layout APIs jsdom lacks and resizable panes or scrolling lists call: `ResizeObserver` (never fires)
- * and `Element.scrollIntoView` (does nothing). Call with `installMatchMedia` for responsive layouts.
+ * and `Element.scrollIntoView` (does nothing), and `Element.animate` (an animation that never runs). Call with `installMatchMedia` for responsive layouts.
  */
 export function installLayoutApis() {
   globalThis.ResizeObserver ??= NoopResizeObserver;
   Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.animate ??= () => ({ currentTime: 0, pause() {}, cancel() {} }) as unknown as Animation;
 }

@@ -1,4 +1,5 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { PC_LIMITS } from "../pcSheet.js";
 import { applyRosterChange } from "./roster.js";
 import type { ResolvedRosterChange, RosterRequest } from "./rosterRequest.js";
@@ -19,8 +20,6 @@ export interface SharedScore {
   choices?: number[];
   reason?: "pcBlank" | "pcKept";
 }
-
-export const abilityModifier = (score: number) => Math.floor((score - 10) / 2);
 
 type Grouped = { roster: { groups: readonly TurnGroup[] } };
 const groupOf = (state: Grouped, id: number) => state.roster.groups.find(group => group.memberIds.includes(id));
@@ -235,7 +234,7 @@ export function modifierOptions(state: Members<{ instanceId: number; templateId:
   for (const { templateId, instanceId } of members) {
     const fact = facts.get(templateId);
     if (!fact || fact.dexterity === null || options.has(templateId)) continue;
-    options.set(templateId, { templateId, name: fact.name, from: fact.source, modifier: abilityModifier(fact.dexterity), rollerId: instanceId });
+    options.set(templateId, { templateId, name: fact.name, from: fact.source, modifier: scoreModifier(fact.dexterity), rollerId: instanceId });
   }
   const all = [...options.values()];
   return all.map(({ from, ...option }) =>

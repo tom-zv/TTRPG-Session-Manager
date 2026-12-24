@@ -1,5 +1,5 @@
 import type { EncounterPrepTemplate } from "shared/DTO/encounterPrep.js";
-import { abilityModifier } from "./rosterSharing.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import type { RosterState } from "./rosterTypes.js";
 
 type RollDie = (sides: number) => number;
@@ -58,5 +58,5 @@ export function rollNpcInitiative(
   rollDie: RollDie,
 ): number | null {
   if (!template || template.role === "pc" || template.dexterity === null) return null;
-  return die(20, rollDie) + abilityModifier(template.dexterity);
+  return die(20, rollDie) + scoreModifier(template.dexterity);
 }

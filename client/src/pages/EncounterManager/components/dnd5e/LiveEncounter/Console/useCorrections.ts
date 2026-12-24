@@ -227,10 +227,15 @@ export function useCorrections({ scope, version, writable, busy, confirm, unansw
   const undone = subject !== undefined && about && !about.entry.isEffective && about.version === version ? about.entry : undefined;
   // Beside "3 actions", a Redo of the first one alone would promise too much.
   const redo = undone && (line?.status === "note" || line && together(line.preview, undone)) ? undone : undefined;
+  // Only the read of one action knows that the server can never correct it, such as when a template it needs is gone.
+  const gone = about && about.version === version && about.entry.correction?.ok === false
+    && about.entry.correction.reason === "unavailable" ? about.entry.operationId : undefined;
   return {
     line, ready, sending, running, review, press, send,
     /** The action the line is about, while it can be restored. */
     redo: redo?.correction?.ok ? redo : undefined,
+    /** The action the line is about, when no press of it can be accepted. */
+    gone,
     /** It is known whether the line has a Redo, and nothing is on its way that changes it. */
     settled: !busy && !running && (subject === undefined || about?.version === version || read.isError && !read.isFetching) && !(redo?.correction?.ok && confirm),
     closeReview: () => { if (!sending) setReview(undefined); },

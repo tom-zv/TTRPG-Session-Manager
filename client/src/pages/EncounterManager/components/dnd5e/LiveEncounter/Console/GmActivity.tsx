@@ -113,8 +113,8 @@ function Row({ entry, expanded, toggle, found, ...props }: Props & { entry: Hist
 }
 
 function Options({ entry, scope, corrections, entries, find, press, noRoom }: Omit<Props, "found"> & { entry: HistoryEntry }) {
-  const { correction } = entry;
-  const { ready } = corrections;
+  const { ready, gone } = corrections;
+  const correction: HistoryEntry["correction"] = entry.operationId === gone ? { ok: false, reason: "unavailable" } : entry.correction;
   const results = hpResults(entry);
   const refused = correction && !correction.ok ? correction : undefined;
   // A rewind keeps a counter that changed since. Of one action alone it would be the undo that was just refused.

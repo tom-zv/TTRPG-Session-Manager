@@ -103,6 +103,14 @@ test("a granted spell the player's record leaves out is no open decision, and on
 });
 
 describe("open decisions and the stop each belongs to", () => {
+  test("a feature marked as granting the subclass opens it at that feature's level, whatever entry level the class names", () => {
+    const marked = { ...runeguardWithChoices, references: runeguardWithChoices.references.map(reference =>
+      reference.option.id === RUNE_IDS.runeWard ? { ...reference, level: 2, grantsSubclass: true } : reference) };
+    const stops = (level: number) => openDecisions({ ...build, classes: [{ ...build.classes[0], level }], levels: records([1, 2, 3].slice(0, level)) },
+      runeguardTamsin.entity, catalogOf([marked, runeSight, runeWard, runicSurge])).decisions.filter(decision => decision.kind === "subclass").map(decision => decision.stop);
+    expect([stops(1), stops(2), stops(3)]).toEqual([[], ["level:2"], ["level:2"]]);
+  });
+
   test("with records, a skipped level-1 skill choice is open on Level 1 and a skipped subclass on Level 3", () => {
     const found = open({ ...build, levels: records([1, 2, 3]) });
     expect(found.loading).toBe(false);

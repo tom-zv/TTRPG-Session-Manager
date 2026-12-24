@@ -8,8 +8,8 @@ import type {
 } from "shared/DTO/combatStats.js";
 import type { SystemType } from "shared/domain/encounters/coreEncounter.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
-import { aggregateCombatEvents, computeAttributionSummary, creditOf, sumBySide } from "shared/domain/encounters/dnd5e/combatEvents.js";
-import { creditAt, type CreditBoard, uncredited } from "shared/domain/encounters/dnd5e/combat/credit.js";
+import { aggregateCombatEvents, computeAttributionSummary, countFightsStoodIn, creditOf, pcRowsAtEnd, sumBySide } from "shared/domain/encounters/dnd5e/combatEvents.js";
+import { creditAt, type CreditBoard, explicitName, uncredited } from "shared/domain/encounters/dnd5e/combat/credit.js";
 import { hasPublicName } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { HttpError, NotFoundError, ValidationError } from "src/api/HttpErrors.js";
@@ -86,6 +86,15 @@ async function forPlayer(state: DnD5eEncounterState, events: readonly CombatEven
   const namedAsCreature = new Set([...known.members.values()]
     .filter((member) => known.identity(member.instanceId) && !hasPublicName(member)).map((member) => member.instanceId));
   return {
+    /** The name players know someone by, without the number of an automatic one. */
+    unnumbered(instanceId: number) {
+      const member = known.members.get(instanceId);
+      const name = known.identity(instanceId)?.name;
+      const template = member && profiles.get(member.templateId)?.name;
+      // Without a saved name, or under the plain template name, it was never numbered.
+      if (member?.displayName === undefined || name === template || explicitName(member, template) !== undefined) return name;
+      return name?.replace(/ \d+$/, "");
+    },
     events: eventsForPlayer(events, known.outOfSight, known.identity, { evidence, namedAsCreature }),
     ...(legacy && { recordedPcs: state.entityStates.map((row) => row.instanceId)
       .filter((id) => !known.outOfSight.has(id) && known.roleThen(id) === "pc") }),
@@ -95,12 +104,16 @@ async function forPlayer(state: DnD5eEncounterState, events: readonly CombatEven
 /** The same across encounters, keeping their order. Pass the voided events too: only the rest are returned. */
 async function allForPlayer(recorded: readonly CombatEventRecord[], db: SqlExecutor) {
   const permitted: CombatEventRecord[] = [];
+  const names = new Map<number, (instanceId: number) => string | undefined>();
   for (const [encounterId, own] of byEncounter(recorded)) {
     const effective = own.filter((event) => !event.isVoided);
     const state = effective.length ? await dnd5eEncounterSnapshotsModel.getSnapshot(encounterId, db) : null;
-    if (state) permitted.push(...(await forPlayer(state, effective, db, own)).events);
+    if (!state) continue;
+    const { events, unnumbered } = await forPlayer(state, effective, db, own);
+    permitted.push(...events);
+    names.set(encounterId, unnumbered);
   }
-  return permitted;
+  return { events: permitted, unnumbered: (encounterId: number, instanceId: number) => names.get(encounterId)?.(instanceId) };
 }
 
 /**
@@ -119,7 +132,7 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
 
     const recorded = (await combatEventsModel.listByEncounterId(encounterId, { includeVoided: true }))
       .map(toCombatEventRecord);
-    const { events, ...evidence } = user.is_gm ? { events: recorded }
+    const { events, recordedPcs } = user.is_gm ? { events: recorded, recordedPcs: undefined }
       : await forPlayer(snapshot, recorded.filter((event) => !event.isVoided), dnd5ePool, recorded);
     const combatants = aggregateCombatEvents(events, "encounter");
 
@@ -134,7 +147,7 @@ async function getEncounterStats(user: StatsUser, system: SystemType, encounterI
       combatants,
       attribution: computeAttributionSummary(events),
       events,
-      ...evidence,
+      ...(recordedPcs && { recordedPcs }),
     };
   });
 }
@@ -239,19 +252,24 @@ async function getCampaignStats(
   const campaign = await campaignModel.getCampaignById(campaignId);
   if (!campaign) throw new NotFoundError("Campaign not found");
 
-  const { encounters, events, completions } = await combatEventsModel.withConsistentRead(async (executor) => {
+  const { encounters, events, unnumbered, completions, pcsAtEnd } = await combatEventsModel.withConsistentRead(async (executor) => {
     const encounters = await combatEventsModel.listCampaignStatsEncounters(campaignId, { includeRunning }, executor);
     const recorded = (await combatEventsModel.listByCampaignId(campaignId, { includeRunning, includeVoided: !user.is_gm }, executor)).map(toCombatEventRecord);
     const runs = await actionModel.listCompletions(encounters.map(row => row.encounter_id), executor);
     const completions = new Map(runs.map(run => [run.encounterId, run]));
-    return { encounters, completions, events: user.is_gm ? recorded : await allForPlayer(recorded, executor) };
+    const boards = await dnd5eEncounterSnapshotsModel.listFinalBoards(encounters.map(row => row.encounter_id), executor);
+    const pcsAtEnd = new Map(boards.map(board => [board.encounterId, pcRowsAtEnd(board)]));
+    return { encounters, completions, pcsAtEnd, ...(user.is_gm ? { events: recorded, unnumbered: undefined } : await allForPlayer(recorded, executor)) };
   });
   await campaignService.assertCampaignAccess(user, campaignId);
-  const combatants = aggregateCombatEvents(events, "campaign");
+  const combatants = aggregateCombatEvents(events, "campaign", unnumbered);
+  const eventsByEncounter = byEncounter(events);
+  const fights = new Map(encounters.map(({ encounter_id: id }) => [id, {
+    combatants: aggregateCombatEvents(eventsByEncounter.get(id) ?? [], "campaign", unnumbered), pcsAtEnd: pcsAtEnd.get(id) ?? [],
+  }]));
+  countFightsStoodIn(combatants, [...fights.values()]);
   const enemies = combatants.filter((row) => row.side === "enemy");
   const enemyTotals = sumBySide(enemies).enemy;
-
-  const eventsByEncounter = byEncounter(events);
 
   return {
     campaignId,
@@ -272,7 +290,7 @@ async function getCampaignStats(
     },
     encounterTimeline: encounters.map((encounter) => {
       const run = completions.get(encounter.encounter_id);
-      const fight = aggregateCombatEvents(eventsByEncounter.get(encounter.encounter_id) ?? [], "campaign");
+      const fight = fights.get(encounter.encounter_id)?.combatants ?? [];
       const partyTotals = sumBySide(fight).party;
       return {
         encounterId: encounter.encounter_id,

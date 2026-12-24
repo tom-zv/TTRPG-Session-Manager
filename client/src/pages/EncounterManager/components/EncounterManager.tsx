@@ -104,6 +104,7 @@ function useRefreshOnReturn(isShown: boolean, campaignId: number, encounterId: n
     refresh({ queryKey: LIBRARY_KEYS.all });
     refresh({ queryKey: PREP_KEYS.campaign(userId, campaignId) });
     refresh({ queryKey: CAMPAIGN_KEYS.party(userId, campaignId) });
+    refresh({ queryKey: ENCOUNTER_KEYS.openingHp() });
     refresh({ predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) });
     if (encounterId !== null) refresh({ queryKey: ENCOUNTER_KEYS.stats(encounterId) });
   }, [visit, campaignId, encounterId, queryClient, userId]);

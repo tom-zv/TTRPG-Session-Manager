@@ -5,6 +5,8 @@ import { useState } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { PreparedAction } from "shared/domain/notes/obsidian.js";
 import { useSelectedCampaign } from "src/app/contexts/CampaignSelectionContext.js";
+import { getActiveQueryClient } from "src/QueryProvider.js";
+import { collectionKeys } from "src/pages/SoundManager/api/collections/useCollectionQueries.js";
 import * as audio from "src/pages/SoundManager/services/AudioService/index.js";
 import type { CommandResult } from "src/pages/SoundManager/services/AudioService/index.js";
 import { json } from "src/test/msw/handlers.js";
@@ -196,6 +198,31 @@ test("A successful run after a failed one clears the message.", async () => {
 
   expect(audio.ensurePlaylistPlaying).toHaveBeenCalledTimes(2);
   expect(messageAfter(button)).toBe("");
+});
+
+test("A cue that starts an ambience whose layers are all off says so, and one that names its sounds does not.", async () => {
+  const user = userEvent.setup();
+  const layer = (id: number, active: boolean) => ({ type: "file", id, name: `Layer ${id}`, active });
+  // The command leaves the collection it read in the cache.
+  const read = (...items: object[]) => vi.mocked(audio.ensureAmbiencePlaying).mockImplementation(async id => {
+    getActiveQueryClient().setQueryData(collectionKeys.collection("ambience", id), { type: "collection", id, name: "Storm", items });
+    return ok;
+  });
+  read(layer(1, false), layer(2, false));
+  renderNote("%%ttrpg Storm :: ambience:5%% %%ttrpg Rain only :: ambience:5@1%%");
+  const button = screen.getByRole("button", { name: "Storm" });
+
+  await user.click(button);
+  await waitFor(() => expect(messageAfter(button)).toBe("Storm is on, but every layer is off"));
+  const mix = screen.getByRole("button", { name: "Rain only" });
+  await user.click(mix);
+  await waitFor(() => expect(audio.ensureAmbiencePlaying).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(mix).toBeEnabled());
+  expect(messageAfter(mix)).toBe("");
+
+  read(layer(1, false), layer(2, true));
+  await user.click(button);
+  await waitFor(() => expect(messageAfter(button)).toBe(""));
 });
 
 const prepared = (label: string): PreparedAction => ({

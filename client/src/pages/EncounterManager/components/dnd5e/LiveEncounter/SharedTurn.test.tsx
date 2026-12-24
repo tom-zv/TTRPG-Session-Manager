@@ -140,8 +140,8 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   snapshot.entityStates[0].hidden = true;
   snapshot.entityStates[1].hidden = true;
   const { user } = board(snapshot, false, width);
-  await screen.findByText(turnLabel("Your turn", "Scout 1 + 1"));
-  await user.click(screen.getByText(turnLabel("Your turn", "Scout 1 + 1")));
+  await screen.findByText(turnLabel("Your turn", "Scout ×2"));
+  await user.click(screen.getByText(turnLabel("Your turn", "Scout ×2")));
   const members = within(await screen.findByRole("dialog", { name: "Current turn" }));
   expect(members.getAllByRole("button").map(button => button.textContent)).toEqual(["Scout 1", "Scout 2"]);
   await user.click(members.getByRole("button", { name: "Scout 2" }));
@@ -163,13 +163,26 @@ test.each([1440, 390])("a player at %ipx follows the visible members and an anon
   } }] });
   deliver(1, { type: "nextTurn", values: {} });
   await screen.findByText(turnLabel("Current turn", "Hidden combatant"));
-  expect(screen.getByText(turnLabel("You're next", "Scout 1 + 1"))).toBeVisible();
+  expect(screen.getByText(turnLabel("You're next", "Scout ×2"))).toBeVisible();
   deliver(2, { type: "setHidden", values: { targetId: 7, hidden: true } });
   await screen.findByText(turnLabel("You're next", "Scout"));
   expect(screen.queryByText(/Scout \d/)).toBeNull();
   deliver(3, { type: "setHidden", values: { targetId: 8, hidden: true } });
   await screen.findByText(turnLabel("Up next", "Hidden combatant"));
   expect(screen.queryByText(/Scout|Lookout/)).toBeNull();
+});
+
+test.each([
+  ["a copy with a name of its own", { displayName: "Crate", displayNameSource: "explicit" }, "Scout 1 + 2"],
+  // Told apart, it would show that this one is no Scout.
+  ["another creature passing for a copy", { displayName: "Scout 3", displayNameSource: "explicit", templateId: 101 }, "Scout ×3"],
+] as const)("a player reads a shared turn by the names on its rows: %s", async (_, last, label) => {
+  const snapshot = fight();
+  Object.assign(snapshot.entityStates[4], last);
+  const { user } = board(snapshot, false);
+  await user.click(await screen.findByText(turnLabel("Your turn", label)));
+  const members = within(await screen.findByRole("dialog", { name: "Current turn" }));
+  expect(members.getAllByRole("button").map(button => button.textContent)).toEqual(["Scout 1", "Scout 2", last.displayName]);
 });
 
 test("the desktop player loses and regains the whole grant independently of source and pin", async () => {
@@ -581,7 +594,7 @@ test.each([390, 1366])("at %i Following toggles and tracks the visible span of a
   }
   await user.click(toggle);
   expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await screen.findByText(turnLabel("Your turn", "Scout 1 + 1"));
+  await screen.findByText(turnLabel("Your turn", "Scout ×2"));
   expect(rows.scrollTop).toBe(0);
   expect(row(0)).not.toHaveClass("active");
   expect(row(7)).toHaveClass("active");

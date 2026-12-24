@@ -157,9 +157,12 @@ export class SfxModule {
 
   // State getters
 
-  getFilePosition(id: number): number | null {
+  /** Position and length in seconds, from the sound itself; null until it is heard. */
+  getFileProgress(id: number): { position: number; duration: number } | null {
     const howl = this.files.get(id)?.howl;
-    return howl ? (howl.seek() as number) : null;
+    if (!howl?.playing()) return null;
+    const duration = howl.duration();
+    return Number.isFinite(duration) && duration > 0 ? { position: howl.seek() as number, duration } : null;
   }
 
   /** Files toggled on, including pending starts. */

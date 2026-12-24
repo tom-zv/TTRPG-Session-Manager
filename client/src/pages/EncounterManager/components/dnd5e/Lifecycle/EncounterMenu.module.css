@@ -19,26 +19,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.head {
-  display: grid;
-  gap: 4px;
-  padding: 7px 10px 10px;
-}
-
-.head small {
-  font-size: var(--fs-3xs);
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: #aec6e6;
-}
-
-.head strong {
-  font-size: var(--fs-lead);
-  font-weight: var(--fw-bold);
-  color: #f1f5fb;
-  overflow-wrap: anywhere;
-}
-
 .rule {
   margin: 4px 5px;
   border: none;

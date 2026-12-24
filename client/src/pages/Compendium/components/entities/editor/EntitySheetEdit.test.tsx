@@ -2,46 +2,15 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
 import { validateDnD5eEntityWrite, type UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
+import { renderWithProviders, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
+import { template, toUnfeaturedSummary as toSummary, gmUser } from "../testSupport.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
-
-const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
-  templateId,
-  name,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  role: "creature",
-  ac: 12,
-  hp: 20,
-  speeds: { walk: 30 },
-  size: "medium",
-  alignment: "neutral",
-  abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis: 10, cha: 10 },
-  source: "homebrew",
-  imported: false,
-  locallyEdited: false,
-  ...patch,
-});
-
-const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
-  templateId: entity.templateId,
-  name: entity.name,
-  role: entity.role,
-  hp: entity.hp,
-  cr: entity.cr,
-  creatureType: entity.creatureType,
-  size: entity.size,
-  featuredNpc: false,
-  source: entity.source,
-  imported: entity.imported,
-  locallyEdited: entity.locallyEdited,
-});
 
 const goblin = template(14, "Goblin", { cr: "1/4", creatureType: "humanoid", size: "small", hp: 7 });
 const mara = template(13, "Mara", { role: "npc", cr: "2", creatureType: "humanoid", settings: { combat: { deathSaves: true } } });
@@ -67,7 +36,7 @@ const spirit = template(18, "Beast Spirit", {
 });
 const CATALOG = [goblin, mara, bram, owlbear, kobold, hydra, spirit];
 
-const gm = testUser({ id: 1, username: "gm", isGm: true });
+const gm = gmUser();
 type Put = { id: number; data: UpdateEntityRequest; body: Record<string, unknown> };
 let patches: { id: number; body: unknown }[] = [];
 

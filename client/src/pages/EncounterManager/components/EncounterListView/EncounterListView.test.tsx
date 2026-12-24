@@ -410,6 +410,14 @@ describe("finding an encounter", () => {
     expect(groups()).toEqual([["In prep1", "Prepare The Lantern Vault"], ["Also running1", "Open Copper Mine"]]);
   });
 
+  test("the only fight, standing in the banner, is followed by a line that says there is no other", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<List list={listed([ford], sees(ford))} />, { user: testUser({ isGm: true }) });
+    expect(screen.getByText("No other encounters.")).toBeVisible();
+    await user.type(search(), "nowhere");
+    expect(screen.queryByText("No other encounters.")).toBeNull();
+  });
+
   test("a search for the fight players see points to it above, also once it has ended", async () => {
     const user = userEvent.setup();
     const ended = { ...ford, phase: "ended" as const };

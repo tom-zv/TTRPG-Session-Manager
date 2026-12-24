@@ -36,8 +36,10 @@ export const statHandlers = {
     if (event.values.exhaustion !== undefined) entity.exhaustion = event.values.exhaustion;
   },
   seedPcVitals(state, entity, event): void {
-    const { carryRevision, vitals } = event.values;
+    const { carryRevision, vitals, hpTypedOver } = event.values;
     entity.pcCarryRevision = carryRevision;
+    if (hpTypedOver) entity.hpTypedOver = { ...hpTypedOver };
+    else delete entity.hpTypedOver;
     entity.deathSaveSuccesses = 0;
     entity.deathSaveFailures = 0;
     if (vitals) {

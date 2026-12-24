@@ -14,6 +14,8 @@ import { EffectBoard } from "../Effects/useEffectPicker.js";
 export function useRosterSend(actions: DnD5eEncounterActions, openedVersion: number | undefined, latestVersion: number | undefined, done: () => void) {
   const [version, setVersion] = useState(openedVersion);
   const [error, setError] = useState<string>();
+  /** A Save got no answer, so a later refusal may be of work that the first one already did. */
+  const [unanswered, setUnanswered] = useState(false);
   const held = useBoardHeld();
   const board = useContext(EffectBoard);
   const [busy, setBusy] = useState(false);
@@ -31,14 +33,17 @@ export function useRosterSend(actions: DnD5eEncounterActions, openedVersion: num
       : await actions.applyRosterBatch(version, commands);
     setBusy(false);
     if (ok) done();
-    else if (board?.lastSendUnconfirmed()) setError(NO_ANSWER_NOTICE);
+    else if (board?.lastSendUnconfirmed()) {
+      setUnanswered(true);
+      setError(NO_ANSWER_NOTICE);
+    } else if (unanswered) setError("The board changed since this was opened. Your first Save may have applied. Check the board. Your entries are kept.");
     else setError(latestVersion !== undefined && latestVersion !== version
       ? "The board changed since this was opened, so nothing was saved. Your entries are kept."
       : "Nothing was saved. Your entries are kept.");
   }
 
   const behind = latestVersion !== undefined && version !== undefined && latestVersion !== version;
-  return { send, busy: busy || held, error, behind, useLatest: () => { setVersion(latestVersion); setError(undefined); }, ready: version !== undefined };
+  return { send, busy: busy || held, error, behind, useLatest: () => { setVersion(latestVersion); setError(undefined); setUnanswered(false); }, ready: version !== undefined };
 }
 
 /** The refusal notice, with the separate step of trying again on the latest board. */

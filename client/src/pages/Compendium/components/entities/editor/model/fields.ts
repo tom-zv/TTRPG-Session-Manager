@@ -1,8 +1,8 @@
 import type { EntityAction, EntityTrait } from "shared/domain/encounters/dnd5e/entity.js";
 import { ENTITY_LIMITS } from "shared/domain/encounters/dnd5e/entityValidation.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import {
   ABILITY_FULL_NAMES,
-  calcMod,
   formatSignedNumber,
   titleCase,
   type AbilityKey,
@@ -333,7 +333,7 @@ const parseRecordText = (field: ProficiencyField, key: string, text: string, dra
   if (MODIFIER.test(value)) {
     const number = Number(value);
     const option = RECORD_OPTIONS[field].find(candidate => candidate.value === key);
-    if (field === "saves" && option && number === calcMod(draft.abilityScores[option.ability])) return writeRecord(draft, modes, field, key, "none");
+    if (field === "saves" && option && number === scoreModifier(draft.abilityScores[option.ability])) return writeRecord(draft, modes, field, key, "none");
     if (number === recordValue(draft, field, key, "proficient")) return writeRecord(draft, modes, field, key, "proficient");
     if (number === recordValue(draft, field, key, "expertise")) return writeRecord(draft, modes, field, key, "expertise");
   }
@@ -348,7 +348,7 @@ export const recordMode = (draft: EntityDraft, modes: EntityDraftModes, field: P
 export const saveField = (ability: AbilityKey): EntityField => ({
   id: `saves.${ability}`,
   label: `${ABILITY_FULL_NAMES[ability]} saving throw`,
-  read: draft => draft.saves?.[ability] ?? formatSignedNumber(calcMod(draft.abilityScores[ability])),
+  read: draft => draft.saves?.[ability] ?? formatSignedNumber(scoreModifier(draft.abilityScores[ability])),
   parse: (text, draft, modes) => parseRecordText("saves", ability, text, draft, modes),
 });
 

@@ -116,7 +116,7 @@
   overflow-wrap: anywhere;
 }
 
-.emptyStart, .ask, .removal {
+.ask, .removal {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -124,10 +124,6 @@
 
 .removal {
   width: min(520px, 85vw);
-}
-
-.empty {
-  color: var(--text-secondary);
 }
 
 .reroll {

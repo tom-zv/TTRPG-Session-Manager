@@ -30,8 +30,6 @@ export const ABILITY_FULL_NAMES: Record<AbilityKey, string> = {
   cha: "Charisma",
 };
 
-export const calcMod = (score: number): number => Math.floor((score - 10) / 2);
-
 export const formatSignedNumber = (value: number): string =>
   value >= 0 ? `+${value}` : String(value);
 

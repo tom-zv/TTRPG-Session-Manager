@@ -3,13 +3,14 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { SpellSummary } from "shared/domain/dnd5e/spell.js";
-import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { ENTITY_LIMITS, validateDnD5eEntityWrite, type EntityWriteIssue, type UpdateEntityRequest } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
-import { renderWithProviders, testUser, testCampaign } from "src/test/render.js";
+import { renderWithProviders, testCampaign } from "src/test/render.js";
 import { Compendium } from "../../Compendium.js";
+import { toUnfeaturedSummary as toSummary, gmUser } from "../testSupport.js";
 
 const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
   templateId,
@@ -26,20 +27,6 @@ const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDe
   imported: false,
   locallyEdited: false,
   ...patch,
-});
-
-const toSummary = (entity: DnD5eEntityDetails): DnD5eEntitySummary => ({
-  templateId: entity.templateId,
-  name: entity.name,
-  role: entity.role,
-  hp: entity.hp,
-  cr: entity.cr,
-  creatureType: entity.creatureType,
-  size: entity.size,
-  featuredNpc: false,
-  source: entity.source,
-  imported: entity.imported,
-  locallyEdited: entity.locallyEdited,
 });
 
 const spell = (id: number, name: string, source: string): SpellSummary => ({
@@ -85,7 +72,7 @@ const colossus = template(25, "Colossus", {
 });
 const CATALOG = [drake, mage, titan, wyrm, colossus];
 
-const gm = testUser({ id: 1, username: "gm", isGm: true });
+const gm = gmUser();
 
 function serveCatalog({ rejectPut }: { rejectPut?: EntityWriteIssue[] } = {}) {
   const puts: UpdateEntityRequest[] = [];

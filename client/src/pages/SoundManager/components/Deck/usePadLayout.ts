@@ -6,7 +6,7 @@ const SCROLLBAR_WIDTH = 12;
 
 /** Lays out a board's pads for the current size of `areaRef`, its scrolling area. */
 export function usePadLayout(areaRef: RefObject<HTMLElement | null>, count: number): PadLayout {
-  const [area, setArea] = useState({ width: 0, height: 0 });
+  const [layout, setLayout] = useState<PadLayout>(() => fitPads(count, 0, 0));
 
   useLayoutEffect(() => {
     const element = areaRef.current;
@@ -17,13 +17,19 @@ export function usePadLayout(areaRef: RefObject<HTMLElement | null>, count: numb
       const inset = (...sides: string[]) => sides.reduce((sum, side) => sum + (parseFloat(side) || 0), 0);
       const width = element.offsetWidth - inset(style.paddingLeft, style.paddingRight) - SCROLLBAR_WIDTH;
       const height = element.offsetHeight - inset(style.paddingTop, style.paddingBottom);
-      setArea((current) => (current.width === width && current.height === height ? current : { width, height }));
+      const next = fitPads(count, width, height);
+      // Most sizes give the same layout, so a moving divider rarely renders the pads again.
+      setLayout((current) =>
+        current.columns === next.columns && current.width === next.width && current.height === next.height
+          ? current
+          : next
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [areaRef]);
+  }, [areaRef, count]);
 
-  return fitPads(count, area.width, area.height);
+  return layout;
 }

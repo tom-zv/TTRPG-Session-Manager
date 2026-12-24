@@ -4,6 +4,7 @@ import type { PcCatalogMetadata } from "shared/DTO/pcCatalog/types.js";
 import type {
   PcAbility, PcArmorFormula, PcArmorId, PcBuild, PcCalculatedArmorFormula, PcClass, PcClassId, PcInventoryRow, PcItemModifier, PcOrigin, PcSize,
 } from "shared/DTO/pcSheets/types.js";
+import { scoreModifier } from "shared/domain/dnd5e/scoreModifier.js";
 import { pcItemPicks } from "./pcItemPicks.js";
 import {
   isArmorBase, itemAbilityScore, itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects, type PcArmorWearer,
@@ -180,7 +181,6 @@ export function pcHitPointBonus(
   return total;
 }
 
-const modifier = (score: number) => Math.floor((score - 10) / 2);
 
 /**
  * How far the hit points of the levels of `after` move when the Constitution score `from` becomes `to`. A level with a
@@ -189,7 +189,7 @@ const modifier = (score: number) => Math.floor((score - 10) / 2);
  * before or after moves nothing.
  */
 export function pcConstitutionChange(before: PcBuild, after: PcBuild, from: number, to: number): number {
-  const [held, next] = [modifier(from), modifier(to)];
+  const [held, next] = [scoreModifier(from), scoreModifier(to)];
   if (held === next) return 0;
   const dice = (build: PcBuild) => new Map(build.levels?.flatMap(({ level, hp }) => hp ? [[level, hp.value] as const] : []));
   const [was, now] = [dice(before), dice(after)];
@@ -229,7 +229,7 @@ export const pcRebasedCredit = (build: PcBuild, held: number, con: number, rows:
  * (`pcRebasedCredit`) and the level does hold it.
  */
 export function pcWithRebasedCovered(build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[]): PcBuild {
-  const step = modifier(pcConstitutionWithItems(build, con, rows)) - modifier(pcConstitutionWithItems(build, held, rows));
+  const step = scoreModifier(pcConstitutionWithItems(build, con, rows)) - scoreModifier(pcConstitutionWithItems(build, held, rows));
   if (step === 0 || !build.levels?.some(({ covered }) => covered)) return build;
   return { ...build, levels: build.levels.map(record => record.covered
     ? { ...record, covered: { ...record.covered, modifier: record.covered.modifier + step } } : record) };

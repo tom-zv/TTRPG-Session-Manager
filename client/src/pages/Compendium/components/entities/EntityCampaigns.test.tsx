@@ -21,27 +21,11 @@ import { renderWithProviders, testUser } from "src/test/render.js";
 import { RouterProbe, currentUrl, go } from "src/test/routerProbe.js";
 import { PC_CATALOG_KEYS } from "../../api/query/pcSheetKeys.js";
 import { Compendium } from "../Compendium.js";
+import { template, gmUser } from "./testSupport.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
-const template = (templateId: number, name: string, patch: Partial<DnD5eEntityDetails> = {}): DnD5eEntityDetails => ({
-  templateId,
-  name,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  role: "creature",
-  ac: 12,
-  hp: 20,
-  speeds: { walk: 30 },
-  size: "medium",
-  alignment: "neutral",
-  abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis: 10, cha: 10 },
-  source: "homebrew",
-  imported: false,
-  locallyEdited: false,
-  ...patch,
-});
-
-const gm = testUser({ id: 1, username: "gm", isGm: true });
+const gm = gmUser();
 const ann = testUser({ id: 2, username: "ann", isGm: false });
 const ashes: CampaignDTO = { id: 21, name: "Ashes", description: "", driveUrl: null, archived: false };
 const brine: CampaignDTO = { id: 22, name: "Brine", description: "", driveUrl: null, archived: false };

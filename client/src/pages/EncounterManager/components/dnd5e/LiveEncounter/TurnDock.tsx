@@ -7,6 +7,7 @@ import type { CombatEventSource } from "shared/DTO/combatStats.js";
 import { KeyHint } from "src/components/KeyboardShortcuts/KeyHint.js";
 import { Popover } from "src/components/Popover/Popover.js";
 import { WatchingLabel } from "./WatchingLabel.js";
+import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import { PersonList } from "./PersonList.js";
 import { initiativeNote } from "./QuickSheet/SheetSwitcher.js";
 import styles from "./TurnDock.module.css";
@@ -45,6 +46,7 @@ export const TurnDock: React.FC<TurnDockProps> = ({
   bar = false,
   endSlot,
 }) => {
+  const dock = useRef<HTMLDivElement>(null);
   // With several controlled characters the button names the one whose turn it ends.
   const actor = player && player.sourceCombatants.length > 1
     ? player.activeMembers.filter(member => player.sourceCombatants.some(pc => pc.instanceId === member.instanceId)) : [];
@@ -60,7 +62,12 @@ export const TurnDock: React.FC<TurnDockProps> = ({
       onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
       onClick={event => {
         // The first click may have advanced to a new grant already.
-        if (event.detail <= 1) (retry ?? onNextTurn)();
+        if (event.detail > 1) return;
+        // A player's End Turn leaves with the turn. Next Turn only turns off for a moment, and a key press (no click
+        // count) would leave the focus on the page.
+        if (!canMutate) handOnFocus(event.currentTarget, () => dock.current);
+        else if (event.detail === 0) handOnFocus(event.currentTarget, () => document.querySelector<HTMLElement>("[data-next-turn]"));
+        (retry ?? onNextTurn)();
       }}
       disabled={disabled && !retry}
       aria-keyshortcuts={canMutate ? "t" : undefined}
@@ -101,7 +108,8 @@ export const TurnDock: React.FC<TurnDockProps> = ({
     );
   }
   return (
-    <div className={styles.turnDock} data-player={player ? true : undefined}>
+    <div ref={dock} className={styles.turnDock} data-player={player ? true : undefined}
+      {...player && { role: "region", "aria-label": "Turn", tabIndex: -1 }}>
       {player ? <PlayerTurns controller={player} toolbar={toolbar} nextButton={nextButton} slotted={!!endSlot} /> : (
       <div className={styles.turnInfoColumn}>
         <span className={styles.roundBadge}>Round {currentRound}</span>
@@ -297,11 +305,15 @@ function PlayerTurns({ controller, toolbar, nextButton, slotted }: {
   </>;
 }
 
-/** Who a turn label names. A board that shows nobody of a turn says only that. */
+/** Who a turn label names. A board that shows nobody of a turn says only that. Copies are told by the names on
+ * their rows alone, so one that only passes for a copy does not stand out. */
 function turnName(members: LiveEncounterController["activeMembers"]) {
-  const first = members[0];
-  if (!first) return "Hidden combatant";
-  return `${first.displayName ?? first.name}${members.length > 1 ? ` + ${members.length - 1}` : ""}`;
+  const [first, ...others] = members.map(member => member.displayName ?? member.name);
+  if (first === undefined) return "Hidden combatant";
+  if (!others.length) return first;
+  const unnumbered = (name: string) => name.replace(/ \d+$/, "");
+  const creature = unnumbered(first);
+  return others.every(name => unnumbered(name) === creature) ? `${creature} ×${members.length}` : `${first} + ${others.length}`;
 }
 
 /** The heading of the Current label, with the words for a turn of this player's own. */

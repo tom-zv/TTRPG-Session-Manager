@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { itemAliasKey, type ItemDetails, type ItemInput, type ItemKind, type ItemRelation, type StoredItemDetails } from "shared/domain/dnd5e/item.js";
+import type { ItemDetails, ItemInput, ItemKind, ItemRelation, StoredItemDetails } from "shared/domain/dnd5e/item.js";
 import type { ItemImportRecord } from "src/imports/5etools/convert/item-converter.js";
 import type { ItemOfficial } from "src/api/compendium/items/types.js";
 
@@ -196,15 +196,6 @@ export async function refreshItemOfficial(
 /** Records the revision that confirmed an unchanged row. Its content did not change, so updated_at stays. */
 export async function setItemRevision(db: Queryable, id: number, revision: string): Promise<void> {
   await db.execute("UPDATE dnd5e.items SET import_revision = ?, updated_at = updated_at WHERE id = ?", [revision, id]);
-}
-
-export async function replaceItemAliases(db: Queryable, itemId: number, aliases: string[]): Promise<void> {
-  await db.execute("DELETE FROM dnd5e.item_aliases WHERE item_id = ?", [itemId]);
-  if (aliases.length === 0) return;
-  await db.query(
-    "INSERT INTO dnd5e.item_aliases (item_id, alias, alias_key) VALUES ?",
-    [aliases.map(alias => [itemId, alias, itemAliasKey(alias)])]
-  );
 }
 
 export interface ItemRelationWrite {

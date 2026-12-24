@@ -16,7 +16,6 @@ export const NO_INCREASES: Scores = { str: 0, dex: 0, con: 0, int: 0, wis: 0, ch
 /** A rolled or given score. */
 export const MANUAL_SCORE = { min: 3, max: 20 } as const;
 
-export const scoreModifier = (score: number) => Math.floor((score - 10) / 2);
 const mapScores = (value: (ability: PcAbility) => number): Scores =>
   Object.fromEntries(ABILITY_KEYS.map(ability => [ability, value(ability)])) as Scores;
 

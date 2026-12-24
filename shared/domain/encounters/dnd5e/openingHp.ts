@@ -15,6 +15,8 @@ export interface OpeningHpReview {
   version: number;
   /** Every party PC that Start would claim. Send `reviewed` back unchanged with the choice. */
   party: { instanceId: number; reviewed: OpeningVitals }[];
+  /** PCs on another side that Start would claim too. They take no choice; preparation shows their HP. */
+  others: { instanceId: number; reviewed: OpeningVitals }[];
   /** Instances of opening party PCs that Start cannot claim, because another fight holds them. */
   unavailable: number[];
 }

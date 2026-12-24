@@ -105,7 +105,6 @@ test("a phone player inspects the redacted row and returns focus, with no HP con
   expect(screen.getByText(turnLabel("Current turn", "Hidden combatant"))).toBeVisible();
   expect(screen.queryByText(/Invisible foe/)).toBeNull();
   const row = goblinRow();
-  expect(screen.queryByLabelText("HP amount")).toBeNull();
   expect(screen.queryByRole("button", { name: /Deal damage|^Heal/ })).toBeNull();
   await user.click(row);
   const drawer = screen.getByRole("dialog", { name: "Goblin" });
@@ -674,6 +673,8 @@ test("a fast return to another owned turn ignores the second click but accepts f
   act(() => socket().serverEmit("encounter:operation", {
     encounterId: 7, version: 42, operationId: "turn", appliedEvents: [{ type: "nextTurn", values: {} }],
   }));
+  // The keyboard goes to the turn dock when the button that was pressed goes or turns off.
+  await waitFor(() => expect(screen.getByRole("region", { name: "Turn" })).toHaveFocus());
   await screen.findByText(turnLabel("Your turn", "Second"));
   await waitFor(() => expect(end).toBeEnabled());
   fireEvent.click(end, { detail: 2 });

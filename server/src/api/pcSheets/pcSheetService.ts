@@ -37,7 +37,7 @@ import {
   attachItemRules, newInventoryRowId, projectInventory, readInventory, storeLockedInventory,
 } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";
 import {
-  samePcJson, readPcCurrentHp, readPcItemRules,
+  readPcCurrentHp, readPcItemRules,
   readPcSheetRow, storePcBuild, storePcCurrentHp, storePcPlay, type PcSheetRow,
 } from "./pcSheetModel.js";
 import { clampPcCurrentHp, normalizePcBuildOverrides, pcStatBlockFields } from "./pcStatBlock.js";
@@ -47,6 +47,7 @@ import {
 } from "./pcSheetAccess.js";
 import { conflict, project, rejected } from "./pcSheetView.js";
 import { pcLineageLosses } from "shared/domain/encounters/dnd5e/pcAcquire/lineageLosses.js";
+import { sameJson } from "shared/domain/sameJson.js";
 import { BuildResolver } from "./pcBuildResolver.js";
 import { FreePickTracker } from "./pcBuildEligibility.js";
 
@@ -401,7 +402,7 @@ async function storeBuild(
     && entityUnchanged
     && play === lockedPlay
     && currentHp === locked.currentHp
-    && samePcJson(build, locked.row.build)
+    && sameJson(build, locked.row.build)
   ) {
     const inventory = await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
     return {
@@ -478,7 +479,7 @@ function storedRows(items: PcInventoryRow[], stack: string | undefined): DnD5eSt
 const carriedChanged = (before: PcSheetRow["play"], after: PcSheetRow["play"]): boolean => {
   const from = before ?? initialPcPlayState();
   const to = after ?? from;
-  return from.tempHp !== to.tempHp || from.exhaustion !== to.exhaustion || !samePcJson(from.conditions, to.conditions);
+  return from.tempHp !== to.tempHp || from.exhaustion !== to.exhaustion || !sameJson(from.conditions, to.conditions);
 };
 
 /**

@@ -19,6 +19,8 @@ import { currentUrl, RouterProbe } from "src/test/routerProbe.js";
 import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
 import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
 import { AppRoutes } from "src/app/router.js";
+import { formatEndDate } from "./shared/endDate.js";
+import { CAMPAIGN_KEYS } from "src/api/query/keys.js";
 
 vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
 
@@ -188,7 +190,7 @@ describe("player board", () => {
 
     timeline = [{
       encounterId: ambush.id, encounterName: ambush.name, totalRounds: 1,
-      runId: null, endedAt: null, phase: "ended", combatants: [],
+      runId: null, endedAt, phase: "ended", combatants: [],
       partyDamageDealt: 5, partyDamageTaken: 0, partyDowns: 0, createdAt: ambush.createdAt,
     }];
     const operation = (version: number, type: "endCombat" | "resetEncounter") =>
@@ -198,6 +200,7 @@ describe("player board", () => {
     operation(5, "endCombat");
     await user.click(await stats.findByRole("button", { name: "Fights" }));
     expect(await stats.findByRole("link", { name: ambush.name })).toHaveAttribute("href", expect.stringContaining("?run="));
+    expect(stats.getByText("12 Dec 2026", { exact: false })).toBeVisible();
 
     timeline = [];
     operation(6, "resetEncounter");
@@ -226,7 +229,6 @@ describe("player board", () => {
       expect(encounterPage().queryByRole("button", { name })).not.toBeInTheDocument();
     }
     // No row repeats an HP control. A chosen combatant's pane offers the actions instead.
-    expect(encounterPage().queryByLabelText("HP amount")).not.toBeInTheDocument();
     expect(encounterPage().queryByRole("button", { name: /Deal damage|^Heal / })).not.toBeInTheDocument();
     await userEvent.setup().click(row("Captain Vex"));
     const actions = within(await encounterPage().findByRole("group", { name: "Actions for Captain Vex" }));
@@ -814,7 +816,6 @@ describe("player actions and history", () => {
       await openBoard();
       const vex = within(row("Captain Vex"));
       expect(vex.getByRole("button", { name: "20" })).toBeEnabled();
-      expect(vex.queryByLabelText("HP amount")).not.toBeInTheDocument();
       await userEvent.setup().click(row("Captain Vex"));
       expect(await encounterPage().findByRole("button", { name: "Damage" })).toBeEnabled();
       expect(encounterPage().getByRole("button", { name: "Heal" })).toBeEnabled();
@@ -932,7 +933,6 @@ describe("player actions and history", () => {
     await user.click(row("Bram"));
     expect(encounterPage().queryByRole("button", { name: /^(Damage|Heal|Effect)$/ })).not.toBeInTheDocument();
     expect(within(row("Bram")).queryByRole("button", { name: /^33$|^20$/ })).not.toBeInTheDocument();
-    expect(encounterPage().queryByLabelText("HP amount")).not.toBeInTheDocument();
 
     // The GM starts Bridge: the past fight stays on screen and the start is offered.
     current[ashes.id] = bridge;
@@ -1070,6 +1070,7 @@ test("1569 · waiting, same-name fights, retained search and a Start in the pick
   await user.click(await screen.findByRole("button", { name: "Dismiss" }));
   await user.click(await screen.findByRole("link", { name: /12 Dec 2026/ }));
   await screen.findByText("Past fight");
+  await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
   await user.click(menu());
   expect(screen.getByRole("searchbox")).toHaveValue("FORD");
   expect(screen.getByRole("link", { name: /12 Dec 2026/ })).toHaveTextContent(/Viewing$/);
@@ -1216,6 +1217,51 @@ test("a final board whose history cannot be read again stays, with its round onl
   await waitFor(() => expect(reads.count).toBeGreaterThan(1));
   await waitFor(() => expect(queryClient.isFetching()).toBe(0), { timeout: 4000 });
   expect(strip()).toHaveTextContent(/^Combat has ended\. Round 5Read-only$/);
+});
+
+test("a final board gives no date while the history is read again, which may answer for a later run", async () => {
+  installMatchMedia(1440);
+  states[ambush.id] = fight(ambush.id, { phase: "ended", currentRound: 5 });
+  current[ashes.id] = ambush;
+  let held = false;
+  server.use(http.get("/api/campaigns/:id/encounter-history", () =>
+    held ? new Promise<Response>(() => undefined) : json({ encounters: [{ ...ambush, runId: "fight", endedAt }] })));
+  const { queryClient } = renderShell(`/encounter-manager/${ashes.id}`);
+
+  await screen.findByText("Final board");
+  await waitFor(() => expect(strip()).toHaveTextContent(/^Ended 12 Dec 2026 · Round 5Read-only$/));
+  held = true;
+  act(() => { void queryClient.invalidateQueries({ queryKey: CAMPAIGN_KEYS.all }); });
+  await waitFor(() => expect(strip()).toHaveTextContent(/^Combat has ended\. Round 5Read-only$/));
+});
+
+test("a final board seen before a missed Reset, Start and End takes the date of the new run, never the old one beside the new round", async () => {
+  installMatchMedia(1440);
+  current[ashes.id] = ambush;
+  renderShell(`/encounter-manager/${ashes.id}`);
+  await screen.findByRole("heading", { name: "Ambush at the ford" });
+  const socket = fakeSocket("/encounter");
+  const missed = (runId: string, ended: string, version: number, currentRound: number) => {
+    act(() => socket.serverDisconnect());
+    states[ambush.id] = fight(ambush.id, { phase: "ended", version, currentRound });
+    history[ashes.id] = [{ ...ambush, runId, endedAt: ended }];
+    act(() => socket.serverConnect());
+  };
+  missed("fight", endedAt, 5, 5);
+  await waitFor(() => expect(strip()).toHaveTextContent(/^Ended 12 Dec 2026 · Round 5Read-only$/));
+
+  const lines: string[] = [];
+  const seen = new MutationObserver(() => lines.push(screen.queryByText("Read-only")?.closest('[role="status"]')?.textContent ?? ""));
+  seen.observe(document.body, { subtree: true, childList: true, characterData: true });
+  missed("second", "2026-12-20T12:00:00.000Z", 9, 2);
+  await waitFor(() => expect(strip()).toHaveTextContent(/^Ended 20 Dec 2026 · Round 2Read-only$/));
+  seen.disconnect();
+  expect(lines.filter(line => /12 Dec.*Round 2/.test(line))).toEqual([]);
+});
+
+test("an End date has three letters for its month, September included", () => {
+  expect(formatEndDate("2026-09-12T12:00:00.000Z")).toBe("12 Sep 2026");
+  expect(formatEndDate("2026-06-05T12:00:00.000Z")).toBe("5 Jun 2026");
 });
 
 test("the list dates each fight, numbers only rows that read alike, and closes back onto its launcher", async () => {
@@ -1366,7 +1412,8 @@ test("P10-B15 · a stale recap link cannot join the same ID's replacement until 
   expect(joins()).toBe(before);
   expect(screen.queryByRole("heading", { name: ambush.name })).toBeNull();
   await user.click(await screen.findByRole("link", { name: /Current encounter/ }));
-  await screen.findByRole("heading", { name: ambush.name });
+  const opened = await screen.findByRole("heading", { name: ambush.name });
+  await waitFor(() => expect(opened).toHaveFocus());
   await waitFor(() => expect(within(row("Bram")).getByText("33")).toBeVisible());
   expect(currentUrl()).toBe(`/encounter-manager/${ashes.id}`);
 });

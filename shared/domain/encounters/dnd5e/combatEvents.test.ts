@@ -7,7 +7,7 @@ import { aggregateCombatEvents, computeAttributionSummary, deriveCombatEventsFro
 import type { DnD5eEncounterState } from "./encounter.js";
 import { DnD5eEventProcessor } from "./events/EventProcessor.js";
 import type { DnD5eEncounterEvent } from "./events/types.js";
-import { entity, state } from "./testSupport.js";
+import { entity, state, withExtraTurn } from "./testSupport.js";
 
 const context: Parameters<typeof deriveCombatEventsFromStep>[3] = {
   campaignId: 4,
@@ -51,6 +51,20 @@ test("A lethal hit records the HP breakdown and snapshots the combatants and tur
     targetInstanceId: 1, targetEntityId: 101, targetName: "Goblin", targetRole: "creature",
     rawAmount: 14, tempHpAbsorbed: 2, effectiveAmount: 10, overkillAmount: 2, causedDown: false, causedKill: true,
   });
+});
+
+test("A hit is numbered by the turn being played, with a shared turn and an extra turn counted once each", () => {
+  const board = rosterState(state(4));
+  board.roster.groups = [{ id: 1, name: "Pair", memberIds: [0, 1], rollerId: 0, initiative: 20, initiativeEntered: true }];
+  const doubled = withExtraTurn(board, 0, 17.5);
+  const turnOf = (currentTurn: number, position?: "extra:0") => {
+    const before = structuredClone({ ...doubled, currentTurn });
+    if (position) before.roster.schedule.occurrence = { id: 1, position, reached: 17.5 };
+    return derive(before, { type: "damage", values: { targetId: 3, amount: 1 } })[0].turnIndex;
+  };
+
+  // Turns: the pair, combatant 2, the extra turn of combatant 0, combatant 3.
+  expect([turnOf(0), turnOf(1), turnOf(2), turnOf(0, "extra:0"), turnOf(3)]).toEqual([0, 0, 1, 2, 3]);
 });
 
 test.each([

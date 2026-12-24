@@ -3,6 +3,7 @@ import {
   PC_CATALOG_KINDS, type PcCatalogEdition, type PcCatalogKind, type PcCatalogOptionDetail, type PcCatalogOptionSummary, type PcCatalogWriteResult,
 } from "shared/DTO/pcCatalog/types.js";
 import type { CompendiumPlacement } from "shared/domain/compendiumScope.js";
+import { pcSubclassLevel } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
 import { validatePcCatalogCreate, validatePcCatalogOption } from "shared/DTO/pcCatalog/validation.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 import { useCampaignList } from "src/app/contexts/CampaignSelectionContext.js";
@@ -26,7 +27,7 @@ import { draftToInput, knownInput, type OptionDraft, type OptionModes } from "./
 import { familyTokens, kindPatch, LEVEL, NAME, sourceField } from "./model/optionFields.js";
 import { ChoiceListEditor } from "./ChoiceListEditor.js";
 import { ClassTable, type InlineCreation } from "./ClassTable.js";
-import { addFeature, subclassLevel } from "./classTableModel.js";
+import { addFeature } from "./classTableModel.js";
 import { Group, Line } from "./EditorParts.js";
 import { LinkFields, ParentField } from "./LinkFields.js";
 import { linkName, OptionLinksContext, type OptionEditApi, type OptionLinks } from "./OptionEditContext.js";
@@ -361,7 +362,7 @@ export function OptionEditor({ slot, catalog, viewer, actions, onCancel, onSaved
               <Group legend="Class table">
                 <ClassTable
                   featureKind={featureKind}
-                  entryLevel={parent && subclassLevel(parent.references, parent.metadata.subclassEntryLevel)}
+                  entryLevel={parent && pcSubclassLevel(parent.references, parent.metadata.subclassEntryLevel)}
                   parentName={parent?.name}
                   inline={inline}
                   unsaved="Save this option to create new features in it."

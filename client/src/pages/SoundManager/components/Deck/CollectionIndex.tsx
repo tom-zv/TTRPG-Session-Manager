@@ -32,6 +32,8 @@ type CollectionIndexProps = {
   /** Drag payload types (`file`, `macro`) a drop on a row adds to that collection. */
   acceptedDropTypes: readonly DragType<AudioDrag>[];
   onDropItems: (collection: AudioCollection, items: AudioItem[]) => void;
+  /** Between the rows and the create command: what is playing out of sight. */
+  status?: React.ReactNode;
   /** The command under the rows, e.g. "New board". */
   createLabel: string;
   onCreate: () => void;
@@ -55,6 +57,7 @@ export const CollectionIndex: React.FC<CollectionIndexProps> = ({
   playingId,
   acceptedDropTypes,
   onDropItems,
+  status,
   createLabel,
   onCreate,
 }) => {
@@ -210,6 +213,8 @@ export const CollectionIndex: React.FC<CollectionIndexProps> = ({
           needle && <p className={styles.noMatch}>No match</p>
         )}
       </div>
+
+      {status}
 
       <button type="button" className={styles.create} onClick={onCreate}>
         <PiPlusBold aria-hidden="true" />

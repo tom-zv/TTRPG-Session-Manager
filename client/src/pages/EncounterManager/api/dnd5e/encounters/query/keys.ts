@@ -12,6 +12,11 @@ export const ENCOUNTER_KEYS = {
     [...ENCOUNTER_KEYS.all, 'details', userId, campaignId, encounterId] as const,
   state: (id: number) => [...ENCOUNTER_KEYS.all, 'state', id] as const,
   entityTemplates: (encounterId: number) => [...ENCOUNTER_KEYS.all, 'entityTemplates', encounterId] as const,
+  /** Prefix of every read of the HP a Start would open on, for a board in preparation. */
+  openingHp: () => [...ENCOUNTER_KEYS.all, 'openingHp'] as const,
+  /** `pcs` names the PCs and vitals on the board it was read for, so any change of them reads again. */
+  openingHpFor: (campaignId: number, encounterId: number, pcs: string) =>
+    [...ENCOUNTER_KEYS.openingHp(), campaignId, encounterId, pcs] as const,
   stats: (encounterId: number, system: SystemType = 'dnd5e') => [ENCOUNTER_KEYS.all[0], system, 'stats', encounterId] as const,
   // Live commits, resyncs and GM log edits all cancel and invalidate the stats prefix.
   history: (userId: number, campaignId: number, encounterId: number) =>

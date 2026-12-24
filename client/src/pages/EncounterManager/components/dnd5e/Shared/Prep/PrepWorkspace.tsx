@@ -1,3 +1,4 @@
+import { handOnFocus } from "src/services/keyboard/handOnFocus.js";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DnD5eEncounter } from "shared/domain/encounters/dnd5e/encounter.js";
 import { rosterSlots } from "../GroupRow.js";
@@ -30,6 +31,7 @@ import { RemoveAddedPcs } from "./RemoveAddedPcs.js";
 import { usePrepFacts } from "./prepFacts.js";
 import { NotesIcon, ScheduleIcon } from "../toolIcons.js";
 import { usePartyAdditions } from "./usePartyAdditions.js";
+import { useCarriedHp } from "./useCarriedHp.js";
 import { useInitiativeEntry } from "./useInitiativeEntry.js";
 import { useStartFlow } from "./useStartFlow.js";
 import styles from "./PrepWorkspace.module.css";
@@ -49,6 +51,8 @@ interface Props {
   additions: ReturnType<typeof usePartyAdditions>;
   playersSee: { id: number; name: string } | null;
   unanswered: () => boolean;
+  /** True when this page sends Start, false once that Start was refused or got no answer. */
+  onStart?: (sent: boolean) => void;
   addCombatants: () => void;
   /** Whether this GM can add now. Search stays open while the party arrives. */
   canAdd?: boolean;
@@ -67,7 +71,8 @@ interface Props {
  * board; only a successful Start does that.
  */
 export function PrepWorkspace(props: Props) {
-  const { encounter, name, actions, userId, campaignId, editable, addingParty, additions, playersSee, unanswered } = props;
+  const { name, actions, userId, campaignId, editable, addingParty, additions, playersSee, unanswered, onStart } = props;
+  const encounter = useCarriedHp(props.encounter, campaignId);
   const [view, setView] = useState<"prep" | "initiative">("prep");
   const [inspectedId, setInspectedId] = useState<number>();
   const [hpId, setHpId] = useState<number>();
@@ -97,7 +102,7 @@ export function PrepWorkspace(props: Props) {
   const partyKey = encounter.entities.filter(member => member.role === "pc").map(member =>
     `${member.instanceId}:${member.templateId}:${member.affiliation ?? ""}:${member.inGrave ? "g" : ""}${member.inReserve ? "r" : ""}`).join("|");
   const flow = useStartFlow({
-    campaignId, encounterId: encounter.id, actions, unanswered, names, partyKey, hasBlanks: blanks.length > 0,
+    campaignId, encounterId: encounter.id, actions, unanswered, onStart, names, partyKey, hasBlanks: blanks.length > 0,
     scores: turns.map(turn => `${turn.slot.id}:${turn.entered ? turn.slot.initiative : "-"}`).join("|"),
   });
   const inspected = encounter.entities.find(member => member.instanceId === inspectedId);
@@ -244,7 +249,11 @@ export function PrepWorkspace(props: Props) {
                 : playersSee ? `Players stay on ${playersSee.name} until round 1.` : "Players wait until round 1."}</p>
           </div>
           <button type="button" className={styles.control} data-open disabled={!turns.length && !encounter.entities.length}
-            title="Collect scores. Opening it changes nothing for the players." onClick={() => setView("initiative")}>
+            title="Collect scores. Opening it changes nothing for the players." onClick={event => {
+              // After a touch the field would bring up the keyboard over the roster.
+              if ((event.nativeEvent as PointerEvent).pointerType !== "touch") handOnFocus(event.currentTarget, () => document.querySelector<HTMLElement>('input[aria-label^="Initiative for"]:enabled'));
+              setView("initiative");
+            }}>
             Open initiative <FiArrowRight aria-hidden="true" />
           </button>
         </div>}

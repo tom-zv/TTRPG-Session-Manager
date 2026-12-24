@@ -256,7 +256,9 @@ export function EffectReview({ board, targets, pick, choose, back, actor, recipi
           })}>Save copy</button>
         {!!snapshot?.suppress.length && <span>Remove per-use suppressions before saving a copy.</span>}
         {write.isSuccess && <span role="status">Saved to your library.</span>}
-        {write.isError && <span role="alert">Could not save copy.</span>}
+        {/* `fetch` rejects with a TypeError when no HTTP answer came. */}
+        {write.isError && <span role="alert">{write.error instanceof TypeError
+          ? "No answer. The copy may have been saved. Check your presets before saving again." : "Could not save copy."}</span>}
       </div>
     </details>
   </ReviewForm>;

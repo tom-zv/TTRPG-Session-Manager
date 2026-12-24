@@ -46,21 +46,6 @@ export class DnD5eHpActions {
     void this.sendEvent(event);
   }
 
-  /** Resolves whether the damage applied, for feedback that does not depend on seeing the HP. */
-  damage(source: CombatEventSource, entityId: number, amount: number): Promise<boolean> {
-    return this.sendEvent({
-      type: "damage",
-      values: { targetId: entityId, amount, source }
-    });
-  }
-
-  heal(source: CombatEventSource, entityId: number, amount: number): Promise<boolean> {
-    return this.sendEvent({
-      type: "heal",
-      values: { targetId: entityId, amount, source },
-    });
-  }
-
   setHp(entityId: number, hp: number): void {
     this.emitEvent({
       type: "setHp",
