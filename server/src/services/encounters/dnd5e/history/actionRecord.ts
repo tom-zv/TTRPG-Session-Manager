@@ -4,6 +4,7 @@ import type { PublicIdentity } from "shared/domain/encounters/dnd5e/publicIdenti
 import type { SlotId } from "shared/domain/encounters/dnd5e/combat/rosterTypes.js";
 import type { CombatChange } from "shared/domain/encounters/dnd5e/combat/restore.js";
 import type { EncounterOperation } from "shared/sockets/encounters/types.js";
+import type { PaidReaction } from "src/api/pcSheets/pcReactionUse.js";
 import type { PreparedDamage } from "../damageRequest.js";
 
 export interface ActionRun {
@@ -61,6 +62,11 @@ export interface ReviewedDamage {
   outcomes: PreparedDamage["results"];
 }
 
+/** A named reaction and the exact cost it took from the sheet. Private: the counts and IDs are for those who may read it. */
+export interface SheetUse extends PaidReaction {
+  entityId: number;
+}
+
 /** Server-only. appliedEvents includes generated consequences in canonical replay order. */
 export interface NewAction extends ActionRun, EncounterOperation {
   schemaVersion: 1;
@@ -84,6 +90,8 @@ export interface NewAction extends ActionRun, EncounterOperation {
   reversal?: ActionReversal;
   /** Absent on amount-only hits and every other action. */
   reviewedDamage?: ReviewedDamage;
+  /** Only on a named reaction. */
+  sheetUse?: SheetUse;
 }
 
 export interface ActionRecord extends NewAction {

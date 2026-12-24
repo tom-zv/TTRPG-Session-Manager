@@ -1,3 +1,4 @@
+import type { ReactionPayment } from "../../../DTO/pcSheets/reactions.js";
 import type {
   PcAbility, PcAcquireRequest, PcAttack, PcBuild, PcBuildSave, PcCastingPayment, PcClass, PcCondition, PcFeatureChoice, PcFeatureChoiceSelection, PcFeature,
   PcLevelRecord, PcModifierInput, PcCustomNote, PcPartyLevelGrant, PcOrigin, PcOriginCustom, PcOriginScores, PcPoolDefinition, PcRecoveryRule, PcRest, PcSheetCommand, PcSheetCommandKind,
@@ -284,12 +285,16 @@ const playChoiceMap: Check = (value, path) => {
 const levelFields = object<PcLevelRecord>({
   level: integer(1, PC_LIMITS.level), classId: id,
   hp: optional(object<NonNullable<PcLevelRecord["hp"]>>({ method: choices("max", "average", "roll", "manual"), value: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
-  rollOwed: optional(confirmed), spells: list(catalogId),
+  rollOwed: optional(confirmed),
+  covered: optional(object({ by: integer(2, PC_LIMITS.level), modifier: integer(-PC_LIMITS.combatBonus, PC_LIMITS.combatBonus) })),
+  spells: list(catalogId),
 });
-/** A recorded gain is in the maximum, so its level cannot owe a roll as well. */
+/** A recorded gain is in the maximum, so its level cannot owe a roll as well. Only a total typed above it counts an owed one. */
 const levelRecord: Check = (value, path) => levelFields(value, path)
   ?? (isInput(value) && value.hp !== undefined && value.rollOwed !== undefined
-    ? issue(`${path}.rollOwed`, "A level with recorded hit points owes no roll.") : undefined);
+    ? issue(`${path}.rollOwed`, "A level with recorded hit points owes no roll.")
+    : isInput(value) && isInput(value.covered) && (value.rollOwed === undefined || Number(value.covered.by) <= Number(value.level))
+      ? issue(`${path}.covered`, "Only a roll still owed can be counted in a total typed at a later level.") : undefined);
 const build = object<PcBuild>({
   version: choices(PC_SHEET_VERSION), startingClassId: optional(id), classes: list(pcClass, PC_LIMITS.level),
   species: optional(buildOrigin), lineage: optional(shortText), background: optional(buildOrigin),
@@ -420,6 +425,16 @@ const payment = taggedVariant<PcCastingPayment["kind"]>("kind", {
   atWill: object({ kind: choices("atWill") }),
   ritual: object({ kind: choices("ritual") }),
 });
+const reactionPayment = taggedVariant<ReactionPayment["kind"]>("kind", {
+  slot: payment, freeUse: payment, resource: payment, atWill: payment, ritual: payment,
+  pool: object({ kind: choices("pool"), poolId }),
+});
+const reactionUse = object({
+  targetId: integer(0, Number.MAX_SAFE_INTEGER), key: label, payment: optional(reactionPayment), override: flag,
+  expected: object({ build: integer(0, PC_LIMITS.revision), play: integer(0, PC_LIMITS.revision), reactionUsed: flag }),
+});
+/** The values of a `useReaction` request. */
+export const validReactionUse = (value: unknown): boolean => reactionUse(value, "values") === undefined;
 const recoveries = optional(list(object({ poolId, amount: positive, conditionMet: optional(confirmed) })));
 const shortRestSelection = {
   optional: optional(list(manualPoolId)),

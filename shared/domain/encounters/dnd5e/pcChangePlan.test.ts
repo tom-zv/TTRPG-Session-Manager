@@ -2901,6 +2901,86 @@ describe("a lowered Constitution modifier on the levels that stay", () => {
     expect(pcConstitutionHitPoints(40, owed, rolled, 15, 16, [])).toBe(44);
   });
 
+  // Fighter at CON 15 whose three levels rolled 8 / 9 / 8, so 31. A level taken in an encounter owes its roll. "Type a total"
+  // on a later level counts it, and the die stored there is what the total leaves over the earlier maximum and its own +2.
+  describe("a roll owed below a typed total", () => {
+    const dice = [8, 9, 8];
+    const owed: Partial<PcLevelRecord> = { rollOwed: true };
+    const covered = (by: number, modifier = 2): Partial<PcLevelRecord> => ({ rollOwed: true, covered: { by, modifier } });
+    const typed = (value: number): Partial<PcLevelRecord> => ({ hp: { method: "manual", value } });
+    const recorded = dice.map((value): Partial<PcLevelRecord> => ({ hp: { method: "roll", value } }));
+    const fighter = (records: Partial<PcLevelRecord>[], hp: number, con: number, features: PcFeature[] = []): PcChangeInput => ({
+      play: initialPcPlayState(), entity: { ...ENTITY, hp, abilityScores: { ...ENTITY.abilityScores, con } }, build: withClasses([
+        { id: FIGHTING, origin: { name: "Fighter" }, level: records.length, hitDie: 10 }, { id: WIZARDRY, origin: { name: "Wizard" }, level: 0, hitDie: 6 },
+      ], {
+        startingClassId: FIGHTING, features, levels: records.map((entry, index) => ({ level: index + 1, classId: FIGHTING, spells: [], ...entry })),
+      }),
+    });
+    const raise = ({ build }: PcChangeInput, hp: number, from: number, to: number) => pcConstitutionHitPoints(hp, build, build, from, to, []);
+    const owedLevels = ({ build }: PcChangePlan) => build.levels?.filter(entry => entry.rollOwed).map(({ level, covered: by }) => [level, by]);
+    const undo = (input: PcChangeInput, level: number) => plan(input, { kind: "removeLevels", fromLevel: level }, catalog);
+    const move = (input: PcChangeInput, level: number) => plan(input, { kind: "class", level, toClassId: WIZARDRY }, catalog);
+
+    test("a total of 41 at level 5 counts level 4: CON 16 gives all five, and Undo of level 5 leaves 34 with the roll owed again", () => {
+      const input = fighter([...recorded, covered(5), typed(8)], 41, 15);
+      expect(raise(input, 41, 15, 16)).toBe(46);
+      expect(raise(input, 46, 16, 15)).toBe(41);
+      const undone = undo(fighter([...recorded, covered(5), typed(8)], 46, 16), 5);
+      expect(undone.entity.hp).toBe(34);
+      expect(owedLevels(undone)).toEqual([[4, undefined]]);
+      expect(undone.touchedLevels).toContain(4);
+      // A lower Constitution comes back too: 41 to 36 at CON 13, and 28 without the total.
+      expect(undo(fighter([...recorded, covered(5), typed(8)], 36, 13), 5).entity.hp).toBe(28);
+    });
+
+    test("the increase taken with level 5 leaves with it, from the levels that stay and once", () => {
+      // 31 + 3 at CON 16, + 8 for level 4, and 8 + 3.
+      const input = fighter([...recorded, covered(5, 3), typed(8)], 45, 16, [improvement(5, 1)]);
+      const undone = undo(input, 5);
+      expect([settledMaximum(input, undone), undone.entity.abilityScores.con]).toEqual([31, 15]);
+    });
+
+    // A die typed under Roll is stored as `manual` too. It is no total, so level 3 stays out of 26.
+    test("a die typed under Roll counts no other level: 26 at CON 15 gives 29", () => {
+      expect(raise(fighter([recorded[0], { hp: { method: "roll", value: 6 } }, owed, typed(6)], 26, 15), 26, 15, 16)).toBe(29);
+    });
+
+    test("a level moved to another class below a total gives up its own roll and is not counted: 21 gives 23", () => {
+      const moved = move(fighter([recorded[0], recorded[1], typed(8), typed(8)], 41, 15), 2);
+      expect(moved.entity.hp).toBe(30);
+      expect(owedLevels(moved)).toEqual([[2, undefined]]);
+      const three = fighter([recorded[0], owed, typed(9)], 21, 15);
+      expect(raise(three, 21, 15, 16)).toBe(23);
+    });
+
+    test("a counted level that moves stays counted; the total's own level moved gives its roll and the counted gain back", () => {
+      const input = fighter([...recorded, covered(5), typed(8)], 46, 16);
+      const moved = move(input, 4);
+      expect(moved.entity.hp).toBe(46);
+      expect(moved.build.levels?.[3]).toEqual({ level: 4, classId: WIZARDRY, spells: [], ...covered(5) });
+      const total = move(input, 5);
+      expect(total.entity.hp).toBe(34);
+      expect(owedLevels(total)).toEqual([[4, undefined], [5, undefined]]);
+    });
+
+    test("under a second total each level stays with its own: Undo of the second frees only the level it counted", () => {
+      // 41 as above, level 6 owed, and 51 typed at level 7. CON 16 then gives one on each of seven levels.
+      const records = [...recorded, covered(5), typed(8), covered(7), typed(8)];
+      expect(raise(fighter(records, 51, 15), 51, 15, 16)).toBe(58);
+      const first = undo(fighter(records, 58, 16), 7);
+      expect(first.entity.hp).toBe(46);
+      expect(owedLevels(first)).toEqual([[4, { by: 5, modifier: 2 }], [6, undefined]]);
+      expect(undo(fighter(records, 58, 16), 5).entity.hp).toBe(34);
+    });
+
+    test("recorded rolls keep their minimum of 1; a counted level follows the modifier below it", () => {
+      // CON 8: 7 + 1 + 1 = 9. 20 typed at level 5 is 12 over a die of 12 at -1; CON 6 leaves 7 + 1 + 1 less one, and one off each of the others.
+      const input = fighter([{ hp: { method: "max", value: 8 } }, { hp: { method: "roll", value: 1 } }, { hp: { method: "roll", value: 2 } }, covered(5, -1), typed(12)], 20, 8);
+      expect(raise(input, 20, 8, 6)).toBe(17);
+      expect(undo({ ...input, entity: { ...input.entity, hp: 17, abilityScores: { ...input.entity.abilityScores, con: 6 } } }, 5).entity.hp).toBe(8);
+    });
+  });
+
   test("a moved level owes its roll when it gives one up, and a further move keeps the mark; an older open level gets none", () => {
     const built = (last: Partial<PcLevelRecord>) => ({ entity: { ...ENTITY, hp: 40 }, play: initialPcPlayState(), build: withClasses([
       { id: FIGHTING, origin: { name: "Fighter" }, level: 2, hitDie: 10 }, { id: WIZARDRY, origin: { name: "Wizard" }, level: 1, hitDie: 6 },

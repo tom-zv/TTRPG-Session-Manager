@@ -1,5 +1,6 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import type { PcBuildSave, PcConflictReason, PcSheet, PcSheetCommand, PcSheetCommandKind, PcSheetContext, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
 
 /** The build/Story save input: step 01's revisioned build save. */
@@ -15,6 +16,27 @@ export type PcCommandOutcome =
   | { kind: "invalid"; issues: WriteIssue[] }
   | { kind: "failed"; message: string; retryable: boolean };
 
+/** What came of one use. `unanswered`: no reply came, and the board and the sheet have been read again since. Nothing is known about the use. */
+export type PcReactionOutcome = PcCommandOutcome | { kind: "unanswered"; sheet: PcSheet };
+
+/** How a running fight uses this character's named reactions. Only a live board gives one. */
+export type PcReactionDesk = {
+  /** The character's public name, for what a use costs them. */
+  name: string;
+  /** The reaction as the board shows it. */
+  spent: boolean;
+  /** The character's own turn while it lasts, a new value for each one. */
+  turn?: string;
+  /** A use or a mark is under way, or its answer was lost and the board is not read again yet. */
+  locked: boolean;
+  /** The character is in the Grave: no reaction can be used or marked. */
+  barred?: boolean;
+  /** Pays, marks the reaction and records it at once. Absent for a copy the sheet is not bound to: its Cast stays an ordinary one. */
+  use?(label: string, request: ReactionRequest): Promise<PcReactionOutcome>;
+  /** The board's own mark. It marks and pays nothing. */
+  mark?: ReactNode;
+};
+
 /** The client-side seam every sheet host implements (surfaces U6). */
 export type PcSheetAdapter = {
   /** Canonical, viewer-projected sheet. Components never display anything else. */
@@ -26,6 +48,8 @@ export type PcSheetAdapter = {
   inGrave?: boolean;
   /** The public name of the character a payment charges, set when the player controls several. */
   owner?: string;
+  /** Absent outside a running fight: a Cast is then an ordinary one, and features have no Use. */
+  reactions?: PcReactionDesk;
   /** Told when an unsent choice (a Cast chooser) is retired because this character can no longer pay. */
   retired?: (note: string) => void;
   /** One sheet command (resource spend/restore, HP outside binding, inspiration, rest, preparation, attunement, coins, consume). */

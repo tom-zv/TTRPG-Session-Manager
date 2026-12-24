@@ -710,6 +710,40 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
     });
   });
 
+  // PHB p145: plate needs Strength 15, chain mail 13.
+  describe("a printed armor typed as the selected armor option acts as the armor worn", () => {
+    const typed = (label: string, base: number, more: object = {}): Partial<PcBuild> =>
+      ({ armor: { options: [{ id: "a" as PcArmorId, label, base, ...more }], selectedId: "a" as PcArmorId } });
+    const plate = typed("Plate", 18), breastplate = typed("Breastplate", 14, { ability: "dex", maximumAbilityBonus: 2 });
+    const strong = { ...entity, abilityScores: { ...entity.abilityScores, str: 15 } };
+    const speeds = (patch: Partial<PcBuild>, own: Record<string, number> = { walk: 30 }, str = 15, features: PcFeature[] = []) =>
+      calculate(build(features, patch), [], { ...strong, abilityScores: { ...strong.abilityScores, str }, speeds: own }).speeds;
+
+    test("it ends Unarmored Movement and a flying speed its owner bars", () => {
+      const monk: PcClass = { id: "monk" as PcClass["id"], origin: { name: "Monk", catalogId: 9, choices: [] }, level: 2, hitDie: 8, rules: { unarmoredMovementByLevel: [0, 10] } };
+      expect([speeds({ classes: [monk] }), speeds({ classes: [monk], ...plate }), speeds({ classes: [monk], ...typed("Mage Armor", 13, { ability: "dex" }) })])
+        .toEqual([{ walk: 40 }, { walk: 30 }, { walk: 40 }]);
+      const winged = (restriction: string) => ({ species: { name: "Winged", catalogId: 30, choices: [], applied: [`effect.fixedSpeed=fly:50/${restriction}`] } });
+      const own = { walk: 30, fly: 50 };
+      expect([speeds({ ...winged("noMediumOrHeavyArmor"), ...breastplate }, own), speeds({ ...winged("noHeavyArmor"), ...breastplate }, own),
+        speeds({ ...winged("noHeavyArmor"), ...plate }, own)]).toEqual([{ walk: 30 }, own, { walk: 30 }]);
+    });
+
+    test("heavy armor above the wearer's Strength slows, also while a typed Armor Class wins", () => {
+      expect([speeds(plate, { walk: 30 }, 14), speeds(plate), speeds(typed("Chain mail", 16), { walk: 30 }, 13), speeds(typed("Ring mail", 14), { walk: 30 }, 8)])
+        .toEqual([{ walk: 20 }, { walk: 30 }, { walk: 30 }, { walk: 30 }]);
+      expect(speeds({ armor: { ...plate.armor!, manual: 18 } }, { walk: 30 }, 14)).toEqual({ walk: 20 });
+    });
+
+    test("it counts for bonuses that need armor, and a formula is still offered in its place", () => {
+      const defense = owner("defense", ["effect.armorBonus=body:1"]);
+      const ac = (patch: Partial<PcBuild>) => calculate(build([defense], patch)).ac;
+      expect([ac(plate).total, ac(typed("Mage Armor", 13)).total]).toEqual([19, 13]);
+      const barbarian = { species: { name: "Training", applied: ["effect.armor=formula:barbarian"] } };
+      expect(ac({ ...plate, ...barbarian }).formulas).toMatchObject([{ eligible: true }]);
+    });
+  });
+
   // EEPC p5, PSA p15, PSX p16-17, PSZ p10, SCAG p118: a flying or climbing speed of a fixed distance that armor takes away.
   describe("a fixed speed its owner's armor rule bars", () => {
     const worn = (category: string, equipped = true): PcInventoryRow => ({ rowId: category, name: category, quantity: 1, equipped, rules: { category, effects: [] } });
@@ -862,7 +896,8 @@ describe("initiative, Jack of All Trades and movement from accepted owners (08)"
         });
       });
 
-      test.each([["Hill", 15], ["Hill Dwarf", 25], ["Mountain Dwarf", 25], ["Duergar", 25], ["Sea Dwarf", 15]])(
+      test.each([["Hill", 15], ["Hill Dwarf", 25], ["Mountain Dwarf", 25], ["Duergar", 25], ["Gold Dwarf", 25], ["shield dwarf", 25], ["Gray Dwarf", 25], ["grey dwarf", 25],
+        ["Sea Dwarf", 15], ["Gold Dwarf Exile", 15]])(
         "a lineage %s typed on a build with no species", (lineage, walk) => {
           expect(at(10, build([], { lineage }), [heavy(15)], { walk: 25 })).toEqual({ walk });
         });

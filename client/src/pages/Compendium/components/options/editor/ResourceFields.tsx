@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import type { PcCatalogResource } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcClass, PcRecoveryRule } from "shared/DTO/pcSheets/types.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { poolCapacity } from "shared/domain/encounters/dnd5e/pcClassRules.js";
+import { poolCapacity, poolUnlimited } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { LiveInput, LiveSelect, LiveSpecField, LiveToggle, RemoveLiveEntry } from "../../sheetEditor/live/LiveField.js";
 import type { OptionDraft, OptionModes } from "./model/optionDraft.js";
 import { FACTOR_SUGGESTIONS, formatFactor, parseFactor } from "./model/fractions.js";
@@ -10,6 +10,7 @@ import { ABILITY_OPTIONS, SUPERIORITY_DICE, entryLens, lensField, newEntryKey, n
 import { NUMBER_CELL, TABLE_LEVELS } from "./model/progressionTable.js";
 import { Group, Line } from "./EditorParts.js";
 import { useOptionEdit } from "./OptionEditContext.js";
+import { UNLIMITED_USES } from "../../pcSheet/play/counterText.js";
 import { FormulaFill, ProgressionTableInput } from "./ProgressionTableInput.js";
 import styles from "./OptionEditor.module.css";
 
@@ -17,17 +18,31 @@ type Capacity = PcCatalogResource["capacity"];
 const CAPACITY_KINDS = [{ value: "fixed", label: "a fixed number" }, { value: "table", label: "a table by level" }, { value: "formula", label: "a formula" }];
 const LEVEL_SOURCES = [{ value: "classLevel", label: "class level" }, { value: "characterLevel", label: "character level" }];
 const FORMULA_SOURCES = [...LEVEL_SOURCES, { value: "proficiency", label: "proficiency bonus" }];
+const UNLIMITED_LEVELS = [{ value: "", label: "never" }, ...Array.from({ length: TABLE_LEVELS }, (_, index) => ({ value: String(index + 1), label: `level ${index + 1}` }))];
 
 const PREVIEW_MODIFIER = 3;
 const PREVIEW_MODIFIERS: Record<PcAbility, number> = {
   str: PREVIEW_MODIFIER, dex: PREVIEW_MODIFIER, con: PREVIEW_MODIFIER, int: PREVIEW_MODIFIER, wis: PREVIEW_MODIFIER, cha: PREVIEW_MODIFIER,
 };
-/** The maximum a sheet would show for a single-class character of this level. */
-function capacityAt(capacity: Capacity, level: number): number {
+/** A single-class character of this level. */
+function previewAt(capacity: Capacity, level: number) {
   const id = "preview" as PcClass["id"];
-  return poolCapacity({ capacity: 0, scaling: capacity.kind === "fixed" ? capacity : { ...capacity, classId: id } }, {
-    classes: [{ id, level } as PcClass], characterLevel: level, proficiency: 2 + Math.floor((level - 1) / 4), modifiers: PREVIEW_MODIFIERS,
-  });
+  return {
+    pool: { capacity: 0, scaling: capacity.kind === "fixed" ? capacity : { ...capacity, classId: id } },
+    context: { classes: [{ id, level } as PcClass], characterLevel: level, proficiency: 2 + Math.floor((level - 1) / 4), modifiers: PREVIEW_MODIFIERS },
+  };
+}
+
+/** The maximum a sheet would count at this level. */
+function capacityAt(capacity: Capacity, level: number): number {
+  const { pool, context } = previewAt(capacity, level);
+  return poolCapacity(pool, context);
+}
+
+/** What a sheet shows at this level: a number, or that the uses have no limit. */
+function usesAt(capacity: Capacity, level: number): number | string {
+  const { pool, context } = previewAt(capacity, level);
+  return poolUnlimited(pool, context) ? UNLIMITED_USES : poolCapacity(pool, context);
 }
 
 /** Another kind of capacity, starting near what the resource had. */
@@ -71,7 +86,11 @@ function CapacityFields({ resource }: { resource: PcCatalogResource }) {
           <span className={styles.pair}>: <LiveSpecField spec={numberField(capacityLens(key, "fixed"), "amount", { id: `${id}.amount`, label: `${label} uses` }, { min: 0, max: PC_LIMITS.amount, required: true })} /></span>
         )}
         {capacity.kind === "table" && (
-          <LiveSelect id={`${id}.by`} label={`${label} level`} value={capacity.by} options={LEVEL_SOURCES} onChange={by => change({ ...capacity, by: by as typeof capacity.by })} />
+          <>
+            <LiveSelect id={`${id}.by`} label={`${label} level`} value={capacity.by} options={LEVEL_SOURCES} onChange={by => change({ ...capacity, by: by as typeof capacity.by })} />
+            <span className={styles.pair}>no limit from <LiveSelect id={`${id}.unlimitedFrom`} label={`${label} no limit from`} value={String(capacity.unlimitedFrom ?? "")} options={UNLIMITED_LEVELS}
+              onChange={from => change(withField(capacity, "unlimitedFrom", from ? Number(from) : undefined))} /></span>
+          </>
         )}
         {capacity.kind === "formula" && (
           <>
@@ -95,6 +114,7 @@ function CapacityFields({ resource }: { resource: PcCatalogResource }) {
           label={`${label} uses`}
           codec={NUMBER_CELL}
           required
+          unlimitedFrom={capacity.unlimitedFrom}
           lens={{
             get: (draft, modes) => {
               const value = table.get(draft, modes);
@@ -114,7 +134,7 @@ function CapacityFields({ resource }: { resource: PcCatalogResource }) {
           <select id={previewId} aria-label={`${label} preview level`} value={level} onChange={event => setLevel(Number(event.target.value))}>
             {Array.from({ length: TABLE_LEVELS }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
           </select>
-          : <output htmlFor={previewId}>{capacityAt(capacity, level)}</output>
+          : <output htmlFor={previewId}>{usesAt(capacity, level)}</output>
           {capacity.kind === "formula" && capacity.ability && ` (with a +${PREVIEW_MODIFIER} modifier)`}
         </p>
       )}

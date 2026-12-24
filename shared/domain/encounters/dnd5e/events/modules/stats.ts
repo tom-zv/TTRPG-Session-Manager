@@ -8,6 +8,9 @@ export const statHandlers = {
   setReactionUsed(_state, entity, event): void {
     entity.reactionUsed = event.values.used;
   },
+  namedReaction(_state, entity): void {
+    entity.reactionUsed = true;
+  },
   setConditions(state, entity, event): void {
     const board = rosterState(state);
     const effects = state.effects ?? normalizeEffects(board);

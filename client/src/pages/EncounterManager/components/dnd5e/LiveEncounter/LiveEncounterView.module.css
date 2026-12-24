@@ -682,6 +682,33 @@ nav:has(> button:only-of-type):not(:has(> a)) + :global(.page-container) .liveEn
   padding-right: 7rem;
 }
 
+/* A turned phone: the name and the round share one line, so the panes keep the height. */
+@media (max-height: 500px) {
+  .liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader {
+    flex-direction: row;
+    align-items: center;
+    min-height: 40px;
+  }
+
+  .liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader > div:last-child {
+    width: auto;
+  }
+
+  .liveEncounterShell:not([data-gm-board]) .stickyEncounterHeader h1 {
+    -webkit-line-clamp: 1;
+    font-size: var(--fs-xl);
+  }
+
+  .liveEncounterShell:not([data-gm-board]) .boardArea {
+    margin-block: 6px;
+  }
+
+  nav:has(+ :global(.page-container) > .liveEncounterShell:not([data-gm-board])):has(> button:only-of-type):not(:has(> a)) {
+    min-height: 40px;
+    padding-block: 0;
+  }
+}
+
 /* The tabs carry the study's marks: a cursor for the current turn, a pin for each pinned combatant. */
 .references > button {
   display: inline-flex;

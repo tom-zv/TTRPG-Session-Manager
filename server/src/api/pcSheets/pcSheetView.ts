@@ -2,7 +2,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { ConflictError, ValidationError } from "src/api/HttpErrors.js";
 import type {
   PcBuild, PcBuildOrigin, PcCatalogState, PcCommandIssue, PcConflictReason, PcFeatureCatalogEntry, PcFeatureChoiceSelection, PcOrigin,
-  PcRevisions, PcSheet, PcSheetContext,
+  PcOriginRef, PcRevisions, PcSheet, PcSheetContext,
 } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eIdentifiedInventory } from "shared/domain/encounters/dnd5e/inventory.js";
 import type { WriteIssue } from "shared/domain/writeValidation.js";
@@ -11,17 +11,18 @@ import { PC_ITEM_PICK_MARK } from "shared/domain/encounters/dnd5e/pcItemPicks.js
 import { pcPlainMark } from "shared/domain/encounters/dnd5e/pcBranchMarks.js";
 import { pcWithLocalPayments } from "shared/domain/encounters/dnd5e/pcFeatSpellSlot.js";
 import { pcEffectOwners, PC_VITAL_GROUP_MARK } from "shared/domain/encounters/dnd5e/pcVitals.js";
-import { isPcOriginText, pcBuildOrigins } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcAsideOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
+import { isPcOriginText, parsePcOriginRef, pcBuildOrigins, pcReachedLevel } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
+import { isPcLeftOut, pcAsideOf, pcLeftOutOf, pcLeftOutSpellOf } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSubclassMarkOf } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
 import { pcSpellMarks, pcSpellRights } from "shared/domain/encounters/dnd5e/pcSpellGrants.js";
 import { recoveryOfferViews } from "shared/domain/encounters/dnd5e/pcRecoveryOffers.js";
 import { pcReplacedReferences } from "shared/domain/encounters/dnd5e/pcAcquire/classReplacements.js";
-import { readPcCatalogOption, readPcCatalogOptionStates } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { readPcCatalogOption, readPcCatalogOptionStates, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchSpellById } from "src/api/compendium/spells/spellModel.js";
 import { dnd5eEntityDbToDomain } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import type { DnD5eEntityDB } from "../compendium/entities/dnd5e/types.js";
 import { projectInventory } from "../compendium/entities/dnd5e/dnd5eInventoryModel.js";
+import { findGrantSpell, originHoldsSpell, originSpellLines, takenSpellLines } from "./pcGrantSpells.js";
 import { readPcCatalogLinks, readPcItemRules, type PcSheetRow } from "./pcSheetModel.js";
 import { inventoryViewer, type LockedSheet, type PcSheetViewer } from "./pcSheetAccess.js";
 
@@ -114,13 +115,22 @@ function redactOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
   return origin.catalogId === undefined || scope.options.has(origin.catalogId) ? origin : hiddenOrigin(origin, scope);
 }
 
+/** An origin without what it left out as unavailable (`pcLeftOutMark`), which no viewer is sent. */
+function withoutLeftOut<T extends PcOrigin>(origin: T): T {
+  const applied = origin.applied?.filter(mark => !isPcLeftOut(mark));
+  if (!applied || applied.length === origin.applied?.length) return origin;
+  const next: T = { ...origin, applied };
+  if (applied.length === 0) delete next.applied;
+  return next;
+}
+
 /**
  * A feature's origin as the viewer may read it: also without the subclass mark of a subclass out of scope (02-R6), such as the
  * hidden former parent of a reparented option. Saved back unchanged, the stored source is kept (`BuildResolver.featureLinks`),
  * and a preview without the mark leaves that subclass's dice unlinked.
  */
 function redactFeatureOrigin(origin: PcOrigin, scope: RedactionScope): PcOrigin {
-  const shown = redactOrigin(origin, scope);
+  const shown = withoutLeftOut(redactOrigin(origin, scope));
   const applied = shown.applied?.filter(mark => {
     const subclass = pcSubclassMarkOf(mark);
     return subclass === undefined || scope.options.has(subclass);
@@ -141,7 +151,7 @@ function redactBuildOrigin(origin: PcBuildOrigin, scope: RedactionScope): PcBuil
   if (!scope.options.has(origin.catalogId)) return { ...hiddenOrigin(origin, scope), choices };
   const applied = origin.applied?.filter(mark => {
     const aside = pcAsideOf(mark);
-    return !aside || scope.options.has(aside.id);
+    return (!aside || scope.options.has(aside.id)) && !isPcLeftOut(mark);
   });
   if (!applied || applied.length === origin.applied?.length) return { ...origin, choices };
   const shown: PcBuildOrigin = { ...origin, choices, applied };
@@ -159,19 +169,71 @@ export function typedOrigin({ name, book, page, custom }: PcOrigin): PcOrigin & 
  * recorded has nothing to compare. An option this viewer cannot see (hidden, or not in the campaign)
  * never shows that it changed.
  */
-async function catalogStates(connection: PoolConnection, build: PcBuild | null, scope: LinkScope): Promise<PcSheet["catalogStates"]> {
+async function catalogStates(
+  connection: PoolConnection, build: PcBuild | null, scope: LinkScope, viewer: PcSheetViewer,
+): Promise<PcSheet["catalogStates"]> {
   const origins = build ? pcBuildOrigins(build).filter(({ origin }) => origin.catalogId !== undefined) : [];
   if (origins.length === 0) return undefined;
   const texts = new Set<string>(build?.features.filter(feature => isPcOriginText(build, feature)).map(feature => `feature:${feature.id}`));
   const options = await readPcCatalogOptionStates([...new Set(origins.flatMap(({ origin }) => origin.catalogId ?? []))], connection);
+  const offers = await leftOutOffers(connection, build!, scope, viewer);
   return Object.fromEntries(origins.map(({ ref, origin }): [string, PcCatalogState] => {
     const option = options.get(origin.catalogId!);
     // The entry with the species' or background's own text follows that origin, which is the one to review.
     if (texts.has(ref)) return [ref, "current"];
     if (!option || option.deleted) return [ref, "removed"];
     const changed = scope.options.has(origin.catalogId!) && origin.catalogRevision !== undefined && origin.catalogRevision !== option.revision;
-    return [ref, changed ? "changed" : "current"];
+    return [ref, changed || offers.has(ref) ? "changed" : "current"];
   }));
+}
+
+/**
+ * The origins that left out a link now available to the campaign (`pcLeftOutMark`) at a level the character has reached
+ * and does not hold. Judged by the players' rule for the GM too: it is the one a save and an Update assign by.
+ */
+async function leftOutOffers(
+  connection: PoolConnection, build: PcBuild, scope: LinkScope, viewer: PcSheetViewer,
+): Promise<ReadonlySet<string>> {
+  if (viewer.campaignId === null) return new Set();
+  const held = new Set(build.features.flatMap(feature => feature.source.catalogId ?? []));
+  const marked = pcBuildOrigins(build).flatMap(({ ref, origin }) => {
+    const kind = origin.catalogId === undefined ? undefined : scope.options.get(origin.catalogId)?.kind;
+    if (!kind || parsePcOriginRef(ref).kind === "pool" || parsePcOriginRef(ref).kind === "spellSource") return [];
+    const reached = pcReachedLevel(build, ref, kind);
+    const targets = (origin.applied ?? []).flatMap(mark => {
+      const left = pcLeftOutOf(mark);
+      return left && left.level <= reached && !held.has(left.id) ? [left.id] : [];
+    });
+    const spells = new Set((origin.applied ?? []).flatMap(mark => pcLeftOutSpellOf(mark) ?? []));
+    return targets.length || spells.size ? [{ ref, catalogId: origin.catalogId!, targets, spells }] : [];
+  });
+  const usable = await readVisiblePcOptionIds(
+    { campaignId: viewer.campaignId, optionIds: [...new Set(marked.flatMap(entry => [entry.catalogId, ...entry.targets]))] }, connection,
+  );
+  const offers = new Set<string>();
+  for (const { ref, catalogId, targets, spells } of marked) {
+    if (!usable.has(catalogId)) continue;
+    // A custom feat stands for a background's printed one: the save does not take it either.
+    const replaced = new Set(targets.length && ref === "background" && build.background?.custom?.feat !== undefined
+      ? (await readPcGrantLinks(catalogId, connection)).flatMap(({ target }) => target.kind === "feat" ? [target.id] : []) : []);
+    if (targets.some(id => usable.has(id) && !replaced.has(id)) || await leftOutSpellReady(connection, viewer.campaignId, build, ref, catalogId, spells)) offers.add(ref);
+  }
+  return offers;
+}
+
+/** Whether a granted spell that was left out can be added now: still granted, not taken or held since, and usable. */
+async function leftOutSpellReady(
+  connection: PoolConnection, campaignId: number, build: PcBuild, ref: PcOriginRef, optionId: number, marked: ReadonlySet<string>,
+): Promise<boolean> {
+  const option = marked.size ? await readPcCatalogOption({ campaignId, optionId, includeHidden: false }, connection) : null;
+  if (!option) return false;
+  const taken = takenSpellLines(build, ref);
+  for (const { line, spell } of await originSpellLines(connection, campaignId, build, ref, option)) {
+    if (!marked.has(line) || taken.has(line)) continue;
+    const found = await findGrantSpell(connection, campaignId, option, spell);
+    if (found && !originHoldsSpell(build, ref, option, found)) return true;
+  }
+  return false;
 }
 
 /**
@@ -296,7 +358,7 @@ export async function project(
       return granted ? { ...spell, eligible: true, prepared: true, rights: granted } : spell;
     }), row.build);
   }
-  const states = await catalogStates(connection, row.build, scope);
+  const states = await catalogStates(connection, row.build, scope, viewer);
   const leftOut = await leftOutClassFeatures(connection, row.build, scope, viewer);
   return {
     ...sheet,

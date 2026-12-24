@@ -1,7 +1,7 @@
 import type {
-  PcAttack, PcBuild, PcCalculatedSheet, PcFeature, PcFeatureId, PcPlayModule, PcSheet, PcSpellView, PcTiming,
+  PcAttack, PcBuild, PcCalculatedSheet, PcFeature, PcFeatureId, PcPlayModule, PcPoolView, PcSheet, PcSpellView, PcTiming,
 } from "../../../DTO/pcSheets/types.js";
-import type { PcReaction } from "../../../DTO/pcSheets/reactions.js";
+import type { PcReaction, ReactionCost, ReactionUse } from "../../../DTO/pcSheets/reactions.js";
 import { buildSpellLookup, resolveSpell, type SpellRef, type SpellSummary } from "../../dnd5e/spell.js";
 
 /** What can sit on a character's Play tab, under which key, with which timing. Used by Play and by the server's reaction summary. */
@@ -107,6 +107,12 @@ export function entrySpell(sheet: PcSheet, entry: ActionEntry): PcSpellView | un
   return sheet.calculated.spells.find(spell => spell.sourceId === sourceId && spell.id === spellId);
 }
 
+/** The counters a feature's reaction spends one use of, or an attack's through its feature. */
+export function linkedPools(sheet: PcSheet, entry: ActionEntry): PcPoolView[] {
+  const ids = entry.kind === "spell" ? [] : entry.feature?.poolIds ?? [];
+  return ids.flatMap(id => sheet.calculated.pools.find(pool => pool.id === id) ?? []);
+}
+
 /** The slot that can pay for this spell, whatever is left of it, in the words of Play's cast choice. */
 function slotCost(sheet: PcSheet, spell: PcSpellView): string {
   const payers = sheet.calculated.pools.filter(({ slotLevel, slotFor }) =>
@@ -127,8 +133,20 @@ function fixedCosts(sheet: PcSheet, entry: ActionEntry): string[] {
     if (binding || spell.atWill || spell.level === 0) return [];
     return [spell.withSlot === false ? label(spell.freeUsePoolId) ?? "Limited use" : slotCost(sheet, spell)];
   }
-  return entry.kind === "spell" ? [] : (entry.feature?.poolIds ?? []).flatMap(id => label(id) ?? []);
+  return linkedPools(sheet, entry).map(pool => pool.label);
 }
+
+/** One cost of a use, as the table reads it. */
+export const reactionCostText = (cost: ReactionCost) => cost.kind === "freeUse" ? `${cost.amount} free ${cost.amount === 1 ? "use" : "uses"}`
+  : cost.kind === "slot" ? `${cost.amount} ${cost.label}` : `${cost.label} × ${cost.amount}`;
+
+/** "1 level 1 slot · Reaction used": what a use took, beside its name. */
+export const reactionUseCost = ({ costs, override }: ReactionUse) =>
+  [...costs.map(reactionCostText), override ? "Reaction stayed used" : "Reaction used"].join(" · ");
+
+/** "Cast Shield · 1 level 1 slot · Override": a named use for everyone who sees who made it. */
+export const reactionUseText = ({ name, spell, costs, override }: ReactionUse) =>
+  [`${spell ? "Cast" : "Used"} ${name}`, ...costs.map(reactionCostText), ...(override ? ["Override"] : [])].join(" · ");
 
 export const isNamedReaction = (entry: ActionEntry) => entry.timing === "reaction";
 

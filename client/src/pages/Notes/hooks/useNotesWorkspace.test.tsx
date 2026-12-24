@@ -626,6 +626,28 @@ describe("E24: a declined leave", () => {
     dirty = new Set([activeTabId(rendered.result)]);
     rendered.rerender();
   };
+  test("on a browser Back returns to a passage address with its hash.", async () => {
+    const rendered = onC();
+    const { result } = rendered;
+    const followed = noteUrl("C.md") + "#North";
+    act(() => result.current.navigate(followed, { state: { noteLink: true } }));
+    markDraft(rendered);
+
+    await traverse(() => window.history.back());
+    // Within the note: the draft is not left, so nothing is asked.
+    expect(question(result)).toBeNull();
+    await traverse(() => window.history.forward());
+    await traverse(() => window.history.go(-2));
+    expect(url(result)).toBe(noteUrl("B.md"));
+    expect(question(result)).not.toBeNull();
+
+    act(() => result.current.workspace.leaveQuestion!.onCancel());
+    await waitFor(() => expect(historyIndex()).toBe(3));
+    expect(url(result)).toBe(noteUrl("C.md"));
+    expect(window.location.hash).toBe("#North");
+    expect(question(result)).toBeNull();
+  });
+
   /** Cancel, then wait until the browser has stepped back to C. */
   const cancelBackTo = async (result: ReturnType<typeof onC>["result"], path: string, index: number) => {
     act(() => result.current.workspace.leaveQuestion!.onCancel());

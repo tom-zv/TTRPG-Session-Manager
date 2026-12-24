@@ -32,7 +32,7 @@ export async function getOriginal(encounterId: number, { operationId, version, r
 export type Original = Awaited<ReturnType<typeof getOriginal>>;
 
 /** Everything that a rewind to before this action covers, or its Redo with all that was undone together. */
-export function getGroupPreview(encounterId: number, operationId: string, kind: "rewind" | "redo", signal: AbortSignal) {
+export function getGroupPreview(encounterId: number, operationId: string, kind: "rewind" | "redo", signal?: AbortSignal) {
   return requestJson<RewindPreview>(
     `/api/dnd5e/encounters/${encounterId}/history/${encodeURIComponent(operationId)}/rewind-preview${kind === "redo" ? "?kind=redo" : ""}`,
     "Could not preview this correction",

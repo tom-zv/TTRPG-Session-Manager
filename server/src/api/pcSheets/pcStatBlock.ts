@@ -15,6 +15,7 @@ import {
 import { dnd5eEntityDbToDomain, dnd5eEntityToWriteDb } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
 import { readEntity, updateEntity } from "../compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { DnD5eEntityUpdateDB } from "../compendium/entities/dnd5e/types.js";
+import { hasTypedStatBlockNumber, statBlockPassivePerception } from "./passivePerceptionState.js";
 import {
   lockPcSheetRow, readPcCurrentHp, readPcSheetRow, samePcJson, storePcBuild, storePcBuildRevision, storePcCurrentHp, storePcPlay, type PcSheetRow,
 } from "./pcSheetModel.js";
@@ -183,10 +184,12 @@ function sameTotal(text: string, modifier: PcCalculatedModifier): boolean {
  * key the build lists on the stat block that the sent object leaves out or blanks is cleared: the
  * build stops training, adjusting or overriding it (conditional bonuses stay). What the stat block
  * already showed is not an edit: an item changed or hidden since the last write leaves it outdated.
+ * Neither is a total the build itself gives, at the scores held before (`totals`) or saved now (`next`): the
+ * Compendium editor recalculates its automatic values when a score changes.
  */
 function adoptLegacyTotals<K extends string>(
   inputs: Partial<Record<K, PcModifierInput>>, legacy: Record<string, string> | null,
-  shown: Record<string, string> | undefined, totals: Record<K, PcCalculatedModifier>, keys: readonly K[],
+  shown: Record<string, string> | undefined, totals: Record<K, PcCalculatedModifier>, next: Record<K, PcCalculatedModifier>, keys: readonly K[],
 ): void {
   const sent = standardTotals(legacy, keys);
   const before = standardTotals(shown, keys);
@@ -197,7 +200,7 @@ function adoptLegacyTotals<K extends string>(
       if (!notable(totals[key])) continue;
       const conditional = inputs[key]?.conditional;
       inputs[key] = { ...(conditional ? { conditional } : {}), totalOverride: null };
-    } else if (!sameTotal(text, totals[key])) {
+    } else if (!sameTotal(text, totals[key]) && !sameTotal(text, next[key])) {
       inputs[key] = { ...inputs[key], totalOverride: text };
     }
   }
@@ -208,6 +211,27 @@ export const clampPcCurrentHp = (currentHp: number | null, maxHp: number): numbe
   currentHp !== null && currentHp > maxHp ? maxHp : currentHp;
 
 const revisionLimit = () => new ConflictError("The revision limit has been reached.");
+
+/** The build once the own Constitution goes from `held` to `con` in a stat block. That moves no HP, so only the credit follows. */
+function withRebasedCredit(build: PcBuild, held: number, con: number, rows: readonly PcInventoryRow[]): PcBuild {
+  const credit = pcRebasedCredit(build, held, con, rows, build.hpCredit);
+  const rebased: PcBuild = { ...build, hpCredit: credit };
+  if (credit === 0) delete rebased.hpCredit;
+  return rebased;
+}
+
+/**
+ * Before a first build: the editor leaves an automatic number out or sends null, so one that was not typed, or not stored
+ * yet, follows the save's scores and skills. A typed one stays.
+ */
+function withAutomaticPassivePerception(before: DnD5eEntityDetails, data: DnD5eEntityUpdateDB): DnD5eEntityUpdateDB {
+  if (data.passive_perception === undefined ? hasTypedStatBlockNumber(before) : data.passive_perception !== null) return data;
+  const next = {
+    ...before, abilityScores: data.ability_scores ?? before.abilityScores,
+    skills: data.skills === undefined ? before.skills : data.skills ?? undefined,
+  };
+  return { ...data, passive_perception: statBlockPassivePerception(next) };
+}
 
 export interface PcTemplateWrite {
   /** The template write to store, with the build's stat-block fields written through. */
@@ -224,61 +248,73 @@ export interface PcTemplateWrite {
  * - With or without a build, a change to any template field a build save may replace
  *   (PC_BUILD_ENTITY_FIELDS) advances the build revision once, so an older build save is stale.
  * - A changed maximum HP clamps stored current HP and advances the play and carry revisions.
- * NPCs and role changes keep the legacy behaviour, except that a change back to PC writes the sheet's Initiative line.
+ * A change back to PC writes the sheet's fields again: what the NPC showed is not an edit, only what this save changes is.
+ * While it is an NPC, or becomes one, a build only follows a new Constitution with its HP credit.
  * `loadRows` reads the carried rows with their `rules`, only for a character with a build.
  */
 export async function syncPcBuildWithTemplateWrite(
   connection: PoolConnection, entityId: number, data: DnD5eEntityUpdateDB, loadRows: () => Promise<readonly PcInventoryRow[]>,
 ): Promise<PcTemplateWrite> {
   const stored = await readEntity(connection, entityId);
-  if (!stored || (stored.role !== "pc" && data.role !== "pc")) return { data, finish: () => Promise.resolve() };
-  const row = await lockPcSheetRow(connection, entityId);
-  if (stored.role !== "pc") {
-    // Back to a player character: this save writes the sheet's Initiative line again.
-    if (!row.build) return { data, finish: () => Promise.resolve() };
-    const entity = dnd5eEntityDbToDomain(stored);
-    const next = { ...entity, abilityScores: data.ability_scores ?? entity.abilityScores };
-    const calculated = calculatePcSheet(next, row.build, row.play ?? initialPcPlayState(), await loadRows());
-    const { printedDetails } = pcStatBlockFields(row.build, calculated, next.abilityScores);
-    return { data: { ...data, printed_details: printedDetails }, finish: () => Promise.resolve() };
+  const nextRole = data.role ?? stored?.role;
+  if (!stored || (stored.role !== "pc" && nextRole !== "pc" && (data.ability_scores?.con ?? stored.ability_scores.con) === stored.ability_scores.con)) {
+    return { data, finish: () => Promise.resolve() };
   }
-  const demoting = data.role !== undefined && data.role !== "pc";
-  if ((demoting || (data.hp !== undefined && data.hp !== stored.hp)) && await readLivePc(connection, entityId, row)) {
+  const row = await lockPcSheetRow(connection, entityId);
+  const promoting = stored.role !== "pc" && data.role === "pc";
+  if (promoting && !row.build) return { data, finish: () => Promise.resolve() };
+  const demoting = stored.role === "pc" && data.role !== undefined && data.role !== "pc";
+  if (stored.role === "pc" && (demoting || (data.hp !== undefined && data.hp !== stored.hp)) && await readLivePc(connection, entityId, row)) {
     throw new ConflictError(demoting ? "End the live encounter before changing the character's role."
       : "Change maximum HP on the live encounter board.");
   }
-  if (demoting) {
-    return { data, finish: () => Promise.resolve() };
-  }
 
   const before = dnd5eEntityDbToDomain(stored);
+  const { con } = before.abilityScores;
+  const nextCon = data.ability_scores?.con ?? con;
+  if (nextRole !== "pc") {
+    if (!row.build || nextCon === con) return { data, finish: () => Promise.resolve() };
+    const rebased = withRebasedCredit(row.build, con, nextCon, await loadRows());
+    return {
+      data,
+      finish: async () => {
+        if (samePcJson(rebased, row.build)) return;
+        if (row.buildRevision >= PC_LIMITS.revision) throw revisionLimit();
+        await storePcBuild(connection, entityId, rebased, row.buildRevision + 1);
+      },
+    };
+  }
+
   let build = row.build;
   let synced = data;
   if (row.build) {
     const play = row.play ?? initialPcPlayState();
     const rows = await loadRows();
     const calculated = calculatePcSheet(before, row.build, play, rows);
+    const rescored = data.ability_scores ? calculatePcSheet({ ...before, abilityScores: data.ability_scores }, row.build, play, rows) : calculated;
     const edited = structuredClone(row.build);
-    if (data.languages !== undefined) edited.training.languages = [...(data.languages ?? [])];
-    if (data.alignment !== undefined) edited.story.alignment = data.alignment;
-    if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, before.skills, calculated.skills, SKILLS);
-    if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(edited.saves, data.saves, before.saves, calculated.saves, ABILITY_KEYS);
-    if (data.ac !== undefined && data.ac !== before.ac && data.ac !== calculated.ac.total) edited.armor = { ...edited.armor, manual: data.ac };
+    const edits = (key: "languages" | "alignment") => data[key] !== undefined && !(promoting && samePcJson(data[key] ?? null, before[key] ?? null));
+    if (edits("languages")) edited.training.languages = [...(data.languages ?? [])];
+    if (edits("alignment")) edited.story.alignment = data.alignment;
+    if (data.skills !== undefined) adoptLegacyTotals(edited.skills, data.skills, before.skills, calculated.skills, rescored.skills, SKILLS);
+    if (data.saves !== undefined) adoptLegacyTotals<PcAbility>(edited.saves, data.saves, before.saves, calculated.saves, rescored.saves, ABILITY_KEYS);
+    if (data.ac !== undefined && data.ac !== before.ac && ![calculated.ac.total, rescored.ac.total].includes(data.ac)) edited.armor = { ...edited.armor, manual: data.ac };
     if (data.size !== undefined && data.size !== before.size && data.size !== calculated.size && pcVitalEffects(edited).size) {
       const size = PLAYER_CHARACTER_SIZES.find(candidate => candidate === data.size);
       if (!size) throw new ValidationError("Invalid entity data.", [{ path: "size", message: "Invalid character size." }]);
       edited.sizeOverride = size;
     }
-    if (data.passive_perception !== undefined && data.passive_perception !== (before.passivePerception ?? null)
-      && data.passive_perception !== calculated.passivePerception.total) {
-      edited.passivePerceptionOverride = data.passive_perception;
+    if (data.passive_perception !== undefined) {
+      // The editor says what it means for a character: a number is typed, null is automatic. The save that makes an NPC a
+      // character sends the number the NPC showed, so there only one that nothing else explains is typed.
+      const typed = !promoting || (data.passive_perception !== (before.passivePerception ?? null)
+        && ![calculated, rescored, calculatePcSheet({ ...before, abilityScores: data.ability_scores ?? before.abilityScores }, edited, play, rows)]
+          .some(({ passivePerception }) => passivePerception.total === data.passive_perception));
+      if (typed) edited.passivePerceptionOverride = data.passive_perception;
     }
 
     // A typed Constitution moves no HP: the credit follows what it takes from the items' part.
-    const { con } = before.abilityScores;
-    const credit = pcRebasedCredit(edited, con, data.ability_scores?.con ?? con, rows, edited.hpCredit);
-    if (credit === 0) delete edited.hpCredit;
-    else edited.hpCredit = credit;
+    const credited = withRebasedCredit(edited, con, nextCon, rows);
 
     const next: DnD5eEntityDetails = {
       ...before,
@@ -288,7 +324,7 @@ export async function syncPcBuildWithTemplateWrite(
       saves: data.saves === undefined ? before.saves : data.saves ?? undefined,
       passivePerception: data.passive_perception === undefined ? before.passivePerception : data.passive_perception ?? undefined,
     };
-    const normalized = normalizePcBuildOverrides(edited, next, row.build);
+    const normalized = normalizePcBuildOverrides(credited, next, row.build);
     const issues = validatePcBuild(normalized);
     if (issues.length > 0) {
       throw new ValidationError("Invalid entity data.", issues.map(issue => ({ path: issue.field, message: issue.message })));
@@ -306,6 +342,8 @@ export async function syncPcBuildWithTemplateWrite(
       passive_perception: fields.passivePerception,
       printed_details: fields.printedDetails,
     };
+  } else {
+    synced = withAutomaticPassivePerception(before, data);
   }
 
   return {

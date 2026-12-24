@@ -1007,6 +1007,22 @@ describe('the server moves the maximum with every Constitution increase taken or
     expect(shown(swapped)).toEqual([44, 16]);
   });
 
+  // A homebrew penalty. The plan of Undo raises the score itself, a plain removal leaves it to the save: 2 points either way.
+  test.each([[false, 2, 16, 44, 44], [true, 2, 16, 44, 34], [false, 1, 2, 16, 16]])('a feat with a fixed −2 CON gives its points back once (Undo: %s), the %i it took', async (undo, taken, con, hp, after) => {
+    const { made, sheet } = await levelled(con, hp, DICE);
+    const weary = await made.create({ kind: 'feat', name: 'Weary', description: 'Tired.', metadata: { abilityIncreases: [{ ability: 'con', amount: -2 }, { ability: 'str', amount: -2 }] } });
+    const { str } = sheet.entity.abilityScores;
+    const id = 'feature-feat-at-level-4' as PcFeatureId;
+    const build: PcBuild = { ...sheet.build, features: [{ ...featureOf(weary, id), acquiredAtLevel: 4 }] };
+    const held = await made.ok({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: weary.id, featureId: id, keys: increaseKeys(weary, sheet, build, id) }] });
+    expect(held.entity.abilityScores).toMatchObject({ con: con - taken, str: str - 2 });
+    const plan = resolveChangePlan(held, { kind: 'removeLevels', fromLevel: 4 }, new Map([[weary.id, weary]]));
+    const left = await made.ok({ expectedRevision: held.revisions.build, ...(undo
+      ? { build: plan.build, entity: { hp: plan.entity.hp, abilityScores: plan.entity.abilityScores } } : { build: { ...held.build, features: [] } }) });
+    expect(left.entity.abilityScores.str).toBe(str);
+    expect(shown(left)).toEqual([after, con]);
+  });
+
   test('a base lowered at Origin beside a custom feat turned off pays for none of its point: CON 16 to 13, 44 to 36', async () => {
     const { made, sheet } = await levelled(15, 40, DICE);
     const boon = await conFeat(made, 'Hardy Boon');

@@ -1,13 +1,13 @@
 import { useUnreadLoss } from "../build/useConstitutionVitals.js";
 import { previewVitals, VitalsPreview } from "../build/VitalsPreview.js";
 import { pcConstitutionHitPoints } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
-import { useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility, PcBuild, PcBuildOrigin, PcBuildSave, PcClass, PcClassId, PcFeature, PcFeatureId, PcLevelRecord, PcCustomNote } from "shared/DTO/pcSheets/types.js";
 import { classCasting, PC_HIT_DICE } from "shared/domain/encounters/dnd5e/pcClassRules.js";
 import { pcBookPickRows, pcSpellPickOwnerIds } from "shared/domain/encounters/dnd5e/pcAcquire/casting.js";
 import { isPcOriginKind, pcBuildOrigin, PC_KIND_CATEGORY } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
-import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
+import { pcCoveredLevels, pcOwesRoll, pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { unmetMulticlassRequirements, type PcMulticlassClass, type PcUnmetRequirement } from "shared/domain/encounters/dnd5e/pcMulticlass.js";
 import { pcConstitutionWithItems, pcHitPointBonus, pcItemHitPoints } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { PC_LIMITS, validatePcBuild } from "shared/domain/encounters/dnd5e/pcSheet.js";
@@ -302,7 +302,12 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     : state.hitPoints.method === "max" || state.hitPoints.method === "keep" || state.hitPoints.method === "total" ? undefined : state.hitPoints.method;
   /** The maximum of the levels already held, at the Constitution this level leaves. */
   const earlierMaximum = pcConstitutionHitPoints(sheet.entity.hp, previous, previous, heldCon, nextCon, carried);
-  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - earlierMaximum - owedHp - modifier(withItems(nextCon))) : undefined)
+  // The total counts a roll an earlier level still owes, with what the items worn add there: they take that part with them.
+  const bound = isBound(context);
+  const covers = typedTotal && validTotal && !bound;
+  const earlierLevels = covers ? pcCoveredLevels(previous.levels ?? [], total + 1, conAfter) : previous.levels ?? [];
+  const coveredItems = covers ? (previous.levels ?? []).filter(pcOwesRoll).length * (modifier(withItems(nextCon)) - conAfter) : 0;
+  const rolled = typedTotal ? (validTotal ? Math.max(1, totalValue - earlierMaximum - owedHp - coveredItems - modifier(withItems(nextCon))) : undefined)
     : hpMethod === "max" ? faces
       : hpMethod === "average" ? (faces ? average(faces) : undefined) : Number(state.hitPoints.value);
   const validRoll = typedTotal ? validTotal
@@ -312,17 +317,18 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     ? { level: total + 1, classId: nextEntry.id, hp: { method: hpMethod, value: rolled }, spells: [] } : undefined;
   const baseHp = typedTotal ? (validTotal ? totalValue : undefined)
     : levelRecord && rolled !== undefined ? Math.min(PLAYER_CHARACTER_LIMITS.hp[1], (firstLevel ? 0 : sheet.entity.hp) + Math.max(1, rolled + conBefore)) : undefined;
-  const bound = isBound(context);
   // The level as this save records it: what items add to it follows its own hit points, and a level without any owes them.
-  const levels: PcLevelRecord[] = [...(previous.levels ?? []), ...(levelRecord && !bound ? [levelRecord] : nextEntry
+  const levels: PcLevelRecord[] = [...earlierLevels, ...(levelRecord && !bound ? [levelRecord] : nextEntry
     ? [{ level: total + 1, classId: nextEntry.id, spells: [], ...(keepMaximum ? {} : { rollOwed: true as const }) }] : [])];
   const newMaximum = typedTotal || baseHp === undefined ? baseHp
     : pcConstitutionHitPoints(baseHp, previous, { ...next, levels: levelRecord ? levels : previous.levels }, heldCon, nextCon, carried);
+  // A maximum kept still moves as the save moves it: an increase taken with the class changes what a worn item adds.
+  const keptMaximum = keepMaximum && !bound ? pcConstitutionHitPoints(sheet.entity.hp, previous, { ...next, levels }, heldCon, nextCon, carried) : undefined;
   const movedOn = total > state.startLevel;
   const newLevel = total + 1;
   const conText = `${conAfter >= 0 ? "+" : "−"} ${Math.abs(conAfter)} CON`;
   const lostHere = useUnreadLoss(sheet, preview.build);
-  const vitals = previewVitals(sheet, { ...preview, build: { ...preview.build, levels } }, state.answers, newMaximum, typedTotal, lostHere.unread);
+  const vitals = previewVitals(sheet, { ...preview, build: { ...preview.build, levels } }, state.answers, newMaximum ?? keptMaximum, typedTotal, lostHere.unread);
   const { maximum } = vitals;
   const maximumChanges = ready && !preview.loading && (newMaximum !== undefined || keepMaximum) && maximum !== sheet.entity.hp;
   const sources = vitals.hpSources.length ? ` (${vitals.hpSources.join(", ")})` : "";
@@ -367,7 +373,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     const replaced = new Set(added.map(note => note.decision));
     const kept_ = liveNotes(previous).filter(note => !replaced.has(note.decision) && !taken.has(note.decision));
     const notes = [...kept_, ...added];
-    const levelled = { ...withNotes(withTypedAnswers(keepRules(withoutReplacedTwins(next, twins), kept), preview), notes), ...(record ? { levels: [...(previous.levels ?? []), record] } : {}) };
+    const levelled = { ...withNotes(withTypedAnswers(keepRules(withoutReplacedTwins(next, twins), kept), preview), notes), ...(record ? { levels: [...earlierLevels, record] } : {}) };
     const change: PcBuildSave = {
       expectedRevision: sheet.revisions.build,
       // The class spells go into the class's source in this save; a class acquired here finds that source.
@@ -543,8 +549,11 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
   const withOutside = (rows: StopDecision[]) => rows.map((row): StopDecision => {
     const found = choiceAt.get(row.key);
     const decision = outsideKeys.get(row.key);
-    if (!found || !decision || !catalog || (found.choice.kind !== "feat" && found.choice.kind !== "optionalFeature")) return row;
+    if (!found || (found.choice.kind !== "feat" && found.choice.kind !== "optionalFeature")) return row;
     const { choice } = found;
+    // A full question has no open line to pick outside of. Its workspace keeps the same shape, so the picker stays mounted;
+    // the key keeps one question's filter out of the next one's picker.
+    if (!decision || !catalog) return { ...row, workspace: <Fragment key={row.key}>{row.workspace}{null}</Fragment> };
     const outside = state.outside?.[decision];
     if (outside) {
       return {
@@ -566,7 +575,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
     return {
       ...row,
       workspace: (
-        <>
+        <Fragment key={row.key}>
           {row.workspace}
           {picking && inPlace ? chooser : (
             <div className={styles.another}>
@@ -576,7 +585,7 @@ export function LevelUpBody({ earlierOrigin, onOrigin, state, onState, onDone, o
               }}>{kind === "feat" ? "Pick another feat…" : "Pick another option…"}</Button>
             </div>
           )}
-        </>
+        </Fragment>
       ),
     };
   });

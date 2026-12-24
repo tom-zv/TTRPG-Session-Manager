@@ -55,7 +55,8 @@ export class DnD5eEncounterActions extends EncounterActions<
     this.history = new DnD5eHistoryActions(sendEvent);
     this.stats = new DnD5eStatActions(emitEvent);
     this.global = new DnD5eGlobalActions(sendEvent);
-    this.combat = new DnD5eCombatActions(emitEvent, sendEvent, (events, version) => this.dispatchBatch(events, version));
+    this.combat = new DnD5eCombatActions(emitEvent, sendEvent, (events, version) => this.dispatchBatch(events, version),
+      (event, version) => this.dispatchFrom(event, version));
   }
 
   applyRosterBatch(expectedVersion: number, commands: readonly RosterRequest[]): Promise<boolean> {

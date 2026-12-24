@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import type { PcFeature, PcFeatureId } from "shared/DTO/pcSheets/types.js";
+import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcSectionText } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import { Button } from "src/components/Button/Button.js";
 import { LinkedText } from "../../RichText/LinkedText.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { ItemPick } from "./ItemPick.js";
+import { UseReaction, useNamedReaction } from "./ReactionUse.js";
 import { poolCounter, ResourceCounter } from "./ResourceCounter.js";
 import { useCloseSheetPreview } from "./SheetPreview.js";
 import styles from "./PlayTab.module.css";
@@ -49,6 +51,13 @@ export function FeatureParagraph({ text, linked }: { text: string; linked: boole
   return <LinkedText block text={source} linked={linked} />;
 }
 
+/** Use for a feature that is a named reaction itself. One that only names a spell attack is cast from its row. */
+export function FeatureUse({ feature }: { feature: PcFeature }) {
+  const { sheet } = usePcSheetAdapter();
+  const reaction = useNamedReaction(entry => entry.kind !== "spell" && entry.timing === "reaction" && entry.feature?.id === feature.id);
+  return reaction && !entrySpell(sheet, reaction) ? <UseReaction entry={reaction} inline /> : null;
+}
+
 /**
  * The body shared by the Play preview and step 09's Features detail: uses, choices and full text.
  * The full detail and the Features tab's peek link what the text mentions; Play's short preview does not.
@@ -79,6 +88,7 @@ export function FeatureDetail({ feature, configureUses, editChoices, full = fals
   return (
     <div className={full ? styles.fullFeatureDetail : styles.featureDetail}>
       {timing && <p className={styles.muted}>{timing}</p>}
+      <FeatureUse feature={feature} />
       <ItemPick feature={feature} editable={linked} />
       {full ? (
         <>

@@ -20,7 +20,7 @@ import { RichText } from "../../RichText/RichText.js";
 import { usePcCatalogAdapter } from "../catalogAdapter.js";
 import { usePcSheetAdapter } from "../adapter.js";
 import { usePcSheetFrameState } from "../PcSheetFrame.js";
-import { FeatureDetail, featureSourceLine } from "../play/FeaturePreview.js";
+import { FeatureDetail, FeatureUse, featureSourceLine } from "../play/FeaturePreview.js";
 import { counterText } from "../play/counterText.js";
 import { poolCounter } from "../play/ResourceCounter.js";
 import { GmReaderContext } from "../ui/gmReader.js";
@@ -112,7 +112,7 @@ function FullFeature({ feature, headingRef, onRemoved, onOpenParent }: {
           {feature.sourceParagraphs && <span className={styles.provenance}>Text customized for this character</span>}
         </div>
       </header>
-      {isLegacy(feature) ? <LegacyRules feature={feature} /> : <FeatureDetail full feature={feature} editChoices={choices} configureUses={uses} />}
+      {isLegacy(feature) ? <><FeatureUse feature={feature} /><LegacyRules feature={feature} /></> : <FeatureDetail full feature={feature} editChoices={choices} configureUses={uses} />}
       <EditElsewhere feature={feature} />
       {onOpenParent && <div><Button size="sm" className={styles.featureControl} onClick={onOpenParent}>Open source feature</Button></div>}
       {panel}
@@ -150,7 +150,7 @@ function FeaturePeek({ feature, onOpen }: { feature: PcFeature; onOpen: () => vo
         </div>
       </header>
       {isLegacy(feature)
-        ? <LegacyRules feature={feature} />
+        ? <><FeatureUse feature={feature} /><LegacyRules feature={feature} /></>
         : <FeatureDetail feature={feature} linked />}
       <div className={styles.featureFooter}>
         <Button size="sm" variant="ghost" onClick={() => { close(); onOpen(); }}>Open full feature</Button>

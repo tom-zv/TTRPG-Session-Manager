@@ -1333,6 +1333,23 @@ describe("Languages and species follow the rules (F2)", () => {
     expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Elvish", "Sylvan"]);
   });
 
+  test("Common shown as held stays with the languages picked here when a 2014 background without it follows", async () => {
+    const user = userEvent.setup();
+    const wayfarer: PcCatalogOptionDetail = {
+      id: 95, kind: "background", name: "Wayfarer", source: "IRONVALE", origin: "homebrew", edition: "2014", sections: [{ text: "You know the road." }],
+      metadata: {}, choices: [], references: [],
+    };
+    const { stop, recorder } = renderOrigin({ sheet: speechless() }, undefined, [wayfarer]);
+    await focusOn(user, stop, "Languages");
+    await user.click(decision(stop, "Languages").getByRole("button", { name: /^Dwarvish/ }));
+    await user.click(decision(stop, "Languages").getByRole("button", { name: /^Elvish/ }));
+    await choose(user, stop, "Background", "Wayfarer");
+    expect(row(stop, "Languages").getByText("Common, Dwarvish, Elvish")).toBeVisible();
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.training.languages).toEqual(["Common", "Dwarvish", "Elvish"]);
+  });
+
   test("N18: a species without lineages asks none, and one with two sizes starts on Medium", async () => {
     const user = userEvent.setup();
     const { stop, recorder } = renderOrigin();
@@ -1522,6 +1539,72 @@ describe("scores this view did not type follow the saved sheet", () => {
     await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
     await waitFor(() => expect(recorder.saves).toHaveLength(1));
     expect(recorder.saves[0].entity?.abilityScores).toMatchObject({ cha: 14, wis: 13 });
+  });
+
+  /** The note and Confirm share the pinned foot, so on a phone it is read before Confirm is pressed. */
+  const inFoot = (stop: Stop, note: HTMLElement) =>
+    expect(stop.getByRole("button", { name: "Confirm Origin" }).parentElement!.parentElement).toContainElement(note);
+
+  test("the note of a score changed on both sides stands beside Confirm", async () => {
+    const user = userEvent.setup();
+    const { stop, refresh } = renderViews({ refresh: current => elsewhere(current, { wis: 9 }) });
+    await typeScore(user, stop, "Wisdom", 12);
+    await refresh();
+    inFoot(stop, stop.getByText(/scores changed while you were editing: WIS 9/));
+  });
+
+  test("another way to set the scores, chosen here, is no change from elsewhere", async () => {
+    const user = userEvent.setup();
+    const { stop } = renderViews({ sheet: elsewhere(fresh(), {}) });
+    await focusOn(user, stop, "Ability scores");
+    await user.click(decision(stop, "Ability scores").getByRole("button", { name: "Point buy" }));
+    expect(decision(stop, "Ability scores").getByRole("button", { name: "Point buy" })).toHaveAttribute("aria-pressed", "true");
+    expect(stop.queryByText(/changed while you were editing/)).not.toBeInTheDocument();
+  });
+
+  /** Another view saves `languages` over the sheet as this one holds it. */
+  const speaking = (sheet: PcSheet, languages: string[]) => reprojectSheet(sheet, {
+    build: { ...sheet.build, training: { ...sheet.build.training, languages } },
+    revisions: { ...sheet.revisions, build: sheet.revisions.build + 1 },
+  });
+  const pickLanguage = async (user: User, stop: Stop, name: RegExp) => {
+    await focusOn(user, stop, "Languages");
+    await user.click(decision(stop, "Languages").getByRole("button", { name }));
+  };
+
+  test("a language saved by another view is kept beside the one picked here, and named", async () => {
+    const user = userEvent.setup();
+    const { stop, sheet, recorder, refresh } = renderViews({ refresh: current => speaking(current, [...current.build.training.languages, "Giant"]) });
+    await pickLanguage(user, stop, /^Dwarvish/);
+    await refresh();
+    expect(row(stop, "Languages").getByText(/Giant/)).toBeVisible();
+    inFoot(stop, stop.getByText(/languages changed while you were editing: Giant added/));
+    await user.click(stop.getByRole("button", { name: "Confirm Origin" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    expect(recorder.saves[0].build.training.languages).toEqual(expect.arrayContaining([...sheet.build.training.languages, "Giant", "Dwarvish"]));
+  });
+
+  test("a language another view removed stays removed, and a change here that is undone follows the saved list", async () => {
+    const user = userEvent.setup();
+    const { stop, recorder, refresh } = renderViews({ refresh: current => speaking(current, ["Common", "Orc"]),
+      sheet: speaking(fresh(), ["Common", "Elvish"]) });
+    await pickLanguage(user, stop, /^Dwarvish/);
+    await pickLanguage(user, stop, /^Dwarvish/);
+    await refresh();
+    expect(row(stop, "Languages").getByText(/Common, Orc/)).toBeVisible();
+    expect(stop.queryByText(/changed while you were editing/)).not.toBeInTheDocument();
+    expect(stop.getByRole("button", { name: "Confirm Origin" })).toBeDisabled();
+    expect(recorder.saves).toHaveLength(0);
+  });
+
+  test("a language put in and taken out again here stays when another view adds it", async () => {
+    const user = userEvent.setup();
+    const { stop, refresh } = renderViews({ sheet: speaking(fresh(), ["Common", "Elvish"]), refresh: current => speaking(current, ["Common", "Elvish", "Dwarvish"]) });
+    await pickLanguage(user, stop, /^Dwarvish/);
+    await pickLanguage(user, stop, /^Dwarvish/);
+    await refresh();
+    expect(row(stop, "Languages").getByText("Common, Elvish, Dwarvish")).toBeVisible();
+    expect(stop.queryByText(/languages changed while you were editing/)).not.toBeInTheDocument();
   });
 
   test("after a missed change, the refused Confirm shows it, and a typed score changed on both sides stands on the next", async () => {

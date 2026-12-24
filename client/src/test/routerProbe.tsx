@@ -18,6 +18,9 @@ export const RouterProbe = () => {
 /** Path and query string of the probe's router, e.g. "/compendium?spell=7". */
 export const currentUrl = () => `${router.location?.pathname}${router.location?.search}`;
 
+/** The probe's URL hash, decoded, e.g. "#North#Secrets". */
+export const currentHash = () => decodeURIComponent(router.location?.hash ?? "");
+
 /** Navigate like a link (a path) or Back/Forward (a number), inside act. */
 export const go = (to: string | number) =>
   act(async () => {

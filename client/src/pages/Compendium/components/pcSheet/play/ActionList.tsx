@@ -14,11 +14,12 @@ import { formatModifier } from "./AbilitiesAndSkills.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "./CastPopover.js";
 import { FeatureDetail, FeaturePreview } from "./FeaturePreview.js";
 import { PlayChooser } from "./PlayChooser.js";
-import type { ActionEntry, PlayAttack as Attack } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { isNamedReaction, type ActionEntry, type PlayAttack as Attack } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { withModuleChoices } from "./playEntries.js";
 import { counterText, UNLIMITED_USES } from "./counterText.js";
 import { ConvertSlots } from "./ConvertSlots.js";
 import { poolCounter } from "./ResourceCounter.js";
+import { reactionPrice, UseReaction } from "./ReactionUse.js";
 import { SpellActionName } from "./SpellActionPreview.js";
 import styles from "./PlayTab.module.css";
 
@@ -94,7 +95,7 @@ function NoSlots({ id, level }: { id: string; level: number }) {
   );
 }
 
-type CastTarget = { sourceId: PcSpellSourceId; spellId: PcSpellId };
+type CastTarget = { sourceId: PcSpellSourceId; spellId: PcSpellId; key: string };
 
 type OnCast = (target: CastTarget, trigger: HTMLButtonElement) => void;
 
@@ -180,9 +181,10 @@ function AttackPreview({ attack, feature, onEdit, onOpenInFeatures }: AttackPart
   );
 }
 
-function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast; rowKey: string }) {
+function AttackRow({ onCast, rowKey, reaction, ...parts }: AttackParts & { onCast: OnCast; rowKey: string; reaction?: ActionEntry }) {
   const { attack, feature } = parts;
-  const { sheet, context, inGrave } = usePcSheetAdapter();
+  const { sheet, context, reactions, ...adapter } = usePcSheetAdapter();
+  const inGrave = adapter.inGrave || !!reaction && reactions?.barred;
   const roll = attack.roll;
   const spell = roll.kind === "spell"
     ? sheet.calculated.spells.find(entry => entry.sourceId === roll.sourceId && entry.id === roll.spellId)
@@ -204,6 +206,7 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
     attack.mastery ? `Mastery: ${attack.mastery}` : undefined,
     attack.properties?.join(", "),
     attack.ammunition,
+    reaction && !spell && reactions?.use ? reactionPrice(sheet, reaction) : undefined,
   ].filter(Boolean).join(" · ");
   const hitOrDc = written === undefined ? rollText(attack) : undefined;
   const damage = damageText(attack);
@@ -237,11 +240,12 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
             aria-describedby={spent ? spentId : undefined}
             aria-label={`Cast ${attack.name}`}
             aria-haspopup="dialog"
-            onClick={event => onCast({ sourceId: roll.sourceId, spellId: roll.spellId }, event.currentTarget)}
+            onClick={event => onCast({ sourceId: roll.sourceId, spellId: roll.spellId, key: rowKey }, event.currentTarget)}
           >
             Cast
           </Button>
         )}
+        {reaction && !spell && <UseReaction entry={reaction} />}
       </div>
       {attack.notes && <span className={`${styles.actionMeta} ${styles.actionNotes}`}>{attack.notes}</span>}
     </li>
@@ -249,8 +253,9 @@ function AttackRow({ onCast, rowKey, ...parts }: AttackParts & { onCast: OnCast;
 }
 
 /** A spell shown for its timing. Its slots are counted once, in Limited uses; a free cast is worth seeing beside Cast. */
-function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
-  const { sheet, context, inGrave } = usePcSheetAdapter();
+function SpellRow({ spell, rowKey, reaction, onCast }: { spell: PcSpellView; rowKey: string; reaction: boolean; onCast: OnCast }) {
+  const { sheet, context, reactions, ...adapter } = usePcSheetAdapter();
+  const inGrave = adapter.inGrave || reaction && reactions?.barred;
   const gm = useContext(GmReaderContext);
   const player = useContext(PlayerReaderContext);
   const short = gm || player;
@@ -286,7 +291,7 @@ function SpellRow({ spell, onCast }: { spell: PcSpellView; onCast: OnCast }) {
             aria-describedby={spent ? spentId : undefined}
             aria-label={`Cast ${spell.name}`}
             aria-haspopup="dialog"
-            onClick={event => onCast({ sourceId: spell.sourceId, spellId: spell.id }, event.currentTarget)}
+            onClick={event => onCast({ sourceId: spell.sourceId, spellId: spell.id, key: rowKey }, event.currentTarget)}
           >
             Cast
           </Button>
@@ -327,7 +332,10 @@ function FeaturePools({ feature, rowKey }: { feature: PcFeature; rowKey: string 
     .map(pool => <Fragment key={pool.id}><PipCounter label={pool.label} hideLabel {...poolCounter(pool.id)} /><ConvertSlots pool={pool} /></Fragment>);
 }
 
-function FeatureActionRow({ feature, rowKey, onOpenInFeatures }: { feature: PcFeature; rowKey: string; onOpenInFeatures?: (id: PcFeatureId) => void }) {
+function FeatureActionRow({ feature, rowKey, reaction, onOpenInFeatures }: { feature: PcFeature; rowKey: string; reaction?: ActionEntry; onOpenInFeatures?: (id: PcFeatureId) => void }) {
+  const { sheet, reactions, inGrave } = usePcSheetAdapter();
+  const price = reaction && reactions?.use && !inGrave ? reactionPrice(sheet, reaction) : undefined;
+  const label = feature.actionLabel !== feature.timing ? feature.actionLabel : undefined;
   return (
     <li className={styles.actionRow}>
       <div className={styles.actionMain}>
@@ -340,9 +348,12 @@ function FeatureActionRow({ feature, rowKey, onOpenInFeatures }: { feature: PcFe
             {feature.name}
           </SheetPreview>
         </span>
-        {feature.actionLabel && feature.actionLabel !== feature.timing && <span className={styles.actionMeta}>{feature.actionLabel}</span>}
+        {(label || price) && <span className={styles.actionMeta}>{[label, price].filter(Boolean).join(" · ")}</span>}
       </div>
-      {(feature.poolIds ?? []).length > 0 && <div className={styles.actionSide}><FeaturePools feature={feature} rowKey={rowKey} /></div>}
+      {((feature.poolIds ?? []).length > 0 || reaction) && <div className={styles.actionSide}>
+        <FeaturePools feature={feature} rowKey={rowKey} />
+        {reaction && <UseReaction entry={reaction} />}
+      </div>}
     </li>
   );
 }
@@ -379,8 +390,8 @@ type ActionListProps = {
 };
 
 /** Attacks, spells and timed features grouped by timing (surfaces U4 item 3). */
-export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions }: ActionListProps) {
-  const { sheet } = usePcSheetAdapter();
+export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions: look }: ActionListProps) {
+  const { sheet, reactions } = usePcSheetAdapter();
   const [casting, setCasting] = useState<(CastTarget & { anchor: HTMLElement }) | null>(null);
   const [editing, setEditing] = useState<PcAttack | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -388,6 +399,7 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions }:
   const onCast: OnCast = (target, anchor) => setCasting(current => (current?.anchor === anchor ? null : { ...target, anchor }));
 
   const row = (entry: ActionEntry) => {
+    const reaction = reactions && isNamedReaction(entry) ? entry : undefined;
     switch (entry.kind) {
       case "attack": {
         const own = sheet.build.attacks.find(attack => attack.id === entry.attack.id);
@@ -398,15 +410,16 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions }:
             attack={entry.attack}
             feature={entry.feature}
             onOpenInFeatures={onOpenInFeatures}
+            reaction={reaction}
             onCast={onCast}
             onEdit={own && (() => setEditing(own))}
           />
         );
       }
       case "spell":
-        return <SpellRow key={entry.key} spell={entry.spell} onCast={onCast} />;
+        return <SpellRow key={entry.key} rowKey={entry.key} reaction={!!reaction} spell={entry.spell} onCast={onCast} />;
       case "feature":
-        return <FeatureActionRow key={entry.key} rowKey={entry.key} feature={entry.feature} onOpenInFeatures={onOpenInFeatures} />;
+        return <FeatureActionRow key={entry.key} rowKey={entry.key} reaction={reaction} feature={entry.feature} onOpenInFeatures={onOpenInFeatures} />;
     }
   };
 
@@ -416,23 +429,25 @@ export function ActionList({ entries, onOpenInFeatures, poolOwners, reactions }:
       {entries.length === 0 && <p className={styles.muted}>No actions shown.</p>}
       {TIMINGS.map(({ timing, label }) => {
         const group = entries.filter(entry => entry.timing === timing);
-        const kept = timing === "reaction" ? reactions : undefined;
-        if (group.length === 0 && !kept) return null;
+        const kept = timing === "reaction" ? look : undefined;
+        const mark = timing === "reaction" ? reactions?.mark : undefined;
+        if (group.length === 0 && !kept && !mark) return null;
         const attacks = timing === "action" && sheet.calculated.attacksPerAction > 1 ? attacksText(sheet.calculated.attacksPerAction) : undefined;
         return (
           <div key={timing} className={styles.actionGroup} data-timing={timing} data-attacks={attacks && ""}
             {...kept && { ref: kept.ref, tabIndex: -1, role: "group", "aria-label": "Reaction actions" }}>
-            <h4 className={styles.timingHeading}>{label}{attacks && <> <span className={styles.attackCount}>{attacks}</span></>}{kept?.toggle}</h4>
+            <h4 className={styles.timingHeading}>{label}{attacks && <> <span className={styles.attackCount}>{attacks}</span></>}{mark && <span className={styles.reactionMark}>{mark}</span>}{kept?.toggle}</h4>
             {group.length > 0 && <ul className={styles.actionList}>{group.map(row)}</ul>}
           </div>
         );
       })}
       {casting && (
         <CastPopover
-          key={`${casting.sourceId}:${casting.spellId}`}
+          key={casting.key}
           anchor={casting.anchor}
           sourceId={casting.sourceId}
           spellId={casting.spellId}
+          entryKey={casting.key}
           onClose={() => setCasting(null)}
         />
       )}

@@ -34,6 +34,12 @@ export abstract class EncounterActions<TState extends { version: number }, TEven
     await this.transmit(event);
   }
 
+  /** Sends one event for the board version the user acted on. A refusal rejects with the server's words. */
+  protected async dispatchFrom(event: TEvent, openingVersion: number): Promise<void> {
+    if (!this.transmitBatch) throw new Error("Not connected to the encounter");
+    await this.transmitBatch([event], undefined, openingVersion);
+  }
+
   /** A single-event transport must never fall back to sending a prefix of a batch. */
   protected async dispatchBatch(events: TEvent[], expectedVersion?: number, openingVersion?: number): Promise<boolean> {
     if (!this.transmitBatch || !events.length) return false;

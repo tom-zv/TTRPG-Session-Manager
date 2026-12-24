@@ -52,6 +52,7 @@ import { useMyCharacterSummaries } from "src/pages/Compendium/api/query/useMyCha
 import { quickSheetEligibility } from "./QuickSheet/quickSheetEligibility.js";
 import { useQuickSheetRoute } from "./QuickSheet/useQuickSheetRoute.js";
 import { useReminderNotice } from "./useReminderNotice.js";
+import { useNamedUses } from "./useNamedUses.js";
 import { useTurnMoves } from "./useTurnMoves.js";
 import { useTurnReview } from "./useTurnReview.js";
 import { useCheckNotice } from "./useCheckNotice.js";
@@ -582,6 +583,7 @@ export function useLiveEncounterController({
     lastSendUnconfirmed, lastSendUnsent, paused: !!hold, syncs, recheck: rejoin, readFailed, showActivity,
   });
   const targets = targetingEnabled ? combatTargets : undefined;
+  const uses = useNamedUses({ scope: boardScope, actions, syncs, held: !!hold, readFailed, lastSendUnconfirmed, rejoin });
   const targeting = !!targets?.draft;
   const focusHeadingAfterSwitch = useRef(false);
   // Close on loss (removed, hidden, control or eligibility lost, ended, history) and drop a value this
@@ -1045,10 +1047,11 @@ export function useLiveEncounterController({
     isBootstrapping, hasDataError, lifecycleError: hold ? null : lifecycleError, connectionLost,
     // Automatic attempts ended, or the join after the last reconnect failed.
     reconnect: connectionFailed || unavailable || (connectionLost && (reconnectGaveUp || lifecycleError !== null)) ? reconnect : undefined,
-    commandError: commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
+    // A use without an answer has its own words, which stay until they are read.
+    commandError: uses.lost && commandError === UNCONFIRMED_ACTION ? null : commandError && commandError !== UNCONFIRMED_ACTION ? `Action failed: ${commandError}` : commandError,
     undoing, undoOf, mayRead, losses, lastSendOperation, lastSendUnconfirmed, lastSendUnsent, syncs, activityRequest, showActivity, refreshBoard: rejoin, unavailable, retiredNote, noteRetired,
     playerRows, setPlayerRows, boardAreaElement, boardScope, checkingRun, viewer, selection, run, runFailed: history.failed, runDenied: history.denied, canReset, advancing, isWritable, canMutate, canControlEntity, runsEntity, outOfDate, controlsHeld, reconnecting, canAdjustHpOf, hpDisplayForEntity, hideHpActions,
-    observer, targets, saves, turnReview: turnReview.view, pendingSaves: turnReview.pending, movedNote: turnReview.moved, newChecks: checkNotice.checks,
+    observer, targets, uses, saves, turnReview: turnReview.view, pendingSaves: turnReview.pending, movedNote: turnReview.moved, newChecks: checkNotice.checks,
     /** Everything the notice over the bar says has been read. The work itself stays. */
     pendingSeen: () => { reminders.dismiss(); checkNotice.dismiss(); },
     dismissNotice: () => { reminders.dismiss(); checkNotice.dismiss(); turnReview.dismissMoved(); },

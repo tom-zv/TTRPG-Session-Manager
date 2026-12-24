@@ -553,6 +553,7 @@ describe.skipIf(!existsSync(join(pinnedData, 'class/class-artificer.json')))('a 
     options.set(life.id, shown);
     // No field of the player's read names the hidden side (C6c-1-R5).
     expect(JSON.stringify(shown)).not.toContain('Blessed Strikes');
+    expect((await detail(life.id)).metadata.groups?.flatMap(entry => entry.alternatives.map(side => side.label))).toContain('Blessed Strikes');
     expect(shown.metadata.groups?.find(entry => entry.id === 'replaces-divine-strike')).toMatchObject({ label: 'Divine Strike',
       alternatives: [{ id: 'printed', label: 'Divine Strike' }, { id: 'replacement', label: 'Its replacement' }] });
     const strike = await named('subclassFeature', 'Divine Strike', 'PHB');

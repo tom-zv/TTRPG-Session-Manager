@@ -1,3 +1,4 @@
+import type { PoolConnection } from "mysql2/promise";
 import type {
   EncounterHistory, HistoryAction, HistoryCursor, HistoryEntry, HistoryResult, HistorySummary, RewindPreview, UndoneActions,
 } from "shared/DTO/encounterHistory.js";
@@ -6,12 +7,15 @@ import type { CombatEventRecord } from "shared/DTO/combatStats.js";
 import type { EncounterPhase, SystemType } from "shared/domain/encounters/coreEncounter.js";
 import { type EncounterSchedule, type ScheduleCommand, scheduleOf } from "shared/domain/encounters/dnd5e/combat/encounterSchedule.js";
 import type { DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
+import { reactionUseText } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { hpDisplayFor, isVisibleTo } from "shared/domain/encounters/dnd5e/view.js";
-import { corePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
+import { corePool, dnd5ePool, type SqlExecutor, withReadSnapshot, withTransaction } from "src/db.js";
 import { HttpError, NotFoundError } from "src/api/HttpErrors.js";
 import { lockCampaignMembership } from "src/api/campaigns/campaignModel.js";
 import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncounterModel.js";
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
+import { readPoolStands } from "src/api/pcSheets/pcReactionUse.js";
+import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import type { UserDB } from "src/api/users/types.js";
 import encounterRequestQueue from "src/services/encounters/encounterRequestQueue.js";
 import type { ActionRecord } from "src/services/encounters/dnd5e/history/actionRecord.js";
@@ -47,13 +51,30 @@ function assertAccess({ user }: Scope, access: HistoryAccess | null, phase?: Enc
   }
 }
 
-async function loadBoard(db: SqlExecutor, scope: Scope, access: HistoryAccess | null, lock: boolean) {
+type PoolStands = NonNullable<Awaited<ReturnType<typeof readPoolStands>>>;
+
+const viewerOf = ({ user }: Scope, campaignId: number) => ({ isGm: Boolean(user.is_gm), userId: user.id, campaignId });
+
+/** The sheets a paid use in this run took from, where this viewer may correct that use and read the sheet. */
+async function paidSheets(db: PoolConnection, scope: Scope, campaignId: number, history: readonly ActionRecord[]) {
+  const { user } = scope;
+  const sheets = new Map<number, PoolStands>();
+  const asked = new Set(history.flatMap(({ sheetUse, actorUserId }) =>
+    sheetUse?.pools.length && (user.is_gm || actorUserId === user.id) ? [sheetUse.entityId] : []));
+  for (const entityId of asked) {
+    const stands = await readPoolStands(db, entityId, viewerOf(scope, campaignId));
+    if (stands) sheets.set(entityId, stands);
+  }
+  return sheets;
+}
+
+async function loadBoard(db: PoolConnection, scope: Scope, campaignId: number, access: HistoryAccess | null, lock: boolean) {
   const { user, encounterId } = scope;
   const state = await getSnapshot(encounterId, db);
   assertAccess(scope, access, state?.phase);
   if (!state) throw new NotFoundError(ENCOUNTER_NOT_FOUND);
   const run = await actionModel.currentRun(encounterId, db);
-  if (!run) return { state, context: null, events: [] };
+  if (!run) return { state, context: null, events: [], sheets: new Map<number, PoolStands>() };
   // Names, visibility and dependencies of one row can rest on any other, so a page needs the whole run.
   const history = await actionModel.listAfter(run, 0, db);
   const ids = new Set(state.entityStates.map(row => row.templateId));
@@ -64,20 +85,26 @@ async function loadBoard(db: SqlExecutor, scope: Scope, access: HistoryAccess | 
     profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     bindings: state.phase === "running" ? await readBindings(db, run, lock) : [],
   };
+  const sheets = state.phase === "running" ? await paidSheets(db, scope, campaignId, history) : new Map<number, PoolStands>();
+  context.poolOf = (entityId, poolId) => sheets.has(entityId) ? sheets.get(entityId)!.get(poolId) ?? null : undefined;
   const events = (await combatEventsModel.listForHistory(encounterId, db)).map(toCombatEventRecord);
-  return { state, context, events };
+  return { state, context, events, sheets };
 }
 
 /** One committed version of the board and its run. Takes no lock, so commits never wait for it. */
 async function readBoard(scope: Scope) {
   const { user, encounterId } = scope;
-  const board = await withReadSnapshot(corePool, async db => {
-    await campaignOf(scope, db);
-    return loadBoard(db, scope, await readAccess(db, encounterId, user.id), false);
+  const { campaignId, ...board } = await withReadSnapshot(corePool, async db => {
+    const campaignId = await campaignOf(scope, db);
+    return { campaignId, ...await loadBoard(db, scope, campaignId, await readAccess(db, encounterId, user.id), false) };
   });
   // The snapshot cannot see access that ended, or a past fight reopened or deleted, while it was read.
   const now = await readAccess(corePool, encounterId, user.id);
   assertAccess(scope, now, now?.phase);
+  // The same for a sheet that changed hands. Its counts were read, and are not told.
+  for (const entityId of board.sheets.keys()) {
+    if (!await withReadSnapshot(dnd5ePool, db => canRead(db, entityId, viewerOf(scope, campaignId)))) board.sheets.delete(entityId);
+  }
   return board;
 }
 
@@ -88,7 +115,7 @@ async function lockBoard(scope: Scope) {
   return withTransaction(corePool, async db => {
     const { active, selected } = await lockCampaignAndCurrentEncounter(db, campaignId);
     const member = active && !user.is_gm && await lockCampaignMembership(db, campaignId, user.id);
-    return loadBoard(db, scope, { active, member, current: selected === encounterId }, true);
+    return loadBoard(db, scope, campaignId, { active, member, current: selected === encounterId }, true);
   });
 }
 
@@ -129,6 +156,7 @@ function describe(action: ActionRecord, gm: boolean, exact: boolean, schedule: E
       case "setHp": labels.add(exact ? `Maximum HP ${event.values.hp}` : "HP updated"); break;
       case "setDeathSaves": if (exact) labels.add("Death saves updated"); break;
       case "setReactionUsed": labels.add(event.values.used ? "Reaction used" : "Reaction ready"); break;
+      case "namedReaction": labels.add(action.sheetUse ? reactionUseText(action.sheetUse.use) : "Reaction used"); break;
       case "setConditions": labels.add("Conditions updated"); break;
       case "effectChange":
         // A turn that only asked the GM for damage has its ordinary row, for everyone.
@@ -175,6 +203,9 @@ function viewerNames({ viewer, profilesByTemplateId }: ReversalContext, run: Ret
   };
 }
 
+/** A reversal that would be accepted now. */
+type Accepted = Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "targets" | "restored" | "pools">;
+
 /** What this viewer may read of the run. */
 interface Reading {
   visible: Map<string, HistorySummary>;
@@ -182,9 +213,11 @@ interface Reading {
   memberName: (member: DnD5eEntityState) => string;
   /** The turn an action was taken in and who took it off turn, for the GM. */
   placeOf: (action: ActionRecord) => Pick<HistoryEntry, "turn" | "offTurn">;
+  /** What a reversal would leave of each pool, one line for all its uses. Nothing for a sheet this viewer may not read. */
+  poolsOf: (accepted: Accepted) => { instanceId: number; label: string; before: number; after: number }[];
 }
 
-function summaries(context: ReversalContext, events: readonly CombatEventRecord[]): Reading {
+function summaries(context: ReversalContext, events: readonly CombatEventRecord[], sheets: ReadonlyMap<number, PoolStands>): Reading {
   const { state, history, viewer, profilesByTemplateId } = context;
   const visible = new Map<string, HistorySummary>();
   const schedule = scheduleOf(state);
@@ -229,6 +262,7 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const { operationId, version, round, createdAt, actorUserId, source, isEffective } = action;
     visible.set(operationId, {
       operationId, version, round, createdAt, actorUserId, source, isEffective, summary, results,
+      ...(action.sheetUse && { use: action.sheetUse.use }),
       reversal: action.reversal?.kind ?? null,
       affected: action.participants.filter(row => affected.has(row.instanceId))
         .map(row => ({ instanceId: row.instanceId, name: nameOf(row) })),
@@ -253,7 +287,18 @@ function summaries(context: ReversalContext, events: readonly CombatEventRecord[
     const offTurn = actor !== undefined && !memberIds.includes(actor) ? nameOfId(actor) : undefined;
     return { turn: { id: action.occurrence!.id, name }, ...(offTurn !== undefined && { offTurn }) };
   };
-  return { visible, memberName, placeOf };
+  const poolsOf: Reading["poolsOf"] = ({ targets, pools }) => {
+    // The sheet is bound to one combatant for the whole range, or the reversal is refused as a handoff.
+    const owners = new Map(targets.flatMap(({ sheetUse, appliedEvents }) => appliedEvents.flatMap((event): [number, number][] =>
+      sheetUse && event.type === "namedReaction" ? [[sheetUse.entityId, event.values.targetId]] : [])));
+    return [...pools].flatMap(([entityId, stands]) => [...stands].flatMap(([poolId, { spent }]) => {
+      const pool = sheets.get(entityId)?.get(poolId), instanceId = owners.get(entityId);
+      if (!pool || instanceId === undefined) return [];
+      const left = (used: number) => Math.max(0, pool.capacity - used);
+      return [{ instanceId, label: pool.label, before: left(pool.spent), after: left(spent) }];
+    }));
+  };
+  return { visible, memberName, placeOf, poolsOf };
 }
 
 /** The one combatant an action was made by, as far as its results or the effects it wrote tell. */
@@ -273,8 +318,10 @@ const entryOf = (context: ReversalContext, action: ActionRecord, reading: Readin
 
 /** The consequences of a reversal that would be accepted now. */
 function consequences({ state, history, viewer, profilesByTemplateId }: ReversalContext,
-  { targets, restored }: Pick<Extract<ReturnType<typeof previewReversal>, { ok: true }>, "targets" | "restored">, { memberName }: Reading) {
-  return compareReversal({ before: state, after: restored, targets, history, viewer, profiles: profilesByTemplateId, nameOf: memberName });
+  accepted: Accepted, { memberName, poolsOf }: Reading) {
+  const { targets, restored } = accepted;
+  return compareReversal({ before: state, after: restored, targets, history, viewer, profiles: profilesByTemplateId,
+    pools: poolsOf(accepted), nameOf: memberName });
 }
 
 /** `told` adds what it would change. The GM is always told. */
@@ -295,6 +342,8 @@ function correction(context: ReversalContext, action: ActionRecord, reading: Rea
   }
   const blocker = result.reason === "dependency" && result.blockerId ? visible.get(result.blockerId) : undefined;
   if (blocker) return { ...result, ...(told && { blocker }) };
+  // Only reached with the right to read the sheet, so it says nothing they cannot see there.
+  if (result.reason === "resource") return { ok: false, reason: "resource" };
   return { ok: false, reason: "unavailable" };
 }
 
@@ -314,7 +363,7 @@ export type UndoneRows = "hide" | "show";
 /** `mine` chooses the list of originals: reversals are folded into the rows they changed, which stay in place, and an
  * eligible correction says what it changes. True leaves only what the viewer submitted, whoever it was credited to. */
 async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, undone?: UndoneRows, mine?: boolean): Promise<EncounterHistory> {
-  const { state, context, events } = await readBoard(scope);
+  const { state, context, events, sheets } = await readBoard(scope);
   const runId = context?.runId ?? null;
   if (cursor && cursor.runId !== runId) throw new HttpError(409, "Encounter history has changed");
   const page: EncounterHistory = {
@@ -322,7 +371,7 @@ async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, u
     ...(undone && { undone: { count: 0, last: null } }),
   };
   if (!context) return page;
-  const reading = summaries(context, events);
+  const reading = summaries(context, events, sheets);
   if (undone) page.undone = undoneActions(context, reading);
   for (let i = context.history.length - 1; i >= 0; i--) {
     const action = context.history[i];
@@ -345,11 +394,11 @@ async function getHistory(scope: Scope, limit: number, cursor?: HistoryCursor, u
 async function previewGroup(scope: Scope, operationId: string, kind: "rewind" | "redo"): Promise<RewindPreview> {
   return encounterRequestQueue.enqueue(scope.encounterId, async () => {
     if (!scope.user.is_gm) throw new HttpError(403, "GM access required");
-    const { context, events } = await lockBoard(scope);
+    const { context, events, sheets } = await lockBoard(scope);
     if (!context) return { ok: false, reason: "stale" };
     const result = previewReversal(context, kind, operationId);
     if (!result.ok) return result;
-    const reading = summaries(context, events);
+    const reading = summaries(context, events, sheets);
     return { ok: true, preview: result.preview, ...consequences(context, result, reading),
       actions: result.preview.targets.map(target => reading.visible.get(target.operationId)!) };
   });
@@ -358,10 +407,10 @@ async function previewGroup(scope: Scope, operationId: string, kind: "rewind" | 
 /** One action as it stands, whatever a page lists, with what was entered for it. */
 async function getAction(scope: Scope, operationId: string): Promise<HistoryAction> {
   if (!scope.user.is_gm) throw new HttpError(403, "GM access required");
-  const { state, context, events } = await readBoard(scope);
+  const { state, context, events, sheets } = await readBoard(scope);
   const action = context?.history.find(row => row.operationId === operationId);
   if (!context || !action) throw new NotFoundError("This action is not in the current fight");
-  const reading = summaries(context, events);
+  const reading = summaries(context, events, sheets);
   return {
     encounterId: scope.encounterId, runId: context.runId, version: state.version, lastReversalId: action.lastReversalId,
     entry: entryOf(context, action, reading),

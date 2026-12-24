@@ -19,7 +19,7 @@ import {
 import type { SpellRef } from "shared/domain/dnd5e/spell.js";
 import { asArray, asNumber, asString, isRecord } from "./primitives.js";
 import { DESCRIPTION_TEXT_OPTIONS, render5eToolsText, renderEntryBlocks, type TextLinks } from "./text-renderer.js";
-import { lastingConsumables, reviewedPassives, reviewedSpells, reviewSpell, wornSpeeds } from "./item-effect-exceptions.js";
+import { lastingConsumables, limitedWielders, reviewedPassives, reviewedSpells, reviewSpell, wornSpeeds } from "./item-effect-exceptions.js";
 import { renderSpellEntries } from "./spell-converter.js";
 import { resolveCopies, walkStrings, getPath, type UpstreamRecord } from "./copy.js";
 import { printedFacts, propertyDetail, type ItemBundle } from "./item-facts.js";
@@ -906,11 +906,12 @@ function itemEffects(record: UpstreamRecord, description: string, key: string): 
   }
   const passiveReview = reviewedPassives.get(key);
   const spellReview = reviewedSpells.get(key);
+  const wielder = limitedWielders.get(key);
   return effects.flatMap((effect): ItemEffect[] => {
     const reviewed = effect.kind === "spell"
       ? spellReview ? reviewSpell(spellReview, effect) : effect
       : passiveReview ? passiveReview(effect) : effect;
-    return reviewed ? [reviewed] : [];
+    return reviewed ? [wielder ? { ...reviewed, wielder } : reviewed] : [];
   });
 }
 

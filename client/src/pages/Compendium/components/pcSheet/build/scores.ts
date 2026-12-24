@@ -137,7 +137,7 @@ const allowed = (draft: ScoresDraft) => draft.method === "pointBuy" ? pointBuyLe
 /**
  * What the stop shows for an edit once the saved scores are `saved`. Only the scores this view set are its own: the others
  * follow the saved ones. Where the method differs, or the two together break it, the draft stays as it is. `moved` lists
- * the scores saved since the edit began that Confirm would overwrite.
+ * the scores saved since the edit began that Confirm would overwrite, `method` the way to set them saved since then.
  */
 export function mergeScores(edit: ScoresEdit | undefined, saved: ScoresDraft): { draft: ScoresDraft; moved: PcAbility[]; method?: ScoreMethod } {
   if (!edit) return { draft: saved, moved: [] };
@@ -150,7 +150,7 @@ export function mergeScores(edit: ScoresEdit | undefined, saved: ScoresDraft): {
   const merged: ScoresDraft = { method: saved.method, base };
   const draft = edit.method === saved.method && edit.from.method === saved.method && allowed(merged) ? merged : kept;
   const moved = ABILITY_KEYS.filter(ability => saved.base[ability] !== edit.from.base[ability] && draft.base[ability] !== saved.base[ability]);
-  return { draft, moved, ...(draft.method !== saved.method ? { method: saved.method } : {}) };
+  return { draft, moved, ...(draft.method !== saved.method && saved.method !== edit.from.method ? { method: saved.method } : {}) };
 }
 
 /** The six base scores once every one is placed. */

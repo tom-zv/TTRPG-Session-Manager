@@ -1,0 +1,177 @@
+/* Passed to Dialog as its className. The role outranks Dialog.css whichever sheet loads first. */
+.dialog[role="dialog"] {
+  width: 60rem;
+  height: 46rem;
+  border-color: var(--enc-control-edge);
+  background: var(--enc-bar);
+}
+
+.dialog[role="dialog"] > :global(.dialog-content) {
+  display: flex;
+  overflow: hidden;
+  padding: 0;
+}
+
+.frame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0 0.6875rem;
+  padding: 0.875rem 1rem 0;
+  border-bottom: 1px solid var(--enc-edge);
+  background: var(--enc-tray);
+}
+
+.header > :not(.tabs) {
+  margin-bottom: 0.75rem;
+}
+
+.crest {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.5rem;
+  border: 1px solid color-mix(in srgb, var(--enc-gold) 35%, var(--enc-tray));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--enc-gold) 12%, var(--enc-tray));
+  color: var(--enc-gold);
+  font-size: var(--fs-xl);
+}
+
+.name {
+  min-width: 0;
+}
+
+.name h2 {
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--enc-serif);
+  font-size: var(--fs-num);
+  line-height: 1.27;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name small {
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.tabs {
+  display: flex;
+  grid-row: 1;
+  grid-column: 3;
+  align-self: stretch;
+  gap: 0.875rem;
+}
+
+.close {
+  grid-column: 4;
+}
+
+.tabs button {
+  padding: 0.375rem 0.25rem 0.9375rem;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--enc-muted);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+}
+
+.tabs button:hover {
+  color: var(--text-primary);
+}
+
+.tabs button[aria-selected="true"] {
+  border-color: var(--enc-blue);
+  color: var(--enc-blue);
+}
+
+.tabs button:focus-visible,
+.panel:focus-visible {
+  outline-offset: -2px;
+}
+
+.panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--enc-gold) 35%, var(--enc-bar));
+  background: color-mix(in srgb, var(--enc-gold) 14%, var(--enc-bar));
+  color: color-mix(in srgb, var(--enc-gold) 50%, var(--text-primary));
+  font-size: var(--fs-sm);
+}
+
+.blank {
+  padding: 3rem 1rem;
+  text-align: center;
+}
+
+.blank h3 {
+  margin: 0;
+  font-family: var(--enc-serif);
+  font-size: var(--fs-pane);
+}
+
+.blank p {
+  margin: 0.375rem 0 0;
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.blank button {
+  margin-top: 1rem;
+}
+
+@media (max-width: 630px) {
+  .dialog[role="dialog"] {
+    height: 100%;
+  }
+
+  .header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 0.75rem 0.75rem 0;
+  }
+
+  .header > :not(.tabs) {
+    margin-bottom: 0.375rem;
+  }
+
+  .close {
+    grid-column: 3;
+    width: var(--control-h-lg);
+    height: var(--control-h-lg);
+  }
+
+  .tabs {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .tabs button {
+    min-height: var(--control-h-lg);
+    padding-block: 0.5rem;
+  }
+
+  .notice {
+    padding-inline: 0.75rem;
+  }
+}

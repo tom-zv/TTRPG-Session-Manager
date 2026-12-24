@@ -54,9 +54,9 @@ export function normalizeDamageDefenses(rules: readonly DamageDefense[]): Damage
  */
 export function damageDefenses(
   entity: Pick<DnD5eEntityDetails, "resistances" | "immunities" | "vulnerabilities">, items: readonly PcInventoryRow[] = [],
-  build?: Pick<PcBuild, "classes" | "features"> | null,
+  build?: Pick<PcBuild, "classes" | "features" | "story"> | null,
 ): DamageDefense[] {
-  const { resist, immune, vulnerable } = itemDefenses(projectItemEffects(items, build ? pcItemPicks(build, items) : []).modifiers, entity);
+  const { resist, immune, vulnerable } = itemDefenses(projectItemEffects(items, build ? pcItemPicks(build, items) : [], build ?? undefined).modifiers, entity);
   const rules = (entries: typeof resist, kind: DefenseKind) =>
     entries.map(({ value, note }): DamageDefense => ({ damageType: value, kind, ...(note ? { conditionNote: note } : {}) }));
   return normalizeDamageDefenses([

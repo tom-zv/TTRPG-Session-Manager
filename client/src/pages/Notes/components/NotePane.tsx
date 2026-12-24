@@ -4,12 +4,13 @@ import {
   type NoteDragPayload, type PaneDropZone,
 } from "../services/noteDrag.js";
 import type { NoteTabSession } from "../services/noteTabSession.js";
-import type { NoteHistoryDirection, NotePane as Pane, SplitSide } from "../services/workspaceState.js";
+import type { NoteArrival, NoteHistoryDirection, NotePane as Pane, SplitSide } from "../services/workspaceState.js";
 import { NoteTabBar } from "./NoteTabBar.js";
 import { NoteView } from "./NoteView.js";
 import styles from "./Notes.module.css";
 
-type PaneViewProps = Omit<ComponentProps<typeof NoteView>, "path" | "isVisible" | "tabSession" | "onUnsavedChange">;
+type PaneViewProps =
+  Omit<ComponentProps<typeof NoteView>, "path" | "arrival" | "isVisible" | "tabSession" | "onUnsavedChange">;
 
 interface NotePaneProps {
   pane: Pane;
@@ -35,6 +36,7 @@ interface NotePaneProps {
 interface NoteTabBodyProps extends PaneViewProps {
   tabId: string;
   path: string | null;
+  arrival?: NoteArrival;
   isVisible: boolean;
   session: NoteTabSession;
 }
@@ -153,6 +155,7 @@ export function NotePane({
           {...viewProps}
           tabId={tab.id}
           path={tab.path}
+          arrival={tab.arrival}
           isVisible={tab.id === pane.activeTabId}
           session={tabSessions.get(tab.id)!}
         />

@@ -10,6 +10,7 @@ import campaignService from 'src/api/campaigns/campaignService.js';
 import { setPcAuthorityReader } from 'src/api/pcSheets/pcSheetAccess.js';
 import { storePcBuild, storePcPlay } from 'src/api/pcSheets/pcSheetModel.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { PASSIVE_PERCEPTION_SAVES } from 'shared/domain/encounters/dnd5e/passivePerceptionSaves.testSupport.js';
 import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
 import { PC_ARMOR_FORMULAS } from 'shared/domain/encounters/dnd5e/pcVitals.js';
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
@@ -123,11 +124,17 @@ async function setup() {
   const replaceInventory = (items: unknown[], token = owner.token) =>
     asToken(http.put(inventoryUrl), token).send({ items }).expect(200);
   const revisions = (sheet: PcSheet) => sheet.revisions;
+  /** The character as each of the GM's reads answers it: by ID, by ID in the campaign, and in a batch, which drafts open from. */
+  const gmTemplates = async () => {
+    const byId = async (query = '') => ((await asToken(http.get(`/api/dnd5e/entities/${id}${query}`), gm.token).expect(200)).body as { entity: DnD5eEntityDetails }).entity;
+    const batch = (await asToken(http.post('/api/dnd5e/entities/batch'), gm.token).send({ entityIds: [id] }).expect(200)).body as { entities: DnD5eEntityDetails[] };
+    return [await byId(), await byId(`?campaignId=${campaign.id}`), ...batch.entities];
+  };
 
   return {
     allowLevels,
     http, gm, owner, other, outsider, campaign, elsewhere, id, sheetUrl, get, read, saveBuild, command, legacy, editStatBlock,
-    inventory, replaceInventory, revisions,
+    inventory, replaceInventory, revisions, gmTemplates,
   };
 }
 
@@ -357,6 +364,186 @@ describe('the build owns the stat-block fields it shares with the entity', () =>
     }).expect(200)).body as PcSheet;
     expect(raised.calculated.skills.arcana.total).toBe(8);
     expect(raised.calculated.skills.stealth.total).toBe(7);
+  });
+
+  test('the save that makes an NPC a character again writes the sheet\'s numbers, and keeps only what it changes itself', async () => {
+    const { http, gm, owner, campaign, id, read, saveBuild, editStatBlock, allowLevels } = await setup();
+    await allowLevels();
+    const { build: base, revisions } = await read();
+    const build: PcBuild = {
+      ...wizard(base), armor: { ...base.armor, manual: null }, training: { ...base.training, languages: ['Common', 'Draconic'] },
+      story: { ...base.story, alignment: 'CG' }, skills: { arcana: { rank: 'proficient' } }, saves: { int: { rank: 'proficient' } },
+    };
+    const saved = (await saveBuild(owner.token, { expectedRevision: revisions.build, build }).expect(200)).body as PcSheet;
+    const shown = async () => {
+      const { ac, skills, saves, passivePerception, languages, alignment } = ((await asToken(
+        http.get(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), gm.token).expect(200)).body as { entity: DnD5eEntityDetails }).entity;
+      return { ac, skills, saves, passivePerception, languages, alignment };
+    };
+    const sheets = await shown();
+    expect(sheets).toMatchObject({ ac: saved.calculated.ac.total, skills: { arcana: '+5' }, saves: { int: '+5' }, passivePerception: 10 });
+
+    const npc = { ac: 17, skills: { stealth: '+9' }, saves: { str: '+8' }, passivePerception: 19, languages: ['Giant'], alignment: 'NE' };
+    await editStatBlock({ role: 'npc', ...npc }).expect(200);
+    expect(await shown()).toEqual(npc);
+    // The Compendium editor sends the lists it shows along with the role.
+    await editStatBlock({ role: 'pc', languages: npc.languages, alignment: npc.alignment, skills: npc.skills, saves: npc.saves }).expect(200);
+    expect(await shown()).toEqual(sheets);
+    const back = await read();
+    expect(back.build).toEqual(saved.build);
+    expect(back.revisions.build).toBe(saved.revisions.build + 1);
+
+    await editStatBlock({ role: 'npc', ...npc }).expect(200);
+    await editStatBlock({ role: 'pc', ac: 18, saves: { ...npc.saves, dex: '+6' }, languages: ['Giant', 'Elvish'] }).expect(200);
+    expect(await shown()).toEqual({ ...sheets, ac: 18, saves: { int: '+5', dex: '+6' }, languages: ['Giant', 'Elvish'] });
+    expect((await read()).build.armor.manual).toBe(18);
+  });
+
+  test.each([['a player character', false], ['an NPC made a character again', true]])(
+    'values recalculated for a score changed in the same save stay automatic, for %s', async (_, npc) => {
+      const { owner, read, saveBuild, editStatBlock, allowLevels } = await setup();
+      await allowLevels();
+      const { build: base, revisions } = await read();
+      const build: PcBuild = {
+        ...wizard(base), armor: { ...base.armor, manual: null },
+        skills: { insight: { rank: 'proficient' } }, saves: { wis: { rank: 'proficient' } },
+      };
+      const saved = (await saveBuild(owner.token, { expectedRevision: revisions.build, build }).expect(200)).body as PcSheet;
+      const { abilityScores } = saved.entity;
+      const { calculated } = saved;
+      if (npc) await editStatBlock({ role: 'npc' }).expect(200);
+      const plus = (total: unknown) => `+${Number(total) + 2}`;
+      await editStatBlock({
+        ...(npc ? { role: 'pc' } : {}), abilityScores: { ...abilityScores, wis: abilityScores.wis + 4, dex: abilityScores.dex + 4 },
+        skills: { insight: plus(calculated.skills.insight.total) }, saves: { wis: plus(calculated.saves.wis.total) },
+        // The editor leaves a character's automatic one out, and sends an NPC's.
+        ...(npc ? { passivePerception: Number(calculated.passivePerception.total) + 2 } : {}), ac: calculated.ac.total + 2,
+      }).expect(200);
+      const after = await read();
+      expect(after.build).toEqual(saved.build);
+      expect([after.calculated.skills.insight.total, after.calculated.saves.wis.total, after.calculated.ac.total])
+        .toEqual([Number(calculated.skills.insight.total) + 2, Number(calculated.saves.wis.total) + 2, calculated.ac.total + 2]);
+    });
+
+  describe('passive Perception in the Compendium editor\'s save', () => {
+    /** A saved character, trained in Perception unless told otherwise: Wisdom 10, proficiency +2, so 12 is shown. */
+    const saved = async (trained = true) => {
+      const made = await setup();
+      await made.allowLevels();
+      const { build, revisions } = await made.read();
+      await made.saveBuild(made.owner.token, { expectedRevision: revisions.build, build: {
+        ...wizard(build), skills: trained ? { perception: { rank: 'proficient' } } : {}, passivePerceptionOverride: null,
+      } }).expect(200);
+      /** What the sheet shows and stores, and the stat block a player's own characters list. */
+      const state = async () => {
+        const { build: held, calculated } = await made.read();
+        return [calculated.passivePerception.total, held.passivePerceptionOverride, (await made.legacy()).passivePerception];
+      };
+      return { ...made, state };
+    };
+
+    test('a number is typed, whatever the sheet shows, and null makes it automatic again', async () => {
+      const { read, editStatBlock, saveBuild, owner, state } = await saved();
+      expect(await state()).toEqual([12, null, 12]);
+      await editStatBlock({ skills: {}, passivePerception: 12 }).expect(200);
+      expect(await state()).toEqual([12, 12, 12]);
+      await editStatBlock({ passivePerception: null }).expect(200);
+      expect(await state()).toEqual([10, null, 10]);
+      await editStatBlock({ passivePerception: 10 }).expect(200);
+      expect(await state()).toEqual([10, 10, 10]);
+      // The player's own sheet save clears it too.
+      const { build, revisions } = await read();
+      await saveBuild(owner.token, { expectedRevision: revisions.build, build: { ...build, passivePerceptionOverride: null } }).expect(200);
+      expect(await state()).toEqual([10, null, 10]);
+    });
+
+    test('typed beside a changed score and skill it stays, and a changed score or skill alone stays automatic', async () => {
+      const { read, editStatBlock, state } = await saved();
+      const { abilityScores } = (await read()).entity;
+      const wiser = { ...abilityScores, wis: 14 };
+      await editStatBlock({ abilityScores: wiser, skills: { perception: '+4' } }).expect(200);
+      expect(await state()).toEqual([14, null, 14]);
+      await editStatBlock({ abilityScores, skills: { perception: '+2' } }).expect(200);
+      expect(await state()).toEqual([12, null, 12]);
+      await editStatBlock({ abilityScores: wiser, skills: {}, passivePerception: 14 }).expect(200);
+      expect(await state()).toEqual([14, 14, 14]);
+      await editStatBlock({ abilityScores }).expect(200);
+      expect(await state()).toEqual([14, 14, 14]);
+    });
+
+    // The Compendium editor sends these bodies in `SaveFlow.test.tsx`.
+    test.each(PASSIVE_PERCEPTION_SAVES.map(entry => [entry.name, entry] as const))('the editor\'s own save: %s', async (_, { sheet, observant, wis, shown, steps }) => {
+      const { read, saveBuild, owner, allowLevels, legacy, editStatBlock, gmTemplates } = await setup();
+      const { build, entity, revisions } = await read();
+      if (sheet) {
+        await allowLevels();
+        const grant = observant && await catalogOption('feat', 'Observant', { metadata: { rollBonuses: [{ id: 'observant', value: 'flat', amount: 5, to: ['passive.perception'] }] } });
+        await saveBuild(owner.token, {
+          expectedRevision: revisions.build, build: { ...wizard(build), ...sheet, ...(grant ? { features: [feature('observant', grant)] } : {}) },
+          entity: { abilityScores: { ...entity.abilityScores, wis } },
+        }).expect(200);
+      }
+      for (const answer of await gmTemplates()) {
+        expect({ skills: answer.skills ?? {}, passivePerception: answer.passivePerception ?? undefined, passivePerceptionState: answer.passivePerceptionState })
+          .toEqual({ passivePerception: undefined, ...shown });
+      }
+
+      for (const [index, { meanwhile, body, saved: expected }] of steps.entries()) {
+        if (meanwhile !== undefined) {
+          const held = await read();
+          await saveBuild(owner.token, { expectedRevision: held.revisions.build, build: { ...held.build, passivePerceptionOverride: meanwhile } }).expect(200);
+        }
+        const { entity: answer } = (await editStatBlock({ name: `Lin Ashby ${index}`, ...body }).expect(200)).body as { entity: DnD5eEntityDetails };
+        for (const { passivePerception, passivePerceptionState } of [answer, ...await gmTemplates()]) {
+          expect({ passivePerception, passivePerceptionState }).toEqual({
+            passivePerception: expected.shows, passivePerceptionState: { typed: expected.typed !== null, automatic: expected.automatic },
+          });
+        }
+        expect((await legacy()).passivePerception).toBe(expected.shows);
+        const after = await read();
+        expect([after.calculated.passivePerception.total, after.build.passivePerceptionOverride]).toEqual([expected.shows, sheet ? expected.typed : undefined]);
+      }
+    });
+
+    test('only the GM\'s answers say whether a character\'s number is typed, and a save that sends it back stores and refuses nothing', async () => {
+      const { http, gm, owner, id, campaign, read, legacy, editStatBlock, gmTemplates } = await saved();
+      expect((await gmTemplates()).map(entity => entity.passivePerceptionState)).toEqual([{ typed: false, automatic: 12 }, { typed: false, automatic: 12 }, { typed: false, automatic: 12 }]);
+      const batch = (await asToken(http.post('/api/dnd5e/entities/batch'), owner.token).send({ entityIds: [id] }).expect(200)).body as { entities: DnD5eEntityDetails[] };
+      const browsed = (await asToken(http.get(`/api/dnd5e/entities/${id}?campaignId=${campaign.id}`), owner.token)).body as { entity?: DnD5eEntityDetails };
+      const summaries = (await asToken(http.get(`/api/dnd5e/entities/summary?campaignId=${campaign.id}`), gm.token).expect(200)).body as unknown;
+      expect(batch.entities).toHaveLength(1);
+      expect(JSON.stringify([batch, browsed, summaries, await legacy(), await read(), await read(gm.token)])).not.toContain('passivePerceptionState');
+
+      const { entity } = (await editStatBlock({ name: 'Lin Ashby', passivePerceptionState: { typed: true, automatic: 30 } }).expect(200)).body as { entity: DnD5eEntityDetails };
+      expect(entity).toMatchObject({ name: 'Lin Ashby', passivePerception: 12, passivePerceptionState: { typed: false, automatic: 12 } });
+    });
+
+    test('the automatic number counts an item the character wears, and an NPC has no such state', async () => {
+      const { http, gm, id, editStatBlock, gmTemplates, replaceInventory } = await saved();
+      const luckstone = ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
+        name: 'Luckstone', source: 'HB', category: 'gear', rarity: 'uncommon', requiresAttunement: false, aliases: [],
+        details: { effects: [{ kind: 'abilityChecks', bonus: 3 }] }, placement: { campaignIds: null, hidden: false },
+      } satisfies ItemInput & { placement: unknown }).expect(201)).body as { item: Item }).item;
+      await replaceInventory([{ name: 'Luckstone', quantity: 1, itemId: luckstone.id, equipped: true }]);
+      expect((await gmTemplates()).map(entity => entity.passivePerceptionState)).toEqual(Array(3).fill({ typed: false, automatic: 15 }));
+      const { entity } = (await editStatBlock({ role: 'npc' }).expect(200)).body as { entity: DnD5eEntityDetails };
+      expect(entity).not.toHaveProperty('passivePerceptionState');
+      const read = (await asToken(http.get(`/api/dnd5e/entities/${id}`), gm.token).expect(200)).body as { entity: DnD5eEntityDetails };
+      expect(read.entity).not.toHaveProperty('passivePerceptionState');
+    });
+
+    test('a character without a saved sheet keeps an automatic number up to date and a typed one as it is', async () => {
+      const { legacy, editStatBlock } = await setup();
+      const shown = async () => (await legacy()).passivePerception;
+      await editStatBlock({ passivePerception: 10 }).expect(200);
+      await editStatBlock({ skills: { perception: '+4' } }).expect(200);
+      expect(await shown()).toBe(14);
+      await editStatBlock({ passivePerception: 17 }).expect(200);
+      await editStatBlock({ skills: { perception: '+5' } }).expect(200);
+      expect(await shown()).toBe(17);
+      await editStatBlock({ passivePerception: null }).expect(200);
+      expect(await shown()).toBe(15);
+    });
   });
 });
 

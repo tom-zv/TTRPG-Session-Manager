@@ -6,9 +6,9 @@ import { pcActiveRecovery, pcCapacityContext, pcPoolUsed } from "./pcSheet.js";
 
 /** Apply the strongest eligible recovery to each starting balance. An unchanged play needs no write. */
 export function recoverPcInitiative(
-  build: Pick<PcBuild, "classes" | "pools" | "proficiencyOverride">, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"], items: readonly PcInventoryRow[] = [],
+  build: Pick<PcBuild, "classes" | "pools" | "proficiencyOverride" | "story">, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"], items: readonly PcInventoryRow[] = [],
 ): PcPlayState {
-  const context = pcCapacityContext(build, scores, projectItemEffects(items).modifiers);
+  const context = pcCapacityContext(build, scores, projectItemEffects(items, [], build).modifiers);
   let spent = play.spent;
   for (const pool of build.pools) {
     const rules = pcActiveRecovery(pool, build.classes).filter(rule => rule.on === "initiative" && rule.kind !== "optional");

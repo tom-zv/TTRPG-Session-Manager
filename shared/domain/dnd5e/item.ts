@@ -128,8 +128,14 @@ type ItemEffectRule =
     saveDc?: number; attackBonus?: number; cost: ItemSpellCost;
   };
 
+export const ITEM_WIELDER_ALIGNMENTS = ["good", "evil"] as const;
+export type ItemWielderAlignment = typeof ITEM_WIELDER_ALIGNMENTS[number];
+
+/** Who an effect works for: a character with a level in one of `classes` whose alignment holds the word `alignment`. */
+export interface ItemWielder { classes: string[]; alignment: ItemWielderAlignment }
+
 /** `requires` defaults to `attuned` on an item that requires attunement, else to `equipped`. */
-export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement };
+export type ItemEffect = ItemEffectRule & { requires?: ItemEffectRequirement; wielder?: ItemWielder };
 export type ItemEffectKind = ItemEffect["kind"];
 export const ITEM_EFFECT_KINDS = [
   "armorClass", "attack", "saves", "abilityChecks", "spellAttack", "spellDc", "abilityScore", "defense", "speed", "spell",
@@ -689,11 +695,22 @@ export function validateItemInput(input: unknown, vocabulary: ItemVocabulary = B
       }
     }
   };
+  const readWielder = (value: unknown, prefix: string): ItemWielder | undefined => {
+    if (!isRecord(value)) {
+      issue(prefix.slice(0, -1), "Say who the effect works for.");
+      return undefined;
+    }
+    const classes = names(value, "classes", "Classes", ITEM_LIMITS.shortText, ITEM_LIMITS.list, true, prefix);
+    if (classes?.length === 0) issue(`${prefix}classes`, "Name at least one class.");
+    const alignment = choice(value, "alignment", "Alignment", ITEM_WIELDER_ALIGNMENTS, prefix);
+    return classes?.length && alignment ? { classes, alignment } : undefined;
+  };
   const readEffect = (entry: Record<string, unknown>, prefix: string): ItemEffect | undefined => {
     const rule = readRule(entry, prefix);
-    if (isAbsent(entry.requires)) return rule;
-    const requires = choice(entry, "requires", "Requires", ITEM_EFFECT_REQUIREMENTS, prefix);
-    return rule && requires && { ...rule, requires };
+    const requires = isAbsent(entry.requires) ? undefined : choice(entry, "requires", "Requires", ITEM_EFFECT_REQUIREMENTS, prefix);
+    const wielder = isAbsent(entry.wielder) ? undefined : readWielder(entry.wielder, `${prefix}wielder.`);
+    if ((!isAbsent(entry.requires) && !requires) || (!isAbsent(entry.wielder) && !wielder)) return undefined;
+    return rule && { ...rule, ...(requires ? { requires } : {}), ...(wielder ? { wielder } : {}) };
   };
 
   const details: ItemDetails = {};

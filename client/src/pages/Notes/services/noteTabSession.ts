@@ -3,6 +3,7 @@ import type { NoteDTO } from "shared/DTO/notes/types.js";
 import { createNoteDraft, isNoteDraftDirty, restoredNoteDraft, type DraftState } from "../hooks/useNoteDraft.js";
 import type { EditStatus } from "../hooks/useNoteEdits.js";
 import type { DraftRecoveryError, DraftRecoveryRecord } from "./draftRecovery.js";
+import { TOP_POSITION, type NoteArrival, type ReaderPosition } from "./workspaceState.js";
 
 /** The exact copy this window last wrote to, or restored from, the recovery store. */
 export interface StoredDraft {
@@ -70,8 +71,12 @@ export interface NoteTabSession {
   updateFailure: Dispatch<SetStateAction<ActionEditFailure | null>>;
   toggleOutline: () => void;
   reader: {
-    remember: (body: HTMLDivElement) => void;
+    remember: (body: HTMLDivElement, passage: ReaderPosition["passage"]) => void;
     restore: (body: HTMLDivElement) => void;
+    position: () => ReaderPosition;
+    /** The last arrival carried out, so a remounted view does not move the reader again. */
+    arrived: () => { arrival: NoteArrival; missing: boolean } | null;
+    arrive: (arrival: NoteArrival, missing: boolean) => void;
   };
 }
 
@@ -88,7 +93,8 @@ export function createNoteTabSessions() {
 
   function create(tabId: string): NoteTabSession {
     let state: NoteTabState = { edit: null, failure: null, outlineOpen: true };
-    let scrollTop = 0;
+    let position = TOP_POSITION;
+    let arrived: ReturnType<NoteTabSession["reader"]["arrived"]> = null;
     const listeners = new Set<() => void>();
 
     function update<K extends keyof NoteTabState>(field: K, change: SetStateAction<NoteTabState[K]>) {
@@ -118,8 +124,11 @@ export function createNoteTabSessions() {
       updateFailure: change => update("failure", change),
       toggleOutline: () => update("outlineOpen", open => !open),
       reader: {
-        remember: body => { scrollTop = body.scrollTop; },
-        restore: body => { body.scrollTop = scrollTop; },
+        remember: (body, passage) => { position = { scrollTop: body.scrollTop, passage }; },
+        restore: body => { body.scrollTop = position.scrollTop; },
+        position: () => position,
+        arrived: () => arrived,
+        arrive: (arrival, missing) => { arrived = { arrival, missing }; },
       },
     };
     return session;

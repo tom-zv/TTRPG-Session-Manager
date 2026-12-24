@@ -39,6 +39,8 @@ export function useUpdateCombatEvent(system: SystemType, encounterId: number) {
   return useMutation({
     mutationFn: ({ eventId, patch }: { eventId: number; patch: UpdateCombatEventRequest }) =>
       updateCombatEvent(system, encounterId, eventId, patch),
+    // The reply may be all that was lost, so read what is saved. Nothing is sent again.
+    onError: () => queryClient.invalidateQueries({ queryKey: ENCOUNTER_KEYS.stats(encounterId, system) }),
     onSuccess: async ({ campaignId }) => {
       const encounterFilter = { queryKey: ENCOUNTER_KEYS.stats(encounterId, system) };
       const campaignFilter: QueryFilters = { predicate: ({ queryKey }) => isCampaignStatsKey(queryKey, campaignId) };

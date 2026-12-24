@@ -18,6 +18,7 @@ export class DnD5eEventProcessor {
       const current = encounter.effects ?? normalizeEffects(rosterState(encounter));
       return projectBoard(encounter, replaceEffects(current, keys, resolved, nextId));
     }
+    if (event.type === "useReaction") throw new Error("A named reaction must be paid for by the server");
     if (event.type === "addParty") throw new Error("Add party must be expanded by the server");
     if (event.type === "history") throw new Error("History must be expanded by the server");
     if (event.type === "reviewDamage") throw new Error("Reviewed damage must be expanded by the server");

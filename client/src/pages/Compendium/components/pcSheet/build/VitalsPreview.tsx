@@ -4,6 +4,7 @@ import { pcSameOriginText } from "shared/domain/encounters/dnd5e/pcAcquire/origi
 import { pcIsChosenTrait } from "shared/domain/encounters/dnd5e/pcAcquire/originPackage.js";
 import { pcChangesOriginPackage } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
 import { itemAbilityScore } from "shared/domain/encounters/dnd5e/pcItemEffects.js";
+import { pcWornRows } from "shared/domain/encounters/dnd5e/pcTypedArmor.js";
 import { pcArmorBonus, pcEffectOwners, pcHitPointBonus, pcItemHitPoints, pcSettledMaximum, pcVitalEffects } from "shared/domain/encounters/dnd5e/pcVitals.js";
 import { isBound } from "../adapter.js";
 import type { AcquireAnswers, AcquireLineView, AcquirePreview } from "../features/acquireDraft.js";
@@ -38,10 +39,11 @@ function contributions(build: PcBuild, sheet: PcSheet) {
   const ac = new Map<string, number>();
   let priorHp = 0;
   let priorAc = 0;
+  const worn = pcWornRows(build, sheet.inventory.items);
   owners.forEach(({ origin }, i) => {
     const effects = pcVitalEffects(build, owners.slice(0, i + 1));
     const bonus = pcHitPointBonus(build, build.classes, effects);
-    const armor = pcArmorBonus(build, sheet.inventory.items, effects);
+    const armor = pcArmorBonus(build, worn, effects);
     hp.set(origin.name, (hp.get(origin.name) ?? 0) + bonus - priorHp);
     ac.set(origin.name, (ac.get(origin.name) ?? 0) + armor - priorAc);
     priorHp = bonus;

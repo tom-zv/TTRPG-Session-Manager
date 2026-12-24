@@ -141,6 +141,28 @@ describe("points released once per decrease (14-R1, 14b)", () => {
     expect(released.entity.abilityScores).toMatchObject({ int: 10, cha: 10 });
     expect(released.build.features[0].source.applied).toBeUndefined();
   });
+
+  // The plan raised CHA by the penalty's 2 already; a raise of 1 leaves the other point to come back.
+  test.each([[-2, 8, 0], [-1, 7, 0], [-3, 9, -1]])("a raise of %i in the request stands for a penalty's points once", (decrease, sent, left) => {
+    const frail = option(262, "species", "Frail", { metadata: { abilityIncreases: [{ ability: "cha", amount: -2 }] } });
+    const build = holder(["fixed.cha"]);
+    const shared = new Map([["cha", decrease]] as const);
+    const released = pcReleaseIncreaseMarks({ build, entity: { ...scores, abilityScores: { ...scores.abilityScores, cha: sent } } }, BOON, build.features[0].source, frail, [], shared);
+    expect(released.entity.abilityScores.cha).toBe(sent === 7 ? 8 : sent);
+    expect(shared.get("cha")).toBe(left);
+  });
+
+  test.each([[2, 1, ["fixed.int", "capped.int=-1"]], [1, 1, ["fixed.int", "capped.int=0"]], [10, 8, ["fixed.int"]]])(
+    "a -2 taken at %i leaves %i and gives back only what it took", (from, to, applied) => {
+      const frail = option(263, "feat", "Frail", { metadata: { abilityIncreases: [{ ability: "int", amount: -2 }] } });
+      const start = { ...entity, abilityScores: { ...entity.abilityScores, int: from } };
+      const taken = acquire(frail, withClass(), { entity: start });
+      const [{ id, source }] = taken.build.features;
+      expect(taken.entity.abilityScores.int).toBe(to);
+      expect(source.applied).toEqual(applied);
+      expect(validatePcBuild(taken.build)).toEqual([]);
+      expect(pcReleaseIncreaseMarks(taken, `feature:${id}`, source, frail, []).entity.abilityScores.int).toBe(from);
+    });
 });
 
 describe("a fixed increase stops at its printed maximum", () => {

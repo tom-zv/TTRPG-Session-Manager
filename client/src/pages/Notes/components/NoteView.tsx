@@ -10,12 +10,14 @@ import {
   FiInbox,
   FiList,
   FiSidebar,
+  FiX,
   FiZap,
 } from "react-icons/fi";
 import { LuNewspaper } from "react-icons/lu";
 import { useLocation } from "react-router-dom";
 import { moveAction, placeAction } from "shared/domain/notes/actionEdit.js";
 import { formatActionMarker, formatLinkCloseMarker } from "shared/domain/notes/actionMarker.js";
+import { findPassageLine } from "shared/domain/notes/linkTarget.js";
 import { listHeadings, scanActions, scanObsidianSpans, type FoundAction, type MarkerProblem } from "shared/domain/notes/actionScanner.js";
 import type { ActionPlacement, NoteAction } from "shared/domain/notes/types.js";
 import { useAuth } from "src/app/contexts/AuthContext.js";
@@ -39,6 +41,7 @@ import {
   type NoteEditSession,
   type NoteTabSessionControl,
 } from "../services/noteTabSession.js";
+import type { NoteArrival, ReaderPosition } from "../services/workspaceState.js";
 import { ActionDialog } from "./ActionDialog/ActionDialog.js";
 import { CuePlacementBar, CueTargetMark, SelectionCue } from "./CuePlacement.js";
 import { CueShelf } from "./CueShelf.js";
@@ -110,7 +113,7 @@ const shownBlock = (block: HTMLElement) =>
  * usually the end of the previous section. A block that starts above the view gives the line at
  * the view's top. Null when no rendered block is in view.
  */
-function readerPassage(body: HTMLElement): Passage | null {
+function blocksInView(body: HTMLElement) {
   const view = body.getBoundingClientRect();
   const seen: { element: HTMLElement; start: number; end: number; rect: DOMRect }[] = [];
   for (const element of body.querySelectorAll<HTMLElement>("[data-source-line]")) {
@@ -122,21 +125,33 @@ function readerPassage(body: HTMLElement): Passage | null {
     if (rect.height <= 0 || rect.bottom <= view.top || rect.top >= view.bottom) continue;
     seen.push({ element, start, end: Number.isFinite(end) ? Math.max(end, start) : start, rect });
   }
-  if (seen.length === 0) return null;
-  // Earlier first; for one start line the shorter (inner) block.
-  const bySource = (a: typeof seen[number], b: typeof seen[number]) => a.start - b.start || a.end - b.end;
+  return { view, seen };
+}
 
-  const focus = document.getSelection()?.focusNode;
-  const selected = focus && body.contains(focus)
-    ? seen.filter(({ element }) => element.contains(focus)).sort((a, b) => b.start - a.start || a.end - b.end)[0]
-    : undefined;
+type SeenBlock = ReturnType<typeof blocksInView>["seen"][number];
+
+/** Earlier first; for one start line the shorter (inner) block. */
+const bySource = (a: SeenBlock, b: SeenBlock) => a.start - b.start || a.end - b.end;
+
+/** The first block in view, or with two columns side by side the first heading in view. */
+function topBlock(body: HTMLElement, view: DOMRect, seen: SeenBlock[]): SeenBlock | undefined {
   const lefts = seen.map(({ rect }) => rect.left);
   const sideBySide = body.querySelector('[data-columns="2"]') !== null
     && Math.max(...lefts) - Math.min(...lefts) > view.width / 3;
   const heading = sideBySide
     ? seen.filter(({ element }) => /^H[1-6]$/.test(element.tagName)).sort(bySource)[0]
     : undefined;
-  const pick = selected ?? heading ?? seen.sort(bySource)[0];
+  return heading ?? [...seen].sort(bySource)[0];
+}
+
+function readerPassage(body: HTMLElement): Passage | null {
+  const { view, seen } = blocksInView(body);
+  if (seen.length === 0) return null;
+  const focus = document.getSelection()?.focusNode;
+  const selected = focus && body.contains(focus)
+    ? seen.filter(({ element }) => element.contains(focus)).sort((a, b) => b.start - a.start || a.end - b.end)[0]
+    : undefined;
+  const pick = selected ?? topBlock(body, view, seen)!;
 
   if (pick.rect.top < view.top && pick.end > pick.start) {
     const share = (view.top - pick.rect.top) / pick.rect.height;
@@ -158,8 +173,33 @@ function showReaderPassage(body: HTMLElement, passage: Passage): boolean {
   return true;
 }
 
+/** Where the reader is, for a tab's history. A selection does not count: Back returns to the same view. */
+function historyPassage(body: HTMLElement): ReaderPosition["passage"] {
+  const { view, seen } = blocksInView(body);
+  const pick = topBlock(body, view, seen);
+  if (!pick) return null;
+  const { start: line, end, rect } = pick;
+  return { line, end, offset: Math.max(0, rect.top - view.top), into: Math.max(0, view.top - rect.top) / rect.height };
+}
+
+/** Puts a remembered position back, by its passage where the note still has that block. */
+function restorePosition(body: HTMLElement, { scrollTop, passage }: ReaderPosition) {
+  const block = passage && (
+    [...body.querySelectorAll<HTMLElement>(
+      `[data-source-line="${passage.line}"][data-source-end-line="${passage.end}"]:not([data-source-anchor])`,
+    )].at(-1) ?? findSourceBlock(body, passage.line));
+  if (!passage || !block) {
+    body.scrollTop = scrollTop;
+    return;
+  }
+  const rect = shownBlock(block).getBoundingClientRect();
+  body.scrollTop += rect.top + passage.into * rect.height - body.getBoundingClientRect().top - passage.offset;
+}
+
 interface NoteViewProps {
   path: string | null;
+  /** Where the latest navigation put this tab. */
+  arrival?: NoteArrival;
   notePaths: string[];
   assetPaths: string[];
   recentPaths?: string[];
@@ -258,6 +298,7 @@ const noteFolderOf = (notePath: string) => (notePath.includes("/") ? notePath.sl
 
 export function NoteView({
   path,
+  arrival,
   notePaths,
   assetPaths,
   recentPaths = [],
@@ -283,7 +324,7 @@ export function NoteView({
   if (localEdit && !currentEdit) setLocalEdit(null);
   const unsaved = currentEdit !== null && isNoteDraftDirty(currentEdit.draft);
   const [localOutlineOpen, setLocalOutlineOpen] = useState(true);
-  const [outline, setOutline] = useState<{ sections: OutlineHeading[]; count: number }>({ sections: [], count: 0 });
+  const [outline, setOutline] = useState<{ sections: OutlineHeading[]; count: number; of: RenderedNote | null }>({ sections: [], count: 0, of: null });
   const outlineOpen = tabSession?.state.outlineOpen ?? localOutlineOpen;
   const toggleOutline = tabSession?.toggleOutline ?? (() => setLocalOutlineOpen(open => !open));
   // A draft with changes keeps its own text: activating the page or Refresh does not read the note.
@@ -361,7 +402,7 @@ export function NoteView({
     }
     if (editId || !hasNote || !body) return;
     returnPassage.current = null;
-    if (pending.passage && showReaderPassage(body, pending.passage)) readerPosition?.remember(body);
+    if (pending.passage && showReaderPassage(body, pending.passage)) readerPosition?.remember(body, historyPassage(body));
   }, [editId, hasNote, path, readerPosition]);
 
   // One request per token; see `NoteIntent`.
@@ -373,6 +414,55 @@ export function NoteView({
     revealMark.current.element.removeAttribute("data-revealed");
     revealMark.current = null;
   };
+  const markRevealed = (target: Element) => {
+    clearRevealMark();
+    target.setAttribute("data-revealed", "");
+    revealMark.current = { element: target as HTMLElement, timer: setTimeout(clearRevealMark, REVEAL_MARK_MS) };
+  };
+
+  // Without a tab session the view itself remembers what it carried out.
+  const localArrived = useRef<{ arrival: NoteArrival; missing: boolean } | null>(null);
+  /** The arrival whose passage the note does not have, while its notice shows. */
+  const [missingFrom, setMissingFrom] = useState(() => {
+    const done = readerPosition?.arrived();
+    return done?.missing ? done.arrival : null;
+  });
+  const finishArrival = (done: NoteArrival, missing: boolean) => {
+    if (readerPosition) readerPosition.arrive(done, missing);
+    else localArrived.current = { arrival: done, missing };
+    if (missing) setMissingFrom(done);
+  };
+
+  // After the reader position is restored, so an arrival wins over the remembered scroll.
+  useLayoutEffect(() => {
+    if (!arrival || !isActive || (readerPosition?.arrived() ?? localArrived.current)?.arrival === arrival) return;
+    // The source editor has no rendered passage; its caret and draft stay.
+    if (currentEdit || note.isError) return finishArrival(arrival, false);
+    const body = bodyRef.current;
+    const { fragment, position } = arrival;
+    // A link's passage is looked for in the current file, not in a copy about to be replaced.
+    if (!note.data || !body || (!position && note.isFetching)) return;
+    // The outline takes width from the text, and two columns then reflow: go there once it is shown.
+    if (outline.of !== renderedRef.current) return;
+    let missing = false;
+    if (position) {
+      restorePosition(body, position);
+    } else if (fragment !== undefined) {
+      const line = findPassageLine(note.data.content, fragment);
+      const found = line === null ? null : findSourceBlock(body, line);
+      if (found) {
+        const target = shownBlock(found);
+        target.scrollIntoView({ block: "start" });
+        markRevealed(target);
+      } else {
+        body.scrollTop = 0;
+        missing = true;
+      }
+    }
+    if (position || fragment !== undefined) readerPosition?.remember(body, historyPassage(body));
+    finishArrival(arrival, missing);
+  });
+
   const pendingIntentFor = (kind: NoteIntent["kind"]) =>
     intent?.kind === kind && intent.path === path && isActive && handledIntent.current !== intent.token
       ? intent
@@ -394,9 +484,7 @@ export function NoteView({
     const target = found && shownBlock(found);
     if (target) {
       target.scrollIntoView({ block: "center" });
-      clearRevealMark();
-      target.setAttribute("data-revealed", "");
-      revealMark.current = { element: target, timer: setTimeout(clearRevealMark, REVEAL_MARK_MS) };
+      markRevealed(target);
     }
     finishIntent(pendingIntent.token);
   });
@@ -469,7 +557,7 @@ export function NoteView({
 
   const noteRendered = useCallback((rendered: RenderedNote) => {
     renderedRef.current = rendered;
-    setOutline(readOutline(rendered.container));
+    setOutline({ ...readOutline(rendered.container), of: rendered });
   }, []);
 
   const scrollToHeading = (line: string) => {
@@ -796,7 +884,9 @@ export function NoteView({
             {...cuePlacement.bodyHandlers}
             data-editing={Boolean(currentEdit)}
             onScroll={event => {
-              if (isActive && path !== null && !currentEdit) readerPosition?.remember(event.currentTarget);
+              if (isActive && path !== null && !currentEdit) {
+                readerPosition?.remember(event.currentTarget, historyPassage(event.currentTarget));
+              }
             }}
           >
             {currentEdit ? (
@@ -925,6 +1015,21 @@ export function NoteView({
               </div>
             )}
           </div>
+          {arrival?.fragment !== undefined && missingFrom === arrival && isReading && (
+            <div role="status" className={styles.passageNotice}>
+              <span>
+                {arrival.fragment.startsWith("^") ? "No block" : "No heading"} “{arrival.fragment}” in this note.
+              </span>
+              <Button
+                variant="ghost" size="sm" iconOnly icon={<FiX aria-hidden="true" />}
+                aria-label="Dismiss"
+                onClick={() => {
+                  readerPosition?.arrive(arrival, false);
+                  setMissingFrom(null);
+                }}
+              />
+            </div>
+          )}
           {editable && isReading && (
             <CuePlacementBar
               placing={isPlacing && isActivePane ? cuePlacement.carried : null}

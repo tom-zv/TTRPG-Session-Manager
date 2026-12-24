@@ -217,7 +217,11 @@ test("joins and watches check campaign access, and a delayed join of an old boar
   const busy = encounterRequestQueue.enqueue(a, () => new Promise<void>((resolve) => { release = resolve; }));
   const socketErrors: unknown[] = [];
   playerSocket.on("error", (error: unknown) => socketErrors.push(error));
+  const queued = vi.spyOn(encounterRequestQueue, "enqueue");
   const lateJoinA = join(playerSocket, a);
+  // Only a join that was let in while A was still current can be overtaken.
+  await vi.waitFor(() => expect(queued).toHaveBeenCalledWith(a, expect.any(Function)));
+  queued.mockRestore();
   await prepareAndStart(gmSocket, b, entity);
   expect(await join(playerSocket, b)).toMatchObject({ success: true });
   release();

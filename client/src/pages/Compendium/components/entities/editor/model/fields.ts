@@ -378,18 +378,21 @@ export const RECORD_MODE_NAMES: Record<RecordMode, string> = {
 
 // Info lines --------------------------------------------------------------------------------------
 
-/** Passive Perception: automatic (from Perception) when blank or equal to the computed value. */
+/**
+ * Passive Perception: automatic when blank, and for a creature or NPC also when equal to the computed value. For a
+ * character every number is a typed one, which stays when the computed value moves.
+ */
 export const PASSIVE_PERCEPTION_FIELD: EntityField = {
   id: "passivePerception",
   label: "Passive Perception",
   inputMode: "numeric",
-  read: (draft, modes) => String(modes.passivePerception === "auto" ? getAutoPassivePerception(draft) : (draft.passivePerception ?? "")),
-  parse: (text, draft) => {
-    const auto = getAutoPassivePerception(draft);
+  read: (draft, modes) => String(modes.passivePerception === "auto" ? getAutoPassivePerception(draft, modes) : (draft.passivePerception ?? "")),
+  parse: (text, draft, modes) => {
+    const auto = getAutoPassivePerception(draft, modes);
     if (text.trim() === "") return ok({}, { passivePerception: "auto" });
     const result = parseWholeText(text, MAX_PASSIVE_PERCEPTION);
     if (!result.ok) return result;
-    return result.value === auto ? ok({}, { passivePerception: "auto" }) : ok({ passivePerception: result.value }, { passivePerception: "manual" });
+    return result.value === auto && draft.role !== "pc" ? ok({}, { passivePerception: "auto" }) : ok({ passivePerception: result.value }, { passivePerception: "manual" });
   },
 };
 

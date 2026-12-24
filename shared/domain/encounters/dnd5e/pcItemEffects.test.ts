@@ -107,6 +107,30 @@ describe("Armor Class", () => {
         .toEqual([17, ["Bracers of Defense"]]);
     });
 
+    // PHB p145: the armor table.
+    test.each([
+      ["Leather", { base: 11 }, 13], ["Studded leather armor", { base: 12 }, 14], ["Half-plate", { base: 15, maximumAbilityBonus: 2 }, 17],
+      ["Plate", { base: 18, ability: undefined }, 18], ["+1 Plate armor", { base: 19, ability: undefined }, 19],
+      ["Chain mail +1", { base: 16, ability: undefined, adjustment: 1 }, 17], ["Plate and shield", { base: 18, ability: undefined, shieldBonus: 2 }, 20],
+      ["Shield and leather", { base: 11, shieldBonus: 2 }, 15],
+    ])("a selected option typed as %s is worn armor: neither the bracers nor the robe count", (label, typed, total) => {
+      const build = option({ label, ...typed });
+      expect([calculate([bracers, robe], build).ac.total, overruled([bracers, robe], build)]).toEqual([total, ["Bracers of Defense", "Robe of the Archmagi"]]);
+    });
+
+    test.each([
+      ["Mage Armor", {}], ["Plate", { base: 17, ability: undefined }], ["Plate", { base: 18 }], ["Breastplate", { base: 14 }],
+      ["+1 Plate", { base: 18, ability: undefined }], ["Plate and shield", { base: 20, ability: undefined }],
+      ["Dragon plate", { base: 18, ability: undefined }], ["Leather apron", { base: 11 }],
+    ])("one labelled %s with %o is no worn armor", (label, typed) => {
+      expect(overruled([bracers], option({ label, ...typed }))).toEqual([]);
+    });
+
+    test("an option that is not selected is not worn", () => {
+      const { armor, ...rest } = option({ label: "Plate", base: 18, ability: undefined });
+      expect(calculate([bracers], { ...rest, armor: { options: armor.options, manual: null } }).ac.total).toBe(14);
+    });
+
     test("a robe's base replaces a lower one, takes a shield, and yields to worn armor even when that is worse", () => {
       expect(calculate([robe]).ac.total).toBe(17);
       expect(calculate([robe, shield("Shield", 2)]).ac.total).toBe(19);
@@ -243,6 +267,21 @@ describe("spells", () => {
       spells: [{ name: "Fireball", spellId: 12, level: 5, cost: { kind: "charges", amount: 3 } }],
     }]);
     expect(pools.some(pool => pool.kind === "item")).toBe(false);
+  });
+
+  test("a talisman's bonus counts only for a cleric or paladin of its alignment, and follows both", () => {
+    // DMG p207: "If you are a good cleric or paladin ... a +2 bonus to spell attack rolls".
+    const talisman = worn("Talisman", [{ kind: "spellAttack", bonus: 2, wielder: { classes: ["Cleric", "Paladin"], alignment: "good" } }]);
+    const wand = worn("Wand", [fireball({ kind: "charges", amount: 3 })]);
+    const cleric: PcClass = { id: "c" as PcClass["id"], origin: { name: "Cleric" }, level: 1, hitDie: 8 };
+    const bonus = (alignment: string | undefined, classes = [wizard, cleric]) => {
+      const build: PcBuild = { ...derived, classes, story: { ...(alignment === undefined ? {} : { alignment }) } };
+      return calculate([wand, talisman], build).itemSpells[0].attack - calculate([wand], build).itemSpells[0].attack;
+    };
+    expect(bonus("Lawful Good")).toBe(2);
+    expect(bonus("neutral good")).toBe(2);
+    for (const alignment of [undefined, "", "Neutral", "Lawful Evil"]) expect(bonus(alignment)).toBe(0);
+    expect(bonus("Lawful Good", [wizard])).toBe(0);
   });
 
   test("the ability of a species' save DC alone is no spellcasting ability for an item", () => {

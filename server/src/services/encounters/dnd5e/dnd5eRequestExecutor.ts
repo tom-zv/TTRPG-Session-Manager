@@ -27,6 +27,9 @@ import { finalIdentities, resolvePublicIdentity } from "shared/domain/encounters
 import type { SqlExecutor } from "src/db.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
 import { openComposition } from "src/api/encounters/library/libraryService.js";
+import type { PoolConnection } from "mysql2/promise";
+import { payForReaction } from "src/api/pcSheets/pcReactionUse.js";
+import type { SheetUse } from "./history/actionRecord.js";
 import type { PcEncounterAuthority } from "./pcEncounterAuthority.js";
 import { settledOutcomes, type PreparedDamage } from "./damageRequest.js";
 import { LINK_REFUSED, prepareReviewedDamage } from "./prepareReviewedDamage.js";
@@ -201,6 +204,8 @@ function addEntityFromProfile(profile: EntityCombatProfile, hidden?: boolean): D
     };
 }
 
+type UseReaction = Extract<DnD5eEncounterEvent, { type: "useReaction" }>;
+
 export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterState> {
     private profiles = new Map<number, EntityCombatProfile>();
     private partyIds: number[] = [];
@@ -215,6 +220,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
     /** The accepted review. Private: the operation carries only the damage it causes. */
     reviewedDamage?: PreparedDamage;
     private reviewer?: UserDB;
+    /** The named reaction this request paid for. Private: the operation carries only what the table may read. */
+    paidReaction?: SheetUse;
+    /** Takes the cost on the locked sheet. A test without a database replaces it. */
+    payForReaction = payForReaction;
     /** Checks a reviewed hit against the locked board. A test without a database replaces it. */
     prepareDamage = prepareReviewedDamage;
     /** The encounter's own campaign, locked with the board. */
@@ -312,6 +321,11 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             this.pcAuthority = result.pcAuthority;
             return;
         }
+        const use = events.find(event => event.type === "useReaction");
+        if (use) {
+            if (events.length !== 1 || !this.transaction || !this.campaign) throw new Error("Use one reaction in a separate request");
+            if (!running) throw new Error("Combat is not running");
+        }
         const roster = events.filter(event => event.type === "roster");
         const commands = roster.map(event => event.values.command);
         // Plain adds can also be followed by ordinary edits on the evolving draft.
@@ -353,6 +367,7 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
                 if (this.isGm && this.transaction) references.add(templateId);
             }
             if (isEntityEvent(event)) instanceIds.add(event.values.targetId);
+            if (event.type === "useReaction") instanceIds.add(event.values.targetId);
             if (event.type === "removeEntity") instanceIds.add(event.values.instanceId);
             if (event.type === "reviewDamage") {
                 const { source, recipients } = event.values;
@@ -389,6 +404,10 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         if (references.size && !await this.canUseTemplates?.(references)) throw new Error("Unavailable roster template");
         const profiles = templateIds.size ? await this.loadProfiles([...templateIds], this.transaction) : [];
         this.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
+        if (use) {
+            this.authorizeEvent(use, user);
+            await this.useReaction(use.values, user, baseVersion);
+        }
         if (review) {
             if (!this.transaction || !this.campaign) throw new Error("Reviewed damage requires a locked encounter");
             this.authorizeEvent(review, user);
@@ -573,6 +592,42 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
         return onlyPrivateSince(version, this.state.version, since);
     }
 
+    /** Whether nobody touched this combatant's reaction since that version: no mark, no use and no turn of its own that
+     * refreshed it, also not by a correction. A hit or somebody else's turn in between does not matter. */
+    private async reactionUntouchedSince(version: number | undefined, instanceId: number) {
+        const passed = this.state.version - (version ?? NaN);
+        if (version === undefined || passed === 0) return passed === 0;
+        const run = passed > 0 && this.transaction && await this.actionStore?.currentRun(this.state.id, this.transaction);
+        if (!run || !this.transaction) return false;
+        const since = await actionModel.listAfter(run, version, this.transaction);
+        if (since.length !== passed) return false;
+        const key = `reaction:${instanceId}`;
+        const touches = (action: typeof since[number]) => action.readKeys.includes(key) || action.writeKeys.includes(key);
+        const corrected = new Set(since.flatMap(action => action.reversal?.targets.map(target => target.operationId) ?? []));
+        const originals = corrected.size ? await actionModel.listAfter(run, 0, this.transaction) : [];
+        return !since.some(touches) && !originals.some(action => corrected.has(action.operationId) && touches(action));
+    }
+
+    /** Pays for a named reaction before the mark is set. Whatever fails later takes the payment back with it. */
+    private async useReaction({ targetId, ...request }: UseReaction["values"], user: UserDB, baseVersion?: number) {
+        const { transaction, campaign, pcAuthority } = this;
+        if (!transaction || !campaign || !pcAuthority) throw new Error("A named reaction requires a locked encounter");
+        const member = this.findEntity(targetId);
+        if (member.inGrave || member.inReserve) throw new Error("This combatant is not in play.");
+        if (!pcAuthority.isBound(member.templateId, targetId)) {
+            throw new Error("This copy does not share the character's sheet. Mark its reaction by hand.");
+        }
+        const spent = member.reactionUsed;
+        if (request.expected.reactionUsed !== spent || request.override !== spent || !await this.reactionUntouchedSince(baseVersion, targetId)) {
+            throw new Error("This reaction changed since you looked. Nothing was spent. Review it and try again.");
+        }
+        // The engine runs every request in one transaction on a pooled connection.
+        const paid = await this.payForReaction(transaction as PoolConnection,
+            { isGm: this.isGm, userId: user.id, campaignId: campaign.id }, member.templateId, request);
+        if (paid.pools.length) pcAuthority.sheetWritten(member.templateId);
+        this.paidReaction = { entityId: member.templateId, ...paid };
+    }
+
     /** A player's request says nothing about reminders and is never refused over one. */
     private reminderAnswers({ reminders = [] }: TurnAdvance): ReminderAnswer[] {
         return this.isGm ? reminders : [];
@@ -601,6 +656,14 @@ export class DnD5eRequestExecutor extends BaseRequestExecutor<DnD5eEncounterStat
             if ("refusal" in next) throw new Error(scheduleRefusalText[next.refusal]);
             this.applyEvent(requested);
             return [requested];
+        }
+        if (requested.type === "useReaction") {
+            if (!this.paidReaction) throw new Error("Missing payment");
+            const { targetId } = requested.values;
+            const event: DnD5eEncounterEvent = { type: "namedReaction",
+                values: { targetId, ...(!this.findEntity(targetId).hidden && { use: this.paidReaction.use }) } };
+            this.applyEvent(event);
+            return [event];
         }
         if (requested.type === "history") {
             if (!this.reversal) throw new Error("Missing history preview");

@@ -4,107 +4,455 @@
   font-variant-numeric: tabular-nums;
 }
 
-.controls {
+.tools {
   display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--spacing-sm);
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--enc-edge);
+  background: var(--enc-panel);
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
 }
 
-.controls label {
-  display: grid;
+.tools label {
+  display: flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 0.5rem;
   min-width: 0;
-  gap: var(--spacing-xs);
-  color: var(--text-secondary);
+  margin-left: auto;
 }
 
-.controls select {
-  max-width: 100%;
+.tools select {
+  width: auto;
   min-width: 0;
+  padding: 0.375rem 0.625rem;
+  background: var(--enc-tray);
+  font-size: var(--fs-sm);
+}
+
+.missing {
+  white-space: nowrap;
+  gap: 0.25rem;
+  padding: 0.3125rem 0.4375rem;
+  color: var(--enc-gold);
+  font-size: var(--fs-sm);
+}
+
+.missing:hover {
+  background: var(--enc-hover);
+}
+
+.hint {
+  font-size: var(--fs-xs);
 }
 
 .table {
   width: 100%;
-  margin-block: var(--spacing-md);
-  table-layout: fixed;
   border-collapse: collapse;
-  text-align: start;
+  table-layout: fixed;
 }
 
-.table :is(th, td) {
-  padding: var(--spacing-sm);
-  text-align: start;
-  border-bottom: 1px solid var(--border-color);
+.table th,
+.table td {
+  padding: 0;
+  font-weight: var(--fw-regular);
+  text-align: right;
 }
 
-.table th:first-child {
+.table col:first-child {
   width: 34%;
 }
 
-.table th[scope="rowgroup"] {
-  background: var(--bg-tertiary);
+.table th:first-child {
+  text-align: left;
 }
 
-.table button {
-  min-height: var(--control-h-lg);
+.table button:focus-visible {
+  outline-offset: -2px;
+}
+
+.table thead {
+  background: var(--enc-bar);
+}
+
+.table thead button {
+  justify-content: flex-end;
+  gap: 0.3125rem;
   width: 100%;
-  text-align: start;
-  color: var(--text-primary);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  min-height: var(--control-h);
+  padding-right: 1rem;
+  border-radius: 0;
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
 }
 
-.table button:hover,
-.selected {
-  background: var(--bg-secondary);
+.table thead th:first-child button {
+  justify-content: flex-start;
+  padding-left: 1rem;
+}
+
+.table thead button:hover {
+  color: var(--text-primary);
+}
+
+.table thead th[aria-sort] button {
+  color: var(--enc-blue);
+  font-weight: var(--fw-semibold);
+}
+
+.band button {
+  justify-content: flex-start;
+  gap: 0.5625rem;
+  width: 100%;
+  padding: 0.5rem 1rem;
+  border-block: 1px solid var(--enc-edge);
+  border-radius: 0;
+  background: var(--enc-panel);
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.band button[aria-expanded="true"] {
+  background: var(--enc-control);
+  color: var(--text-primary);
+}
+
+.band button:hover {
+  background: var(--enc-hover);
+}
+
+.band button > svg {
+  margin-left: auto;
+}
+
+.table [aria-expanded="true"] > svg {
+  rotate: 90deg;
 }
 
 .table small {
-  color: var(--text-secondary);
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
 }
 
-.bar {
-  display: block;
-  height: 0.3rem;
-  margin-top: var(--spacing-xs);
-  border-radius: var(--radius-md);
-  background: var(--accent-primary);
-}
-
-.metrics {
+.seal {
+  --tone: var(--affiliation-neutral);
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: var(--spacing-sm) var(--spacing-lg);
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.875rem;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--tone) 22%, var(--enc-tray));
+  color: color-mix(in srgb, var(--tone) 70%, var(--text-primary));
+  font-size: var(--fs-pane);
+}
+
+[data-side="party"] .seal {
+  --tone: var(--affiliation-party);
+}
+
+[data-side="ally"] .seal {
+  --tone: var(--affiliation-ally);
+}
+
+[data-side="enemy"] .seal {
+  --tone: var(--affiliation-enemy);
+}
+
+.band .seal {
+  width: 1.4375rem;
+  height: 1.4375rem;
+  font-size: var(--fs-md);
+}
+
+/* The whole row opens the combatant; its button stretches over it. */
+.row {
+  position: relative;
+  border-bottom: 1px solid var(--enc-line);
+}
+
+.row:hover {
+  background: var(--enc-hover);
+}
+
+.row[data-open] {
+  background: var(--enc-tile);
+}
+
+/* The player board's phone rule sets every dialog button to the control height, which would shrink the row. */
+.row th {
+  height: 3.1875rem;
+}
+
+.row th button {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 3.1875rem;
+  padding: 0.5rem 0 0.5rem 1rem;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  text-align: left;
+}
+
+.row th button::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.row th button:focus-visible {
+  outline: none;
+}
+
+.row th button:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.row th button > svg {
+  flex: none;
+  color: var(--enc-muted);
+}
+
+.row small {
+  display: block;
+}
+
+.row td > div {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0 1rem 0 0.5rem;
+  font-size: var(--fs-lead);
+  font-weight: var(--fw-semibold);
+}
+
+/* One width for every figure, so that the bars beside them can be compared. */
+.row td b {
+  min-width: 1.875rem;
+  font-weight: inherit;
+  text-align: right;
+}
+
+.row td[data-compared] > div {
+  color: var(--tone);
+}
+
+.row td[data-zero] > div {
+  color: var(--enc-muted);
+}
+
+.track {
+  flex: 1;
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--enc-track);
+}
+
+.track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tone);
+}
+
+.member {
+  border-bottom: 1px solid var(--enc-line);
+  background: var(--enc-band);
+  color: var(--enc-muted);
   font-size: var(--fs-sm);
 }
 
-.metrics div {
-  display: flex;
-  justify-content: space-between;
+.member th {
+  height: 2.0625rem;
 }
 
-.metrics dd {
+.member th:first-child {
+  padding-left: 4.5rem;
+}
+
+.member td {
+  padding-right: 1rem;
+  color: var(--text-primary);
+}
+
+.figure {
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-decoration: underline dotted var(--enc-muted);
+  text-underline-offset: 0.2em;
+}
+
+.figure:hover {
+  color: var(--enc-blue);
+  text-decoration-style: solid;
+}
+
+.table td.open {
+  border-bottom: 1px solid var(--enc-edge);
+  text-align: left;
+}
+
+.detail {
+  padding: 0.8125rem 1rem;
+  background: var(--enc-tray);
+}
+
+.score {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.score strong {
+  color: var(--enc-blue);
+  font-weight: var(--fw-semibold);
+}
+
+.score small {
+  display: block;
+  font-size: var(--fs-sm);
+}
+
+.trace svg {
+  color: var(--enc-blue);
+}
+
+.families {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.1875rem;
+  padding-top: 0.75rem;
+}
+
+.families h4 {
+  margin: 0 0 0.25rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--enc-edge);
+  color: var(--enc-muted);
+  font-size: var(--fs-sm);
+}
+
+.families dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.125rem 0;
+  font-size: var(--fs-sm);
+}
+
+.families dd {
   margin: 0;
   font-weight: var(--fw-semibold);
 }
 
+.families [data-zero] dd {
+  color: var(--enc-muted);
+}
+
+.families [data-compared] {
+  color: var(--enc-blue);
+  font-weight: var(--fw-semibold);
+}
+
+.foot {
+  margin: 0;
+  padding: 0.625rem 1rem;
+  color: var(--enc-muted);
+  font-size: var(--fs-xs);
+}
+
 @media (max-width: 630px) {
-  .table {
-    table-layout: auto;
+  .tools {
+    flex-wrap: wrap;
+    padding: 0.625rem 0.75rem;
   }
 
-  .table th:first-child {
-    width: 58%;
+  .tools label,
+  .tools select {
+    flex: 1;
   }
 
-  .table :is(th[scope="col"]:not(:first-child), td:not([colspan])):not(.selected) {
+  .tools select,
+  .missing,
+  .table thead button,
+  .band button {
+    min-height: var(--control-h-lg);
+  }
+
+  .hint {
     display: none;
   }
 
-  .controls label {
-    flex: 1 1 9rem;
+  .table col:first-child {
+    width: 58%;
+  }
+
+  /* Rows that span the table would bring the hidden columns back. */
+  .table col:nth-child(n + 3) {
+    width: 0;
+  }
+
+  .table :is(thead th:not(:first-child), .row td, .member td):not([data-compared]) {
+    display: none;
+  }
+
+  .table thead button,
+  .row td > div,
+  .member td {
+    padding-right: 0.75rem;
+  }
+
+  .band button,
+  .row th button,
+  .table thead th:first-child button {
+    padding-left: 0.75rem;
+  }
+
+  .member th:first-child {
+    padding-left: 3.25rem;
+  }
+
+  .member .figure {
+    min-width: var(--control-h-lg);
+    min-height: var(--control-h-lg);
+    justify-content: flex-end;
+  }
+
+  .detail {
+    padding: 0.625rem 0.75rem;
+  }
+
+  .families {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+
+  .families dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1rem;
+  }
+
+  .families dl > div {
+    align-items: center;
+    min-height: 2.25rem;
+  }
+
+  .families .figure {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    justify-content: flex-end;
   }
 }

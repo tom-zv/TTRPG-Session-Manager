@@ -22,7 +22,7 @@ import { textareaValue } from "../hooks/useNoteDraft.js";
 import { useNotesWorkspace } from "../hooks/useNotesWorkspace.js";
 import type { DraftRecoveryRecord, DraftRecoveryScope } from "../services/draftRecovery.js";
 import { createNoteTabSessions, type NoteTabSession } from "../services/noteTabSession.js";
-import { findTabByPath, getActivePane, MAX_NOTE_PANES, type NotePane as Pane } from "../services/workspaceState.js";
+import { findTabByPath, getActivePane, MAX_NOTE_PANES, TOP_POSITION, type NotePane as Pane } from "../services/workspaceState.js";
 import { NotePane } from "./NotePane.js";
 import { NoteTree } from "./NoteTree.js";
 import type { NoteIntent, NoteIntentRequest } from "./NoteView.js";
@@ -293,7 +293,8 @@ export const Notes: FC = () => {
   const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
   /** The open draft the GM is asked to make way for a recovered one. */
   const [replacing, setReplacing] = useState<{ record: DraftRecoveryRecord; paneId: string; tabId: string; keepsCopy: boolean } | null>(null);
-  const workspace = useNotesWorkspace(dirtyTabIds, recoveryController.describeLeave);
+  const positionOf = (tabId: string) => tabSessions.get(tabId)?.reader.position() ?? TOP_POSITION;
+  const workspace = useNotesWorkspace(dirtyTabIds, recoveryController.describeLeave, positionOf);
   const { navigateNoteHistory } = workspace;
   const { panes, activePaneId } = workspace.state;
   const openTabIds = useMemo(() => isGm ? panes.flatMap(pane => pane.tabs.map(tab => tab.id)) : [], [isGm, panes]);

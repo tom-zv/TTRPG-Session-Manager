@@ -30,13 +30,14 @@ function wizardTwo(prepared = [3, 1, 5, 2, 4]): PcSheet {
 }
 
 function Probe({ change }: { change: PcChange }) {
-  const { save, plan } = useChangePlan(change);
+  const { save, plan } = useChangePlan(change) as ReturnType<typeof useChangePlan> & { plan?: { pending?: { label: string }[] } };
   return <output aria-label="probe">{JSON.stringify({
+    pending: plan?.pending?.map(row => row.label) ?? [],
     unprepared: save?.unprepared ?? null, drops: plan?.drops.preparedSpellIds ?? null, acquire: save?.acquire?.length ?? 0,
     removes: plan?.removes.filter(row => row.what === "spell").map(row => row.label) ?? null,
   })}</output>;
 }
-type Probed = { unprepared: PcSpellId[] | null; drops: PcSpellId[] | null; acquire: number; removes: string[] | null };
+type Probed = { pending: string[]; unprepared: PcSpellId[] | null; drops: PcSpellId[] | null; acquire: number; removes: string[] | null };
 const probe = () => JSON.parse(screen.getByLabelText("probe").textContent) as Probed;
 
 test("19-R3: an Undo's save names the preparations its preview unprepares, and none when it unprepares none", () => {
@@ -46,6 +47,22 @@ test("19-R3: an Undo's save names the preparations its preview unprepares, and n
   view.unmount();
   renderSheet(<Probe change={undo} />, { sheet: wizardTwo([1, 2]) });
   expect(probe()).toMatchObject({ unprepared: [], drops: [] });
+});
+
+test("an Undo that ends Spellcasting says a hidden feat's table spells go, without naming them", () => {
+  const sheet = wizardTwo([]);
+  const [wizard] = sheet.build.classes;
+  const feature = { id: "potent" as PcFeatureId, name: "Dragonmark", category: "other" as const, choices: [], paragraphs: [],
+    source: { name: "Dragonmark", applied: ["effect.slotPool=slot", `effect.slotSpell=${id(9)}`] } };
+  const hidden = reprojectSheet(sheet, { build: { ...sheet.build,
+    classes: [{ id: "fighter" as PcClassId, origin: { name: "Fighter" }, level: 1, hitDie: 10 }, { ...wizard, level: 1 }],
+    levels: [{ level: 1, classId: "fighter" as PcClassId, spells: [] }, { level: 2, classId: WZ, spells: [] }],
+    features: [...sheet.build.features, feature],
+    spellSources: [...sheet.build.spellSources, { id: "mark" as PcSpellSourceId, featureId: feature.id, origin: feature.source,
+      spells: [{ id: id(9), name: "Table spell", level: 1, availability: "alwaysPrepared" }] }],
+  } });
+  renderSheet(<Probe change={{ kind: "removeLevels", fromLevel: 2 }} />, { sheet: hidden });
+  expect(probe().pending).toContain("Spells given by another feature the GM has not shown");
 });
 
 test("19-R4: the message after a save names a spell unprepared but kept in the book, and not one still prepared", () => {
@@ -198,6 +215,25 @@ describe("the maximum HP a lowered Constitution modifier leaves", () => {
     expect(await shown()).toMatchObject({ sent: 28, shown: 33, confirmed: { maximum: 33 }, error: null });
     unmount();
     render(reprojectSheet(free, { context: boundNeris.context }));
+    expect(await shown()).toMatchObject({ sent: null, confirmed: null, error: "The encounter controls hit points. Change this level after the encounter." });
+  });
+
+  // Levels 2 to 5 lost 1 each since the total was typed, more than the 2 that level 6 holds: the move would raise the maximum.
+  test("a typed total's level moved during an encounter is refused, whatever its owed levels lost", async () => {
+    const base = wizardTwo([]);
+    const other = "other" as PcClassId;
+    const sheet = reprojectSheet(base, {
+      entity: { ...base.entity, hp: 5, abilityScores: { ...base.entity.abilityScores, con: 8 } },
+      build: { ...base.build, spellSources: [],
+        classes: [{ ...base.build.classes[0], level: 5, hitDie: 8 }, { id: other, origin: { name: "Fighter", choices: [] }, level: 1, hitDie: 8 }],
+        levels: [1, 2, 3, 4, 5, 6].map((level) => ({ level, classId: level === 2 ? other : WZ, spells: [],
+          ...(level === 1 || level === 6 ? { hp: { method: "roll" as const, value: level === 1 ? 8 : 3 } } : { rollOwed: true as const, covered: { by: 6, modifier: 0 } }) })) },
+    });
+    const move: PcChange = { kind: "class", level: 6, toClassId: other };
+    const { unmount } = show(move, sheet);
+    expect(await shown()).toMatchObject({ sent: 7, confirmed: { maximum: 7 }, error: null });
+    unmount();
+    show(move, reprojectSheet(sheet, { context: boundNeris.context }));
     expect(await shown()).toMatchObject({ sent: null, confirmed: null, error: "The encounter controls hit points. Change this level after the encounter." });
   });
 });

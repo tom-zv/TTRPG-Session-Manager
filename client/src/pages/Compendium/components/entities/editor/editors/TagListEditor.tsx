@@ -19,7 +19,7 @@ export const TagListEditor: React.FC<{ field: "senses" | "languages" }> = ({ fie
 
   const apply = (): boolean => {
     const tags = parseTokens(spec, appendTag(items, pendingText), draft, modes);
-    // Blank, or a value equal to the computed one, is automatic, as on the live sheet.
+    // What counts as automatic is the field's own rule, as on the live sheet.
     const perception = field === "senses" ? PASSIVE_PERCEPTION_FIELD.parse(auto ? "" : passive, draft, modes) : undefined;
     const problem = !tags.ok ? tags.message
       : perception && !perception.ok ? `${PASSIVE_PERCEPTION_FIELD.label}: ${perception.message}`

@@ -8,7 +8,7 @@ import { pcFeatureDice } from "./pcFeatureDice.js";
 import { projectItemEffects } from "./pcItemEffects.js";
 import { isPcInteger, pcActiveRecovery, pcCapacityContext, pcPoolSpent, pcPoolUsed } from "./pcSheet.js";
 
-type RecoveryBuild = Pick<PcBuild, "classes" | "pools" | "proficiencyOverride">;
+type RecoveryBuild = Pick<PcBuild, "classes" | "pools" | "proficiencyOverride" | "story">;
 type OptionalRule = Extract<PcRecoveryRule, { kind: "optional" }>;
 
 interface Recovery {
@@ -73,7 +73,7 @@ export function recoveryOffers(
   build: RecoveryBuild, play: PcPlayState, scores: DnD5eEntityDetails["abilityScores"],
   vitals: Pick<PcVitals, "currentHp" | "maxHp">, items: readonly PcInventoryRow[] = [],
 ): PcRecoveryOffer[] {
-  const context = pcCapacityContext(build, scores, projectItemEffects(items).modifiers);
+  const context = pcCapacityContext(build, scores, projectItemEffects(items, [], build).modifiers);
   const offers: PcRecoveryOffer[] = [];
   for (const recovery of recoveries(build, "initiative").values()) {
     if (!recovery) continue;

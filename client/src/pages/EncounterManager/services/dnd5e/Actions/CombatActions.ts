@@ -1,3 +1,4 @@
+import type { ReactionRequest } from "shared/DTO/pcSheets/reactions.js";
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 
 export class DnD5eCombatActions {
@@ -5,11 +6,16 @@ export class DnD5eCombatActions {
     private emitEvent: (event: DnD5eEncounterEvent) => void,
     private sendEvent: (event: DnD5eEncounterEvent) => Promise<boolean>,
     private sendBatch: (events: DnD5eEncounterEvent[], expectedVersion: number) => Promise<boolean>,
+    private sendFrom: (event: DnD5eEncounterEvent, openingVersion: number) => Promise<void>,
   ) {}
 
   /** Resolves whether the server accepted the mark. It sets a named state, so a repeat never flips it back. */
   setReactionUsed = (targetId: number, used: boolean): Promise<boolean> =>
     this.sendEvent({ type: "setReactionUsed", values: { targetId, used } });
+
+  /** Pays for a named reaction, marks it and records it, or does none of it. `openingVersion` is the board the user saw. Rejects with the reason. */
+  useReaction = (targetId: number, request: ReactionRequest, openingVersion: number): Promise<void> =>
+    this.sendFrom({ type: "useReaction", values: { targetId, ...request } }, openingVersion);
 
   /** Resolves whether the server accepted it. `judgedVersion` is the board on which the GM saw what the move would end. */
   moveToGrave = (targetId: number, judgedVersion: number): Promise<boolean> =>

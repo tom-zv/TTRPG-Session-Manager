@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import type { PcChange } from 'shared/DTO/pcSheets/changePlan.js';
-import type { PcClass, PcClassId, PcFeature, PcSheet } from 'shared/DTO/pcSheets/types.js';
+import type { PcChange, PcChangePlan } from 'shared/DTO/pcSheets/changePlan.js';
+import type { PcBuild, PcClass, PcClassId, PcFeature, PcSheet } from 'shared/DTO/pcSheets/types.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { refreshPcOrigin, withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
@@ -78,6 +78,44 @@ const spellsOf = (sheet: PcSheet, sourceName: string) =>
   sheet.calculated.spells.filter(spell => sheet.build.spellSources.find(source => source.id === spell.sourceId)!.origin.name === sourceName);
 
 const POTENT = 'Potent Dragonmark';
+const UNSHOWN_SPELLS = 'Spells given by another feature the GM has not shown';
+// The client's preview is loaded at run time, so the server build does not type-check it.
+const CLIENT = '../../../../client/src/pages/Compendium/components/pcSheet';
+
+/** Fighter 4 with the mark and the feat, and a level of a caster that brings the feat its table. */
+async function casterLevel(made: Awaited<ReturnType<typeof world>>) {
+  const { reach, take, option, read, save, saved, create, detail, fighter } = made;
+  const caster = await detail((await create({ kind: 'class', name: 'Magus', description: 'Casts.', metadata: { hitDie: { count: 1, faces: 8 },
+    spellcasting: { ability: 'int', progression: 'full', preparation: 'prepared', countByLevel: [2] } } })).id);
+  await reach(4, fighter);
+  await take('Mark of Healing', [MARK]);
+  await take(POTENT, [picks('dragonmark-ability', ['wis', 'Wisdom'])]);
+  const [potent, mark] = [await option('feat', POTENT), await option('feat', 'Mark of Healing')];
+  const held = new Map([potent, mark, caster, fighter].map(entry => [entry.id, entry]));
+  /** A level of the caster, then the table the feat now offers, and a spell the player writes into the feat's own list. */
+  const learn = async (write = true) => {
+    let sheet = await read();
+    const level = sheet.build.levels!.length + 1;
+    const mage: PcClass = { id: 'mage' as PcClassId, origin: { name: caster.name, catalogId: caster.id, choices: [] }, level: 1, hitDie: 8 };
+    const build = { ...sheet.build, classes: [...sheet.build.classes, mage], levels: [...sheet.build.levels!, { level, classId: mage.id, spells: [] }] };
+    const keys = resolveAcquirePlan(caster, { build, entity: sheet.entity, classId: mage.id, characterLevel: level }).lines
+      .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
+    await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: caster.id, classId: mage.id, classLevel: 1, keys }] }).expect(200);
+    sheet = await read();
+    const feature = sheet.build.features.find(entry => entry.name === POTENT)!;
+    const { lines } = resolveAcquirePlan(potent, { build: sheet.build, entity: sheet.entity, characterLevel: level, featureId: feature.id,
+      selections: feature.choices, options: held });
+    sheet = await saved([{ optionId: potent.id, featureId: feature.id, selections: feature.choices,
+      keys: lines.filter(line => line.apply && !line.alreadyPresent && line.unticked !== 'choice').map(line => line.key) }]);
+    expect(spellsOf(sheet, POTENT).map(spell => spell.name)).toEqual(expect.arrayContaining(TABLE));
+    if (write && !spellsOf(sheet, POTENT).some(spell => spell.id === 'written')) {
+      await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: sheet.build.spellSources.map(source =>
+        source.origin.name === POTENT ? { ...source, spells: [...source.spells, { id: 'written', name: 'Healing Word', level: 1, availability: 'alwaysPrepared' }] } : source) } }).expect(200);
+    }
+    return read();
+  };
+  return { held, learn };
+}
 
 describe.skipIf(!existsSync(file))('the Potent Dragonmark slot and table', () => {
   test('a caster: the table is prepared, the slot pays only the mark, returns on a Short Rest, follows the level and leaves with Undo', async () => {
@@ -138,36 +176,8 @@ describe.skipIf(!existsSync(file))('the Potent Dragonmark slot and table', () =>
 
   test('the table goes with the Spellcasting that brought it, named in the preview; the slot and what the player wrote stay (D-b3-4)', async () => {
     const made = await world();
-    const { reach, take, option, read, save, saved, create, detail, fighter } = made;
-    const caster = await detail((await create({ kind: 'class', name: 'Magus', description: 'Casts.', metadata: { hitDie: { count: 1, faces: 8 },
-      spellcasting: { ability: 'int', progression: 'full', preparation: 'prepared', countByLevel: [2] } } })).id);
-    await reach(4, fighter);
-    await take('Mark of Healing', [MARK]);
-    await take(POTENT, [picks('dragonmark-ability', ['wis', 'Wisdom'])]);
-    const [potent, mark] = [await option('feat', POTENT), await option('feat', 'Mark of Healing')];
-    const held = new Map([potent, mark, caster, fighter].map(entry => [entry.id, entry]));
-    /** A level of the caster, then the table the feat now offers, and a spell the player writes into the feat's own list. */
-    const learn = async (write = true) => {
-      let sheet = await read();
-      const level = sheet.build.levels!.length + 1;
-      const mage: PcClass = { id: 'mage' as PcClassId, origin: { name: caster.name, catalogId: caster.id, choices: [] }, level: 1, hitDie: 8 };
-      const build = { ...sheet.build, classes: [...sheet.build.classes, mage], levels: [...sheet.build.levels!, { level, classId: mage.id, spells: [] }] };
-      const keys = resolveAcquirePlan(caster, { build, entity: sheet.entity, classId: mage.id, characterLevel: level }).lines
-        .filter(line => !line.alreadyPresent && !line.unticked).map(line => line.key);
-      await save({ expectedRevision: sheet.revisions.build, build, acquire: [{ optionId: caster.id, classId: mage.id, classLevel: 1, keys }] }).expect(200);
-      sheet = await read();
-      const feature = sheet.build.features.find(entry => entry.name === POTENT)!;
-      const { lines } = resolveAcquirePlan(potent, { build: sheet.build, entity: sheet.entity, characterLevel: level, featureId: feature.id,
-        selections: feature.choices, options: held });
-      sheet = await saved([{ optionId: potent.id, featureId: feature.id, selections: feature.choices,
-        keys: lines.filter(line => line.apply && !line.alreadyPresent && line.unticked !== 'choice').map(line => line.key) }]);
-      expect(spellsOf(sheet, POTENT).map(spell => spell.name)).toEqual(expect.arrayContaining(TABLE));
-      if (write && !spellsOf(sheet, POTENT).some(spell => spell.id === 'written')) {
-        await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, spellSources: sheet.build.spellSources.map(source =>
-          source.origin.name === POTENT ? { ...source, spells: [...source.spells, { id: 'written', name: 'Healing Word', level: 1, availability: 'alwaysPrepared' }] } : source) } }).expect(200);
-      }
-      return read();
-    };
+    const { read, save } = made;
+    const { held, learn } = await casterLevel(made);
     // With nothing written into it, the feat's list goes with its table and leaves no empty section.
     const sections = (sheet: PcSheet) => sheet.build.spellSources.filter(source => source.origin.name === POTENT).length;
     expect(sections(await read())).toBe(0);
@@ -190,6 +200,29 @@ describe.skipIf(!existsSync(file))('the Potent Dragonmark slot and table', () =>
     const sheet = await learn();
     await save({ expectedRevision: sheet.revisions.build, build: { ...sheet.build, classes: sheet.build.classes.slice(0, 1), levels: sheet.build.levels!.slice(0, -1) } }).expect(200);
     expect(spellsOf(await read(), POTENT).map(spell => spell.id)).toEqual(['written']);
+  });
+
+  test('with the feat hidden, the player\'s Undo says spells go without naming them, and the GM\'s names them', async () => {
+    const { pcWithHiddenTableRows } = await import(/* @vite-ignore */ `${CLIENT}/build/hiddenLosses.js`) as {
+      pcWithHiddenTableRows: (before: PcBuild, plan: PcChangePlan, after: PcBuild) => PcChangePlan & { pending?: { label: string }[] } };
+    const made = await world();
+    const { read, save, hide, owner, gm } = made;
+    const { held, learn } = await casterLevel(made);
+    const sheet = await learn(false);
+    const potent = [...held.values()].find(option => option.name === POTENT)!;
+    await hide(potent.id);
+    const undoing = (seen: PcSheet, options: typeof held) => {
+      const plan = resolveChangePlan(seen, { kind: 'removeLevels', fromLevel: 5 }, options);
+      const shown = pcWithHiddenTableRows(seen.build, plan, plan.build);
+      return { plan, removes: shown.removes.filter(row => row.what === 'spell').map(row => row.label), pending: (shown.pending ?? []).map(row => row.label) };
+    };
+
+    expect(undoing(await read(gm.token), held)).toMatchObject({ removes: TABLE, pending: [] });
+    const seen = await read(owner.token);
+    const player = undoing(seen, new Map([...held].filter(([id]) => id !== potent.id)));
+    expect(player).toMatchObject({ removes: [], pending: [UNSHOWN_SPELLS] });
+    await save({ expectedRevision: sheet.revisions.build, build: player.plan.build, entity: player.plan.entity }, owner.token).expect(200);
+    expect(spellsOf(await read(), POTENT)).toEqual([]);
   });
 
   test('a mark or feat hidden after it was taken: the player\'s sheet offers the slot as before, by no hidden ID (C14-4-R3)', async () => {

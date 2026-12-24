@@ -51,7 +51,25 @@ export function reconcilePcLevels(build: PcBuild): boolean {
 export function pcSettledLevel(record: PcLevelRecord): PcLevelRecord {
   const settled = { ...record };
   delete settled.rollOwed;
+  delete settled.covered;
   return settled;
+}
+
+/** Whether the level's roll is still to be recorded, and counted in no maximum. */
+export const pcOwesRoll = (record: PcLevelRecord): boolean => record.rollOwed === true && !record.covered;
+
+/** `records` once a whole maximum is typed at level `by`, at the own Constitution `modifier`: it counts each roll still owed. */
+export const pcCoveredLevels = (records: readonly PcLevelRecord[], by: number, modifier: number): PcLevelRecord[] =>
+  records.map(record => pcOwesRoll(record) && record.level < by ? { ...record, covered: { by, modifier } } : record);
+
+/** The levels of `records` that a total typed at one of the levels `gone` counts. */
+export const pcLevelsCoveredBy = (records: readonly PcLevelRecord[], gone: ReadonlySet<number>): PcLevelRecord[] =>
+  records.filter(({ covered }) => covered && gone.has(covered.by));
+
+/** `records` once the hit points of the levels `gone` went: what a total typed there counted is owed again. */
+export function pcUncoveredLevels(records: readonly PcLevelRecord[], gone: ReadonlySet<number>): PcLevelRecord[] {
+  const freed = new Set(pcLevelsCoveredBy(records, gone));
+  return records.map(record => freed.has(record) ? { ...pcSettledLevel(record), rollOwed: true } : record);
 }
 
 /** The Constitution-free hit points of every level, or undefined when a level has no record or no `hp`. */

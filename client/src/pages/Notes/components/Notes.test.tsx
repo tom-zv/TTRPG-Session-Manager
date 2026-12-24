@@ -9,7 +9,7 @@ import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test
 import { apiError, json } from "src/test/msw/handlers.js";
 import { server } from "src/test/msw/server.js";
 import { renderWithProviders, testUser } from "src/test/render.js";
-import { currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
+import { currentHash, currentUrl, go, RouterProbe } from "src/test/routerProbe.js";
 import { NOTE_KEYS } from "../api/query/keys.js";
 import { createDraftRecoveryController } from "../hooks/useDraftRecovery.js";
 import { textareaValue } from "../hooks/useNoteDraft.js";
@@ -2583,4 +2583,351 @@ describe("Draft recovery", () => {
       expect(controller.describeLeave(["tab-1"])).toBe("unprotected");
     });
   });
+});
+
+const harbor = "Harbor.md";
+const harborText = [
+  "Arrive at [[Harbor#South#Secrets|the south]] or [[Harbor#^dock]].", // 1
+  "",                                                                 // 2
+  "## North",                                                         // 3
+  "",                                                                 // 4
+  "### Secrets",                                                      // 5
+  "",                                                                 // 6
+  "Cold water.",                                                      // 7
+  "",                                                                 // 8
+  "## South",                                                         // 9
+  "",                                                                 // 10
+  "### Secrets",                                                      // 11
+  "",                                                                 // 12
+  "The old dock. ^dock",                                              // 13
+  "",                                                                 // 14
+  "[[#North]] and [[#Nowhere]] and [[Overview]].",                    // 15
+].join("\n");
+const overviewText = "Read [[Harbor#South#Secrets|the clue]] or [[Harbor#^gone|a lost block]].";
+
+/** Renders Notes over the harbor vault and records what each passage jump scrolled to, and whether the outline was beside it. */
+async function renderHarbor(route = noteUrl(overview)) {
+  installLayoutApis();
+  installMatchMedia(1280);
+  const jumps: string[] = [];
+  const outlinesAtJump: boolean[] = [];
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element, options) {
+    if (typeof options === "object" && options.block === "start") {
+      outlinesAtJump.push(screen.queryAllByRole("navigation", { name: "On this page" }).length > 0);
+      jumps.push(`${this.getAttribute("data-source-line")} ${this.textContent}`);
+    }
+  });
+  server.use(
+    http.get("/api/notes/tree", () => json({ ...tree, notes: [...tree.notes, { path: harbor }] })),
+    http.get("/api/notes/note", ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path")!;
+      return json(noteDto(path, path === harbor ? harborText : path === overview ? overviewText : `Text of ${path}`));
+    }),
+  );
+  const view = renderWithProviders(
+    <>
+      <Notes />
+      <RouterProbe />
+    </>,
+    { route, user: testUser() },
+  );
+  await screen.findByRole("tab", { selected: true });
+  return { ...view, jumps, outlinesAtJump, restore: () => spy.mockRestore() };
+}
+
+const link = (name: string, number = 1) => pane(number).findByRole("link", { name });
+/** The visible reader of a pane, scrolled as the GM would. */
+const scrollReader = (number: number, top: number) => {
+  const body = paneRegion(number).querySelector<HTMLElement>('[role="tabpanel"]:not([hidden]) [data-editing]')!;
+  body.scrollTop = top;
+  fireEvent.scroll(body);
+  return body;
+};
+const readerTop = (number: number) =>
+  paneRegion(number).querySelector<HTMLElement>('[role="tabpanel"]:not([hidden]) [data-editing]')!.scrollTop;
+
+test("A link to a heading or block opens the note there, and the tab's Back returns to the passage left.", async () => {
+  const { jumps, restore } = await renderHarbor();
+  try {
+    await link("the clue");
+    scrollReader(1, 40);
+    fireEvent.click(await link("the clue"));
+    await waitFor(() => expect(jumps).toEqual(["11 Secrets"]));
+    expect(currentUrl()).toBe(noteUrl(harbor));
+    expect(currentHash()).toBe("#South#Secrets");
+
+    // A jump within the note is a step of its own, to the block with the ID.
+    scrollReader(1, 120);
+    fireEvent.click(await link("Harbor"));
+    await waitFor(() => expect(jumps).toEqual(["11 Secrets", "13 The old dock."]));
+    expect(currentHash()).toBe("#^dock");
+
+    fireEvent.click(pane(1).getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(readerTop(1)).toBe(120));
+    expect(currentHash()).toBe("#South#Secrets");
+    fireEvent.click(pane(1).getByRole("button", { name: "Back" }));
+    await link("the clue");
+    await waitFor(() => expect(readerTop(1)).toBe(40));
+    expect(currentUrl()).toBe(noteUrl(overview));
+    expect(currentHash()).toBe("");
+    expect(jumps).toHaveLength(2);
+  } finally {
+    restore();
+  }
+});
+
+test("Browser Back returns to the passage left by a jump in the same note, and the same link jumps again.", async () => {
+  const { jumps, restore } = await renderHarbor(noteUrl(harbor));
+  try {
+    await link("North");
+    scrollReader(1, 200);
+    fireEvent.click(await link("North"));
+    await waitFor(() => expect(jumps).toEqual(["3 North"]));
+    expect(currentHash()).toBe("#North");
+
+    scrollReader(1, 90);
+    fireEvent.click(await link("North"));
+    await waitFor(() => expect(jumps).toEqual(["3 North", "3 North"]));
+
+    await go(-1);
+    await waitFor(() => expect(readerTop(1)).toBe(90));
+    await go(-1);
+    await waitFor(() => expect(readerTop(1)).toBe(200));
+    expect(currentHash()).toBe("");
+    expect(pane(1).getByRole("button", { name: "Back" })).toBeDisabled();
+    await go(1);
+    await waitFor(() => expect(currentHash()).toBe("#North"));
+    expect(pane(1).getByRole("button", { name: "Back" })).toBeEnabled();
+    expect(jumps).toHaveLength(2);
+  } finally {
+    restore();
+  }
+});
+
+test("A missing heading or block opens the note at the top with a notice until it is dismissed or the tab moves on.", async () => {
+  const { restore } = await renderHarbor();
+  try {
+    fireEvent.click(await link("a lost block"));
+    const notice = await pane(1).findByText("No block “^gone” in this note.");
+    expect(readerTop(1)).toBe(0);
+    fireEvent.click(within(notice.closest<HTMLElement>('[role="status"]')!).getByRole("button", { name: "Dismiss" }));
+    expect(pane(1).queryByText(/in this note/)).toBeNull();
+
+    scrollReader(1, 70);
+    fireEvent.click(await link("Nowhere"));
+    expect(await pane(1).findByText("No heading “Nowhere” in this note.")).toBeVisible();
+    expect(readerTop(1)).toBe(0);
+    fireEvent.click(await link("North"));
+    await waitFor(() => expect(pane(1).queryByText(/in this note/)).toBeNull());
+  } finally {
+    restore();
+  }
+});
+
+test("A note opened for the first time shows its outline before the jump, since the outline narrows the text.", async () => {
+  const { jumps, outlinesAtJump, restore } = await renderHarbor();
+  try {
+    fireEvent.click(await link("the clue"));
+    await waitFor(() => expect(jumps).toEqual(["11 Secrets"]));
+    expect(outlinesAtJump).toEqual([true]);
+  } finally {
+    restore();
+  }
+});
+
+test("A passage address opens cold, and a jump in one pane leaves the same note in the other where it was.", async () => {
+  const { jumps, restore } = await renderHarbor(`${noteUrl(harbor)}#South%23Secrets`);
+  try {
+    await waitFor(() => expect(jumps).toEqual(["11 Secrets"]));
+    fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+    await link("North", 2);
+    scrollReader(1, 30);
+    scrollReader(2, 60);
+    fireEvent.click(await link("North", 2));
+    await waitFor(() => expect(jumps).toEqual(["11 Secrets", "3 North"]));
+    expect(readerTop(1)).toBe(30);
+    expect(pane(1).getByRole("button", { name: "Back" })).toBeDisabled();
+    fireEvent.click(pane(2).getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(readerTop(2)).toBe(60));
+    expect(readerTop(1)).toBe(30);
+  } finally {
+    restore();
+  }
+});
+
+test("A passage link to a note with a draft asks first, keeps address and place on Cancel, and leaves an edited tab's text alone.", async () => {
+  const { jumps, restore } = await renderHarbor(noteUrl(harbor));
+  try {
+    fireEvent.click(await link("North"));
+    await waitFor(() => expect(jumps).toEqual(["3 North"]));
+    const edit = pane(1).getByRole("button", { name: "Edit" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: "Unsaved draft" } });
+
+    await go(`${noteUrl(overview)}#Elsewhere`);
+    await answerLeave("Cancel", KEEPS_RECOVERY_COPY);
+    await waitFor(() => expect(currentHash()).toBe("#North"));
+    expect(currentUrl()).toBe(noteUrl(harbor));
+
+    // The note being edited: neither the caret moves nor is a passage reported missing.
+    await go(`${noteUrl(harbor)}#Nowhere`);
+    expect(leaveQuestion()).toBeNull();
+    expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue("Unsaved draft");
+    expect(pane(1).queryByText(/in this note/)).toBeNull();
+
+    // Back within the note leaves no draft behind, so nothing is asked.
+    fireEvent.click(pane(1).getByRole("button", { name: "Back" }));
+    expect(leaveQuestion()).toBeNull();
+    expect(pane(1).getByRole("textbox", { name: "Note text" })).toHaveValue("Unsaved draft");
+  } finally {
+    restore();
+  }
+});
+
+test("Back finds the passage again after the pane's width moved the note's blocks.", async () => {
+  const { restore } = await renderHarbor(noteUrl(harbor));
+  let lineHeight = 20;
+  const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const body = this.closest<HTMLElement>("[data-editing]");
+    if (this === body) return new DOMRect(0, 0, 600, 100);
+    const line = Number(this.getAttribute("data-source-line"));
+    return line && body ? new DOMRect(0, (line - 1) * lineHeight - body.scrollTop, 600, lineHeight) : new DOMRect();
+  });
+  try {
+    await link("North");
+    // "Cold water.", line 7, a quarter of it above the view.
+    scrollReader(1, 6 * lineHeight + 5);
+    fireEvent.click(await link("North"));
+    lineHeight = 40;
+    fireEvent.click(pane(1).getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(readerTop(1)).toBe(6 * 40 + 10));
+  } finally {
+    rects.mockRestore();
+    restore();
+  }
+});
+
+test("Browser Back from another page leaves the reader where it was, not at the passage it was sent to.", async () => {
+  const { jumps, restore } = await renderHarbor(`${noteUrl(harbor)}#North`);
+  try {
+    await waitFor(() => expect(jumps).toEqual(["3 North"]));
+    scrollReader(1, 150);
+    await go("/compendium");
+    await go(-1);
+    await waitFor(() => expect(readerTop(1)).toBe(150));
+    expect(jumps).toHaveLength(1);
+    expect(pane(1).getByRole("button", { name: "Back" })).toBeDisabled();
+  } finally {
+    restore();
+  }
+});
+
+/** Two panes on Harbor, pane 1 read at 30 and pane 2 at 60, with pane 2 active. */
+async function splitHarbor() {
+  const view = await renderHarbor(noteUrl(harbor));
+  await link("North");
+  fireEvent.click(pane(1).getByRole("button", { name: "Split pane right" }));
+  await link("North", 2);
+  scrollReader(1, 30);
+  scrollReader(2, 60);
+  return view;
+}
+const activeTabs = (number: number) => pane(number).getByRole("tab", { selected: true });
+
+test("Browser Back after a jump in one pane returns that pane, not the other one showing the same note.", async () => {
+  const { restore } = await splitHarbor();
+  try {
+    fireEvent.click(await link("North", 2));
+    fireEvent.click(paneRegion(1));
+    await go(-1);
+    await waitFor(() => expect(readerTop(2)).toBe(60));
+    expect(readerTop(1)).toBe(30);
+    expect(currentHash()).toBe("");
+    expect(pane(2).getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(pane(1).getByRole("button", { name: "Back" })).toBeDisabled();
+  } finally {
+    restore();
+  }
+});
+
+test("Browser Back into a pane showing another note returns that pane to the passage it was reading.", async () => {
+  const { restore } = await splitHarbor();
+  try {
+    fireEvent.click(paneRegion(1));
+    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }));
+    await pane(1).findByText("Text of Atlas Primer.md");
+    // A link clicked in the pane that is not active.
+    fireEvent.click(await link("North", 2));
+    fireEvent.click(paneRegion(1));
+    expect(currentUrl()).toBe(noteUrl("Atlas Primer.md"));
+    await go(-1);
+    await waitFor(() => expect(readerTop(2)).toBe(60));
+    expect(currentUrl()).toBe(noteUrl(harbor));
+    expect(currentHash()).toBe("");
+    expect(pane(2).getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(activeTabs(1)).toHaveTextContent("Atlas Primer");
+  } finally {
+    restore();
+  }
+});
+
+test("A draft left by browser Back keeps where its note was read for Forward, and a followed address is one step.", async () => {
+  const { restore } = await renderHarbor(noteUrl(harbor));
+  try {
+    await link("North");
+    fireEvent.click(vault().getByRole("button", { name: "Overview" }));
+    await link("the clue");
+    const draft = async () => {
+      const edit = pane(1).getByRole("button", { name: "Edit" });
+      await waitFor(() => expect(edit).toBeEnabled());
+      fireEvent.click(edit);
+      fireEvent.change(pane(1).getByRole("textbox", { name: "Note text" }), { target: { value: "Unsaved draft" } });
+    };
+    scrollReader(1, 260);
+    await draft();
+    await go(-1);
+    await answerLeave("Leave", KEEPS_RECOVERY_COPY);
+    await link("North");
+    await go(1);
+    await link("the clue");
+    await waitFor(() => expect(readerTop(1)).toBe(260));
+
+    await draft();
+    await go(`${noteUrl(atlas)}#Elsewhere`);
+    await answerLeave("Leave", KEEPS_RECOVERY_COPY);
+    await pane(1).findByText("Text of Campaign/Atlas & Coast.md");
+    fireEvent.click(pane(1).getByRole("button", { name: "Back" }));
+    await link("the clue");
+    expect(currentUrl()).toBe(noteUrl(overview));
+    expect(currentHash()).toBe("");
+  } finally {
+    restore();
+  }
+});
+
+test("Browser Back from another tab after the same link twice leaves both steps in the tab's history.", async () => {
+  const { jumps, restore } = await renderHarbor(noteUrl(harbor));
+  try {
+    scrollReader(1, 200);
+    fireEvent.click(await link("North"));
+    await waitFor(() => expect(jumps).toHaveLength(1));
+    scrollReader(1, 90);
+    fireEvent.click(await link("North"));
+    await waitFor(() => expect(jumps).toHaveLength(2));
+    scrollReader(1, 40);
+    fireEvent.click(vault().getByRole("button", { name: "Atlas Primer" }), { ctrlKey: true });
+    await pane(1).findByText("Text of Atlas Primer.md");
+    await go(-1);
+    await waitFor(() => expect(readerTop(1)).toBe(40));
+
+    const back = pane(1).getByRole("button", { name: "Back" });
+    fireEvent.click(back);
+    await waitFor(() => expect(readerTop(1)).toBe(90));
+    fireEvent.click(back);
+    await waitFor(() => expect(readerTop(1)).toBe(200));
+    expect(back).toBeDisabled();
+  } finally {
+    restore();
+  }
 });

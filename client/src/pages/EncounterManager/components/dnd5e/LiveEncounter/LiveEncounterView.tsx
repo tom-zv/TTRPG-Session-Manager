@@ -1,4 +1,5 @@
 import { Link, Navigate } from "react-router-dom";
+import { boardReaction, LostUseNote } from "./boardReaction.js";
 import { linkedDamage } from "shared/domain/encounters/dnd5e/combat/linkedDamage.js";
 import { HeaderArt, HeaderShield } from "./HeaderArt.js";
 import { encounterPaths } from "src/app/campaignSelection.js";
@@ -331,6 +332,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
       playerPlaces={isPlayerBoard ? places.sheets : undefined}
       restored={controller.restored}
       entity={openQuickSheetPanel.entity}
+      reaction={boardReaction(controller, openQuickSheetPanel.entity)}
       openable={openQuickSheetPanel.openable}
       userId={currentUser.id}
       isGm={isGm}
@@ -502,6 +504,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
             : <>{desk.notice} <button type="button" className="btn btn-sm btn-ghost" onClick={desk.dismissNotice}>Dismiss</button></>}
         </p>}
         {controller.retiredNote && !(controller.reconnecting && isPlayerBoard) && <p role="status" className={styles.liveMessageStatus}>{controller.retiredNote}</p>}
+        <LostUseNote uses={controller.uses} className={styles.liveMessageStatus} />
         {controller.saves.note && <p role="status" className={styles.liveMessageStatus}>{controller.saves.note}</p>}
 
         {gmBoard && controller.immunityWarning && (
@@ -747,7 +750,7 @@ const DesktopEncounter = ({ controller, effectBoard, visitName, onLibraryArrival
 
         {canViewStats && statsEncounterId === encounterId && (
           <EncounterStatsModal
-            campaignId={campaignId} expectedRun={isHistory ? controller.run?.runId : undefined}
+            campaignId={campaignId} expectedRun={isGm || isHistory ? controller.run?.runId : undefined}
             system={system}
             encounterId={encounterId}
             isGm={isGm}

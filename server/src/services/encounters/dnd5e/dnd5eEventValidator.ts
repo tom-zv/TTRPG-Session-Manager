@@ -9,7 +9,7 @@ import { validateEncounterSettingsPatch } from "shared/domain/encounters/dnd5e/s
 
 import { ABILITY_KEYS } from "shared/domain/encounters/dnd5e/playerCharacter.js";
 import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
-import { validPcConditions } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
+import { validPcConditions, validReactionUse } from "shared/domain/encounters/dnd5e/pcSheetValidation.js";
 import { isPublicIconKey } from "shared/domain/encounters/dnd5e/publicIdentity.js";
 import { isPrepCommand } from "./prepExpansion.js";
 
@@ -336,6 +336,7 @@ function isDnD5eEvent(event: unknown): event is DnD5eEncounterEvent {
       (values.expectedVersion === undefined || id(values.expectedVersion));
     case "setDeathSaves": return id(values.targetId) && counter(values.successes) && counter(values.failures);
     case "setReactionUsed": return Object.keys(values).length === 2 && id(values.targetId) && typeof values.used === "boolean";
+    case "useReaction": return validReactionUse(values);
     case "updateEncounterSettings":
       try { validateEncounterSettingsPatch(values.patch); return true; }
       catch { return false; }

@@ -156,6 +156,14 @@ export function StopShell({ label, heading, headingNote, decisions, focus, fallb
       row.scrollIntoView({ block: "start" });
     }
   }, [layout, activeRow, focus.key]);
+  // A hint can wrap to several lines: a focused field scrolls clear of the foot as tall as it is.
+  useEffect(() => {
+    const bar = foot.current;
+    if (layout !== "compact" || !bar || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => bar.closest("form")?.style.setProperty("--stop-foot", `${bar.offsetHeight}px`));
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [layout]);
   useEffect(() => {
     if (returning === null) return;
     document.getElementById(rowId(focus, returning))?.focus();

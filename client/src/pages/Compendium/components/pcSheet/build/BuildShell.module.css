@@ -330,10 +330,10 @@
   padding: var(--spacing-sm);
 }
 
-/* A row or field that takes focus scrolls clear of the sticky bar below (its hint line and a large
-   button, about 5.5rem; a wrapped hint is covered too). */
+/* A row or field that takes focus scrolls clear of the sticky bar below: its hint line and a large
+   button, about 5.5rem, or more under a long hint (`--stop-foot`, its height as measured by the stop). */
 .stop[data-layout="compact"] :is(.decision, button, select, input, textarea) {
-  scroll-margin-bottom: 6.5rem;
+  scroll-margin-bottom: max(6.5rem, var(--stop-foot, 0px) + 1rem);
 }
 
 .stop[data-layout="compact"] .foot {

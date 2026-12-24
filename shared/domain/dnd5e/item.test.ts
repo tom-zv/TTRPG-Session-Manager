@@ -144,6 +144,24 @@ describe('GM item input', () => {
   });
 });
 
+describe('an effect limited to a wielder', () => {
+  const effect = { kind: 'spellAttack', bonus: 2 };
+  const withWielder = (wielder: unknown) => ({ ...valid(), details: { effects: [{ ...effect, wielder }] } });
+
+  test('is stored with the effect', () => {
+    const wielder = { classes: ['Cleric', 'Paladin'], alignment: 'good' };
+    const result = validateItemInput(withWielder(wielder));
+    expect(result.ok && result.value.details.effects).toEqual([{ ...effect, wielder }]);
+  });
+
+  test.each([
+    ['not an object', 'Cleric'], ['no class', { classes: [], alignment: 'good' }], ['classes missing', { alignment: 'evil' }],
+    ['another alignment', { classes: ['Cleric'], alignment: 'neutral' }],
+  ])('is rejected: %s', (_label, wielder) => {
+    expect(validateItemInput(withWielder(wielder)).ok).toBe(false);
+  });
+});
+
 describe('item vocabulary', () => {
   const custom = {
     ...BUILT_IN_ITEM_VOCABULARY,

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
+import { passageHash, readPassageHash } from "shared/domain/notes/linkTarget.js";
 import { useStableCallback } from "src/hooks/useStableCallback.js";
 import {
   activatePane,
@@ -7,19 +8,26 @@ import {
   closePane,
   closeTab,
   createInitialWorkspace,
+  entryOf,
+  findSlot,
   findTabByPath,
-  getActiveNotePath,
   getActivePane,
+  getActiveTab,
   moveTabToPane,
   openBlankTab,
   openNoteInPane,
   reorderTab,
+  showPassage,
+  slotOf,
   splitPaneWithNote,
   stepNoteHistory,
+  TOP_POSITION,
+  type NoteEntry,
   type NoteHistoryDirection,
   type NotesWorkspaceState,
   type NoteTab,
   type OpenMode,
+  type PositionOf,
   type SplitSide,
 } from "../services/workspaceState.js";
 import type { LeaveProtection } from "./useDraftRecovery.js";
@@ -66,7 +74,7 @@ interface PendingLeave {
   tabIds: string[];
   /** It replaces the pane's active tab, so it is void once another tab is active there. */
   replacesActive: boolean;
-  /** A followed address, held until the answer. */
+  /** The note of a followed address, held until the answer. */
   heldPath?: string;
   protection: LeaveProtection;
   onLeave: () => void;
@@ -109,8 +117,83 @@ function withNote(params: URLSearchParams, path: string | null): URLSearchParams
   return next;
 }
 
+/** A note and the passage in it, as one value to compare. */
+const addressOf = (path: string | null, fragment: string | undefined) =>
+  path === null ? null : JSON.stringify([path, fragment ?? ""]);
+
+const addressOfActive = (state: NotesWorkspaceState) => {
+  const tab = getActiveTab(state);
+  return addressOf(tab?.path ?? null, tab?.arrival?.fragment);
+};
+
+const isFollowedLink = (state: unknown) =>
+  typeof state === "object" && state !== null && (state as { noteLink?: unknown }).noteLink === true;
+
 /**
- * The Notes workspace: panes of tabs, with `?note=` following the active pane's active tab.
+ * Names a history entry. An entry written by replacing another keeps its name in its state, since
+ * one pushed over it at once leaves its key unseen.
+ */
+const entryId = ({ key, state }: { key: string; state: unknown }) => {
+  const id = typeof state === "object" && state !== null ? (state as { noteEntry?: unknown }).noteEntry : undefined;
+  return typeof id === "string" ? id : key;
+};
+
+/** The tab `entry` showed, while it still shows the note at `path`. */
+function entryOwner(state: NotesWorkspaceState, entry: NoteEntry | undefined, path: string | null) {
+  const owner = entry && findSlot(state, entry.slot);
+  return owner && owner.tab.path === path ? owner : undefined;
+}
+
+/**
+ * The state after the address turned to `path` in `paneId`. A followed link or typed address is a
+ * new step. A browser Back or Forward (`pop`) that knows its `entry` returns that entry's tab to
+ * its place and reading position, stepping the tab's own history when the entry is next to it
+ * there; `returning` from another page to the passage it is on leaves its reader alone. No other
+ * tab takes the position: one that shows the note instead keeps its reader where it is.
+ */
+function followAddress(
+  state: NotesWorkspaceState,
+  paneId: string,
+  path: string,
+  fragment: string | undefined,
+  { pop, returning = false, entry, positionOf }:
+    { pop: boolean; returning?: boolean; entry: NoteEntry | undefined; positionOf: PositionOf },
+): NotesWorkspaceState {
+  const owner = pop ? entryOwner(state, entry, path) : undefined;
+  if (owner && entry) {
+    const { pane, tab } = owner;
+    const active = activateTab(state, pane.id, tab.id);
+    if (returning && tab.arrival?.fragment === fragment) return active;
+    const steps = (direction: NoteHistoryDirection, depth: number) => {
+      const place = tab[direction].at(-1);
+      return entry.depth === depth && place?.path === path && place.fragment === fragment;
+    };
+    if (steps("back", tab.back.length - 1)) return stepNoteHistory(active, pane.id, "back", positionOf, entry.position);
+    if (steps("forward", tab.back.length + 1)) return stepNoteHistory(active, pane.id, "forward", positionOf, entry.position);
+    return showPassage(active, pane.id, tab.id, { fragment, position: entry.position });
+  }
+  const pane = state.panes.find(p => p.id === paneId);
+  if (!pane) return state;
+  const shown = findTabByPath(pane, path);
+  if (!shown) {
+    const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);
+    const position = pop && replaced && entry?.slot === slotOf(replaced) ? entry.position : undefined;
+    const arrival = fragment !== undefined || position ? { fragment, position } : undefined;
+    return openNoteInPane(state, paneId, path, "replace-active", undefined, { arrival, positionOf });
+  }
+  if (!pop) {
+    return fragment === undefined
+      ? openNoteInPane(state, paneId, path, "replace-active")
+      : showPassage(activateTab(state, paneId, shown.id), paneId, shown.id, { fragment }, positionOf);
+  }
+  const active = activateTab(state, paneId, shown.id);
+  if (shown.arrival?.fragment === fragment) return active;
+  return showPassage(active, paneId, shown.id, { fragment, ...(entry && { position: positionOf(shown.id) }) });
+}
+
+/**
+ * The Notes workspace: panes of tabs, with `?note=` following the active pane's active tab and the
+ * hash naming the passage that tab was sent to.
  * A plain open replaces the active tab and asks first when that tab has unsaved changes.
  * Switching tabs or panes and moving a tab keep its draft and never ask.
  * Closing a dirty tab or pane asks before the draft is dropped. `describeLeave` says whether those
@@ -121,18 +204,23 @@ function withNote(params: URLSearchParams, path: string | null): URLSearchParams
 export function useNotesWorkspace(
   dirtyTabIds: ReadonlySet<string> = new Set(),
   describeLeave?: (tabIds: string[]) => LeaveProtection,
+  positionOf: PositionOf = () => TOP_POSITION,
 ) {
   const location = useLocation();
   const navigationType = useNavigationType();
   const isActive = location.pathname === "/notes";
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const urlPath = isActive ? searchParams.get("note") || null : null;
-  const [state, setState] = useState<NotesWorkspaceState>(() => createInitialWorkspace(urlPath));
-  const [previousUrlPath, setPreviousUrlPath] = useState(urlPath);
+  const urlFragment = urlPath === null ? undefined : readPassageHash(location.hash);
+  const urlAddress = addressOf(urlPath, urlFragment);
+  const [state, setState] = useState<NotesWorkspaceState>(() => createInitialWorkspace(urlPath, urlFragment));
+  const [previous, setPrevious] = useState({ address: urlAddress, key: location.key, id: entryId(location), isActive });
+  /** What each browser history entry showed, for Back and Forward; see `entryId`. */
+  const [entries] = useState(() => new Map<string, NoteEntry>());
   // Actions in one event all start from the latest state, not the one this render saw.
   const latest = useRef(state);
-  const latestUrl = useRef(urlPath);
+  const latestUrl = useRef(urlAddress);
   const describeLeaveRef = useRef(describeLeave);
   useLayoutEffect(() => {
     describeLeaveRef.current = describeLeave;
@@ -142,8 +230,8 @@ export function useNotesWorkspace(
   }, [state]);
   // A workspace render can land before a URL change scheduled by React Router.
   useLayoutEffect(() => {
-    latestUrl.current = urlPath;
-  }, [location, urlPath]);
+    latestUrl.current = urlAddress;
+  }, [location, urlAddress]);
 
   const activePane = getActivePane(state);
   const activeTab = activePane.tabs.find(tab => tab.id === activePane.activeTabId);
@@ -151,19 +239,39 @@ export function useNotesWorkspace(
 
   // Back and Forward can focus a note already visible in another pane.
   // Otherwise an external address acts on the active pane and asks before replacing a draft.
-  const external = isActive && urlPath !== null && urlPath !== previousUrlPath && urlPath !== activePath;
+  const pop = navigationType === "POP";
+  const newEntry = location.key !== previous.key;
+  const followed = !pop && newEntry && isFollowedLink(location.state);
+  const entry = pop ? entries.get(entryId(location)) : undefined;
+  const changed = urlAddress !== previous.address || followed || (pop && newEntry && entry !== undefined);
+  // Our own writes already match the active tab.
+  const external = isActive && urlPath !== null && changed
+    && (followed || pop || urlAddress !== addressOf(activePath, activeTab?.arrival?.fragment));
+  // The entry's own tab, wherever it is, goes back before another one showing the note.
+  const owned = external && entryOwner(state, entry, urlPath) !== undefined;
   const alreadyOpen = findTabByPath(activePane, urlPath) !== undefined;
-  const matchingPane = external && navigationType === "POP" && !alreadyOpen
+  const matchingPane = external && pop && !owned && !alreadyOpen
     ? state.panes.find(pane => pane.tabs.some(tab => tab.id === pane.activeTabId && tab.path === urlPath))
     : undefined;
   const hasDraft = (tab: NoteTab | undefined): tab is NoteTab => tab !== undefined && tab.path !== null && dirtyTabIds.has(tab.id);
-  const heldPath = external && !alreadyOpen && !matchingPane && hasDraft(activeTab) ? urlPath : null;
+  const heldPath = external && !owned && !alreadyOpen && !matchingPane && hasDraft(activeTab) ? urlPath : null;
+  const seen = { address: urlAddress, key: location.key, id: entryId(location), isActive };
 
   // Tracked while away too (as null), so coming back to the address last seen is still a change.
-  if (heldPath === null && urlPath !== previousUrlPath) {
-    setPreviousUrlPath(urlPath);
-    if (matchingPane) setState(activatePane(state, matchingPane.id));
-    else if (external) setState(openNoteInPane(state, activePane.id, urlPath, "replace-active"));
+  if (heldPath === null && (urlAddress !== previous.address || newEntry)) {
+    setPrevious(seen);
+    // The entry being left keeps the tab it showed and where that was read.
+    if (newEntry && activeTab && (pop || external)) entries.set(previous.id, entryOf(activeTab, positionOf));
+    if (matchingPane) {
+      const shown = activatePane(state, matchingPane.id);
+      // Only the address's passage moves to the focused tab, not its reader.
+      setState(urlFragment === getActiveTab(shown)?.arrival?.fragment
+        ? shown
+        : followAddress(shown, matchingPane.id, urlPath!, urlFragment, { pop, entry, positionOf }));
+    } else if (external) {
+      const returning = !previous.isActive;
+      setState(followAddress(state, activePane.id, urlPath, urlFragment, { pop, returning, entry, positionOf }));
+    }
   }
 
   useEffect(() => {
@@ -171,22 +279,35 @@ export function useNotesWorkspace(
     const recheckReturnedNote = () => {
       // Back can return to the same rendered address before the intervening push reaches React.
       const { pathname, search, hash } = window.location;
-      if (latestUrl.current !== urlPath && pathname === location.pathname &&
+      if (latestUrl.current !== urlAddress && pathname === location.pathname &&
         search === location.search && hash === location.hash) {
-        latestUrl.current = urlPath;
-        setPreviousUrlPath(null);
+        latestUrl.current = urlAddress;
+        setPrevious({ address: null, key: location.key, id: entryId(location), isActive });
       }
     };
     window.addEventListener("popstate", recheckReturnedNote);
     return () => window.removeEventListener("popstate", recheckReturnedNote);
-  }, [location, urlPath]);
+  }, [isActive, location, urlAddress, urlPath]);
+
+  /** Point the address at the active tab of `shown`, with its passage in the hash. */
+  const writeAddress = useStableCallback((shown: NotesWorkspaceState, replace: boolean) => {
+    const tab = getActiveTab(shown);
+    const fragment = tab?.arrival?.fragment;
+    const search = withNote(searchParams, tab?.path ?? null).toString();
+    const to = { pathname: "/notes", search: search && "?" + search, hash: fragment ? passageHash(fragment) : "" };
+    if (!replace) return void navigate(to);
+    const noteEntry = Math.random().toString(36).slice(2);
+    // Recorded now: a link followed in the same click pushes over this entry before it renders.
+    if (tab) entries.set(noteEntry, entryOf(tab, positionOf));
+    navigate(to, { replace, state: { noteEntry } });
+  });
 
   // Back at /notes without a note in the address: restore the active tab's.
   useEffect(() => {
     if (isActive && urlPath === null && latestUrl.current === null && activePath !== null) {
-      setSearchParams(params => withNote(params, activePath), { replace: true });
+      writeAddress(latest.current, true);
     }
-  }, [isActive, urlPath, activePath, setSearchParams]);
+  }, [isActive, urlPath, activePath, writeAddress]);
 
   const [pending, setPending] = useState<PendingLeave | null>(null);
   const pendingRef = useRef(pending);
@@ -262,7 +383,7 @@ export function useNotesWorkspace(
     const here = browserHistoryIndex(location.key);
     const stay = stayIndex.current;
     if (here !== null && stay !== null && stay !== here) navigate(stay - here);
-    else setSearchParams(params => withNote(params, getActiveNotePath(latest.current)), { replace: true });
+    else writeAddress(latest.current, true);
   });
 
   // After Cancel the address stays held until the step back renders. React Router renders a location
@@ -286,28 +407,38 @@ export function useNotesWorkspace(
 
   const heldTabId = heldPath === null ? null : activeTab?.id ?? null;
   const heldPaneId = activePane.id;
+  const heldFragment = heldPath === null ? undefined : urlFragment;
+  /** Run when the GM agrees to leave, while the address is still the held one. */
+  const leaveForHeld = useStableCallback((path: string, fragment: string | undefined) => {
+    // The draft's entry is recorded before its tab goes, and the address is followed here only.
+    if (activeTab) entries.set(previous.id, entryOf(activeTab, positionOf));
+    setPrevious(seen);
+    setState(current => followAddress(current, current.activePaneId, path, fragment, { pop, entry, positionOf }));
+  });
   useEffect(() => {
     if (heldPath === null || heldTabId === null) return;
     // The address changed outside the app, so only an effect can ask about it.
     ask(heldPaneId, [heldTabId], {
       replacesActive: true,
       heldPath,
-      onLeave: () => setState(current => openNoteInPane(current, current.activePaneId, heldPath, "replace-active")),
+      onLeave: () => leaveForHeld(heldPath, heldFragment),
       onStay: returnToStay,
     });
-  }, [ask, heldPath, heldPaneId, heldTabId, returnToStay, missedReturns]);
+  }, [ask, heldPath, heldFragment, heldPaneId, heldTabId, leaveForHeld, returnToStay, missedReturns]);
 
   /** Apply `update` to the latest state and point the address at the result's active note (a new history entry unless `replace`, as when a close picks the next note). */
   const commit = (update: (current: NotesWorkspaceState) => NotesWorkspaceState, replace = false) => {
     const current = latest.current;
     const next = update(current);
     if (next === current) return;
+    const left = getActiveTab(current);
     latest.current = next;
     setState(next);
-    const path = getActiveNotePath(next);
-    if (isActive && path !== latestUrl.current) {
-      latestUrl.current = path;
-      setSearchParams(params => withNote(params, path), { replace });
+    const address = addressOfActive(next);
+    if (isActive && address !== latestUrl.current) {
+      latestUrl.current = address;
+      if (left && !replace) entries.set(entryId(location), entryOf(left, positionOf));
+      writeAddress(next, replace);
     }
   };
 
@@ -320,7 +451,7 @@ export function useNotesWorkspace(
     const pane = current.panes.find(p => p.id === (paneId ?? current.activePaneId));
     if (!pane) return;
     const open = () => {
-      commit(s => openNoteInPane(s, pane.id, path, mode, toIndex));
+      commit(s => openNoteInPane(s, pane.id, path, mode, toIndex, { positionOf }));
       onOpen?.();
     };
     const replaced = pane.tabs.find(tab => tab.id === pane.activeTabId);
@@ -335,9 +466,11 @@ export function useNotesWorkspace(
     const current = latest.current;
     const pane = current.panes.find(p => p.id === paneId);
     const tab = pane?.tabs.find(t => t.id === pane.activeTabId);
-    if (!tab?.[direction].length) return;
-    const step = () => commit(s => stepNoteHistory(s, paneId, direction), true);
-    if (hasDraft(tab)) ask(paneId, [tab.id], { replacesActive: true, onLeave: step });
+    const place = tab?.[direction].at(-1);
+    if (!tab || !place) return;
+    const step = () => commit(s => stepNoteHistory(s, paneId, direction, positionOf), true);
+    // A step within the note leaves no draft behind.
+    if (hasDraft(tab) && place.path !== tab.path) ask(paneId, [tab.id], { replacesActive: true, onLeave: step });
     else step();
   };
 

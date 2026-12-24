@@ -180,6 +180,11 @@
   color: #92e1c1;
 }
 
+.mark[data-kind="reaction"] {
+  background: #3d3431;
+  color: var(--enc-gold, #ecc68a);
+}
+
 .mark[data-kind="effect"] {
   background: #3a3550;
   color: #cbbeff;

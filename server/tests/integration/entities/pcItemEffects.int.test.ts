@@ -122,8 +122,8 @@ describe('worn items on the sheet and the stat block', () => {
 
     // The item is hidden after the stat block was written, so the GM's form still holds the old totals.
     await hideItem(cloak.id, true);
-    const { ac, saves, skills, passivePerception } = shown;
-    await editStatBlock({ ac, saves, skills, passivePerception });
+    const { ac, saves, skills } = shown;
+    await editStatBlock({ ac, saves, skills });
     expect((await read()).calculated).toMatchObject({ ac: { total: 12 }, saves: { dex: { total: 2 } } });
     expect((await statBlock()).ac).toBe(12);
 

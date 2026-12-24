@@ -166,6 +166,8 @@ const dropOnRequest = () => socket().autoAck("encounter:request", () => {
   return { success: false, error: "No answer", unconfirmed: true };
 });
 const reconnect = () => act(async () => { socket().serverConnect(); await new Promise(resolve => setTimeout(resolve, 20)); });
+/** The form is gone while the board is out, and can come back a render after the line does. */
+const formBack = () => screen.findByRole("form", { name: "Action targets" });
 
 test("a due turn opens a hit for whom it is owed by, with the caster's credit, and a double-click opens it once", async () => {
   const board = due();
@@ -576,7 +578,7 @@ async function loseWithZero(after: (board: DnD5eEncounterState) => DnD5eEncounte
   await user.click(inForm(/^Apply damage/));
   expect(document.body).not.toHaveTextContent(/already recorded|not recorded|still due:|no longer due/i);
   await reconnect();
-  await within(form()).findByRole("button", { name: "Review again" });
+  await within(await formBack()).findByRole("button", { name: "Review again" });
   return opened;
 }
 
@@ -648,7 +650,7 @@ test("a lost hit without a turn is never called recorded or not, and keeps every
   holds(structuredClone(board));
   await user.click(inForm(/^Apply damage/));
   await reconnect();
-  expect(await within(form()).findByText("Board read again. Check Activity to see whether it applied.")).toBeVisible();
+  expect(await within(await formBack()).findByText("Board read again. Check Activity to see whether it applied.")).toBeVisible();
   expect(form()).not.toHaveTextContent(/recorded/i);
   await user.click(inForm("Review again"));
   expect(target("Orin")).toBeChecked();
@@ -664,7 +666,7 @@ test("a lost hit the board does not show is sent again only by a new Apply", asy
   dropOnRequest();
   await user.click(inForm(/^Apply damage/));
   await reconnect();
-  expect(await within(form()).findByText("Board read again. This hit is not recorded.")).toBeVisible();
+  expect(await within(await formBack()).findByText("Board read again. This hit is not recorded.")).toBeVisible();
   await user.click(inForm("Review again"));
   socket().autoAck("encounter:request", () => ({ success: true }));
   await ready();

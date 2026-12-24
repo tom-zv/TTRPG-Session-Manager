@@ -72,6 +72,7 @@
 }
 
 .breakdown button {
+  justify-content: flex-start;
   text-align: start;
   white-space: normal;
   min-height: var(--control-h-lg);

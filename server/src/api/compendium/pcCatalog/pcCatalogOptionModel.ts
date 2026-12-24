@@ -143,6 +143,13 @@ interface OptionRow extends RowDataPacket {
   grants_subclass: number | null;
 }
 
+interface GrantLinkRow extends PcCatalogIdentityRow, RowDataPacket {
+  position: number;
+  relation: PcCatalogRelationKind;
+  relation_level: number | null;
+  content: PcCatalogContent;
+}
+
 interface DetailRow extends OptionRow, PcCatalogIdentityRow, PcCatalogPlacementRow {
   kind: PcCatalogKind;
   name: string;
@@ -464,6 +471,31 @@ export async function readPcCatalogOption(
     revision: row.revision,
     derivedFromId: query.includeHidden ? row.derived_from_id ?? undefined : undefined,
   };
+}
+
+/**
+ * What an option grants by a link, whatever its target's visibility: not what one of its choices offers, and no deleted
+ * target. The level is the link's, else a feature's own.
+ */
+export async function readPcGrantLinks(
+  optionId: number, executor: SqlExecutor = dnd5ePool,
+): Promise<{ target: PcCatalogOptionIdentity; level?: number }[]> {
+  const [rows] = await executor.execute<GrantLinkRow[]>(
+    `SELECT r.position, r.relation, r.level AS relation_level, o.content, t.id, t.kind, t.name, t.source,
+            ${pcCatalogOriginSql("t")} AS origin, t.edition, t.level, t.families
+     FROM dnd5e.pc_catalog_options o
+     JOIN dnd5e.pc_catalog_relations r ON r.option_id = o.id AND r.relation IN ('progression', 'feature', 'grant')
+     JOIN dnd5e.pc_catalog_options t ON t.id = r.target_id AND t.kind = r.target_kind AND t.deleted_at IS NULL
+     WHERE o.id = ? ORDER BY r.position`,
+    [optionId],
+  );
+  const offered = new Set(rows[0]?.content.choices.flatMap(choice => "positions" in choice ? choice.positions : []));
+  return rows.flatMap(row => {
+    if (offered.has(row.position)) return [];
+    const target = projectPcCatalogIdentity(row);
+    const level = row.relation_level ?? (row.relation === "grant" ? undefined : target.level);
+    return [{ target, ...(level !== undefined ? { level } : {}) }];
+  });
 }
 
 interface OptionStateRow extends RowDataPacket {

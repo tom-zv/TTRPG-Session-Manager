@@ -124,6 +124,14 @@ const ARMOR_CONDITION_TEXT: Record<ItemArmorCondition, string> = {
  * fire", "Fireball (5th level), 3 charges". Without the requirement; see `effectRequirement`.
  */
 export function describeEffect(effect: ItemEffect): string {
+  return `${describeRule(effect)}${describeWielder(effect.wielder)}`;
+}
+
+/** " for a good Cleric or Paladin", or nothing. */
+const describeWielder = (wielder: ItemEffect["wielder"]): string => wielder
+  ? ` for ${wielder.alignment === "evil" ? "an" : "a"} ${wielder.alignment} ${wielder.classes.join(" or ")}` : "";
+
+function describeRule(effect: ItemEffect): string {
   switch (effect.kind) {
     case "armorClass": {
       const when = effect.when ? ` ${ARMOR_CONDITION_TEXT[effect.when]}` : "";

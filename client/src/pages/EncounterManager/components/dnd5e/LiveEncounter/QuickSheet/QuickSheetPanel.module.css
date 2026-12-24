@@ -101,7 +101,9 @@
   }
 }
 
+/* Holds the hidden labels inside the scroller, or they make the whole page slide. */
 .body {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

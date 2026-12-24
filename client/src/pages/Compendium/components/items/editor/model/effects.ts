@@ -24,6 +24,8 @@ export type EffectForm = {
   dexCap: string;
   /** Armor Class: when it counts. Not edited here, only kept; the effect's words show it. */
   when?: ItemArmorCondition;
+  /** Who it works for. Not edited here, only kept; the effect's words show it. */
+  wielder?: ItemEffect["wielder"];
   attackBonus: string;
   damageBonus: string;
   bonus: string;
@@ -108,7 +110,7 @@ export const withKind = (form: EffectForm, kind: ItemEffectKind): EffectForm => 
 const text = (value: number | undefined) => (value === undefined ? "" : String(value));
 
 export function effectToForm(effect: ItemEffect): EffectForm {
-  const form: EffectForm = { ...blankEffectForm(effect.kind), requires: effect.requires ?? "" };
+  const form: EffectForm = { ...blankEffectForm(effect.kind), requires: effect.requires ?? "", wielder: effect.wielder };
   switch (effect.kind) {
     case "armorClass":
       return { ...form, mode: effect.mode, value: text(effect.value), dexCap: text(effect.dexCap), when: effect.when };
@@ -185,7 +187,7 @@ export function formToEffect(form: EffectForm): ItemEffect {
       }
     }
   })();
-  return compact({ ...effect, requires }) as unknown as ItemEffect;
+  return compact({ ...effect, requires, wielder: form.wielder }) as unknown as ItemEffect;
 }
 
 /**

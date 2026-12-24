@@ -13,6 +13,7 @@ import styles from "./PlayTab.module.css";
 type PcSpellCatalogPreview = (spell: PcSpellView) => { preview: ReactNode; prefetch?: () => void; castingTime?: string } | undefined;
 
 const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
+const SpellCatalogLoading = createContext(false);
 
 /**
  * Hosts inside the signed-in app wrap the sheet in this so spell actions preview the catalog spell
@@ -20,14 +21,18 @@ const SpellCatalogContext = createContext<PcSpellCatalogPreview | null>(null);
  * the viewer can read, the preview shows the sheet's own spell text.
  */
 export function CatalogSpellPreviews({ children }: { children: ReactNode }) {
-  const { resolve } = useSpellResolver();
+  const { resolve, isLoading } = useSpellResolver();
   const prefetch = usePrefetchSpell();
   const lookup: PcSpellCatalogPreview = spell => {
     const summary = resolve(catalogSpellRef(spell));
     if (!summary) return undefined;
     return { preview: <SpellPreview summary={summary} note={spell.note} />, prefetch: () => prefetch(summary.id), castingTime: summary.castingTime };
   };
-  return <SpellCatalogContext.Provider value={lookup}>{children}</SpellCatalogContext.Provider>;
+  return (
+    <SpellCatalogLoading.Provider value={isLoading}>
+      <SpellCatalogContext.Provider value={lookup}>{children}</SpellCatalogContext.Provider>
+    </SpellCatalogLoading.Provider>
+  );
 }
 
 /** Casting time from the catalog, for a sheet spell that records none. */
@@ -35,6 +40,9 @@ export function useCatalogCastingTime(): ((spell: PcSpellView) => string | undef
   const lookup = useContext(SpellCatalogContext);
   return lookup ? spell => lookup(spell)?.castingTime : undefined;
 }
+
+/** Whether the catalog may still name a casting time this sheet does not record. */
+export const useCastingTimePending = (spell: PcSpellView | undefined) => useContext(SpellCatalogLoading) && !!spell && !spell.details?.castingTime;
 
 /** The spell as this sheet records it: level, source, casting details and text. */
 export function SheetSpellText({ spell }: { spell: PcSpellView }) {

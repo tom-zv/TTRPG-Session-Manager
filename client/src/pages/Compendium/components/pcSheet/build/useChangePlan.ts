@@ -16,6 +16,7 @@ import { usePcCatalogAdapter, type PcCatalogDetails } from "../catalogAdapter.js
 import { changeAcquisitions, NO_ANSWERS, type AcquireAnswers } from "../features/acquireDraft.js";
 import { fitsFamilyChoice } from "../features/choosers/fits.js";
 import { useAcquirePreview } from "../features/useAcquirePreview.js";
+import { pcWithHiddenTableRows } from "./hiddenLosses.js";
 import { asiLinesOf, heldItems, type AnsweredChoice } from "./buildStatus.js";
 
 const noDetails = (): PcCatalogDetails => ({ options: new Map(), failed: new Set(), loading: false, refresh: () => {} });
@@ -85,7 +86,8 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
   const bound = isBound(context);
   // An encounter holds the hit points: a level change that takes recorded ones waits, any other leaves the maximum as it is.
   // Its own hit points decide, before Constitution: an increase taken with it cannot stand in for a roll it erases (B-R9).
-  const lowers = plan !== undefined && plan.entity.hp < sheet.entity.hp;
+  // The records tell: what a counted roll below lost since can outweigh the roll that goes.
+  const lowers = plan !== undefined && sheet.build.levels?.some(record => record.hp && !plan.build.levels?.find(next => next.level === record.level)?.hp) === true;
   const vitals = levels ? { ...saved.vitals, held: false } : saved.vitals;
   const refusal = plan?.keeps.find(row => row.what === "level")?.label;
   const unavailable = preview.unavailable.length > 0 || preview.nodes.some(node => node.lines.some(view => view.unavailable));
@@ -107,7 +109,8 @@ export function useChangePlan(change: PcChange | undefined, answers: AcquireAnsw
     if (decoded.ok) save = vitals.confirm(decoded.value);
     else error = decoded.issues.map(issue => issue.message).join(" ");
   }
-  return { plan, preview, vitals, loading, save, error, refresh };
+  const shown = useMemo(() => plan && !loading ? pcWithHiddenTableRows(sheet.build, plan, acquiredBuild) : plan, [sheet, plan, loading, acquiredBuild]);
+  return { plan: shown, preview, vitals, loading, save, error, refresh };
 }
 
 export type LineageTarget = {

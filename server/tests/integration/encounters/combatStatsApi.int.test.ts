@@ -235,6 +235,104 @@ describe("encounter statistics", () => {
   });
 });
 
+describe("case 1571: one fight, read by the GM and by a player", () => {
+  test("totals and log come from one filtered list: nothing names, counts or sides a combatant the player may not know", async () => {
+    const { agent, gm, player, campaignId } = await setup();
+    const id = await createEncounter(gm, campaignId, "Greywatch");
+    const pc = (await createEntity(agent, gm, "Mira", "pc")).templateId;
+    const npc = async (name: string) => (await createEntity(agent, gm, name, "creature")).templateId;
+    const [captain, lookout, mimic] = [await npc("Captain"), await npc("Lookout"), await npc("Mimic")];
+    const [hale, courier] = [await npc("Hale"), await npc("Courier")];
+    const numbered = { displayNameSource: "automatic" } as const;
+    const board = [
+      encounterEntity(0, { templateId: pc, displayName: "Mira" }),
+      encounterEntity(1, { templateId: pc, displayName: "Orin" }),
+      encounterEntity(2, { templateId: pc, displayName: "Seren" }),
+      encounterEntity(3, { templateId: captain, ...numbered, displayName: "Captain" }),
+      encounterEntity(4, { templateId: lookout, ...numbered, displayName: "Lookout", hidden: true }),
+      encounterEntity(5, { templateId: mimic, displayName: "Chest" }),
+      encounterEntity(6, { templateId: hale, ...numbered, displayName: "Hale" }),
+      encounterEntity(7, { templateId: courier, ...numbered, displayName: "Courier" }),
+    ];
+    await setPhase(id, "ended", 3, board);
+    const by = (instance: number, name: string, role: "pc" | "npc" | "creature", side: "party" | "ally" | "enemy" | null) =>
+      ({ source_instance_id: instance, source_name: name, source_role: role, source_side: side });
+    const to = (instance: number, name: string, role: "pc" | "npc" | "creature", side: "party" | "ally" | "enemy" | null) =>
+      ({ target_instance_id: instance, target_name: name, target_role: role, target_side: side });
+    const mira = by(0, "Mira", "pc", "party"), orin = by(1, "Orin", "pc", "party"), seren = by(2, "Seren", "pc", "party");
+    const atCaptain = to(3, "Captain", "creature", "enemy"), atOrin = to(1, "Orin", "pc", "party");
+    const hp = (effective: number, extra: Partial<InsertCombatEventRow> = {}) => ({ raw_amount: effective, effective_amount: effective, ...extra });
+    const rows = await insertAndList([
+      // Mira's three hits come to 8 + 7 + 10: two more went into temporary HP and two were overkill.
+      hit(id, campaignId, { ...mira, ...atCaptain, ...hp(8) }),
+      hit(id, campaignId, { ...mira, ...atCaptain, ...hp(7) }),
+      hit(id, campaignId, { ...mira, ...atCaptain, ...hp(10, { raw_amount: 14, temp_hp_absorbed: 2, overkill_amount: 2, caused_kill: true }) }),
+      // Fully absorbed, and it still landed.
+      hit(id, campaignId, { ...orin, ...atCaptain, ...hp(0, { raw_amount: 4, temp_hp_absorbed: 4 }) }),
+      // A capped heal and the revival with it. Seren deals no damage.
+      hit(id, campaignId, { ...seren, ...atOrin, event_type: "heal", ...hp(5, { raw_amount: 7, overkill_amount: 2 }) }),
+      hit(id, campaignId, { ...seren, ...atOrin, event_type: "revived", ...hp(0) }),
+      // An allied NPC who changed sides, and someone from before sides were recorded.
+      hit(id, campaignId, { ...by(6, "Hale", "npc", "ally"), ...atCaptain, ...hp(3) }),
+      hit(id, campaignId, { ...by(6, "Hale", "npc", "enemy"), ...to(0, "Mira", "pc", "party"), ...hp(2) }),
+      hit(id, campaignId, { ...mira, ...to(7, "Courier", "npc", null), ...hp(1) }),
+      // Hidden as source and as target.
+      goblinHit(id, campaignId, 4, { ...by(4, "Lookout", "creature", "enemy"), target_name: "Mira" }),
+      hit(id, campaignId, { ...orin, ...to(4, "Lookout", "creature", "enemy"), ...hp(5) }),
+      // Disguised.
+      goblinHit(id, campaignId, 6, { ...by(5, "Chest", "creature", "enemy"), ...atOrin }),
+      // Nobody credited, and a hit the GM voids.
+      goblinHit(id, campaignId, 3, { source_kind: "unknown", source_instance_id: null, source_name: null, source_role: null, source_side: null, target_name: "Mira" }),
+      hit(id, campaignId, { ...orin, ...atCaptain, ...hp(9) }),
+    ]);
+    await patchEvent(agent, gm, id, rows.at(-1)!.id, { isVoided: true }).expect(200);
+
+    const read = async (account: Account) => (await statsOf(agent, account, id).expect(200)).body as EncounterCombatStats;
+    const line = (stats: EncounterCombatStats) => stats.combatants.map(row =>
+      [row.side, row.name, row.role, row.damageDealt, row.damageTaken, row.healingDone]).sort((a, b) => `${a}`.localeCompare(`${b}`));
+    const gmSeen = await read(gm);
+    expect(line(gmSeen)).toEqual([
+      ["ally", "Hale", "npc", 3, 0, 0],
+      ["enemy", "Captain", "creature", 0, 28, 0],
+      ["enemy", "Chest", "creature", 6, 0, 0],
+      ["enemy", "Hale", "npc", 2, 0, 0],
+      ["enemy", "Lookout", "creature", 4, 5, 0],
+      ["party", "Mira", "pc", 26, 9, 0],
+      ["party", "Orin", "pc", 5, 6, 0],
+      ["party", "Seren", "pc", 0, 0, 5],
+      ["unknown", "Courier", "npc", 0, 1, 0],
+    ]);
+    expect(combatant(gmSeen, "Mira")).toMatchObject({ overkillDamage: 2, hitsLanded: 4, biggestHit: 10, finishingBlows: 1 });
+    expect(combatant(gmSeen, "Orin")).toMatchObject({ hitsLanded: 2, healingReceived: 5 });
+    expect(combatant(gmSeen, "Seren")).toMatchObject({ overhealing: 2, revivesGiven: 1 });
+    expect(gmSeen.events.filter(event => event.isVoided)).toHaveLength(1);
+
+    const seen = await read(player);
+    // The hit on the Lookout drops out. Its own hit stays on Mira, from nobody.
+    expect(line(seen)).toEqual([
+      ["ally", "Hale", "npc", 3, 0, 0],
+      ["enemy", "Captain", "creature", 0, 28, 0],
+      ["enemy", "Chest", null, 6, 0, 0],
+      ["enemy", "Hale", "npc", 2, 0, 0],
+      ["party", "Mira", "pc", 26, 9, 0],
+      ["party", "Orin", "pc", 0, 6, 0],
+      ["party", "Seren", "pc", 0, 0, 5],
+      ["unknown", "Courier", "npc", 0, 1, 0],
+    ]);
+    expect(combatant(seen, "Chest")).toMatchObject({ entityId: null });
+    expect(seen.events).toHaveLength(12);
+    expect(seen.events.some(event => event.isVoided)).toBe(false);
+    expect(seen.events.map(event => event.id).every(eventId => gmSeen.events.some(event => event.id === eventId))).toBe(true);
+    expect(seen.attribution).toMatchObject({ totalDamageEvents: 10, attributedDamageEvents: 8, unattributedDamageEvents: 2 });
+    expect(JSON.stringify(seen)).not.toMatch(/Lookout|Mimic/);
+    expect(seen.events.flatMap(event => [event.sourceInstanceId, event.targetInstanceId])).not.toContain(4);
+
+    // Revealed, it reads as anyone else.
+    await setPhase(id, "ended", 3, board.map(entity => ({ ...entity, hidden: false })));
+    expect(combatant(await read(player), "Lookout")).toMatchObject({ damageDealt: 4, damageTaken: 5 });
+  });
+});
+
 describe("correcting combat events", () => {
   async function setupFight() {
     const context = await setup();

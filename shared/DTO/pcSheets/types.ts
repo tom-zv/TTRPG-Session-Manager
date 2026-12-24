@@ -444,6 +444,12 @@ export interface PcLevelRecord {
    * gave its roll up. Never beside `hp`. A level with neither (an older record, a maximum kept or typed) counts as in it.
    */
   rollOwed?: true;
+  /**
+   * Beside `rollOwed`: a whole maximum typed at the later level `by` counts this level too, so its roll is not asked. The
+   * level holds what its Constitution modifier gained since `modifier`, the own one the total was typed at. When the hit
+   * points of level `by` go, that gain goes and the roll is owed again. A roll owed without it is in no maximum.
+   */
+  covered?: { by: number; modifier: number };
   /** The class spells picked at this level (compendium spell IDs), written by the save that takes the level: `[]` when it picked none. */
   spells: number[];
 }

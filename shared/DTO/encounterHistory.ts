@@ -1,5 +1,6 @@
 import type { DamageRequest } from "shared/domain/encounters/dnd5e/combat/damageRequest.js";
 import type { CombatEventRecord, CombatEventSource } from "./combatStats.js";
+import type { ReactionUse } from "./pcSheets/reactions.js";
 import type { PcAbility } from "./pcSheets/types.js";
 import type { EncounterPhase } from "shared/domain/encounters/coreEncounter.js";
 
@@ -20,7 +21,9 @@ export interface HistoryPreview {
 
 export type HistoryRefusal = {
   ok: false;
-  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder" | "unavailable";
+  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder" | "unavailable"
+    /** What a use took from a sheet has changed since. In a group one such change refuses all of it. Only for those who may read that sheet. */
+    | "resource";
   blockerId?: string;
   /** For a player's list of originals: that action as they may read it, wherever its row is. */
   blocker?: HistorySummary;
@@ -34,6 +37,8 @@ export type OutcomeKind =
   | "life"
   /** `<successes>/<failures>`. */
   | "deathSaves"
+  /** What is left of a pool on a character's sheet, which `subject` names. Only for those who may read that sheet. */
+  | "resource"
   /** Whether it is used, held, active, asked for or owed. True on both sides means that it reads differently.
    * An effect that a turn ended, or that is back with it, is `active` or `ended`. */
   | "reaction" | "concentration" | "effect" | "check" | "damage"
@@ -109,6 +114,8 @@ export interface HistorySummary {
   results: HistoryResult[];
   isEffective: boolean;
   reversal: HistoryPreview["kind"] | null;
+  /** A named reaction of the one affected combatant, with the name it had then. What everyone who sees them may read. */
+  use?: ReactionUse;
 }
 
 export interface HistoryEntry extends HistorySummary {

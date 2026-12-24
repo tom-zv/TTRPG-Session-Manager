@@ -1,5 +1,5 @@
 import { formatSignedNumber } from "src/pages/EncounterManager/components/dnd5e/Shared/dnd5eUtils.js";
-import type { EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDetails, EntitySpellcasting } from "shared/domain/encounters/dnd5e/entity.js";
 import {
   calcPassivePerception,
   getProficiencyBonusForCr,
@@ -26,6 +26,8 @@ export interface EntityDraftModes {
   saves: ProficiencyModes;
   skills: ProficiencyModes;
   passivePerception: PassivePerceptionMode;
+  /** What a character's sheet adds to 10 + Perception (feats, worn items), while the draft is open. Absent: nothing. */
+  passiveBonus?: number;
   /** One per block of `draft.spellcasting`, in the same order. */
   spellcasting: SpellcastingModes[];
 }
@@ -39,11 +41,20 @@ const parseModifier = (value?: string): number | undefined => {
   return Number.isSafeInteger(modifier) ? modifier : undefined;
 };
 
-export const getAutoPassivePerception = (draft: EntityDraft): number => {
+const passiveFromPerception = (draft: EntityDraft): number => {
   const perception = Object.entries(draft.skills ?? {}).find(([key]) => key.trim().toLowerCase() === "perception");
   const bonus = parseModifier(perception?.[1]);
   return bonus === undefined ? calcPassivePerception(draft.abilityScores.wis) : 10 + bonus;
 };
+
+export const getAutoPassivePerception = (draft: EntityDraft, { passiveBonus = 0 }: Pick<EntityDraftModes, "passiveBonus">): number =>
+  passiveFromPerception(draft) + passiveBonus;
+
+export type PassivePerceptionState = NonNullable<DnD5eEntityDetails["passivePerceptionState"]>;
+
+/** A character's modes of passive Perception, as the server says them for the values in `draft`. The number alone cannot. */
+export const passiveModes = (draft: EntityDraft, { typed, automatic }: PassivePerceptionState): Pick<EntityDraftModes, "passivePerception" | "passiveBonus"> =>
+  ({ passivePerception: typed ? "manual" : "auto", passiveBonus: automatic - passiveFromPerception(draft) });
 
 export const inferProficiencyModes = (draft: EntityDraft, field: ProficiencyField): ProficiencyModes => {
   const options = RECORD_OPTIONS[field];
@@ -107,12 +118,14 @@ export const refreshSpellcastingValues = (
   });
 };
 
-export const inferEntityModes = (draft: EntityDraft): EntityDraftModes => ({
+/** `state`: what the server says of a stored character. Without it the number shown says whether it is automatic. */
+export const inferEntityModes = (draft: EntityDraft, state?: PassivePerceptionState): EntityDraftModes => ({
   saves: inferProficiencyModes(draft, "saves"),
   skills: inferProficiencyModes(draft, "skills"),
-  passivePerception: draft.passivePerception == null || draft.passivePerception === getAutoPassivePerception(draft)
+  passivePerception: draft.passivePerception == null || draft.passivePerception === passiveFromPerception(draft)
     ? "auto"
     : "manual",
+  ...(state && passiveModes(draft, state)),
   spellcasting: inferSpellcastingModes(draft),
 });
 

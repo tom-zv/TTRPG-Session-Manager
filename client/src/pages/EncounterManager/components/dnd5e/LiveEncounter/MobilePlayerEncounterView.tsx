@@ -1,4 +1,5 @@
 import { HeaderArt } from "./HeaderArt.js";
+import { boardReaction, LostUseNote } from "./boardReaction.js";
 import { FiActivity, FiBookOpen, FiList } from "react-icons/fi";
 import { PlayerPreferences } from "./PlayerPreferences.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -222,7 +223,7 @@ function CombatSheet({ controller, viewer, place, wasOpen, onEndSlot, onAccessLo
   const binding = useQuickSheetBinding({
     userId: viewer.userId, isGm: false, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId,
     admitted: controller.sheetAdmitted, paused: controller.outOfDate, inGrave: entity.inGrave, owner: controller.sourceCombatants.length > 1 ? nameOf(entity) : undefined,
-    onRetired: controller.noteRetired,
+    onRetired: controller.noteRetired, reaction: boardReaction(controller, entity),
   });
   const close = sheetRoute.close;
   const forget = controller.forgetSheet;
@@ -387,8 +388,9 @@ export function MobilePlayerEncounterView({ controller, effectBoard }: ViewProps
         <BoardHoldNotice />
         <PlayerSaves controller={controller} board={effectBoard} />
         {!controller.connectionLost && lifecycleError && <p role="alert">Connection error: {lifecycleError}</p>}
-        {commandError && <p role="alert">{commandError}</p>}
+        {commandError && <p role="alert" className={styles.retiredNote}>{commandError}</p>}
         {controller.retiredNote && !controller.reconnecting && <p role="status" className={styles.retiredNote}>{controller.retiredNote}</p>}
+        <LostUseNote uses={controller.uses} className={styles.retiredNote} />
         {controller.saves.note && <p role="status" className={styles.retiredNote}>{controller.saves.note}</p>}
         {encounterEnded && <p role="status">This encounter was deleted.</p>}
         {canViewStats && (

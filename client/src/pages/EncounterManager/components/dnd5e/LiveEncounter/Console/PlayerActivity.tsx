@@ -7,7 +7,7 @@ import { useOriginals } from "../../../../api/dnd5e/encounters/query/useHistory.
 import { BoardHoldNotice } from "../../Shared/BoardHold.js";
 import type { LiveEncounterController } from "../useLiveEncounterController.js";
 import { isImmediate } from "./useCorrections.js";
-import { turnOutcome } from "./activityText.js";
+import { refusalText, turnOutcome } from "./activityText.js";
 import { endedSharedTurn, loggedBy, playerDetail, playerOutcome, playerRefusal, playerTitle } from "./playerActivityText.js";
 import { playerLine, usePlayerActivity, type PlayerActivityState } from "./usePlayerActivity.js";
 import styles from "./PlayerActivity.module.css";
@@ -145,7 +145,7 @@ function Row({ entry, userId, correctable, usable, press }: { entry: HistoryEntr
     <div className={styles.text}>
       <b>{title}</b>
       <div className={styles.result}>{!entry.isEffective && <><span className={styles.undone}>Undone</span> · </>}{detail && `${detail} · `}<span className={styles.who}>{loggedBy(entry, userId)}</span></div>
-      {correction && !correction.ok && <div className={styles.reason}>{playerRefusal(correction, userId)}</div>}
+      {correction && !correction.ok && <div className={styles.reason}>{correction.reason === "resource" ? refusalText(correction, undefined) : playerRefusal(correction, userId)}</div>}
     </div>
     {correction?.ok && <button type="button" aria-disabled={!usable} aria-label={[immediate ? verb : `Review ${verb}`, title, detail].filter(Boolean).join(" · ")} {...single(press)}>
       {immediate ? verb : <>Review<FiChevronRight aria-hidden="true" /></>}</button>}

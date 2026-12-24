@@ -8,12 +8,14 @@ import {
 } from "../../../sheetEditor/sheetDraft.js";
 import { loadEntityDraft, type EntityDraft } from "../model/defaults.js";
 import { carryEntryKey } from "../model/entryKeys.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
 import { printedAfterEdit } from "shared/domain/encounters/dnd5e/printedDetails.js";
 import {
   getAutoPassivePerception,
   inferEntityModes,
   inferProficiencyModes,
   inferSpellcastingModes,
+  passiveModes,
   refreshProficiencyValues,
   refreshSpellcastingValues,
   type EntityDraftModes,
@@ -25,7 +27,7 @@ export type EntityDraftSnapshot = SheetDraftSnapshot<EntityDraft, EntityDraftMod
 
 interface EntityDraftInitial {
   target: number | "new";
-  entity: EntityDraft & { imported?: boolean };
+  entity: EntityDraft & Pick<Partial<DnD5eEntityDetails>, "imported" | "passivePerceptionState">;
 }
 
 export interface EntityDraftState extends SheetDraftState<EntityDraft, EntityDraftModes> {
@@ -35,16 +37,26 @@ export interface EntityDraftState extends SheetDraftState<EntityDraft, EntityDra
 // A proficiency editor's commit carries its replacement record and the selected modes together.
 export type EntityDraftAction = SheetDraftAction<EntityDraft, EntityDraftModes>;
 
+/**
+ * The snapshot the server accepted, with the passive Perception it answered: a player may have typed one while the draft
+ * was open, and the sheet's bonuses may have changed.
+ */
+export const acceptedSnapshot = (
+  { draft, modes }: EntityDraftSnapshot, { passivePerception, passivePerceptionState }: Pick<DnD5eEntityDetails, "passivePerception" | "passivePerceptionState">,
+): EntityDraftSnapshot => passivePerceptionState
+  ? { draft: { ...draft, passivePerception }, modes: { ...modes, ...passiveModes(draft, passivePerceptionState) } }
+  : { draft, modes };
+
 export const createEntityDraftState = ({ target, entity }: EntityDraftInitial): EntityDraftState => {
   const draft = loadEntityDraft(entity);
   return {
     target,
-    ...createSheetDraftState({ draft, modes: inferEntityModes(draft) }),
+    ...createSheetDraftState({ draft, modes: inferEntityModes(draft, entity.passivePerceptionState) }),
   };
 };
 
 export const getEntityDraftWrite = ({ draft, modes }: EntityDraftSnapshot): EntityDraft =>
-  modes.passivePerception === "auto" ? { ...draft, passivePerception: getAutoPassivePerception(draft) } : draft;
+  modes.passivePerception === "auto" ? { ...draft, passivePerception: getAutoPassivePerception(draft, modes) } : draft;
 
 const inferEditedRecord = (
   previous: EntityDraftSnapshot,
@@ -98,14 +110,20 @@ const sheetDraftReducer = createSheetDraftReducer(normalizeEntityCommit);
 
 export const entityDraftReducer = (state: EntityDraftState, action: EntityDraftAction): EntityDraftState => {
   switch (action.type) {
-    case "acknowledge":
+    case "acknowledge": {
       // The server accepted this snapshot's stat block (a PUT) while its settings are still unsaved.
       // Later changes compare stats with what is stored now, and settings with their own baseline,
       // so returning to the loaded values (Undo) is still a change to save.
-      return sheetDraftReducer(state, {
+      const { draft: { passivePerception }, modes } = action.snapshot;
+      return sheetDraftReducer({
+        // Nothing is edited while a save runs, so the draft goes on from the passive Perception that was stored.
+        ...state, draft: { ...state.draft, passivePerception },
+        modes: { ...state.modes, passivePerception: modes.passivePerception, passiveBonus: modes.passiveBonus },
+      }, {
         type: "acknowledge",
-        snapshot: { draft: { ...action.snapshot.draft, settings: state.base.draft.settings }, modes: action.snapshot.modes },
+        snapshot: { draft: { ...action.snapshot.draft, settings: state.base.draft.settings }, modes },
       });
+    }
     default:
       return sheetDraftReducer(state, action);
   }

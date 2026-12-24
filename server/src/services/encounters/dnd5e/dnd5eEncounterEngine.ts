@@ -95,6 +95,7 @@ export class DnD5eEncounterEngine extends BaseEncounterEngine<DnD5eEncounterStat
                 recordedBy: { userId: user.id, isGm: Boolean(user.is_gm) },
                 profilesByTemplateId: profiles,
                 damage: executor.reviewedDamage,
+                sheetUse: executor.paidReaction,
             });
             if (combatEvents.length) await this.combatEventStore.insertEvents(combatEvents.map(toEventRow), transaction);
             if (!store) return;

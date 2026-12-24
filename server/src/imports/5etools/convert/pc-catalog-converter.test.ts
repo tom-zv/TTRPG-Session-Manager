@@ -3221,7 +3221,7 @@ describe("Fighter pools, repeated Fighter grants and feature dice (catalog-effec
     const pool = grantedPool(option, owner.id);
     const classes = [{ ...owner, level }];
     if (level < 20) classes.push({ ...(owner === bard ? fighter : bard), level: 1 });
-    const build = { classes, pools: [pool] };
+    const build = { story: {}, classes, pools: [pool] };
     const abilities = { ...scores, cha };
     const max = poolCapacity(pool, pcCapacityContext(build, abilities, []));
     const start = (left: number) => {

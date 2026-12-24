@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { http } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { DnD5eEntityDetails, DnD5eEntitySummary } from "shared/domain/encounters/dnd5e/entity.js";
+import { PASSIVE_PERCEPTION_SAVES } from "shared/domain/encounters/dnd5e/passivePerceptionSaves.testSupport.js";
 import type { CreateEntityRequest, UpdateEntityBody } from "shared/domain/encounters/dnd5e/entityValidation.js";
 import { installLayoutApis, installMatchMedia, setViewportWidth } from "src/test/fakes/matchMedia.js";
 import { apiError, json } from "src/test/msw/handlers.js";
@@ -87,6 +88,8 @@ function serveCatalog(
     rejectPost?: { path: string; message: string }[];
     holdPost?: Promise<void>;
     patchFailures?: number;
+    /** What the server works out itself in each PUT's answer, in order. */
+    putAnswers?: Partial<DnD5eEntityDetails>[];
   } = {},
 ) {
   const store = new Map(initial.map(entity => [entity.templateId, entity]));
@@ -123,7 +126,7 @@ function serveCatalog(
       requests.puts.push({ id, body });
       if (options.rejectPut) return json({ message: "Invalid entity data.", details: options.rejectPut }, 400);
       const stored = store.get(id)!;
-      const entity: DnD5eEntityDetails = { ...stored, ...body.data, templateId: id, locallyEdited: stored.imported } as DnD5eEntityDetails;
+      const entity: DnD5eEntityDetails = { ...stored, ...body.data, templateId: id, locallyEdited: stored.imported, ...options.putAnswers?.[requests.puts.length - 1] } as DnD5eEntityDetails;
       store.set(id, entity);
       return json({ entity });
     }),
@@ -868,6 +871,110 @@ describe("Step 15 corrections", () => {
     await waitFor(() => expect(requests.puts).toHaveLength(1));
     expect(requests.puts[0].body.data).toMatchObject({ name: "Bram Ashby" });
     for (const key of ["hp", "ac", "saves", "skills", "passivePerception"]) expect(requests.puts[0].body.data).not.toHaveProperty(key);
+  });
+
+  describe("passive Perception", () => {
+    const open = async (user: User, patch: Partial<DnD5eEntityDetails>, options?: Parameters<typeof serveCatalog>[1]) => {
+      const bram = template(17, "Bram", { role: "pc", senses: ["darkvision 60 ft."], ...patch });
+      const requests = serveCatalog([bram], options);
+      render(`/compendium?entity=${bram.templateId}&edit=1`);
+      await screen.findByRole("toolbar", { name: "Editing" }, { timeout: 3000 });
+      await user.click(details().getByRole("button", { name: "Edit Name, Bram" }));
+      await user.keyboard("Bram Ashby{Enter}");
+      return requests;
+    };
+    /** Sets the Perception modifier, or removes the skill. */
+    const setPerception = async (user: User, modifier: string | null) => {
+      await user.click(details().getByRole("button", { name: /(Edit|\+) Skills/ }));
+      const skills = within(await screen.findByRole("dialog", { name: /Edit Skills/ }));
+      if (modifier === null) await user.click(skills.getByRole("button", { name: "Remove Perception" }));
+      else {
+        if (!skills.queryByRole("combobox", { name: "Perception mode" })) {
+          await user.selectOptions(skills.getByRole("combobox", { name: "Add skill" }), "Perception");
+        }
+        await user.selectOptions(skills.getByRole("combobox", { name: "Perception mode" }), "Custom");
+        await replaceText(user, skills.getByRole("textbox", { name: "Perception modifier" }), modifier);
+      }
+      await user.click(skills.getByRole("button", { name: "Done" }));
+    };
+    /** Types passive Perception in Senses; "" ticks the automatic box. */
+    const setPassive = async (user: User, text: string) => {
+      await user.click(details().getByRole("button", { name: /Edit Senses/ }));
+      const senses = within(await screen.findByRole("dialog", { name: /Edit Senses/ }));
+      const automatic = senses.getByRole<HTMLInputElement>("checkbox", { name: /Passive Perception from Perception/ });
+      if (automatic.checked !== (text === "")) await user.click(automatic);
+      if (text) await replaceText(user, senses.getByRole("textbox", { name: "Passive Perception" }), text);
+      await user.click(senses.getByRole("button", { name: "Done" }));
+    };
+    const setRole = async (user: User, role: "pc" | "npc") => {
+      await user.click(details().getByRole("button", { name: /^Edit Type/ }));
+      const type = within(await screen.findByRole("dialog", { name: /Edit Type/ }));
+      await user.selectOptions(type.getByRole("combobox", { name: "Role" }), role);
+      await user.click(type.getByRole("button", { name: "Done" }));
+    };
+    const save = async (user: User, requests: Requests, count = 1) => {
+      await waitFor(() => expect(toolbar().getByRole("button", { name: "Save" })).toBeEnabled());
+      await user.click(toolbar().getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(requests.puts).toHaveLength(count));
+      const { data } = requests.puts[count - 1].body;
+      return Object.fromEntries((["skills", "passivePerception"] as const).flatMap(key => data[key] === undefined ? [] : [[key, data[key]]]));
+    };
+
+    const answers = (saved: { shows: number; typed: number | null; automatic: number }): Partial<DnD5eEntityDetails> =>
+      ({ passivePerception: saved.shows, passivePerceptionState: { typed: saved.typed !== null, automatic: saved.automatic } });
+    const senses = (passive: number) => details().findByRole("button", { name: `Edit Senses, darkvision 60 ft., passive Perception ${passive}` });
+
+    // The server takes the same bodies in `pcSheets.int.test.ts`. A character's save closes the editor; the next draft opens
+    // from the answer.
+    test.each(PASSIVE_PERCEPTION_SAVES.map(entry => [entry.name, entry] as const))("a character: %s", async (_, { wis, shown, steps }) => {
+      const user = userEvent.setup();
+      const requests = await open(user, { ...shown, abilityScores: { str: 10, dex: 14, con: 12, int: 10, wis, cha: 10 } }, {
+        putAnswers: steps.map(({ saved }) => answers(saved)),
+      });
+      for (const [index, { edit, reads, body, saved }] of steps.entries()) {
+        if (edit.perception !== undefined) await setPerception(user, edit.perception);
+        if (edit.passive !== undefined) await setPassive(user, edit.passive);
+        expect(await senses(reads)).toBeVisible();
+        expect(await save(user, requests, index + 1)).toEqual(body);
+        await waitFor(() => expect(currentUrl()).toBe("/compendium?entity=17"));
+        await go("/compendium?entity=17&edit=1");
+        await screen.findByRole("toolbar", { name: "Editing" });
+        expect(await senses(saved.shows)).toBeVisible();
+      }
+    });
+
+    test("an editor left open by settings that failed to save goes on from the number the server answered", async () => {
+      const user = userEvent.setup();
+      const requests = await open(user, { skills: { perception: "+3" }, passivePerception: 18, passivePerceptionState: { typed: false, automatic: 18 } }, {
+        patchFailures: 2,
+        putAnswers: [{ passivePerception: 20, passivePerceptionState: { typed: true, automatic: 21 } }, { passivePerception: 21, passivePerceptionState: { typed: false, automatic: 21 } }],
+      });
+      // Only an NPC has settings: the draft is one for a moment.
+      await setRole(user, "npc");
+      await user.click(details().getByRole("checkbox", { name: /death saves/ }));
+      await setRole(user, "pc");
+      await setPerception(user, "+5");
+      expect(await save(user, requests)).toEqual({ skills: { perception: "+5" } });
+      expect(await senses(20)).toBeVisible();
+      await setPassive(user, "");
+      expect(await senses(21)).toBeVisible();
+      expect(await save(user, requests, 2)).toEqual({ passivePerception: null });
+    });
+
+    // 12 is the automatic number while it is typed.
+    test.each([["pc", 12], ["npc", 17]] as const)("typed as the automatic number and Perception raised after: a %s sends %d", async (role, sent) => {
+      const user = userEvent.setup();
+      const requests = await open(user, { role, skills: { perception: "+2" }, passivePerception: 15 });
+      await setPassive(user, "12");
+      await setPerception(user, "+7");
+      expect(await save(user, requests)).toEqual({ skills: { perception: "+7" }, passivePerception: sent });
+    });
+
+    test("an NPC sends the number shown, changed or not", async () => {
+      const user = userEvent.setup();
+      const requests = await open(user, { role: "npc", skills: { perception: "+2" }, passivePerception: 12 });
+      expect(await save(user, requests)).toEqual({ skills: { perception: "+2" }, passivePerception: 12 });
+    });
   });
 
   test("10-R8: a changed maximum HP or Armor Class still goes out for a character, and a creature's save keeps sending its values", async () => {

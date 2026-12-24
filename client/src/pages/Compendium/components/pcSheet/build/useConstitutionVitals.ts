@@ -26,18 +26,18 @@ export interface ReleasedBuild {
   unread: boolean;
 }
 
-/** `build` as submitted, with the `scores` its other parts leave; `sent`: the scores the request itself carries, none for the held ones. */
-export function useReleasedIncreases(sheet: PcSheet, { build, scores, sent = sheet.entity.abilityScores }: { build: PcBuild; scores?: Scores; sent?: Scores }): ReleasedBuild {
+/** `build` as submitted, with the `scores` its other parts leave; `sent`: the scores the request itself carries, left out when it carries none. */
+export function useReleasedIncreases(sheet: PcSheet, { build, scores, sent }: { build: PcBuild; scores?: Scores; sent?: Scores }): ReleasedBuild {
   const catalog = usePcCatalogAdapter();
   const held = sheet.entity.abilityScores;
   // As the server compares them: a feat a moved level gave another id is still the same one.
   const stored = pcWithMovedOutsidePicks(sheet.build, build);
   const ids = pcLostIncreaseIds(stored, build);
   const { options, loading } = (catalog?.useDetails ?? noDetails)(ids);
-  const released = pcReleaseSavedIncreases(stored, { build, entity: { ...sheet.entity, abilityScores: scores ?? sent } }, options,
+  const released = pcReleaseSavedIncreases(stored, { build, entity: { ...sheet.entity, abilityScores: scores ?? sent ?? held } }, options,
     pcScoreDecrease(stored, build, sent, held));
   return {
-    build: released.build, scores: released.entity.abilityScores, counted: pcCountedScore(stored, released.build, "con", held.con, sent.con, options),
+    build: released.build, scores: released.entity.abilityScores, counted: pcCountedScore(stored, released.build, "con", held.con, (sent ?? held).con, options),
     loading, unread: !loading && ids.some(id => !options.has(id)),
   };
 }

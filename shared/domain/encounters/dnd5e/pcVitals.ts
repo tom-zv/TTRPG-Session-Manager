@@ -8,7 +8,7 @@ import { pcItemPicks } from "./pcItemPicks.js";
 import {
   isArmorBase, itemAbilityScore, itemArmorClass, overruleItemArmorClass, pcWornArmor, projectItemEffects, type PcArmorWearer,
 } from "./pcItemEffects.js";
-import { PC_XP_THRESHOLDS, pcTotalLevel } from "./pcLevels.js";
+import { PC_XP_THRESHOLDS, pcOwesRoll, pcTotalLevel } from "./pcLevels.js";
 import { PLAYER_CHARACTER_LIMITS, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
 
 function formula(
@@ -184,8 +184,9 @@ const modifier = (score: number) => Math.floor((score - 10) / 2);
 
 /**
  * How far the hit points of the levels of `after` move when the Constitution score `from` becomes `to`. A level with a
- * recorded die gives at least 1. One `before` already held without a die moves by the whole difference of the modifiers.
- * One that arrives without a die, gives it up to be asked again, or still owes its roll moves nothing.
+ * recorded die gives at least 1. One `before` already held without a die, a roll counted in a typed total included, moves by
+ * the whole difference of the modifiers. One that arrives without a die, gives it up to be asked again, or owes its roll
+ * before or after moves nothing.
  */
 export function pcConstitutionChange(before: PcBuild, after: PcBuild, from: number, to: number): number {
   const [held, next] = [modifier(from), modifier(to)];
@@ -193,7 +194,7 @@ export function pcConstitutionChange(before: PcBuild, after: PcBuild, from: numb
   const dice = (build: PcBuild) => new Map(build.levels?.flatMap(({ level, hp }) => hp ? [[level, hp.value] as const] : []));
   const [was, now] = [dice(before), dice(after)];
   const heldLevels = pcTotalLevel(before);
-  const owed = new Set(before.levels?.flatMap(({ level, rollOwed }) => rollOwed ? [level] : []));
+  const owed = new Set([...before.levels ?? [], ...after.levels ?? []].filter(pcOwesRoll).map(({ level }) => level));
   let moved = 0;
   for (let level = 1; level <= pcTotalLevel(after); level++) {
     const die = now.get(level);
@@ -208,7 +209,7 @@ export const pcItemHitPoints = (build: PcBuild, own: number, withItems: number):
 
 /** The Constitution score `own` becomes with what `rows` do. */
 export const pcConstitutionWithItems = (build: PcBuild, own: number, rows: readonly PcInventoryRow[]): number =>
-  itemAbilityScore(projectItemEffects(rows, pcItemPicks(build, rows)).modifiers, "con", own);
+  itemAbilityScore(projectItemEffects(rows, pcItemPicks(build, rows), build).modifiers, "con", own);
 
 /** Everything the HP credit counts: the accepted owners' bonus and what items add through Constitution. `con` is the own score. */
 export const pcMaximumBonus = (build: PcBuild, con: number, rows: readonly PcInventoryRow[]): number =>
@@ -319,7 +320,7 @@ export function pcArmorFormulas(
     } else if (entry.shield === "forbidden" && shield) {
       reason = "A shield is equipped.";
     }
-    let items = entry.id === build.armor.selectedId && selectedItems ? selectedItems : projectItemEffects(worn, pcItemPicks(build, worn)).modifiers;
+    let items = entry.id === build.armor.selectedId && selectedItems ? selectedItems : projectItemEffects(worn, pcItemPicks(build, worn), build).modifiers;
     if (reason) {
       const total = pcFallbackArmorClass(items, worn, modifiers.dex, wearer) + pcArmorBonus(build, worn, effects);
       return { ...entry, total, eligible: false, reason };

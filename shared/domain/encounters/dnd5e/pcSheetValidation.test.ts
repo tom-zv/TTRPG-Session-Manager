@@ -236,6 +236,15 @@ describe("PC sheet write decoding", () => {
     expect(levels({ rollOwed: true, hp: { method: "max", value: 6 } })).toMatchObject({ ok: false, issues: [{ path: "build.levels.0.rollOwed" }] });
   });
 
+  test("a typed total may count an owed roll only from a level above it", () => {
+    const level = (patch: object) => validatePcBuildSave({ ...save, build: { ...build, levels: [{ level: 1, classId: "wizard", spells: [], ...patch }] } });
+    const covered = { by: 2, modifier: -1 };
+    expect(level({ rollOwed: true, covered })).toMatchObject({ ok: true, value: { build: { levels: [{ rollOwed: true, covered }] } } });
+    expect(level({ covered })).toMatchObject({ ok: false, issues: [{ path: "build.levels.0.covered" }] });
+    expect(level({ level: 3, rollOwed: true, covered })).toMatchObject({ ok: false, issues: [{ path: "build.levels.0.covered" }] });
+    expect(level({ rollOwed: true, covered: { by: 2 } })).toMatchObject({ ok: false });
+  });
+
   test("decodes an origin's stored answers, a feature's choice link and a level's spells; a linked origin or a level record without them is refused", () => {
     const answered = {
       ...build,

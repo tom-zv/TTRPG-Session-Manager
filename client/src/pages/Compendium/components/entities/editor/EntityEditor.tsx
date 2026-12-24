@@ -24,6 +24,7 @@ import { useRecordEditor, type IssueFocusTools, type RecordRejection } from "../
 import { EntitySheet } from "../EntitySheet.js";
 import { MAX_PASSIVE_PERCEPTION } from "./editors/fieldLimits.js";
 import {
+  acceptedSnapshot,
   entityDraftReducer,
   getEntityDraftWrite,
   type EntityDraftAction,
@@ -135,8 +136,8 @@ const reduceEntityDraft = (current: EntityDraftState, action: EntityDraftAction)
     if (problem) return problem;
   }
   if (action.type === "commit" && next.modes.passivePerception === "auto") {
-    const passive = getAutoPassivePerception(next.draft);
-    const changed = current.modes.passivePerception !== "auto" || passive !== getAutoPassivePerception(current.draft);
+    const passive = getAutoPassivePerception(next.draft, next.modes);
+    const changed = current.modes.passivePerception !== "auto" || passive !== getAutoPassivePerception(current.draft, current.modes);
     if (changed && (passive < 0 || passive > MAX_PASSIVE_PERCEPTION)) {
       return `Automatic Passive Perception must be from 0 to ${MAX_PASSIVE_PERCEPTION}. Change the modifier or use a manual value in Senses.`;
     }
@@ -183,6 +184,13 @@ const withoutUnchangedPcValues = (data: Partial<EntityDraft>, state: EntityDraft
   const kept = { ...data };
   for (const key of PC_CALCULATED_FIELDS) {
     if (JSON.stringify(kept[key]) === JSON.stringify(base[key])) delete kept[key];
+  }
+  if (data.role === "pc" && state.base.draft.role === "pc") {
+    // A typed number goes out when it or the mode changed, null when a typed one became automatic. An automatic one stays
+    // out: the sheet follows the scores and skills itself, and a player may have typed one since the draft was opened.
+    const automatic = state.modes.passivePerception === "auto";
+    if (state.modes.passivePerception !== state.base.modes.passivePerception) kept.passivePerception = automatic ? null : data.passivePerception;
+    else if (automatic) delete kept.passivePerception;
   }
   return kept;
 };
@@ -271,7 +279,7 @@ export const EntityEditor = forwardRef<EntityEditorHandle, EntityEditorProps>(fu
           campaignId: viewer.campaignId,
         }));
         acknowledged = { id, signature, entity: saved, renamed };
-        dispatch({ type: "acknowledge", snapshot: { draft: current.draft, modes: current.modes } });
+        dispatch({ type: "acknowledge", snapshot: acceptedSnapshot(current, saved) });
       }
       const settings = changedSettings(current.base.draft.settings ?? undefined, draft.settings ?? undefined);
       if (settings) {

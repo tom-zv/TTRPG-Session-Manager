@@ -246,7 +246,10 @@ describe.skipIf(!existsSync(data))('spell slots into points and back', () => {
     const old = await storedPlay();
     expect(old.play).not.toHaveProperty('createdSlots');
     const { after } = await unchanged();
-    expect([await storedPlay(), after.play]).toEqual([old, old.play]);
+    // When a counter was last spent is the server's own, stored with the play state and never sent.
+    const { spentAt, ...shown } = old.play as PcPlayState & { spentAt?: unknown };
+    expect(spentAt).toEqual({ 'slot:1': 1 });
+    expect([await storedPlay(), after.play]).toEqual([old, shown]);
     await storePlay({ ...old.play, createdSlots: { 'slot:1': 'many', 'slot:3': -2, 'slot:9': 4 } });
     expect([count(await read(), 'slot:1'), count(await read(), 'slot:3'), count(await read(), 'slot:9')]).toEqual(['2/4', '2/2', undefined]);
     await unchanged();

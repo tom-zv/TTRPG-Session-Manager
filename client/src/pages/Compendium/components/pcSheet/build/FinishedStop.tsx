@@ -571,6 +571,12 @@ export function FinishedStop({ changes, stop, status, blocked, onPendingChange, 
       state: "done",
       answer: `d${entry?.hitDie ?? "?"}: ${record.hp.value} (${METHOD_WORDS[record.hp.method]})`,
       workspace: <p className={styles.muted}>Hit points gained at this level, before Constitution.</p>,
+    } : record.covered ? {
+      key: `${key}:hp`,
+      label: "Hit points",
+      state: "done",
+      answer: `In the total typed at level ${record.covered.by}`,
+      workspace: <p className={styles.muted}>The maximum typed at level {record.covered.by} counts this level, so its roll is not asked. Undo that level to enter it.</p>,
     } : {
       key: hpOpen?.key ?? "hp",
       label: "Hit points",

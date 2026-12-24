@@ -21,7 +21,7 @@ import { isPcBuildOriginRef, parsePcOriginRef, pcOriginAt } from "shared/domain/
 import { pcReconcileSpellGrants, pcPicksNowGranted } from "shared/domain/encounters/dnd5e/pcAcquire/grants.js";
 import { pcAcquireEntity as acquireEntity, pcReconcileTraits, pcTraitsThroughLevel } from "shared/domain/encounters/dnd5e/pcAcquire/traits.js";
 import { pcCountedScore, pcReleaseSavedIncreases, pcScoreDecrease, pcTypedScores } from "shared/domain/encounters/dnd5e/pcAcquire/savedIncreases.js";
-import { pcReleaseAbilityAnswers, type PcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
+import { clampScore, pcReleaseAbilityAnswers, type PcScoreDecrease } from "shared/domain/encounters/dnd5e/pcAcquire/scores.js";
 import { detachRemovedClasses, pcWithoutLostArmorFormula } from "shared/domain/encounters/dnd5e/pcAcquire/refresh.js";
 import { answersThroughLevel, pcConstitutionHitPoints, pcSpeciesThroughLevel, pcWithMovedOutsidePicks } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
 import { pcFeatureMasteryThroughLevel } from "shared/domain/encounters/dnd5e/pcMastery.js";
@@ -74,7 +74,7 @@ async function getPcSheet(user: SheetUser, campaignId: number, entityId: number)
 }
 
 /** The sheet as this viewer reads it, on the caller's snapshot; null for a character the viewer may not read. */
-async function readScopedSheet(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<PcSheet | null> {
+export async function readScopedSheet(connection: PoolConnection, entityId: number, viewer: PcSheetViewer): Promise<PcSheet | null> {
   if (!await canRead(connection, entityId, viewer)) return null;
   const entity = await dnd5eModel.readEntity(connection, entityId);
   const inventory = await readInventory(connection, entityId, inventoryViewer(viewer));
@@ -82,6 +82,12 @@ async function readScopedSheet(connection: PoolConnection, entityId: number, vie
   const row = await readPcSheetRow(connection, entityId);
   const currentHp = await readPcCurrentHp(connection, entityId);
   return project(connection, viewer, entity, row, currentHp, inventory, await contextFor(connection, entityId, viewer, row));
+}
+
+/** Casting times from the spell index as this viewer reads it, for a sheet with `untimedSpells`. */
+export async function readCastingTimes(connection: PoolConnection, { isGm, campaignId }: PcSheetViewer) {
+  const scope = { isGm, campaignId };
+  return catalogCastingTimes((await fetchAllSpells(connection, scope)).map(({ spell, tags }) => spellDbToSummary(spell, tags, scope)));
 }
 
 /** The named reactions of each character among `entityIds` whose sheet this viewer may read. The others are left out whole. */
@@ -93,10 +99,7 @@ export async function readNamedReactions(
   for (const entityId of entityIds) {
     const sheet = await readScopedSheet(connection, entityId, viewer);
     if (!sheet) continue;
-    if (!castingTimes && untimedSpells(sheet).length) {
-      const scope = { isGm: viewer.isGm, campaignId: viewer.campaignId };
-      castingTimes = catalogCastingTimes((await fetchAllSpells(connection, scope)).map(({ spell, tags }) => spellDbToSummary(spell, tags, scope)));
-    }
+    if (!castingTimes && untimedSpells(sheet).length) castingTimes = await readCastingTimes(connection, viewer);
     characters.push({ entityId, reactions: namedReactions(sheet, castingTimes) });
   }
   return characters;
@@ -234,6 +237,7 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
     state = { ...state, build: await resolver.slotFeats(await resolver.soleGrants(state.build)) };
     // A free discipline repeated in its progression is the one eligibility refusal; unmet prerequisites save (D4, D5).
     await picks.refuse(resolver, state.build, save.acquire);
+    state = { ...state, build: await resolver.leftOutMarks(previous, state.build) };
     return storeBuild(connection, entityId, viewer, locked, state.build, save.acquire?.length || state.entity !== sent ? { ...patch, ...state.entity } : patch,
       { unprepared: save.unprepared, maximum: save.confirmedMaximum, typedMaximum: save.typedMaximum, constitution },
       async final => {
@@ -245,13 +249,13 @@ async function savePcBuild(user: SheetUser, campaignId: number, entityId: number
   return sheet;
 }
 
-/** `sent` less the points still `owed` for released increases, never below the base score (or the score when lower). */
+/** `sent` less the points still `owed` for released increases (more those of penalties), never below the base score (or the score when lower). */
 function owedLowered(sent: PcAcquireEntity, owed: PcScoreDecrease, base: PcAcquireEntity["abilityScores"] | undefined): PcAcquireEntity {
   if (owed.size === 0) return sent;
   const abilityScores = { ...sent.abilityScores };
   for (const [ability, amount] of owed) {
     const score = abilityScores[ability];
-    abilityScores[ability] = Math.max(Math.min(base?.[ability] ?? 1, score), score - amount);
+    abilityScores[ability] = clampScore(Math.max(Math.min(base?.[ability] ?? 1, score), score - amount));
   }
   return { ...sent, abilityScores };
 }
@@ -555,6 +559,7 @@ async function refreshOrigin(
     state = { ...state, build: await resolver.carriedRanks(build, state.build) };
     state = { ...state, build: await resolver.slotFeats(await resolver.soleGrants(state.build)) };
     await new FreePickTracker(build).refuse(resolver, state.build);
+    state = { ...state, build: await resolver.leftOutMarks(build, state.build, command.originRef) };
     const taken = replaced !== unreplaced ? pcLineageLosses(unreplaced, state) : undefined;
     const saved = await storeBuild(connection, entityId, viewer, locked, state.build, command.keys?.length || state.entity !== original ? state.entity : {},
       { constitution: original.abilityScores.con });
@@ -607,69 +612,84 @@ async function settleMaxHp(
  * One validated command over the locked character, sheet and gear, using the shared planner with
  * trusted per-row item rules (whatever the viewer may see of a link). Gear is stored first, so a
  * rejection at any point leaves every row, counter and revision as it was.
+ *
+ * Runs on the caller's transaction, which must be READ COMMITTED, and signals nothing. `command` can be chosen from the
+ * locked sheet; null changes nothing. The encounter queue calls this after `PcEncounterAuthority.open`, which has locked
+ * every character of the board in order.
  */
+export async function commandOnLockedSheet(
+  connection: PoolConnection, viewer: PcSheetViewer, entityId: number,
+  command: PcSheetCommand | ((sheet: PcSheet) => PcSheetCommand | null | Promise<PcSheetCommand | null>),
+) {
+  const locked = await lockSheet(connection, entityId, viewer, false);
+  const asOf = Date.now();
+  const { items, stack } = typeof command === "function"
+    ? { items: locked.inventory.items, stack: undefined } : withCustomAttunement(locked.inventory.items, command);
+  const input = projectPcSheet({
+    entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
+    inventory: await attachItemRules(connection, items, inventoryViewer(viewer)),
+    revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
+    context: locked.context, asOf,
+  });
+  const chosen = typeof command === "function" ? await command(input) : command;
+  let { entity, row, currentHp } = locked;
+  let inventory: DnD5eIdentifiedInventory | undefined;
+  if (!chosen) return { locked, input, entity, row, currentHp, inventory, changed: false };
+
+  const rulesByItem = await readPcItemRules(connection, items.flatMap(row => row.itemId === undefined ? [] : [row.itemId]));
+  const itemRules = new Map(items.flatMap(row => {
+    const rules = row.itemId === undefined ? undefined : rulesByItem.get(row.itemId);
+    return rules ? [[row.rowId, rules] as const] : [];
+  }));
+  const splitRowId = newInventoryRowId();
+  const outcome = applyPcSheetCommand(input, chosen, { itemRules, splitRowId, asOf, rollDie: sides => randomInt(1, sides + 1) });
+  if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
+
+  const { change } = outcome;
+  if (change.items) {
+    const rows = storedRows(change.items, stack);
+    const splits = "rowId" in chosen && rows.some(row => row.rowId === splitRowId)
+      ? [{ sourceRowId: chosen.rowId, rowId: splitRowId }] : [];
+    const saved = await storeLockedInventory(connection, locked.inventory, rows, inventoryViewer(viewer), { splits });
+    if (saved.status === "full") throw await conflict(connection, locked, viewer, "stock", "The inventory has no space for this change.", "inventory");
+    if (saved.status === "invalidLink") throw await conflict(connection, locked, viewer, "eligibility", "A linked item is unavailable.", "inventory");
+    inventory = saved.inventory;
+    // Attuning or unattuning can change the stat block, and Constitution from an item the maximum HP with its revisions.
+    entity = await dnd5eModel.readEntity(connection, entityId) ?? entity;
+    ({ row, currentHp } = saved.settled ?? { row, currentHp });
+  }
+
+  if (change.play !== undefined || change.currentHp !== undefined) {
+    const carried = change.currentHp !== undefined || carriedChanged(locked.row.play, change.play ?? null);
+    if (carried && row.carryRevision >= PC_LIMITS.revision) {
+      throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
+    }
+    row = {
+      ...row,
+      play: change.play ?? row.play,
+      // One write moves each counter once, also when the inventory write settled the maximum HP.
+      playRevision: outcome.revisions.play,
+      carryRevision: Math.max(row.carryRevision, locked.row.carryRevision + Number(carried)),
+    };
+    await storePcPlay(connection, entityId, change.play ?? null, { play: row.playRevision, carry: row.carryRevision });
+    if (change.currentHp !== undefined) {
+      // Planned against the maximum before the inventory write: full is full of the one it leaves.
+      currentHp = change.currentHp === locked.entity.hp ? entity.hp : Math.min(change.currentHp, entity.hp);
+      await storePcCurrentHp(connection, entityId, currentHp);
+    }
+  }
+  const changed = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
+  return { locked, input, entity, row, currentHp, inventory, changed };
+}
+
 async function runPcSheetCommand(user: SheetUser, campaignId: number, entityId: number, command: PcSheetCommand): Promise<PcSheet> {
   if (command.kind === "refreshOrigin") return refreshOrigin(user, campaignId, entityId, command);
   if (command.kind === "settleMaxHp") return settleMaxHp(user, campaignId, entityId, command);
   const viewer = await viewerFor(user, campaignId);
   const { sheet, changed } = await withTransaction(dnd5ePool, async connection => {
-    const locked = await lockSheet(connection, entityId, viewer, false);
-    const asOf = Date.now();
-    const { items, stack } = withCustomAttunement(locked.inventory.items, command);
-    const input = projectPcSheet({
-      entity: dnd5eEntityDbToDomain(locked.entity), build: locked.row.build, play: locked.row.play, currentHp: locked.currentHp,
-      inventory: await attachItemRules(connection, items, inventoryViewer(viewer)),
-      revisions: { build: locked.row.buildRevision, play: locked.row.playRevision, inventory: locked.inventory.revision },
-      context: locked.context, asOf,
-    });
-    const rulesByItem = await readPcItemRules(connection, items.flatMap(row => row.itemId === undefined ? [] : [row.itemId]));
-    const itemRules = new Map(items.flatMap(row => {
-      const rules = row.itemId === undefined ? undefined : rulesByItem.get(row.itemId);
-      return rules ? [[row.rowId, rules] as const] : [];
-    }));
-    const splitRowId = newInventoryRowId();
-    const outcome = applyPcSheetCommand(input, command, { itemRules, splitRowId, asOf, rollDie: sides => randomInt(1, sides + 1) });
-    if (!outcome.ok) throw await rejected(connection, locked, viewer, outcome.issue);
-
-    const { change } = outcome;
-    let inventory: DnD5eIdentifiedInventory | undefined;
-    let entity = locked.entity;
-    let { row, currentHp } = locked;
-    if (change.items) {
-      const rows = storedRows(change.items, stack);
-      const splits = "rowId" in command && rows.some(row => row.rowId === splitRowId)
-        ? [{ sourceRowId: command.rowId, rowId: splitRowId }] : [];
-      const saved = await storeLockedInventory(connection, locked.inventory, rows, inventoryViewer(viewer), { splits });
-      if (saved.status === "full") throw await conflict(connection, locked, viewer, "stock", "The inventory has no space for this change.", "inventory");
-      if (saved.status === "invalidLink") throw await conflict(connection, locked, viewer, "eligibility", "A linked item is unavailable.", "inventory");
-      inventory = saved.inventory;
-      // Attuning or unattuning can change the stat block, and Constitution from an item the maximum HP with its revisions.
-      entity = await dnd5eModel.readEntity(connection, entityId) ?? entity;
-      ({ row, currentHp } = saved.settled ?? { row, currentHp });
-    }
-
-    if (change.play !== undefined || change.currentHp !== undefined) {
-      const carried = change.currentHp !== undefined || carriedChanged(locked.row.play, change.play ?? null);
-      if (carried && row.carryRevision >= PC_LIMITS.revision) {
-        throw await conflict(connection, locked, viewer, "resource", "The revision limit has been reached.", "play");
-      }
-      row = {
-        ...row,
-        play: change.play ?? row.play,
-        // One write moves each counter once, also when the inventory write settled the maximum HP.
-        playRevision: outcome.revisions.play,
-        carryRevision: Math.max(row.carryRevision, locked.row.carryRevision + Number(carried)),
-      };
-      await storePcPlay(connection, entityId, change.play ?? null, { play: row.playRevision, carry: row.carryRevision });
-      if (change.currentHp !== undefined) {
-        // Planned against the maximum before the inventory write: full is full of the one it leaves.
-        currentHp = change.currentHp === locked.entity.hp ? entity.hp : Math.min(change.currentHp, entity.hp);
-        await storePcCurrentHp(connection, entityId, currentHp);
-      }
-    }
-    inventory ??= await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
-    const anyChange = change.items !== undefined || change.play !== undefined || change.currentHp !== undefined;
-    return { sheet: await project(connection, viewer, entity, row, currentHp, inventory, locked.context), changed: anyChange };
+    const { locked, entity, row, currentHp, inventory, changed } = await commandOnLockedSheet(connection, viewer, entityId, command);
+    const shown = inventory ?? await projectInventory(connection, locked.inventory.items, locked.inventory.revision, inventoryViewer(viewer));
+    return { sheet: await project(connection, viewer, entity, row, currentHp, shown, locked.context), changed };
   }, "READ COMMITTED");
   if (changed) notifyPcSheetChanged(entityId);
   return sheet;

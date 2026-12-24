@@ -1,5 +1,5 @@
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail, PcCatalogProficiency, PcCatalogValue } from "shared/DTO/pcCatalog/types.js";
-import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeature, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
+import type { PcAbility, PcAcquireLine, PcAcquirePlan, PcBuild, PcBuildPatch, PcClassId, PcFeatureChoiceSelection, PcSkill } from "shared/DTO/pcSheets/types.js";
 import { isPcBookChoice, pcBookChoiceOwns, type PcGrantSpell, pcSpellKey, pcSpellMarks } from "../pcSpellGrants.js";
 import { ABILITY_KEYS } from "../playerCharacter.js";
 import { isPcMasteryChoice } from "../pcMastery.js";
@@ -13,7 +13,7 @@ import {
   abilityOf, backgroundCustomOf, CLASS_KINDS, isPcOriginKind, isStartingClass, ownerFeature, owningClass, type PcAcquireContext, pcAcquireOwner,
   pcFitsFamily, pcGrantClassId, pcHeldCopy, pcOriginAt, pcPickDetail, pcPickIsFeature, type PcTrainingOwner, pcTrainingOwners, same, selectionsOf, storedAnswers,
 } from "./origins.js";
-import { PC_AWARD_MARK, pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark, pcPriorTraining } from "./marks.js";
+import { pcCappedPoints, pcClaimedTraining, pcLineOwnership, pcTrainingMark, pcPriorTraining } from "./marks.js";
 import { keptSubstitute, pcAcquireChoices, pcExpertiseSkills, skillOf, substituteOpen, substitutePrimary, typedAnswers, pcUpgradeAnswers, type PcUpgradeAnswer } from "./choices.js";
 import { castingAbility, castsWithClass, groupAbility, hasRules, ownSource, pcClassSpellSources, pcGivenCopy, pcSubstitutePackages, spellGroup, spellLine, type SpellOffer, spellOffered, pcSlotFeatSpells } from "./casting.js";
 import { pcReplacesClassFeature } from "./classReplacements.js";
@@ -26,6 +26,7 @@ import { PC_SPECIES_SPELLS, pcParentGrants, pcResourceGrant, speciesReplaced } f
 import { pcIgnoredIncreases } from "./originPackage.js";
 import { pcAbilityAward, pcFittingPoints, pcWastingPlacements } from "./scores.js";
 import { detachedElsewhere, isPoolOf, pcManualClassPool } from "./pools.js";
+import { pcCopyOwner } from "./sharedFeats.js";
 
 // ─── Acquiring catalog options ────────────────────────────────────────────────
 // A character keeps a snapshot of what it acquires. resolveAcquirePlan lists what one option adds to
@@ -98,9 +99,6 @@ export function pcTrainingClaims(
   return { identities, certain, incomplete, upgraded: pcUpgradeAnswers(build, options) };
 }
 
-/** The source that gave a held copy: the owner of the choice it answers, or the one whose printed grant it is. */
-const copyOwner = ({ from, source }: PcFeature) => from?.ref ?? source.applied?.find(mark => mark.startsWith(PC_AWARD_MARK))?.slice(PC_AWARD_MARK.length);
-
 /**
  * What an option adds to a build, in the order it is applied. A line the build already satisfies is
  * marked `alreadyPresent`, so levelling up is the same call with the next class level.
@@ -139,12 +137,12 @@ export function resolveAcquirePlan(option: PcCatalogOptionDetail, context: PcAcq
   // once, so the Human's Tough is the Farmer's too.
   const ownFeats = option.kind === "species" || option.kind === "background";
   const countOf = (target: { id: number; name: string; kind: PcCatalogKind; repeatable?: boolean }) => ownFeats && target.kind === "feat" && pcMayRepeat(target)
-    ? build.features.filter(feature => feature.source.catalogId === target.id && (copyOwner(feature) ?? owner) === owner).length
+    ? build.features.filter(feature => feature.source.catalogId === target.id && (pcCopyOwner(feature) ?? owner) === owner).length
     : heldCount(target.id, pcGrantClassId(option.kind, target.kind, grantClass));
   /** The other origin's printed copy of a feat that cannot repeat: it stands in for this one's pick of it. */
   const printedByOther = (target: { id: number; kind: PcCatalogKind; once?: boolean }) => ownFeats && target.kind === "feat" && target.once === true
     && build.features.some(feature => {
-      const giver = feature.source.catalogId === target.id && !feature.from ? copyOwner(feature) : undefined;
+      const giver = feature.source.catalogId === target.id && !feature.from ? pcCopyOwner(feature) : undefined;
       return giver !== undefined && giver !== owner && (giver === "species" || giver === "background");
     });
   const seen = new Map<number, number>();

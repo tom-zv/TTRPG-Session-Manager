@@ -657,6 +657,32 @@
   cursor: pointer;
 }
 
+/* The mark stands beside "Reaction" without making its line higher than the others. */
+.timingHeading:has(.reactionMark) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.reactionMark {
+  display: inline-flex;
+  margin-block: -12px;
+  letter-spacing: 0;
+}
+
+/* The board's colours for the same mark. */
+.reactionMark [data-reaction] {
+  color: #a6c8f0;
+}
+
+.reactionMark [data-reaction="spent"] {
+  color: #adbcd2;
+}
+
+.reactionMark ~ .moreReactions {
+  margin-inline-start: auto;
+}
+
 /* An encounter reader's look at every named reaction, beside the group's title (study 05-pc-inspector, .moreR). */
 .timingHeading:has(.moreReactions) {
   display: flex;
@@ -1807,7 +1833,8 @@
   background-color: #88bfff12;
 }
 
-.gmHost .actionSide > button {
+.gmHost .actionSide > button,
+.gmHost .actionSide [data-use] {
   min-width: 3.25rem;
   min-height: 28px;
   padding: 0 11px;
@@ -1820,7 +1847,8 @@
 }
 
 /* Doubled hover outranks the reader-wide tint: the study fills Cast. */
-.gmHost .actionSide > button:enabled:hover:hover:hover {
+.gmHost .actionSide > button:enabled:hover:hover:hover,
+.gmHost .actionSide [data-use]:enabled:hover:hover:hover {
   background: #304e70;
   color: #c7e2ff;
 }
@@ -2116,7 +2144,8 @@
   margin-left: auto;
 }
 
-:global([data-player-reader]) .compact .actionSide > button {
+:global([data-player-reader]) .compact .actionSide > button,
+:global([data-player-reader]) .compact .actionSide [data-use] {
   min-width: 52px;
   min-height: var(--control-h-lg);
   padding: 6px 9px;
@@ -2126,7 +2155,8 @@
   font-weight: var(--fw-semibold);
 }
 
-:global([data-player-reader]) .compact .actionSide > button:disabled {
+:global([data-player-reader]) .compact .actionSide > button:disabled,
+:global([data-player-reader]) .compact .actionSide [data-use]:disabled {
   color: #8695aa;
   opacity: 1;
 }

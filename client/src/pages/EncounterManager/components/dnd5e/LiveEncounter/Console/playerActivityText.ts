@@ -1,5 +1,6 @@
 import { TURN_ADVANCED, type HistoryEntry, type HistoryOutcome, type HistoryRefusal, type HistorySummary } from "shared/DTO/encounterHistory.js";
-import { hpResults, isAdvance, outcomeLine, resultText, turnOutcome } from "./activityText.js";
+import { reactionUseCost } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
+import { hpResults, isAdvance, outcomeLine, resultText, turnOutcome, reactionTitle } from "./activityText.js";
 
 const listed = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
@@ -12,6 +13,7 @@ export function endedSharedTurn({ isEffective, correction }: Pick<HistoryEntry, 
 /** What a player did, or saw happen, from the words and names they may read. */
 export function playerTitle(entry: HistorySummary & Partial<Pick<HistoryEntry, "correction">>): string {
   const { summary, affected } = entry;
+  if (entry.use) return reactionTitle(entry) ?? summary;
   const [first] = summary.split(", ");
   const who = affected.length > 2 ? `${affected.length} targets` : listed(affected.map(({ name }) => name));
   if (first.startsWith(TURN_ADVANCED)) return endedSharedTurn(entry) ? "Ended shared turn" : "Ended the turn";
@@ -31,6 +33,7 @@ function turnWords(outcome: HistoryOutcome) {
 
 /** What came of it. While it can be corrected the reversal knows the values on both sides. */
 export function playerDetail(entry: HistoryEntry): string {
+  if (entry.use) return reactionUseCost(entry.use);
   const results = hpResults(entry), rest = entry.summary.split(", ").slice(results.length || isAdvance(entry) ? 1 : entry.summary.length);
   const outcomes = entry.correction?.ok ? entry.correction.outcomes ?? [] : [];
   // An Undo leads back to what was before, so the action itself reads the other way round.

@@ -29,6 +29,7 @@ import {
   PC_INITIATIVE_TARGETS, PC_PASSIVE_PERCEPTION_TARGETS, pcHeldBonus, pcNumberBonus, pcSaveTargets, pcSkillTargets,
   type PcHeldBonus, type PcNumberBonus,
 } from "./pcRollBonuses.js";
+import { pcWornRows } from "./pcTypedArmor.js";
 import { isPcUnarmedRule, pcUnarmedAttacks, type PcUnarmedRule } from "./pcUnarmedRules.js";
 import { hasPcPactRule, isPcWeaponRule, type PcWeaponRule } from "./pcWeaponRules.js";
 import { ABILITY_KEYS, DEFAULT_PLAYER_CHARACTER, PLAYER_CHARACTER_SIZES } from "./playerCharacter.js";
@@ -106,9 +107,14 @@ export function pcPoolSpent(spent: PcPlayState["spent"], id: PcPoolId): number {
   return Object.hasOwn(spent, id) ? spent[id] ?? 0 : 0;
 }
 
+/** The stored count of a pool, read from its key before a link (`legacyId`) while its own holds none. */
+export function pcPoolStored(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "legacyId">): number {
+  return pool.legacyId !== undefined && !Object.hasOwn(spent, pool.id) ? pcPoolSpent(spent, pool.legacyId) : pcPoolSpent(spent, pool.id);
+}
+
 /** Spent uses as the sheet counts them: a scaled pool whose maximum shrank is fully spent, not overspent. */
 export function pcPoolUsed(spent: PcPlayState["spent"], pool: Pick<PcPoolView, "id" | "capacity" | "scaling" | "legacyId">): number {
-  const count = pool.legacyId !== undefined && !Object.hasOwn(spent, pool.id) ? pcPoolSpent(spent, pool.legacyId) : pcPoolSpent(spent, pool.id);
+  const count = pcPoolStored(spent, pool);
   // A free cast a later option raised loses that maximum with the option.
   return pool.scaling || pool.id.startsWith(PC_SPELL_POOL) ? Math.min(count, pool.capacity) : count;
 }
@@ -339,7 +345,7 @@ function deriveAttacks(
 }
 
 type LegacyEntity = Pick<DnD5eEntityDetails, "skills" | "saves" | "passivePerception" | "abilityScores" | "ac">
-  & Partial<Pick<DnD5eEntityDetails, "size" | "speeds" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
+  & Partial<Pick<DnD5eEntityDetails, "alignment" | "size" | "speeds" | "resistances" | "immunities" | "vulnerabilities" | "conditionImmunities">>;
 
 function splitLegacyTotals(legacy: Record<string, string> | undefined, keys: readonly string[]) {
   const standard: Record<string, string> = {};
@@ -366,7 +372,8 @@ export function calculatePcSheet(
   entity: LegacyEntity, build: PcBuild, play: PcPlayState, items: readonly PcInventoryRow[] = [],
 ): PcCalculatedSheet {
   const picks = pcItemPicks(build, items);
-  const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items, picks);
+  const { modifiers: itemModifiers, spells: itemSpells } = projectItemEffects(items, picks,
+    { classes: build.classes, story: { alignment: build.story.alignment ?? entity.alignment } });
   const context = pcCapacityContext(build, entity.abilityScores, itemModifiers);
   const { characterLevel: level, derivedProficiency, proficiency, scores, modifiers } = context;
   const checkBonuses = itemBonuses(itemModifiers, "abilityChecks");
@@ -419,17 +426,19 @@ export function calculatePcSheet(
   if (manual !== undefined) overruleItemArmorClass(itemModifiers);
   const wearer = pcArmorWearer(build, items, effects);
   const ownShield = selectedArmor?.shieldBonus ?? 0;
+  // Everything that asks what is worn reads these rows: a printed armor typed as the selected option counts like its item.
+  const wornRows = pcWornRows(build, items);
   // An ineligible formula already reports the fallback, including the same item and catalog bonuses.
   const armorClass = manual ?? selectedFormula?.total ?? (selectedArmor
-    ? itemArmorClass(itemModifiers, items, { base: selectedArmor.total - ownShield, shield: ownShield }, modifiers.dex, wearer)
-    : pcFallbackArmorClass(itemModifiers, items, modifiers.dex, wearer)) + pcArmorBonus(build, items, effects);
-  const worn = pcWornArmor(items);
+    ? itemArmorClass(itemModifiers, wornRows, { base: selectedArmor.total - ownShield, shield: ownShield }, modifiers.dex, wearer)
+    : pcFallbackArmorClass(itemModifiers, items, modifiers.dex, wearer)) + pcArmorBonus(build, wornRows, effects);
+  const worn = pcWornArmor(wornRows);
   const unarmedAttacks = effects.unarmedRules ? pcUnarmedAttacks(effects.unarmedRules, {
     rows: items, weaponRules: effects.weaponRules ?? new Set(), abilities: modifiers, armor: worn.armor.size > 0, shield: worn.shield || ownShield > 0,
     simpleWeapons: build.training.weapons.length === 0 || build.training.weapons.some(entry => /\bsimple\b/i.test(entry)),
     dedicated: pcDedicatedRow(build, items, effects.weaponRules ?? new Set())?.rowId,
   }) : [];
-  const suggested = suggestedAttacks(items, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
+  const suggested = suggestedAttacks(wornRows, itemModifiers, modifiers, build, effects.weaponRules, ownShield > 0, effects.unarmedRules);
   const cantripMultiplier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1;
   const itemCasting = {
     attack: itemBonusTotal(itemBonuses(itemModifiers, "spellAttack")) + (effects.attackBonus ?? 0), dc: itemBonusTotal(itemBonuses(itemModifiers, "spellDc")),
@@ -471,7 +480,7 @@ export function calculatePcSheet(
     size: pcDerivedSize(build, level, effects) ?? entity.size ?? DEFAULT_PLAYER_CHARACTER.size,
     ac: { total: armorClass, unarmored, manual, options, formulas, selectedId },
     attacks: deriveAttacks([
-      ...withMarkedWeapons(build, items, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks),
+      ...withMarkedWeapons(build, wornRows, itemModifiers, modifiers, effects.weaponRules, ownShield > 0, effects.unarmedRules, picks),
       ...unarmedAttacks, ...pcItemPickAttacks(picks, modifiers, effects.weaponRules?.has("magicIntelligence") ?? false),
     ], modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus),
     suggestedAttacks: deriveAttacks(suggested.map(attack => withInfusedWeapon(attack, picks, modifiers, effects.weaponRules)), modifiers, proficiency, spells, cantripMultiplier, effects.attackBonus)
@@ -482,7 +491,7 @@ export function calculatePcSheet(
     ...weaponMarkViews(build, items, effects.weaponRules),
     itemModifiers,
     itemSpells: itemSpellSources(itemSpells, { attack: itemCast + itemCasting.attack, dc: 8 + itemCast + itemCasting.dc }),
-    speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, items, itemModifiers, ownShield > 0),
+    speeds: pcSpeeds(build, entity.speeds ?? {}, effects, scores.str, wornRows, itemModifiers, ownShield > 0),
     defenses: itemDefenses(itemModifiers, entity),
     cantripMultiplier, spells, spellPreparation, effectiveCasterLevel,
     pools: poolViews,
@@ -651,8 +660,8 @@ const STEADY_DWARF_BOOKS: readonly (string | undefined)[] = ["PHB", "PSK", undef
  * such trait. Matched as a whole name, so a homebrew name that only holds the word does not count.
  */
 const isSteadyDuergar = (name: string, book: string | undefined) => /^duergar$/i.test(name.trim()) && (book === undefined || book === "MTF");
-/** A lineage typed on a build that records no species: only the printed dwarves' own names. */
-const TYPED_DWARF_LINEAGE = /^(?:(?:hill|mountain) )?dwarf$|^duergar$/i;
+/** A lineage typed on a build that records no species: only the printed dwarves' own names, with the gold, shield and gray dwarves of PHB p20. */
+const TYPED_DWARF_LINEAGE = /^(?:(?:hill|mountain|gold|shield|gr[ae]y) )?dwarf$|^duergar$/i;
 /** "Your speed isn't reduced if you are … wearing heavy armor" (DMG p156, XDMG p240). */
 const STEADY_BOOTS = "Boots of Striding and Springing";
 

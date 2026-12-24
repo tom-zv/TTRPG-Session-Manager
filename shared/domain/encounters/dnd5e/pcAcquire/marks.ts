@@ -98,10 +98,31 @@ export function pcAsideOf(mark: string): { key: string; id: number } | undefined
 }
 
 /** Marks only the server writes: a save keeps the stored ones and refuses new ones (`BuildResolver.origin`). */
+const PC_LEFT_OUT_MARK = "unavailable.";
+
+/**
+ * A link of the option that the save or Update left out because its target was not available to the character's campaign:
+ * `unavailable.<level>.<target>`, level 0 for a grant without one, or `unavailable.spell.<line>` for a granted spell, by
+ * the line its spell mark would carry. The sheet offers Update once the target is available to a viewer who has reached
+ * the level. The server writes these and no response carries them: a hidden target is not named.
+ */
+export const pcLeftOutMark = (level: number | undefined, targetId: number): string => `${PC_LEFT_OUT_MARK}${level ?? 0}.${targetId}`;
+const PC_LEFT_OUT_SPELL = `${PC_LEFT_OUT_MARK}spell.`;
+export const pcLeftOutSpellMark = (line: string): string => `${PC_LEFT_OUT_SPELL}${line}`;
+export const isPcLeftOut = (mark: string) => mark.startsWith(PC_LEFT_OUT_MARK);
+export const pcLeftOutSpellOf = (mark: string): string | undefined => mark.startsWith(PC_LEFT_OUT_SPELL) ? mark.slice(PC_LEFT_OUT_SPELL.length) : undefined;
+
+export function pcLeftOutOf(mark: string): { level: number; id: number } | undefined {
+  if (!isPcLeftOut(mark) || pcLeftOutSpellOf(mark) !== undefined) return undefined;
+  const [level, id] = mark.slice(PC_LEFT_OUT_MARK.length).split(".").map(Number);
+  return { level, id };
+}
+
 export const isPcOwnershipMark = (mark: string) => mark.startsWith(PC_PRIOR_MARK) || mark.startsWith(PC_GRANT_MARK) || mark.startsWith(PC_CLAIM_MARK)
   || mark.startsWith(PC_AWARD_MARK) || mark.startsWith(PC_SHARE_MARK) || mark.startsWith(PC_OWN_MARK) || mark.startsWith(CONSUMES) || mark.startsWith(UNLINKED) || mark.startsWith(PC_SUBCLASS_MARK)
   || mark.startsWith(PC_REPLACED_MARK) || mark.startsWith(PC_CAPPED_MARK) || mark.startsWith(TRAIT_MARK) || mark.startsWith(PC_ATTUNEMENT_MARK) || mark.startsWith(PC_RANK_MARK)
-  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK) || mark.startsWith(PC_RESTING_MARK);
+  || mark.startsWith(PC_EFFECT_MARK) || mark.startsWith(PC_SPELL_MARK) || mark.startsWith(PC_ASIDE_MARK) || mark.startsWith(PC_MASTERY_MARK) || mark.startsWith(PC_RESTING_MARK)
+  || mark.startsWith(PC_LEFT_OUT_MARK);
 
 /** The mark a fixed grant the option gave itself leaves on its owner: `grant.<grantId>=<identity>` (`grant.save-wis=save:wis`). */
 export const pcGrantMark = (grant: PcCatalogProficiency & { grantId: string }): string => `${PC_GRANT_MARK}${grant.grantId}=${pcFixedIdentity(grant)}`;

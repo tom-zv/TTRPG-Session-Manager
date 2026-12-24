@@ -435,7 +435,7 @@ function DriftReview({ id, drift, catalog, onHold, onClose }: {
             </li>
           ))}
         </ul>
-      ) : !lineage.takes && !lineage.unknown && !untaught && <p className={styles.muted}>Only details the sheet does not show changed.</p>}
+      ) : !lineage.takes && !lineage.unknown && !untaught && !extra.length && <p className={styles.muted}>Only details the sheet does not show changed.</p>}
       {lineage.takes && <p>The lineage replaces benefits of the species. Update takes those the character still has and lists them.</p>}
       {lineage.unknown && <p>A lineage can replace benefits of the species. If this update takes any, it lists them.</p>}
       {untaught && <p>The Compendium no longer gives some of this training. Update takes what nothing else gives, and lists it.</p>}

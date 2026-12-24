@@ -228,6 +228,15 @@ test("All and Mine are lists of their own, and an own action is found on a later
   expect(game.asked.map(query => query.get("mine"))).toEqual(["0", "0", "1"]);
 });
 
+test("a teammate reads who used a reaction, what it took and an exception, and never what is left", async () => {
+  const seren = { affected: [{ instanceId: 4, name: "Seren" }], actorUserId: 2, correction: null };
+  await opened([
+    own("b", 5, "Used Stand, Fight · Focus × 1 · Override", { review: false, outcomes: [] }, { ...seren, use: { name: "Stand, Fight", spell: false, costs: [{ kind: "pool", label: "Focus", amount: 1 }], override: true } }),
+    own("a", 4, "Cast Shield · 1 level 1 slot", { review: false, outcomes: [] }, { ...seren, use: { name: "Shield", spell: true, costs: [{ kind: "slot", label: "level 1 slot", amount: 1 }] } }),
+  ]);
+  expect(dialog()).toHaveTextContent(/Seren used Stand, Fight · Override.*Focus × 1 · Reaction stayed used.*Seren cast Shield.*1 level 1 slot · Reaction used/);
+});
+
 test("rows say who logged them, and only a blocker the player can read is named", async () => {
   const blocker = { ...hit, operationId: "later", summary: "Healing 3", source: "gm" as const, actorUserId: 9 };
   await opened([{ ...hit, correction: { ok: false, reason: "dependency", blockerId: "later", blocker } },

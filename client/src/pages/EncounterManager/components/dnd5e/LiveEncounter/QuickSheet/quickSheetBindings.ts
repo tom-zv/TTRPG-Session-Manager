@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PcSheet, PcSheetCommand, PcSheetCommandKind } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEntity } from "shared/domain/encounters/dnd5e/entity.js";
-import type { PcCommandOutcome, PcSheetAdapter } from "src/pages/Compendium/components/pcSheet/adapter.js";
+import type { BoardReaction } from "../boardReaction.js";
+import type { PcCommandOutcome, PcReactionDesk, PcSheetAdapter } from "src/pages/Compendium/components/pcSheet/adapter.js";
 import type { PcQuickVitals } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
 import { refreshMyCharacters, refreshPcSheet, usePcSheet } from "src/pages/Compendium/api/query/usePcSheet.js";
 import { PC_SHEET_KEYS } from "src/pages/Compendium/api/query/pcSheetKeys.js";
@@ -124,7 +125,7 @@ export type QuickSheetBinding = {
  * `live-vitals` is skipped while the sheet's live authority is this board, whose own stream already
  * drives the quick header.
  */
-export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, instanceId, boardEncounterId, admitted, paused = false, inGrave = false, owner, onRetired }: {
+export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, instanceId, boardEncounterId, admitted, paused = false, inGrave = false, owner, onRetired, reaction }: {
   userId: number;
   /** The board copy this render opens: work started here is bound to it, never to the copy shown later. */
   instanceId: number;
@@ -148,6 +149,8 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   owner?: string;
   /** Where a canceled, unsent choice is explained. */
   onRetired?: (note: string) => void;
+  /** The board's part of named reactions, of the copy that is open now. */
+  reaction?: BoardReaction;
 }): QuickSheetBinding {
   const client = useQueryClient();
   const viewer = useMemo<ItemViewer & { campaignId: number }>(() => ({ userId, isGm, campaignId }), [userId, isGm, campaignId]);
@@ -285,6 +288,36 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
   let adapter: PcSheetAdapter | undefined;
   if (data) {
     const allowed = (kind: PcSheetCommandKind) => QUICK_SHEET_COMMANDS.includes(kind) && !(inGrave && GRAVE_BLOCKED.includes(kind));
+    // Fixed when this adapter was built, as the board version the user saw is.
+    const pressedOn = connection;
+    const stale = () => paused || pauseRef.current.paused || pauseRef.current.generation !== generation;
+    /** Waits for the sheet's own refreshes, a refresh can start another one behind it. Answers why nothing may leave now. */
+    const held = async (kind: PcSheetCommandKind) => {
+      if (stale()) return refuse(instanceId, kind, pressedOn, stale) ?? PAUSED;
+      while (refreshes.current.size > 0) await Promise.all(refreshes.current);
+      await idle(client, key);
+      // The watch may have dropped or been lost while waiting: the panel is paused, so don't send.
+      return refuse(instanceId, kind, pressedOn, stale);
+    };
+    const { authority } = data.context;
+    const bound = authority.kind === "live" && authority.encounterId === boardEncounterId && authority.instanceId === instanceId;
+    let reactions: PcReactionDesk | undefined;
+    if (reaction) {
+      const { send, ...desk } = reaction;
+      const use: PcReactionDesk["use"] = async (label, request) => {
+        const refusal = await held("cast");
+        if (refusal) return refusal;
+        const answer = await send(label, request);
+        // Applied or not, the sheet on screen may be an older one by now. A read that fails leaves it, and says so itself.
+        const read = await refresh().then(() => true, () => false);
+        const now = latest() ?? data;
+        if (answer.kind === "refused") return { kind: "conflict", sheet: now, reason: answer.message, code: "eligibility" };
+        if (answer.kind === "unanswered") return read ? { kind: "unanswered", sheet: now }
+          : { kind: "failed", message: "No answer came, and the sheet could not be read again.", retryable: true };
+        return { kind: "ok", sheet: now };
+      };
+      reactions = { ...desk, ...(bound && !reaction.barred && { use }) };
+    }
     const commands = current.ready && admitted && !paused ? data.context.capabilities.commands.filter(allowed) : [];
     adapter = {
       sheet: data,
@@ -293,24 +326,15 @@ export function useQuickSheetBinding({ userId, isGm, campaignId, templateId, ins
       inGrave: inGrave || undefined,
       owner,
       retired: onRetired,
+      reactions,
       run: async (command: PcSheetCommand): Promise<PcCommandOutcome> => {
-        // The instance this request was made for, fixed when this adapter was built.
-        const forInstance = instanceId;
-        const pressedOn = connection;
-        const stale = () => paused || pauseRef.current.paused || pauseRef.current.generation !== generation;
         if (!allowed(command.kind)) {
           return { kind: "failed", message: "Use the full sheet for this change.", retryable: false };
         }
-        // Pressed on a board already out of date: refused before any wait.
-        if (stale()) return refuse(forInstance, command.kind, pressedOn, stale) ?? PAUSED;
-        // Sent once, after any refresh in flight (a refresh can start another one behind it).
-        while (refreshes.current.size > 0) await Promise.all(refreshes.current);
-        await idle(client, key);
-        // The watch may have dropped or been lost while waiting: the panel is paused, so don't send.
-        const refusal = refuse(forInstance, command.kind, pressedOn, stale);
+        const refusal = await held(command.kind);
         if (refusal) return refusal;
         // Read again after the sheet's own refreshes, right before the request leaves.
-        return runSheet(command, () => refuse(forInstance, command.kind, pressedOn, stale));
+        return runSheet(command, () => refuse(instanceId, command.kind, pressedOn, stale));
       },
       saveBuild: async () => ({ kind: "failed", message: "Edit the character in the full sheet.", retryable: false }),
       latest,

@@ -744,7 +744,7 @@ test("Basics and defenses save as stat-block fields, and only the edited ones ar
 test("a maximum typed in Details counts every level, so none owes its roll; another edit keeps the mark", async () => {
   const user = userEvent.setup();
   const levels = nerisVoss.build.classes.flatMap(entry => Array.from({ length: entry.level }, () => entry.id))
-    .map((classId, index) => ({ level: index + 1, classId, spells: [], rollOwed: true as const }));
+    .map((classId, index) => ({ level: index + 1, classId, spells: [], rollOwed: true as const, ...(index === 0 ? { covered: { by: 6, modifier: 2 } } : {}) }));
   const owing = reprojectSheet(nerisVoss, { build: { ...nerisVoss.build, levels } });
   const path = `/api/dnd5e/entities/${owing.entity.templateId}/pc-sheet`;
   const saves: PcBuildSave[] = [];

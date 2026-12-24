@@ -220,6 +220,9 @@ const DND5E_EVENT_AUTH_RULES = {
   setInitiative: runsTarget,
   setDeathSaves: setsHpValues,
   setReactionUsed: marksReaction,
+  useReaction: marksReaction,
+  // Never requested: the validator turns it away. A player's Undo checks what they did against the board before it.
+  namedReaction: marksReaction,
 } satisfies DnD5eEventAuthRuleMap;
 
 export function authorizeDnD5eEvent(context: DnD5eAuthContext, event: DnD5eEncounterEvent): void {

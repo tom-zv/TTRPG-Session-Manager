@@ -28,6 +28,40 @@ export function heldOriginLanguages(build: PcBuild, rules: LanguageRules): strin
   return firstOrigin && rules === "2024" && !languages.some(name => name.trim().toLowerCase() === COMMON.toLowerCase()) ? [COMMON, ...languages] : languages;
 }
 
+/** Languages edited at the stop: what this view added and removed, and the saved list it started from. */
+export type LanguagesEdit = { added: string[]; removed: string[]; from: string[] };
+
+const without = (list: readonly string[], other: readonly string[]) => {
+  const names = new Set(other.map(name => name.trim().toLowerCase()));
+  return list.filter(name => !names.has(name.trim().toLowerCase()));
+};
+
+/**
+ * `shown` changed to `next` by the player, over the saved list `saved`. What `next` holds beyond the saved list is
+ * chosen here, also the Common the 2024 rules showed as held: a background picked later must not take it away.
+ */
+export function editLanguages(edit: LanguagesEdit | undefined, shown: readonly string[], next: readonly string[], saved: string[]): LanguagesEdit {
+  const settled = without(saved, edit?.added ?? []);
+  // A name put in and taken out again here is no removal: another view may add it.
+  const taken = without(shown, next).filter(name => without([name], saved).length === 0);
+  return { added: without(next, settled), removed: [...without(edit?.removed ?? [], next), ...taken], from: edit?.from ?? saved };
+}
+
+/**
+ * What the stop shows for an edit once the saved list is `saved`: the saved one with what this view added and removed.
+ * `moved` words what another save added or removed since the edit began.
+ */
+export function mergeLanguages(edit: LanguagesEdit | undefined, held: string[], saved: readonly string[]): { languages: string[]; moved: string[] } {
+  if (!edit) return { languages: held, moved: [] };
+  return {
+    languages: [...without(held, edit.removed), ...without(edit.added, held)],
+    moved: [
+      ...without(without(saved, edit.from), edit.added).map(name => `${name} added`),
+      ...without(without(edit.from, saved), edit.removed).map(name => `${name} removed`),
+    ],
+  };
+}
+
 /**
  * Scores are answered once chosen in full at Origin by the rule the stop's row uses (N5): stored point buy with points
  * unspent stays open, and counted, after it is saved (P5c-R3). A character with class levels from before origin scores

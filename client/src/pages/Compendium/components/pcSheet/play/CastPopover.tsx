@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { PcCastingPayment, PcSheet, PcSpellId, PcSpellSourceId, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { previewPcSheetCommand } from "shared/domain/encounters/dnd5e/pcResources.js";
 import { modalContainer } from "src/components/Popover/modalContainer.js";
 import { Popover } from "src/components/Popover/Popover.js";
@@ -10,7 +11,8 @@ import { CommandNote } from "../CommandNote.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { useCommand } from "../useCommand.js";
 import { formatModifier } from "./AbilitiesAndSkills.js";
-import { SpellActionName } from "./SpellActionPreview.js";
+import { ignoreHeldEnter, ReactionException, ReviewAgain, useNamedReaction, useReactionMoved, useSendReaction } from "./ReactionUse.js";
+import { SpellActionName, useCastingTimePending } from "./SpellActionPreview.js";
 import styles from "./CastPopover.module.css";
 
 export type PcCastChoice = {
@@ -94,6 +96,8 @@ type CastPopoverProps = {
   anchor: HTMLElement;
   sourceId: PcSpellSourceId;
   spellId: PcSpellId;
+  /** The Play row it was pressed on. Without one, the spell's own. */
+  entryKey?: string;
   onClose: () => void;
 };
 
@@ -102,11 +106,26 @@ type CastPopoverProps = {
  * The spell's name opens its full rules. The granting source's attack and DC stay the same whichever
  * pool pays (design §4).
  */
-export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverProps) {
-  const { sheet, context, inGrave, owner, retired: tellRetired } = usePcSheetAdapter();
+export function CastPopover({ anchor, sourceId, spellId, entryKey, onClose }: CastPopoverProps) {
+  const { sheet, context, inGrave, owner, reactions, retired: tellRetired } = usePcSheetAdapter();
   const command = useCommand();
+  // A reaction of a running fight is paid, marked and recorded by the board. Any other cast stays the sheet's.
+  const reaction = useNamedReaction((entry, from) => {
+    const own = entrySpell(from, entry);
+    return own?.sourceId === sourceId && own.id === spellId && (entryKey === undefined || entry.key === entryKey);
+  });
+  const desk = reaction && reactions?.use ? reactions : undefined;
+  const sendReaction = useSendReaction(command);
+  const [sent, setSent] = useState(false);
+  const { moved, review } = useReactionMoved(sent);
+  const soleChoice = () => {
+    const choices = pcCastChoices(sheet, sourceId, spellId);
+    return choices.length === 1 ? choices[0].payment : undefined;
+  };
+  // What an exception is reviewed for: the only payment there was, or the chosen one. Never another in its place.
+  const [excepted, setExcepted] = useState<PcCastingPayment | undefined>(soleChoice);
   // A chooser opened before burial, a drop or lost permission is retired, not left to pay.
-  const retired = inGrave || !canRun(context, "cast");
+  const retired = inGrave || !canRun(context, "cast") || !!reaction && !!reactions?.barred;
   const popoverId = useId();
   const useLabelId = useId();
   const [anchorRef] = useState<RefObject<HTMLElement>>(() => ({ current: anchor }));
@@ -115,11 +134,14 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    listRef.current?.querySelector("button")?.focus({ preventScroll: true });
     return () => {
       mounted.current = false;
     };
   }, []);
+  // On opening, and whenever the list comes back in place of a review.
+  useEffect(() => {
+    listRef.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [excepted, moved]);
 
   // An accepted send is not a canceled one: only a chooser that had not sent anything says so.
   const sending = useRef(false);
@@ -132,6 +154,7 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
     onClose();
   }, [retired, onClose, tellRetired]);
   const spell = sheet.calculated.spells.find(entry => entry.sourceId === sourceId && entry.id === spellId);
+  const timing = useCastingTimePending(spell) && !!reactions?.use;
   if (!spell || retired) return null;
   const source = sheet.build.spellSources.find(entry => entry.id === sourceId);
   const options = pcCastChoices(sheet, sourceId, spellId);
@@ -143,7 +166,32 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
     spell.attack !== undefined ? `Attack ${formatModifier(spell.attack)}` : undefined,
   ].filter(Boolean).join(" · ");
 
+  const finish = () => {
+    if (!mounted.current) return;
+    onClose();
+    anchor.focus();
+  };
+  // Spent already: one way to pay is reviewed at once, several are chosen from first.
+  const held = excepted && options.find(({ payment }) => paymentKey(payment) === paymentKey(excepted));
+  if (excepted && !held) setExcepted(undefined);
+  const asked = desk?.spent ? held : undefined;
+  const poolOf = ({ payment }: PcCastChoice) => "poolId" in payment ? sheet.calculated.pools.find(entry => entry.id === payment.poolId) : undefined;
+  const react = async (choice: PcCastChoice, override: boolean) => {
+    if (!reaction || !desk || command.locked || desk.locked) return;
+    setSent(true);
+    if (await sendReaction({ entry: reaction, payment: choice.payment, pool: poolOf(choice), override }) === "done") finish();
+    else setSent(false);
+  };
+  const priceOf = (choice: PcCastChoice) => {
+    const amount = choice.payment.kind === "resource" && spell.binding?.kind === "resource" ? spell.binding.amount : 1;
+    // A grant cast with a Pact Magic slot takes one of its own uses too.
+    const grant = spell.binding?.kind === "pactSlot" ? sheet.calculated.pools.find(({ id }) => id === castPoolId(spell)) : undefined;
+    return [poolOf(choice), grant].flatMap(pool => pool && !pool.unlimited ? { label: pool.label, from: pool.current, to: pool.current - amount } : []);
+  };
+
   const cast = async (choice: PcCastChoice) => {
+    if (timing) return;
+    if (desk) return desk.spent ? setExcepted(choice.payment) : react(choice, false);
     const { payment } = choice;
     const outcome = await command.submit(
       { kind: "cast", sourceId, spellId, payment, expected: { build: sheet.revisions.build, play: sheet.revisions.play } },
@@ -155,9 +203,7 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
         },
       },
     );
-    if (outcome?.kind !== "ok" || !mounted.current) return;
-    onClose();
-    anchor.focus();
+    if (outcome?.kind === "ok") finish();
   };
 
   return (
@@ -181,7 +227,13 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
           {owner && <p>Charges {owner}.</p>}
           {details?.materialCost && <p>Material cost: {details.materialCost}</p>}
         </header>
-        {options.length > 0 ? (
+        {timing && <p role="status" className={styles.empty}>Checking this spell’s casting time…</p>}
+        {desk && moved ? <ReviewAgain spent={desk.spent} name={desk.name} onReview={() => { setExcepted(soleChoice()); review(); }} />
+          : desk && asked ? <ReactionException name={desk.name} costs={priceOf(asked)} spell locked={command.locked || desk.locked}
+            onCancel={finish} onConfirm={() => void react(asked, true)} />
+          : options.length > 0 ? (
+          <>
+          {desk && <p className={desk.spent ? styles.costAlert : styles.willSpend}>{desk.spent ? "Reaction already spent. Choose a payment to review an exception." : `Also spends ${desk.name}’s reaction.`}</p>}
           <div ref={listRef} role="group" aria-labelledby={useLabelId} className={styles.choices}>
             <span id={useLabelId} className={styles.useLabel}>{options.some(option => "poolId" in option.payment) ? "Use" : "Cast"}</span>
             {options.map(option => (
@@ -189,11 +241,9 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
                 key={paymentKey(option.payment)}
                 type="button"
                 className={styles.choice}
-                aria-disabled={command.locked || undefined}
+                aria-disabled={command.locked || timing || desk?.locked || undefined}
                 // Enter held down on Cast must not go on to spend a slot.
-                onKeyDown={event => {
-                  if (event.repeat && event.key === "Enter") event.preventDefault();
-                }}
+                onKeyDown={ignoreHeldEnter}
                 onClick={() => void cast(option)}
               >
                 <span>{choiceLabel(option)}</span>{" "}
@@ -201,6 +251,7 @@ export function CastPopover({ anchor, sourceId, spellId, onClose }: CastPopoverP
               </button>
             ))}
           </div>
+          </>
         ) : !command.pending && <p className={styles.empty}>{spell.binding ? castUnavailable(sheet, spell) : "No eligible slot or free use remains for this spell."}</p>}
         <CommandNote command={command} />
       </div>

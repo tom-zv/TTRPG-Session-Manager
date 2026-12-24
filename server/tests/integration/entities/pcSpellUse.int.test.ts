@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { PcSheet, PcSpellId, PcSpellSourceId } from 'shared/DTO/pcSheets/types.js';
 import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
+import { asToken } from '../../support/http.js';
 import { ID } from '../../support/pcAcquireSetup.js';
 import { pinnedData, pinnedWorld, picks } from '../../support/pinnedPcCatalog.js';
 
@@ -28,7 +29,13 @@ async function world(earlier = false) {
     // The row as an import before the list gave it.
     metadata: { resources: [{ key: 'wish-magic', label: 'Wish Magic', capacity: { kind: 'fixed', amount: 1 }, recovery: [{ on: 'long', kind: 'all' }] }] },
   } } : undefined);
-  for (const name of sorcererActionSpells()) await made.createSpell(name, name === 'Witch Bolt', 1, RITUALS.includes(name), 'XPHB', ['Sorcerer']);
+  let witchBolt = 0;
+  for (const name of sorcererActionSpells()) {
+    const id = await made.createSpell(name, name === 'Witch Bolt', 1, RITUALS.includes(name), 'XPHB', ['Sorcerer']);
+    if (name === 'Witch Bolt') witchBolt = id;
+  }
+  /** Shows the hidden spell to the campaign's players. */
+  const show = () => asToken(made.http.put(`/api/dnd5e/spells/${witchBolt}/visibility?campaignId=${made.campaign.id}`), made.gm.token).send({ scope: 'campaign', hidden: false }).expect(200);
   const option = () => made.option('feat', 'Genie Magic');
   const take = async () => {
     const sheet = await made.read();
@@ -43,7 +50,7 @@ async function world(earlier = false) {
     const { sourceId, id, freeUsePoolId } = spell(sheet, name);
     return made.command({ kind: 'cast', sourceId, spellId: id, payment: { kind, poolId: freeUsePoolId! }, expected: { build: sheet.revisions.build, play: sheet.revisions.play } });
   };
-  return { ...made, take, option, names, spell, pool, cast };
+  return { ...made, take, option, names, spell, pool, cast, show };
 }
 
 describe.skipIf(!existsSync(pinnedData))('Genie Magic lists its spells', () => {
@@ -81,6 +88,24 @@ describe.skipIf(!existsSync(pinnedData))('Genie Magic lists its spells', () => {
     const { after } = await made.unchanged();
     expect(made.names(after)).not.toContain('Sleep');
     expect(made.names(after)).toHaveLength(16);
+  });
+
+  test('a hidden spell left out of the list is offered by Update once shown, to the player and the GM', async () => {
+    const made = await world();
+    await made.take();
+    const state = async (token: string) => {
+      const sheet = await made.read(token);
+      return sheet.catalogStates?.[`feature:${sheet.build.features.find(entry => entry.name === 'Genie Magic')!.id}`];
+    };
+    for (const token of [made.owner.token, made.gm.token]) expect(await state(token)).toBe('current');
+    await made.show();
+    for (const token of [made.owner.token, made.gm.token]) expect(await state(token)).toBe('changed');
+    const sheet = await made.read();
+    const feature = sheet.build.features.find(entry => entry.name === 'Genie Magic')!;
+    const { keys } = made.asks(sheet, await made.option(), feature.choices, feature.id);
+    await made.command({ kind: 'refreshOrigin', originRef: `feature:${feature.id}`, keys, expected: { build: sheet.revisions.build } }).expect(200);
+    expect(made.names(await made.read())).toEqual(EXPECTED);
+    expect(await state(made.owner.token)).toBe('current');
   });
 
   test('hidden after it was taken, the player\'s sheet still offers the use the server accepts, and names nothing hidden (C6c-8-R3)', async () => {

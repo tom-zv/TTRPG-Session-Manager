@@ -10,7 +10,8 @@ import {
   lockCoreEntity, lockPcSheetRow, lockTemplateRole, readBoundCharacterIds, readLiveBoardCandidates, readPcSheetRow, readTemplateVitals, samePcJson, storePcBinding, storePcBuildRevision, storePcPlay, type PcSheetRow,
 } from "src/api/pcSheets/pcSheetModel.js";
 import type { SqlExecutor } from "src/db.js";
-import type { PcCondition, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
+import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
+import type { PcCondition, PcPoolId, PcInventoryRow, PcPlayState, PcSheetAuthority } from "shared/DTO/pcSheets/types.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
 import type { DnD5eEntityDetails, DnD5eEntityState } from "shared/domain/encounters/dnd5e/entity.js";
 import { openingPartyPcs } from "shared/domain/encounters/dnd5e/events/modules/global.js";
@@ -18,7 +19,7 @@ import type { DnD5eEncounterEvent, OpeningHp } from "shared/domain/encounters/dn
 import type { OpeningHpReview, OpeningVitals } from "shared/domain/encounters/dnd5e/openingHp.js";
 import type { PcSheetChange } from "src/api/pcSheets/pcSheetChanges.js";
 import type { ActionRun, PcAuthorityFact } from "./history/actionRecord.js";
-import { hasPcConditionExpired, initialPcPlayState, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { hasPcConditionExpired, initialPcPlayState, pcPoolSpent, PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
 
 interface LivePc {
   campaignId: number;
@@ -184,7 +185,42 @@ export interface PcEncounterChanges {
 
 export class PcEncounterAuthority {
   private readonly now = Date.now();
+  /** Characters whose sheet this request wrote on its own, beside the locked rows here. */
+  private readonly written = new Set<number>();
   private readonly transitions: Omit<PcAuthorityFact, "bindingGeneration">[] = [];
+
+  /** Whether the character's sheet is bound to exactly this combatant. Another copy has no part in its resources. */
+  isBound(entityId: number, instanceId: number): boolean {
+    const binding = this.pcs.get(entityId)?.row.binding;
+    return binding?.encounterId === this.boardId && binding.instanceId === instanceId;
+  }
+
+  /** Signal this sheet with the commit. The write went through `storePcPlay`: a new play revision on a locked row here
+   * would be taken for a changed binding. */
+  sheetWritten(entityId: number): void {
+    this.written.add(entityId);
+  }
+
+  /** The stored count of a pool on the locked sheet, null for a character without a sheet here. */
+  poolStand(entityId: number, poolId: PcPoolId): PoolStand | null {
+    const row = this.pcs.get(entityId)?.row;
+    return row ? { spent: pcPoolSpent(row.play?.spent ?? {}, poolId), at: row.spentAt[poolId] ?? null } : null;
+  }
+
+  /** Put recorded counts back with the change they came from, as one new play revision. The caller has checked each pool. */
+  async restorePools(db: SqlExecutor, entityId: number, stands: ReadonlyMap<PcPoolId, PoolStand>): Promise<void> {
+    const row = this.pcs.get(entityId)?.row;
+    if (!row) throw new Error("Missing locked character");
+    const play = row.play ?? initialPcPlayState();
+    const spent = { ...play.spent };
+    for (const [poolId, stand] of stands) {
+      if (stand.spent > 0) spent[poolId] = stand.spent;
+      else delete spent[poolId];
+    }
+    await storePcPlay(db, entityId, { ...play, spent }, { play: advance(row.playRevision), carry: row.carryRevision },
+      new Map([...stands].map(([poolId, { at }]) => [poolId, at])));
+    this.sheetWritten(entityId);
+  }
 
   /** Claim at Start, on addition or on first deployment. Parking never releases the binding.
    * Reset rotates the run even when it retains the same instance. Sheet edits do neither. */
@@ -489,6 +525,10 @@ export class PcEncounterAuthority {
       }
       if (bindingChanged) {
         await storePcBinding(db, entityId, row.binding, row.playRevision, { initialized: true });
+        sheetChanges.push({ entityId, reason: "sheet" });
+        continue;
+      }
+      if (this.written.has(entityId)) {
         sheetChanges.push({ entityId, reason: "sheet" });
         continue;
       }

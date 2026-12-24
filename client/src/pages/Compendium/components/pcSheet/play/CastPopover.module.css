@@ -94,8 +94,98 @@
   font-size: var(--fs-sm);
 }
 
+/* What a reaction adds to a payment (study 05-pc-inspector): a quiet line while it is ready, a warning once it is spent. */
+.willSpend,
+.costAlert,
+.exceptionCost {
+  margin: 0;
+  padding: 0 var(--spacing-xs);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.willSpend {
+  color: #b1d3ff;
+}
+
+.costAlert {
+  padding: 8px 10px;
+  border-left: 3px solid #eac37b;
+  border-radius: 3px;
+  background: #3a3228;
+  color: #ffe2ad;
+}
+
+.exceptionCost {
+  padding-block: var(--spacing-sm) 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.overrideActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.exception {
+  min-height: var(--control-h-sm);
+  padding: 4px 12px;
+  border: 1px solid #b58c4e;
+  border-radius: var(--radius-sm);
+  background: #5c4528;
+  color: #ffebc8;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+
+.exception:hover {
+  filter: brightness(1.15);
+}
+
+.exception:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.exception[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.useHost {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px var(--spacing-sm);
+}
+
+.useInline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.inlineChoice {
+  flex: 1 0 100%;
+  max-width: 24rem;
+}
+
+.none {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
 @media (pointer: coarse) {
   .choice,
+  .exception,
+  .overrideActions button,
+  .useInline > button,
   .convert,
   .title button {
     min-height: var(--control-h-lg);

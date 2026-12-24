@@ -24,9 +24,11 @@ import {
   type FoundAction,
   type MarkerProblem,
 } from "shared/domain/notes/actionScanner.js";
+import { passageHash } from "shared/domain/notes/linkTarget.js";
 import { prepareObsidianMarkdown, resolveVaultImage, type PreparedAction } from "shared/domain/notes/obsidian.js";
 import { Button } from "src/components/Button/Button.js";
 import type { RenderedNote } from "../../services/cueTargets.js";
+import { NOTE_LINK_STATE } from "../../services/workspaceState.js";
 import { ActionControl } from "./ActionControl.js";
 import { AuthImage } from "./AuthImage.js";
 import { Callout } from "./Callout.js";
@@ -111,8 +113,8 @@ function encodePath(path: string): string {
 }
 
 const assetUrl = (path: string) => ASSET_PREFIX + "path=" + encodePath(path);
-// The heading is dropped: scrolling to a heading is out of scope for now.
-const noteUrl = (path: string) => NOTE_PREFIX + encodePath(path);
+const noteUrl = (path: string, fragment?: string) =>
+  NOTE_PREFIX + encodePath(path) + (fragment ? passageHash(fragment) : "");
 
 type HastChild = NonNullable<ExtraProps["node"]>["children"][number];
 
@@ -331,7 +333,14 @@ export const NoteMarkdown: FC<NoteMarkdownProps> = ({ path, content, notePaths, 
         }
         const { start, end } = node?.position ?? {};
         const span = start && end && `${start.offset}-${end.offset}`;
-        if (href.startsWith(NOTE_PREFIX)) return <Link className={styles.noteLink} to={href} data-span={span}>{children}</Link>;
+        // Following a passage link again is a new jump, so it does not replace the entry it matches.
+        if (href.startsWith(NOTE_PREFIX)) {
+          return (
+            <Link className={styles.noteLink} to={href} state={NOTE_LINK_STATE} replace={href.includes("#") ? false : undefined} data-span={span}>
+              {children}
+            </Link>
+          );
+        }
         return (
           <a className={styles.externalLink} href={href} data-span={span} target="_blank" rel="noopener noreferrer">
             {children}

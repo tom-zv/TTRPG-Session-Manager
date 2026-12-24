@@ -24,6 +24,8 @@ interface Comparison {
   history: readonly ActionRecord[];
   viewer: { userId: number | undefined; isGm: boolean };
   profiles: ReadonlyMap<number, IdentityProfile & { controllerUserIds?: number[] }>;
+  /** What is left of the pools a paid use took from, now and after. */
+  pools?: readonly { instanceId: number; label: string; before: number; after: number }[];
   /** The name this viewer knows a combatant by. */
   nameOf: (member: DnD5eEntityState) => string;
 }
@@ -84,7 +86,7 @@ const restorable = (board: RestoredState) => ({
  * For the GM, no outcomes means that nothing changes. A change without a line of its own is told as one that has no name.
  * A player gets no such line. Whatever changes on someone in sight without being told to them only asks for a review.
  */
-export function compareReversal({ before, after, targets, history, viewer, profiles, nameOf }: Comparison): Consequences {
+export function compareReversal({ before, after, targets, history, viewer, profiles, pools = [], nameOf }: Comparison): Consequences {
   const outcomes: HistoryOutcome[] = [];
   const old = new Map(before.entityStates.map(member => [member.instanceId, member]));
   const next = new Map(after.entityStates.map(member => [member.instanceId, member]));
@@ -247,6 +249,16 @@ export function compareReversal({ before, after, targets, history, viewer, profi
     outcomes.push(...compareReminders(before, after));
     outcomes.push(...compareSettings(before, after));
   }
+  for (const { appliedEvents } of targets) {
+    for (const event of appliedEvents) {
+      if (event.type !== "namedReaction") continue;
+      const id = event.values.targetId;
+      const [was, is] = [old.get(id)?.reactionUsed, next.get(id)?.reactionUsed];
+      // An exception left the mark as it was, and says so instead of nothing.
+      if (was !== undefined && was === is && targets.length === 1) add("reaction", id, was, is);
+    }
+  }
+  for (const { instanceId, label, before: was, after: is } of pools) add("resource", instanceId, was, is, label);
   outcomes.push(...compareTurn(rosterState(before), rosterState(after), outcomes, id => inSight(id) ? name(id) : null, viewer.isGm).map(row =>
     row.kind === "turn" && viewer.isGm ? { ...row, ...(turnName(before) && { subject: turnName(before) }), ...(turnName(after) && { turn: turnName(after) }),
       before: withCount(row.before, before), after: withCount(row.after, after) } : row));

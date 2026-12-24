@@ -1,5 +1,6 @@
 import type { CombatEventRecord } from "shared/DTO/combatStats.js";
-import { TURN_ADVANCED, type HistoryEntry, type HistoryOutcome, type HistoryRefusal, type HistorySummary } from "shared/DTO/encounterHistory.js";
+import { TURN_ADVANCED, type HistoryEntry, type HistoryOutcome, type HistoryPreview, type HistoryRefusal, type HistorySummary } from "shared/DTO/encounterHistory.js";
+import { reactionUseCost } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
 import type { Reopened } from "../../../../hooks/useCombatTargets.js";
 import type { ReopenedInput } from "../../Shared/reopenDraft.js";
@@ -53,8 +54,14 @@ const kindOf = (results: HpResult[]) => {
   return kinds.size === 1 ? [...kinds][0] : undefined;
 };
 
+/** "Seren cast Shield · Override", for a row that is one named reaction. */
+export const reactionTitle = ({ use, affected: [who] }: HistorySummary) =>
+  use && who && `${who.name} ${use.spell ? "cast" : "used"} ${use.name}${use.override ? " · Override" : ""}`;
+
 /** What an action was, in the words of the study: who did what to whom. Anything else keeps its summary. */
 export function entryTitle(entry: HistorySummary): string {
+  const used = reactionTitle(entry);
+  if (used) return used;
   const results = hpResults(entry), kind = kindOf(results);
   if (!kind || entry.reversal) return describeEntry({ ...entry, isEffective: true });
   if (results.length > 1) return `${KINDS[kind]} · ${results.length} targets`;
@@ -83,6 +90,7 @@ export function entryDetail(entry: HistoryEntry): string {
   const rest = kindOf(results) ? entry.summary.split(", ").slice(1) : [];
   const excluded = events.filter(event => event.isVoided).length;
   return [
+    entry.use && reactionUseCost(entry.use),
     results.length > 1 ? results.map(({ name }) => name).join(", ") : results.length === 1 && resultText(results[0]),
     ...rest,
     entry.offTurn && (title.startsWith(entry.offTurn) ? "Off turn" : `By ${entry.offTurn}, off turn`),
@@ -94,8 +102,9 @@ export function entryDetail(entry: HistoryEntry): string {
 }
 
 /** The number at the end of a row, and its colour. */
-export function entryAmount(entry: HistorySummary): { kind: "damage" | "heal" | "effect" | "other"; text?: string } {
+export function entryAmount(entry: HistorySummary): { kind: "damage" | "heal" | "effect" | "reaction" | "other"; text?: string } {
   const results = hpResults(entry), kind = kindOf(results);
+  if (entry.use) return { kind: "reaction" };
   if (entry.reversal) return { kind: "other" };
   if (!kind) return { kind: /effect|condition/i.test(entry.summary) ? "effect" : "other" };
   if (results.length > 1) {
@@ -143,7 +152,8 @@ export function outcomeLine({ kind, name, subject, source, turn, effect, save, b
     case "initiative": return { label: `${name} · Initiative`, value: plain("Not entered") };
     case "life": return { label: name, value: words(LIFE) };
     case "deathSaves": return { label: `${name} · Death saves`, value: change(saves(before), saves(after)) };
-    case "reaction": return { label: `${name} · Reaction`, value: words({ true: "Used", false: "Ready" }) };
+    case "reaction": return { label: `${name} · Reaction`, value: before === after ? `Stays ${after ? "used" : "ready"}` : words({ true: "Used", false: "Ready" }) };
+    case "resource": return { label: about, value: `${String(before)} → ${String(after)} remaining` };
     case "concentration": return { label: `${name} · Concentration`, value: state("Restored", "Ends") };
     case "effect": return { label: about, value: typeof before === "string" ? words({ active: "Active", ended: "Ended" }) : state("Restored", "Removed") };
     case "turnCheck": {
@@ -171,14 +181,17 @@ export function outcomeLine({ kind, name, subject, source, turn, effect, save, b
   }
 }
 
-/** Why a correction is not possible, about the action that stands in its way when that one was read. */
-export function refusalText(refusal: HistoryRefusal, blocker: HistorySummary | undefined): string {
+/** Why a correction is not possible, about the action that stands in its way when that one was read.
+ * A rewind or Redo can hold several uses, so it does not say that the counter is that of the action at hand. */
+export function refusalText(refusal: HistoryRefusal, blocker: HistorySummary | undefined, kind: HistoryPreview["kind"] = "undo"): string {
   switch (refusal.reason) {
     case "dependency": return !blocker ? "Another action has to be corrected first."
       : blocker.isEffective ? `${entryTitle(blocker)} came later and depends on this. Undo it first.` : `${entryTitle(blocker)} comes before this. Restore it first.`;
     case "handoff": return "Cannot cross a character sheet handoff.";
     case "boundary": return "This change cannot be reversed.";
     case "reminder": return "A reminder’s time has passed since. Set it again in Schedule, or press Next Turn.";
+    case "resource": return kind === "rewind" ? "A resource used here has changed since. Nothing was rewound."
+      : kind === "redo" ? "A resource used here has changed since. Adjust it on Play." : "This resource changed since. Adjust it on Play.";
     case "stale": case "mismatch": return "The board changed since. Look at the latest activity.";
     default: return "Correction unavailable.";
   }

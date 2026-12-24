@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { Consequences, HistoryAction, HistoryEntry, HistoryPreview } from "shared/DTO/encounterHistory.js";
+import type { Consequences, HistoryAction, HistoryEntry, HistoryPreview, RewindPreview } from "shared/DTO/encounterHistory.js";
 import { possessive } from "shared/domain/encounters/dnd5e/combat/rosterSharing.js";
-import { getAction } from "../../../../api/dnd5e/encounters/historyApi.js";
+import { getAction, getGroupPreview } from "../../../../api/dnd5e/encounters/historyApi.js";
 import { useHistoryAction, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
 import { useBoardHeld } from "../../Shared/BoardHold.js";
 import type { Reopened } from "../../../../hooks/useCombatTargets.js";
@@ -159,8 +159,13 @@ export function useCorrections({ scope, version, writable, busy, confirm, unansw
     // What stands in the way of undoing the first action alone says nothing about a rewind, which takes the later ones along,
     // nor about a group that this action has left since.
     const alone = sent.preview.kind === "rewind" || sent.preview.targets.length > 1 && fate !== "none";
-    const correction = alone ? undefined : read.entry.correction;
-    say({ status: "refused", why: correction && !correction.ok ? refusalText(correction, rows?.find(row => row.operationId === correction.blockerId))
+    let correction: RewindPreview | HistoryAction["entry"]["correction"] | undefined = alone ? undefined : read.entry.correction;
+    // A counter on a sheet can change without the board. Only the group itself, asked again, tells of that.
+    if (answered && fate === "none" && sent.preview.kind === "rewind") {
+      correction = await getGroupPreview(scope.encounterId, sent.preview.anchorOperationId, "rewind").catch(() => undefined);
+    }
+    say({ status: "refused", why: correction && !correction.ok
+      ? refusalText(correction, rows?.find(row => row.operationId === correction.blockerId), sent.preview.kind)
       : answered ? "The board changed first. Press again." : "No answer came. Press again." });
     return "refused";
   }

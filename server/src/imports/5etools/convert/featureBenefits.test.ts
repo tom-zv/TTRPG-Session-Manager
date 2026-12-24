@@ -715,6 +715,13 @@ describe.skipIf(!existsSync(data))("reviewed feature entries against the pinned 
     expect(languages("lineage:githyanki|gith|mtf|mtf")).toEqual("common,dwarvish,elvish,giant,gnomish,goblin,halfling,orc".split(","));
   });
 
+  test("the MTF githyanki's skill or tool offers the 2014 tools, both vehicles among them", () => {
+    // MTF p96 is a 2014 book; the 2014 tools table ends in "Vehicles (land or water)" (PHB p154).
+    const pick = Object.values(picksOf(rows.get("lineage:githyanki|gith|mtf|mtf")!)).find(text => text.includes("tool:"))!;
+    expect(pick).toContain("tool:vehicles-land");
+    expect(pick).toContain("tool:vehicles-water");
+  });
+
   test("corrected records say what their text prints", () => {
     expect(Object.keys(FIELD_CORRECTIONS).filter(key => !rows.has(key))).toEqual([]);
     const metadata = (key: string) => rows.get(key)!.content.metadata;

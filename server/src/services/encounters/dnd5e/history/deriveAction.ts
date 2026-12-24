@@ -18,7 +18,7 @@ import type { EncounterOperation } from "shared/sockets/encounters/types.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import type { PreparedDamage } from "../damageRequest.js";
 import { changedIds, effectDelta, isCombatRecordingEvent, isPlacement, opensTurn, setsIncapacity } from "../dnd5eRequestExecutor.js";
-import type { ActionChange, ActionParticipant, NewAction } from "./actionRecord.js";
+import type { ActionChange, ActionParticipant, NewAction, SheetUse } from "./actionRecord.js";
 import { anchorKeys, boundaryKeys, timingKey } from "./dependencyKeys.js";
 
 interface ActionContext {
@@ -27,6 +27,8 @@ interface ActionContext {
   profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
   /** The accepted review behind this operation. Its hits are already among the applied events. */
   damage?: PreparedDamage;
+  /** The named reaction this operation paid for. */
+  sheetUse?: SheetUse;
 }
 
 function changedFields<T extends object>(previous: T, next: T, skip: (keyof T)[] = []) {
@@ -520,7 +522,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
   const write = new Set<string>();
   const participants = new Map<number, ActionParticipant>();
   const combatEvents: DerivedCombatEvent[] = [];
-  const { recordedBy, profilesByTemplateId, damage } = context;
+  const { recordedBy, profilesByTemplateId, damage, sheetUse } = context;
   let visibility = previous.settings.visibility;
   // An operation reaches the table at once. Name its members as they stood before it.
   const identitiesBefore = playerIdentities(previous, profilesByTemplateId);
@@ -654,6 +656,8 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
         write.add(`reaction:${row.instanceId}`);
       }
     }
+    // An exception leaves the mark as it was, and still has to be undone before the use it follows.
+    if (event.type === "namedReaction") write.add(`reaction:${event.values.targetId}`).add(`reactionUse:${operation.operationId}`);
     if (before.phase === "running") observeEndings(event, before, rosterState(state), read);
     if (placement) {
       // Placement spends only scheduled boundaries, even when no clock survived
@@ -713,6 +717,7 @@ export function deriveAction(previous: DnD5eEncounterState, operation: Encounter
     ...(occurrence?.id != null && { occurrence: { id: occurrence.id, slotId: occurrence.slot.id } }),
     visibility, participants: [...participants.values()], changes, readKeys: [...read], writeKeys: [...write],
     ...(combatEvents.length && { templates }),
+    ...(sheetUse && { sheetUse }),
     ...(damage && { reviewedDamage: { command: damage.history, outcomes: damage.results } }),
   };
   return { action, combatEvents };

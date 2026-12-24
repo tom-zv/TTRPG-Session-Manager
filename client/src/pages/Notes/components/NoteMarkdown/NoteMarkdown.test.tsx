@@ -282,3 +282,18 @@ test("Frontmatter and ordinary comments do not appear on the page.", () => {
   expect(container).toHaveTextContent("The end.");
   expect(container).not.toHaveTextContent(/dragon|secret|hidden aside|%%/);
 });
+
+test("A link to a heading or block keeps that passage in its address.", () => {
+  renderNote(
+    "[[Harbor#Smugglers]], [[Harbor#^dock|the dock]], [[#North#Secrets|clue]], ![[Harbor#Smugglers]] and [[Harbor]].",
+    { notePaths: ["Campaign/Harbor.md"] },
+  );
+  const note = "/notes?note=Campaign%2FHarbor.md";
+  expect(screen.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
+    note + "#Smugglers",
+    note + "#%5Edock",
+    "/notes?note=Campaign%2FSession.md#North%23Secrets",
+    note + "#Smugglers",
+    note,
+  ]);
+});

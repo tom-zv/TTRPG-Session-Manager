@@ -330,6 +330,7 @@ test("An event targeting a missing entity throws before changing the encounter."
     setHidden: { type: 'setHidden', values: { targetId: 99, hidden: true } },
     setDeathSaves: { type: 'setDeathSaves', values: { targetId: 99, successes: 1, failures: 1 } },
     setReactionUsed: { type: 'setReactionUsed', values: { targetId: 99, used: true } },
+    namedReaction: { type: 'namedReaction', values: { targetId: 99 } },
     moveToGrave: { type: 'moveToGrave', values: { targetId: 99 } },
     restoreFromGrave: { type: 'restoreFromGrave', values: { targetId: 99, hp: 1 } },
   };

@@ -1,6 +1,5 @@
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import type { UpstreamRecord } from "./copy.js";
-import { STANDARD_LANGUAGES } from "./pcChoicePools.js";
 import { asArray, isRecord } from "./primitives.js";
 
 // ─── Records whose structured fields disagree with their printed text, by catalog key ─
@@ -55,11 +54,8 @@ export const FIELD_CORRECTIONS: Readonly<Record<string, Correction>> = {
   "lineage:ixalan|goblin|psz|psx": fields({ resist: ["fire", "psychic"] }),
 
   "lineage:vahadar|elf (kaladesh)|psk|psk": VAHADAR_LANGUAGES,
-  // MTF p96: Common and Gith, and Decadent Mastery's "one language of your choice" beside its skill or tool. The list
-  // is named because MTF, a 2014 book, is in no edition's source list and `anyStandard` would read the 2024 one.
-  "lineage:githyanki|gith|mtf|mtf": fields({ languageProficiencies: [
-    { common: true, other: true, choose: { from: STANDARD_LANGUAGES["2014"].map(name => name.toLowerCase()) } },
-  ] }),
+  // MTF p96: Common and Gith, and Decadent Mastery's "one language of your choice" beside its skill or tool.
+  "lineage:githyanki|gith|mtf|mtf": fields({ languageProficiencies: [{ common: true, other: true, anyStandard: 1 }] }),
   // ERLW p41: the mark's Languages trait replaces the half-orc's: Common and Goblin, no Orc.
   "lineage:variant; mark of finding|half-orc|phb|erlw": raw => ({
     ...raw, languageProficiencies: [{ common: true, goblin: true }],

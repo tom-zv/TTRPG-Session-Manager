@@ -604,6 +604,69 @@ describe('Magic Initiate taken twice', () => {
     expect(after.build).toEqual(before.build);
   });
 
+  // Every order of taking them, and every way one of the two stops giving the feat.
+  const orders = ['in one save', 'species first', 'background first'];
+  test.each(orders.flatMap(order => ['another background', 'another species', 'Another feat'].map(leave => [order, leave] as const)))(
+    'the one Tough of a Human and a Farmer, taken %s, stays with the origin that still gives it after %s', async (order, leave) => {
+      const { take, option, create, human, tough, target, save, read, warlock, levelTo } = await initiates();
+      const farmer = await option('background', 'Farmer');
+      const pick = human.choices.find(choice => choice.kind === 'feat')!.key;
+      const given = new Map([[human, [target(pick, tough)]]]);
+      const blank = await read();
+      const levelled = levelTo(blank, warlock, 1);
+      await save({ expectedRevision: blank.revisions.build, build: levelled.build }).expect(200);
+      const steps: [(build: PcBuild) => PcBuild, { optionId: number }][] = [
+        [build => ({ ...build, species: pcBuildOrigin(human) }), { optionId: human.id }], [build => ({ ...build, background: pcBuildOrigin(farmer) }), { optionId: farmer.id }]];
+      if (order === 'background first') steps.reverse();
+      if (order === 'in one save') await take(build => steps.reduce((next, [change]) => change(next), build), steps.map(([, item]) => item), given);
+      else for (const [change, item] of steps) await take(change, [item], given);
+      const before = await read();
+      const [held] = named(before.build, 'Tough');
+      const maximum = before.entity.hp;
+      expect(before.build.hpCredit).toBe(2);
+
+      const kind = leave === 'another species' ? 'species' : 'background';
+      let shown: unknown[] = [];
+      if (leave === 'Another feat') {
+        const brave = await create({ kind: 'feat', name: 'Brave', description: 'Stands firm.' });
+        const id = 'feature-brave' as PcFeature['id'];
+        await save({ expectedRevision: before.revisions.build, build: { ...before.build, background: { ...before.build.background!, custom: { feat: id } },
+          features: [...before.build.features, { id, name: 'Brave', source: { name: 'Brave', catalogId: brave.id }, category: 'feat', choices: [], paragraphs: [] }] } }).expect(200);
+      } else {
+        const to = await create({ kind, name: 'Drifter', description: 'Comes and goes.' });
+        const plan = resolveChangePlan(before, { kind, to: { name: to.name, catalogId: to.id } }, new Map([human, farmer, tough, to].map(entry => [entry.id, entry])));
+        shown = [named(plan.build, 'Tough').map(feature => feature.id), plan.removes.filter(row => row.label === 'Tough'), plan.keeps.filter(row => row.what === 'feature').map(row => row.label)];
+        await save({ expectedRevision: before.revisions.build, build: plan.build, acquire: [{ optionId: to.id, keys: [] }] }).expect(200);
+      }
+      // The plan names it under Keeps when its own origin goes.
+      expect(shown).toEqual(leave === 'Another feat' ? [] : [[held.id], [], (held.from?.ref ?? 'background') === kind ? ['Tough'] : []]);
+
+      const after = await read();
+      const species = leave !== 'another species';
+      expect(named(after.build, 'Tough')).toEqual([expect.objectContaining({ id: held.id, choices: held.choices, paragraphs: held.paragraphs })]);
+      expect(named(after.build, 'Tough')[0].from).toEqual(species ? { ref: 'species', choice: pick } : undefined);
+      expect(named(after.build, 'Tough')[0].source.applied?.filter(mark => mark.startsWith('award.')) ?? []).toEqual(species ? [] : ['award.background']);
+      expect(after.build.species?.choices?.flatMap(answer => answer.selections.map(entry => entry.catalogId))).toEqual(species ? [tough.id] : []);
+      expect([after.entity.hp, after.build.hpCredit]).toEqual([maximum, 2]);
+      // The last origin that gives it takes it along.
+      const last = resolveChangePlan(after, { kind: species ? 'species' : 'background' }, new Map([human, farmer, tough].map(entry => [entry.id, entry])));
+      expect(named(last.build, 'Tough')).toEqual([]);
+    });
+
+  test("a Farmer's Tough held for Lessons of the First Ones stays when Undo takes the Warlock levels", async () => {
+    const { lessonsWith, take, option, tough, human, warlock, lessons, save, read } = await initiates();
+    const farmer = await option('background', 'Farmer');
+    await lessonsWith(tough);
+    await take(build => ({ ...build, background: pcBuildOrigin(farmer) }), [{ optionId: farmer.id }], new Map());
+    const before = await read();
+    const [held] = named(before.build, 'Tough');
+    const plan = resolveChangePlan(before, { kind: 'removeLevels', fromLevel: 2 }, new Map([farmer, tough, human, warlock, lessons].map(entry => [entry.id, entry])));
+    await save({ expectedRevision: before.revisions.build, build: plan.build }).expect(200);
+    const after = await read();
+    expect([named(after.build, 'Lessons of the First Ones'), named(after.build, 'Tough').map(({ id, from, source, acquiredAtLevel }) => [id, from, source.applied?.filter(mark => mark.startsWith('award.')), acquiredAtLevel])])
+      .toEqual([[], [[held.id, undefined, ['award.background'], undefined]]]);
+  });
+
   test('the same list twice is two copies, each with its own answers and free use', async () => {
     const { origin, cast, lists, read } = await initiates();
     const taken = await origin('Cleric');

@@ -24,8 +24,11 @@ import {
   type PlayerCharacterInput,
   type PlayerCharacterResponse,
 } from "shared/domain/encounters/dnd5e/playerCharacter.js";
+import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
+import type { DnD5eEntityDB } from "src/api/compendium/entities/dnd5e/types.js";
 import { notifyEntityTemplateUpdated } from "src/socket/namespaces/encounters/encounterBroadcasts.js";
 import { notifyPcSheetChanged } from "src/api/pcSheets/pcSheetChanges.js";
+import { withPassivePerceptionState } from "src/api/pcSheets/passivePerceptionState.js";
 import {
   dnd5eEntityToWriteDb,
   dnd5eEntitySummaryDbToDomain,
@@ -33,6 +36,11 @@ import {
   dnd5eEntityDbToDomain, gmEntity, playerTemplate,
   dnd5eEntityDbToReference,
 } from "src/api/compendium/entities/dnd5e/dnd5eEntityTransformer.js";
+
+/** A whole entity in a GM's answer, as an editor draft opens from it or continues from it. `campaignId`: the request's. */
+async function gmAnswer(entity: DnD5eEntityDB, campaignId: number | null): Promise<DnD5eEntityDetails> {
+  return (await withPassivePerceptionState([gmEntity(entity)], campaignId))[0]!;
+}
 
 /**
  * GET /entities/:id. Scoped requests check campaign availability. GMs read whole templates and may
@@ -52,12 +60,13 @@ async function getEntityById(
     }
 
     const user = (req as AuthRequest).userSession!.userDb;
-    const entity = user.is_gm && req.query.campaignId === undefined
-      ? await entityService.getEntityById(system, entityId)
-      : await entityService.getBrowsableEntity(system, await viewerOf(req), entityId);
+    const viewer = user.is_gm && req.query.campaignId === undefined ? undefined : await viewerOf(req);
+    const entity = viewer
+      ? await entityService.getBrowsableEntity(system, viewer, entityId)
+      : await entityService.getEntityById(system, entityId);
     // A soft-deleted entity keeps its ID for encounter snapshots, but a read by ID no longer finds it.
     if (entity.deleted_at) throw new NotFoundError("Entity not found");
-    res.status(200).json({ entity: user.is_gm ? gmEntity(entity) : dnd5eEntityDbToReference(entity) });
+    res.status(200).json({ entity: user.is_gm ? await gmAnswer(entity, viewer?.campaignId ?? null) : dnd5eEntityDbToReference(entity) });
   } catch (error) {
     next(error);
   }
@@ -87,7 +96,8 @@ async function getEntitiesByIds(
     let transformedEntities;
     switch (system) {
       case 'dnd5e':
-        transformedEntities = entities.map((req as AuthRequest).userSession!.userDb.is_gm ? gmEntity : playerTemplate);
+        transformedEntities = (req as AuthRequest).userSession!.userDb.is_gm
+          ? await withPassivePerceptionState(entities.map(gmEntity), null) : entities.map(playerTemplate);
         break;
       default:
         throw new ValidationError("Unsupported system.");
@@ -325,7 +335,7 @@ async function insertEntity(req: Request, res: Response, next: NextFunction) {
     const entity = await entityService.getEntityById(system, insertId);
     const answer: CreateEntityResponse = {
       insertId,
-      entity: gmEntity(entity),
+      entity: await gmAnswer(entity, viewer.campaignId),
       summary: dnd5eEntitySummaryDbToDomain(summary, viewer),
     };
     res.status(201).json(answer);
@@ -350,7 +360,7 @@ async function updateEntity(req: Request, res: Response, next: NextFunction) {
     const { entity, renamed } = await entityService.updateEntity(system, entityId, dnd5eEntityToWriteDb(result.value), viewer);
     notifyEntityTemplateUpdated(entityId);
     notifyPcSheetChanged(entityId);
-    res.status(200).json({ entity: gmEntity(entity), renamed });
+    res.status(200).json({ entity: await gmAnswer(entity, viewer.campaignId), renamed });
   } catch (error) {
     next(error);
   }
@@ -376,9 +386,10 @@ async function resetEntity(req: Request, res: Response, next: NextFunction) {
   try {
     const entityId = parseEntityId(id);
     if (!isSupportedSystem(system)) throw new ValidationError("Unsupported system.");
-    const { entity, renamed } = await entityService.resetEntity(system, entityId, await viewerOf(req));
+    const viewer = await viewerOf(req);
+    const { entity, renamed } = await entityService.resetEntity(system, entityId, viewer);
     notifyEntityTemplateUpdated(entityId);
-    res.status(200).json({ entity: gmEntity(entity), renamed });
+    res.status(200).json({ entity: await gmAnswer(entity, viewer.campaignId), renamed });
   } catch (error) {
     next(error);
   }
@@ -403,7 +414,7 @@ async function duplicateEntity(req: Request, res: Response, next: NextFunction) 
     const entity = await entityService.getEntityById(system, insertId);
     const answer: CreateEntityResponse = {
       insertId,
-      entity: gmEntity(entity),
+      entity: await gmAnswer(entity, viewer.campaignId),
       summary: dnd5eEntitySummaryDbToDomain(summary, viewer),
     };
     res.status(201).json(answer);
@@ -511,9 +522,10 @@ async function patchCatalog(req: Request, res: Response, next: NextFunction) {
       ? { expectedRevision: Number(req.query.revision), icon: null }
       : req.body;
     if (!validCatalogPatch(patch) || (png && !req.query.revision)) throw new ValidationError("Invalid icon, tactical roles or revision.");
-    const entity = await entityService.patchCatalog(id, await viewerOf(req), patch, png);
+    const viewer = await viewerOf(req);
+    const entity = await entityService.patchCatalog(id, viewer, patch, png);
     notifyEntityTemplateUpdated(id);
-    res.json({ entity: gmEntity(entity) });
+    res.json({ entity: await gmAnswer(entity, viewer.campaignId) });
   } catch (error) { next(error); }
 }
 

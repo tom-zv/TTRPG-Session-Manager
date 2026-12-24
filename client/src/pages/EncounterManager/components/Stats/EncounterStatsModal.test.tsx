@@ -53,7 +53,7 @@ let events: CombatEventRecord[];
 let patches: UpdateCombatEventRequest[];
 const stats = (): EncounterCombatStats => {
   return {
-    encounterId: encounter.id, campaignId: campaign.id, encounterName: encounter.name, runId: "fight", phase: snapshot.phase,
+    encounterId: encounter.id, campaignId: campaign.id, encounterName: encounter.name, runId: null, phase: snapshot.phase,
     totalRounds: snapshot.currentRound, sideTotals: { party: none, ally: none, neutral: none, enemy: none, unknown: none }, combatants: aggregateCombatEvents(events, "encounter"),
     attribution: computeAttributionSummary(events),
     events,
@@ -109,6 +109,9 @@ beforeEach(() => {
 });
 
 afterEach(() => resetFakeSockets());
+
+const entries = () => screen.queryAllByRole("list", { name: /^Combat events/ }).flatMap(list => [...list.querySelectorAll<HTMLElement>(":scope > li")]);
+const entry = () => entries()[0]!;
 
 function Board() {
   const { currentUser } = useAuth();
@@ -260,16 +263,17 @@ test("an open GM drawer updates after a committed hit and corrections refresh en
 
   await user.click(statsButton);
   const dialog = within(screen.getByRole("dialog", { name: "Encounter Statistics" }));
-  expect(await dialog.findByText("No damage recorded.")).toBeInTheDocument();
+  expect(await dialog.findByRole("heading", { name: "No statistics recorded" })).toBeInTheDocument();
   expect(queryClient.getQueryData(ENCOUNTER_KEYS.statsForUser(encounter.id, player.id))).toBeUndefined();
 
   events = [hit];
   broadcast(1, { type: "damage", values: { targetId: 1, amount: 7, source: { kind: "unknown" } } });
-  await user.click(await dialog.findByRole("button", { name: "Review unattributed" }));
+  await user.click(await dialog.findByRole("button", { name: "1 unattributed hit" }));
   expect(dialog.getByRole("tab", { name: "Combat Log" })).toHaveFocus();
-  expect(dialog.getByRole("checkbox", { name: "Unattributed damage only" })).toBeChecked();
-  await user.click(dialog.getByText(/Unattributed → Goblin/));
-  expect(within(dialog.getByRole("list", { name: "Combat events" })).getByText("7 of 7 HP")).toBeInTheDocument();
+  expect(dialog.getByText("Unattributed damage")).toBeInTheDocument();
+  await user.click(entry().querySelector("summary")!);
+  expect(entry()).toHaveTextContent("UnattributedGoblin−7 HP");
+  expect(within(entry()).getByText("7 damage applied to Goblin")).toBeInTheDocument();
 
   snapshot.phase = "ended";
   broadcast(2, { type: "endCombat", values: {} });
@@ -284,20 +288,22 @@ test("an open GM drawer updates after a committed hit and corrections refresh en
   expect(campaignKeys.map((key) => queryClient.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]);
   expect(queryClient.getQueryState(unrelated)?.isInvalidated).toBe(false);
 
-  await user.click(dialog.getByRole("checkbox", { name: "Unattributed damage only" }));
-  await user.click(dialog.getByText(/Aria → Goblin/));
+  await user.click(dialog.getByRole("button", { name: "Show all" }));
+  await user.click(entry().querySelector("summary")!);
+  expect(entry()).toHaveTextContent("AriaGoblin−7 HP");
   expect(dialog.getByRole("combobox", { name: /Source for damage to Goblin/ })).toHaveDisplayValue("Aria");
   await user.click(dialog.getByRole("button", { name: "Void event 31" }));
   expect(await dialog.findByText("Voided")).toBeInTheDocument();
   expect(patches.at(-1)).toEqual({ isVoided: true });
   await user.click(dialog.getByRole("tab", { name: "Summary" }));
-  expect(await dialog.findByText("No damage recorded.")).toBeInTheDocument();
+  expect(await dialog.findByRole("heading", { name: "No statistics recorded" })).toBeInTheDocument();
   await user.click(dialog.getByRole("tab", { name: "Combat Log" }));
+  await user.click(entry().querySelector("summary")!);
   await user.click(await dialog.findByRole("button", { name: "Restore event 31" }));
   expect(await dialog.findByRole("button", { name: "Void event 31" })).toBeInTheDocument();
   expect(patches.at(-1)).toEqual({ isVoided: false });
   await user.click(dialog.getByRole("tab", { name: "Summary" }));
-  expect(within(dialog.getByRole("row", { name: /^Aria PC/ })).getAllByRole("cell", { name: "7" })[0]).toBeInTheDocument();
+  expect(within(dialog.getByRole("row", { name: /^Aria PC/ })).getAllByRole("cell")[0]).toHaveTextContent("7");
 });
 
 test("a single-PC player attributes their self-damage even on another turn and gets a read-only summary after the fight", async () => {
@@ -352,8 +358,8 @@ test("a single-PC player attributes their self-damage even on another turn and g
   const dialog = within(screen.getByRole("dialog", { name: "Encounter Statistics" }));
   expect(await dialog.findByRole("table", { name: "Combatant statistics" })).toBeInTheDocument();
   await user.click(dialog.getByRole("tab", { name: "Combat Log" }));
-  expect(dialog.getAllByRole("listitem")).toHaveLength(1);
-  expect(dialog.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(entries()).toHaveLength(1);
+  expect(dialog.queryByRole("combobox", { name: /Source for/ })).not.toBeInTheDocument();
   expect(dialog.queryByRole("button", { name: /Void|Restore/ })).not.toBeInTheDocument();
 
   broadcast(2, { type: "resetEncounter", values: {} });
@@ -376,13 +382,18 @@ test("comparison sorts inside recorded sides and keeps zero-damage support, unkn
   renderBoard();
   await user.click(await screen.findByRole("button", { name: "Stats & Log" }));
   const dialog = within(screen.getByRole("dialog"));
-  await user.click(await dialog.findByRole("button", { name: /Pack/ }));
+  await dialog.findByRole("table");
+  for (const side of [/^Allies/, /^Neutral/, /^Enemies/, /^Side unknown/]) {
+    const band = dialog.queryByRole("button", { name: side });
+    if (band) await user.click(band);
+  }
+  await user.click(dialog.getByRole("button", { name: /Pack/ }));
   await user.selectOptions(dialog.getByLabelText("Compare"), "damageTaken");
-  await user.selectOptions(dialog.getByLabelText("Sort by"), "name");
+  await user.click(dialog.getByRole("button", { name: "Combatant" }));
   expect(dialog.getAllByRole("rowheader").filter(cell => cell.getAttribute("scope") === "row").map(cell => cell.textContent)).toEqual([
-    "Medic PC", "Pack —", "Courier CREATURE", "Goblin CREATURE", "Legacy CREATURE",
+    "Medic PC", "Pack Group", "Pack", "Courier Creature", "Goblin Creature", "Legacy Creature",
   ]);
-  expect(dialog.getByRole("button", { name: /Pack/ })).toHaveAttribute("aria-expanded", "true");
+  expect(dialog.getByRole("button", { name: /Pack Group/ })).toHaveAttribute("aria-expanded", "true");
   expect(dialog.getByRole("row", { name: /^Medic PC/ })).toHaveTextContent("007");
 });
 
@@ -413,19 +424,18 @@ test.each([gm, player])("Mira’s log follows effective HP loss, then Show all a
   expect(dialog.getByRole("row", { name: /^Mira PC/ })).toHaveTextContent("1780");
   const trace = dialog.getByRole("button", { name: /View Mira · Damage dealt in log/ });
   await user.click(trace);
-  expect(dialog.getAllByRole("listitem").map(item => item.querySelector("summary")?.textContent))
-    .toEqual(["Mira → Goblin · Damage 14 HP", "Mira → Goblin · Damage 3 HP"]);
+  expect(entries().map(item => item.querySelector("summary")?.textContent))
+    .toEqual([`${viewer.isGm ? "Turn 1" : ""}MiraGoblin−14 HP`, `${viewer.isGm ? "Turn 1" : ""}MiraGoblin−3 HP`]);
   await user.click(dialog.getByRole("button", { name: "Show all" }));
-  expect(dialog.getAllByRole("listitem")).toHaveLength(viewer.isGm ? 5 : 4);
-  await user.click(dialog.getByRole("button", { name: "Back to summary" }));
+  expect(entries()).toHaveLength(viewer.isGm ? 5 : 4);
+  await user.click(dialog.getByRole("button", { name: "Summary" }));
   expect(trace).toHaveFocus();
   await user.selectOptions(dialog.getByLabelText("Compare"), "damageTaken");
-  await user.click(dialog.getByRole("button", { name: /View Mira · Damage taken in log/ }));
-  expect(dialog.getAllByRole("listitem")).toHaveLength(1);
-  expect(dialog.getByText(/Unattributed → Mira · Damage 8 HP/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "View all Mira · Damage taken in log" }));
+  expect(entries().map(item => item.querySelector("summary")?.textContent)).toEqual([`${viewer.isGm ? "Turn 1" : ""}UnattributedMira−8 HP`]);
   await user.click(dialog.getByRole("tab", { name: "Summary" }));
   await user.selectOptions(dialog.getByLabelText("Compare"), "healingDone");
-  expect(dialog.queryByRole("button", { name: /View Mira/ })).toBeNull();
+  expect(dialog.queryByRole("button", { name: /View (all )?Mira · Healing done/ })).toBeNull();
 });
 
 test("completed campaign totals drill into the same run, restore the row, and refuse a replacement log", async () => {
@@ -448,13 +458,29 @@ test("completed campaign totals drill into the same run, restore the row, and re
   renderWithProviders(<CampaignStatsView campaignId={campaign.id} isGm={false} />, { user: player, campaigns: [campaign] });
   await user.click(await screen.findByRole("button", { name: /Mira PC/ }));
   expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^View .* in log$/ })).toBeNull();
   const trace = screen.getByRole("button", { name: /Bridge Patrol.*17.*View in log/ });
   await user.click(trace);
-  expect(await screen.findAllByRole("listitem")).toHaveLength(2);
+  await screen.findAllByRole("list", { name: /^Combat events/ });
+  expect(entries()).toHaveLength(2);
+  expect(within(screen.getByRole("dialog")).getByText("Mira · Damage dealt · 17", { ignore: "[hidden] *" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Back to totals" }));
   await waitFor(() => expect(trace).toHaveFocus());
   runId = "next";
   await user.click(trace);
   expect(await screen.findByRole("alert")).toHaveTextContent(/no longer available/);
-  expect(screen.queryByRole("listitem")).toBeNull();
+  expect(entries()).toHaveLength(0);
+});
+
+test("the GM's board refuses statistics of another run than the one it is showing", async () => {
+  server.use(http.get("/api/dnd5e/encounters/:id/history", () => json({
+    encounterId: encounter.id, version: snapshot.version, phase: snapshot.phase, runId: "replacement", entries: [], nextCursor: null,
+  })));
+  events = [hit];
+  const user = userEvent.setup();
+  renderBoard();
+  await user.click(await screen.findByRole("button", { name: "Stats & Log" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Encounter Statistics" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("This fight is no longer available.");
+  expect(dialog.queryByRole("table")).toBeNull();
 });

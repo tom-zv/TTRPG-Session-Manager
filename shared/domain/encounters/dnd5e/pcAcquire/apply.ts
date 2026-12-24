@@ -11,7 +11,7 @@ import {
 } from "./origins.js";
 import { bindSpell, castingAbility, castsWithClass, grantedSpell, dragonmarkAbility, ownSource, pcClassSpellSources, pcSlotFeats, pcGivenBranch, selectedCastingChoice, spellLine, withRules } from "./casting.js";
 import { pcChoiceDefinition, selectedBranches } from "./branches.js";
-import { pcAbilityAward, pcAbilityIssue } from "./scores.js";
+import { clampScore, pcAbilityAward, pcAbilityIssue } from "./scores.js";
 import { resolveAcquirePlan } from "./plan.js";
 import { fixedLineKey, isPcCappedMarkOf, PC_AWARD_MARK, PC_RANK_MARK, pcCappedMark, pcGrantMark, pcPickedSpeedMark, pcTrainingMark, pcHasBranchEffects, pcWithBranchEffects, pcWithOptionMarks, pcWithOwnershipMarks } from "./marks.js";
 import { pcPlainMark } from "../pcBranchMarks.js";
@@ -174,16 +174,18 @@ export function applyAcquireLines(
       case "sense":
         if (owner) build = recordTrait(build, owner, entity, apply);
         break;
-      case "abilityIncrease":
+      case "abilityIncrease": {
         if (!owner) break;
-        entity = { ...entity, abilityScores: {
-          ...entity.abilityScores, [apply.ability]: Math.min(30, Math.max(1, entity.abilityScores[apply.ability] + apply.amount)),
-        } };
+        const score = entity.abilityScores[apply.ability];
+        const raised = clampScore(score + apply.amount);
+        entity = { ...entity, abilityScores: { ...entity.abilityScores, [apply.ability]: raised } };
         build = updateOwnerOrigin(build, owner, origin => ({ ...origin, applied: [
           ...(origin.applied ?? []).filter(mark => !isPcCappedMarkOf(mark, apply.mark)), apply.mark,
-          ...(apply.capped ? [pcCappedMark(apply.mark, apply.amount)] : []),
+          // What it really gave, when its maximum or the 1 to 30 of a score cut it short: its release gives back only that.
+          ...(apply.capped || raised - score !== apply.amount ? [pcCappedMark(apply.mark, raised - score)] : []),
         ] }));
         break;
+      }
       case "feature": {
         const detail = data.options.get(apply.optionId);
         if (!detail) break;

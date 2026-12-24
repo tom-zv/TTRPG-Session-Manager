@@ -23,7 +23,7 @@ test("only a unique one-use long-rest allowance on the owning class can fund an 
   const duplicate = { ...allowance, id: "second" as PcManualPoolId };
   const foreign = { ...duplicate, scaling: { ...duplicate.scaling!, classId: other.id } };
   const offers = (...allowances: PcPoolDefinition[]) => recoveryOffers(
-    { classes: [monk, other], pools: [target, ...allowances] }, spent(14), scores, { currentHp: 10, maxHp: 20 },
+    { story: {}, classes: [monk, other], pools: [target, ...allowances] }, spent(14), scores, { currentHp: 10, maxHp: 20 },
   );
   expect(offers(allowance, foreign)).toEqual([{ poolId: id, allowanceId: allowance.id, restores: 7 }]);
   expect(offers(foreign)).toEqual([]);
@@ -36,12 +36,12 @@ test("only a unique one-use long-rest allowance on the owning class can fund an 
 test("Perfect Focus tops up to four only from Monk 15 and preserves other spends", () => {
   const pools = [pool({ on: "initiative", kind: "floor", amount: 4, fromLevel: 15 })];
   const start = spent(13);
-  expect(recoverPcInitiative({ classes: [monk], pools }, start, scores)).toEqual(spent(11));
+  expect(recoverPcInitiative({ story: {}, classes: [monk], pools }, start, scores)).toEqual(spent(11));
   expect(start).toEqual(spent(13));
   const enough = spent(5);
-  expect(recoverPcInitiative({ classes: [monk], pools }, enough, scores)).toBe(enough);
+  expect(recoverPcInitiative({ story: {}, classes: [monk], pools }, enough, scores)).toBe(enough);
   const classes = [{ ...monk, level: 14 }, { ...monk, id: "other" as PcClass["id"], level: 1 }];
-  expect(recoverPcInitiative({ classes, pools }, start, scores)).toBe(start);
+  expect(recoverPcInitiative({ story: {}, classes, pools }, start, scores)).toBe(start);
 });
 
 test("an offer caps a saved overspend at the equipped capacity and uses only the granting class", () => {
@@ -51,7 +51,7 @@ test("an offer caps a saved overspend at the equipped capacity and uses only the
     id: "use" as PcManualPoolId, resourceKey: "restore", label: "Restore", source: monk.origin,
     capacity: 0, scaling: { classId: monk.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
   };
-  const offers = recoveryOffers({ classes: [monk], pools: [target, allowance] }, spent(9), scores, { currentHp: 20, maxHp: 20 }, [{
+  const offers = recoveryOffers({ story: {}, classes: [monk], pools: [target, allowance] }, spent(9), scores, { currentHp: 20, maxHp: 20 }, [{
     name: "Crown", rowId: "crown", quantity: 1, equipped: true,
     rules: { effects: [{ kind: "abilityScore", ability: "wis", mode: "bonus", value: 2 }] },
   }]);
@@ -61,12 +61,12 @@ test("an offer caps a saved overspend at the equipped capacity and uses only the
 test("empty-only recovery leaves a single use alone, and fixed and floor recovery respect capacity", () => {
   const fixed = pool({ on: "initiative", kind: "fixed", amount: 4, whenEmpty: true });
   const classes = [monk];
-  expect(recoverPcInitiative({ classes, pools: [fixed] }, spent(15), scores)).toEqual(spent(11));
-  expect(recoverPcInitiative({ classes, pools: [fixed] }, spent(14), scores)).toEqual(spent(14));
+  expect(recoverPcInitiative({ story: {}, classes, pools: [fixed] }, spent(15), scores)).toEqual(spent(11));
+  expect(recoverPcInitiative({ story: {}, classes, pools: [fixed] }, spent(14), scores)).toEqual(spent(14));
   for (const kind of ["fixed", "floor"] as const) {
     const small = pool({ on: "initiative", kind, amount: 4 });
     small.scaling = { kind: "formula", by: "characterLevel", factor: 0, ability: "wis" };
-    expect(recoverPcInitiative({ classes, pools: [small] }, spent(2), scores).spent).toEqual({ "slot:1": 1 });
+    expect(recoverPcInitiative({ story: {}, classes, pools: [small] }, spent(2), scores).spent).toEqual({ "slot:1": 1 });
   }
 });
 
@@ -78,18 +78,18 @@ test("a counter without a limit is left alone, and offers to regain nothing", ()
   });
   const start = spent(2);
   const regained = [limitless({ on: "initiative", kind: "fixed", amount: 1 })];
-  expect(recoverPcInitiative({ classes, pools: regained }, start, scores)).toBe(start);
+  expect(recoverPcInitiative({ story: {}, classes, pools: regained }, start, scores)).toBe(start);
   // One level lower the limit is back, and so is the use at combat start.
-  expect(recoverPcInitiative({ classes: [{ ...monk, level: 19 }], pools: regained }, start, scores)).toEqual(spent(1));
+  expect(recoverPcInitiative({ story: {}, classes: [{ ...monk, level: 19 }], pools: regained }, start, scores)).toEqual(spent(1));
 
   const allowance: PcPoolDefinition = {
     id: "use" as PcManualPoolId, resourceKey: "restore", label: "Restore", source: monk.origin,
     capacity: 0, scaling: { classId: monk.id, kind: "fixed", amount: 1 }, recovery: [{ on: "long", kind: "all" }],
   };
   const offering = limitless({ on: "initiative", kind: "optional", allowance: "restore" });
-  expect(recoveryOffers({ classes, pools: [offering, allowance] }, start, scores, { currentHp: 10, maxHp: 10 })).toEqual([]);
+  expect(recoveryOffers({ story: {}, classes, pools: [offering, allowance] }, start, scores, { currentHp: 10, maxHp: 10 })).toEqual([]);
   // An offer that also heals still stands for a hurt character.
   const healing = limitless({ on: "initiative", kind: "optional", allowance: "restore", healsLevelPlusDie: true });
-  expect(recoveryOffers({ classes, pools: [healing, allowance] }, start, scores, { currentHp: 5, maxHp: 10 }))
+  expect(recoveryOffers({ story: {}, classes, pools: [healing, allowance] }, start, scores, { currentHp: 5, maxHp: 10 }))
     .toEqual([{ poolId: id, allowanceId: allowance.id, restores: 0 }]);
 });

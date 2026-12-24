@@ -808,6 +808,18 @@
   z-index: 3;
 }
 
+/* On a turned phone the pinned rows would take the whole pane. They scroll away and only the line stays. */
+@media (max-height: 500px) {
+  .sheet[data-quick]:not([data-gm-reader]) > .playerHeader,
+  .sheet[data-quick]:not([data-gm-reader]) > .tablist {
+    position: static;
+  }
+
+  .playerNotice {
+    top: var(--pc-sheet-notice, 0px);
+  }
+}
+
 /* 07-player-board #readingPage: flat rows, 14px in from the pane, ending with the way to Compendium. */
 .sheet[data-player-reader] .panel {
   padding: 0 14px 12px;

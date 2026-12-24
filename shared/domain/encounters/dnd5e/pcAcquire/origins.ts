@@ -162,6 +162,14 @@ export interface PcAcquireContext {
 }
 
 export const CLASS_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "classFeature", "subclassFeature"];
+/** The level an origin's links are reached by: its class's for a class feature or subclass, else the character's. */
+export function pcReachedLevel(build: PcBuild, ref: PcOriginRef, kind: PcCatalogKind): number {
+  const { kind: origin, id } = parsePcOriginRef(ref);
+  const classId = origin === "class" || origin === "subclass" ? id : origin === "feature" ? ownerFeature(build, ref)?.classId : undefined;
+  const classLevel = CLASS_KINDS.includes(kind) ? build.classes.find(entry => entry.id === classId)?.level : undefined;
+  return classLevel ?? Math.max(1, build.classes.reduce((sum, entry) => sum + entry.level, 0));
+}
+
 const ORIGIN_KINDS: readonly PcCatalogKind[] = ["class", "subclass", "species", "background"];
 
 /** Held as an origin of the build itself. Every other kind is held as a feature. */

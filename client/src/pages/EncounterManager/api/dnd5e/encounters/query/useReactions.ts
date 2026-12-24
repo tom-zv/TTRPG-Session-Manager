@@ -69,7 +69,11 @@ export function ReactionUpdates() {
   useEffect(() => {
     const socket = getSocket("/encounter");
     const queryKey = ENCOUNTER_KEYS.reactions();
-    const changed = () => { void client.invalidateQueries({ queryKey }); };
+    const changed = () => {
+      void client.invalidateQueries({ queryKey });
+      // Whether a paid use can be taken back depends on the sheet, which changes without a new version of the board.
+      void client.invalidateQueries({ queryKey: ENCOUNTER_KEYS.all, predicate: query => ENCOUNTER_KEYS.isActivity(query.queryKey) });
+    };
     const lost = () => {
       void client.cancelQueries({ queryKey });
       void client.invalidateQueries({ queryKey, refetchType: "none" });

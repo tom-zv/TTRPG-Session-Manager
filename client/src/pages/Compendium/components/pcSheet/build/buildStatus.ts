@@ -642,7 +642,8 @@ export function openDecisions(
   decisions.unshift(...openOriginRows(build, catalog.options, entity.abilityScores).map(({ key, label }): OpenDecision => ({ kind: "origin", key: `origin:row:${key}`, stop: "origin", label, row: key })));
 
   for (const record of records) {
-    if (record.hp) continue;
+    // A roll a later typed total counts is not asked.
+    if (record.hp || record.covered) continue;
     const stop: StopKey = `level:${record.level}`;
     decisions.push({ kind: "hp", key: `${stop}:hp`, stop, label: "Hit points", record });
   }

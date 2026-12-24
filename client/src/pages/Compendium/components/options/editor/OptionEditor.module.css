@@ -137,6 +137,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* "Unlimited" is wider than the numbers. */
+.cells:has(.unlimited) {
+  grid-template-columns: repeat(auto-fill, minmax(3.75rem, 1fr));
+}
+
+.unlimited {
+  width: 100%;
+  /* A row of these is as tall as a row of values. */
+  height: 1.6rem;
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
 .cellLevel {
   color: var(--text-tertiary);
   font-size: var(--fs-xs);

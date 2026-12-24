@@ -37,7 +37,7 @@ async function setup() {
     name: 'Mira', size: 'medium', ac: 12, hp: 20, speed: 30, imageUrl: null, abilityScores: { str: 8, dex: 14, con: 12, int: 16, wis: 12, cha: 10 },
   }).expect(201)).body as { entity: { templateId: number } };
   const sheet = `/api/dnd5e/entities/${entity.templateId}/pc-sheet`;
-  const read = async () => (await asToken(http.get(sheet + scope), player.token).expect(200)).body as PcSheet;
+  const read = async (asGm = false) => (await asToken(http.get(sheet + scope), asGm ? gm.token : player.token).expect(200)).body as PcSheet;
   // The GM can take levels beyond the player's grant. New links still use player visibility.
   const save = async (body: PcBuildSave, token = gm.token) =>
     (await asToken(http.put(sheet + '/build' + scope), token).send(body).expect(200)).body as PcSheet;
@@ -74,12 +74,14 @@ async function setup() {
     await asToken(http.put(`${kind === 'spell' ? spells : options}/${id}/campaigns${scope}`), gm.token).send({ campaignIds: [other.id] }).expect(200);
   };
   const query = (filter: object) => asToken(http.get(spells + scope), player.token).query(filter);
+  const grant = (toLevel: number) => asToken(http.post('/api/dnd5e/party-levels' + scope), gm.token)
+    .send({ grants: [{ entityId: entity.templateId, toLevel }] }).expect(200);
   const list = async (entry: PcClass, build: PcBuild, extra: object = {}) => {
     const [listOptionId] = pcCastingListIds({ classes: [entry] });
     const response = await query({ listOptionId, listOwners: JSON.stringify(pcSpellListOwners(build, entry)), ...extra }).expect(200);
     return (response.body as { spells: Spell[] }).spells.map(row => row.id);
   };
-  return { player, read, save, refuse, refresh, option, replaceChoices, caster, detail, spell, onList, hide, moveAway, query, list };
+  return { player, read, save, refuse, refresh, option, replaceChoices, caster, detail, spell, onList, hide, moveAway, query, list, grant };
 }
 
 function take(option: PcCatalogOptionDetail, build: PcBuild, classId?: PcClassId, selections?: PcFeatureChoice[]): PcAcquireRequest {
@@ -349,7 +351,7 @@ test.each([['Fighter', 'Eldritch Knight'], ['Rogue', 'Arcane Trickster']])('%s u
 });
 
 test('a borrowed subclass keeps its list and takes new picks after its class is hidden', async () => {
-  const { caster, option, spell, onList, hide, read, save, list } = await setup();
+  const { caster, option, spell, onList, hide, read, save, list, grant, player: { token: playerToken } } = await setup();
   const wizard = await caster('Wizard');
   const fighter = await option({ kind: 'class', name: 'Fighter', description: 'Martial.' });
   const warrior = await option({ kind: 'class', name: 'Warrior', description: 'Martial.',
@@ -369,11 +371,17 @@ test('a borrowed subclass keeps its list and takes new picks after its class is 
   // The class's own link, as the GM's sheet has it.
   expect(await list(taken.build.classes[0], taken.build)).toEqual(expect.arrayContaining([shield, jump]));
 
-  const build = structuredClone(taken.build);
-  build.classes[0].level = 4;
-  build.levels!.push({ level: 4, classId: build.classes[0].id, spells: [] });
-  const saved = await save(pick({ expectedRevision: taken.revisions.build, build }, jump));
+  await grant(4);
+  // The player levels from their own sheet, which no longer links the class.
+  const own = await read();
+  const raised = structuredClone(own.build);
+  raised.classes[0].level = 4;
+  raised.levels!.push({ level: 4, classId: raised.classes[0].id, spells: [] });
+  const saved = await save(pick({ expectedRevision: own.revisions.build, build: raised }, jump), playerToken);
   expect(saved.build.spellSources.flatMap(source => source.spells.map(row => row.spellId))).toEqual([shield, jump]);
+  expect(saved.build.classes[0].origin.catalogId).toBeUndefined();
+  const asGm = await save({ expectedRevision: saved.revisions.build, build: (await read(true)).build });
+  expect(asGm.build.classes[0].origin.catalogId).toBe(warrior.id);
 });
 
 test('menus narrowed by a re-import keep the picks already held, and Spell Sniper takes only its list of attack cantrips', async () => {

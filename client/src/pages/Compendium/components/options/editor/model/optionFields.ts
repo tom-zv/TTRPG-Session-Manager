@@ -4,10 +4,12 @@ import type {
 } from "shared/DTO/pcCatalog/types.js";
 import type { PcAbility } from "shared/DTO/pcSheets/types.js";
 import { PC_CATALOG_LIMITS } from "shared/DTO/pcCatalog/validation.js";
+import { pcFixedIdentity, pcTrainingIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
 import { findTermCode, sourceOptions, termOptions } from "../../../../api/query/libraryVocabulary.js";
 import { PARENT_KINDS, PROGRESSION_KINDS } from "../../../pcSheet/features/OptionAuthoringForm.js";
 import { ABILITY_NAMES, ABILITY_ORDER, SKILL_ORDER, skillName } from "../../../pcSheet/play/AbilitiesAndSkills.js";
 import { fail, type FieldOption, type FieldParse, type FieldSpec, type TokenListSpec } from "../../../sheetEditor/fieldSpec.js";
+import type { FiniteChoice } from "./choices.js";
 import { newRowKey, type OptionDraft, type OptionModes, type RowList } from "./optionDraft.js";
 import { capitalize } from "src/utils/text.js";
 
@@ -206,7 +208,7 @@ export function tokenField<T>({ max = PC_CATALOG_LIMITS.name, check, ...options 
   read: (draft: OptionDraft) => readonly T[];
   write: (entries: T[], draft: OptionDraft, origins: ReadonlyArray<number | undefined>) => Partial<OptionDraft>;
   format: (entry: T) => string;
-  parse: (token: string, original?: T) => T | undefined;
+  parse: (token: string, original: T | undefined, draft: OptionDraft) => T | undefined;
 }): OptionTokens {
   return {
     ...options,
@@ -219,7 +221,7 @@ export function tokenField<T>({ max = PC_CATALOG_LIMITS.name, check, ...options 
       for (const [index, token] of tokens.entries()) {
         const at = origins[index];
         const original = at === undefined ? undefined : stored[at];
-        const entry = original !== undefined && format(original) === token ? original : parse(token, original);
+        const entry = original !== undefined && format(original) === token ? original : parse(token, original, draft);
         if (entry === undefined) return fail(`This ${options.noun} has fixed rules. Remove it and add a new one to change what it grants.`);
         entries.push(entry);
       }
@@ -308,6 +310,20 @@ const COMMON_PROFICIENCIES: Partial<Record<PcCatalogProficiency["kind"], string[
   weapon: ["Simple Weapons", "Martial Weapons"],
 };
 
+/** The "instead of" choice asked about a fixed skill or tool (`substituteFor`), which its new name or removal takes along. */
+const substituteOf = (draft: OptionDraft, { grantId, kind }: PcCatalogProficiency): FiniteChoice | undefined =>
+  grantId && (kind === "skill" || kind === "tool")
+    ? draft.choices.find((choice): choice is FiniteChoice => choice.kind === "proficiency" && choice.substituteFor === grantId)
+    : undefined;
+
+/** The choice for the fixed value's new name: its label says it, and it offers the old value where it offered the new one. */
+function renamedSubstitute(choice: FiniteChoice, was: PcCatalogProficiency, now: PcCatalogProficiency): FiniteChoice {
+  const [before, after] = [was, now].map(pcFixedIdentity);
+  const values = before === after ? choice.values : choice.values.map(value =>
+    pcTrainingIdentity(was.kind, value.value.slice(was.kind.length + 1)) === after ? { ...value, value: before, label: was.label } : value);
+  return { ...choice, label: choice.label.replace(was.label, now.label), values };
+}
+
 /** One kind's entries of a proficiency list. The other kinds' entries keep their places. */
 export function proficiencyTokens(list: ProficiencyList, kind: PcCatalogProficiency["kind"], prefix = ""): OptionTokens {
   const meta = PROFICIENCY_KINDS.find(entry => entry.kind === kind) ?? PROFICIENCY_KINDS[0];
@@ -333,15 +349,24 @@ export function proficiencyTokens(list: ProficiencyList, kind: PcCatalogProficie
         const next = queue.shift();
         return next ? [next] : [];
       });
-      return { [list]: orAbsent([...kept, ...queue]) };
+      const now = new Map(entries.flatMap(entry => entry.grantId ? [[entry.grantId, entry] as const] : []));
+      const choices = own(draft).reduce((choices, was) => {
+        const asked = substituteOf(draft, was);
+        const next = was.grantId ? now.get(was.grantId) : undefined;
+        if (!asked || next === was) return choices;
+        return choices.flatMap(choice => choice !== asked ? [choice] : next ? [renamedSubstitute(asked, was, next)] : []);
+      }, draft.choices);
+      return { [list]: orAbsent([...kept, ...queue]), ...(choices !== draft.choices ? { choices } : {}) };
     },
     format: entry => entry.label,
-    parse: (label, original) => {
+    parse: (label, original, draft) => {
       const value = (kind === "save" ? abilityKey(label) : undefined) ?? label.toLowerCase();
       // Imported labels can differ from their stored value (e.g. "Light Armor" for "light").
       if (original && (original.value.toLowerCase() === value || original.label.toLowerCase() === label.toLowerCase())) {
         return { ...original, label };
       }
+      // A granted value's other rules stay with it. One asked about "instead of" can take another name.
+      if (original && !original.rank && substituteOf(draft, original)) return { ...original, value, label };
       return original?.grantId || original?.branch || original?.rank ? undefined : { kind, value, label };
     },
   });

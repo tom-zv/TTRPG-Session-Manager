@@ -7,6 +7,7 @@ import { inSelected, isPcSubstituteChoice, isPcToolChoice, pcReplacedByCustom, p
 import { clampScore, pcAppliedIncreases } from "./scores.js";
 import { fixedLineKey, isPcCappedMarkOf, pcLineOwnership } from "./marks.js";
 import { withoutFeature } from "./refresh.js";
+import { GIVEN, pcCopyOwner, pcFeatHeir, pcHandedOver } from "./sharedFeats.js";
 
 // ─── A background's custom parts ──────────────────────────────────────────────
 
@@ -239,10 +240,14 @@ export function applyPcBackgroundCustom(
     // A package's feat is a pick of its choice (14b-R6): only the copy the background took for it goes, never another copy.
     const picked = new Set(standard.choices.flatMap(choice => choice.branch !== undefined && "options" in choice ? choice.options.map(target => target.id) : []));
     const granted = standard.references.filter(reference => GIVEN.has(reference.relation) && reference.option.kind === "feat" && !picked.has(reference.option.id))
-      .map(reference => reference.option.id);
-    for (const id of granted) {
-      const copy = result.features.find(feature => feature.source.catalogId === id && feature.id !== next.feat && feature.classId === undefined && !feature.from);
-      if (copy) result = withoutFeature(result, copy.id);
+      .map(reference => reference.option);
+    for (const target of granted) {
+      const copy = result.features.find(feature => feature.source.catalogId === target.id && feature.id !== next.feat && feature.classId === undefined && !feature.from
+        && pcCopyOwner(feature) !== "species");
+      if (!copy) continue;
+      // The species' answer names the same feat, which is held once: the copy is the species' now.
+      const heir = pcFeatHeir(result, copy, target, ["species"], new Map());
+      result = heir ? { ...result, features: replaceWhere(result.features, entry => entry.id === copy.id, entry => pcHandedOver(entry, heir)) } : withoutFeature(result, copy.id);
     }
     for (const feature of result.features.filter(entry => entry.from?.ref === "background" && entry.id !== next.feat)) {
       const choice = standard.choices.find(entry => entry.key === feature.from!.choice);
@@ -264,9 +269,6 @@ export function applyPcBackgroundCustom(
   delta.forEach((amount, ability) => { abilityScores[ability] = clampScore(abilityScores[ability] + amount); });
   return { build: result, entity: { ...entity, abilityScores } };
 }
-
-/** What a background gives outright. */
-const GIVEN = new Set(["grant", "feature", "progression"]);
 
 /**
  * The build and scores without the background's custom parts: what replacing the background (or linking a

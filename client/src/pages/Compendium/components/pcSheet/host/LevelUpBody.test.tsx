@@ -92,6 +92,38 @@ test("Level 2: a known target takes the cantrip picked in the same level, which 
     .toEqual([{ key: "cantrip", selections: [expect.objectContaining({ spellId: 702 })] }]);
 });
 
+test("a picker keeps its place and the keyboard when its question turns full and open again, and its filter stays its own", async () => {
+  const user = userEvent.setup();
+  const base = realSheet("humanBard");
+  const invoker = catalogOption({ ...warlock, id: 965, metadata: { hitDie: { count: 1, faces: 8 } }, choices: [
+    ...warlock.choices, { kind: "optionalFeature", key: "boon", label: "Boon", level: 2, count: 2, filter: { families: ["EI"] } },
+  ] });
+  const plain = (id: number, name: string) => catalogOption({ id, kind: "optionalFeature", name, source: "IRONVALE", origin: "homebrew", families: ["EI"] });
+  const options = [invoker, plain(966, "Fiendish Vigor"), plain(967, "Mask of Faces")];
+  const build: PcBuild = {
+    ...base.build, startingClassId: WARLOCK, features: [], pools: [], spellSources: [],
+    classes: [{ id: WARLOCK, origin: pcBuildOrigin(invoker), level: 1, hitDie: 8 }],
+    levels: [{ level: 1, classId: WARLOCK, spells: [], hp: { method: "max", value: 8 } }],
+  };
+  const catalog = createFakeCatalog({ options });
+  renderSheet(<PcCatalogAdapterContext.Provider value={catalog.adapter}><BuildHost /></PcCatalogAdapterContext.Provider>,
+    { sheet: withGrantedLevel(reprojectSheet(base, { build }), 2) });
+  await user.click(screen.getByRole("button", { name: /^Level up\b/ }));
+  const stop = within(await screen.findByRole("form", { name: "Level 2" }));
+  await user.click(await stop.findByRole("button", { name: "Invocations" }));
+  await user.click(await stop.findByRole("checkbox", { name: "Fiendish Vigor" }));
+  const second = stop.getByRole("checkbox", { name: "Mask of Faces" });
+  for (const checked of [true, false]) {
+    await user.click(second);
+    expect(second).toHaveProperty("checked", checked);
+    expect(second).toHaveFocus();
+  }
+  const filter = () => within(stop.getByRole("region", { name: /Invocations|Boon/ })).getByRole("searchbox");
+  await user.type(filter(), "mask");
+  await user.click(stop.getByRole("button", { name: "Boon" }));
+  expect(filter()).toHaveValue("");
+});
+
 test("changing the feat at this stop removes its extra cantrip and invalidates a pending pick", async () => {
   const user = userEvent.setup();
   const base = realSheet("humanBard");

@@ -1,4 +1,4 @@
-import type { ItemEffect, ItemSpellCost } from "shared/domain/dnd5e/item.js";
+import type { ItemEffect, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 
 // Key specifics by their originating family, so a base weapon's name or a reprint cannot opt in.
 type Passive = Exclude<ItemEffect, { kind: "spell" }>;
@@ -59,8 +59,22 @@ for (const tier of ["dormant", "awakened", "exalted"]) {
   reviewedPassives.set(`named:infiltrator's key (${tier})|egw`, omit("attack"));
 }
 
-/** Upstream marks these as consumables because they break with their last charge. Until then they protect whoever carries them. */
-export const lastingConsumables: ReadonlySet<string> = new Set(["named:scarab of protection|xdmg"]);
+/**
+ * Upstream marks these as consumables because they break with their last charge. Until then they work for whoever carries
+ * them.
+ */
+export const lastingConsumables: ReadonlySet<string> = new Set([
+  "named:scarab of protection|xdmg", "named:talisman of pure good|xdmg", "named:talisman of ultimate evil|xdmg",
+  "named:talisman of pure good|dmg", "named:talisman of ultimate evil|dmg",
+]);
+
+const HOLY: ItemWielder["classes"] = ["Cleric", "Paladin"];
+
+/** Items whose bonuses work only for the wielder the book names (DMG p207); the 2024 printings name none. */
+export const limitedWielders: ReadonlyMap<string, ItemWielder> = new Map([
+  ["named:talisman of pure good|dmg", { classes: HOLY, alignment: "good" }],
+  ["named:talisman of ultimate evil|dmg", { classes: HOLY, alignment: "evil" }],
+]);
 
 /**
  * Items whose fixed speeds hold for as long as they are worn or held, by family for their variants.

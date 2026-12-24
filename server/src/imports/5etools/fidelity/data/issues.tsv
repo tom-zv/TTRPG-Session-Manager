@@ -41,10 +41,8 @@ option	feat:two-weapon fighting|xphb	unsupported: Text uses "@itemproperty"; its
 option	lineage:amonkhet|human|phb|psa	unsupported: Unrestricted or unsupported feat choice.
 option	lineage:bishatar and tirahar|elf (kaladesh)|psk|psk	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:drow|elf|phb|phb	unsupported: Text uses "@note"; its readable label was kept.
-option	lineage:duergar|dwarf|phb|mtf	unsupported: Unknown edition of source MTF: the 2024 lists are offered.
 option	lineage:eladrin|elf|phb|dmg	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:eladrin|elf|phb|mtf	unsupported: Text uses "@note"; its readable label was kept.
-option	lineage:githyanki|gith|mtf|mtf	unsupported: Unknown edition of source MTF: the 2024 lists are offered.
 option	lineage:high|elf|phb|phb	unsupported: Text uses "@note"; its readable label was kept.
 option	lineage:keldon|human|phb|psd	unsupported: Text uses "@hazard"; its readable label was kept.
 option	lineage:mark of shadow|elf|phb|erlw	unsupported: Text uses "@note"; its readable label was kept.

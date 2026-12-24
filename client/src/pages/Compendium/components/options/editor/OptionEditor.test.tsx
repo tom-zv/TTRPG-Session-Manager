@@ -252,6 +252,48 @@ describe("Option editor", () => {
     expect(catalog.calls.updates[0]?.input.metadata?.resources?.[0].capacity).toStrictEqual({ kind: "formula", by: "classLevel", factor: 0, minimum: 2 });
   });
 
+  test("a table of uses says Unlimited from the level that has no limit", async () => {
+    const authoring: PcCatalogOptionAuthoring = {
+      ...runeWarden(), metadata: { resources: [{
+        key: "rage", label: "Rage", capacity: { kind: "table", by: "classLevel", table: Array.from({ length: 20 }, () => 6), unlimitedFrom: 20 },
+        recovery: [{ on: "long", kind: "all" }],
+      }] },
+    };
+    const { user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, authoring);
+    const rage = group("Rage");
+    const level = rage.getByRole("combobox", { name: "Rage preview level" });
+    await user.selectOptions(level, "19");
+    expect(rage.getByRole("status")).toHaveTextContent("6");
+    await user.selectOptions(level, "20");
+    expect(rage.getByRole("status")).toHaveTextContent("Unlimited");
+  });
+
+  test("the level with no limit is set beside the level source, and its stored numbers come back with never", async () => {
+    const table = [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6];
+    const rage = { key: "rage", label: "Rage", capacity: { kind: "table" as const, by: "classLevel" as const, table }, recovery: [{ on: "long" as const, kind: "all" as const }] };
+    const { catalog, user } = await open(`/compendium?option=${WARDEN}&edit=1`, {}, { ...runeWarden(), metadata: { resources: [rage] } });
+    const limit = () => pick("Rage no limit from");
+    expect(limit()).toHaveDisplayValue("never");
+    expect(within(limit()).getAllByRole("option")).toHaveLength(21);
+    await user.selectOptions(limit(), "19");
+    for (const level of [19, 20]) {
+      expect(field(`Rage uses, level ${level}`)).toHaveValue("Unlimited");
+      expect(field(`Rage uses, level ${level}`)).toBeDisabled();
+    }
+    expect(field("Rage uses, level 18")).toHaveValue("6");
+    await user.selectOptions(limit(), "");
+    expect(field("Rage uses, level 20")).toHaveValue("6");
+    // Another capacity kind drops the level with no limit.
+    await user.selectOptions(limit(), "1");
+    await user.selectOptions(pick("Rage uses from"), "a formula");
+    await user.selectOptions(pick("Rage uses from"), "a table by level");
+    expect(limit()).toHaveDisplayValue("never");
+    await user.selectOptions(limit(), "20");
+    await save(user);
+    const saved = catalog.calls.updates[0].input.metadata?.resources?.[0].capacity;
+    expect(saved).toMatchObject({ kind: "table", unlimitedFrom: 20 });
+  });
+
   test("a stored combat floor survives editing another rule and a GM can add empty-only combat recovery", async () => {
     const authoring: PcCatalogOptionAuthoring = {
       ...runeWarden(), metadata: { resources: [{

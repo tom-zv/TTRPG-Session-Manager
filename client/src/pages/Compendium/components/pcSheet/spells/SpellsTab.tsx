@@ -2,6 +2,7 @@ import { FiSearch } from "react-icons/fi";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdChevronRight, MdExpandMore } from "react-icons/md";
 import type { PcSheet, PcSheetCommand, PcSpellSource, PcSpellView } from "shared/DTO/pcSheets/types.js";
+import { entrySpell } from "shared/domain/encounters/dnd5e/pcPlayEntries.js";
 import { pcIsSaveDcSource } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { Button } from "src/components/Button/Button.js";
 import { SpellCard } from "../../spells/SpellCard.js";
@@ -14,6 +15,7 @@ import { formatModifier } from "../play/AbilitiesAndSkills.js";
 import { CastPopover, castPoolId, castUnavailable, pcCastChoices } from "../play/CastPopover.js";
 import { GmSlotBand, poolRecoveryLabel } from "../play/PlayTab.js";
 import { poolCounter } from "../play/ResourceCounter.js";
+import { useNamedReaction } from "../play/ReactionUse.js";
 import { SheetSpellText, SpellActionName, useCatalogCastingTime } from "../play/SpellActionPreview.js";
 import { MicroBadge } from "../ui/MicroBadge.js";
 import { PipCounter } from "../ui/PipCounter.js";
@@ -147,7 +149,12 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
   showLevelTag: boolean;
   muteUnprepared: boolean;
 }) {
-  const { sheet, context } = usePcSheetAdapter();
+  const { sheet, context, reactions } = usePcSheetAdapter();
+  // In the Grave a reaction is not cast, by the GM either.
+  const barred = !!useNamedReaction(reactions?.barred ? (entry, from) => {
+    const own = entrySpell(from, entry);
+    return own?.sourceId === spell.sourceId && own.id === spell.id;
+  } : undefined);
   /** The pressed Cast button while its popup is open. */
   const [castAnchor, setCastAnchor] = useState<HTMLElement | null>(null);
   // Offered when step 01's planner accepts some payment now (slot, Pact, free use, ritual or at will).
@@ -208,7 +215,7 @@ function SpellRow({ spell, full, limitId, limitText, showPrepColumn, showLevelTa
             </span>
           )}
           <span className={styles.castSlot}>
-            {player && (spent || paused) ? (
+            {barred ? null : player && (spent || paused) ? (
               <button type="button" className={styles.castAction} disabled aria-describedby={spent ? spentId : undefined} aria-label={`Cast ${spell.name}`}>Cast</button>
             ) : spent ? (
               <>

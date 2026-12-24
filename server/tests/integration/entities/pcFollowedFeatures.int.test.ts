@@ -263,6 +263,17 @@ describe('the Storm Herald', () => {
     expect(state(await undo(6, options))).toEqual([['Sea 3'], [], { walk: 30, swim: 30 }]);
   });
 
+  test('it stays when the pick changes, and when the feature that picked it is removed', async () => {
+    const { soul, both, saved } = await world();
+    await saved([], { entity: { speeds: { walk: 30, swim: 30 } } });
+    await saved(await both('Sea'));
+    expect(state(await saved(await both('Tundra')))[2]).toEqual({ walk: 30, swim: 30 });
+    const { build } = await saved(await both('Sea'));
+    const removed = build.features.find(feature => feature.source.catalogId === soul.id)!;
+    const left = build.features.filter(feature => feature !== removed && feature.from?.ref !== `feature:${removed.id}`);
+    expect(state(await saved([], { build: { ...build, features: left } }))[2]).toEqual({ walk: 30, swim: 30 });
+  });
+
   test('a hidden Storm Soul keeps its environment when Storm Aura changes, and a player is told nothing of it', async () => {
     const { aura, soul, targets, pick, both, saved, save, hide, detail, read, gm, owner } = await world();
     await saved(await both('Desert'));

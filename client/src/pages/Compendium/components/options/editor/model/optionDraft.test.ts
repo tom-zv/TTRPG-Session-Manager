@@ -241,6 +241,55 @@ describe("fixed grant tokens", () => {
   });
 });
 
+describe("a fixed 2014 skill or tool with an \"instead of\" choice", () => {
+  const value = (category: "skill" | "tool", name: string) =>
+    ({ category, value: `${category}:${name.toLowerCase()}`, label: name, eligibility: "untrained" as const });
+  const instead = (category: "skill" | "tool", name: string, others: string[]) => ({
+    kind: "proficiency" as const, key: `${category}-${name.toLowerCase()}-instead`, label: `Choose a ${category} instead of ${name}`, count: 1,
+    substituteFor: `${category}-${name.toLowerCase()}`, values: others.map(other => value(category, other)),
+  });
+  const fixed = (kind: "skill" | "tool", name: string) => ({ kind, value: name.toLowerCase(), label: name, grantId: `${kind}-${name.toLowerCase()}` });
+  const input: PcCatalogOptionAuthoring = {
+    ...runeWarden(), kind: "background",
+    metadata: { proficiencies: [fixed("skill", "Persuasion"), fixed("tool", "Lute")] },
+    choices: [instead("skill", "Persuasion", ["Deception", "Sleight of Hand"]), instead("tool", "Lute", ["Drum"])],
+  };
+  const edit = (kind: "skill" | "tool", text: string) => {
+    const { draft, modes } = draftOf(input);
+    const result = editToken(proficiencyTokens("proficiencies", kind), draft, modes, 0, text);
+    if (!result.ok) throw new Error(result.message);
+    const saved = draftToInput({ ...draft, ...result.patch });
+    expect(validatePcCatalogOption(saved)).toMatchObject({ ok: true });
+    return { proficiencies: saved.metadata?.proficiencies, choices: saved.choices ?? [] };
+  };
+
+  test("a rename takes its choice along: the label, and the old value in the place of the new one", () => {
+    const skill = edit("skill", "Sleight of Hand");
+    expect(skill.proficiencies?.[0]).toEqual({ kind: "skill", value: "sleight of hand", label: "Sleight of Hand", grantId: "skill-persuasion" });
+    expect(skill.choices[0]).toEqual({
+      ...instead("skill", "Persuasion", ["Deception", "Persuasion"]), label: "Choose a skill instead of Sleight of Hand",
+    });
+    expect(skill.choices[1]).toEqual(input.choices[1]);
+    const tool = edit("tool", "Drum");
+    expect(tool.choices[1]).toEqual({ ...instead("tool", "Lute", ["Lute"]), label: "Choose a tool instead of Drum" });
+  });
+
+  test("a name the choice does not offer changes only its label", () => {
+    expect(edit("tool", "Viol").choices[1]).toEqual({ ...instead("tool", "Lute", ["Drum"]), label: "Choose a tool instead of Viol" });
+  });
+
+  test("removing the fixed value takes its choice along", () => {
+    const saved = edit("skill", "");
+    expect(saved.proficiencies).toEqual([fixed("tool", "Lute")]);
+    expect(saved.choices).toEqual([input.choices[1]]);
+  });
+
+  test("a granted value without such a choice keeps its fixed rules", () => {
+    const { draft, modes } = draftOf({ ...input, choices: [] });
+    expect(editToken(proficiencyTokens("proficiencies", "skill"), draft, modes, 0, "Deception")).toMatchObject({ ok: false });
+  });
+});
+
 describe("level factors", () => {
   test.each([["⅓", 1 / 3], ["1/3", 1 / 3], ["0.33", 1 / 3], [".667", 2 / 3], ["1½", 1.5], ["1 1/2", 1.5], ["0,25", 0.25], ["0.6", 0.6], ["2", 2]])("reads %s", (text, value) => {
     expect(parseFactor(text)).toBeCloseTo(value, 12);

@@ -18,12 +18,12 @@ export function saveAsServer(change: PcBuildChange, sheet: PcSheet, options: Rea
   const { entity } = sheet;
   const stored = pcWithMovedOutsidePicks(sheet.build, change.build);
   const held = entity.abilityScores;
-  const sent = change.entity?.abilityScores ?? held;
+  const sent = change.entity?.abilityScores;
   const background = change.build.background?.catalogId;
   let state: { build: PcBuild; entity: PcAcquireEntity } = applyPcBackgroundCustom(stored, change.build, { ...entity, ...change.entity },
     background === undefined ? undefined : options.get(background));
   state = pcReleaseSavedIncreases(stored, state, options, pcScoreDecrease(stored, change.build, sent, held));
-  const counted = pcCountedScore(stored, state.build, "con", held.con, sent.con, options);
+  const counted = pcCountedScore(stored, state.build, "con", held.con, (sent ?? held).con, options);
   state = acquiredAsServer(state.build, { ...entity, ...change.entity, ...state.entity }, change.acquire ?? [], options, stored);
   const bound = sheet.context.authority.kind !== "persistent";
   const typed = change.typedMaximum && change.entity?.hp !== undefined;

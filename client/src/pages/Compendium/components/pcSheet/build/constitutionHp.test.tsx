@@ -14,7 +14,7 @@ import { RemoveConfirm, useFeatureEditing } from "../features/FeatureEditing.js"
 import { usePcSheetAdapter } from "../adapter.js";
 import { RUNE_IDS, runeguard, runeguardTamsin, runeSight, runeWard } from "../testSupport/acquireFixtures.js";
 import { createFakeCatalog } from "../testSupport/catalogFixtures.js";
-import { boundNeris, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
+import { boundNeris, newPc, reprojectSheet, withFinishedOrigin, withGrantedLevel } from "../testSupport/fixtures.js";
 import { renderSheet } from "../testSupport/renderSheet.js";
 import { saveAsServer } from "../testSupport/saveAsServer.js";
 import { BuildView } from "./BuildView.js";
@@ -148,6 +148,88 @@ describe("a level taken during an encounter owes its roll", () => {
   });
 });
 
+describe("a roll owed below a typed total", () => {
+  // Tamsin's 31 at CON 15 with level 4 taken in an encounter. The Amulet of Health sets 19: +2 more on each recorded level.
+  const amulet: PcSheet["inventory"]["items"] = [{
+    rowId: "amulet", name: "Amulet of Health", quantity: 1, equipped: true,
+    rules: { effects: [{ kind: "abilityScore", ability: "con", mode: "set", value: 19 }] },
+  }];
+  function waiting(worn: boolean): PcSheet {
+    const base = tamsin("open");
+    const levels = base.build.levels!.map((record): PcLevelRecord => record.level === 4 ? { ...record, rollOwed: true } : record);
+    const sheet = reprojectSheet(base, {
+      entity: { ...base.entity, templateId: worn ? 5301 : 5300, hp: worn ? 37 : 31 }, build: { ...base.build, levels, ...(worn ? { hpCredit: 6 } : {}) },
+      ...(worn ? { inventory: amulet } : {}),
+    });
+    return withGrantedLevel(sheet, 5);
+  }
+  const track = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    return within(await screen.findByRole("navigation", { name: "Build track" }));
+  };
+
+  test.each([
+    ["with nothing worn", false, "41", 0, 46], ["with the amulet worn", true, "51", 10, 51],
+  ] as const)("%s, the total counts level 4 and its stop no longer asks; Constitution moves it, and Undo asks again", async (_, worn, typed, credit, raisedTo) => {
+    const user = userEvent.setup();
+    const sheet = waiting(worn);
+    const taking = renderSheet(catalogued(<Build />), { sheet, saveBuild: serverSave });
+    await user.click((await track(user)).getByRole("button", { name: /^Level 5/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 5" }));
+    await user.click(stop.getByRole("button", { name: /^Hit points/ }));
+    await user.click(stop.getByRole("radio", { name: "Type a total" }));
+    await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), typed);
+    await user.click(stop.getByRole("button", { name: "Confirm Level 5" }));
+    await waitFor(() => expect(taking.recorder.saves).toHaveLength(1));
+    const [save] = taking.recorder.saves;
+    expect(save).toMatchObject({ entity: { hp: Number(typed) }, confirmedMaximum: { maximum: Number(typed), credit } });
+    expect(save.build.levels?.slice(3)).toMatchObject([{ level: 4, rollOwed: true, covered: { by: 5, modifier: 2 } }, { level: 5, hp: { method: "manual", value: 8 } }]);
+    const total = after(sheet, save);
+    taking.unmount();
+
+    const finished = renderSheet(catalogued(<Build />), { sheet: total, saveBuild: serverSave });
+    await user.click((await track(user)).getByRole("button", { name: /^Level 4/ }));
+    const four = within(await screen.findByRole("form", { name: "Finished Level 4" }));
+    expect(within(four.getByRole("listitem", { name: "Hit points" })).getByText("In the total typed at level 5")).toBeVisible();
+    await user.click(four.getByRole("button", { name: "Hit points" }));
+    expect(four.queryByRole("radio", { name: /^Average/ })).toBeNull();
+    finished.unmount();
+
+    // CON 16 outside a level: one on each of five levels, or nothing while the amulet sets 19.
+    const boon: PcFeature = { id: "feature-boon" as PcFeatureId, name: improvement.name, category: "feat", choices: [], paragraphs: [], source: { name: improvement.name, catalogId: improvement.id } };
+    const raised = after(total, { expectedRevision: total.revisions.build, build: { ...total.build, features: [...total.build.features, boon] },
+      acquire: [{ optionId: improvement.id, featureId: boon.id, keys: [`${improvement.id}:abilityIncrease:fixed.con`] }] });
+    expect(raised.entity).toMatchObject({ hp: raisedTo, abilityScores: { con: 16 } });
+    const { build, entity } = resolveChangePlan(raised, { kind: "removeLevels", fromLevel: 5 }, byId);
+    const back = after(raised, { expectedRevision: raised.revisions.build, build, entity });
+    // Three levels at CON 16 are 34, and 37 at the amulet's 19.
+    expect(back.entity.hp).toBe(worn ? 37 : 34);
+    expect(back.build.levels?.at(-1)).toEqual({ level: 4, classId: RUNE_IDS.classId, spells: [], rollOwed: true });
+  });
+
+  test("a total typed on a level that raises Constitution counts the owed level at the raised modifier: Undo returns the start", async () => {
+    const user = userEvent.setup();
+    const base = tamsin();
+    // Levels 1 and 2 hold 22 of the 31; level 3 owes its roll. At CON 16 the two give 24, and 40 leaves 13 + 3 for level 4.
+    const sheet = withGrantedLevel(reprojectSheet(base, {
+      entity: { ...base.entity, templateId: 5302, hp: 22 },
+      build: { ...base.build, levels: [...base.build.levels!.slice(0, 2), { level: 3, classId: RUNE_IDS.classId, spells: [], rollOwed: true }] },
+    }), 4);
+    const { recorder } = renderSheet(catalogued(<Build />), { sheet, saveBuild: serverSave });
+    await user.click((await track(user)).getByRole("button", { name: /^Level 4/ }));
+    const stop = within(await screen.findByRole("form", { name: "Level 4" }));
+    await user.click(stop.getByRole("button", { name: /^Hit points/ }));
+    await user.click(stop.getByRole("radio", { name: "Type a total" }));
+    await user.type(stop.getByRole("spinbutton", { name: "Maximum hit points" }), "40");
+    await user.click(stop.getByRole("button", { name: "Confirm Level 4" }));
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const saved = after(sheet, recorder.saves[0]);
+    expect(saved.entity).toMatchObject({ hp: 40, abilityScores: { con: 16 } });
+    expect(saved.build.levels?.slice(2)).toMatchObject([{ covered: { by: 4, modifier: 3 } }, { hp: { value: 13 } }]);
+    expect(undone(saved, { kind: "removeLevels", fromLevel: 4 })).toMatchObject({ hp: 22, abilityScores: { con: 15 } });
+  });
+});
+
 describe("an increase taken where a level sits at its floor of 1", () => {
   // d8 at CON 9: 7 + 1 + 4 = 12. At CON 10 the level that rolled 1 still gives 1.
   const frail = () => {
@@ -225,6 +307,35 @@ describe("wearing an item that sets Constitution to 19", () => {
   });
 });
 
+describe("a first level that gives Constitution, with the current maximum kept", () => {
+  const hardy: PcCatalogOptionDetail = { ...runeguard, metadata: { ...runeguard.metadata, ...increase }, references: [] };
+  // CON 15 becomes 16 with the class. The kept 31 stands before benefits: at 16 the amulet's 19 adds one on the one level.
+  test.each([["with nothing worn", false, 31, 0], ["with an item that sets Constitution to 19", true, 32, 1]] as const)("%s: the save takes the maximum shown", async (_, worn, maximum, credit) => {
+    const user = userEvent.setup();
+    const sheet = reprojectSheet(newPc, {
+      entity: { ...newPc.entity, templateId: worn ? 5401 : 5400, hp: 31, abilityScores: { ...newPc.entity.abilityScores, con: 15 } },
+      ...(worn ? { inventory: [{ rowId: "amulet", name: "Amulet of Health", quantity: 1, equipped: true, rules: { effects: [{ kind: "abilityScore" as const, ability: "con" as const, mode: "set" as const, value: 19 }] } }] } : {}),
+    });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [hardy] }).adapter}><Build /></PcCatalogAdapterContext.Provider>, { sheet });
+    await user.click(screen.getByRole("button", { name: "Build" }));
+    await user.click(await screen.findByRole("button", { name: "Level 1" }));
+    const stop = within(await screen.findByRole("form", { name: "Level 1" }));
+    await user.click(stop.getByRole("button", { name: "Choose a class…" }));
+    const picker = within(await stop.findByRole("region", { name: "Choose a class" }));
+    await user.click(await picker.findByRole("option", { name: /^Runeguard\b/ }));
+    await user.click(await picker.findByRole("button", { name: "Select Runeguard" }));
+    const confirm = await stop.findByRole("button", { name: "Confirm Level 1" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await waitFor(() => expect(recorder.saves).toHaveLength(1));
+    const [save] = recorder.saves;
+    expect(save.acquire?.flatMap(request => request.keys)).toContain(`${hardy.id}:abilityIncrease:fixed.con`);
+    expect(save.confirmedMaximum).toEqual({ maximum, credit });
+    const saved = saveAsServer(save, sheet, new Map([[hardy.id, hardy]]));
+    expect(saved.kind === "ok" && saved.sheet.entity).toMatchObject({ hp: maximum, abilityScores: { con: 16 } });
+  });
+});
+
 function RemoveFirstImprovement() {
   const { sheet } = usePcSheetAdapter();
   const feature = sheet.build.features.find(entry => entry.source.catalogId === improvement.id);
@@ -253,6 +364,19 @@ describe("Add feature", () => {
     await user.click(screen.getByRole("button", { name: /^Remove Ability/ }));
     expect(removal.recorder.saves[0]).toMatchObject({ confirmedMaximum: { maximum: 40, credit: 0 } });
     expect(removal.recorder.saves[0].entity).toBeUndefined();
+  });
+
+  test("removing a feature with a fixed penalty gives its points back once: CON 14 to 16, 40 to 44", async () => {
+    const user = userEvent.setup();
+    const weary: PcCatalogOptionDetail = { ...plain, id: 990, kind: "feat", name: "Weary", metadata: { abilityIncreases: [{ ability: "con", amount: -2 }] } };
+    const feature: PcFeature = { id: "feature-weary" as PcFeatureId, name: weary.name, category: "feat", choices: [], paragraphs: [], source: { name: weary.name, catalogId: weary.id, applied: ["fixed.con"] } };
+    const base = tamsin({ method: "average", value: 7 });
+    const sheet = reprojectSheet(base, { entity: { ...base.entity, abilityScores: { ...base.entity.abilityScores, con: 14 } }, build: { ...base.build, features: [...base.build.features, feature] } });
+    const { recorder } = renderSheet(<PcCatalogAdapterContext.Provider value={createFakeCatalog({ options: [...options, weary] }).adapter}><RemoveConfirm feature={feature} onClose={() => {}} /></PcCatalogAdapterContext.Provider>, { sheet });
+    expect(await screen.findByText("Max HP 40 → 44")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Remove Weary" }));
+    const saved = saveAsServer(recorder.saves[0], sheet, new Map([...byId, [weary.id, weary]]));
+    expect(saved.kind === "ok" && [saved.sheet.entity.hp, saved.sheet.entity.abilityScores.con]).toEqual([44, 16]);
   });
 
   test.each(["hidden from the player", "not read"])("removing a feature %s says the maximum may change and confirms no number", async why => {
@@ -420,6 +544,14 @@ describe("a confirmed save is never refused over its maximum", () => {
     // B-R10. A penalty given back: 14 → 16 on four levels.
     { name: "a species whose penalty goes", ui: change({ kind: "species", to: { name: lucky.name } }),
       sheet: character(14, 40, { species: { name: frail.name, catalogId: frail.id, choices: [], applied: ["fixed.con"] } }), hp: 44, con: 16 },
+    // The plan gives the 2 points back itself: 14 → 16 on the three levels that stay, less level 4's 7 + 2.
+    { name: "Undo of a feat with a fixed penalty", ui: change(undo),
+      sheet: character(14, 40, { features: [feat(frail, { id: "feature-feat-at-level-4" as PcFeatureId, acquiredAtLevel: 4 })] }), hp: 34, con: 16 },
+    { name: "a species that goes with a penalty feat it gave", ui: change({ kind: "species", to: { name: lucky.name } }),
+      sheet: character(14, 40, { species: lineageHeld.species, features: [feat(frail, { from: { ref: "species", choice: LINEAGE_FEAT } })] }), hp: 44, con: 16 },
+    // +1 and −2 leave together: 14 → 15.
+    { name: "a species with an increase that goes with a penalty feat it gave", ui: change({ kind: "species", to: { name: lucky.name } }),
+      sheet: character(14, 40, { species: { ...lineageHeld.species, catalogId: stoneblood.id, name: stoneblood.name, applied: ["fixed.con"] }, features: [feat(frail, { from: { ref: "species", choice: LINEAGE_FEAT } })] }), hp: 40, con: 15 },
     // One species point and one feat point, each paid once by the plan's own decrease of 2.
     { name: "a species that goes with the feat it gave", ui: change({ kind: "species", to: { name: lucky.name } }),
       sheet: character(17, 44, { species: { ...lineageHeld.species, catalogId: stoneblood.id, name: stoneblood.name, applied: ["fixed.con"] }, features: [lineageFeat] }), hp: 40, con: 15 },

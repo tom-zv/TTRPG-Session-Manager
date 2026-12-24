@@ -4,9 +4,9 @@ import { FiCheck } from "react-icons/fi";
 import { reopenInput, type ReopenedInput } from "../../Shared/reopenDraft.js";
 import { getGroupPreview } from "../../../../api/dnd5e/encounters/historyApi.js";
 import { useHistoryAction, type HistoryScope } from "../../../../api/dnd5e/encounters/query/useHistory.js";
-import { EffectsIcon } from "../../Shared/toolIcons.js";
+import { EffectsIcon, ReactionIcon } from "../../Shared/toolIcons.js";
 import { creditOf, entryAmount, entryDetail, entryTitle, hpResults, isAdvance, outcomeLine, refusalText, resultText, settledText, turnOutcome, type HpResult } from "./activityText.js";
-import { isImmediate, lineText, lineWarns, type Corrections, type OpenReview } from "./useCorrections.js";
+import { isImmediate, lineText, lineWarns, type CorrectionKind, type Corrections, type OpenReview } from "./useCorrections.js";
 import styles from "./GmActivity.module.css";
 
 type Props = {
@@ -99,7 +99,7 @@ function Row({ entry, expanded, toggle, found, ...props }: Props & { entry: Hist
   // The rows of a reversal have nothing to open.
   const opens = !entry.reversal;
   const inside = <>
-    <span className={styles.mark} data-kind={kind} aria-hidden="true">{kind === "damage" ? "−" : kind === "heal" ? "+" : kind === "effect" ? <EffectsIcon /> : <FiCheck />}</span>
+    <span className={styles.mark} data-kind={kind} aria-hidden="true">{kind === "damage" ? "−" : kind === "heal" ? "+" : kind === "effect" ? <EffectsIcon /> : kind === "reaction" ? <ReactionIcon /> : <FiCheck />}</span>
     <span className={styles.text}><b>{entryTitle(entry)}</b>
       {(off || detail) && <small>{off && <span className={styles.tag}>Undone</span>}{detail}</small>}</span>
     {text && <span className={styles.amount} data-kind={kind}>{text}</span>}
@@ -129,7 +129,7 @@ function Options({ entry, scope, corrections, entries, find, press, noRoom }: Om
       {results.map((result, index) => <li key={result.event?.id ?? `none-${index}`}><b>{result.name}</b><small>{resultText(result)}</small>
         {result.event && <span>Credit <b>{creditOf(result.event)}</b>{result.event.isVoided && " · Excluded"}</span>}</li>)}
     </ul>}
-    {refused && <Refusal scope={scope} refusal={refused} entries={entries} find={find} />}
+    {refused && <Refusal scope={scope} refusal={refused} kind={entry.isEffective ? "undo" : "redo"} entries={entries} find={find} />}
     {correction && <div className={styles.buttons}>
       {correction.ok && <button type="button" className={styles.primary} data-act disabled={!ready} onClick={once(() => press(entry))}>
         {isImmediate(entry) ? verbOf(entry) : `Review ${verbOf(entry).toLowerCase()}`}</button>}
@@ -144,12 +144,12 @@ function Options({ entry, scope, corrections, entries, find, press, noRoom }: Om
 }
 
 /** The action in the way is asked for by its ID. One that is not on the loaded pages is not gone. */
-function Refusal({ scope, refusal, entries, find }: Pick<Props, "scope" | "entries" | "find"> & { refusal: HistoryRefusal }) {
+function Refusal({ scope, refusal, kind, entries, find }: Pick<Props, "scope" | "entries" | "find"> & { refusal: HistoryRefusal; kind: CorrectionKind }) {
   const loaded = entries.find(row => row.operationId === refusal.blockerId);
   const read = useHistoryAction(scope, refusal.reason === "dependency" && !loaded ? refusal.blockerId : undefined);
   const blocker = refusal.reason === "dependency" ? loaded ?? read.data?.entry : undefined;
   return <div className={styles.refusal}>
-    <p>{refusalText(refusal, blocker)}</p>
+    <p>{refusalText(refusal, blocker, kind)}</p>
     {blocker && !blocker.reversal && <button type="button" onClick={() => find(blocker)}>Show {hpResults(blocker).some(isDamage) ? "hit" : "action"}</button>}
   </div>;
 }
@@ -190,7 +190,7 @@ function Review({ scope, corrections, entries, send, back: leave, review: { entr
     <div className={styles.review}>
       <h3>{kind === "rewind" ? `Rewind to before ${entryTitle(entry)}?` : actions ? `Restore ${actions.length} actions` : turn?.subject && turn.turn ? `${turn.subject} → ${turn.turn}` : entryTitle(entry)}</h3>
       {turn && <p className={styles.sub}>{outcomeLine(turn).value}</p>}
-      {group && !group.ok ? <p role="alert" className={styles.gold}>{refusalText(group, entries.find(row => row.operationId === group.blockerId))}</p>
+      {group && !group.ok ? <p role="alert" className={styles.gold}>{refusalText(group, entries.find(row => row.operationId === group.blockerId), kind)}</p>
         : !plan ? <p role="status">Loading what this changes…</p> : <>
         {(!turn || !!lines?.length) && <dl className={styles.box} data-turn={!!turn} aria-label="What changes">
           {lines?.length ? lines.map(({ label: name, value, players }, index) => <div key={index} data-players={players}><dt>{name}</dt><dd>{value}</dd></div>)

@@ -1061,6 +1061,7 @@ describe("Compendium drift (design §2 step 8)", () => {
     await user.click(screen.getByRole("button", { name: "Review update" }));
     const review = within(await screen.findByRole("region", { name: "Update Genie Magic" }));
     const also = within(review.getByRole("group", { name: "Also add" }));
+    expect(review.queryByText("Only details the sheet does not show changed.")).not.toBeInTheDocument();
     for (const name of ["grease", "sleep"]) expect((also.getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(ticked);
     await user.click(review.getByRole("button", { name: "Update Genie Magic" }));
     await waitFor(() => expect(runs).toHaveLength(1));

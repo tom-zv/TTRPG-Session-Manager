@@ -49,21 +49,23 @@ export function pcWastingPlacements(
 }
 
 /**
- * A save's per-ability decrease of the scores it sends below the held ones (`held − sent`), which the releases of that
- * save consume: points the request lowered already are not taken again, and each point of the decrease counts once,
- * across the background's and every feature's releases (14-R1, Q51).
+ * A save's per-ability decrease of the scores it sends below the held ones (`held − sent`, below 0 for a raise), which the
+ * releases of that save consume: points the request lowered already are not taken again, the points of a penalty it gave
+ * back already are not given again, and each point counts once, across the background's and every feature's releases
+ * (14-R1, Q51). An ability it does not name was not sent.
  */
 export type PcScoreDecrease = Map<PcAbility, number>;
 
 /** Lowers one ability by the points released, less what the save's decrease already took (consumed here). */
 function releasePoints(scores: Record<PcAbility, number>, build: PcBuild, ability: PcAbility, amount: number, decrease?: PcScoreDecrease) {
-  // A penalty comes back in full: the request's decrease never stands for it.
+  const moved = decrease?.get(ability) ?? 0;
+  // Only a raise in the request stands for a penalty, and only a lowering for an increase.
+  const taken = amount < 0 ? Math.max(amount, Math.min(0, moved)) : Math.min(amount, Math.max(0, moved));
+  if (taken !== 0) decrease!.set(ability, moved - taken);
   if (amount < 0) {
-    scores[ability] = clampScore(scores[ability] - amount);
+    scores[ability] = clampScore(scores[ability] - (amount - taken));
     return;
   }
-  const taken = Math.min(amount, decrease?.get(ability) ?? 0);
-  if (taken > 0) decrease!.set(ability, decrease!.get(ability)! - taken);
   const score = scores[ability];
   const floor = Math.min(build.originScores?.base[ability] ?? 1, score);
   scores[ability] = Math.max(floor, score - (amount - taken));

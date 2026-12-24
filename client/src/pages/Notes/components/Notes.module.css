@@ -969,6 +969,27 @@
   font-weight: var(--fw-medium);
 }
 
+/* A link's passage the note does not have. It lies over the note, so it moves no text. */
+.passageNotice {
+  position: absolute;
+  z-index: var(--z-raised);
+  bottom: var(--spacing-md);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--spacing-md));
+  transform: translateX(-50%);
+  padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
 /* ===== Reader Stage & Document Body ===== */
 
 /* Holds what floats over the document without scrolling with it. */

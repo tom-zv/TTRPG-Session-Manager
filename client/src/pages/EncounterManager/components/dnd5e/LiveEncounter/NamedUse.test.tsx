@@ -1,0 +1,331 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { http } from "msw";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { CurrentEncounterDTO } from "shared/DTO/campaigns/types.js";
+import type { PcSheet, PcSheetCommand } from "shared/DTO/pcSheets/types.js";
+import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
+import type { EncounterRequest } from "shared/sockets/encounters/types.js";
+import { entity, state } from "shared/domain/encounters/dnd5e/testSupport.js";
+import { KeyboardShortcutsProvider } from "src/app/contexts/KeyboardShortcutsContext.js";
+import { NERIS_IDS, nerisVoss } from "src/pages/Compendium/components/pcSheet/testSupport/fixtures.js";
+import { installLayoutApis, installMatchMedia } from "src/test/fakes/matchMedia.js";
+import { fakeSocket, resetFakeSockets } from "src/test/fakes/socket.js";
+import { json } from "src/test/msw/handlers.js";
+import { server } from "src/test/msw/server.js";
+import { renderWithProviders, testCampaign, testUser } from "src/test/render.js";
+import { PlayerEncounter } from "../../PlayerEncounter.js";
+import { reactiveNeris, summaryOf } from "../Shared/Reactions/reactionBoard.js";
+import { LiveEncounter } from "./LiveEncounterView.js";
+
+vi.mock("src/services/SocketService/socket.js", async () => (await import("src/test/fakes/socket.js")).socketModule);
+
+const campaign = testCampaign();
+const player = testUser({ id: 2, isGm: false });
+const encounter: CurrentEncounterDTO = {
+  id: 7, system: "dnd5e", campaignId: campaign.id, name: "Ford", description: "", location: "", difficulty: "", status: "active", createdAt: "2026-11-01T00:00:00.000Z",
+};
+const PC = 3, GOBLIN = 4;
+type Host = "gm" | "desktop" | "phone";
+const HOSTS: Host[] = ["gm", "desktop", "phone"];
+
+const boundTo = (sheet: PcSheet, instanceId = PC) => ({ ...sheet, context: { ...sheet.context, campaignId: campaign.id,
+  authority: { ...sheet.context.authority, encounterId: encounter.id, instanceId } } } as PcSheet);
+const shown = (build: Partial<PcSheet["build"]> = {}) => boundTo(reactiveNeris(
+  { play: { ...nerisVoss.play, spent: { ...nerisVoss.play.spent, [NERIS_IDS.magicalCunningPool]: 0 } } }, { playChoices: {}, ...build }));
+const pc = { ...shown().entity, controllerRevision: 0, controllerUserIds: [player.id] };
+const goblin = { ...pc, templateId: 202, role: "creature", name: "Goblin", controllerUserIds: [] };
+
+const socket = () => fakeSocket("/encounter");
+let sheet: PcSheet;
+let commands: PcSheetCommand[];
+let member: Partial<ReturnType<typeof entity>>;
+let version: number;
+/** What the server says to the next use. `undefined` is no answer. */
+let answer: () => unknown;
+
+beforeEach(() => {
+  installLayoutApis();
+  sheet = shown();
+  commands = [];
+  member = {};
+  version = 41;
+  answer = () => ({ success: true });
+  server.use(
+    http.get("/api/users/me/preferences", () => json({ preferences: {} })),
+    http.get("/api/dnd5e/encounters/7", () => json({ encounter })),
+    http.get("/api/dnd5e/encounters/summaries", () => json({ encounters: [encounter] })),
+    http.get("/api/dnd5e/encounters/7/history", () => json({ encounterId: 7, version, phase: "running", runId: null, entries: [], nextCursor: null })),
+    http.get("/api/dnd5e/encounters/7/reactions", () => json({ ...summaryOf(sheet) })),
+    http.get("/api/campaigns/1/current-encounter", () => json({ encounter })),
+    http.get("/api/campaigns/1/encounter-history", () => json({ encounters: [] })),
+    http.get("/api/campaigns/1/members", () => json({ members: [] })),
+    http.get("/api/campaigns/1/party", () => json({ party: [] })),
+    http.post("/api/dnd5e/entities/batch", () => json({ entities: [pc, goblin] })),
+    http.get("/api/dnd5e/entities/mine", () => json({ entities: [pc] })),
+    http.get("/api/dnd5e/effects", () => json([])),
+    http.get("/api/dnd5e/effects/suggestions/:id", () => json([])),
+    http.get("/api/dnd5e/spells", () => json({ spells: [] })),
+    http.get("/api/dnd5e/entities/:id/pc-sheet", () => json(sheet)),
+    http.post("/api/dnd5e/entities/:id/pc-sheet/commands", async ({ request }) => {
+      commands.push(await request.json() as PcSheetCommand);
+      return json(sheet);
+    }),
+  );
+  socket().autoAck("encounter:join", () => ({ success: true, encounterState: state(2, {
+    id: 7, version, currentTurn: 1, initiativeOrder: [PC, GOBLIN], nextInstanceId: 5,
+    entityStates: [entity({ instanceId: PC, templateId: pc.templateId, maxHp: 40, currentHp: 33, ...member }), entity({ instanceId: GOBLIN, templateId: goblin.templateId })],
+  }) }));
+  socket().autoAck("encounter:leave", () => ({ success: true }));
+  socket().autoAck("pc-sheet:watch", () => ({ success: true }));
+  socket().autoAck("encounter:request", () => answer());
+});
+afterEach(() => resetFakeSockets());
+
+const requests = () => socket().emitsOf("encounter:request").map(([request]) => request as EncounterRequest<DnD5eEncounterEvent>);
+const uses = () => requests().flatMap(({ requestedEvents }) => requestedEvents).filter(event => event.type === "useReaction");
+const deliver = (...events: DnD5eEncounterEvent[]) => act(() => socket().serverEmit("encounter:operation", {
+  encounterId: 7, operationId: `op-${++version}`, version, createdAt: "2026-12-05T00:00:00.000Z", appliedEvents: events,
+}));
+
+async function open(host: Host) {
+  installMatchMedia(host === "phone" ? 390 : 1440, { pointer: host === "phone" ? "coarse" : "fine" });
+  const user = userEvent.setup();
+  const gm = host === "gm";
+  renderWithProviders(<KeyboardShortcutsProvider>
+    {gm ? <LiveEncounter campaignId={campaign.id} encounterId={7} system="dnd5e" isGm /> : <PlayerEncounter />}
+  </KeyboardShortcutsProvider>, { user: gm ? testUser() : player, campaigns: [campaign], route: `/encounter-manager/${campaign.id}${gm ? "/7" : ""}?sheet=${PC}` });
+  const area = host === "phone" ? await screen.findByRole("region", { name: "My Sheet" }) : await screen.findByRole("dialog", { name: pc.name });
+  await within(area).findByRole("button", { name: "Fire Bolt" });
+  return { user, area: within(area) };
+}
+const riposte = { name: /^Use Riposte/ };
+
+describe.each(HOSTS)("a named reaction on the sheet of the %s", host => {
+  test("one press of Use pays with its counter and marks in one request, and nothing is sent to the sheet", async () => {
+    const { user, area } = await open(host);
+    await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+    expect(area.getByRole("button", riposte).closest("li")).toHaveTextContent("Magical Cunning × 1");
+    await user.dblClick(area.getByRole("button", riposte));
+    await waitFor(() => expect(uses()).toHaveLength(1));
+    expect(requests()[0]).toMatchObject({ baseVersion: 41, requestedEvents: [{ type: "useReaction", values: {
+      targetId: PC, key: "riposte", payment: { kind: "pool", poolId: NERIS_IDS.magicalCunningPool }, override: false,
+      expected: { build: sheet.revisions.build, play: sheet.revisions.play, reactionUsed: false },
+    } }] });
+    // The second press of a double-click must not open the exception behind the first.
+    deliver({ type: "namedReaction", values: { targetId: PC } });
+    await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Use anyway" })).toBeNull();
+    expect(commands).toEqual([]);
+  });
+
+  test("Cast of a reaction names the reaction and goes to the board, on Play and on Spells", async () => {
+    const { user, area } = await open(host);
+    await waitFor(() => expect(area.getByRole("button", { name: "Cast Shield" })).toBeEnabled());
+    await user.click(area.getByRole("button", { name: "Cast Shield" }));
+    let chooser = within(screen.getByRole("dialog", { name: "Cast Shield" }));
+    expect(chooser.getByText(`Also spends ${pc.name}’s reaction.`)).toBeInTheDocument();
+    await user.click(within(chooser.getByRole("group", { name: "Use" })).getAllByRole("button")[0]);
+    await waitFor(() => expect(uses()).toHaveLength(1));
+    expect(uses()[0].values).toMatchObject({ key: `spell:${NERIS_IDS.wizardSource}:${NERIS_IDS.shield}`, override: false });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cast Shield" })).toBeNull());
+
+    await user.click(area.getByRole("tab", { name: "Spells" }));
+    await waitFor(() => expect(area.getByRole("button", { name: "Cast Shield" })).toBeEnabled());
+    await user.click(area.getByRole("button", { name: "Cast Shield" }));
+    chooser = within(screen.getByRole("dialog", { name: "Cast Shield" }));
+    await user.click(within(chooser.getByRole("group", { name: "Use" })).getAllByRole("button")[0]);
+    await waitFor(() => expect(uses()).toHaveLength(2));
+    expect(commands).toEqual([]);
+  });
+
+  test("a spent reaction asks for one exception, which another's turn keeps and the character's own turn ends", async () => {
+    member = { reactionUsed: true };
+    const { user, area } = await open(host);
+    if (host === "gm") await user.click(screen.getByRole("button", { name: /Pin entity:/ }));
+    await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+    await user.click(area.getByRole("button", riposte));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(screen.getByText("Magical Cunning · 1 → 0")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(uses()).toEqual([]);
+    expect(area.getByRole("button", riposte)).toHaveFocus();
+
+    await user.click(area.getByRole("button", riposte));
+    deliver({ type: "setCurrentHp", values: { targetId: PC, hp: 32 } });
+    expect(screen.getByRole("button", { name: "Use anyway" })).toBeInTheDocument();
+    deliver({ type: "nextTurn", values: {} });
+    expect(await screen.findByText(`${pc.name}’s reaction is ready again.`, { exact: false })).toHaveTextContent("Nothing was sent.");
+    expect(screen.queryByRole("button", { name: "Use anyway" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Review the use" }));
+    expect(uses()).toEqual([]);
+
+    deliver({ type: "setReactionUsed", values: { targetId: PC, used: true } });
+    await user.click(area.getByRole("button", riposte));
+    // The next turn is the Goblin's. A GM's reader follows it unless this character is pinned.
+    deliver({ type: "nextTurn", values: {} });
+    await user.click(screen.getByRole("button", { name: "Use anyway" }));
+    await waitFor(() => expect(uses()).toHaveLength(1));
+    expect(uses()[0].values).toMatchObject({ override: true, expected: { reactionUsed: true } });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Use anyway" })).toBeNull());
+  });
+
+  test("the mark beside Reaction marks alone", async () => {
+    const { user, area } = await open(host);
+    const heading = area.getByRole("heading", { name: /^Reaction/ });
+    await user.click(within(heading).getByRole("button", { name: "Reaction ready. Mark used" }));
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0].requestedEvents).toEqual([{ type: "setReactionUsed", values: { targetId: PC, used: true } }]);
+    expect(commands).toEqual([]);
+  });
+
+  test("a copy the sheet is not bound to keeps its ordinary Cast and gets no Use", async () => {
+    sheet = boundTo(shown(), 9);
+    const { user, area } = await open(host);
+    await waitFor(() => expect(area.getByRole("button", { name: "Cast Shield" })).toBeEnabled());
+    expect(area.queryByRole("button", riposte)).toBeNull();
+    await user.click(area.getByRole("button", { name: "Cast Shield" }));
+    const chooser = within(screen.getByRole("dialog", { name: "Cast Shield" }));
+    expect(chooser.queryByText(/reaction\.$/)).toBeNull();
+    await user.click(within(chooser.getByRole("group", { name: "Use" })).getAllByRole("button")[0]);
+    await waitFor(() => expect(commands).toEqual([expect.objectContaining({ kind: "cast" })]));
+    expect(requests()).toEqual([]);
+  });
+
+  test("in the Grave no reaction can be cast, used or marked, also in a feature's detail, and reading stays", async () => {
+    member = { inGrave: true, currentHp: 0 };
+    const { user, area } = await open(host);
+    const casts = () => area.queryAllByRole("button", { name: /^Cast / }).map(button => button.getAttribute("aria-label"));
+    expect(area.queryByRole("button", { name: /^(Cast Shield|Use )/ })).toBeNull();
+    expect(area.queryByRole("button", { name: /^Reaction (ready|spent)/ })).toBeNull();
+    // The GM keeps everything that is no reaction.
+    expect(casts().length > 0).toBe(host === "gm");
+    await user.click(area.getByRole("button", { name: "Riposte" }));
+    expect(await screen.findByText("Riposte text.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(area.getByRole("tab", { name: "Spells" }));
+    await area.findByRole("button", { name: "Shield" });
+    expect(area.queryByRole("button", { name: "Cast Shield" })).toBeNull();
+  });
+
+  test("a lost reply reads the board and the sheet again, sends nothing and never says that nothing was sent", async () => {
+    const { user, area } = await open(host);
+    await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+    answer = () => undefined;
+    let join: (() => void) | undefined;
+    const joins = socket().emitsOf("encounter:join").length;
+    const held = new Promise<void>(resolve => { join = resolve; });
+    let reads = 0;
+    server.use(http.get("/api/dnd5e/entities/:id/pc-sheet", async () => { reads += 1; await held; return json(sheet); }));
+    await user.click(area.getByRole("button", riposte));
+    const note = await screen.findByText(/No answer came for Riposte\./);
+    await waitFor(() => expect(socket().emitsOf("encounter:join")).toHaveLength(joins + 1));
+    await waitFor(() => expect(reads).toBeGreaterThan(0));
+    act(() => join!());
+    await waitFor(() => expect(note).toHaveTextContent("Check Activity before trying again."));
+    expect(screen.queryByText(/not (sent|recorded)|nothing was sent/i)).toBeNull();
+    expect(screen.queryByText(/The server did not answer/)).toBeNull();
+    expect(uses()).toHaveLength(1);
+    await waitFor(() => expect(area.getByRole("button", riposte)).not.toHaveAttribute("aria-disabled"));
+  });
+});
+
+test("until the board has been read whole, a lost use says only that, and no reaction can be used or marked", async () => {
+  const { user, area } = await open("desktop");
+  await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+  answer = () => undefined;
+  socket().autoAck("encounter:join", () => ({ success: false, error: "The server is busy" }));
+  await user.click(area.getByRole("button", riposte));
+  const note = (await screen.findByText(/No answer came for Riposte\./)).closest("[data-lost-use]")!;
+  await waitFor(() => expect(note).toHaveTextContent("The board could not be read again."));
+  expect(note).not.toHaveTextContent(/Activity|not sent|not recorded/);
+  expect(area.getByRole("button", { name: /^Reaction ready/ })).toBeDisabled();
+  await user.click(area.getByRole("button", riposte));
+  expect(uses()).toHaveLength(1);
+});
+
+/** The counters of the open sheet change under it: only `left` can still pay a slot. */
+async function leaveSlots(...left: string[]) {
+  const spent = Object.fromEntries(sheet.calculated.pools.filter(pool => pool.kind === "slot" || pool.kind === "pact")
+    .map(pool => [pool.id, left.includes(pool.id) ? pool.capacity - 1 : pool.capacity]));
+  sheet = boundTo(reactiveNeris({ play: { ...sheet.play, spent: { ...sheet.play.spent, ...spent } }, revisions: { ...sheet.revisions, play: sheet.revisions.play + 1 } }, { playChoices: {} }));
+  act(() => socket().serverEmit("pc-sheet:changed", { reason: "sheet" }));
+}
+
+test("a cast reviewed for one slot is never sent for another: with that slot gone the payment is asked again", async () => {
+  member = { reactionUsed: true };
+  const { user, area } = await open("desktop");
+  await waitFor(() => expect(area.getByRole("button", { name: "Cast Shield" })).toBeEnabled());
+  await user.click(area.getByRole("button", { name: "Cast Shield" }));
+  const chooser = within(screen.getByRole("dialog", { name: "Cast Shield" }));
+  await user.click(chooser.getByRole("button", { name: /^Level 1 slot/ }));
+  expect(chooser.getByText(/^Level 1 spell slots · /)).toBeInTheDocument();
+
+  await leaveSlots("slot:2");
+  const other = await chooser.findByRole("button", { name: /^Level 2 slot/ });
+  expect(chooser.queryByRole("button", { name: "Cast anyway" })).toBeNull();
+  expect(other).toHaveFocus();
+  await user.click(other);
+  expect(chooser.getByText("Level 2 spell slots · 1 → 0")).toBeInTheDocument();
+  expect(uses()).toEqual([]);
+  await user.click(chooser.getByRole("button", { name: "Cast anyway" }));
+  await waitFor(() => expect(uses()).toHaveLength(1));
+  expect(uses()[0].values).toMatchObject({ payment: { kind: "slot", poolId: "slot:2" }, override: true });
+});
+
+test("the only payment at opening is reviewed at once, and another one in its place is asked for", async () => {
+  member = { reactionUsed: true };
+  const { user, area } = await open("desktop");
+  await leaveSlots("slot:1");
+  await waitFor(() => expect(area.getByRole("button", { name: "Cast Shield" })).toBeEnabled());
+  await user.click(area.getByRole("button", { name: "Cast Shield" }));
+  const chooser = within(screen.getByRole("dialog", { name: "Cast Shield" }));
+  await waitFor(() => expect(chooser.getByRole("button", { name: "Cast anyway" })).toBeInTheDocument());
+  await leaveSlots("slot:2");
+  expect(await chooser.findByRole("button", { name: /^Level 2 slot/ })).toHaveFocus();
+  expect(chooser.queryByRole("button", { name: "Cast anyway" })).toBeNull();
+});
+
+test("the exception of a grant cast with a Pact Magic slot names the slot and the grant's own use", async () => {
+  member = { reactionUsed: true };
+  const use = NERIS_IDS.magicalCunningPool, bound = shown();
+  sheet = { ...bound, calculated: { ...bound.calculated, spells: bound.calculated.spells.map(spell => spell.id !== NERIS_IDS.shield ? spell
+    : { ...spell, eligible: true, freeUsePoolId: use, binding: { kind: "pactSlot", poolId: use }, rights: { ...spell.rights, poolId: use } }) } } as PcSheet;
+  const { user, area } = await open("desktop");
+  await waitFor(() => expect(area.getByRole("button", { name: "Cast Shield" })).toBeEnabled());
+  await user.click(area.getByRole("button", { name: "Cast Shield" }));
+  const chooser = within(screen.getByRole("dialog", { name: "Cast Shield" }));
+  await user.click(chooser.getByRole("button", { name: /^Pact Magic/ }));
+  expect(await chooser.findByText(/^Pact Magic .* → /)).toBeInTheDocument();
+  expect(chooser.getByText("Magical Cunning · 1 → 0")).toBeInTheDocument();
+});
+
+test("a feature with several counters asks which one pays, and a refusal says why and pays nothing", async () => {
+  const [first, second] = sheet.calculated.pools.filter(pool => pool.current > 0 && pool.kind !== "hitDie");
+  const build = shown().build;
+  sheet = shown({ features: build.features.map(feature => feature.id === ("riposte" as typeof feature.id) ? { ...feature, poolIds: [first.id, second.id] } : feature) });
+  answer = () => ({ success: false, error: "The character has changed. Review the reaction and try again." });
+  const { user, area } = await open("desktop");
+  await waitFor(() => expect(area.getByRole("button", riposte)).toBeEnabled());
+  await user.click(area.getByRole("button", riposte));
+  expect(uses()).toEqual([]);
+  const chooser = within(screen.getByRole("dialog", { name: "Use Riposte" }));
+  await user.click(chooser.getByRole("button", { name: text => text.startsWith(second.label) }));
+  await waitFor(() => expect(uses()).toHaveLength(1));
+  expect(uses()[0].values).toMatchObject({ payment: { kind: "pool", poolId: second.id } });
+  expect(await chooser.findByText("The character has changed. Review the reaction and try again.")).toBeInTheDocument();
+});
+
+test("Use stands in the feature's full detail on Features, and its exception asks there", async () => {
+  member = { reactionUsed: true };
+  const { user, area } = await open("desktop");
+  await user.click(area.getByRole("tab", { name: "Features" }));
+  await user.click((await area.findAllByRole("button", { name: /Intercept/ }))[0]);
+  await user.click((await screen.findAllByRole("button", { name: /^Use Intercept/ }))[0]);
+  expect(screen.getByText("No other cost")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Use anyway" }));
+  await waitFor(() => expect(uses()).toHaveLength(1));
+  expect(uses()[0].values).toMatchObject({ key: "intercept", override: true });
+  expect(uses()[0].values).not.toHaveProperty("payment.kind");
+});

@@ -171,6 +171,11 @@ export interface DnD5eEntityDetails extends CoreEntity {
   derivedFromId?: number;
   /** Upstream commit or input hash of the last import that touched the row; GM reads only. */
   importRevision?: string;
+  /**
+   * Where a player character's passive Perception comes from; read-only, in the GM's whole-entity answers only.
+   * `automatic` is what its sheet gives without a typed number, feats and worn items included.
+   */
+  passivePerceptionState?: { typed: boolean; automatic: number };
 }
 
 // Summary types for lightweight list display

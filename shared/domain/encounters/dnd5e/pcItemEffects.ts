@@ -1,4 +1,4 @@
-import type { ItemEffect, ItemSpellCost } from "shared/domain/dnd5e/item.js";
+import type { ItemEffect, ItemSpellCost, ItemWielder } from "shared/domain/dnd5e/item.js";
 import type {
   PcAbility, PcAttack, PcAttackId, PcBuild, PcCalculatedSheet, PcInventoryRow, PcItemBonus, PcItemModifier, PcItemPoolId, PcItemSpell,
   PcItemSpellSource, PcPoolView, PcRecoveryRule,
@@ -33,7 +33,17 @@ const hasArmorBase = (row: PcInventoryRow) => row.rules?.effects?.some(isArmorBa
 const isWornForArmorClass = (row: PcInventoryRow) =>
   hasArmorBase(row) || /^(?:shield|(?:light|medium|heavy) armor)$/.test(row.rules?.category ?? "");
 
-function applies(row: PcInventoryRow, effect: ItemEffect): boolean {
+/** What an effect's `wielder` is read from. */
+export type PcItemWielder = Pick<PcBuild, "classes" | "story">;
+
+/** No alignment entered, or one without the word ("Neutral"), matches nothing. */
+const isWielder = ({ classes, alignment }: ItemWielder, build: PcItemWielder | undefined): boolean =>
+  build !== undefined && new RegExp(`\\b${alignment}\\b`, "i").test(build.story.alignment ?? "")
+  && build.classes.some(entry => entry.level > 0
+    && classes.some(name => name.toLowerCase() === entry.origin.name.trim().toLowerCase()));
+
+function applies(row: PcInventoryRow, effect: ItemEffect, build: PcItemWielder | undefined): boolean {
+  if (effect.wielder && !isWielder(effect.wielder, build)) return false;
   // Attunement alone does not put armor on.
   if (effect.kind === "armorClass" && !row.equipped && isWornForArmorClass(row)) return false;
   switch (effect.requires ?? (row.rules?.requiresAttunement ? "attuned" : "equipped")) {
@@ -43,12 +53,17 @@ function applies(row: PcInventoryRow, effect: ItemEffect): boolean {
   }
 }
 
-/** With `picks`, also what the infusions and runes on the rows do. */
-export function projectItemEffects(rows: readonly PcInventoryRow[], picks: readonly PcActiveItemPick[] = []): PcItemProjection {
+/**
+ * With `picks`, also what the infusions and runes on the rows do. Without `build`, no effect limited to a `wielder`
+ * counts.
+ */
+export function projectItemEffects(
+  rows: readonly PcInventoryRow[], picks: readonly PcActiveItemPick[] = [], build?: PcItemWielder,
+): PcItemProjection {
   const projection: PcItemProjection = { modifiers: [], spells: [] };
   for (const row of rows) {
     for (const effect of row.rules?.effects ?? []) {
-      if (!applies(row, effect)) continue;
+      if (!applies(row, effect, build)) continue;
       if (effect.kind === "spell") projection.spells.push({ row, effect });
       else projection.modifiers.push({ rowId: row.rowId, item: row.name, effect });
     }

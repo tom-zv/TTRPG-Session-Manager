@@ -38,7 +38,8 @@ import { syncPcStatBlock, type SettledVitals } from "src/api/pcSheets/pcStatBloc
 // - both get the item's `rules` (what it does on a character sheet) only while the players of that
 //   campaign see the item, so GM and player calculate the same sheet.
 // Every write of a player character's list also refreshes the stat-block totals items change, and settles maximum HP when
-// Constitution from items changed (syncPcStatBlock).
+// Constitution from items changed (syncPcStatBlock). A GM's write with no campaign selected calculates them with the items
+// the character's own campaigns show its players (sheetLinks), and answers as any library read does.
 //
 // Row identity (see DnD5eInventoryRowId): every read gives each row a `rowId`, derived for rows stored
 // before IDs existed. Every write persists the IDs of all rows it keeps and mints `r-` IDs for new
@@ -154,6 +155,37 @@ async function fetchCatalogLinks(
     inScope: Boolean(row.in_scope),
     rules: readRules(row),
   }]));
+}
+
+/** The campaigns a character is in: the parties that hold it, and those a listed character is placed in. */
+async function campaignsOfCharacter(db: SqlExecutor, entityId: number): Promise<number[]> {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT campaign_id AS id FROM core.campaign_party WHERE entity_id = ?
+     UNION SELECT ev.campaign_id FROM core.entity_campaigns ev
+       JOIN core.entities c ON c.id = ev.entity_id AND c.availability = 'listed' WHERE ev.entity_id = ?
+     ORDER BY id`, [entityId, entityId]
+  );
+  return rows.map(row => row.id as number);
+}
+
+/**
+ * The links a character's sheet is calculated with: the viewer's own `links`, read in their campaign. With no campaign
+ * selected, an item counts when the players of any campaign the character is in see it; a character in none keeps the
+ * library's reading. For withRules only: never show a viewer these links.
+ */
+async function sheetLinks(
+  db: SqlExecutor, entityId: number, links: Map<number, CatalogLink>, viewer: InventoryViewer,
+): Promise<Map<number, CatalogLink>> {
+  if (campaignOf(viewer) !== null || links.size === 0) return links;
+  const campaigns = await campaignsOfCharacter(db, entityId);
+  if (campaigns.length === 0) return links;
+  const merged = new Map<number, CatalogLink>();
+  for (const campaignId of campaigns) {
+    for (const [id, link] of await fetchCatalogLinks(db, [...links.keys()], false, campaignId)) {
+      if (!playerSees(merged.get(id))) merged.set(id, link);
+    }
+  }
+  return merged;
 }
 
 const linkedIds = (items: DnD5eInventoryItem[]) =>
@@ -335,7 +367,9 @@ export async function readRowsWithRulesByEntity(
     return { entityId, items: readInventoryColumn(entityId, Number(row.revision), row.inventory) };
   });
   const links = await fetchCatalogLinks(connection, carried.flatMap(({ items }) => linkedIds(items)), false, campaignOf(viewer));
-  return new Map(carried.map(({ entityId, items }) => [entityId, withRules(items, links)]));
+  const read = new Map<number, DnD5eIdentifiedInventoryEntry[]>();
+  for (const { entityId, items } of carried) read.set(entityId, withRules(items, await sheetLinks(connection, entityId, links, viewer)));
+  return read;
 }
 
 function toEntries(items: DnD5eIdentifiedInventoryItem[], links: Map<number, CatalogLink>, viewer: InventoryViewer): DnD5eIdentifiedInventoryEntry[] {
@@ -550,7 +584,8 @@ export async function storeLockedInventory(
   const invalid = checkLinks(locked.items, identified, continued, links, writer);
   if (invalid) return invalid;
   const revision = await writeInventory(connection, locked.entityId, identified);
-  const settled = await syncPcStatBlock(connection, locked.entityId, withRules(locked.items, links), withRules(identified, links));
+  const rules = await sheetLinks(connection, locked.entityId, links, writer);
+  const settled = await syncPcStatBlock(connection, locked.entityId, withRules(locked.items, rules), withRules(identified, rules));
   return { status: "saved", items: identified, settled, inventory: { items: toEntries(identified, links, writer), revision } };
 }
 
@@ -594,7 +629,7 @@ async function replaceInventory(
 
     const revision = await writeInventory(connection, entityId, items);
     // One reading of each item for both lists: an item hidden between the two reads is no change of this write.
-    const rules = new Map([...storedLinks, ...links]);
+    const rules = await sheetLinks(connection, entityId, new Map([...storedLinks, ...links]), writer);
     await syncPcStatBlock(connection, entityId, withRules(stored.items, rules), withRules(items, rules));
     return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
   }, "READ COMMITTED");
@@ -625,7 +660,8 @@ async function appendInventoryItem(
     ];
     const revision = await writeInventory(connection, entityId, items);
     const links = await fetchCatalogLinks(connection, linkedIds(items), true, campaignOf(writer));
-    await syncPcStatBlock(connection, entityId, withRules(stored.items, links), withRules(items, links));
+    const rules = await sheetLinks(connection, entityId, links, writer);
+    await syncPcStatBlock(connection, entityId, withRules(stored.items, rules), withRules(items, rules));
     return { status: "saved", inventory: { items: toEntries(items, links, writer), revision } };
   }, "READ COMMITTED");
 }

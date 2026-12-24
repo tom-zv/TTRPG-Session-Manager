@@ -16,7 +16,7 @@ test("Wikilinks resolve by file name ignoring case; a note in the same folder wi
   const source = "[[mArKeT#Market Square|the square]] and [[other/MARKET]] and [[Market#^block-1]]";
   expect(prepareObsidianMarkdown(source, context).markdown).toBe(
     "[the square](/notes?note=Session%2FMarket.md#Market%20Square) and " +
-    "[other/MARKET](/notes?note=Other%2FMarket.md) and [Market](/notes?note=Session%2FMarket.md)",
+    "[other/MARKET](/notes?note=Other%2FMarket.md) and [Market](/notes?note=Session%2FMarket.md#%5Eblock-1)",
   );
   expect(prepareObsidianMarkdown("See [[#Treasure]] or [[#Treasure|the loot]].", context).markdown).toBe(
     "See [Treasure](/notes?note=Session%2FStart.md#Treasure) or [the loot](/notes?note=Session%2FStart.md#Treasure).",

@@ -16,6 +16,7 @@ import { PcSheetAdapterContext, type PcSheetFocus, type PcSheetTab } from "src/p
 import { PcSheetFrame } from "src/pages/Compendium/components/pcSheet/PcSheetFrame.js";
 import { CatalogSpellPreviews } from "src/pages/Compendium/components/pcSheet/play/SpellActionPreview.js";
 import { CreatureReader } from "../CreatureReader/CreatureReader.js";
+import type { BoardReaction } from "../boardReaction.js";
 import { boardQuickVitals, useQuickSheetBinding } from "./quickSheetBindings.js";
 import type { QuickSheetDock } from "./useQuickSheetDock.js";
 import { CharacterEditorContext } from "src/pages/Compendium/components/pcSheet/features/characterEditor.js";
@@ -62,6 +63,8 @@ export type QuickSheetPanelProps = {
   /** Work this player had not sent was dropped with the connection. */
   unsentCanceled?: boolean;
   onReconnect?: () => void;
+  /** The board's part of this sheet's named reactions. */
+  reaction?: BoardReaction;
   /** This board's join and eligibility are current. Until then the open sheet is readable and its commands paused. */
   admitted: boolean;
   /** A player's board is out of date: commands wait, the watch stays. */
@@ -80,11 +83,11 @@ const fullSheetUrl = (templateId: number, isGm: boolean) =>
  * combat essentials. It holds no board state; closing it leaves selection, turn, action source and
  * typed amounts as they were. Mounted only while open.
  */
-export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, admitted, paused, onClose }: QuickSheetPanelProps) {
+export function QuickSheetPanel({ onAccessLost, onRetired, playerPlaces, places, restored, entity, openable, userId, isGm, campaignId, encounterId, dock, onSwitch, activeIds = [], severalControlled = false, boardOffline = false, onReconnect, unsentCanceled, reaction, admitted, paused, onClose }: QuickSheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const switcherId = useId();
   const name = entityName(entity);
-  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, paused, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired });
+  const binding = useQuickSheetBinding({ userId, isGm, campaignId, templateId: entity.templateId, instanceId: entity.instanceId, boardEncounterId: encounterId, admitted, paused, inGrave: !isGm && entity.inGrave, owner: !isGm && severalControlled ? name : undefined, onRetired, reaction });
   // A GM whose refresh failed sees board vitals and a retry, never the sheet as it was before the failure.
   // A plain reconnect has no error and stays readable with commands paused.
   const refreshFailed = places !== undefined && binding.status === "ready" && !!binding.error;

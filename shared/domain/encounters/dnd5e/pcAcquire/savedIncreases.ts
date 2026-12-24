@@ -114,12 +114,12 @@ function lostBy(ref: PcOriginRef, before: PcBuild, after: PcBuild, ability: PcAb
 }
 
 /**
- * How far a save lowers each score below the held one (`held − sent`), for the releases to consume. Scores sent with other
- * base scores were typed: their decrease pays for no release.
+ * How far a save lowers each score below the held one (`held − sent`), below 0 for a raise, for the releases to consume.
+ * Empty when it sends no scores, and for scores sent with other base scores: those were typed and pay for no release.
  */
 export function pcScoreDecrease(stored: PcBuild | null, requested: PcBuild, sent: Scores | undefined, held: Scores): PcScoreDecrease {
   if (!sent || !sameBase(stored, requested)) return new Map();
-  return new Map((Object.keys(held) as PcAbility[]).flatMap(ability => sent[ability] < held[ability] ? [[ability, held[ability] - sent[ability]] as const] : []));
+  return new Map(ABILITY_KEYS.map(ability => [ability, held[ability] - sent[ability]] as const));
 }
 
 const sameBase = (stored: PcBuild | null, requested: PcBuild) => {
@@ -138,8 +138,8 @@ export function pcTypedScores(stored: PcBuild | null, requested: PcBuild, sent: 
 
 /**
  * `state`, a save of `previous`, less the points of the features and feature answers it dropped. `decrease` (consumed here)
- * is first spent on the class, species and background increases the save gives up, which only the request takes off the scores: one point
- * of it never pays for two owners. `unseen`: the options the sender could not read, so its scores still hold what an origin
+ * is first spent on the class, species and background increases (and penalties) the save gives up, which only the request settles in the
+ * scores: one point of it never pays for two owners. `unseen`: the options the sender could not read, so its scores still hold what an origin
  * linked to one gave. Such a species or background, when dropped, gives back here what the request did not take. Then the species' increases go that a changed origin leaves to the background. The same background's own parts are settled with it (`applyPcBackgroundCustom`).
  */
 export function pcReleaseSavedIncreases(
@@ -152,8 +152,10 @@ export function pcReleaseSavedIncreases(
       && pcOriginAt(state.build, ref)?.catalogId !== origin.catalogId;
     for (const ability of hidden ? ABILITY_KEYS : [...decrease.keys()]) {
       const lost = lostBy(ref, previous, state.build, ability, options);
-      const taken = Math.min(decrease.get(ability) ?? 0, Math.max(0, lost));
-      if (taken) decrease.set(ability, decrease.get(ability)! - taken);
+      const budget = decrease.get(ability);
+      // An origin the sender read is settled in its scores whole, also where a raise hides a lowering. Of a hidden one only what it lowered.
+      const taken = hidden ? Math.min(Math.max(0, budget ?? 0), Math.max(0, lost)) : lost;
+      if (taken && budget !== undefined) decrease.set(ability, budget - taken);
       if (!hidden || unseen!.typed.has(ability)) continue;
       const score = abilityScores[ability];
       abilityScores[ability] = clampScore(Math.max(Math.min(state.build.originScores?.base[ability] ?? 1, score), score - (lost - taken)));

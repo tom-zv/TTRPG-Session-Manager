@@ -209,7 +209,7 @@ export const LiveSkills: React.FC = () => {
 
 export const LiveDefense: React.FC<{ field: DefenseField }> = ({ field }) => <LiveTokenList spec={defenseTokens(field)} />;
 
-/** "darkvision 60 ft., passive Perception 13": blank or the computed value is automatic. */
+/** "darkvision 60 ft., passive Perception 13". What is automatic: see `PASSIVE_PERCEPTION_FIELD`. */
 export const LiveSenses: React.FC = () => (
   <LiveTokenList
     spec={SENSES}

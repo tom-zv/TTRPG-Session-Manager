@@ -6,6 +6,8 @@ import { turnGrantChanged } from "shared/domain/encounters/dnd5e/combat/turnSlot
 import type { DnD5eEncounterEvent } from "shared/domain/encounters/dnd5e/events/types.js";
 import { usesDeathSaves } from "shared/domain/encounters/dnd5e/settings.js";
 import { controlsEntity, hpDisplayFor, isVisibleTo, mayAdjustHp, turnAccess } from "shared/domain/encounters/dnd5e/view.js";
+import type { PcPoolId } from "shared/DTO/pcSheets/types.js";
+import type { PoolStand } from "src/api/pcSheets/pcReactionUse.js";
 import type { EntityCombatProfile } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import { EncounterAuthorizationError } from "../../EncounterAuthorizationError.js";
 import { authorizeDnD5eEvent, mayChangeEffects } from "../dnd5eEventAuth.js";
@@ -21,6 +23,8 @@ export interface ReversalContext extends ActionRun {
   profilesByTemplateId: ReadonlyMap<number, EntityCombatProfile>;
   /** Current binding facts from the sheet, never inferred from the action log. */
   bindings: readonly PcAuthorityFact[];
+  /** How a character's pool stands now. Null without such a pool, undefined when the viewer may not read the sheet. */
+  poolOf?: (entityId: number, poolId: PcPoolId) => PoolStand | null | undefined;
 }
 
 export interface ReversalPreview extends ActionRun, ActionReversal {
@@ -31,7 +35,7 @@ export interface ReversalPreview extends ActionRun, ActionReversal {
 
 type Refusal = {
   ok: false;
-  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder";
+  reason: "stale" | "forbidden" | "boundary" | "handoff" | "dependency" | "mismatch" | "reminder" | "resource";
   /** Server only. Project through the viewer's history filter before explaining. */
   blockerId?: string;
 };
@@ -41,7 +45,7 @@ function refuse(reason: Refusal["reason"], action?: ActionRecord): Refusal {
 }
 
 const reversible = new Set<DnD5eEncounterEvent["type"]>([
-  "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setReactionUsed", "setConditions",
+  "damage", "heal", "setCurrentHp", "setHp", "setTempHp", "setDeathSaves", "setReactionUsed", "namedReaction", "setConditions",
   "moveToGrave", "restoreFromGrave", "setInitiative", "nextTurn", "setHidden", "updateEncounterSettings",
   "effectChange", "addEntity", "removeEntity", "seedPcVitals", "markSecondaryPc", "rosterChange",
   "schedule", "remindersPlanned", "remindersDue",
@@ -68,6 +72,30 @@ function bindingUnchanged(action: ActionRecord, bindings: readonly PcAuthorityFa
     bindings.some(current => current.kind === "bound" && current.entityId === fact.entityId &&
       current.encounterId === fact.encounterId && current.instanceId === fact.instanceId &&
       current.bindingGeneration === fact.bindingGeneration));
+}
+
+/** How the pools of each character stand once a whole range is reversed, by character and pool ID. */
+export type PoolStands = ReadonlyMap<number, ReadonlyMap<PcPoolId, PoolStand>>;
+
+/** Walk every pool through the range, in the order the reversal takes it: each step must find the count, and the change
+ * that count is from, as the step before it left them. A count that came back to the same number is another change.
+ * Null when one does not, undefined when the viewer may not read the sheet. */
+function walkPools({ poolOf }: ReversalContext, targets: readonly ActionRecord[], redo: boolean): PoolStands | null | undefined {
+  const stands = new Map<number, Map<PcPoolId, PoolStand>>();
+  for (const { sheetUse } of redo ? targets : [...targets].reverse()) {
+    if (!sheetUse?.pools.length) continue;
+    const { entityId } = sheetUse;
+    const walked = stands.get(entityId) ?? new Map<PcPoolId, PoolStand>();
+    stands.set(entityId, walked);
+    for (const { poolId, before, after } of sheetUse.pools) {
+      const now = walked.get(poolId) ?? poolOf?.(entityId, poolId);
+      if (now === undefined) return undefined;
+      const left = redo ? before : after;
+      if (now === null || now.spent !== left.spent || now.at !== left.at) return null;
+      walked.set(poolId, redo ? after : before);
+    }
+  }
+  return stands;
 }
 
 function playerAllowed(context: ReversalContext, action: ActionRecord, before: RestoredState) {
@@ -206,6 +234,8 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
   if (handoff) return refuse("handoff", handoff);
   const blocker = firstBlocker(history, targets, redo);
   if (blocker) return refuse("dependency", blocker);
+  const pools = walkPools(context, targets, redo);
+  if (!pools) return refuse(pools === undefined ? "forbidden" : "resource");
 
   const restore: CombatRestore = {
     direction: redo ? "after" : "before",
@@ -223,14 +253,16 @@ function evaluate(context: ReversalContext, kind: ActionReversal["kind"], operat
     targets: targets.map(action => ({ operationId: action.operationId, expectedLastReversalId: action.lastReversalId })),
   };
   const statistics = targets.map(action => ({ encounterId, operationVersion: action.version, isEffective: redo }));
-  return { ok: true as const, preview, restore, statistics, targets, restored };
+  return { ok: true as const, preview, restore, pools, statistics, targets, restored };
 }
 
-/** Read-only eligibility and suffix preview. The actions and the board it would leave are for `compareReversal`.
+/** Read-only eligibility and suffix preview. The actions, and the board and pools it would leave, are for `compareReversal`.
  * Never return them, or a restore slice, to a history reader. */
 export function previewReversal(context: ReversalContext, kind: ActionReversal["kind"], operationId: string) {
   const result = evaluate(context, kind, operationId);
-  return result.ok ? { ok: true as const, preview: result.preview, targets: result.targets, restored: result.restored } : result;
+  if (!result.ok) return result;
+  const { preview, targets, restored, pools } = result;
+  return { ok: true as const, preview, targets, restored, pools };
 }
 
 /** Recompute under the write locks. Never accept a patch or a partial suffix from the requester.

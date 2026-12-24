@@ -1,9 +1,12 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { describe, expect, test } from 'vitest';
+import type { CompendiumPlacement } from 'shared/domain/compendiumScope.js';
 import type { Item, ItemEffect, ItemInput } from 'shared/domain/dnd5e/item.js';
 import type { DnD5eEntityDetails } from 'shared/domain/encounters/dnd5e/entity.js';
 import type { DnD5eEncounterEvent } from 'shared/domain/encounters/dnd5e/events/types.js';
 import type { DnD5eIdentifiedInventory, DnD5eInventoryItem } from 'shared/domain/encounters/dnd5e/inventory.js';
+import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.js';
+import { pcCoveredLevels } from 'shared/domain/encounters/dnd5e/pcLevels.js';
 import { expectedPcCommandDomains } from 'shared/domain/encounters/dnd5e/pcResources.js';
 import type { PcBuild, PcBuildSave, PcClassId, PcLevelRecord, PcSheet, PcSheetCommand } from 'shared/DTO/pcSheets/types.js';
 import type { SocketAck } from 'shared/sockets/types.js';
@@ -47,11 +50,14 @@ async function setup() {
   };
   const carry = async (items: DnD5eInventoryItem[]) =>
     ((await asToken(http.put(`${url}/inventory${scope}`), owner.token).send({ items }).expect(200)).body as DnD5eIdentifiedInventory).items;
-  const createItem = async (input: Partial<ItemInput>) => ((await asToken(http.post('/api/dnd5e/items'), gm.token).send({
-    name: 'Thing', source: 'HB', category: 'wondrous item', rarity: 'uncommon', requiresAttunement: false, aliases: [], details: {}, ...input,
-    placement: { campaignIds: null, hidden: false },
+  const createItem = async (input: Partial<ItemInput>, placement: CompendiumPlacement = { campaignIds: null, hidden: false }) => ((await asToken(http.post(
+    `/api/dnd5e/items${placement.campaignIds ? `?campaignId=${placement.campaignIds[0]}` : ''}`), gm.token).send({
+    name: 'Thing', source: 'HB', category: 'wondrous item', rarity: 'uncommon', requiresAttunement: false, aliases: [], details: {}, ...input, placement,
   }).expect(201)).body as { item: Item }).item;
   const editStatBlock = (data: Partial<DnD5eEntityDetails>) => asToken(http.put(`${url}${scope}`), gm.token).send({ data }).expect(200);
+  /** The GM's Gear save in the Compendium with no campaign selected. */
+  const carryWithoutCampaign = async (items: DnD5eInventoryItem[]) =>
+    ((await asToken(http.put(`${url}/inventory`), gm.token).send({ items }).expect(200)).body as DnD5eIdentifiedInventory).items;
   const deleteItem = (itemId: number) => asToken(http.delete(`/api/dnd5e/items/${itemId}`), gm.token).expect(204);
   /** What is stored, read past the API. */
   const stored = async () => {
@@ -69,7 +75,7 @@ async function setup() {
   const { build } = await read();
   await save({ build: { ...build, startingClassId: FIGHTER, classes: [{ id: FIGHTER, origin: { name: 'Fighter' }, level: 5, hitDie: 10 }], levels } });
   expect(await stored()).toMatchObject({ maximum: 44, credit: 0, currentHp: null });
-  return { gm, campaign, id, read, command, save, carry, createItem, editStatBlock, deleteItem, stored };
+  return { gm, campaign, id, read, command, save, carry, carryWithoutCampaign, createItem, editStatBlock, deleteItem, stored };
 }
 
 type Made = Awaited<ReturnType<typeof setup>>;
@@ -83,6 +89,20 @@ async function wearAmulet(made: Made) {
   const [row] = await made.carry([{ name: 'Amulet', quantity: 1, itemId: amulet.id }]);
   const sheet = await made.command({ kind: 'attune', rowId: row.rowId, completedRest: true });
   return { amulet, row, sheet };
+}
+
+/** The character in a started encounter, which holds its hit points until `end`. */
+async function enter(made: Made) {
+  const sockets = await startSocketServer();
+  const encounterId = await encounterService.insertEncounter('dnd5e', {
+    system_id: await encounterService.getSystemId('dnd5e'), campaign_id: made.campaign.id, name: 'Bridge', gm_notes: [],
+  }, made.gm.user);
+  const socket = await sockets.connect('/encounter', made.gm.token);
+  expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
+  const apply = async (...events: DnD5eEncounterEvent[]) =>
+    expect(await emitWithAck(socket, 'encounter:request', encounterRequest(events, { encounterId })) as SocketAck).toEqual({ success: true });
+  await apply(addEntity(made.id), start);
+  return { end: async () => apply(await reviewed(encounterId, 'endCombat')) };
 }
 
 const withCon = (sheet: PcSheet, score: number) => ({ ...sheet.entity.abilityScores, con: score });
@@ -164,6 +184,27 @@ describe('the Amulet of Health on a level 5 character with Constitution 14', () 
   });
 });
 
+test.each([
+  ['the save that makes it an NPC', [{ role: 'npc', con: 16 }, { role: 'pc' }]],
+  ['a save while it is an NPC', [{ role: 'npc' }, { con: 16 }, { role: 'pc' }]],
+  ['the save that makes it a character again', [{ role: 'npc' }, { role: 'pc', con: 16 }]],
+] as const)('Constitution typed in %s moves no HP then or at the next build save', async (_, steps) => {
+  const made = await setup();
+  const { row } = await wearAmulet(made);
+  const { entity } = await made.read();
+  for (const step of steps) {
+    await made.editStatBlock({
+      ...('role' in step ? { role: step.role } : {}), ...('con' in step ? { abilityScores: { ...entity.abilityScores, con: step.con } } : {}),
+    });
+  }
+  // From 16 the amulet gives +1 a level, so 5 of the 54 are the character's own.
+  expect(await made.stored()).toMatchObject({ maximum: 54, credit: 5 });
+  await made.save();
+  expect(await made.stored()).toMatchObject({ maximum: 54, credit: 5 });
+  await made.command({ kind: 'endAttunement', rowId: row.rowId, completedRest: true });
+  expect(await made.stored()).toMatchObject({ maximum: 49, credit: 0 });
+});
+
 describe('an item equipped in Gear', () => {
   test('+2 Constitution counts with the equipped flag: a wounded character stays, a full one stays full, a lower maximum clamps', async () => {
     const made = await setup();
@@ -220,15 +261,7 @@ test('while an encounter holds the character the amount stays owed, a typed scor
   const made = await setup();
   const amulet = await createAmulet(made);
   const [row] = await made.carry([{ name: 'Amulet', quantity: 1, itemId: amulet.id }]);
-  const sockets = await startSocketServer();
-  const encounterId = await encounterService.insertEncounter('dnd5e', {
-    system_id: await encounterService.getSystemId('dnd5e'), campaign_id: made.campaign.id, name: 'Bridge', gm_notes: [],
-  }, made.gm.user);
-  const socket = await sockets.connect('/encounter', made.gm.token);
-  expect(await emitWithAck(socket, 'encounter:join', { encounterId })).toMatchObject({ success: true });
-  const apply = async (...events: DnD5eEncounterEvent[]) =>
-    expect(await emitWithAck(socket, 'encounter:request', encounterRequest(events, { encounterId })) as SocketAck).toEqual({ success: true });
-  await apply(addEntity(made.id), start);
+  const encounter = await enter(made);
 
   const before = await made.stored();
   const bound = await made.command({ kind: 'attune', rowId: row.rowId, completedRest: true });
@@ -240,7 +273,84 @@ test('while an encounter holds the character the amount stays owed, a typed scor
   expect(typed.calculated.hp).toEqual({ bonus: 5, owed: 10 });
   expect(await made.stored()).toMatchObject({ maximum: 44, credit: -5 });
 
-  await apply(await reviewed(encounterId, 'endCombat'));
+  await encounter.end();
   expect((await made.command({ kind: 'settleMaxHp' })).vitals.maxHp).toBe(54);
   expect(await made.stored()).toMatchObject({ maximum: 54, credit: 5 });
+});
+
+describe('a roll owed below a typed total', () => {
+  /** Level 6 taken without its roll, then 58 typed at level 7: 44, 12 + 2, and nothing yet from level 6. */
+  async function typedTotal(made: Made) {
+    const { build } = await made.read();
+    const owed: PcLevelRecord = { level: 6, classId: FIGHTER, spells: [], rollOwed: true };
+    const six = await made.save({ build: { ...build, classes: [{ ...build.classes[0], level: 6 }], levels: [...build.levels!, owed] } });
+    const seventh: PcLevelRecord = { level: 7, classId: FIGHTER, hp: { method: 'manual', value: 12 }, spells: [] };
+    await made.save({
+      build: { ...six.build, classes: [{ ...build.classes[0], level: 7 }], levels: [...pcCoveredLevels(six.build.levels!, 7, 2), seventh] },
+      entity: { hp: 58 }, typedMaximum: true, confirmedMaximum: { maximum: 58, credit: 0 },
+    });
+    expect(await made.stored()).toMatchObject({ maximum: 58, credit: 0 });
+    return owed;
+  }
+
+  test('the amulet adds 2 on all seven levels, Undo of the total leaves five of them and the roll owed, and taking it off gives 44', async () => {
+    const made = await setup();
+    const owed = await typedTotal(made);
+    const { row, sheet } = await wearAmulet(made);
+    expect(await made.stored()).toMatchObject({ maximum: 72, credit: 14 });
+    expect(sheet.build.levels?.[5]).toEqual({ ...owed, covered: { by: 7, modifier: 2 } });
+    const { build, entity } = resolveChangePlan(sheet, { kind: 'removeLevels', fromLevel: 7 }, new Map());
+    const undone = await made.save({ build, entity, confirmedMaximum: { maximum: 54, credit: 10 } });
+    expect(undone.build.levels?.at(-1)).toEqual(owed);
+    await made.command({ kind: 'endAttunement', rowId: row.rowId, completedRest: true });
+    expect(await made.stored()).toMatchObject({ maximum: 44, credit: 0 });
+  });
+
+  test('in an encounter the amulet\'s 14 stay owed and are settled once after it', async () => {
+    const made = await setup();
+    await typedTotal(made);
+    const encounter = await enter(made);
+    const { sheet } = await wearAmulet(made);
+    expect(sheet.vitals.maxHp).toBe(58);
+    expect(sheet.calculated.hp).toEqual({ bonus: 14, owed: 14 });
+    await encounter.end();
+    expect((await made.command({ kind: 'settleMaxHp' })).vitals.maxHp).toBe(72);
+    expect(await made.stored()).toMatchObject({ maximum: 72, credit: 14 });
+  });
+});
+
+describe('Gear saved in the Compendium with no campaign selected', () => {
+  test('an item placed only in the character\'s campaign still counts: its hit points leave with it, and the answer shows no more of it', async () => {
+    const made = await setup();
+    const placement = { campaignIds: [made.campaign.id], hidden: false };
+    const { build } = await made.read();
+    await made.save({ build: { ...build, armor: { ...build.armor, manual: null } } });
+    const belt = await made.createItem({ name: 'Sturdy Belt', details: { effects: [con('bonus', 2)] } }, placement);
+    const ward = await made.createItem({ name: 'Ward', details: { effects: [{ kind: 'armorClass', mode: 'bonus', value: 1 }] } }, placement);
+    const rows = await made.carry([{ name: 'Belt', quantity: 1, itemId: belt.id, equipped: true }, { name: 'Ward', quantity: 1, itemId: ward.id, equipped: true }]);
+    expect(await made.stored()).toMatchObject({ maximum: 49, credit: 5 });
+    expect((await made.read()).entity.ac).toBe(13);
+
+    const [kept] = await made.carryWithoutCampaign(rows.filter(row => row.itemId === ward.id));
+    expect(await made.stored()).toMatchObject({ maximum: 44, credit: 0 });
+    expect((await made.read()).entity.ac).toBe(13);
+    expect(kept).toMatchObject({ catalogOutOfScope: true });
+    expect(kept).not.toHaveProperty('rules');
+    expect(kept).not.toHaveProperty('item');
+    // A character every campaign has can also be edited there: that writes the sheet's fields again, the ward's point among them.
+    await dnd5ePool.execute("UPDATE core.entities SET availability = 'all' WHERE id = ?", [made.id]);
+    await asToken(createHttpAgent().put(`/api/dnd5e/entities/${made.id}`), made.gm.token).send({ data: { languages: ['Common', 'Elvish'] } }).expect(200);
+    expect((await made.read()).entity.ac).toBe(13);
+    await made.carryWithoutCampaign([]);
+    expect((await made.read()).entity.ac).toBe(12);
+  });
+
+  test('an item the campaign hides, or one of a campaign the character is not in, gives nothing', async () => {
+    const made = await setup();
+    const elsewhere = await createCampaign(made.gm.user);
+    const belts = await Promise.all([{ campaignIds: [made.campaign.id], hidden: true }, { campaignIds: [elsewhere.id], hidden: false }]
+      .map(placement => made.createItem({ name: 'Sturdy Belt', details: { effects: [con('bonus', 2)] } }, placement)));
+    await made.carryWithoutCampaign(belts.map(({ id }) => ({ name: 'Belt', quantity: 1, itemId: id, equipped: true })));
+    expect(await made.stored()).toMatchObject({ maximum: 44, credit: 0 });
+  });
 });

@@ -6,12 +6,13 @@ import { resolveChangePlan } from 'shared/domain/encounters/dnd5e/pcChangePlan.j
 import { pcBuildOrigin } from 'shared/domain/encounters/dnd5e/pcAcquire/origins.js';
 import { pcOpenSubstitutes, pcSubstitutesForReview } from 'shared/domain/encounters/dnd5e/pcAcquire/choices.js';
 import { calculatePcSheet } from 'shared/domain/encounters/dnd5e/pcSheet.js';
+import { withoutFeature } from 'shared/domain/encounters/dnd5e/pcAcquire/refresh.js';
 import { resolveAcquirePlan } from 'shared/domain/encounters/dnd5e/pcAcquire/plan.js';
 import { FEATURE_BENEFITS } from 'src/imports/5etools/convert/featureBenefits.js';
 import { dnd5ePool } from 'src/db.js';
 import { readRowsWithRules } from 'src/api/compendium/entities/dnd5e/dnd5eInventoryModel.js';
 import { asToken } from '../../support/http.js';
-import { gainedFeatures, ID, setup } from '../../support/pcAcquireSetup.js';
+import { classRules, gainedFeatures, ID, setup } from '../../support/pcAcquireSetup.js';
 import { pinnedWorld, type PinnedRecords } from '../../support/pinnedPcCatalog.js';
 
 describe('accepted defenses and senses (03)', () => {
@@ -1233,6 +1234,57 @@ describe('initiative and movement from accepted owners through the real save (08
     await add(spider);
     expect(await drop(climber)).toEqual({ walk: 30, climb: 30 });
     expect(await drop(spider)).toEqual({ walk: 30, climb: 30 });
+  });
+
+  // Species and background: the test above. A pick in a feature: Storm Soul in `pcFollowedFeatures`.
+  test.each(['climb', 'swim', 'fly'] as const)('a %s speed typed at the record\'s value stays when its lineage, its level or its feat goes, one the lineage or level gave does not', async mode => {
+    const own = { walk: 30, [mode]: 30 };
+    for (const typed of [true, false]) {
+      const made = await setup();
+      const metadata = { speeds: { [mode]: 30 } };
+      const lineage = await made.detail((await made.create({ kind: 'lineage', name: 'Highfolk', description: 'Moves.', metadata })).id);
+      const species = await made.detail((await made.create({ kind: 'species', name: 'Folk', description: 'Folk.',
+        choices: [{ kind: 'lineage', key: 'lineage', label: 'Lineage', count: 1, optionIds: [lineage.id] }] })).id);
+      const feat = await made.detail((await made.create({ kind: 'feat', name: 'Mover', description: 'Moves.', metadata })).id);
+      const stride = await made.detail((await made.create({ kind: 'classFeature', name: 'Stride', description: 'Moves.', level: 2, metadata })).id);
+      const walker = await made.detail((await made.create({ kind: 'class', name: 'Walker', description: 'Walks.', metadata: classRules,
+        references: [{ relation: 'progression', optionId: stride.id, level: 2 }] })).id);
+      const options = new Map([lineage, species, feat, stride, walker].map(option => [option.id, option]));
+      const send = async (build: PcBuild, acquire: PcAcquireRequest[], entity?: object) => {
+        const { revisions } = await made.read();
+        await made.save({ expectedRevision: revisions.build, build, acquire, ...(entity ? { entity } : {}) }).expect(200);
+        return made.read();
+      };
+      const undo = async (change: Parameters<typeof resolveChangePlan>[1]) => {
+        const plan = resolveChangePlan(await made.read(), change, options);
+        return (await send(plan.build, [], plan.entity)).entity.speeds;
+      };
+      const start = await made.read();
+      if (typed) await send(start.build, [], { speeds: own });
+      const left = typed ? own : { walk: 30 };
+
+      // Origin: the species' lineage, picked with it.
+      let sheet = await made.read();
+      let build: PcBuild = { ...sheet.build, species: pcBuildOrigin(species) };
+      const answer = [{ key: 'lineage', selections: [{ key: 'pick-1', label: lineage.name, catalogId: lineage.id }] }];
+      const lines = resolveAcquirePlan(species, { build, entity: sheet.entity, characterLevel: 1, selections: answer, options }).lines;
+      sheet = await send(build, [{ optionId: species.id, selections: answer, keys: lines.filter(line => line.apply && !line.alreadyPresent).map(line => line.key) }, take(lineage, sheet, build)]);
+      expect([sheet.build.features.some(feature => feature.source.catalogId === lineage.id), sheet.entity.speeds]).toEqual([true, own]);
+      expect(await undo({ kind: 'species' })).toEqual(left);
+
+      // A level's feature.
+      sheet = await made.read();
+      const levelled = made.levelTo(sheet, walker, 2);
+      sheet = await send(levelled.build, [...levelled.acquire, { ...take(stride, sheet, levelled.build), classId: ID }]);
+      expect([sheet.build.features.some(feature => feature.source.catalogId === stride.id), sheet.entity.speeds]).toEqual([true, own]);
+      expect(await undo({ kind: 'removeLevels', fromLevel: 2 })).toEqual(left);
+
+      // A feat, removed as Features removes it: that takes no speed along, typed or not.
+      sheet = await made.read();
+      sheet = await send(sheet.build, [take(feat, sheet)]);
+      const held = sheet.build.features.find(feature => feature.source.catalogId === feat.id)!;
+      expect((await send(withoutFeature(sheet.build, held.id), [])).entity.speeds).toEqual(own);
+    }
   });
 
   test('the stat block shows the sheet\'s Initiative where Dexterity alone says less, and a creature made of the character does not (C14-1-R4)', async () => {

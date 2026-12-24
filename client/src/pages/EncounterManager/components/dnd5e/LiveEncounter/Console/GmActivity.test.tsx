@@ -311,6 +311,36 @@ test.each([[true, "No answer came. Press again."], [false, "The board changed fi
     expect(await tray().findByText(`Not undone · 2 actions. ${why}`)).toBeVisible();
   });
 
+test("a counter that changed under an open rewind is named after the refusal, once, and the next review says it before a press", async () => {
+  fight.rows = [row("shield", 6, "Cast Shield · 1 level 1 slot"), row("a", 5, "Damage 1")];
+  const { user, confirm } = open({ unanswered: () => false }, () => {
+    // The sheet changed and the board did not, so nothing on screen told of it.
+    server.use(http.get(`${url}/:id/rewind-preview`, () => json({ ok: false, reason: "resource" })));
+    return false;
+  });
+  await expand(user);
+  await user.click(await button(/Damage 1/));
+  await user.click(await button("Rewind to before this…"));
+  await user.dblClick(await button("Rewind 2 actions"));
+  expect(await tray().findByText("Not undone · 2 actions. A resource used here has changed since. Nothing was rewound.")).toBeVisible();
+  expect(pressed(confirm)).toEqual(["rewind a+shield"]);
+  if (!screen.queryByRole("button", { name: "Rewind to before this…" })) await user.click(await button(/Damage 1/));
+  await user.click(await button("Rewind to before this…"));
+  expect(await tray().findByRole("alert")).toHaveTextContent("A resource used here has changed since. Nothing was rewound.");
+  expect(screen.queryByRole("button", { name: "Rewind 2 actions" })).toBeNull();
+  expect(confirm).toHaveBeenCalledOnce();
+});
+
+test("a grouped Redo that a counter stands in the way of does not blame the action it is shown on", async () => {
+  fight.rows = [row("a", 5, "Damage 1", { isEffective: false, lastReversalId: "r", refusal: { ok: false, reason: "resource" } })];
+  const { user } = open();
+  await expand(user);
+  await user.click(await button("Show undone (1)"));
+  await user.click(await button(/Damage 1/));
+  expect(tray().getByText("A resource used here has changed since. Adjust it on Play.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Redo/ })).toBeNull();
+});
+
 const unclear = "No answer · 3 actions. Activity shows which of them stand.";
 type Step = [kind: HistoryPreview["kind"], ids: string[]];
 const all = ["a", "b", "c"];
@@ -710,6 +740,24 @@ test("a found action that is drawn again gets the keyboard back without scrollin
   expect(document.body).toHaveFocus();
 });
 
+test("a named reaction is one row: who used what, the cost, and an exception by name", async () => {
+  const seren = { affected: [{ instanceId: 4, name: "Seren" }] };
+  fight.rows = [
+    row("d", 7, "Used Sidestep · Override", { ...seren, use: { name: "Sidestep", spell: false, costs: [], override: true } }),
+    row("c", 6, "Used Stand, Fight · Focus × 1", { ...seren, offTurn: "Seren", use: { name: "Stand, Fight", spell: false, costs: [{ kind: "pool", label: "Focus", amount: 1 }] } }),
+    row("b", 5, "Cast Shield · 1 free use", { ...seren, use: { name: "Shield", spell: true, costs: [{ kind: "freeUse", amount: 1 }] } }),
+    row("a", 4, "Cast Healing Effect · 1 level 1 slot", { ...seren, use: { name: "Healing Effect", spell: true, costs: [{ kind: "slot", label: "level 1 slot", amount: 1 }] } }),
+  ];
+  const { user } = open();
+  await expand(user);
+  expect(await tray().findByRole("button", { name: /Seren used Sidestep · Override/ })).toHaveTextContent("Reaction stayed used");
+  expect(tray().getByRole("button", { name: /Seren used Stand, Fight/ })).toHaveTextContent("Focus × 1 · Reaction used · Off turn");
+  expect(tray().getByRole("button", { name: /Seren cast Shield/ })).toHaveTextContent("1 free use · Reaction used");
+  const spell = tray().getByRole("button", { name: /Seren cast Healing Effect/ });
+  expect(spell).toHaveTextContent("1 level 1 slot · Reaction used");
+  expect(spell.querySelector("[data-kind]")).toHaveAttribute("data-kind", "reaction");
+});
+
 test("each turn on record has its heading, an old row only its round, and who acted off turn is named", async () => {
   const turn = (id: number, name: string) => ({ turn: { id, name } });
   fight.rows = [
@@ -753,7 +801,7 @@ test("an open row shows each target's result with the credit it has now", async 
 });
 
 test.each<[HistoryOutcome["kind"], HistoryOutcome["before"], HistoryOutcome["after"], string]>([
-  ["life", "grave", "up", "In the Grave → Up"], ["deathSaves", "1/2", "0/0", "1 passed, 2 failed → 0 passed, 0 failed"], ["reaction", true, false, "Used → Ready"],
+  ["life", "grave", "up", "In the Grave → Up"], ["deathSaves", "1/2", "0/0", "1 passed, 2 failed → 0 passed, 0 failed"], ["reaction", true, false, "Used → Ready"], ["reaction", true, true, "Stays used"], ["resource", 1, 2, "1 → 2 remaining"],
   ["effect", false, true, "Restored"], ["effect", true, true, "Changes"], ["damage", false, true, "Due again"], ["combatant", null, "play", "Not in the fight → In play"],
   ["reminder", "done", "pending", "Done → Pending"], ["reveal", "Chest", "Mimic", "Chest → Mimic"], ["reveal", null, "Mimic", "Nothing → Mimic"], ["other", null, null, "Changes"],
   ["publicName", "The Baron", "Goblin 1", "The Baron → Goblin 1"],

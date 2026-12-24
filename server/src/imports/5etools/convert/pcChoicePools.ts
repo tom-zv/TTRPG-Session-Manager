@@ -5,7 +5,7 @@ import type { SourceFilter } from "./source-filter.js";
 
 const classic = new Set([
   "PHB", "DMG", "MM", "AAG", "TCE", "MPMM", "GGR", "AI", "SCAG", "TOA", "MOT", "EGW", "BGDIA",
-  "WBTW", "GOS", "SATO", "BGG", "DSOTDQ", "SCC", "BMT", "XGE", "PSK", "ERLW", "PSI", "PSX", "PSZ", "VGM", "PSA", "PSD", "VRGR", "OGA", "LR", "TTP",
+  "WBTW", "GOS", "SATO", "BGG", "DSOTDQ", "SCC", "BMT", "XGE", "PSK", "ERLW", "PSI", "PSX", "PSZ", "VGM", "PSA", "PSD", "VRGR", "OGA", "LR", "TTP", "MTF",
 ]);
 // EFA (Eberron: Forge of the Artificer) prints 2024 rules (15-R10).
 const modern = new Set(["XPHB", "XDMG", "XMM", "FRHOF", "RHW", "EFA"]);

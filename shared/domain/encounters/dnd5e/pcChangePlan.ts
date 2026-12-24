@@ -1,7 +1,7 @@
 import type { PcCatalogChoice, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import type { PcChange, PcChangeEntity, PcChangeInput, PcChangePlan, PcChangeRemoval } from "shared/DTO/pcSheets/changePlan.js";
 import type {
-  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcInventoryRow, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
+  PcAbility, PcAcquireEntity, PcBuild, PcBuildOrigin, PcClass, PcClassId, PcFeature, PcFeatureChoice, PcFeatureId, PcInventoryRow, PcLevelRecord, PcOrigin, PcOriginRef, PcPoolId, PcRank, PcSheet, PcSkill, PcSpellId,
 } from "shared/DTO/pcSheets/types.js";
 import {
   pcAnswersPick,  isPcOriginKind, isPcOriginText, pcGrantClassId, pcKeepsOwnText, pcNewBuildOrigin, pcPickAncestors, pcPickedFrom, pcTrainingOwners, pcWithoutPickLink, type PcAcquireContext,
@@ -23,11 +23,12 @@ import { pcUpgradeAnswers, pcWithoutUpgradeRanks, type PcUpgradeAnswer } from ".
 import { pcTraitsThroughLevel } from "./pcAcquire/traits.js";
 import { PC_BRANCH_CHOICE, pcAskedAnswers, pcBranchChoices, pcDisplacedPools, pcSelectedBranches } from "./pcAcquire/branches.js";
 import { detachRemovedClasses, relinkFeaturePreferences, withoutFeature } from "./pcAcquire/refresh.js";
+import { pcCopyOwner, pcFeatHeir, type PcFeatHeir, pcHandedOver } from "./pcAcquire/sharedFeats.js";
 import { pcOtherGrants, sameBackground, withoutPcBackgroundCustom } from "./pcAcquire/background.js";
 import { PC_TRAINING_LISTS, pcHeldIdentity, pcSaveOf, pcSkillOf, type PcTrainingCategory, pcPickLabelIdentity } from "./pcTraining.js";
 import { pcExcessPreparations, pcSpellKey, pcSpellMarks } from "./pcSpellGrants.js";
 import { poolClasses, poolClassUses } from "./pcClassRules.js";
-import { asiFeatId, asiFeatLevel, pcTotalLevel } from "./pcLevels.js";
+import { asiFeatId, asiFeatLevel, pcLevelsCoveredBy, pcTotalLevel, pcUncoveredLevels } from "./pcLevels.js";
 import { pcFeatureMasteryThroughLevel, pcMasteryMark } from "./pcMastery.js";
 import { pcPlainMark } from "./pcBranchMarks.js";
 import { calculatePcSheet, PC_LIMITS, pcEffectMark, pcGrantedEffects } from "./pcSheet.js";
@@ -110,6 +111,8 @@ interface Draft {
   touched: Set<number>;
   /** The improvement feats a moved level gives another character level, under their old ids until the build is settled. */
   improvements: Map<PcFeatureId, number>;
+  /** The feats whose owner goes and that the species or background that stays gives too. */
+  handedOver: Map<string, PcFeatHeir>;
 }
 
 /** The preparations a plan takes back while their spells stay in its build: a lowered limit's newest excess (Q69). */
@@ -154,7 +157,7 @@ export function resolveChangePlan(
   const { build } = input;
   const draft: Draft = {
     input, options, total: pcTotalLevel(build), classes: build.classes, build, scores: { ...input.entity.abilityScores }, hp: input.entity.hp,
-    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], gonePicks: new Map(), typedSpeeds: new Set(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(), improvements: new Map(),
+    goneOrigins: new Set(), goneFeatures: new Set(), goneOptions: [], goneDetails: [], gonePicks: new Map(), typedSpeeds: new Set(), gonePools: new Set(), increases: [], lastRemoves: [], keeps: [], pending: [], touched: new Set(), improvements: new Map(), handedOver: new Map(),
   };
   switch (change.kind) {
     case "subclass": {
@@ -206,10 +209,8 @@ export function resolveChangePlan(
       const records = build.levels ?? [];
       if (!records.some(record => record.level === change.fromLevel)) return refused(input, `Level ${change.fromLevel} has no record.`);
       const gone = records.filter(record => record.level >= change.fromLevel);
-      for (const record of gone) {
-        loseHitPoints(draft, record.hp);
-        draft.lastRemoves.push({ what: "level", id: String(record.level), label: `Level ${record.level}` });
-      }
+      const left = loseHitPoints(draft, records, gone);
+      for (const record of gone) draft.lastRemoves.push({ what: "level", id: String(record.level), label: `Level ${record.level}` });
       for (let level = change.fromLevel; level <= draft.total; level++) draft.touched.add(level);
       const lost = new Map<PcClassId, number>();
       gone.forEach(record => lost.set(record.classId, (lost.get(record.classId) ?? 0) + 1));
@@ -219,7 +220,7 @@ export function resolveChangePlan(
         if (gone.some(row => feature.id === asiFeatId(row.level))) dropOrHold(draft, feature);
         else if (record && !feature.classId && !feature.from && !isOutsideFeature(feature)) hold(draft, feature, "unattributed");
       }
-      draft.build = { ...draft.build, levels: records.filter(record => record.level < change.fromLevel) };
+      draft.build = { ...draft.build, levels: left.filter(record => record.level < change.fromLevel) };
       // A species unlock follows total level, even when the lost level was in a different class.
       const total = pcTotalLevel({ ...draft.build, classes: draft.classes });
       // A feat that stays loses only the mastery picks of its awards above the new character level (06-R6).
@@ -252,10 +253,11 @@ export function resolveChangePlan(
         if (from.length > 1 && poolClassUses(from, draft.classes) > 0) draft.gonePools.delete(pool.id);
       }
       // The hit points were rolled on the old class's die: the stop asks for them again.
-      loseHitPoints(draft, record.hp);
+      const left = loseHitPoints(draft, records, [record]);
       if (record.hp) draft.lastRemoves.push({ what: "level", id: String(record.level), label: `Hit points of level ${record.level}` });
-      draft.build = { ...draft.build, levels: records.map(entry => entry === record ? {
+      draft.build = { ...draft.build, levels: left.map(entry => entry.level === record.level ? {
         level: entry.level, classId: change.toClassId, spells: [], ...(record.hp || record.rollOwed ? { rollOwed: true } : {}),
+        ...(record.covered ? { covered: record.covered } : {}),
       } : entry) };
       draft.touched.add(change.level);
       records.filter(entry => entry.level > change.level && (entry.classId === record.classId || entry.classId === change.toClassId))
@@ -281,9 +283,21 @@ const refused = ({ build, entity }: PcChangeInput, reason?: string): ChangePlan 
 
 // ─── Levels ───────────────────────────────────────────────────────────────────
 
-/** A recorded gain of hit points, with the Constitution held and at least 1, comes off the maximum. A level without one takes nothing. */
-function loseHitPoints(draft: Draft, hp: { value: number } | undefined) {
-  if (hp) draft.hp = Math.max(PLAYER_CHARACTER_LIMITS.hp[0], draft.hp - Math.max(1, hp.value + modifier(draft.input.entity.abilityScores.con)));
+/**
+ * The recorded gains of the levels `gone`, each with the Constitution held and at least 1, come off the maximum. So does what
+ * the levels a total typed there counts gained since: they owe their rolls again in the `records` returned. A level without
+ * a record of hit points takes nothing.
+ */
+function loseHitPoints(draft: Draft, records: readonly PcLevelRecord[], gone: readonly PcLevelRecord[]): PcLevelRecord[] {
+  const con = modifier(draft.input.entity.abilityScores.con);
+  const levels = new Set(gone.map(({ level }) => level));
+  const freed = pcLevelsCoveredBy(records, levels);
+  const lost = gone.reduce((sum, { hp }) => hp ? sum + Math.max(1, hp.value + con) : sum, 0)
+    + freed.reduce((sum, { covered }) => sum + con - covered!.modifier, 0);
+  const [min, max] = PLAYER_CHARACTER_LIMITS.hp;
+  if (lost !== 0) draft.hp = Math.min(max, Math.max(min, draft.hp - lost));
+  freed.forEach(({ level }) => draft.touched.add(level));
+  return pcUncoveredLevels(records, levels);
 }
 
 /**
@@ -1025,6 +1039,8 @@ function dropCopies(draft: Draft, owner: PcCatalogOptionDetail, copies: Readonly
   const retained = holder?.subclass && draft.goneOrigins.has(holder.subclass) && !draft.goneOrigins.has(holder.origin)
     && holder.origin.catalogId !== undefined ? draft.options.get(holder.origin.catalogId) : undefined;
   const classGrants = retained && grantedCopies(draft, retained, classId);
+  // The copy of an origin that stays is not this owner's.
+  const stays = new Set<string | undefined>(stayingOrigins(draft));
   const rank = ({ feature, index }: { feature: PcFeature; index: number }) =>
     [Number(feature.classId === undefined && feature.choices.length === 0), index];
   for (const [id, count] of copies) {
@@ -1033,7 +1049,7 @@ function dropCopies(draft: Draft, owner: PcCatalogOptionDetail, copies: Readonly
     const candidates = draft.input.build.features
       .map((feature, index) => ({ feature, index }))
       .filter(({ feature }) => !feature.from && !isOutsideFeature(feature) && feature.source.catalogId === id && feature.classId === scope
-        && (scope !== undefined || feature.acquiredAtLevel === undefined))
+        && (scope !== undefined || feature.acquiredAtLevel === undefined) && !stays.has(pcCopyOwner(feature)))
       .sort((a, b) => {
         const [first, second] = [rank(a), rank(b)];
         return second[0] - first[0] || second[1] - first[1];
@@ -1106,9 +1122,29 @@ function holdTypedSpeeds(draft: Draft, origin: PcOrigin, option: PcCatalogOption
   for (const mode of Object.keys(option.metadata.speeds ?? {})) if (origin.applied?.includes(pcTypedSpeedMark(mode))) draft.typedSpeeds.add(mode);
 }
 
-/** A feature goes with what it brought, unless the player wrote it or changed its text. */
+/** The option a feature links, as far as it can be read. */
+const detailOf = (draft: Draft, feature: PcFeature) => {
+  const detail = draft.options.get(feature.source.catalogId ?? -1);
+  return detail && { name: detail.name, repeatable: detail.metadata.repeatable };
+};
+
+/** The species and background the change leaves as they are. */
+const stayingOrigins = (draft: Draft) => (["species", "background"] as const).filter(ref => {
+  const origin = draft.input.build[ref];
+  return origin !== undefined && draft.replaced?.kind !== ref && !draft.goneOrigins.has(origin);
+});
+
+/**
+ * A feature goes with what it brought, unless the player wrote it or changed its text. A feat held once that the origin that
+ * stays gives too becomes that one's (`pcFeatHeir`).
+ */
 function dropOrHold(draft: Draft, feature: PcFeature, depth = 0) {
   if (draft.goneFeatures.has(feature.id) || isHeld(draft, feature)) return;
+  const heir = pcFeatHeir(draft.input.build, feature, detailOf(draft, feature), stayingOrigins(draft), draft.options);
+  if (heir) {
+    draft.handedOver.set(feature.id, heir);
+    return hold(draft, feature, undefined);
+  }
   if (feature.sourceParagraphs) return hold(draft, feature, "customText");
   if (feature.extra || feature.source.catalogId === undefined) return hold(draft, feature, "custom");
   draft.goneFeatures.add(feature.id);
@@ -1613,7 +1649,10 @@ function settle(draft: Draft): ChangePlan {
   const before = input.build;
   const moves = settleNotes(draft);
   settleImprovements(draft, moves);
-  const features = draft.build.features.filter(feature => !draft.goneFeatures.has(feature.id));
+  const features = draft.build.features.filter(feature => !draft.goneFeatures.has(feature.id)).map(feature => {
+    const heir = draft.handedOver.get(feature.id);
+    return heir ? pcHandedOver(feature, heir) : feature;
+  });
   const stillHeld = (gone: GoneOption, linked: Scope) => gone.heldAsFeature && features.some(feature =>
     feature.source.catalogId === gone.id && (linked === undefined || inScope(feature, linked)));
   const goneWith = (catalogId: number | undefined, linked: PcClassId | undefined) => draft.goneOptions

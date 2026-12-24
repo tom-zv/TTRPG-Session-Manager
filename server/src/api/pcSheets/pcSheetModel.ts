@@ -1,10 +1,10 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { SqlExecutor } from "src/db.js";
 import type { DnD5eEntityDetails } from "shared/domain/encounters/dnd5e/entity.js";
-import type { PcBuild, PcItemRules, PcPlayState } from "shared/DTO/pcSheets/types.js";
+import type { PcBuild, PcItemRules, PcPlayState, PcPoolId } from "shared/DTO/pcSheets/types.js";
 import type { PcCatalogChoice, PcCatalogKind } from "shared/DTO/pcCatalog/types.js";
 import { itemRecharge, OPTIONAL_ITEM_ATTUNEMENT } from "shared/domain/dnd5e/item.js";
-import { PC_LIMITS } from "shared/domain/encounters/dnd5e/pcSheet.js";
+import { PC_LIMITS, pcPoolSpent } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcCatalogOptionVisibility } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 
@@ -22,10 +22,17 @@ export interface PcSheetBinding {
   instanceId: number;
 }
 
+/**
+ * The play revision at which each pool's spent count last changed. Kept in the play document but never part of `play`, so
+ * no reader or client gets it. A pool without one has not changed since stamps exist.
+ */
+export type PcPoolStamps = Partial<Record<PcPoolId, number>>;
+
 /** A pc_sheets row as stored, or its defaults when there is none. */
 export interface PcSheetRow {
   build: PcBuild | null;
   play: PcPlayState | null;
+  spentAt: PcPoolStamps;
   buildRevision: number;
   playRevision: number;
   /** Advances only when carried vitals (HP, temporary HP, exhaustion, lasting conditions) change. */
@@ -35,7 +42,7 @@ export interface PcSheetRow {
 }
 
 const EMPTY_ROW: PcSheetRow = {
-  build: null, play: null, buildRevision: 0, playRevision: 0, carryRevision: 0, binding: null, authorityInitializedAt: null,
+  build: null, play: null, spentAt: {}, buildRevision: 0, playRevision: 0, carryRevision: 0, binding: null, authorityInitializedAt: null,
 };
 
 /** Structural equality of JSON documents, ignoring key order (MySQL JSON columns reorder keys). */
@@ -54,6 +61,13 @@ function readJsonColumn<T>(value: unknown): T | null {
   return (typeof value === "string" ? JSON.parse(value) : value) as T;
 }
 
+function readPlay(value: unknown): Pick<PcSheetRow, "play" | "spentAt"> {
+  const stored = readJsonColumn<PcPlayState & { spentAt?: PcPoolStamps }>(value);
+  if (!stored) return { play: null, spentAt: {} };
+  const { spentAt = {}, ...play } = stored;
+  return { play, spentAt };
+}
+
 /**
  * The character's sheet row on the caller's connection, or its defaults. `lock` takes it FOR UPDATE
  * (after the dnd5e.entities row, see above); an absent row is then covered by that entity lock.
@@ -67,9 +81,10 @@ export async function readPcSheetRow(db: SqlExecutor, entityId: number, lock = f
   );
   const row = rows[0];
   if (!row) return { ...EMPTY_ROW };
+  const { play, spentAt } = readPlay(row.play);
   return {
     build: readJsonColumn<PcBuild>(row.build),
-    play: readJsonColumn<PcPlayState>(row.play),
+    play, spentAt,
     buildRevision: Number(row.build_revision),
     playRevision: Number(row.play_revision),
     carryRevision: Number(row.carry_revision),
@@ -108,18 +123,36 @@ export async function storePcBuild(connection: PoolConnection, entityId: number,
 /**
  * Store the play revision and, when given, the play document and carry revision. A null `play`
  * keeps the stored document (a change to current HP alone still advances the play revision).
+ * The one place where play is stored, so the one that stamps every pool whose count changes. `restored` puts back the
+ * stamps of the pools an undo or redo returned to a recorded count; null is a pool that had none.
  */
 export async function storePcPlay(
   connection: SqlExecutor,
   entityId: number,
   play: PcPlayState | null,
-  revisions: { play: number; carry: number }
+  revisions: { play: number; carry: number },
+  restored?: ReadonlyMap<PcPoolId, number | null>,
 ): Promise<void> {
+  let document: string | null = null;
+  if (play !== null) {
+    const [rows] = await connection.execute<RowDataPacket[]>("SELECT play FROM dnd5e.pc_sheets WHERE entity_id = ? FOR UPDATE", [entityId]);
+    const before = readPlay(rows[0]?.play);
+    const spentAt = { ...before.spentAt };
+    const was = before.play?.spent ?? {};
+    for (const id of new Set([...Object.keys(was), ...Object.keys(play.spent)] as PcPoolId[])) {
+      if (pcPoolSpent(was, id) !== pcPoolSpent(play.spent, id)) spentAt[id] = revisions.play;
+    }
+    for (const [id, stamp] of restored ?? []) {
+      if (stamp === null) delete spentAt[id];
+      else spentAt[id] = stamp;
+    }
+    document = JSON.stringify({ ...play, ...(Object.keys(spentAt).length && { spentAt }) });
+  }
   await connection.execute(
     `INSERT INTO dnd5e.pc_sheets (entity_id, play, play_revision, carry_revision) VALUES (?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE play = COALESCE(VALUES(play), play), play_revision = VALUES(play_revision),
        carry_revision = VALUES(carry_revision)`,
-    [entityId, play === null ? null : JSON.stringify(play), revisions.play, revisions.carry]
+    [entityId, document, revisions.play, revisions.carry]
   );
 }
 

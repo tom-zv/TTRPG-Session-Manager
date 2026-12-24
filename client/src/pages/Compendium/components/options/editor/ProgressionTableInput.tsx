@@ -8,6 +8,7 @@ import { FACTOR_SUGGESTIONS, parseFactor } from "./model/fractions.js";
 import { parseWhole, type Lens } from "./model/optionFields.js";
 import { formulaTable, pastedCells, pasteCells, setCell, TABLE_LEVELS, type CellCodec, type TableEdit } from "./model/progressionTable.js";
 import { useOptionEdit } from "./OptionEditContext.js";
+import { UNLIMITED_USES } from "../../pcSheet/play/counterText.js";
 import styles from "./OptionEditor.module.css";
 
 type Holder<T> = { table: T[] | undefined };
@@ -17,13 +18,15 @@ type Holder<T> = { table: T[] | undefined };
  * from that cell on and is refused whole when it does not fit. Cells past the table's end show the
  * value those levels keep.
  */
-export function ProgressionTableInput<T>({ id, label, lens, codec, required = false, fill }: {
+export function ProgressionTableInput<T>({ id, label, lens, codec, required = false, unlimitedFrom, fill }: {
   id: string; label: string;
   /** Where the table is. It reads a holder, so an absent table and a removed parent differ. */
   lens: Lens<Holder<T>>;
   codec: CellCodec<T>;
   /** The table cannot be emptied. */
   required?: boolean;
+  /** From this level on there is no value to type: the stored ones stay, out of sight. */
+  unlimitedFrom?: number;
   /** Ways to fill the whole table, as one undoable change. */
   fill?: (apply: (table: T[]) => void) => ReactNode;
 }) {
@@ -58,22 +61,26 @@ export function ProgressionTableInput<T>({ id, label, lens, codec, required = fa
         {Array.from({ length: TABLE_LEVELS }, (_, index) => (
           <span key={index} className={styles.cell} data-level={index + 1}>
             <span className={styles.cellLevel} aria-hidden="true">{index + 1}</span>
-            <LiveInput<OptionDraft, OptionModes>
-              id={`${id}.${index}`}
-              alsoTargets={index === 0 ? [id] : undefined}
-              label={`${label}, level ${index + 1}`}
-              read={(draft, modes) => {
-                const holder = lens.get(draft, modes);
-                const entry = holder?.table?.[index];
-                return holder && (entry === undefined ? "" : codec.format(entry));
-              }}
-              parse={(text, draft, modes) => {
-                const cells = pastedCells(text);
-                return change(current => cells.length > 1 ? pasteCells(current, index, cells, codec) : setCell(current, index, text, codec), draft, modes);
-              }}
-              onApplied={() => setError(undefined)}
-              placeholder={last === undefined ? "–" : codec.format(last)}
-            />
+            {unlimitedFrom !== undefined && index + 1 >= unlimitedFrom ? (
+              <input className={styles.unlimited} size={1} value={UNLIMITED_USES} aria-label={`${label}, level ${index + 1}`} disabled />
+            ) : (
+              <LiveInput<OptionDraft, OptionModes>
+                id={`${id}.${index}`}
+                alsoTargets={index === 0 ? [id] : undefined}
+                label={`${label}, level ${index + 1}`}
+                read={(draft, modes) => {
+                  const holder = lens.get(draft, modes);
+                  const entry = holder?.table?.[index];
+                  return holder && (entry === undefined ? "" : codec.format(entry));
+                }}
+                parse={(text, draft, modes) => {
+                  const cells = pastedCells(text);
+                  return change(current => cells.length > 1 ? pasteCells(current, index, cells, codec) : setCell(current, index, text, codec), draft, modes);
+                }}
+                onApplied={() => setError(undefined)}
+                placeholder={last === undefined ? "–" : codec.format(last)}
+              />
+            )}
           </span>
         ))}
       </div>

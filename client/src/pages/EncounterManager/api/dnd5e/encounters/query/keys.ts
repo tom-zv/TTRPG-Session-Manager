@@ -16,6 +16,8 @@ export const ENCOUNTER_KEYS = {
   // Live commits, resyncs and GM log edits all cancel and invalidate the stats prefix.
   history: (userId: number, campaignId: number, encounterId: number) =>
     [...ENCOUNTER_KEYS.stats(encounterId), "activity", userId, campaignId] as const,
+  /** Any read below `history`, whichever fight and account it is of. */
+  isActivity: (key: readonly unknown[]) => key[4] === "activity",
   /** The GM's lists, with and without what was undone. */
   historyRows: (userId: number, campaignId: number, encounterId: number, undone: "hide" | "show") =>
     [...ENCOUNTER_KEYS.history(userId, campaignId, encounterId), undone] as const,

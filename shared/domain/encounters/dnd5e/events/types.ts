@@ -12,6 +12,7 @@ import { BurialFacts, DnD5eCombatCondition, DnD5eEntityState } from "../entity.j
 import { DnD5eEncounterState } from "../encounter.js";
 import type { EncounterSettingsPatch } from "../settings.js";
 import type { OpeningVitals } from "../openingHp.js";
+import type { ReactionRequest, ReactionUse } from "../../../../DTO/pcSheets/reactions.js";
 
 export interface TurnAdvance {
   token: TurnToken;
@@ -60,6 +61,10 @@ export type DnD5eEncounterEvent =
   | TargetedEventBase<'setDeathSaves', { successes: number; failures: number }>
   /** The one-tap personal reaction mark. Only a true turn start (`nextTurn`) refreshes it. */
   | TargetedEventBase<'setReactionUsed', { used: boolean }>
+  // Request only, alone in its request. The cost is taken from the sheet in the same transaction.
+  | TargetedEventBase<'useReaction', ReactionRequest>
+  // Replay only. Marks the reaction. `use` is absent for someone players cannot see: the operation reaches every client.
+  | TargetedEventBase<'namedReaction', { use?: ReactionUse }>
   | GlobalEventBase<'addEntity', { templateId: number, name: string, hp: number, currentHp?: number, hidden?: boolean }>
   | GlobalEventBase<'markSecondaryPc', { templateId: number }>
   // Request only. The server expands these before replay.
@@ -108,11 +113,11 @@ export type DnD5eEncounterEvent =
     correction?: true }>
   | TargetedEventBase<'setInitiative', { initiative: number }>;
 
-export type EntityEvent = Extract<DnD5eEncounterEvent, { values: { targetId: number } }>;
-export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
+export type EntityEvent = Exclude<Extract<DnD5eEncounterEvent, { values: { targetId: number } }>, { type: 'useReaction' }>;
+export type GlobalEvent = Exclude<DnD5eEncounterEvent, EntityEvent | { type: 'useReaction' | 'addParty' | 'history' | 'reviewDamage' | 'roster' | 'rosterChange' | 'effect' | 'effectChange' }>;
 
 export function isEntityEvent(e: DnD5eEncounterEvent): e is EntityEvent {
-  return 'targetId' in e.values;
+  return 'targetId' in e.values && e.type !== 'useReaction';
 }
 
 export type GlobalHandlerMap = {

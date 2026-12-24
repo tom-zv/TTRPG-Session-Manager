@@ -55,7 +55,7 @@ export function CampaignStatsView({ campaignId, isGm }: { campaignId: number; is
             <button type="button" className="btn btn-secondary" aria-pressed={fights} onClick={() => setFights(true)}>Fights</button>
           </div>
           <div hidden={fights}>
-            <CombatStatsSummary combatants={data.combatants} attribution={data.attribution} detail={(row, metric) =>
+            <CombatStatsSummary combatants={data.combatants} attribution={data.attribution} playerView={!isGm} detail={(row, metric) =>
               <div className={styles.breakdown}>
                 <strong>{labelFor(metric)} by fight</strong>
                 {timeline.map(fight => {

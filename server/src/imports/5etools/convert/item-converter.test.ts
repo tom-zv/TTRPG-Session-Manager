@@ -354,6 +354,20 @@ describe("imported item effects", () => {
     expect(effectsOf({ type: "P", miscTags: ["CNS"], resist: ["fire"] })).toBeUndefined();
     expect(effectsOf({ ability: { con: 2 }, entries: ["Your Constitution increases by 2, to a maximum of 30."] })).toBeUndefined();
   });
+
+  test.each([
+    ["XDMG", "You gain a +2 bonus to spell attack rolls while you wear or hold it.",
+      [[{ kind: "spellAttack", bonus: 2 }], [{ kind: "spellAttack", bonus: 2 }]]],
+    // DMG p207: only a good (evil) cleric or paladin gets it.
+    ["DMG", "If you are a good cleric or paladin, you gain a +2 bonus to spell attack rolls while you wear or hold it.",
+      ["good", "evil"].map(alignment => [{ kind: "spellAttack", bonus: 2, wielder: { classes: ["Cleric", "Paladin"], alignment } }])],
+  ])("the talismans of the %s break with their last charge: until then their bonus counts, on their printed terms", (source, entry, effects) => {
+    const names = ["Talisman of Pure Good", "Talisman of Ultimate Evil"];
+    const plan = buildItemImportPlan(itemSources({ items: names.map(name =>
+      ({ name, source, rarity: "legendary", reqAttune: true, charges: 7, miscTags: ["CNS"], bonusSpellAttack: "+2", entries: [entry] })) }));
+    names.forEach((name, index) => expect(find(plan, `named:${name.toLowerCase()}|${source.toLowerCase()}`).details.effects)
+      .toEqual(effects[index]));
+  });
 });
 
 describe("printed limits on standing item effects", () => {

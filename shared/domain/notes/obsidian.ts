@@ -8,7 +8,8 @@ export interface PrepareContext {
   notePaths: string[];
   assetPaths: string[];
   assetUrl: (path: string) => string;
-  noteUrl: (path: string, heading?: string) => string;
+  /** `fragment` is what the link names after `#`: a heading chain or a `^block` ID. */
+  noteUrl: (path: string, fragment?: string) => string;
 }
 
 export type PreparedAction =
@@ -138,9 +139,12 @@ function escapePlainText(text: string): string {
 }
 
 function rewriteWikiLink(embed: boolean, contents: string, alias: string | undefined, context: PrepareContext, inLabel: boolean): string {
-  const [rawTarget, rawHeading] = contents.split(/#(.*)/, 2);
+  const [rawTarget, rawFragment] = contents.split(/#(.*)/, 2);
   const target = rawTarget.trim();
-  const heading = rawHeading && !rawHeading.startsWith("^") ? rawHeading : undefined;
+  // A table cell escapes the alias pipe, which leaves its backslash on the fragment.
+  const fragment = rawFragment?.replace(/\\$/, "").trim() || undefined;
+  // A block ID is not a name to show.
+  const heading = rawFragment && !rawFragment.startsWith("^") ? rawFragment : undefined;
   // A same-note link (`[[#Heading]]`) has an empty target; never let a wikilink vanish.
   const label = alias?.trim() || target || heading?.trim() || contents.trim() || "[[" + contents + "]]";
   const extension = target.slice(target.lastIndexOf(".") + 1).toLowerCase();
@@ -153,9 +157,9 @@ function rewriteWikiLink(embed: boolean, contents: string, alias: string | undef
 
   if (inLabel) return label;
   const path = target ? resolveWikilink(target, context.notePaths, context.notePath)
-    : rawHeading !== undefined ? context.notePath : null;
+    : rawFragment !== undefined ? context.notePath : null;
   if (!path) return escapePlainText(label);
-  const link = "[" + escapeLabel(label) + "](" + context.noteUrl(path, heading) + ")";
+  const link = "[" + escapeLabel(label) + "](" + context.noteUrl(path, fragment) + ")";
   return embed ? "> Embedded note: " + link : link;
 }
 

@@ -1,3 +1,4 @@
+import type { PoolConnection } from "mysql2/promise";
 import { rosterState } from "shared/domain/encounters/dnd5e/combat/rosterReplay.js";
 import { turnOccurrence } from "shared/domain/encounters/dnd5e/combat/turnSlots.js";
 import type { DnD5eEncounterState } from "shared/domain/encounters/dnd5e/encounter.js";
@@ -7,6 +8,7 @@ import { lockCampaignAndCurrentEncounter } from "src/api/campaigns/currentEncoun
 import { getCombatProfiles } from "src/api/compendium/entities/dnd5e/dnd5eEntityModel.js";
 import encounterModel from "src/api/encounters/encounterModel.js";
 import actionModel from "src/api/encounters/history/actionModel.js";
+import { canRead } from "src/api/pcSheets/pcSheetAccess.js";
 import type { UserDB } from "src/api/users/types.js";
 import type { SqlExecutor } from "src/db.js";
 import { PcEncounterAuthority } from "../pcEncounterAuthority.js";
@@ -60,14 +62,26 @@ export async function prepareReversal(
   const templateIds = new Set([...state.entityStates.map(entity => entity.templateId), ...additions]);
   const profiles = await getCombatProfiles([...templateIds], transaction);
   const bindings = pcAuthority.historyFacts(run, null, new Set(state.entityStates.map(entity => entity.instanceId)));
+  // Whether the sheet may be read is asked now, not when the correction was reviewed.
+  const sheets = new Map<number, boolean>();
+  for (const { operationId, sheetUse } of history) {
+    if (!sheetUse?.pools.length || !requested.has(operationId) || sheets.has(sheetUse.entityId)) continue;
+    sheets.set(sheetUse.entityId, await canRead(transaction as PoolConnection, sheetUse.entityId, { isGm, userId: user.id, campaignId }));
+  }
   const plan = planReversal({
-    ...run, state, history, bindings, profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
+    ...run, state, history, bindings,
+    poolOf: (entityId, poolId) => sheets.get(entityId) ? pcAuthority.poolStand(entityId, poolId) : undefined,
+    profilesByTemplateId: new Map(profiles.map(profile => [profile.id, profile])),
     viewer: { userId: user.id, isGm, isCurrentMember },
   }, expected);
   if (!plan.ok) return plan;
   if (!await actionModel.canRestoreTemplates(campaignId, additions, transaction)) {
     return { ok: false, reason: "mismatch" } as const;
   }
+
+  // Together with the marks, in this transaction. Nothing may be refused after this. Once per character: a second write
+  // would start from the locked counts again and take back the first.
+  for (const [entityId, stands] of plan.pools) await pcAuthority.restorePools(transaction, entityId, stands);
 
   const { kind, targets, version, runId } = plan.preview;
   const versions = new Set(plan.statistics.map(row => row.operationVersion));

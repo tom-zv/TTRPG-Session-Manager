@@ -34,7 +34,7 @@ import {
 } from "./BackgroundCustom.js";
 import { blankHint } from "./blankHint.js";
 import { LanguagesChooser, languagesAnswer, STANDARD_PICKS } from "./LanguagesChooser.js";
-import { heldOriginLanguages, isTypedOrigin, originLanguageRules, originScoresAnswered } from "./originRows.js";
+import { editLanguages, heldOriginLanguages, isTypedOrigin, mergeLanguages, originLanguageRules, originScoresAnswered, type LanguagesEdit } from "./originRows.js";
 import { ChangePreview, LineageChangePreview } from "./ChangePreview.js";
 import { lineageTarget, type LineageTarget } from "./useChangePlan.js";
 import { BuildLayoutContext, type ChangeHost, StopShell, useDecisionFocus, useStopEffects, type DecisionState, type StopDecision } from "./BuildShell.js";
@@ -56,8 +56,8 @@ type OriginState = {
   lineage?: string;
   /** The species' size when it offers more than one. */
   size?: Size;
-  /** The whole list as it will be saved; unset leaves the stored languages. */
-  languages?: string[];
+  /** Unset leaves the stored languages. */
+  languages?: LanguagesEdit;
   /** Unset leaves the stored scores. */
   scores?: ScoresEdit;
   answers: AcquireAnswers;
@@ -191,7 +191,9 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   // of its own, asks its languages as its choices and lines (N11).
   const languageRules = originLanguageRules([backgroundOption, species?.catalogId === undefined ? undefined : details.options.get(species.catalogId)]);
   // Common is held: a character choosing its first origin under the 2024 rules starts with it.
-  const languages = state.languages ?? heldOriginLanguages(previous, languageRules);
+  // A language this view did not add or remove follows the saved sheet (`mergeLanguages`).
+  const mergedLanguages = mergeLanguages(state.languages, heldOriginLanguages(previous, languageRules), previous.training.languages);
+  const languages = mergedLanguages.languages;
   const languagesChanged = !sameJson(languages, previous.training.languages);
 
   // The background's custom parts: stored, or as switched and answered here.
@@ -279,7 +281,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     ? { ...state.answers, ticks: { ...Object.fromEntries(originIncreases.map(id => [id, true])), ...state.answers.ticks } }
     : state.answers, [originIncreases, state.answers]);
   // A feature given up here takes its points with it before anything is acquired. The scores typed here pay for none of them.
-  const released = useReleasedIncreases(sheet, { build: prepared.build, scores: prepared.entity.abilityScores, sent: before });
+  const released = useReleasedIncreases(sheet, { build: prepared.build, scores: prepared.entity.abilityScores, sent: scoresTouched && placed ? before : undefined });
   const { preview, refresh } = useAcquirePreview(
     catalog, { build: released.build, entity: { ...sheet.entity, abilityScores: released.scores }, previous }, items, answers,
   );
@@ -373,6 +375,13 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
   const owing = owedParts({ ...preview.build, background }, new Map([...details.options, ...preview.nodes.map(node => [node.option.id, node.option] as const)]));
   // A switched-on part that is not complete is not saved: the foot says so before Confirm, and the note after it (R8).
   const leftOut = background && !typedBackground ? leftOutNote(customDraft, grantCounts, owing) : undefined;
+
+  const movedNotes = [
+    ...(scoresTouched && (merged.moved.length > 0 || merged.method) ? [`The saved ability scores changed while you were editing${merged.moved.length > 0
+      ? `: ${merged.moved.map(ability => `${ability.toUpperCase()} ${storedDraft.base[ability] ?? "not placed"}`).join(", ")}` : ""}. Confirm saves the scores shown here instead.`] : []),
+    ...(state.languages && languagesChanged && mergedLanguages.moved.length > 0
+      ? [`The saved languages changed while you were editing: ${mergedLanguages.moved.join(", ")}. Confirm saves the languages shown here.`] : []),
+  ];
 
   const submit = async () => {
     if (!changed || loading || command.locked || blocked || scoresWaiting) return;
@@ -759,7 +768,7 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
     state: stateOf(languagesTold.done),
     answer: languagesTold.shown.length === 0 ? "Not chosen"
       : `${languagesTold.shown.join(", ")}${languageRules === "2024" && !languagesTold.done ? ` · ${languagesTold.picks.length} of ${STANDARD_PICKS} to choose` : ""}`,
-    workspace: <LanguagesChooser own={languages} given={givenLanguages} rules={languageRules} onChange={list => update({ languages: list })} disabled={command.locked} />,
+    workspace: <LanguagesChooser own={languages} given={givenLanguages} rules={languageRules} onChange={list => update({ languages: editLanguages(state.languages, languages, list, previous.training.languages) })} disabled={command.locked} />,
   }, {
     key: "scores",
     label: "Ability scores",
@@ -831,16 +840,11 @@ export function OriginStop({ changes, blocked, open = [], answered = [], onPendi
           )}
           {issues.length > 0 && <ul className={styles.error} role="alert">{issues.map((text, index) => <li key={index}>{text}</li>)}</ul>}
           {leftOut && changed && <p className={styles.muted} role="status">{leftOut}</p>}
-          {scoresTouched && (merged.moved.length > 0 || merged.method) && (
-            <p className={styles.muted} role="status">
-              {`The saved ability scores changed while you were editing${merged.moved.length > 0
-                ? `: ${merged.moved.map(ability => `${ability.toUpperCase()} ${storedDraft.base[ability] ?? "not placed"}`).join(", ")}` : ""}. Confirm saves the scores shown here instead.`}
-            </p>
-          )}
           <CommandNote command={command} />
         </>
       )}
-      hint={blocked ?? blankHint(decisions.filter(entry => entry.state === "open" && !(entry.key === "scores" && scoresBlocking)).length)
+      // Beside Confirm, so a change met from another view is read before it is pressed, also on a phone.
+      hint={blocked ?? (movedNotes.length > 0 ? <span role="status">{movedNotes.join(" ")}</span> : undefined) ?? blankHint(decisions.filter(entry => entry.state === "open" && !(entry.key === "scores" && scoresBlocking)).length)
         ?? "Open choices stay on your list after you confirm."}
       hintId={blockedId}
       actions={(

@@ -16,6 +16,8 @@ type Props = {
   locked?: boolean;
   /** The reactions this viewer may read by name. The mark is then a diamond with a preview. */
   named?: NamedReactionList;
+  /** A diamond without a preview, where the reactions themselves stand below it. */
+  diamond?: boolean;
 };
 
 /**
@@ -23,7 +25,7 @@ type Props = {
  * One tap sets the other state and nothing else: no target, credit, payment or HP change. The mark names
  * the state it will set, so a late or repeated tap can never flip it back by accident.
  */
-export function ReactionMark({ used, onMark, recovery, locked = false, named }: Props) {
+export function ReactionMark({ used, onMark, recovery, locked = false, named, diamond }: Props) {
   const [pending, setPending] = useState(false);
   const held = useBoardHeld();
   const markRef = useRef<HTMLButtonElement>(null);
@@ -31,7 +33,7 @@ export function ReactionMark({ used, onMark, recovery, locked = false, named }: 
   const shape = used ? styles.spent : styles.ready;
   const glyph = (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className={styles.glyph}>
-      {named ? <path d="M12 3 21 12 12 21 3 12Z" className={shape} /> : <circle cx="12" cy="12" r="7" className={shape} />}
+      {named || diamond ? <path d="M12 3 21 12 12 21 3 12Z" className={shape} /> : <circle cx="12" cy="12" r="7" className={shape} />}
       {used && <path d="M4 20 20 4" className={styles.cross} />}
     </svg>
   );

@@ -8,18 +8,19 @@ import type {
 import type { PcCatalogChoice, PcCatalogKind, PcCatalogOptionDetail } from "shared/DTO/pcCatalog/types.js";
 import { PC_LIMITS, pcCustomIncreaseIssue } from "shared/domain/encounters/dnd5e/pcSheet.js";
 import { pcSubclassLenders, pcTakesSubclass } from "shared/domain/encounters/dnd5e/pcSubclasses.js";
-import { buildSpellLookup, resolveSpell, spellKey } from "shared/domain/dnd5e/spell.js";
+import { buildSpellLookup, resolveSpell } from "shared/domain/dnd5e/spell.js";
 import {
   isPcBuildOriginRef, isPcOriginKind, ownerFeature, pcAcquireOwner, pcFamilyPickIds, pcFitsFamily, pcTrainingOwnerIds, pcTrainingOwners, pcOriginAt,
   pcCatalogOrigin as originOf, pcCatalogParagraphs as sectionParagraphs, pcWithOriginAnswers, type PcAcquireContext, type PcTrainingOwner,
-  pcLinksOwnOrigin, pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers, selectionsOf, updateOwnerOrigin,
+  pcLinksOwnOrigin, pcOwningClassId, pcPickedFrom, pcSameOriginText, pcWithoutOriginAnswers, selectionsOf, updateOwnerOrigin, pcReachedLevel,
+  isPcOriginText, pcBuildOrigins, parsePcOriginRef,
 } from "shared/domain/encounters/dnd5e/pcAcquire/origins.js";
 import {
   PC_AWARD_MARK, PC_CLAIM_MARK, PC_REPLACED_MARK, isPcOwnershipMark, pcClaimedTraining, pcPriorTraining, pcTrainingMark,
   pcGrantMarks, pcUnownedLines, pcLineMark, pcTypedSpeedMark, pcWithOwnershipMarks, pcWithReleasedLines, PC_ASIDE_MARK, pcAsideMark,
   pcAsideOf, pcObsoleteGrantMarks, pcPriorRanks, pcWithShareMarks, pcWithOptionMarks, pcWithCarriedRanks,
   PC_OWN_MARK, PC_PRIOR_MARK, PC_SHARE_MARK, pcLineOwnership, pcWithOwnMarks, pcWithSoleGrants,
-  pcWithoutOwnerMarks, PC_RANK_MARK, fixedLineKey,
+  pcWithoutOwnerMarks, PC_RANK_MARK, fixedLineKey, isPcLeftOut, pcLeftOutMark, pcLeftOutOf, pcLeftOutSpellMark, pcLeftOutSpellOf,
 } from "shared/domain/encounters/dnd5e/pcAcquire/marks.js";
 import { pcSettledOriginTexts, pcWithoutLostOriginTexts, type PcTextOrigin } from "shared/domain/encounters/dnd5e/pcAcquire/originText.js";
 import { pcWithFeatureMarks } from "shared/domain/encounters/dnd5e/pcAcquire/pools.js";
@@ -50,6 +51,7 @@ import {
   applyPcBackgroundCustom, NO_OTHER_GRANTS, sameBackground, pcBackgroundCustomTakes, pcOtherGrantIds, pcOtherGrants, type PcOtherGrants,
 } from "shared/domain/encounters/dnd5e/pcAcquire/background.js";
 import { applyAcquireLines } from "shared/domain/encounters/dnd5e/pcAcquire/apply.js";
+import { pcFeatsLosingOwner, pcWithHandedOverFeats } from "shared/domain/encounters/dnd5e/pcAcquire/sharedFeats.js";
 import {
   pcLostFeaturePicks, pcWithoutLostAwards, pcWithoutLostFeaturePicks, pcWithoutReleasedTraining, pcWithRestoredTraining,
 } from "shared/domain/encounters/dnd5e/pcChangePlan.js";
@@ -60,9 +62,10 @@ import { pcTotalLevel } from "shared/domain/encounters/dnd5e/pcLevels.js";
 import { isPcMasteryAnswer, isPcMasteryChoice, pcMasteryIssue, pcMasteryOwnerIds, pcWithMasteryMarks } from "shared/domain/encounters/dnd5e/pcMastery.js";
 import {
   pcFixedIdentity, pcHoldsTraining, pcLegacyChoiceCategory, pcTrainingIdentity, pcTypedFallback, pcTypedTraining, type PcTrainingCategory, pcPickLabelIdentity } from "shared/domain/encounters/dnd5e/pcTraining.js";
-import { findAssignablePcOption, readPcCatalogOption } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
+import { findAssignablePcOption, readPcCatalogOption, readPcGrantLinks, readVisiblePcOptionIds } from "src/api/compendium/pcCatalog/pcCatalogOptionModel.js";
 import { fetchListOptionIds, fetchSpellById, fetchSpellRefIndex, type SpellWithTags } from "src/api/compendium/spells/spellModel.js";
 import { expandedSpellIds } from "src/api/compendium/spells/spellService.js";
+import { findGrantSpell, originSpellLines, takenSpellLines } from "./pcGrantSpells.js";
 import { samePcJson } from "./pcSheetModel.js";
 import type { PcSheetViewer } from "./pcSheetAccess.js";
 import { linkScope, redactSelection, typedOrigin, type LinkScope } from "./pcSheetView.js";
@@ -1316,20 +1319,8 @@ export class BuildResolver {
     return buildSpellLookup(await fetchSpellRefIndex(this.connection, [...new Set(refs.map(ref => ref.name))]));
   }
 
-  private async grantSpell(option: PcCatalogOptionDetail, spell: PcGrantSpell): Promise<SpellWithTags | null> {
-    if (spell.spellId !== undefined) return this.spell(spell.spellId);
-    const name = spell.name.trim();
-    const lookup = await this.spellLookup([{ name }]);
-    const exact = resolveSpell(lookup, spell);
-    // The index includes hidden and out-of-campaign spells. A match must pass its own visibility check.
-    if (exact) return this.spell(exact.id);
-    if (option.origin !== "imported" || spell.choice !== undefined || spell.source?.trim().toLowerCase() !== "phb") return null;
-
-    // Only a live canonical name qualifies, never an alias or a former name. Verify its immutable import identity too.
-    const candidates = lookup.byName.get(name.toLowerCase())?.filter(row => row.source.trim().toLowerCase() === "xphb");
-    if (candidates?.length !== 1) return null;
-    const found = await this.spell(candidates[0].id);
-    return found?.spell.import_key === spellKey(name, "XPHB") ? found : null;
+  private grantSpell(option: PcCatalogOptionDetail, spell: PcGrantSpell): Promise<SpellWithTags | null> {
+    return findGrantSpell(this.connection, this.viewer.campaignId, option, spell);
   }
 
   /**
@@ -1810,6 +1801,74 @@ export class BuildResolver {
   }
 
   /**
+   * `build` with the links its owners' options grant that this campaign cannot use recorded on them (`pcLeftOutMark`),
+   * so the sheet offers Update once one is available. A save adds those of the levels it newly reaches, and of a newly
+   * linked origin all the reached ones. An Update of `updated` records that origin's afresh. A link already held as a
+   * feature is not recorded, so a feature deleted by hand is not offered again.
+   */
+  async leftOutMarks(stored: PcBuild | null, build: PcBuild, updated?: PcOriginRef): Promise<PcBuild> {
+    const held = new Set(build.features.flatMap(feature => feature.source.catalogId ?? []));
+    // The entry that shows a species' or background's text gives nothing, and a mark would make it an owner.
+    const texts = new Set<string>(build.features.filter(feature => isPcOriginText(build, feature)).map(feature => `feature:${feature.id}`));
+    let next = build;
+    for (const { ref, origin } of pcBuildOrigins(build)) {
+      const { kind } = parsePcOriginRef(ref);
+      if (origin.catalogId === undefined || kind === "pool" || kind === "spellSource" || texts.has(ref)) continue;
+      // An Update judges the owner it updated and the ones it added.
+      if (updated && ref !== updated && stored && pcOriginAt(stored, ref)?.catalogId === origin.catalogId) continue;
+      const option = await this.option(origin.catalogId);
+      if (!option) continue;
+      const before = stored && pcOriginAt(stored, ref)?.catalogId === origin.catalogId ? stored : undefined;
+      const reached = pcReachedLevel(build, ref, option.kind);
+      const past = updated || !before ? undefined : pcReachedLevel(before, ref, option.kind);
+      const entry = kind === "class" ? build.classes.find(candidate => `class:${candidate.id}` === ref) : undefined;
+      const subclass = entry?.subclass?.catalogId === undefined ? undefined : await this.ownedDetail(entry.subclass.catalogId);
+      const links = past !== undefined && reached <= past ? [] : (await readPcGrantLinks(option.id, this.connection)).filter(({ target, level }) =>
+        (level === undefined ? past === undefined : level <= reached && (past === undefined || level > past))
+        && !held.has(target.id) && !(target.kind === "feat" && kind === "background" && build.background?.custom?.feat !== undefined)
+        && !pcReplacesClassFeature(subclass ?? undefined, { ...target, level: level ?? target.level }));
+      const usable = await readVisiblePcOptionIds({ campaignId: this.viewer.campaignId, optionIds: links.map(link => link.target.id) }, this.connection);
+      const spells = await this.leftOutSpells(option, ref, build, updated ? undefined : before);
+      const marks = [...links.filter(link => !usable.has(link.target.id)).map(link => pcLeftOutMark(link.level, link.target.id)), ...spells.marks];
+      const applied = origin.applied ?? [];
+      // What this save newly grants is judged anew: a mark from the last time its level was reached no longer counts.
+      const kept = applied.filter(mark => {
+        if (past === undefined) return !isPcLeftOut(mark);
+        const link = pcLeftOutOf(mark);
+        if (link) return link.level <= past || link.level > reached;
+        const line = pcLeftOutSpellOf(mark);
+        return line === undefined || !spells.granted.has(line);
+      });
+      const all = [...kept, ...marks.filter(mark => !kept.includes(mark))];
+      if (samePcJson(all, applied)) continue;
+      next = updateOwnerOrigin(next, ref, current => {
+        const changed = { ...current, applied: all };
+        if (all.length === 0) delete (changed as PcOrigin).applied;
+        return changed;
+      });
+    }
+    return next;
+  }
+
+  /**
+   * The fixed spells `build` newly grants an owner (all of them for one not held in `stored`), by the line of their spell
+   * mark, and the marks for those of them the campaign cannot use.
+   */
+  private async leftOutSpells(option: PcCatalogOptionDetail, ref: PcOriginRef, build: PcBuild, stored: PcBuild | undefined) {
+    const lines = (of: PcBuild) => originSpellLines(this.connection, this.viewer.campaignId, of, ref, option);
+    const seen = new Set(stored ? (await lines(stored)).map(entry => entry.line) : []);
+    const taken = takenSpellLines(build, ref);
+    const granted = new Set<string>();
+    const marks: string[] = [];
+    for (const { line, spell } of await lines(build)) {
+      if (seen.has(line)) continue;
+      granted.add(line);
+      if (!taken.has(line) && !await this.grantSpell(option, spell)) marks.push(pcLeftOutSpellMark(line));
+    }
+    return { granted, marks };
+  }
+
+  /**
    * The training a build's owners (or only some) claim, as their options read now, hidden or not (`ownedDetail`: server
    * evidence of what a held owner gives, 15-R8); undefined when one of them cannot be read.
    */
@@ -2044,12 +2103,13 @@ export class BuildResolver {
     for (const { mark, ability, amount } of option ? pcAppliedIncreases(held, held.choices ?? [], option) : []) {
       // One its maximum left without points lowers nothing: the answer's others tell what the request gave up.
       if (amount === 0) continue;
+      // A penalty goes the other way: a raise stands for it.
       const lowered = decrease.get(ability) ?? 0;
-      if (!gives(lowered > 0)) continue;
+      if (!gives(lowered * amount > 0)) continue;
       marks.add(mark);
-      const taken = Math.min(amount, lowered);
+      const taken = amount < 0 ? Math.max(amount, lowered) : Math.min(amount, lowered);
       decrease.set(ability, lowered - taken);
-      if (amount > taken) owed.set(ability, (owed.get(ability) ?? 0) + amount - taken);
+      if (amount !== taken) owed.set(ability, (owed.get(ability) ?? 0) + amount - taken);
     }
     for (const { mark, share, grant } of option ? pcGrantMarks(option) : []) {
       for (const held of [mark, share]) {
@@ -2242,6 +2302,7 @@ export class BuildResolver {
     if (stored) {
       // First, so the text of an origin that went is never read as an owner of what that origin gave.
       resolved = pcWithoutLostOriginTexts(stored, resolved);
+      [stored, resolved] = await this.handedOver(stored, resolved);
       // Restore the player's unchanged links first. Before stripping a lost choice link or
       // detaching a removed class, settle only actual awards the player could not resolve.
       const hidden = new Set(stored.features.filter(({ id, source, from }) => source.catalogId !== undefined
@@ -2276,6 +2337,19 @@ export class BuildResolver {
     };
     // A pick whose feature or spell the save removed no longer answers its choice, which reopens (10r7-R1).
     return stored ? this.withoutLostPackages(stored, pcWithoutLostPicks(stored, linked)) : linked;
+  }
+
+  /** `stored` and `next` with a feat held once under the origin that still gives it (`pcWithHandedOverFeats`), hidden or not. */
+  private async handedOver(stored: PcBuild, next: PcBuild): Promise<[PcBuild, PcBuild]> {
+    const feats = pcFeatsLosingOwner(stored, next);
+    if (!feats.length) return [stored, next];
+    const options = new Map<number, PcCatalogOptionDetail>();
+    for (const id of new Set([...feats.map(feature => feature.source.catalogId), next.species?.catalogId, next.background?.catalogId])) {
+      const detail = id === undefined ? null : await this.ownedDetail(id);
+      if (detail) options.set(detail.id, detail);
+    }
+    const handed = pcWithHandedOverFeats(stored, next, options);
+    return [handed.stored, handed.next];
   }
 
   /**

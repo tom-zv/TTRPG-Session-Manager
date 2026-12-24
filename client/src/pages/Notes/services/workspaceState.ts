@@ -1,11 +1,59 @@
 /** Pure model of the Notes workspace: panes side by side, each holding tabs of notes. */
 
+/** Where the reader of a note was, by source lines so that another pane width finds it again. */
+export interface ReaderPosition {
+  scrollTop: number;
+  /** The first block in view: its source lines, its place below the view's top and how far into it the top was. */
+  passage: { line: number; end: number; offset: number; into: number } | null;
+}
+
+/**
+ * Where a navigation put a tab: the passage its link names, or the position to go back to, which
+ * wins. A new object for each navigation, so the view carries each one out once.
+ */
+export interface NoteArrival {
+  fragment?: string;
+  position?: ReaderPosition;
+}
+
+/** A place in a tab's history. */
+export interface NotePlace {
+  path: string;
+  fragment?: string;
+  position: ReaderPosition;
+}
+
+/** Reads where a tab's reader is, for the place a navigation leaves. */
+export type PositionOf = (tabId: string) => ReaderPosition;
+
+export const TOP_POSITION: ReaderPosition = { scrollTop: 0, passage: null };
+
+/** Router state of a link followed in a note, which tells a second click on it from an unrelated render. */
+export const NOTE_LINK_STATE = { noteLink: true };
+
+/** What a browser history entry showed when it was left. */
+export interface NoteEntry {
+  /** The tab, followed through the notes that replace one another in it; see `slotOf`. */
+  slot: string;
+  /** How many steps Back the tab had, which places the entry in its history. */
+  depth: number;
+  position: ReaderPosition;
+}
+
 export interface NoteTab {
   id: string;
+  /** The first of the ids this tab has had, set once another note has taken one. */
+  slot?: string;
   path: string | null;
-  back: readonly string[];
-  forward: readonly string[];
+  arrival?: NoteArrival;
+  back: readonly NotePlace[];
+  forward: readonly NotePlace[];
 }
+
+export const slotOf = (tab: NoteTab) => tab.slot ?? tab.id;
+
+export const entryOf = (tab: NoteTab, positionOf: PositionOf): NoteEntry =>
+  ({ slot: slotOf(tab), depth: tab.back.length, position: positionOf(tab.id) });
 
 export interface NotePane {
   id: string;
@@ -26,10 +74,16 @@ export type OpenMode = "replace-active" | "new-tab";
 export type SplitSide = "left" | "right";
 export type NoteHistoryDirection = "back" | "forward";
 
-const newTab = (id: string, path: string | null): NoteTab => ({ id, path, back: [], forward: [] });
+const newTab = (id: string, path: string | null, arrival?: NoteArrival): NoteTab =>
+  ({ id, path, ...(arrival && { arrival }), back: [], forward: [] });
 
-export function createInitialWorkspace(initialPath: string | null): NotesWorkspaceState {
-  const tabs = initialPath === null ? [] : [newTab("tab-2", initialPath)];
+const placeOf = (tab: NoteTab, path: string, positionOf: PositionOf): NotePlace =>
+  ({ path, fragment: tab.arrival?.fragment, position: positionOf(tab.id) });
+
+const atTop: PositionOf = () => TOP_POSITION;
+
+export function createInitialWorkspace(initialPath: string | null, fragment?: string): NotesWorkspaceState {
+  const tabs = initialPath === null ? [] : [newTab("tab-2", initialPath, fragment ? { fragment } : undefined)];
   return {
     panes: [{ id: "pane-1", tabs, activeTabId: tabs[0]?.id ?? null }],
     activePaneId: "pane-1",
@@ -53,6 +107,46 @@ export function getActivePane(state: NotesWorkspaceState): NotePane {
 export function getActiveNotePath(state: NotesWorkspaceState): string | null {
   const pane = getActivePane(state);
   return pane.tabs.find(tab => tab.id === pane.activeTabId)?.path ?? null;
+}
+
+export function getActiveTab(state: NotesWorkspaceState): NoteTab | undefined {
+  const pane = getActivePane(state);
+  return pane.tabs.find(tab => tab.id === pane.activeTabId);
+}
+
+/**
+ * Puts tab `tabId` at `arrival`. With `positionOf` the place it leaves becomes a step Back, as a
+ * jump within the note does.
+ */
+export function showPassage(
+  state: NotesWorkspaceState,
+  paneId: string,
+  tabId: string,
+  arrival: NoteArrival,
+  positionOf?: PositionOf,
+): NotesWorkspaceState {
+  const pane = findPane(state, paneId);
+  if (!pane?.tabs.some(tab => tab.id === tabId)) return state;
+  return {
+    ...state,
+    panes: mapPane(state, paneId, p => ({
+      ...p,
+      tabs: p.tabs.map(tab => tab.id !== tabId || tab.path === null ? tab : {
+        ...tab,
+        arrival,
+        ...(positionOf && { back: [...tab.back, placeOf(tab, tab.path, positionOf)], forward: [] }),
+      }),
+    })),
+  };
+}
+
+/** The tab of `slot` and its pane, unless it has been closed. */
+export function findSlot(state: NotesWorkspaceState, slot: string): { pane: NotePane; tab: NoteTab } | undefined {
+  for (const pane of state.panes) {
+    const tab = pane.tabs.find(tab => slotOf(tab) === slot);
+    if (tab) return { pane, tab };
+  }
+  return undefined;
 }
 
 /** The pane's tab that shows `path`, if any. */
@@ -88,17 +182,25 @@ export function openNoteInPane(
   path: string,
   mode: OpenMode,
   toIndex?: number,
+  { arrival, positionOf = atTop }: { arrival?: NoteArrival; positionOf?: PositionOf } = {},
 ): NotesWorkspaceState {
   const pane = findPane(state, paneId);
   if (!pane) return state;
   const existing = findTabByPath(pane, path);
-  if (existing) return activateTab(state, paneId, existing.id);
+  if (existing) {
+    const shown = activateTab(state, paneId, existing.id);
+    // A note opened by name has no passage in its address.
+    return existing.arrival?.fragment === undefined ? shown : showPassage(shown, paneId, existing.id, {});
+  }
 
   const replaced = mode === "replace-active" ? pane.tabs.find(tab => tab.id === pane.activeTabId) : undefined;
   // Filling a blank keeps its id. Replacing a note gets a fresh editor.
   const fillsBlank = replaced?.path === null;
-  const tab = newTab(fillsBlank ? replaced.id : `tab-${state.nextId}`, path);
-  if (replaced && replaced.path !== null) tab.back = [...replaced.back, replaced.path];
+  const tab = newTab(fillsBlank ? replaced.id : `tab-${state.nextId}`, path, arrival);
+  if (replaced && replaced.path !== null) {
+    tab.slot = slotOf(replaced);
+    tab.back = [...replaced.back, placeOf(replaced, replaced.path, positionOf)];
+  }
   const index = clamp(toIndex ?? pane.tabs.length, 0, pane.tabs.length);
   const tabs = replaced
     ? pane.tabs.map(t => (t.id === replaced.id ? tab : t))
@@ -115,25 +217,33 @@ export function stepNoteHistory(
   state: NotesWorkspaceState,
   paneId: string,
   direction: NoteHistoryDirection,
+  positionOf: PositionOf = atTop,
+  /** A position known for this step, such as the browser's own entry, in place of the recorded one. */
+  position?: ReaderPosition,
 ): NotesWorkspaceState {
   const pane = findPane(state, paneId);
   const current = pane?.tabs.find(tab => tab.id === pane.activeTabId);
-  const path = current?.[direction].at(-1);
-  if (!pane || !current || current.path === null || path === undefined) return state;
+  const place = current?.[direction].at(-1);
+  if (!pane || !current || current.path === null || !place) return state;
+  const { path, fragment } = place;
+  const sameNote = path === current.path;
 
   const opposite = direction === "back" ? "forward" : "back";
-  // Keep the tab's history and position, but give the destination its own editor session.
-  const tab = {
+  // Keep the tab's history and position, but give another note its own editor session. A step
+  // within one note keeps the tab, its editor and its draft.
+  const tab: NoteTab = {
     ...current,
-    id: `tab-${state.nextId}`,
+    id: sameNote ? current.id : `tab-${state.nextId}`,
+    ...(!sameNote && { slot: slotOf(current) }),
     path,
+    arrival: { fragment, position: position ?? place.position },
     [direction]: current[direction].slice(0, -1),
-    [opposite]: [...current[opposite], current.path],
+    [opposite]: [...current[opposite], placeOf(current, current.path, positionOf)],
   };
   return {
     ...state,
     activePaneId: paneId,
-    nextId: state.nextId + 1,
+    nextId: sameNote ? state.nextId : state.nextId + 1,
     panes: mapPane(state, paneId, p => ({
       ...p,
       tabs: p.tabs.map(t => t.id === current.id ? tab : t),
